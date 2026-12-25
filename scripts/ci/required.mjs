@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import { win32 } from "node:path";
+
 import { CI_FLAGS, CI_LANES, testShardJob } from "./scopes.mjs";
 import { recordQualification } from "./qualification.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 const jobs = JSON.parse(process.env.CI_JOBS);
 const outputs = jobs?.changes?.outputs;
@@ -29,8 +33,10 @@ if (
 if (
   reused &&
   (process.env.GITHUB_EVENT_NAME !== "schedule" ||
-    !/^[1-9]\d*$/.test(outputs.qualification_run_id ?? "") ||
-    !Number.isSafeInteger(Number(outputs.qualification_run_id)) ||
+    !isGitHubId(process.env.GITHUB_RUN_ID) ||
+    typeof outputs.qualification_run_id !== "string" ||
+    outputs.qualification_run_id === process.env.GITHUB_RUN_ID ||
+    !isGitHubId(outputs.qualification_run_id) ||
     selectedScopes.length !== 0)
 )
   throw new Error(
@@ -46,7 +52,6 @@ if (
   );
 if (outputs.tier === "full" && selectedScopes.length !== CI_FLAGS.length)
   throw new Error("Full qualification requires every canonical CI scope");
-// Only a fast pull-request plan may run a selected test subset.
 const testMode = outputs.test_mode;
 if (
   !["full", "selected"].includes(testMode) ||
@@ -68,7 +73,8 @@ if (!warm)
   for (const scope of selectedScopes) {
     if (
       scope === "apple" &&
-      testMode === "selected" &&
+      outputs.tier === "fast" &&
+      process.env.GITHUB_EVENT_NAME === "pull_request" &&
       outputs.confirm_apple_tests === "true" &&
       jobs.build?.result === "success" &&
       jobs.build.outputs?.apple_test_gate === "false"
@@ -93,6 +99,62 @@ for (const [name, job] of Object.entries(jobs)) {
 }
 if (failed.length)
   throw new Error(`CI lanes did not pass: ${failed.join(", ")}`);
+const pendingWindowsTests = jobs.test?.outputs?.windows_test_files;
+if (pendingWindowsTests) {
+  if (
+    testMode !== "selected" ||
+    jobs.build?.outputs?.windows_curated !== "true" ||
+    jobs["windows-curated"]?.result !== "success"
+  )
+    throw new Error(
+      "Windows test coverage requires a successful selected lane",
+    );
+  const expected = JSON.parse(pendingWindowsTests);
+  if (!Array.isArray(expected) || !expected.length)
+    throw new Error("Missing selected Windows test files");
+  const report = JSON.parse(
+    readFileSync(".cache/ci-windows-test-report/test-timings.json", "utf8"),
+  );
+  if (
+    report.version !== 1 ||
+    report.success !== true ||
+    (report.reason !== undefined && report.reason !== "passed") ||
+    (report.unhandledErrors !== undefined && report.unhandledErrors !== 0) ||
+    typeof report.root !== "string" ||
+    !win32.isAbsolute(report.root) ||
+    !Array.isArray(report.files) ||
+    report.files.some(
+      (file) =>
+        typeof file?.name !== "string" ||
+        file.name.length === 0 ||
+        !["passed", "skipped"].includes(file.state),
+    )
+  )
+    throw new Error("Invalid Windows test coverage report");
+  const statesByPath = new Map();
+  const seenPaths = new Set();
+  for (const { name, state } of report.files) {
+    const path = win32
+      .relative(report.root, win32.resolve(report.root, name))
+      .replaceAll("\\", "/");
+    const identity = path.toLowerCase();
+    if (seenPaths.has(identity))
+      throw new Error(
+        "Duplicate Windows test coverage for " + JSON.stringify(path),
+      );
+    seenPaths.add(identity);
+    statesByPath.set(identity, state);
+  }
+  const missing = expected.filter(
+    (file) =>
+      typeof file !== "string" ||
+      statesByPath.get(file.toLowerCase()) !== "passed",
+  );
+  if (missing.length)
+    throw new Error(
+      "Selected tests did not pass on Windows: " + missing.join(", "),
+    );
+}
 console.log("Every selected CI lane passed");
 if (reused)
   console.log(

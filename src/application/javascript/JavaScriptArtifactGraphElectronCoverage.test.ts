@@ -14,6 +14,7 @@ import type { AnalyzedJavaScriptArtifactFile } from "./JavaScriptArtifactAnalysi
 import { javascriptArtifactAnalysisScopes } from "./JavaScriptArtifactAnalysisTypes.js";
 import { completeJavaScriptAnalysisSteps } from "./JavaScriptAnalysisControl.js";
 import { buildImmutableJavaScriptArtifactGraphSteps as buildGraph } from "./JavaScriptArtifactGraphBuilder.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
@@ -95,6 +96,7 @@ const graphForEntries = (
   limitations: readonly string[];
   electronSemantics: string | undefined;
   browserWindows: number;
+  unproven: object | undefined;
 } => {
   const analysis = artifactAnalysisFixture([...entries]);
   const fileSet = {
@@ -104,13 +106,14 @@ const graphForEntries = (
     text_bytes_read: entries.reduce((total, { file }) => total + file.bytes, 0),
     invalid_utf8_files: 0,
   };
-  const steps = buildGraph(snapshot, fileSet, analysis);
-  let next = steps.next();
-  while (next.done !== true) next = steps.next();
+  const { graph, electronSummary } = completeSteps(
+    buildGraph(snapshot, fileSet, analysis),
+  );
   return {
-    limitations: next.value.graph.limitations,
-    electronSemantics: next.value.electronSummary.electron_semantics,
-    browserWindows: next.value.electronSummary.browser_windows,
+    limitations: graph.limitations,
+    electronSemantics: electronSummary.electron_semantics,
+    browserWindows: electronSummary.browser_windows,
+    unproven: electronSummary.unproven,
   };
 };
 
@@ -128,6 +131,32 @@ describe("Electron semantic coverage", () => {
       expect(limitations).not.toContain(EMPTY_COVERAGE);
     },
   );
+
+  it("counts Electron calls a Webpack runtime patch leaves unproven", async () => {
+    const bundle = (patch: string): string =>
+      `(()=>{var m={1:e=>{e.exports=require("electron")},2:(e,t,n)=>{const s=n(1);new s.BrowserWindow({});s.ipcMain.handle("a",()=>1);s.ipcMain.on("b",()=>1)},` +
+      `3:(e,t,n)=>{t.set=(id,key,value)=>{n.c[id][key]=value}}},c={};` +
+      `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};return m[t](o,o.exports,n),o.exports}` +
+      `n.c=c;${patch}n(2)})();`;
+    const entry = await analyzedEntry(bundle("n(3);"), "main.cjs");
+    const { unproven, browserWindows, limitations } = graphForEntries([entry]);
+    expect(browserWindows).toBe(0);
+    expect(unproven).toEqual({
+      browser_windows: 1,
+      context_bridge_apis: 0,
+      ipc_operations: 2,
+      main_handlers: 2,
+    });
+    expect(limitations.join(" ")).toContain("Conditional Electron findings");
+    expect(limitations).not.toContain(EMPTY_COVERAGE);
+    const proven = graphForEntries([
+      await analyzedEntry(
+        bundle("").replace("n.c[id][key]=value", "return id"),
+        "main.cjs",
+      ),
+    ]);
+    expect(proven).toMatchObject({ browserWindows: 1, unproven: undefined });
+  });
 
   it("reports empty Electron coverage when the module is referenced but nothing is recovered", async () => {
     const { limitations, electronSemantics } = await graphFor(
@@ -186,9 +215,6 @@ describe("Electron semantic coverage", () => {
   });
 
   it("keeps the coverage state when a rejected projection drops the file", async () => {
-    // A file whose expanded relationships exceed the result budget is replaced
-    // by a placeholder before the Electron summary runs, so the coverage state
-    // must come from the retained analysis rather than the projected view.
     const { limitations, electronSemantics } = await graphFor(
       `const { app } = require("electron");\napp.whenReady();\n`,
       (entry) => ({
@@ -206,8 +232,6 @@ describe("Electron semantic coverage", () => {
   });
 
   it("counts a retained static reference when semantic analysis was skipped", async () => {
-    // Semantic analysis can be skipped for a budget, which leaves the module
-    // links absent while the static reference is still retained.
     const { electronSemantics } = await graphFor(
       `const { app } = require("electron");\napp.whenReady();\n`,
       (entry) => ({
@@ -221,8 +245,6 @@ describe("Electron semantic coverage", () => {
 });
 
 it("counts a dynamic Electron import that module links do not retain", async () => {
-  // The semantic collector keeps no module link for `import("electron")`, so
-  // only the retained static reference names Electron here.
   const { limitations, electronSemantics } = await graphFor(
     `const electron = import("electron");\nelectron.then(() => {});\n`,
   );
@@ -231,8 +253,6 @@ it("counts a dynamic Electron import that module links do not retain", async () 
 });
 
 it("counts a retained runtime static import when semantics are skipped", async () => {
-  // The static analyzer records a whole `import type` declaration as no
-  // reference, so a retained `static-import` is a runtime load.
   const { electronSemantics } = await graphFor(
     `import { app } from "electron";\napp.whenReady();\n`,
     (entry) => ({ ...entry, semantic: null }),
@@ -241,8 +261,6 @@ it("counts a retained runtime static import when semantics are skipped", async (
 });
 
 it("does not count a whole type-only import when semantics are skipped", async () => {
-  // `import type` needs a TypeScript source, and the static analyzer records no
-  // reference for a whole type-only declaration.
   const { electronSemantics } = await graphFor(
     `import type { IpcMain } from "electron";\nexport const value = 1;\n`,
     (entry) => ({ ...entry, semantic: null }),
@@ -267,8 +285,6 @@ it("retains an electron-named worker URL without claiming Electron coverage", as
 });
 
 it("does not count a resolve-only Electron reference as coverage", async () => {
-  // `require.resolve("electron")` locates the module without loading it, so no
-  // boundary fact is expected and neither output may claim empty coverage.
   const { limitations, electronSemantics } = await graphFor(
     `const entry = require.resolve("electron");\n`,
   );
@@ -277,9 +293,6 @@ it("does not count a resolve-only Electron reference as coverage", async () => {
 });
 
 it("classifies a bundle module by its loader, not by its name", async () => {
-  // A Webpack/Rspack factory can name a local module `"electron"`. A
-  // `factory-loader` reference names that module key, while a real external load
-  // keeps its `commonjs-loader` identity even in the same file.
   const shell = (modules: string, consumer: string) =>
     `(()=>{var m={${modules}},c={};` +
     `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};` +
@@ -306,8 +319,6 @@ it("classifies a bundle module by its loader, not by its name", async () => {
   );
   expect(external.electronSemantics).toBe("recovered");
 
-  // A factory keyed `"electron"` whose body loads the real package is still a
-  // real load, so the name alone must not suppress it.
   const externalUnderKey = await graphFor(
     shell(
       `"electron":(e,t,n)=>{"use strict";e.exports=require("electron")},` +
@@ -376,8 +387,6 @@ it("reports partial coverage when an Electron source was dropped for the result 
 });
 
 it("reports partial coverage when a successful static pass stopped at a limit", async () => {
-  // The wrapper expansion budget ends Electron call-path discovery without
-  // failing the worker, so no failure field marks the source as incomplete.
   const { electronSemantics, limitations } = await graphFor(
     `const electron = require("electron");\nelectron.ipcMain.handle("ping", () => "pong");\n`,
     (entry) => {
@@ -496,11 +505,8 @@ it("does not treat a CommonJS wrapper redeclaration as another application owner
     },
     analysis,
   );
-  let next = steps.next();
-  while (next.done !== true) next = steps.next();
-  const roles = next.value.graph.nodes.filter(
-    (node) => node.kind === "electron-renderer",
-  );
+  const { graph } = completeSteps(steps);
+  const roles = graph.nodes.filter((node) => node.kind === "electron-renderer");
   expect(roles).toHaveLength(1);
   expect(roles[0]?.observations).toEqual(
     expect.arrayContaining([

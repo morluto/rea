@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareArchitectureCandidatesPort } from "../../ports/binaryDiagnostics/FirmwareArchitectureCandidatesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -57,14 +58,7 @@ const validReport = (
   return true;
 };
 
-/** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
-export class FirmwareArchitectureCandidatesService {
-  constructor(readonly provider: FirmwareArchitectureCandidatesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class FirmwareArchitectureCandidatesService extends BinaryDiagnosticService<FirmwareArchitectureCandidatesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

@@ -166,7 +166,6 @@ describe("external Hopper process exit confirmation", () => {
   it.skipIf(process.platform === "win32")(
     "names the failed shutdown request and the live application it retains",
     async () => {
-      // This test process is a live, exactly identified application.
       const identity = await observeProcessStartIdentity(process.pid);
       if (identity?.state !== "readable")
         throw new Error("Expected a readable identity for the test process");
@@ -328,7 +327,6 @@ describe("Hopper shutdown rejection diagnostics", () => {
   });
 });
 
-// The reply lacks analysis_stopped, so it is outside the shutdown contract.
 const offContract = { shutdown: true, document_closed: true };
 it.each([
   {
@@ -461,7 +459,6 @@ it("tells an ended invocation that Hopper is still working, and a continuing cal
   const request = vi.fn(async () => ok({ shutdown: true }));
   const result = await cleanupHopperSession({
     socket: new Socket(),
-    // The application was not authenticated, so its exit cannot be observed.
     resources: {
       ...externalApplicationResources(),
       externalApplication: undefined,
@@ -482,7 +479,6 @@ it("tells an ended invocation that Hopper is still working, and a continuing cal
   });
   if (result.ok) throw new Error("Expected retained Hopper cleanup");
 
-  // No shutdown can be sent behind the operation Hopper is still running.
   expect(request).not.toHaveBeenCalled();
   const invocation = projectAnalysisError(result.error, "invocation");
   expect(invocation).toMatchObject({
@@ -501,7 +497,6 @@ it("tells an ended invocation that Hopper is still working, and a continuing cal
   expect(invocation.remediation.action).toContain(
     "Hopper is still running procedure_pseudo_code",
   );
-  // Hopper is the user's application and may hold other documents.
   expect(invocation.remediation.action).toContain(
     "quit Hopper to stop the work now if it has no other work",
   );

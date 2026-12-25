@@ -1,5 +1,6 @@
 import { functionStructuralCandidate } from "./functionStructuralCandidate.js";
 import { z } from "zod";
+import type { AnalysisErrorOwnPresentation } from "../analysisErrorBase.js";
 import type { Evidence } from "../evidence.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { readEvidencePayload } from "../evidenceValidation.js";
@@ -18,7 +19,10 @@ import {
   listProceduresFact,
   type NativeOperationFactContract,
 } from "./nativeOperationFacts.js";
-import { nativeAddressInputSchema } from "./nativeAddress.js";
+import {
+  nativeAddressCoordinateInputSchema,
+  nativeAddressInputSchema,
+} from "./nativeAddress.js";
 import { nativeByteReadSchema } from "./nativeByteRead.js";
 import { procedureInfoSchema } from "./procedureInfo.js";
 import type { NativeFunctionMatchMember } from "./functionMatching.js";
@@ -67,7 +71,6 @@ const sourcePayload = <Output>(
 type Body = z.infer<typeof functionBodySchema>;
 type AddressedValue = z.infer<typeof addressedValueSchema>;
 
-/** Matching keys rows by normalized address: a step over the contract's typed rows. */
 const rowAddressesSchema = z.array(
   z.object({ address: nativeAddressInputSchema }),
 );
@@ -149,7 +152,6 @@ const addBody = (
       detail.dossier = observation.evidence_id;
       detail.candidate = candidate;
     } else {
-      // Request identity and dossier selection are independent of body agreement.
       if (detail.dossier !== observation.evidence_id) detail.dossier = null;
       if (detail.candidate !== candidate) detail.candidate = null;
     }
@@ -181,34 +183,88 @@ const addNames = async (
     addSymbol(symbol, observation.evidence_id, symbols);
   }
 };
+class ReadByteCoordinateUnverifiedError extends EvidenceIntegrityError {
+  constructor(
+    readonly selection: {
+      readonly reason:
+        | "address_space_unverified"
+        | "requested_address_unverified";
+      readonly side: "left" | "right";
+      readonly evidence_id: string;
+      readonly requested_address: string;
+      readonly reported_address: string;
+    },
+  ) {
+    super(
+      selection.reason === "address_space_unverified"
+        ? "REA cannot verify the address space of the selected read_bytes Evidence."
+        : "REA cannot verify the requested address of the selected read_bytes Evidence.",
+    );
+  }
+
+  override ownPresentation(): AnalysisErrorOwnPresentation {
+    return {
+      code: "evidence_integrity_mismatch",
+      category: "integrity_mismatch",
+      message: this.message,
+      retry: "change_first",
+      remediation:
+        "Verify the address-space mapping and intended offset for this target and provider. Replace this observation with a read whose requested and reported coordinates agree, or omit it if you can compare without its bytes.",
+      details: this.selection,
+    };
+  }
+}
+
 const addBytes = async (
   observation: Evidence,
   bytes: FunctionByteCoverage,
+  side: "left" | "right",
 ): Promise<void> => {
   const parsed = sourcePayload(
     nativeByteReadSchema,
     observation.normalized_result,
   );
-  const requestAddress =
-    typeof observation.parameters.address === "string"
-      ? sourcePayload(nativeAddressInputSchema, observation.parameters.address)
-      : undefined;
-  const read = {
-    ...parsed,
-    address:
-      requestAddress !== undefined || parsed.returned_bytes > 0
-        ? sourcePayload(nativeAddressInputSchema, parsed.address)
-        : parsed.address,
-  };
-  if (
-    (requestAddress !== undefined && requestAddress !== read.address) ||
-    (typeof observation.parameters.length === "number" &&
-      observation.parameters.length !== read.requested_bytes)
-  )
+  const { address, length } = observation.parameters;
+  if (typeof length === "number" && length !== parsed.requested_bytes)
     throw new EvidenceIntegrityError(
       "Read-byte coordinates contradict the selected request",
     );
-  await bytes.add(read, observation.evidence_id);
+  if (typeof address !== "string" && parsed.returned_bytes === 0) return;
+  const reported = sourcePayload(
+    nativeAddressCoordinateInputSchema,
+    parsed.address,
+  );
+  if (typeof address === "string") {
+    const selection = {
+      side,
+      evidence_id: observation.evidence_id,
+      requested_address: address,
+      reported_address: parsed.address,
+    };
+    const requestedCoordinate =
+      nativeAddressCoordinateInputSchema.safeParse(address);
+    if (!requestedCoordinate.success)
+      throw new ReadByteCoordinateUnverifiedError({
+        ...selection,
+        reason: "requested_address_unverified",
+      });
+    const requested = requestedCoordinate.data;
+    if (
+      requested.offset !== reported.offset ||
+      (requested.space !== null &&
+        reported.space !== null &&
+        requested.space !== reported.space)
+    )
+      throw new EvidenceIntegrityError(
+        "Read-byte coordinates contradict the selected request",
+      );
+    if (requested.space !== reported.space)
+      throw new ReadByteCoordinateUnverifiedError({
+        ...selection,
+        reason: "address_space_unverified",
+      });
+  }
+  await bytes.add(reported, parsed, observation.evidence_id);
 };
 const reportedSymbol = (
   row: AddressedValue,
@@ -249,8 +305,6 @@ const functionFact = async (
   const address = row.address,
     detail = facts.details.get(address),
     symbols = facts.symbols.get(address);
-  // Bound expansion before creating per-occurrence sets, arrays and subsequent
-  // schema/Evidence serialization copies. Same-address aliases repeat these links.
   for (const link of detail?.links ?? [])
     await checkpoint(256 + 8 * link.length);
   for (const link of symbols?.links ?? [])
@@ -307,12 +361,6 @@ const functionFact = async (
 
 const textLength = (value: unknown): number =>
   typeof value === "string" ? value.length : 0;
-/**
- * Every row becomes exactly one emitted member: its parsed row and member
- * (768 bytes), then the report validation and Evidence normalization copies
- * that serialization digests (1280 bytes). Names and addresses are shared
- * strings, charged for UTF-16 storage and serialized copies.
- */
 const rowBytes = (row: unknown): number =>
   typeof row === "object" && row !== null
     ? 2048 +
@@ -325,11 +373,9 @@ const rowBytes = (row: unknown): number =>
 export const readFunctionInventory = async (
   inventory: Evidence,
   observations: readonly Evidence[],
+  side: "left" | "right",
   checkpoint: NativeMatchingCheckpoint,
 ): Promise<MatchingFunction[]> => {
-  // Charge each row's member before parsing clones it, so a borrowed retained
-  // inventory is bounded without walking the resident record and an oversized
-  // side is refused before allocation. Members share one inventory ID string.
   const source = inventory.normalized_result;
   if (Array.isArray(source))
     for (const row of source as unknown[]) await checkpoint(rowBytes(row));
@@ -347,7 +393,7 @@ export const readFunctionInventory = async (
         await addNames(observation, facts.symbols, checkpoint);
         break;
       case "read_bytes":
-        await addBytes(observation, facts.bytes);
+        await addBytes(observation, facts.bytes, side);
         break;
       case "procedure_info":
       case "analyze_function":

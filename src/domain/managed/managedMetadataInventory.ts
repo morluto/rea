@@ -14,6 +14,7 @@ import {
   readCustomAttribute,
   readModule,
   readResource,
+  managedAttributeTypeNames,
   managedMetadataTypeNames,
   type ManagedMetadataTypeNameLookup,
 } from "./managedMetadataInventoryRows.js";
@@ -35,7 +36,6 @@ export interface ManagedResourceDirectory {
   readonly size: number;
 }
 
-/** Map optional embedded resources without discarding admitted CLI metadata. */
 export const readManagedResourceDirectory = (
   pe: ManagedPeLayout,
   issues: ManagedParseIssue[],
@@ -102,7 +102,6 @@ const validateIdentityTableCounts = (
     });
 };
 
-/** Module identity is independent of assembly references, attributes and resources. */
 export const readManagedModuleIdentity = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -179,10 +178,16 @@ const readAttributes = (
   readonly attributes: readonly CustomAttribute[];
   readonly targetFrameworks: readonly string[];
 } => {
+  const attributeTypeName = managedAttributeTypeNames(
+    bytes,
+    layout,
+    issues,
+    memberLists,
+    typeNames,
+  );
   const attributes = readRows(layout.table(12), (row) =>
     readManagedValue(
-      () =>
-        readCustomAttribute(bytes, layout, row, issues, memberLists, typeNames),
+      () => readCustomAttribute(bytes, layout, row, issues, attributeTypeName),
       issues,
     ),
   );
@@ -199,7 +204,6 @@ const readAttributes = (
   return { attributes, targetFrameworks: [...targetFrameworks].sort() };
 };
 
-/** Inventory identity tables without CLR reflection or execution. */
 export const readManagedMetadataInventory = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -240,7 +244,6 @@ export const readManagedMetadataInventory = (
   };
 };
 
-/** Add row-local identity only when the checked Module row has an unresolved name. */
 export const unresolvedModuleMetadata = (
   identity: Pick<ManagedMetadataInventory, "unresolvedModuleName">,
 ): { readonly unresolved_module_name?: UnresolvedManagedModuleName } =>
@@ -248,7 +251,6 @@ export const unresolvedModuleMetadata = (
     ? {}
     : { unresolved_module_name: identity.unresolvedModuleName };
 
-/** Stable table-name/count projection for caller-visible coverage. */
 export const managedTableRowCounts = (
   layout: ManagedMetadataLayout,
 ): Readonly<Record<string, number>> =>

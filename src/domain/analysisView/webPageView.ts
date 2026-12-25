@@ -1,4 +1,4 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -18,7 +18,8 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -37,7 +38,6 @@ const resourceSchema = page.resources.element;
 const frameSchema = page.frames.element;
 const workerSchema = page.workers.element;
 
-/** Script metadata; captured text pages through the script-source collection. */
 export const webPageScriptRowSchema = scriptSchema
   .omit({ source: true })
   .extend({
@@ -50,7 +50,6 @@ export const webPageScriptRowSchema = scriptSchema
     ]),
   });
 
-/** The selected section's own capture context, beside the page's coverage. */
 export const webPageSectionSchema = z.strictObject({
   dom: page.dom.omit({ nodes: true }).optional(),
   accessibility: page.accessibility.omit({ nodes: true }).optional(),
@@ -68,7 +67,6 @@ const pageShape = {
 };
 const names = z.array(z.string().min(1)).max(64).optional();
 
-/** Pages of one retained inspect_web_page capture. Filters match exactly. */
 export const webPageViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...pageShape,
@@ -110,7 +108,6 @@ export const webPageViewRequestSchema = z.discriminatedUnion("collection", [
 ]);
 type WebPageView = z.output<typeof webPageViewRequestSchema>;
 
-/** The capture's small context with counts in place of its paged collections. */
 export const webPageSummarySchema = z.strictObject({
   browser: page.browser,
   target: page.target,
@@ -215,15 +212,29 @@ const scriptRow = ({
   return { ...metadata, source: { included: true, artifact } };
 };
 
-const selectRows = (
+const projectCollectionPage = <Context extends { parent_evidence_id: string }>(
   report: WebPageInspection,
   view: Exclude<WebPageView, { collection: "script-source" }>,
+  context: Context,
 ) => {
-  const page = <Row>(
+  const page = <Row, Item>(
     rows: readonly Row[],
-    section: z.output<typeof webPageSectionSchema> = {},
-    matches?: (row: Row) => boolean,
-  ) => ({ section, ...selectViewRows(rows, view, matches, identity) });
+    section: z.output<typeof webPageSectionSchema>,
+    matches: ((row: Row) => boolean) | undefined,
+    project: (row: Row) => Item,
+  ) => {
+    const envelope = { ...context, kind: "web-page" as const, view, section };
+    return ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project },
+        envelope,
+        `web-page ${view.collection}`,
+      ),
+    });
+  };
   switch (view.collection) {
     case "dom": {
       const { nodes, ...dom } = report.dom;
@@ -231,6 +242,7 @@ const selectRows = (
         nodes,
         { dom },
         matchingViewFields([["node_name", view.node_names]]),
+        identity,
       );
     }
     case "accessibility": {
@@ -239,6 +251,7 @@ const selectRows = (
         nodes,
         { accessibility },
         matchingViewFields([["role", view.roles]]),
+        identity,
       );
     }
     case "console": {
@@ -247,6 +260,7 @@ const selectRows = (
         events,
         { console: context },
         matchingViewFields([["type", view.types]]),
+        identity,
       );
     }
     case "network": {
@@ -259,25 +273,22 @@ const selectRows = (
         requests,
         { network },
         matchingViewFields([["method", view.methods]]),
+        identity,
       );
     }
     case "scripts": {
       const { items, ...scripts } = report.scripts;
-      return {
-        section: { scripts },
-        ...selectViewRows(items, view, undefined, scriptRow),
-      };
+      return page(items, { scripts }, undefined, scriptRow);
     }
     case "resources":
-      return page(report.resources);
+      return page(report.resources, {}, undefined, identity);
     case "frames":
-      return page(report.frames);
+      return page(report.frames, {}, undefined, identity);
     case "workers":
-      return page(report.workers);
+      return page(report.workers, {}, undefined, identity);
   }
 };
 
-/** Project a retained page capture's summary or one page of a collection. */
 export const projectWebPageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -303,8 +314,6 @@ export const projectWebPageView = (
   };
   if (selected.kind === "summary")
     return completeSummaryView(shared, selected, summarize(report));
-  // Every page keeps the capture's completeness and its section's context,
-  // so an empty or short page still says whether the section was observed.
   const context = { ...shared, completeness: report.completeness };
   if (selected.collection === "script-source") {
     const script = report.scripts.items.find(
@@ -334,6 +343,5 @@ export const projectWebPageView = (
       coverage: text.value.coverage,
     });
   }
-  const { section, ...rows } = selectRows(report, selected);
-  return selectedReportView(context, selected, { section }, rows);
+  return projectCollectionPage(report, selected, context);
 };

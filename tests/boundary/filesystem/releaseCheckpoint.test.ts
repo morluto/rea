@@ -1,4 +1,5 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
@@ -110,6 +111,8 @@ async function metadata(
 interface ReleaseSeed {
   readonly directory: string;
   readonly releasedSha: string;
+  readonly ancestryDirectory: string;
+  defaultAncestry?: ReturnType<typeof commitAncestry>;
 }
 
 const seedWorkspaces: TestWorkspace[] = [];
@@ -123,7 +126,7 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
   const pending = (async (): Promise<ReleaseSeed> => {
     const workspace = await createTestWorkspace("rea-release-checkpoint-seed-");
     seedWorkspaces.push(workspace);
-    const directory = workspace.path(key);
+    const directory = workspace.path("baseline");
     await mkdir(directory, { recursive: true });
     await git(directory, ["init", "--initial-branch=main"]);
     await metadata(directory, "4.0.0", "Initial release", versioning);
@@ -148,14 +151,23 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
       await git(directory, ["cat-file", "-t", "refs/tags/rea-agents-5.0.0"]),
     ).toBe("commit");
     await git(directory, ["switch", "main"]);
-    return { directory, releasedSha };
+    return {
+      directory,
+      releasedSha,
+      ancestryDirectory: workspace.path("ancestry"),
+    };
   })();
   seedPromises.set(key, pending);
   return pending;
 };
 
 afterAll(async () => {
-  await Promise.allSettled(seedPromises.values());
+  await Promise.allSettled(
+    Array.from(
+      seedPromises.values(),
+      async (seed) => (await seed).defaultAncestry,
+    ),
+  );
   const cleanup = await Promise.allSettled(
     seedWorkspaces.map(({ root }) => removeTestWorkspace(root)),
   );
@@ -169,15 +181,15 @@ afterAll(async () => {
     );
 });
 
-async function fixture(
-  subject = "fix(contracts)!: require absolute paths (#948)",
-  footer = "",
-  options: { mergePullRequest?: boolean; versioning?: string } = {},
+const defaultSubject = "fix(contracts)!: require absolute paths (#948)";
+
+async function commitAncestry(
+  directory: string,
+  subject: string,
+  footer: string,
+  mergePullRequest = false,
 ) {
-  const seed = await releaseSeed(options.versioning);
-  const directory = await createTestTempDirectory("rea-release-ancestry-");
-  await cp(seed.directory, directory, { recursive: true, dereference: true });
-  if (options.mergePullRequest) {
+  if (mergePullRequest) {
     await git(directory, ["switch", "-c", "change/contracts"]);
   }
   await writeFile(
@@ -190,7 +202,7 @@ async function fixture(
     ["commit", "-m", subject, "-m", footer],
     "2026-01-02T00:00:00Z",
   );
-  if (options.mergePullRequest) {
+  if (mergePullRequest) {
     await git(directory, ["switch", "main"]);
     await git(
       directory,
@@ -215,10 +227,34 @@ async function fixture(
     "chore: sync published baseline",
   ]);
   const sourceSha = await git(directory, ["rev-parse", "HEAD"]);
+  return { sourceSha, changedSha };
+}
+
+async function fixture(
+  subject = defaultSubject,
+  footer = "",
+  options: { mergePullRequest?: boolean; versioning?: string } = {},
+) {
+  const seed = await releaseSeed(options.versioning);
+  const directory = await createTestTempDirectory("rea-release-ancestry-");
+  const prepare = (target: string) => {
+    cpSync(seed.directory, target, { recursive: true, dereference: true });
+    return commitAncestry(target, subject, footer, options.mergePullRequest);
+  };
+  let ancestry;
+  if (subject === defaultSubject && !footer && !options.mergePullRequest) {
+    seed.defaultAncestry ??= prepare(seed.ancestryDirectory);
+    ancestry = await seed.defaultAncestry;
+    cpSync(seed.ancestryDirectory, directory, {
+      recursive: true,
+      dereference: true,
+    });
+  } else {
+    ancestry = await prepare(directory);
+  }
   return {
+    ...ancestry,
     directory,
-    sourceSha,
-    changedSha,
     releasedSha: seed.releasedSha,
     versioning: options.versioning,
   };
@@ -721,6 +757,37 @@ it.each([
     accepted: false,
   },
   {
+    form: "a migration instruction missing its required diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram.",
+    accepted: false,
+  },
+  {
+    form: "the original migration diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    accepted: true,
+  },
+  {
+    form: "equivalent emphasis and entities in diagram alt text",
+    footer: "Follow ![steps & notes](migration.png)",
+    notes: "Follow ![**steps** &amp; notes](migration.png)",
+    accepted: true,
+  },
+  {
+    form: "a changed migration diagram destination",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram. ![steps](https://example.com/other.png)",
+    accepted: false,
+  },
+  {
+    form: "changed migration diagram alt text",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes:
+      "Follow the diagram. ![other steps](https://example.com/migration.png)",
+    accepted: false,
+  },
+  {
     form: "a migration link with the same destination and formatted label",
     footer: "Download [the replacement](https://example.com/v2).",
     notes: "Download [**the replacement**](https://example.com/v2).",
@@ -1185,15 +1252,31 @@ it("rejects a candidate from a different source even when versions and notes mat
 });
 
 it.skipIf(process.platform === "win32").each([
-  { job: "release-please", valid: true },
-  { job: "release-please", valid: false },
-  { job: "merged-release", valid: true },
-  { job: "merged-release", valid: false },
+  { job: "release-please", version: "6.0.0", mismatch: false },
+  {
+    job: "release-please",
+    version: "5.1.0",
+    mismatch: false,
+    error: "release branch requires 6.0.0",
+  },
+  { job: "merged-release", version: "6.0.0", mismatch: false },
+  {
+    job: "merged-release",
+    version: "5.1.0",
+    mismatch: false,
+    error: "contains unreleased breaking markers",
+  },
+  {
+    job: "merged-release",
+    version: "6.0.0",
+    mismatch: true,
+    error: "mismatched publication provenance",
+  },
 ])(
-  "the actual $job preflight admits the next action only for valid metadata ($valid)",
-  async ({ job, valid }) => {
+  "the actual $job preflight checks $version before the next action (mismatch=$mismatch)",
+  async ({ job, version, mismatch, error }) => {
     const f = await fixture();
-    const sourceSha = await candidate(f, valid ? "6.0.0" : "5.1.0");
+    const sourceSha = await candidate(f, version);
     const workflow = z
       .object({
         jobs: z.object({
@@ -1245,22 +1328,24 @@ it.skipIf(process.platform === "win32").each([
           RELEASE_PHASE: "publish",
           RELEASE_BRANCH: "release/6.0.0",
           SOURCE_SHA: sourceSha,
-          GITHUB_SHA: sourceSha,
+          GITHUB_SHA: mismatch ? f.sourceSha : sourceSha,
           NEXT_RELEASE_ACTION_MARKER: marker,
         },
       },
     );
-    if (valid) {
-      await expect(execution).resolves.toMatchObject({ stderr: "" });
+    if (!error) {
+      const { stdout, stderr } = await execution;
+      expect(stderr).toBe("");
+      expect(reportSchema.parse(JSON.parse(stdout))).toMatchObject({
+        sourceSha,
+        applicationSha: f.sourceSha,
+        expectedVersion: version,
+      });
       expect(await readFile(marker, "utf8")).toBe("");
     } else {
       await expect(execution).rejects.toMatchObject({
         code: 1,
-        stderr: expect.stringContaining(
-          job === "merged-release"
-            ? "contains unreleased breaking markers"
-            : "release branch requires 6.0.0",
-        ),
+        stderr: expect.stringContaining(error),
       });
       await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     }

@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
-/** Stable browser sections used by coverage and omission accounting. */
 const browserSectionSchema = z.enum([
   "frames",
   "dom",
@@ -29,7 +28,6 @@ const browserSectionSchema = z.enum([
 ]);
 export type BrowserSection = z.infer<typeof browserSectionSchema>;
 
-/** Why an eligible browser observation was not retained. */
 const browserExclusionReasonSchema = z.enum([
   "disallowed_origin",
   "unsupported_url",
@@ -37,7 +35,6 @@ const browserExclusionReasonSchema = z.enum([
   "not_approved",
   "out_of_target_scope",
   "unattributed_target",
-  // Accepted for previously retained captures; new producers use unattributed_target.
   "unknown_target_relationship",
   "provider_unavailable",
   "invalid_protocol_value",
@@ -77,7 +74,6 @@ const browserCompletenessConditionSchema = z.enum([
   "truncated",
 ]);
 
-/** Explicit, non-lossy coverage semantics for a bounded browser observation. */
 export const browserCompletenessSchema = z.object({
   status: browserCompletenessConditionSchema,
   conditions: z.array(browserCompletenessConditionSchema).min(1).max(3),
@@ -90,7 +86,6 @@ export const browserCompletenessSchema = z.object({
 });
 export type BrowserCompleteness = z.infer<typeof browserCompletenessSchema>;
 
-/** Build canonical completeness output from one adapter-owned capture ledger. */
 export const classifyBrowserCompleteness = (input: {
   readonly policyFilteredSections: ReadonlySet<BrowserSection>;
   readonly attachLimitedSections: ReadonlySet<BrowserSection>;

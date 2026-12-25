@@ -41,9 +41,14 @@ it("inventories a legacy MBN by content and lists its regions", async () => {
     scope: "container-entries",
     status: "complete",
   });
-  expect(
-    snapshot.occurrences.find((row) => row.logical_path === "."),
-  ).toMatchObject({
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+  expect(root).not.toHaveProperty(
+    "format_metadata.header.common_metadata_size",
+  );
+  expect(root).not.toHaveProperty(
+    "format_metadata.header.ranges.common_metadata",
+  );
+  expect(root).toMatchObject({
     format_metadata: {
       kind: "qualcomm-mbn",
       layout: "legacy",
@@ -71,6 +76,81 @@ it("inventories a legacy MBN by content and lists its regions", async () => {
     "signature.bin": { offset: 240, length: 256 },
     "certificate-chain.bin": { offset: 496, length: 96 },
   });
+});
+
+it("reports bytes after the declared MBN image as unknown coverage", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeMbn(
+      "trailing.mbn",
+      Buffer.concat([LEGACY, Buffer.from("trailing")]),
+    ),
+  );
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations.join("\n")).toContain(
+    "8 byte(s) after the declared MBN image at offset 592 were not exposed as entries.",
+  );
+  expect(
+    snapshot.occurrences
+      .map((row) => row.logical_path)
+      .filter((path) => path !== ".")
+      .sort(),
+  ).toEqual([
+    "certificate-chain.bin",
+    "code.bin",
+    "header.bin",
+    "signature.bin",
+  ]);
+});
+
+it("reports bytes after an ELF MBN layout as unknown coverage", async () => {
+  const image = mbnElfWithHashSegment({ loads: 2 });
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn(
+      "trailing.mdt",
+      Buffer.concat([image, Buffer.alloc(64, 0x41)]),
+    ),
+  );
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "header.bin",
+      "hash-table.bin",
+      "signature.bin",
+      "certificate-chain.bin",
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "64 byte(s) after the examined MBN ELF segment and header-table ranges at offset 848 were not exposed as entries.",
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports an ELF MBN load segment past EOF as unknown coverage", async () => {
+  const image = mbnElfWithHashSegment({ loads: 2 });
+  image.writeUInt32LE(100_000, 52 + 2 * 32 + 16);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("past-eof.mdt", image),
+  );
+  try {
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "program header 2 segment range 720+100000 exceeds the 848-byte file",
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
 });
 
 it("keeps a DOS MZ executable that resembles MBN v3 classified as dos-mz", async () => {
@@ -169,6 +249,8 @@ it("keeps header.bin and decoded header metadata when an ELF hash table runs pas
           "hash table range 200+96 exceeds the 200-byte file",
           "signature range 296+256 exceeds the 200-byte file",
           "certificate chain range 552+96 exceeds the 200-byte file",
+          "program header 1 segment range 160+488 exceeds the 200-byte file",
+          "program header 2 segment range 656+64 exceeds the 200-byte file",
         ],
       },
     ]);
@@ -200,7 +282,7 @@ it("keeps header.bin and decoded header metadata when an ELF hash table runs pas
 
 it("omits stored regions that exceed the hash segment p_filesz", async () => {
   const image = mbnElfWithHashSegment({ version: 5 });
-  image.writeUInt32LE(40, 52 + 32 + 16); // p_filesz of the second ELF32 program header
+  image.writeUInt32LE(40, 52 + 32 + 16);
   const path = await writeMbn("short-segment.mdt", image);
   const reader = new QualcommMbnArtifactReader(path);
   try {
@@ -277,6 +359,7 @@ it("inventories an MBN v7 hash segment and its metadata regions", async () => {
         certificate_chain_pointer: null,
         certificate_chain_size: 3360,
         common_metadata_size: 24,
+        ranges: { common_metadata: { offset: 200, length: 24 } },
         metadata0_size: 0,
         metadata1_size: 224,
         qti_signature_size: 0,
@@ -412,6 +495,29 @@ it("fails an ELF without a hash segment when read directly", async () => {
     await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: { format: "qualcomm-mbn", field: "header" },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports a legacy header cut after the version as truncated", async () => {
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(21, 0);
+  header.writeUInt32LE(3, 4);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("short-header.mbn", header),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "qualcomm-mbn",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: 40 },
+      },
     });
   } finally {
     await reader.close();

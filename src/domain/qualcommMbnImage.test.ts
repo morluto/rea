@@ -56,10 +56,10 @@ describe("legacy MBN headers", () => {
     const signature = Buffer.alloc(32, 0x5a);
     const certs = Buffer.alloc(16, 0xc3);
     const header = Buffer.alloc(40);
-    header.writeUInt32LE(21, 0); // image_id
-    header.writeUInt32LE(3, 4); // version 3
-    header.writeUInt32LE(3, 8); // image_src (flash source offset)
-    header.writeUInt32LE(0x8600_0028, 12); // image_dest_ptr
+    header.writeUInt32LE(21, 0);
+    header.writeUInt32LE(3, 4);
+    header.writeUInt32LE(3, 8);
+    header.writeUInt32LE(0x8600_0028, 12);
     header.writeUInt32LE(code.length + signature.length + certs.length, 16);
     header.writeUInt32LE(code.length, 20);
     header.writeUInt32LE(0x8600_0028 + code.length, 24);
@@ -126,7 +126,9 @@ describe("legacy MBN headers", () => {
     if (inspection.kind !== "legacy") throw new Error("not legacy");
     expect(qualcommMbnInventoryCoverage(inspection)).toBe("unknown");
   });
+});
 
+describe("legacy MBN recognition", () => {
   it("rejects headers whose sizes or pointers disagree", () => {
     const sizes = Buffer.from(LEGACY);
     sizes.writeUInt32LE(9999, 16);
@@ -146,14 +148,14 @@ describe("legacy MBN headers", () => {
   });
 
   it("does not claim a v7 header outside an ELF hash segment", () => {
-    // V7 declares no image size to check a header without magic against.
-    const bytes = mbnV7HashSegment();
-    expect(hasQualcommMbnHeader(bytes)).toBe(false);
-    expect(inspectQualcommMbnImage(bytes).kind).toBe("unrecognized");
+    const segment = mbnV7HashSegment();
+    for (const bytes of [segment.subarray(0, 8), segment]) {
+      expect(hasQualcommMbnHeader(bytes)).toBe(false);
+      expect(inspectQualcommMbnImage(bytes).kind).toBe("unrecognized");
+    }
   });
 
   it("does not claim a header whose code region is not in the file", () => {
-    // 40 header bytes alone, then the header and 199 of 200 code bytes.
     for (const length of [40, 239]) {
       const bytes = LEGACY.subarray(0, length);
       expect(hasQualcommMbnHeader(bytes)).toBe(false);
@@ -259,7 +261,7 @@ describe("MBN v5 and v6 headers", () => {
       qtiSignature: Buffer.alloc(12, 6),
       qtiCertificateChain: Buffer.alloc(20, 7),
     });
-    const truncated = bytes.subarray(0, 104); // 40-byte header + 64-byte code only
+    const truncated = bytes.subarray(0, 104);
     expect(inspectQualcommMbnImage(truncated)).toMatchObject({
       kind: "legacy",
       limitations: [
@@ -346,7 +348,6 @@ describe("ELF MBN hash segments", () => {
 
   it("keeps a readable hash-segment header when its hash table runs past EOF", () => {
     const bytes = mbnElfWithHashSegment({ loads: 1 });
-    // Hash segment starts at 160: 40-byte header (160..200) and 96-byte hash table (200..296).
     for (const length of [200, 240]) {
       const truncated = bytes.subarray(0, length);
       const inspection = inspectQualcommMbnImage(truncated);

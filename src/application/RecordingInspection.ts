@@ -13,14 +13,12 @@ import { completeProviderEvidence } from "./ProviderOperationExecution.js";
 
 type FileIdentity = Pick<EvidenceSubjectTarget, "path" | "sha256">;
 
-/** Select the reported artifact only when it names the caller's recording. */
 export const selectedRecording = (
   report: { readonly artifact: FileIdentity },
   input: { readonly path: string },
 ): FileIdentity | undefined =>
   report.artifact.path === input.path ? report.artifact : undefined;
 
-/** Validate the decoder's selection and subject before committing its original execution as Evidence. */
 export const executeRecordingInspection = async <
   Input,
   Report extends { readonly selection: Input },

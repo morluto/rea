@@ -1,6 +1,5 @@
 import type { BinaryReader } from "../../domain/binaryContainer.js";
 
-/** An initializer slot with no complete file-backed word has no stored value. */
 export const readInitializerWord = (
   reader: BinaryReader,
   offset: number | null,

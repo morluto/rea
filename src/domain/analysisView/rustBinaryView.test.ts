@@ -388,12 +388,10 @@ it("fits Rust packages and edges pages to the byte budget and delivers oversized
     pages.flatMap((page) => page.page.rows).map((row) => row.index),
   ).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
 
-  // Selecting only small fields fits all 15 packages on one page.
   const compact = readPackages(0, ["version"]);
   expect(compact.page.rows).toHaveLength(15);
   expect(compact.coverage.next_offset).toBeNull();
 
-  // Edges also enforce the view byte budget when requested with a large limit.
   const edgeCount = 30_000;
   const edgeTargets = Array.from(
     { length: edgeCount },
@@ -443,7 +441,6 @@ it("fits Rust packages and edges pages to the byte budget and delivers oversized
     exhausted: false,
   });
 
-  // A single package row exceeding 1 MiB delivers alone and resumes cleanly.
   const huge = "é".repeat(600_000);
   const mixedPackages = ["first", huge, "last"].map((name, index) => ({
     name,
@@ -495,7 +492,6 @@ it("fits Rust packages and edges pages to the byte budget and delivers oversized
   expect(mixedLast.page.rows.map((row) => row.name)).toEqual(["last"]);
   expect(mixedLast.coverage).toMatchObject({ total: 3, next_offset: null });
 
-  // Unavailable auditable_metadata still reports unavailable coverage.
   const unavailable = projectAnalysisView(
     parent({ ...report, auditable_metadata: null }),
     { kind: "rust", collection: "packages", offset: 0, limit: 10 },

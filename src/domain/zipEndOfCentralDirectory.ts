@@ -1,18 +1,15 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Classic ZIP EOCD fixed record and its format-defined comment limit. */
 export const ZIP_EOCD_BYTES = 22;
 export const ZIP_MAX_COMMENT_BYTES = 0xffff;
 
-/** Saturated classic directory fields defer to the Zip64 end record. */
 export const ZIP_CLASSIC_DIRECTORY_LIMITS = {
   count: 0xffff,
   size: 0xffffffff,
   offset: 0xffffffff,
 } as const;
 
-/** ZIP APPNOTE §§4.3.14–15. Shared fixed fields within the variable-size frame. */
 export const ZIP64_END = {
   signature: 0x06064b50,
   fixedBytes: 56,
@@ -34,7 +31,6 @@ export const ZIP64_LOCATOR = {
   totalDisksOffset: 16,
 } as const;
 
-/** Probe the declared record first, then the fixed record before the locator, even when the two offsets match. */
 export const zip64EndRecordOffsets = (declared: bigint, locator: number) => {
   const fallback = locator - ZIP64_END.fixedBytes;
   return [declared <= BigInt(fallback) ? Number(declared) : -1, fallback];
@@ -73,14 +69,11 @@ type Zip64DirectoryRecord = {
   readonly directoryOffset: bigint;
 };
 
-/** Observe one complete Zip64 end record inside its declared carrier. */
 export const readZip64DirectoryRecord = (
   reader: BinaryReader,
   offset: number,
   limit: number,
 ): Result<Zip64DirectoryRecord, "fixed-fields" | "signature" | "size"> => {
-  // The structural boundary is the locator. A positional reader only needs
-  // the fixed fields in memory; the extensible sector can remain unread.
   const room = limit - offset;
   if (
     offset < 0 ||
@@ -105,16 +98,12 @@ export const readZip64DirectoryRecord = (
   });
 };
 
-const EOCD_SIGNATURE = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const EOCD_SIGNATURE = 0x06054b50;
+const EOCD_SIGNATURE_BYTES = Buffer.alloc(4);
+EOCD_SIGNATURE_BYTES.writeUInt32LE(EOCD_SIGNATURE);
 
 export const ZIP_CLASSIC_DISK_OFFSETS = { disk: 4, directoryDisk: 6 } as const;
 
-/**
- * APPNOTE §§4.3.14–16 and §§4.4.19–20. The classic disk numbers can
- * defer to Zip64 only after a Zip64 end record has been located. The two
- * Zip64 layouts list 32-bit offsets and their required single-volume values.
- * The exported desktop reader consumes the same rules in Python.
- */
 export const ZIP_SINGLE_VOLUME = {
   classic: [0],
   zip64Classic: [0, 0xffff],
@@ -129,7 +118,6 @@ export const ZIP_SINGLE_VOLUME = {
 } as const;
 
 export interface ZipEndOfCentralDirectory {
-  /** Relative to the supplied byte window, which ends at the archive's end. */
   readonly offset: number;
   readonly disk: number;
   readonly directoryDisk: number;
@@ -140,7 +128,6 @@ export interface ZipEndOfCentralDirectory {
   readonly commentLength: number;
 }
 
-/** Whether the observed classic end record admits the selected single volume. */
 export const zipEndUsesSingleVolume = (
   {
     disk,
@@ -151,6 +138,15 @@ export const zipEndUsesSingleVolume = (
   const allowed: readonly number[] = ZIP_SINGLE_VOLUME[layout];
   return allowed.includes(disk) && allowed.includes(directoryDisk);
 };
+
+export const zipEndHasClassicDirectoryFields = (
+  end: ZipEndOfCentralDirectory,
+): boolean =>
+  zipEndUsesSingleVolume(end) &&
+  end.entriesOnDisk === end.totalEntries &&
+  end.totalEntries !== ZIP_CLASSIC_DIRECTORY_LIMITS.count &&
+  end.directorySize !== ZIP_CLASSIC_DIRECTORY_LIMITS.size &&
+  end.directoryOffset !== ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
 
 export const zip64LocatorUsesSingleVolume = ({
   disk,
@@ -166,11 +162,28 @@ export const zip64EndUsesSingleVolume = ({
   disk === ZIP_SINGLE_VOLUME.zip64End[0][1] &&
   directoryDisk === ZIP_SINGLE_VOLUME.zip64End[1][1];
 
-/**
- * Observe complete classic records whose declared comment ends this window,
- * latest first. Candidate recognition does not establish directory validity,
- * ambiguity policy, disk support, or the meaning of Zip64 sentinel fields.
- */
+export const readZipEndOfCentralDirectory = (
+  reader: BinaryReader,
+  offset: number,
+): ZipEndOfCentralDirectory | undefined => {
+  if (
+    offset < 0 ||
+    offset > reader.bytes.length - ZIP_EOCD_BYTES ||
+    reader.u32(offset) !== EOCD_SIGNATURE
+  )
+    return undefined;
+  return {
+    offset,
+    disk: reader.u16(offset + ZIP_CLASSIC_DISK_OFFSETS.disk),
+    directoryDisk: reader.u16(offset + ZIP_CLASSIC_DISK_OFFSETS.directoryDisk),
+    entriesOnDisk: reader.u16(offset + 8),
+    totalEntries: reader.u16(offset + 10),
+    directorySize: reader.u32(offset + 12),
+    directoryOffset: reader.u32(offset + 16),
+    commentLength: reader.u16(offset + 20),
+  };
+};
+
 export function* zipEndOfCentralDirectoryCandidates(
   bytes: Uint8Array,
 ): Generator<ZipEndOfCentralDirectory> {
@@ -185,22 +198,11 @@ export function* zipEndOfCentralDirectoryCandidates(
   );
   const reader = new BinaryReader(tail, true, "zip");
   for (let searchFrom = tail.length - ZIP_EOCD_BYTES; searchFrom >= 0;) {
-    const offset = tail.lastIndexOf(EOCD_SIGNATURE, searchFrom);
+    const offset = tail.lastIndexOf(EOCD_SIGNATURE_BYTES, searchFrom);
     if (offset < 0) break;
     searchFrom = offset - 1;
-    const commentLength = reader.u16(offset + 20);
-    if (offset + ZIP_EOCD_BYTES + commentLength !== tail.length) continue;
-    yield {
-      offset: earliest + offset,
-      disk: reader.u16(offset + ZIP_CLASSIC_DISK_OFFSETS.disk),
-      directoryDisk: reader.u16(
-        offset + ZIP_CLASSIC_DISK_OFFSETS.directoryDisk,
-      ),
-      entriesOnDisk: reader.u16(offset + 8),
-      totalEntries: reader.u16(offset + 10),
-      directorySize: reader.u32(offset + 12),
-      directoryOffset: reader.u32(offset + 16),
-      commentLength,
-    };
+    const end = readZipEndOfCentralDirectory(reader, offset);
+    if (end?.commentLength === tail.length - offset - ZIP_EOCD_BYTES)
+      yield { ...end, offset: earliest + offset };
   }
 }

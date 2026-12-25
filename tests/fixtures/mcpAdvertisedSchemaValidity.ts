@@ -13,36 +13,20 @@ import {
 } from "../../src/contracts/jsonSchemaKeywords.js";
 import { arrayItemSchemaError } from "./mcpClientSchemaConstraints.js";
 
-/** Advertised schema pair as a client receives it from `tools/list`. */
 interface AdvertisedToolSchemas {
   readonly name: string;
   readonly inputSchema: Record<string, unknown>;
   readonly outputSchema?: Record<string, unknown> | undefined;
 }
 
-/**
- * Validate registered schemas: Ajv's declared-dialect meta-schema and
- * reference resolution, then array `items`. Compiling catches a projection
- * that drops a referenced definition or leaves a local `$ref` without its
- * target, which a byte-budget assertion alone would not. Literal portability
- * belongs to the advertised dialect projection, so it is checked on the
- * schemas a served catalog lists, not here.
- */
 export function advertisedSchemaErrors(
   tools: readonly AdvertisedToolSchemas[],
 ): string[] {
-  // Reuse Ajv's meta-schema validators, then clear each root's reference
-  // namespace, including nested IDs, before validating the next schema.
   const ajv = new Ajv2020({
     strict: false,
     validateFormats: false,
     addUsedSchema: false,
-    // Keep shared definitions as compiled functions instead of expanding them
-    // at every reference, while still compiling every $ref target.
     inlineRefs: false,
-    // This check compiles schemas to detect invalid references but never runs
-    // their validators. Generated-code optimization adds substantial work here
-    // without checking another contract; actual SDK validators keep defaults.
     code: { optimize: false },
   });
   return tools.flatMap((tool) =>
@@ -71,7 +55,6 @@ export function advertisedSchemaErrors(
   );
 }
 
-/** Resolve a local JSON Pointer reference inside one schema document. */
 export function resolveReference(schema: unknown, reference: string): unknown {
   if (!reference.startsWith("#")) return undefined;
   let pointer: string;
@@ -94,7 +77,6 @@ export function resolveReference(schema: unknown, reference: string): unknown {
   return value;
 }
 
-/** Local `$ref` cycles in each advertised schema; clients reject recursion. */
 export function recursiveReferences(
   tools: readonly AdvertisedToolSchemas[],
 ): string[] {
@@ -123,7 +105,6 @@ export function recursiveReferences(
   );
 }
 
-/** Local `$ref`s in input schema positions, which some clients cannot resolve. */
 export function localInputReferences(
   tools: readonly AdvertisedToolSchemas[],
 ): string[] {

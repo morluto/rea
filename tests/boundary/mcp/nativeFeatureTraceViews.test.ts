@@ -2,8 +2,12 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import {
+  connectRetainedFacts,
+  createApplicationMcpHarness,
+} from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
@@ -24,6 +28,70 @@ const traceFixture = () => ({
   })),
   truncated: true,
   residual_unknowns: ["0x1010 owner unknown", "0x1020 owner unknown"],
+});
+
+it("delivers complete oversized native trace rows and follows the retained offsets", async () => {
+  const large = `oversized retained unknown: ${"x".repeat(ANALYSIS_VIEW_PAGE_BYTES)}`;
+  const unknowns = [
+    large,
+    ...Array.from(
+      { length: 40 },
+      (_, index) => `location ${index}: ${"x".repeat(31_000)}`,
+    ),
+  ];
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "rea-workflow", name: "REA workflow", version: "1" },
+    {
+      operation: "trace_feature",
+      parameters: { query: "goal", case_sensitive: false },
+      result: { ...traceFixture(), residual_unknowns: unknowns },
+      confidence: "derived",
+    },
+  );
+  const { client, session } = await connectRetainedFacts();
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = async (offset: number) => {
+    const response = parseEvidence(
+      await callStructured(client, "inspect_analysis_view", {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: {
+          kind: "native-feature-trace",
+          collection: "unknowns",
+          offset,
+          limit: unknowns.length,
+        },
+      }),
+    );
+    const page = analysisViewResultSchema.parse(response.normalized_result);
+    if (
+      page.kind !== "native-feature-trace" ||
+      page.items.collection !== "unknowns"
+    )
+      throw new Error("Expected retained trace unknowns page");
+    expect(page.parent_evidence_id).toBe(parent.evidence_id);
+    expect(page.coverage.total).toBe(unknowns.length);
+    return { ...page, items: page.items };
+  };
+  const first = await read(0);
+  expect(first.items.rows).toEqual([{ source_index: 0, value: large }]);
+  expect(first.coverage.next_offset).toBe(1);
+
+  const middle = await read(first.coverage.next_offset!);
+  const next = middle.coverage.next_offset;
+  if (next === null) throw new Error("Expected another byte-limited page");
+  expect(next).toBe(1 + middle.items.rows.length);
+  const last = await read(next);
+  expect(last.coverage).toMatchObject({ next_offset: null, exhausted: true });
+  for (const page of [middle, last])
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+  expect([
+    ...first.items.rows,
+    ...middle.items.rows,
+    ...last.items.rows,
+  ]).toEqual(unknowns.map((value, source_index) => ({ value, source_index })));
 });
 
 it.each(["compact"] as const)(

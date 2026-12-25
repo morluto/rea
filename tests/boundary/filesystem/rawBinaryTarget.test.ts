@@ -154,7 +154,6 @@ describe("raw-binary admission", () => {
 
 describe("M-profile raw-binary admission", () => {
   const image = () => {
-    // A 256-byte header, then a vector table: initial SP and an odd Reset.
     const bytes = Buffer.alloc(0x200);
     bytes.writeUInt32LE(0x20042000, 0x100);
     bytes.writeUInt32LE(0x100001f7, 0x104);

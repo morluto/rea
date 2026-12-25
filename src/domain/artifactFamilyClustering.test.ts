@@ -30,20 +30,10 @@ interface FixtureOptions {
     readonly path: string;
     readonly sha: string;
   }[];
-  /** Declare more graph members than are present, as a truncated inventory does. */
   readonly declareExtraNodes?: number;
-  /** Declare child coverage the producer could not observe. */
   readonly coverageStatus?: "complete" | "unknown";
-  /** A directory root has no bytes of its own, so its digest is graph-derived. */
   readonly rootFormat?: "file" | "directory";
-  /** The manifest's own root-format declaration, independent of the node. */
-  /**
-   * The manifest's root format, which the parser also requires from the
-   * Evidence subject and the root occurrence. The root node stays `file`, so the
-   * two producer facts disagree the way a hand-built record could.
-   */
   readonly manifestRootFormat?: "file" | "directory";
-  /** Producer classification for child nodes; identity commits to the digest. */
   readonly childFormat?: "file" | "zip";
   readonly coverageScope?: "root" | "container-entries";
   readonly limitations?: readonly string[];
@@ -55,7 +45,6 @@ const provider = {
   version: "1",
 } as const;
 
-/** One deterministic inventory page in the producer's own shape. */
 const inventory = (options: FixtureOptions) => {
   const rootArtifactId = artifactIdForContent(options.rootSha);
   const nodes: ArtifactNode[] = [
@@ -133,7 +122,6 @@ const inventory = (options: FixtureOptions) => {
       limitations: [],
     });
     edges.push({
-      // The parser recomputes this id from the edge and its occurrence.
       edge_id: artifactEdgeId(
         {
           parent_artifact_id: rootArtifactId,
@@ -252,8 +240,6 @@ describe("clusterArtifactFamilies", () => {
       member("delta", { rootSha: close }),
     ]);
 
-    // The id is advertised identity: two different byte families whose full
-    // digests share a truncated prefix must stay distinguishable by it.
     expect(result.families.map(({ family_id }) => family_id)).toEqual([
       `root-${sha("a")}`,
       `root-${close}`,
@@ -293,8 +279,6 @@ describe("clusterArtifactFamilies", () => {
       member("gamma", { rootSha: sha("b") }),
     ]);
 
-    // Default minimum is every member, so a two-of-three overlap is reported
-    // separately rather than silently dropped or promoted to shared.
     expect(result.shared_members).toHaveLength(0);
     expect(result.partially_shared_members).toHaveLength(1);
     expect(
@@ -333,8 +317,6 @@ describe("clusterArtifactFamilies", () => {
       ["alpha", "incomplete-inventory"],
       ["beta", "incomplete-inventory"],
     ]);
-    // Incomplete peers remain unplaced, but their observed root bytes still
-    // corroborate gamma. Unknown contents cannot establish uniqueness.
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);
     expect(result.summary.members_without_family).toBe(1);
     expect(
@@ -372,9 +354,6 @@ describe("clusterArtifactFamilies", () => {
   it("keeps a member whose declared child coverage is unknown unplaced", () => {
     const result = cluster([
       member("alpha", { rootSha: sha("a") }),
-      // Every observed node is listed and the counts match, but the producer
-      // declares the children incomplete: a universal Mach-O on a host with no
-      // slice adapter. Identical root digests still do not make a family.
       member("beta", { rootSha: sha("a"), coverageStatus: "unknown" }),
     ]);
 
@@ -400,8 +379,6 @@ describe("clusterArtifactFamilies member index and root identity", () => {
       { sharedMemberMinimum: 2 },
     );
 
-    // A label is caller text and may repeat, so the count follows the members
-    // and never collapses two of them into one shared observation.
     expect(result.shared_members).toHaveLength(1);
     expect(result.shared_members[0]?.member_count).toBe(2);
     expect(result.shared_members[0]?.observations).toHaveLength(2);
@@ -414,8 +391,6 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     const beta = member("beta", { rootSha: sha("b") });
     const result = cluster([alpha, beta]);
 
-    // Two unrelated roots have no family row, so the index must carry the
-    // provenance on its own for a caller that also has no bundle.
     expect(result.families).toHaveLength(0);
     expect(result.unique_members).toHaveLength(2);
     expect(result.unique_members[0]?.observations).toEqual([
@@ -432,15 +407,11 @@ describe("clusterArtifactFamilies member index and root identity", () => {
       member("beta", { rootSha: sha("a"), rootFormat: "directory" }),
     ]);
 
-    // A directory root has no bytes: its digest covers member names and child
-    // identities, and unread entries such as symlink targets are not committed.
-    // The members stay compared and counted, but never called byte-identical.
     expect(result.families).toHaveLength(0);
     expect(result.status).toBe("partitioned");
     expect(result.summary.members_without_byte_root_digest).toBe(2);
     expect(result.coverage.members_without_byte_root_digest).toBe(2);
     expect(result.coverage.nodes_without_byte_identity).toBe(2);
-    // A directory node is excluded from the index rather than claimed shared.
     expect(result.shared_members).toHaveLength(0);
     expect(result.unique_members).toHaveLength(0);
     expect(
@@ -456,9 +427,6 @@ describe("clusterArtifactFamilies member index and root identity", () => {
   });
 
   it("refuses byte identity when the manifest declares a directory root", () => {
-    // Subject and manifest agree (the parser enforces that pair), while the root
-    // node reports a byte format: the two root-format facts disagree, so the
-    // identity stays unresolved rather than aligned.
     const result = cluster([
       member("alpha", {
         rootSha: sha("a"),
@@ -470,14 +438,9 @@ describe("clusterArtifactFamilies member index and root identity", () => {
       }),
     ]);
 
-    // The manifest and the root node are independent producer facts. When the
-    // manifest says the root is a directory, its digest is graph-derived even if
-    // the node carries another format, so nothing is claimed byte-identical.
     expect(result.families).toHaveLength(0);
     expect(result.status).toBe("partitioned");
     expect(result.summary.members_without_byte_root_digest).toBe(2);
-    // The member index keeps the same verdict as the family path: no row may
-    // carry the graph-derived digest, and both observations stay counted.
     expect(result.shared_members).toHaveLength(0);
     expect(result.coverage.nodes_without_byte_identity).toBe(2);
   });
@@ -498,8 +461,6 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     const reversed = cluster([...members].reverse());
 
     const child = forward.shared_members.find((row) => row.sha256 === sha("c"));
-    // Identity commits only to the digest, so both classifications survive
-    // instead of the first member's classification winning by input order.
     expect(child?.formats).toEqual(["file", "zip"]);
     expect(
       forward.shared_members.find((row) => row.sha256 === sha("a"))?.formats,
@@ -581,7 +542,6 @@ describe("clusterArtifactFamilies coverage and paging", () => {
       member("beta", { rootSha: sha("a"), coverageScope: "container-entries" }),
     ]);
 
-    // A 1-1 tie has no majority, so code-point order must not pick a winner.
     expect(result.coverage.member_scope).toBeNull();
     expect(result.status).toBe("unknown");
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);
@@ -595,7 +555,6 @@ describe("clusterArtifactFamilies coverage and paging", () => {
         item.includes("with no strict majority"),
       ),
     ).toBe(true);
-    // No scope was settled, so every complete member sits outside it.
     expect(result.summary.members_outside_member_scope).toBe(2);
   });
 
@@ -609,10 +568,6 @@ describe("clusterArtifactFamilies coverage and paging", () => {
       }),
     ]);
 
-    // Nothing is clustered here either, but a graph-derived root digest is a
-    // producer fact about an inventory this call read: it is counted and stated
-    // rather than published as an exact zero or dropped with the
-    // scope-dependent claims.
     expect(result.coverage.member_scope).toBeNull();
     expect(result.status).toBe("unknown");
     expect(result.summary.members_without_byte_root_digest).toBe(2);
@@ -649,8 +604,6 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     const unplaced = result.unplaced_members;
     expect(unplaced[0]?.label).toBe("gamma");
     expect(result.status).toBe("partial");
-    // Scope and completeness are separate facts: gamma declares a complete
-    // inventory and still sits outside the scope this call clustered over.
     expect(result.summary.members_with_complete_inventory).toBe(3);
     expect(result.summary.members_with_unknown_inventory).toBe(0);
     expect(result.summary.members_outside_member_scope).toBe(1);
@@ -661,8 +614,6 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     const result = cluster([
       member("alpha", { rootSha: sha("a") }),
       member("beta", { rootSha: sha("a") }),
-      // An incomplete minority-scope member is explained by its own inventory
-      // declaration, not by the scope count.
       member("gamma", {
         rootSha: sha("b"),
         coverageScope: "container-entries",
@@ -692,11 +643,8 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     expect(result.families).toHaveLength(1);
     expect(result.summary.families).toBe(2);
     expect(result.summary.families_returned).toBe(1);
-    // The page states its own slice so a consumer of the result alone can tell
-    // which family rows it saw.
     expect(result.coverage.families_offset).toBe(1);
     expect(result.coverage.families_limit).toBe(1);
-    // Default minimum is all four members, so both pairs are partially shared.
     expect(result.partially_shared_members).toHaveLength(2);
     expect(result.shared_members).toHaveLength(0);
   });

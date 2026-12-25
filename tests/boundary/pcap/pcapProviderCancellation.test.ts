@@ -30,8 +30,6 @@ vi.mock("../../../src/pcap/PcapNativeBound.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../src/pcap/PcapNativeBound.js")
   >()),
-  // Exercise the provider's capture consumer with real owned children on hosts
-  // where its production native bound is unavailable (including macOS).
   preparePcapNativeBound: async () => ({ nativeBound: {}, limitations: [] }),
 }));
 
@@ -109,6 +107,7 @@ const fixture = async (
     };
   };
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,
@@ -126,8 +125,6 @@ const fixture = async (
   return { provider, root, capture, cleanupAttempts: () => cleanupAttempts };
 };
 
-// The tshark version probe's owned process cleanup fails once, and the tool's
-// bytes appear changed when the probe re-reads it after the run.
 const probeCleanupFixture = async (rereadCloseFailure = false) => {
   const root = await createTestTempDirectory("rea-pcap-probe-cleanup-");
   const tools = await writeTools(root, "complete");
@@ -155,7 +152,6 @@ const probeCleanupFixture = async (rereadCloseFailure = false) => {
     const snapshot = await readStableArtifact(...args);
     if (args[0] !== tshark) return snapshot;
     tsharkReads += 1;
-    // Reads: identity capture, pre-run check, post-run check.
     if (tsharkReads !== 3) return snapshot;
     if (!rereadCloseFailure) return { ...snapshot, sha256: "0".repeat(64) };
     const resource = `executable-read:${tshark}`;
@@ -167,6 +163,7 @@ const probeCleanupFixture = async (rereadCloseFailure = false) => {
     });
   };
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,
@@ -349,8 +346,6 @@ it("active cancellation stays primary through retained command and snapshot clea
       ),
     ).toBe(true);
     expect(cleanupAttempts()).toBe(2);
-    // The next close releases the command but the deliberately denied snapshot
-    // close leaves only that exact owner in the first close error.
     await expect(provider.close()).rejects.toMatchObject({
       cleanupIncomplete: true,
     });

@@ -17,7 +17,6 @@ interface MatchInput {
   readonly reason: string;
 }
 
-/** One request owns pairing state; ambiguous components never expand into pair products. */
 class InventoryMatcher {
   readonly consumed = new Set<MatchingFunction>();
   readonly matches: NativeFunctionMatch[] = [];
@@ -53,7 +52,6 @@ class InventoryMatcher {
     for (const [key, left] of groups[0]) {
       await this.checkpoint();
       const right = groups[1].get(key);
-      // Global multiplicity still matters after a different symbol consumes an alias.
       if (
         left.length !== 1 ||
         right?.length !== 1 ||
@@ -145,7 +143,6 @@ class InventoryMatcher {
   }
 }
 
-/** Match only exact unique facts, preserving every occurrence and all candidate ambiguity. */
 export const matchFunctionInventories = async (
   left: readonly MatchingFunction[],
   right: readonly MatchingFunction[],

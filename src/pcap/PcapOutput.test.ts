@@ -204,7 +204,6 @@ it("counts IPv6 endpoints once per packet and preserves every examined fact", as
 });
 
 it("orders equal-count endpoints and protocols by code point, not host locale", async () => {
-  // Locale collation puts "fe80::1" first and, under da-DK, "aarp" after "zz".
   const result = await readTsharkFields(
     capture([
       { "ipv6.src": ["fe80::1"], "frame.protocols": ["eth:llc:zz"] },
@@ -349,8 +348,6 @@ it("refuses dense JSON before its expanded graph exceeds the decoding budget", a
 });
 
 it("refuses packet facts above the retained-fact budget with its value", async () => {
-  // Each distinct endpoint charges 192 bytes plus twice its length, so 80,000
-  // short endpoints (about 2 MiB of JSON) exceed the 16 MiB budget.
   const sources = Array.from({ length: 80_000 }, (_, index) =>
     String(index).padStart(16, "0"),
   );
@@ -420,37 +417,37 @@ it("includes decoded HTTP/2 URIs with shared credential handling and reports unr
   ).toBe(true);
 });
 
-// Extracted unchanged frame, DNS and raw DNS fields from Wireshark 4.4.19
-// -T json -x --no-duplicate-keys -J "frame ip ipv6 dns tls http http2".
-// Locally generated five-frame capture: UDP, multiple TCP PDUs and reassembly.
-// Other protocol trees and packet metadata are omitted; no external traffic.
-it("parses recorded Wireshark raw trees without merging display-colliding names", async () => {
-  const output = await readFile(
-    new URL("../../tests/fixtures/pcap/dns-raw-tree.json", import.meta.url),
-    "utf8",
-  );
-  const result = await readTsharkFields(output);
-  expect(result.packetCount).toBe(5);
-  expect(result.dnsQueries).toEqual([
-    {
-      query: "a.b.example",
-      query_labels_hex: ["612e62", "6578616d706c65"],
-      response_addresses: ["192.0.2.9"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b.example",
-      query_labels_hex: ["61", "62", "6578616d706c65"],
-      response_addresses: ["192.0.2.9"],
-      response_address_count: 1,
-    },
-  ]);
-  expect(result.partial).toBe(false);
-});
+it.each([
+  { version: "4.4.19", recording: "dns-raw-tree.json" },
+  { version: "5.0.1", recording: "dns-raw-tree-5.0.1.json" },
+])(
+  "parses recorded Wireshark $version raw trees without merging display-colliding names",
+  async ({ recording }) => {
+    const output = await readFile(
+      new URL(`../../tests/fixtures/pcap/${recording}`, import.meta.url),
+      "utf8",
+    );
+    const result = await readTsharkFields(output);
+    expect(result.packetCount).toBe(5);
+    expect(result.dnsQueries).toEqual([
+      {
+        query: "a.b.example",
+        query_labels_hex: ["612e62", "6578616d706c65"],
+        response_addresses: ["192.0.2.9"],
+        response_address_count: 1,
+      },
+      {
+        query: "a.b.example",
+        query_labels_hex: ["61", "62", "6578616d706c65"],
+        response_addresses: ["192.0.2.9"],
+        response_address_count: 1,
+      },
+    ]);
+    expect(result.partial).toBe(false);
+  },
+);
 
 it("shares the decoded-graph allowance across base and DNS acquisitions", async () => {
-  // Each graph is individually within 128 MiB using the decoder's conservative
-  // source expansion accounting; together they must fail before the second parse.
   const padding = Array<string>(360_000).fill("");
   const base = capture([{ padding }]);
   const dns = JSON.stringify([

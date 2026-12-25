@@ -22,12 +22,21 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import { isZlibOutputLimitError } from "./XarInflate.js";
 
 export const CPIO_ODC_MAGIC = "070707";
 export const CPIO_ODC_HEADER_BYTES = 76;
 export const PBZX_MAGIC = Buffer.from("pbzx");
 export const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
+
+const CPIO_ODC_MAGIC_BYTES = Buffer.from(CPIO_ODC_MAGIC);
+const hasOdcMagic = (bytes: Buffer): boolean =>
+  bytes.subarray(0, CPIO_ODC_MAGIC_BYTES.length).equals(CPIO_ODC_MAGIC_BYTES);
+const endsInsideMagic = (bytes: Buffer, magic: Buffer): boolean =>
+  bytes.length > 0 &&
+  bytes.length < magic.length &&
+  magic.subarray(0, bytes.length).equals(bytes);
 
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
@@ -53,13 +62,12 @@ export type PayloadCompression = (typeof CPIO_COMPRESSIONS)[number];
 export const detectPayloadCompression = (bytes: Buffer): PayloadCompression => {
   if (bytes.length >= 4 && bytes.subarray(0, 4).equals(PBZX_MAGIC))
     return "pbzx";
-  if (bytes.length >= 2 && bytes.subarray(0, 2).equals(GZIP_MAGIC))
-    return "gzip-cpio-odc";
   if (
-    bytes.length >= CPIO_ODC_MAGIC.length &&
-    bytes.subarray(0, CPIO_ODC_MAGIC.length).toString("ascii") ===
-      CPIO_ODC_MAGIC
+    bytes.subarray(0, GZIP_MAGIC.length).equals(GZIP_MAGIC) ||
+    endsInsideMagic(bytes, GZIP_MAGIC)
   )
+    return "gzip-cpio-odc";
+  if (hasOdcMagic(bytes) || endsInsideMagic(bytes, CPIO_ODC_MAGIC_BYTES))
     return "cpio-odc";
   return "unsupported";
 };
@@ -70,7 +78,7 @@ const octalField = (
   width: number,
   field: string,
 ): Result<number, MacosPkgParseError> => {
-  const text = header.subarray(start, start + width).toString("ascii");
+  const text = header.toString("latin1", start, start + width);
   if (!/^[0-7]+$/u.test(text))
     return err(
       malformedInput(MACOS_PKG_FORMAT, `cpio odc ${field} is not octal`, {
@@ -112,7 +120,6 @@ interface LinkRecord {
   readonly linkCount: number;
 }
 
-/** pkgbuild can give an AppleDouble header file the same inode as its data file. */
 const hasAppleDoubleHeader = (contents: Buffer | null): boolean => {
   if (contents === null || contents.length < 26) return false;
   const reader = new BinaryReader(contents, false, MACOS_PKG_FORMAT);
@@ -174,15 +181,12 @@ const resolveLinkGroup = (
   return aliasBytes;
 };
 
-/** All records in a run share the inode's link count, mode and ownership. */
 const resolveLinkRun = (
   members: CpioMember[],
   run: readonly LinkMember[],
   metadataFor: ReadonlySet<string>,
 ): number => {
   const count = run[0]!.linkCount;
-  // A header whose sibling is absent makes the subsequent group boundaries
-  // uncertain, but cannot move a boundary already completed before it.
   const orphan = run.findIndex((record) => record.metadataHeader);
   const prefix = orphan < 0 ? run : run.slice(0, orphan);
   if (orphan >= 0) withholdEmptyLinks(members, run.slice(orphan + 1));
@@ -195,8 +199,6 @@ const resolveLinkRun = (
       const sidecars = new Set(possibleMetadata);
       data = prefix.filter((record) => !sidecars.has(record));
       const names = new Set(data.map(({ name }) => name));
-      // Empty ._ files can also be ordinary hard links. With inode reuse,
-      // the same headers can encode two different assignments of file bytes.
       if (
         data.length !== count ||
         names.size !== data.length ||
@@ -206,8 +208,6 @@ const resolveLinkRun = (
           ({ base }) => !names.has(base!) || metadataFor.has(base!),
         )
       ) {
-        // Groups completed before the first possible sidecar have the same
-        // boundary under either interpretation.
         const firstOptional = prefix.indexOf(possibleMetadata[0]!);
         const boundary = firstOptional - (firstOptional % count);
         if (data.some(({ index }) => members[index]!.size > 0))
@@ -284,18 +284,11 @@ const resolveHardLinks = (
 };
 
 export interface CpioOdcPrefix {
-  /** Members read completely before the archive ended or failed. */
   readonly members: readonly CpioMember[];
-  /** Logical bytes exposed through resolved hard-link aliases. */
   readonly aliasBytes: number;
-  /** The parse failure, or null when the trailer and padding were valid. */
   readonly failure: MacosPkgParseError | null;
 }
 
-/**
- * Parse an uncompressed odc (`070707`) cpio archive, keeping every member read
- * before a damaged or missing tail alongside the reason parsing stopped.
- */
 export const parseCpioOdcPrefix = (
   bytes: Buffer,
   remainingMembers: number = MACOS_PKG_MAX_CPIO_MEMBERS,
@@ -307,8 +300,6 @@ export const parseCpioOdcPrefix = (
   const members: CpioMember[] = [];
   const hardLinks = new Map<string, LinkRecord[]>();
   const finish = (failure: CpioOdcPrefix["failure"]): CpioOdcPrefix => {
-    // Some writers store a hard-linked body only once. Resolve aliases
-    // within this archive, sharing the retained byte buffer.
     let aliasBytes = 0;
     for (const records of hardLinks.values())
       aliasBytes += resolveHardLinks(members, records);
@@ -329,8 +320,7 @@ export const parseCpioOdcPrefix = (
         }),
       );
     const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
-    const magic = header.subarray(0, 6).toString("ascii");
-    if (magic !== CPIO_ODC_MAGIC)
+    if (!hasOdcMagic(header))
       return finish(
         malformedInput(
           MACOS_PKG_FORMAT,
@@ -408,8 +398,6 @@ export const parseCpioOdcPrefix = (
             },
           ),
         );
-      // Writers may pad the last output block with zeros. Other bytes are
-      // outside the archive we inventoried, even if they form another cpio.
       let offset = cursor;
       while (offset < bytes.length && bytes[offset] === 0) offset++;
       if (offset < bytes.length)
@@ -489,17 +477,6 @@ export const parseCpioOdcPrefix = (
   }
 };
 
-/**
- * Parse an uncompressed odc (`070707`) cpio archive. Member bytes are retained
- * only for files and symlink targets so the reader can hash/extract them.
- */
-export const parseCpioOdc = (
-  bytes: Buffer,
-): Result<readonly CpioMember[], MacosPkgParseError> => {
-  const parsed = parseCpioOdcPrefix(bytes);
-  return parsed.failure === null ? ok(parsed.members) : err(parsed.failure);
-};
-
 const cpioArchiveLimit = (maximum: number): MacosPkgParseError =>
   macosPkgLimitFailure(
     `cpio archive exceeds the ${String(maximum)}-byte decode allowance; raise artifact_limits.expanded_bytes to admit larger Scripts/Payload archives`,
@@ -507,11 +484,6 @@ const cpioArchiveLimit = (maximum: number): MacosPkgParseError =>
     "cpio",
   );
 
-/**
- * Inflates a gzip member without producing more than `maximum` bytes. Callers
- * that share an aggregate expansion budget pass what remains of it, so the
- * decoded size is accounted for before the output is allocated.
- */
 const gunzipBounded = (
   bytes: Buffer,
   maximum: number = MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
@@ -531,6 +503,14 @@ const gunzipBounded = (
           "gzip",
         ),
       );
+    if (reportedSystemCode(cause) === "Z_BUF_ERROR")
+      return err(
+        truncatedInput(
+          MACOS_PKG_FORMAT,
+          "gzip payload is truncated before the gzip stream ends",
+          { field: "gzip", cause },
+        ),
+      );
     return err(
       malformedInput(MACOS_PKG_FORMAT, `gzip payload is not valid gzip data`, {
         field: "gzip",
@@ -545,7 +525,6 @@ export interface ArchiveInventory {
   readonly members: readonly CpioMember[];
   readonly decodedBytes: number;
   readonly aliasBytes: number;
-  /** Set when members were read but the archive tail was damaged. */
   readonly partialFailure: MacosPkgParseError | null;
 }
 
@@ -554,8 +533,6 @@ const inventoryParsedArchive = (
   parsed: CpioOdcPrefix,
   decodedBytes: number,
 ): Result<ArchiveInventory, MacosPkgParseError> => {
-  // A failure before any complete member has nothing to keep; otherwise the
-  // members read safely stay in the inventory next to the refusal.
   if (parsed.failure !== null && parsed.members.length === 0)
     return err(parsed.failure);
   return ok({
@@ -567,11 +544,6 @@ const inventoryParsedArchive = (
   });
 };
 
-/**
- * Inventories a Scripts or Payload archive. `maximum` caps the decoded cpio
- * bytes; `decodedBytes` reports what the decode produced so a caller can
- * charge it against a shared budget.
- */
 export const inventoryCompressedArchive = (
   bytes: Buffer,
   maximum: number = MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,

@@ -1,5 +1,4 @@
-import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
-import type { JsonValue } from "../jsonValue.js";
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
@@ -26,7 +25,6 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES,
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -45,7 +43,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Exact filters intersect; empty arrays select none. Offsets count matching rows. */
 export const goBinaryViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,
@@ -141,7 +138,6 @@ export const readGoMetadataReport = createMetadataReportReader(
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
 
-/** Unknowns owned by the Go build-information view. Other projections reuse them. */
 export const goBinaryUnknowns = (
   report: GoBinary,
 ): {
@@ -178,7 +174,6 @@ export const goBinaryUnknowns = (
   return { required, values };
 };
 
-/** Query the existing metadata owner's facts; never reopen or reinterpret a file. */
 export const projectGoBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -262,8 +257,6 @@ export const projectGoBinaryView = (
           }),
     });
   }
-  const indices = filterSet(view.indices);
-  const fields = filterSet<string>(view.fields);
   const projectPage = <
     Request extends z.output<typeof goBinaryViewRequestSchema>,
     Source extends Record<string, unknown>,
@@ -273,6 +266,7 @@ export const projectGoBinaryView = (
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
+    const fields = filterSet<string>(rows === null ? undefined : view.fields);
     const selectedFields =
       fields === undefined
         ? fieldKeys
@@ -298,17 +292,12 @@ export const projectGoBinaryView = (
                 index,
                 ...pickFields(row, selectedFields),
               }),
-              candidateIndices: indices,
+              candidateIndices: filterSet(request.indices),
             },
             pageEnvelope,
             `Go ${collection}`,
           );
-    // Empty and single-row fallback pages still need room for their metadata.
-    if (
-      items.length <= 1 &&
-      viewPageBytesWithDigest({ ...pageEnvelope, coverage } as JsonValue) >
-        ANALYSIS_VIEW_PAGE_BYTES
-    )
+    if (fallbackEnvelopeTooLarge(items.length, pageEnvelope, coverage))
       return analysisViewPageTooLarge(
         parent.evidenceId,
         "The Go view exceeds the page byte allowance before adding any rows.",

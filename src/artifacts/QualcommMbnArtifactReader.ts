@@ -1,4 +1,7 @@
-import type { QualcommMbnMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
+import {
+  qualcommMbnHeaderMetadataSchema,
+  type QualcommMbnMetadata,
+} from "../domain/formatMetadata/firmwareMetadata.js";
 import { boundedList } from "../domain/boundedList.js";
 import {
   QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT,
@@ -10,10 +13,7 @@ import {
   type QualcommMbnLegacyInspection,
   type QualcommMbnRanges,
 } from "../domain/qualcommMbnImage.js";
-import {
-  ArtifactReaderFailure,
-  malformedArtifact,
-} from "../resources/index.js";
+import { malformedArtifact, truncatedArtifact } from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -23,25 +23,12 @@ import { readQualcommMbnInspection } from "./QualcommMbnLocation.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * Inventory a Qualcomm MBN image's header, code (or ELF hash table),
- * signature, certificate chain and metadata regions as stored byte ranges.
- * Signatures are located, never verified.
- */
 export class QualcommMbnArtifactReader extends PositionalArtifactReader<QualcommMbnMetadata> {
   override readonly format = "qualcomm-mbn" as const;
+  protected override readonly malformedEntryLabel = "Qualcomm MBN region";
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "Qualcomm MBN", admitted);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "qualcomm-mbn",
-      `Qualcomm MBN region ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(
@@ -55,13 +42,23 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
         readFileHandleRange(handle, offset, length, assertActive),
       fileSize,
     );
+    if (inspection.kind === "truncated")
+      throw truncatedArtifact(
+        "qualcomm-mbn",
+        `Qualcomm MBN header needs ${String(inspection.requiredBytes)} bytes. The file holds ${String(inspection.availableBytes)}`,
+        {
+          offset: 0,
+          field: "header",
+          availableBytes: inspection.availableBytes,
+          requiredBytes: inspection.requiredBytes,
+        },
+      );
     if (inspection.kind === "unrecognized")
       throw malformedArtifact(
         "qualcomm-mbn",
         `Qualcomm MBN header: ${inspection.detail}`,
         { offset: 0, field: "header" },
       );
-    // Classification admits an ELF image only for its hash segment.
     if (inspection.kind === "elf" && inspection.hashSegment === null)
       throw malformedArtifact(
         "qualcomm-mbn",
@@ -100,51 +97,44 @@ const regionEntry = ({
   adapterKey: `qualcomm-mbn:${name}`,
 });
 
-const rangeOf = (
-  range: QualcommMbnByteRange,
-): { offset: number; length: number } => ({
-  offset: range.offset,
-  length: range.length,
-});
-
 const headerMetadata = (
   header: QualcommMbnHeader,
   ranges: QualcommMbnRanges,
-): NonNullable<QualcommMbnMetadata["header"]> => ({
-  version: header.version,
-  header_bytes: header.headerBytes,
-  image_id: header.imageId,
-  image_source: header.imageSource,
-  image_source_name: header.imageSourceName,
-  image_destination: header.imageDestination,
-  image_size: header.imageSize,
-  code_size: header.codeSize,
-  signature_pointer: header.signaturePointer,
-  signature_size: header.signatureSize,
-  certificate_chain_pointer: header.certificateChainPointer,
-  certificate_chain_size: header.certificateChainSize,
-  common_metadata_size: header.commonMetadataSize,
-  metadata0_size: header.metadata0Size,
-  qti_signature_size: header.qtiSignatureSize,
-  metadata1_size: header.metadata1Size,
-  qti_certificate_chain_size: header.qtiCertificateChainSize,
-  ranges: {
-    header: rangeOf(ranges.header),
-    code: rangeOf(ranges.code),
-    signature: rangeOf(ranges.signature),
-    certificate_chain: rangeOf(ranges.certificateChain),
-    qti_signature:
-      ranges.qtiSignature === null ? null : rangeOf(ranges.qtiSignature),
-    qti_certificate_chain:
-      ranges.qtiCertificateChain === null
-        ? null
-        : rangeOf(ranges.qtiCertificateChain),
-    common_metadata:
-      ranges.commonMetadata === null ? null : rangeOf(ranges.commonMetadata),
-    metadata0: ranges.metadata0 === null ? null : rangeOf(ranges.metadata0),
-    metadata1: ranges.metadata1 === null ? null : rangeOf(ranges.metadata1),
-  },
-});
+): NonNullable<QualcommMbnMetadata["header"]> =>
+  qualcommMbnHeaderMetadataSchema.parse({
+    version: header.version,
+    header_bytes: header.headerBytes,
+    image_id: header.imageId,
+    image_source: header.imageSource,
+    image_source_name: header.imageSourceName,
+    image_destination: header.imageDestination,
+    image_size: header.imageSize,
+    code_size: header.codeSize,
+    signature_pointer: header.signaturePointer,
+    signature_size: header.signatureSize,
+    certificate_chain_pointer: header.certificateChainPointer,
+    certificate_chain_size: header.certificateChainSize,
+    ...(header.commonMetadataSize === null
+      ? {}
+      : { common_metadata_size: header.commonMetadataSize }),
+    metadata0_size: header.metadata0Size,
+    qti_signature_size: header.qtiSignatureSize,
+    metadata1_size: header.metadata1Size,
+    qti_certificate_chain_size: header.qtiCertificateChainSize,
+    ranges: {
+      header: ranges.header,
+      code: ranges.code,
+      signature: ranges.signature,
+      certificate_chain: ranges.certificateChain,
+      qti_signature: ranges.qtiSignature,
+      qti_certificate_chain: ranges.qtiCertificateChain,
+      ...(ranges.commonMetadata === null
+        ? {}
+        : { common_metadata: ranges.commonMetadata }),
+      metadata0: ranges.metadata0,
+      metadata1: ranges.metadata1,
+    },
+  });
 
 const metadataOf = (
   inspection: QualcommMbnLegacyInspection | QualcommMbnElfInspection,

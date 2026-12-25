@@ -39,11 +39,9 @@ import { boundedList } from "../boundedList.js";
 
 const HEADLINE_TEXT_LIMIT = 512;
 
-/** Compact pickle facts: per-callable groups stay inline; every reference stays in complete Evidence. */
 const pickleSummarySchema = pickleSchema
   .omit({ references: true, opcodes: true })
   .extend({ reference_count: z.number().int().nonnegative() });
-/** Archive records are one per storage; the summary previews the first ones and counts the rest. */
 const SUMMARY_RECORD_LIMIT = 16;
 const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
   storage_count: z.number().int().nonnegative(),
@@ -182,15 +180,7 @@ export const modelArtifactViewContextSchema = z.strictObject({
   source_coverage: modelArtifactObjectSchema.shape.coverage,
 });
 
-type Checked = {
-  report: ModelArtifact;
-  summary: z.infer<typeof modelArtifactSummarySchema>;
-  model: z.infer<typeof modelContextSchema>;
-  names: Map<string, number>;
-  keys: Map<string, number>;
-  typeIndices: Map<string, number>;
-};
-const buildChecked = (report: ModelArtifact): Checked => {
+const buildChecked = (report: ModelArtifact) => {
   const summary = summarizeModel(report);
   const {
     artifact: _artifact,
@@ -198,20 +188,19 @@ const buildChecked = (report: ModelArtifact): Checked => {
     limitations: _limitations,
     ...model
   } = summary;
-  return {
-    report,
-    summary,
-    model,
-    typeIndices: new Map(
-      report.totals.by_type.map((row, index) => [row.type, index]),
-    ),
-    names: new Map(report.tensors.map((row) => [row.name, row.index])),
-    keys: new Map(report.metadata.map((row) => [row.key, row.index])),
-  };
+  return { report, summary, model };
 };
+const buildNameIndexes = (report: ModelArtifact) => ({
+  types: new Map(report.totals.by_type.map((row, index) => [row.type, index])),
+  tensors: new Map(report.tensors.map((row) => [row.name, row.index])),
+  metadata: new Map(report.metadata.map((row) => [row.key, row.index])),
+});
+const cachedNameIndexes = cachedImmutableJsonIndex(buildNameIndexes);
 const checked = cachedImmutableJsonIndex(buildChecked);
 const readReport = createAnalysisViewResultReader(modelArtifactSchema);
-const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
+const read = (
+  parent: AnalysisViewParent,
+): Result<ReturnType<typeof buildChecked>, AnalysisError> => {
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -223,7 +212,6 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
   return ok(checked(report) ?? buildChecked(report));
 };
 
-/** Historical pages never reopen weights or report a scoped header digest as full-file identity. */
 export const projectModelArtifactView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -237,7 +225,7 @@ export const projectModelArtifactView = (
     );
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
-  const { report, summary, model, names, keys, typeIndices } = parsed.value;
+  const { report, summary, model } = parsed.value;
   const shared = {
     ...artifactReportContext(parent, "inspect_model_artifact", report),
     unknowns: [
@@ -258,12 +246,12 @@ export const projectModelArtifactView = (
         "limitations",
       ),
     });
-  const [rows, selectedNames, lookup] =
+  const [rows, selectedNames] =
     view.collection === "tensors"
-      ? ([report.tensors, view.names, names] as const)
+      ? ([report.tensors, view.names] as const)
       : view.collection === "metadata"
-        ? ([report.metadata, view.keys, keys] as const)
-        : ([report.totals.by_type, view.types, typeIndices] as const);
+        ? ([report.metadata, view.keys] as const)
+        : ([report.totals.by_type, view.types] as const);
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
@@ -279,6 +267,9 @@ export const projectModelArtifactView = (
       : undefined;
   let candidateIndices = indices;
   if (selectedNames !== undefined) {
+    const lookup = (cachedNameIndexes(report) ?? buildNameIndexes(report))[
+      view.collection
+    ];
     candidateIndices = new Set<number>();
     for (const name of selectedNames) {
       const index = lookup.get(name);

@@ -1,11 +1,7 @@
-/** Synthetic Qualcomm MBN images; no vendor bytes. */
-
 export interface MbnHeaderFixture {
   readonly version?: 3 | 5 | 6;
   readonly imageId?: number;
-  /** Flash source offset (v3 `image_src`). */
   readonly imageSource?: number;
-  /** Header-relative virtual address of the code region. */
   readonly destination?: number;
   readonly code: Buffer;
   readonly signature: Buffer;
@@ -16,7 +12,6 @@ export interface MbnHeaderFixture {
   readonly metadata1?: Buffer;
 }
 
-/** A legacy header followed by its regions; pointers are virtual addresses. */
 export const mbnLegacyImage = ({
   version = 3,
   imageId = 21,
@@ -94,10 +89,6 @@ export interface MbnElfSegment {
 const HASH_SEGMENT_FLAGS = 0x0220_0000;
 const ELF_HEADER_SEGMENT_FLAGS = 0x0700_0000;
 
-/**
- * An ELF32 little-endian image. Each segment's data is placed in order after
- * the program header table, 16-byte aligned.
- */
 export const mbnElfImage = (segments: readonly MbnElfSegment[]): Buffer => {
   const phoff = 52;
   const tableEnd = phoff + segments.length * 32;
@@ -132,11 +123,6 @@ export const mbnElfImage = (segments: readonly MbnElfSegment[]): Buffer => {
   return image;
 };
 
-/**
- * A modem-style ELF MBN: an ELF-header NULL segment, the hash segment, and
- * `loads` PT_LOAD segments. The hash table holds one SHA-256-sized slot per
- * program header.
- */
 export const mbnElfWithHashSegment = ({
   loads = 1,
   signature = Buffer.alloc(256, 0x5a),
@@ -168,21 +154,17 @@ export const mbnElfWithHashSegment = ({
   ]);
 };
 
-/**
- * The MBN v7 hash segment words of linux-firmware `qcom/sm8550/a740_zap.mbn`,
- * an ELF with 3 program headers, followed by filler bytes for each region.
- */
 export const mbnV7HashSegment = (): Buffer => {
   const header = Buffer.alloc(40);
-  header.writeUInt32LE(7, 4); // version
-  header.writeUInt32LE(24, 8); // common metadata size
-  header.writeUInt32LE(0, 12); // QTI metadata size
-  header.writeUInt32LE(224, 16); // OEM metadata size
-  header.writeUInt32LE(144, 20); // hash table size: 3 program headers x 48
-  header.writeUInt32LE(0, 24); // QTI signature size
-  header.writeUInt32LE(0, 28); // QTI certificate chain size
-  header.writeUInt32LE(104, 32); // signature size
-  header.writeUInt32LE(3360, 36); // certificate chain size
+  header.writeUInt32LE(7, 4);
+  header.writeUInt32LE(24, 8);
+  header.writeUInt32LE(0, 12);
+  header.writeUInt32LE(224, 16);
+  header.writeUInt32LE(144, 20);
+  header.writeUInt32LE(0, 24);
+  header.writeUInt32LE(0, 28);
+  header.writeUInt32LE(104, 32);
+  header.writeUInt32LE(3360, 36);
   return Buffer.concat([
     header,
     Buffer.alloc(24, 0xc0),
@@ -193,7 +175,6 @@ export const mbnV7HashSegment = (): Buffer => {
   ]);
 };
 
-/** An ELF-header segment, the v7 hash segment, and one PT_LOAD segment. */
 export const mbnElfWithV7HashSegment = (): Buffer =>
   mbnElfImage([
     { type: 0, flags: ELF_HEADER_SEGMENT_FLAGS, data: Buffer.alloc(0) },

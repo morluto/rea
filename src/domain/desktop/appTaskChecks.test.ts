@@ -17,6 +17,47 @@ import { elementText } from "./viewPointer.js";
 
 import { redactSecretsInJson } from "./buildSecrets.js";
 
+it("resolves a wide row check once and uses the first column with each name", () => {
+  const columns = Array.from({ length: 128 }, (_, i) => `field_${String(i)}`);
+  const where = Object.fromEntries(
+    columns.map((name, i) => [name, i]).reverse(),
+  );
+  const row = columns.map((_, i) => i);
+  columns.splice(1, 0, "field_0");
+  row.splice(1, 0, -1);
+  let reads = 0;
+  Object.defineProperty(columns, 0, {
+    get() {
+      reads += 1;
+      return "field_0";
+    },
+  });
+  const views = new Map<string, TaskFileView>([
+    [
+      "data.db",
+      {
+        format: "sqlite",
+        view: { tables: { entries: { columns, rows: [row] } } },
+      },
+    ],
+  ]);
+  const check = {
+    id: "c",
+    kind: "row_present" as const,
+    file: "data.db",
+    table: "entries",
+    where,
+  };
+  expect(evaluateTaskChecks([check], views)[0]?.passed).toBe(true);
+  expect(reads).toBe(1);
+  expect(
+    evaluateTaskChecks(
+      [{ ...check, where: { ...where, missing: null } }],
+      views,
+    )[0]?.passed,
+  ).toBe(false);
+});
+
 it("redacts full check values before shortening descriptions without changing the verdict", () => {
   const secret = "e-Plum7-Kite-Throwaway-42";
   const actual = `${"x".repeat(180)}${secret}`;
@@ -59,10 +100,8 @@ it("compares only recorded members of the actual task view", () => {
   expect(outcome[0]?.passed).toBe(false);
 });
 
-/** A value as a description shows it: caller data and what the view holds, as JSON. */
 const quoted = (value: unknown) => JSON.stringify(value);
 
-/** An outcome's id, result and undecided mark exactly, and the facts its description reports in any wording. */
 const expectOutcome = (
   found: TaskCheckOutcome | undefined,
   decision: Omit<TaskCheckOutcome, "description">,
@@ -73,10 +112,15 @@ const expectOutcome = (
   for (const fact of facts) expect(description).toContain(fact);
 };
 
+const fixtureOutcome = (check: Record<string, unknown>) =>
+  evaluateTaskChecks(
+    [{ id: "c", ...check } as never],
+    new Map(Object.entries(CHECK_VIEWS)),
+  )[0];
+
 const task = (checks: readonly unknown[]) =>
   parseDesktopTask({ name: "edit-notes", prompt: "Edit my notes.", checks });
 
-/** Task changes the parser refuses, each with part of its message. */
 const REFUSALS: readonly (readonly [Record<string, unknown>, string])[] = [
   [{ name: "Add Milk" }, 'name "Add Milk" must be a portable bundle name'],
   [{ name: "smoke" }, "other than smoke"],
@@ -377,6 +421,63 @@ describe("evaluateTaskChecks", () => {
     );
   });
 
+  it("counts only string lines and preserves duplicate and empty lines", () => {
+    const file = "state.log";
+    const checks = [
+      { id: "whole", kind: "line_count", file, exact: "log", equals: 2 },
+      { id: "part", kind: "line_count", file, contains: "log", equals: 3 },
+      { id: "blank", kind: "line_count", file, exact: "", equals: 1 },
+      { id: "miss", kind: "line_count", file, exact: "other", equals: 0 },
+    ] as const;
+    const lines = ["log", "", "logs", "log"];
+    for (const input of [lines, [null, ...lines, 3, ["log"]]]) {
+      const views = new Map([
+        [file, { format: "text", view: { lines: input } }],
+      ]);
+      expect(
+        evaluateTaskChecks(checks, views).map(({ passed }) => passed),
+      ).toEqual([true, true, true, true]);
+    }
+  });
+
+  it("reports the first mismatched request in wide line checks", () => {
+    const file = "state.log";
+    const prefix = ["first", "second", "third", "fourth"];
+    const filler = Array.from({ length: 16 }, (_, index) => `filler-${index}`);
+    const view = textView(
+      [...prefix, "early hit", ...filler, "late hit"].join("\n"),
+    );
+    const outcomes = evaluateTaskChecks(
+      [
+        {
+          id: "present",
+          kind: "lines_present",
+          file,
+          lines: [...prefix, "missing-B", "missing-A", ...filler],
+        },
+        {
+          id: "absent",
+          kind: "lines_absent",
+          file,
+          lines: ["a", "b", "c", "d", "late hit", "early hit", ...filler],
+        },
+      ],
+      new Map([[file, { format: "text", view }]]),
+    );
+    expect(outcomes).toEqual([
+      {
+        id: "present",
+        passed: false,
+        description: 'state.log has no line "missing-B"',
+      },
+      {
+        id: "absent",
+        passed: false,
+        description: 'state.log still has the line "late hit"',
+      },
+    ]);
+  });
+
   it("marks a failure for want of a readable or whole view as undecided, apart from what a view shows", () => {
     const outcomes = evaluateTaskChecks(
       [
@@ -543,7 +644,6 @@ describe("evaluateTaskChecks on cut views", () => {
 });
 
 describe("evaluateTaskChecks text on a cut view", () => {
-  /** A paragraph of `before`, then `dropped` nested past the 64 levels an XML view keeps, then `after`. */
   const nested = (before: string, dropped: string, after: string) =>
     `<p id="t">${before}${"<b>".repeat(65)}${dropped}${"</b>".repeat(65)}${after}</p>`;
   const views = new Map<string, TaskFileView>([
@@ -577,7 +677,6 @@ describe("evaluateTaskChecks text on a cut view", () => {
   const cut = { id: "c", passed: false, undecided: true } as const;
 
   it("leaves both text checks of an element in a cut view undecided, even where the runs it kept hold the value", () => {
-    // The reader drops the nested text but keeps the run after it, so the kept runs read as text the file never had.
     const keptText = (file: string) =>
       elementText(
         (views.get(file)?.view as { root: JsonValue } | undefined)?.root ??
@@ -622,19 +721,13 @@ describe("evaluateTaskChecks text on a cut view", () => {
 
 describe("evaluateTaskChecks numeric element text", () => {
   const grade = (file: string, pointer: string, value: number) =>
-    evaluateTaskChecks(
-      [
-        {
-          id: "c",
-          kind: "value_equals",
-          file,
-          pointer,
-          value,
-          tolerance: 0.001,
-        } as never,
-      ],
-      new Map(Object.entries(CHECK_VIEWS)),
-    )[0];
+    fixtureOutcome({
+      kind: "value_equals",
+      file,
+      pointer,
+      value,
+      tolerance: 0.001,
+    });
 
   it("accepts an equivalent or split decimal on a whole cell, and refuses a cut cell or a JSON object", () => {
     const cell = (row: string) =>
@@ -695,10 +788,7 @@ describe("evaluateTaskChecks selectors and tolerance", () => {
   const plate = "Documents/plate.FCStd";
   const objects = "/entries/[name=Document.xml]/view/root/children";
   const outcome = (check: Record<string, unknown>) =>
-    evaluateTaskChecks(
-      [{ id: "c", file: plate, ...check } as never],
-      new Map(Object.entries(CHECK_VIEWS)),
-    )[0];
+    fixtureOutcome({ file: plate, ...check });
 
   it("leaves a selector undecided where the array it searches may be cut short, and a position decided", () => {
     const listing = "Documents/listing.zip";
@@ -812,11 +902,6 @@ describe("evaluateTaskChecks selectors and tolerance", () => {
 });
 
 describe("evaluateTaskChecks attribute text, child-text selectors and member counts", () => {
-  const outcome = (check: Record<string, unknown>) =>
-    evaluateTaskChecks(
-      [{ id: "c", ...check } as never],
-      new Map(Object.entries(CHECK_VIEWS)),
-    )[0];
   const contacts = ".local/share/osmo/contacts_records.xml";
   const cut = { id: "c", passed: false, undecided: true } as const;
   const failed = { id: "c", passed: false } as const;
@@ -854,7 +939,7 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
         pointer: "/root/children/[name=p][>q=x]",
       },
     ])
-      expectOutcome(outcome(check), cut, [check.file]);
+      expectOutcome(fixtureOutcome(check), cut, [check.file]);
   });
 
   it("explains that a missing array in a cut view is undecided", () => {
@@ -862,7 +947,7 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
       ["Documents/cut.xml", "/root/missing"],
       ["Documents/listing.zip", "/entries/1/view/root/missing"],
     ] as const) {
-      const result = outcome({
+      const result = fixtureOutcome({
         kind: "member_count",
         file,
         pointer,
@@ -879,7 +964,7 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
 
   it("decides a failure on what the view holds, and says what it found", () => {
     expectOutcome(
-      outcome({
+      fixtureOutcome({
         kind: "member_count",
         file: contacts,
         pointer: "/root/children",
@@ -890,7 +975,7 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
       [contacts, "/root/children", "[>first_name=Delphine]", "3 ", " 2"],
     );
     expectOutcome(
-      outcome({
+      fixtureOutcome({
         kind: "member_count",
         file: ".config/notes/settings.json",
         pointer: "/size",
@@ -900,7 +985,7 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
       ["/size", quoted(12)],
     );
     expectOutcome(
-      outcome({
+      fixtureOutcome({
         kind: "text_equals",
         file: "Documents/flyer.sla",
         pointer:
@@ -912,7 +997,7 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
       [quoted("Spring Fair"), quoted("Spring Fete"), "CH"],
     );
     expectOutcome(
-      outcome(
+      fixtureOutcome(
         valueCheck(
           "value_equals",
           contacts,
@@ -927,11 +1012,6 @@ describe("evaluateTaskChecks attribute text, child-text selectors and member cou
 });
 
 describe("evaluateTaskChecks whole text", () => {
-  const outcome = (check: Record<string, unknown>) =>
-    evaluateTaskChecks(
-      [{ id: "c", ...check } as never],
-      new Map(Object.entries(CHECK_VIEWS)),
-    )[0];
   const meeting = "Documents/meeting.xml";
   const plate = "Documents/plate.FCStd";
   const time = "/root/children/[name=p][@id=time]";
@@ -939,7 +1019,7 @@ describe("evaluateTaskChecks whole text", () => {
 
   it("reports the text an element has, its runs joined, beside the value it was compared with", () => {
     expectOutcome(
-      outcome(
+      fixtureOutcome(
         valueCheck("text_equals", meeting, time, "Starts at 3:45 today."),
       ),
       failed,
@@ -951,11 +1031,11 @@ describe("evaluateTaskChecks whole text", () => {
       ],
     );
     expectOutcome(
-      outcome(valueCheck("text_contains", meeting, time, "3:45")),
+      fixtureOutcome(valueCheck("text_contains", meeting, time, "3:45")),
       failed,
       [quoted("Starts at 3:30 today."), quoted("3:45")],
     );
-    const collapsed = outcome({
+    const collapsed = fixtureOutcome({
       kind: "text_contains",
       file: meeting,
       pointer: "/root/children/[name=p][@id=spaced]",
@@ -999,33 +1079,37 @@ describe("evaluateTaskChecks whole text", () => {
     ];
 
     for (const [check, facts] of refused)
-      expectOutcome(outcome({ kind: "text_equals", ...check }), failed, facts);
+      expectOutcome(
+        fixtureOutcome({ kind: "text_equals", ...check }),
+        failed,
+        facts,
+      );
   });
 
   it("leaves an element of a truncated view undecided as a value check is, while a text node there is decided", () => {
     const cut = "Documents/cut.xml";
 
     expect(
-      outcome(valueCheck("text_equals", cut, "/root/children/0", "")),
+      fixtureOutcome(valueCheck("text_equals", cut, "/root/children/0", "")),
     ).toEqual(
-      outcome({
+      fixtureOutcome({
         kind: "value_absent",
         file: cut,
         pointer: "/root/attributes/x",
       }),
     );
     expect(
-      outcome({
+      fixtureOutcome({
         kind: "value_absent",
         file: cut,
         pointer: "/root/attributes/x",
       })?.passed,
     ).toBe(false);
     expect(
-      outcome(valueCheck("text_equals", cut, "/root/children/1", "kept"))
+      fixtureOutcome(valueCheck("text_equals", cut, "/root/children/1", "kept"))
         ?.passed,
     ).toBe(true);
-    const missing = outcome(
+    const missing = fixtureOutcome(
       valueCheck("text_contains", cut, "/root/children/2", "later"),
     );
     expect(missing?.passed).toBe(false);
@@ -1033,7 +1117,7 @@ describe("evaluateTaskChecks whole text", () => {
     expect(missing?.description).toBe(
       "the view of Documents/cut.xml is truncated, so what it leaves out is unknown (/root/children/2)",
     );
-    const zipped = outcome(
+    const zipped = fixtureOutcome(
       valueCheck(
         "text_equals",
         "Documents/listing.zip",

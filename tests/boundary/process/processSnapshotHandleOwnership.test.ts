@@ -833,10 +833,8 @@ it.skipIf(process.platform === "win32").for([
       if (genuineCancellation) {
         controller.abort(reason);
       } else if (code === "EACCES") {
-        // Enumeration and leaf metadata succeeded before search permission is removed.
         await chmod(selected, 0o444);
       } else {
-        // Produce EINVAL after symlink metadata was read.
         await rm(interrupted);
         await writeFile(interrupted, "replacement regular file");
       }

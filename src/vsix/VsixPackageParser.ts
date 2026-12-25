@@ -1,11 +1,14 @@
+import { nonBlankString as commandTitleText } from "../domain/nonBlankString.js";
 import { posix } from "node:path";
+import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
@@ -18,14 +21,16 @@ import {
 
 import {
   ArtifactReaderFailure,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -42,20 +47,21 @@ import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { boundedList } from "../domain/boundedList.js";
 import {
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
   VSIX_COMMANDS_CAP,
   VSIX_PACKAGE_FORMAT,
   isVsixInterestingMemberKind,
   vsixActivationIsEager,
   vsixMemberMagicKind,
-  vsixPackageLogicalPath,
   vsixPackagePathKind,
   vsixPackagePathTraverses,
   type InspectVsixPackageInput,
@@ -63,7 +69,6 @@ import {
   type VsixPackage,
 } from "../domain/vsix/vsixPackage.js";
 
-/** Limitation wording owned by the parser; tests assert delivery through these. */
 export const VSIX_LIMITATIONS = {
   noExecution:
     "This workflow reads the .vsix ZIP, extension.vsixmanifest and extension/package.json without installing, executing, or contacting a marketplace.",
@@ -82,7 +87,7 @@ export const VSIX_LIMITATIONS = {
   unreadMainDirectoryPackageJson: (path: string): string =>
     `Member ${JSON.stringify(path)} is encrypted or duplicated and was not read, so the directory main is unresolved; its index files were not used.`,
   overgrownMainDirectoryPackageJson: (path: string, limit: number): string =>
-    `Member ${JSON.stringify(path)} holds more than ${String(limit)} JSON values and was not parsed, so the directory main is unresolved; its index files were not used.`,
+    `Member ${JSON.stringify(path)} exceeds max_json_values (${String(limit)}). The directory main is unresolved and its index files were skipped.`,
   malformedMainDirectoryPackageJson: (path: string): string =>
     `Member ${JSON.stringify(path)} is not a JSON object, so the directory main does not resolve; its index files were not used.`,
   entryPointCaseOnlyMatch: (path: string, member: string): string =>
@@ -172,6 +177,10 @@ const readMemberBytes = async (
 };
 
 const DEFAULT_COMMAND_TITLES_PATH = "extension/package.nls.json";
+const CATALOG_JSONC_OPTIONS = { allowTrailingComma: true };
+
+class InvalidCommandTitleCatalog extends SyntaxError {}
+
 const commandTitleKey = (title: string | null): string | undefined =>
   title !== null &&
   title.length > 2 &&
@@ -183,18 +192,51 @@ const commandTitleKey = (title: string | null): string | undefined =>
 const addDefaultCommandTitles = (
   contributes: VsixPackage["contributes"],
   text: string,
-  maximum: number,
+  budgets: Pick<
+    InspectVsixPackageInput,
+    "max_json_values" | "max_manifest_bytes"
+  >,
   limitations: string[],
 ): VsixPackage["contributes"] => {
-  let messages: unknown;
+  const maximum = budgets.max_manifest_bytes;
   if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) <=
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(stripComments(text, " "), budgets.max_json_values) >
+    budgets.max_json_values
   ) {
+    limitations.push(
+      `Default command titles from ${DEFAULT_COMMAND_TITLES_PATH} exceed max_json_values (${String(budgets.max_json_values)}). The original titles are retained.`,
+    );
+    return contributes;
+  }
+  let messages: unknown;
+  try {
+    messages = JSON.parse(text) as unknown;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     try {
-      messages = JSON.parse(text) as unknown;
-    } catch {
-      // Preserve the declared command rows if the optional defaults are malformed.
+      visit(
+        text,
+        {
+          onError: () => {
+            throw new InvalidCommandTitleCatalog();
+          },
+        },
+        CATALOG_JSONC_OPTIONS,
+      );
+      const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+      if (root?.type === "object") messages = getNodeValue(root);
+    } catch (cause) {
+      if (cause instanceof InvalidCommandTitleCatalog) {
+        limitations.push(
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
+        );
+        return contributes;
+      }
+      if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+      limitations.push(
+        `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+      );
+      return contributes;
     }
   }
   if (!isRecord(messages)) {
@@ -209,9 +251,10 @@ const addDefaultCommandTitles = (
     const key = commandTitleKey(row.title);
     if (key === undefined || !Object.hasOwn(messages, key)) return row;
     const translated = messages[key];
-    const value = isRecord(translated) ? translated.message : translated;
-    if (typeof value !== "string" || value.trim() === "") return row;
-    // Repeated references can expand one manifest string into many output rows.
+    const value = commandTitleText(
+      isRecord(translated) ? translated.message : translated,
+    );
+    if (value === null) return row;
     if (!budget.tryCharge(jsonStringByteLength(value, budget.remaining))) {
       omitted = true;
       return row;
@@ -236,11 +279,6 @@ const parseExtensionList = (value: unknown): string[] => {
   return [...ids];
 };
 
-/**
- * Activation events and API proposal names are matched by VS Code as exact
- * strings, so keep each declared value literal: no trimming and no comma
- * splitting. Only empty strings and exact duplicates are dropped.
- */
 const asLiteralStringArray = (value: unknown): string[] => {
   const items = typeof value === "string" ? [value] : value;
   if (!Array.isArray(items)) return [];
@@ -277,32 +315,27 @@ const capabilityValue = (
   return { supported, description };
 };
 
-const contributeCount = (value: unknown): number => {
+const ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS: ReadonlySet<string> = new Set([
+  "commands",
+  "configuration",
+  "keybindings",
+]);
+
+const contributionEntries = (value: unknown): readonly unknown[] =>
+  Array.isArray(value) ? value : isRecord(value) ? [value] : [];
+
+const contributeCount = (name: string, value: unknown): number => {
+  if (ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS.has(name))
+    return contributionEntries(value).length;
   if (Array.isArray(value)) return value.length;
   if (isRecord(value)) return Object.keys(value).length;
   return 1;
 };
 
-/**
- * A package.json entry point as declared. `resolved` holds the package
- * member path it names; `escaped` holds a path that climbs out of
- * `extension/`, kept in its unresolved form for display. An escaped entry
- * point never resolves, even when a traversal member such as
- * `extension/../outside.js` carries the same string.
- */
 type PackageJsonEntry =
   | { readonly kind: "resolved"; readonly path: string }
   | { readonly kind: "escaped"; readonly path: string };
 
-/**
- * The package member a package.json entry point names. VS Code resolves it
- * relative to `extension/`, so `.` and `..` segments are resolved there; a
- * path that climbs out of `extension/` is tagged `escaped`. A path that
- * resolves to the package root is `extension`, so the directory lookups that
- * append `/package.json` or `/index.js` name real members. The declared text
- * is split only on `/`: Node on POSIX treats `\` as a literal filename
- * character and does not trim whitespace.
- */
 const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
   if (typeof value !== "string" || value === "") return null;
   const relative = value.replace(/^\/+/u, "");
@@ -320,10 +353,6 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
   };
 };
 
-/**
- * Suffixes tried after the declared path, in order. VS Code loads `main`
- * through Node's CommonJS file and directory lookup.
- */
 const NODE_FILE_CANDIDATES = ["", ".js", ".json", ".node"] as const;
 const NODE_INDEX_CANDIDATES = [
   "/index.js",
@@ -331,11 +360,6 @@ const NODE_INDEX_CANDIDATES = [
   "/index.node",
 ] as const;
 
-/**
- * The member an entry point resolves to, or the declared path when none.
- * Member names match exactly, as on a case-sensitive file system; a match
- * that holds only when case is ignored is reported separately.
- */
 const resolveEntryPoint = (
   declared: string,
   suffixes: readonly string[],
@@ -348,11 +372,6 @@ const resolveEntryPoint = (
   return { path: declared, present: false };
 };
 
-/**
- * A member that matches an unresolved entry point only when case is ignored.
- * A candidate spelled exactly as a member is skipped: the lookup failed for
- * another reason, so its case is not the cause.
- */
 const caseOnlyEntryPointMatch = (
   declared: string,
   suffixes: readonly string[],
@@ -366,16 +385,6 @@ const caseOnlyEntryPointMatch = (
   return undefined;
 };
 
-/**
- * What a directory's own package.json says about `main`. `directoryOnly` marks
- * a `main` that resolves to the `extension` root directory, where file
- * suffixes would name archive-root siblings outside the installed payload.
- * Node's loader rejects a manifest that is not a JSON object with
- * ERR_INVALID_PACKAGE_CONFIG instead of falling back to `index.*`, so that
- * outcome stays distinct from a manifest that names no usable `main`.
- * `unread` marks a manifest skipped by the byte budget: its `main` is
- * unknown, so the index files cannot stand in for it either.
- */
 type DirectoryManifestMain =
   | {
       readonly kind: "main";
@@ -386,26 +395,15 @@ type DirectoryManifestMain =
   | { readonly kind: "malformed" }
   | { readonly kind: "unread" };
 
-/** Whether the directory manifest stops the lookup before `index.*`. */
 const directoryMainStopsLookup = (main: DirectoryManifestMain): boolean =>
   main.kind === "malformed" || main.kind === "unread";
 
-/**
- * `main` of a directory's own package.json, joined onto that directory with
- * its `/`-separated `.` and `..` segments resolved (`\` stays literal), marked
- * `directoryOnly` when it resolves to the `extension` root; `none` when it
- * names nothing, is absolute, or climbs out of `extension/`, `malformed` when
- * the manifest is not a JSON object, `unread` when it holds more values than
- * the parse allowance.
- */
 const directoryManifestMain = (
   directory: string,
   text: string,
+  maximumValues: number,
 ): DirectoryManifestMain => {
-  if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) >
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
-  )
+  if (countJsonValues(text, maximumValues) > maximumValues)
     return { kind: "unread" };
   let record: unknown;
   try {
@@ -416,12 +414,7 @@ const directoryManifestMain = (
   if (!isRecord(record)) return { kind: "malformed" };
   const main = record.main;
   if (typeof main !== "string" || main === "") return { kind: "none" };
-  // Node resolves this `main` with path.resolve(directory, main), so an
-  // absolute path names a host file outside the package, never a member.
   if (main.startsWith("/")) return { kind: "none" };
-  // `directory` always starts at the `extension` root; a `..` that would pop
-  // that root names a file outside the installed extension, never a member,
-  // and landing on `extension` itself can only resolve via `extension/index.*`.
   const segments: string[] = [];
   const joined = `${directory}/${main}`;
   for (const segment of joined.split("/")) {
@@ -439,41 +432,23 @@ const directoryManifestMain = (
       };
 };
 
-/**
- * The member a `main` entry resolves to under Node's CommonJS lookup: unless
- * the specifier is directory-only, the file itself or with an added
- * extension; then the directory's package.json `main` (index-only when it
- * names the `extension` root), then the directory's `index.*`. A malformed
- * directory package.json stops the lookup, as it does in Node; an unread one
- * stops it too, since its `main` is unknown.
- */
-const resolveNodeEntryPoint = (
+type EntryPointLookup = readonly [path: string, suffixes: readonly string[]];
+
+const nodeEntryPointLookups = (
   declared: string,
-  pathCounts: ReadonlyMap<string, number>,
   directoryMain: DirectoryManifestMain,
   directoryOnly: boolean,
-): { path: string; present: boolean } => {
-  if (!directoryOnly) {
-    const asFile = resolveEntryPoint(
-      declared,
-      NODE_FILE_CANDIDATES,
-      pathCounts,
-    );
-    if (asFile.present) return asFile;
-  }
-  if (directoryMainStopsLookup(directoryMain))
-    return { path: declared, present: false };
+): EntryPointLookup[] => {
+  const lookups: EntryPointLookup[] = [];
+  if (!directoryOnly) lookups.push([declared, NODE_FILE_CANDIDATES]);
+  if (directoryMainStopsLookup(directoryMain)) return lookups;
   if (directoryMain.kind === "main") {
-    const viaManifest = resolveEntryPoint(
-      directoryMain.path,
-      directoryMain.directoryOnly
-        ? NODE_INDEX_CANDIDATES
-        : [...NODE_FILE_CANDIDATES, ...NODE_INDEX_CANDIDATES],
-      pathCounts,
-    );
-    if (viaManifest.present) return viaManifest;
+    if (!directoryMain.directoryOnly)
+      lookups.push([directoryMain.path, NODE_FILE_CANDIDATES]);
+    lookups.push([directoryMain.path, NODE_INDEX_CANDIDATES]);
   }
-  return resolveEntryPoint(declared, NODE_INDEX_CANDIDATES, pathCounts);
+  lookups.push([declared, NODE_INDEX_CANDIDATES]);
+  return lookups;
 };
 
 const sameIdSet = (
@@ -500,8 +475,6 @@ const unixExecutable = (entry: FileEntry): boolean => {
         : NaN;
   if (!Number.isSafeInteger(attributes) || attributes < 0) return false;
   const mode = (attributes >>> 16) & 0xffff;
-  // Only regular files (or entries with no recorded type) count; a symlink's
-  // 0o120777 mode carries permission bits that say nothing about its target.
   const type = mode & 0o170000;
   if (type !== 0 && type !== 0o100000) return false;
   return (mode & 0o111) !== 0;
@@ -510,7 +483,6 @@ const unixExecutable = (entry: FileEntry): boolean => {
 interface ParsedVsixManifest {
   readonly identity: VsixPackage["vsix_identity"];
   readonly engine: string | null;
-  // null when the document could not be parsed, so its ids are unknown.
   readonly extensionDependencies: string[] | null;
   readonly extensionPack: string[] | null;
   readonly extensionKind: string[];
@@ -519,6 +491,7 @@ interface ParsedVsixManifest {
 
 const parseVsixManifestDocument = (
   xml: string,
+  maximumNodes: number,
   limitations: string[],
   foldedMemberPaths: ReadonlyMap<string, string>,
 ): ParsedVsixManifest => {
@@ -530,10 +503,8 @@ const parseVsixManifestDocument = (
     extensionKind: [],
     assets: [],
   };
-  // Count nodes as a stream first, so a compressed manifest of many tiny
-  // elements is refused before its document tree is allocated.
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
-    maximumNodes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
+    maximumNodes,
     lineEndings: "normalize",
   });
   if (!parsed.ok && parsed.error.kind === "limit") throw parsed.error;
@@ -544,7 +515,7 @@ const parseVsixManifestDocument = (
       {
         name: "xml_nodes",
         maximum: parsed.error.maximum,
-        required: parsed.error.required,
+        lowerBound: parsed.error.required,
       },
     );
   if (!parsed.ok) {
@@ -588,7 +559,7 @@ const parseVsixManifestDocument = (
       ? []
       : xmlChildrenNamed(assetsElement, "Asset", namespace).map((asset) => {
           const path = xmlTrimmedAttribute(asset, "Path");
-          const logical = path === null ? null : vsixPackageLogicalPath(path);
+          const logical = path === null ? null : zipLogicalPath(path);
           return {
             type: xmlTrimmedAttribute(asset, "Type"),
             path,
@@ -669,33 +640,21 @@ const parsePackageJsonDocument = (
     : undefined;
   const entries =
     contributesRaw === undefined ? [] : Object.entries(contributesRaw);
-  // A contribution point is named by its key; an empty key names none.
   if (entries.some(([name]) => name.length === 0))
     limitations.push(VSIX_LIMITATIONS.emptyContributesKey);
-  // VS Code accepts `contributes.commands` as one command object or an array.
-  const commandsRaw = contributesRaw?.commands;
-  const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
-    ? commandsRaw
-    : isRecord(commandsRaw)
-      ? [commandsRaw]
-      : [];
+  const commandRows = contributionEntries(contributesRaw?.commands);
   const keys = entries
     .filter(([name]) => name.length > 0)
-    .map(([name, item]) => ({
-      name,
-      count: name === "commands" ? commandRows.length : contributeCount(item),
-    }));
+    .map(([name, item]) => ({ name, count: contributeCount(name, item) }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
   const commands = listedCommands.items.map((command) => {
     if (!isRecord(command)) return { command: null, title: null };
-    // VS Code registers and invokes a command by its exact identifier, as it
-    // matches the onCommand activation event, so keep the declared text.
     return {
       command:
         typeof command.command === "string" && command.command !== ""
           ? command.command
           : null,
-      title: nonempty(command.title),
+      title: commandTitleText(command.title),
     };
   });
   const capabilities = isRecord(record.capabilities)
@@ -709,7 +668,6 @@ const parsePackageJsonDocument = (
     },
     engine,
     main: packageJsonEntryPath(record.main),
-    // CommonJS skips the file lookup for an explicitly directory-form main.
     mainDirectoryOnly:
       typeof record.main === "string" && isDirectoryPathForm(record.main),
     browser: packageJsonEntryPath(record.browser),
@@ -784,7 +742,6 @@ interface InventoriedMember {
   readonly encrypted: boolean;
 }
 
-/** Decode one bounded VS Code .vsix without installing, executing, or network. */
 export const parseVsixPackage = async (
   bytes: Uint8Array,
   artifact: { path: string; sha256: string; bytes: number },
@@ -796,13 +753,27 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  // Bytes without a ZIP signature are another format, not a damaged package.
+  const truncation = await zipPackageTruncation(bytes, artifact.bytes);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      VSIX_PACKAGE_FORMAT,
+      `VS Code extension ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
   if (!hasZipSignature(bytes))
     throw unrecognizedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
-  const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
+  const zipSource = new Uint8ArrayReader(bytes);
+  const reader = new ZipReader(
+    new Zip64TailReader(zipSource),
+    ZIP_READER_OPTIONS,
+  );
   const limitations: string[] = [...BASE_LIMITATIONS];
   try {
     const entries: Entry[] = [];
@@ -824,30 +795,31 @@ export const parseVsixPackage = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        VSIX_PACKAGE_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause, signal);
     }
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      bytes.length,
+      (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
     );
     limitations.push(...listing.limitations);
     const files: InventoriedMember[] = [];
     const contents: VsixPackage["contents"] = [];
-    // Members are counted by exact path; names that differ only in case are
-    // distinct members on a case-sensitive file system, not duplicates.
     const pathCounts = new Map<string, number>();
     const caseVariants = new Map<string, Set<string>>();
     const foldedMemberPaths = new Map<string, string>();
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const path = vsixPackageLogicalPath(sourceName);
+      const path = zipLogicalPath(sourceName);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(
@@ -886,8 +858,6 @@ export const parseVsixPackage = async (
     for (const variants of caseVariants.values())
       if (variants.size > 1)
         limitations.push(VSIX_LIMITATIONS.caseOnlyPaths([...variants]));
-    // A manifest is selected by its exact logical path. A member matching it
-    // only when case is ignored is reported, never parsed in its place.
     const uniqueByPath = (logical: string): InventoriedMember | undefined => {
       if (!pathCounts.has(logical))
         for (const member of caseVariants.get(logical.toLowerCase()) ?? [])
@@ -945,7 +915,12 @@ export const parseVsixPackage = async (
     const vsixParsed =
       vsix?.text === undefined
         ? undefined
-        : parseVsixManifestDocument(vsix.text, limitations, foldedMemberPaths);
+        : parseVsixManifestDocument(
+            vsix.text,
+            input.max_xml_nodes,
+            limitations,
+            foldedMemberPaths,
+          );
     const packageManifest = await readManifest(
       packageMember,
       VSIX_LIMITATIONS.noPackageJson,
@@ -954,20 +929,15 @@ export const parseVsixPackage = async (
     const packageText = packageManifest?.text;
     let packageParsed: ParsedPackageJson | undefined;
     if (packageText !== undefined) {
-      // Count values in one scan first, so a compressed manifest of many tiny
-      // values is refused before JSON.parse allocates them.
-      const values = countJsonValues(
-        packageText,
-        MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-      );
-      if (values > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)
+      const values = countJsonValues(packageText, input.max_json_values);
+      if (values > input.max_json_values)
         throw decodeLimit(
           VSIX_PACKAGE_FORMAT,
-          `Selected extension/package.json holds more than ${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)} JSON values, above the value allowance for its parsed document.`,
+          `Selected extension/package.json holds more than ${String(input.max_json_values)} JSON values, above the value allowance for its parsed document.`,
           {
             name: "json_values",
-            maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-            required: values,
+            maximum: input.max_json_values,
+            lowerBound: values,
           },
         );
       packageParsed = parsePackageJsonDocument(packageText, limitations);
@@ -986,7 +956,7 @@ export const parseVsixPackage = async (
             contributes = addDefaultCommandTitles(
               contributes,
               localized.text,
-              input.max_manifest_bytes,
+              input,
               limitations,
             );
         } catch (cause: unknown) {
@@ -1007,8 +977,6 @@ export const parseVsixPackage = async (
     }
     const interestingMembers: VsixPackage["interesting_members"] = [];
     const kindCounts = emptyKindCounts();
-    // One package-wide ceiling on decoded member bytes, so many small
-    // compressed members cannot each spend a full per-member budget.
     const expansion = new Budget(artifactExpansionBudgetBytes(bytes.length));
     for (const [index, file] of files.entries()) {
       let kind = file.kind;
@@ -1029,8 +997,6 @@ export const parseVsixPackage = async (
                 file.path,
                 input.max_member_bytes,
               );
-        // Once the package ceiling is spent, skip the read outright: a member
-        // declaring zero bytes would otherwise still start its decoder.
         if (
           (expansion.remaining === 0 && input.max_member_bytes > 0) ||
           (declared !== null && declared > allowance)
@@ -1059,9 +1025,6 @@ export const parseVsixPackage = async (
               cause.failure.kind === "limit" &&
               cause.failure.limit?.name === "max_member_bytes"
             ) {
-              // A member whose header understates its size decodes its whole
-              // allowance before failing, so that work counts against the
-              // package ceiling as a successful read would.
               expansion.chargeOverCommitting(allowance);
               limitations.push(unread());
             } else throw cause;
@@ -1073,8 +1036,6 @@ export const parseVsixPackage = async (
         );
       }
       if (hashed !== undefined) {
-        // Read bytes with no known magic keep the executable kind the Unix
-        // mode implies, so raising the hash budget never drops a helper.
         const magicKind = vsixMemberMagicKind(hashed);
         const resolved = resolveKind(
           modeExecutable && magicKind === undefined ? "executable" : kind,
@@ -1084,8 +1045,6 @@ export const parseVsixPackage = async (
         classification = resolved.classification;
         contents[index] = { ...contents[index]!, kind };
       } else if (modeExecutable) {
-        // Unread members keep the executable kind their Unix mode implies,
-        // so oversize, encrypted, or traversing helpers stay inventoried.
         kind = "executable";
         contents[index] = { ...contents[index]!, kind };
       }
@@ -1105,15 +1064,11 @@ export const parseVsixPackage = async (
     const packageEngine = packageParsed?.engine ?? null;
     const mainDeclared = packageParsed?.main ?? null;
     const browserDeclared = packageParsed?.browser ?? null;
-    // Only a resolved entry point is looked up among members; an escaped one
-    // is reported unresolved below without consulting the inventory.
     const mainPath =
       mainDeclared?.kind === "resolved" ? mainDeclared.path : null;
     const mainDirectoryOnly = packageParsed?.mainDirectoryOnly ?? false;
     const browserPath =
       browserDeclared?.kind === "resolved" ? browserDeclared.path : null;
-    // A `main` naming a directory resolves through that directory's own
-    // package.json before its index files, as Node's loader does.
     let mainDirectoryMain: DirectoryManifestMain = { kind: "none" };
     const mainManifestMatches =
       mainPath === null
@@ -1132,8 +1087,6 @@ export const parseVsixPackage = async (
         mainManifest.traverses ||
         mainManifest.encrypted)
     ) {
-      // A present directory package.json that cannot be read may name another
-      // file or be invalid, so it stops the lookup as an oversized one does.
       mainDirectoryMain = { kind: "unread" };
       limitations.push(
         VSIX_LIMITATIONS.unreadMainDirectoryPackageJson(
@@ -1155,13 +1108,11 @@ export const parseVsixPackage = async (
           "max_manifest_bytes",
         );
       } catch (cause: unknown) {
-        if (
-          !(
-            cause instanceof ParseFailureError &&
-            cause.failure.kind === "limit" &&
-            cause.failure.limit?.name === "max_manifest_bytes"
-          )
-        )
+        if (!(
+          cause instanceof ParseFailureError &&
+          cause.failure.kind === "limit" &&
+          cause.failure.limit?.name === "max_manifest_bytes"
+        ))
           throw cause;
         mainDirectoryMain = { kind: "unread" };
         limitations.push(
@@ -1173,9 +1124,6 @@ export const parseVsixPackage = async (
       }
       if (decoded !== undefined) {
         examined += decoded.length;
-        // Node reads a directory package.json as UTF-8 only: a UTF-8 BOM is
-        // dropped, while UTF-16 or other invalid bytes fail with
-        // ERR_INVALID_PACKAGE_CONFIG, so they stay malformed here too.
         let text: string | undefined;
         try {
           text = decodeStrictUtf8(decoded, "strip-signature");
@@ -1185,12 +1133,12 @@ export const parseVsixPackage = async (
         mainDirectoryMain =
           text === undefined
             ? { kind: "malformed" }
-            : directoryManifestMain(mainPath, text);
+            : directoryManifestMain(mainPath, text, input.max_json_values);
         if (mainDirectoryMain.kind === "unread")
           limitations.push(
             VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
               mainManifest.path,
-              MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+              input.max_json_values,
             ),
           );
         if (mainDirectoryMain.kind === "malformed")
@@ -1201,8 +1149,6 @@ export const parseVsixPackage = async (
           );
       }
     }
-    // Compare declared ids only when both manifests were read: an unread side
-    // is unknown, not an empty list.
     const declaredIds = (
       vsixmanifest: string[] | null,
       packageJson: string[] | null,
@@ -1222,19 +1168,46 @@ export const parseVsixPackage = async (
       vsixParsed?.extensionPack ?? null,
       packageParsed?.extensionPack ?? null,
     );
+    const resolve = (
+      declared: string,
+      lookups: readonly EntryPointLookup[],
+    ) => {
+      for (const [path, suffixes] of lookups) {
+        const entry = resolveEntryPoint(path, suffixes, pathCounts);
+        if (entry.present) return entry;
+      }
+      const backslashPath = declared.includes("\\")
+        ? declared
+        : lookups.find(([path]) => path.includes("\\"))?.[0];
+      if (backslashPath !== undefined)
+        limitations.push(VSIX_LIMITATIONS.entryPointBackslash(backslashPath));
+      for (const [path, suffixes] of lookups) {
+        const member = caseOnlyEntryPointMatch(
+          path,
+          suffixes,
+          foldedMemberPaths,
+        );
+        if (member === undefined) continue;
+        limitations.push(
+          VSIX_LIMITATIONS.entryPointCaseOnlyMatch(path, member),
+        );
+        break;
+      }
+      return { path: declared, present: false };
+    };
     const mainEntry =
       mainDeclared === null
         ? null
         : mainPath === null
           ? { path: mainDeclared.path, present: false }
-          : resolveNodeEntryPoint(
+          : resolve(
               mainPath,
-              pathCounts,
-              mainDirectoryMain,
-              mainDirectoryOnly,
+              nodeEntryPointLookups(
+                mainPath,
+                mainDirectoryMain,
+                mainDirectoryOnly,
+              ),
             );
-    // The web host fetches one URI, adding .js only when its path lacks
-    // an extension. The same candidate owns exact and case-only matching.
     const browserSuffix =
       browserPath !== null && posix.extname(browserPath) === "" ? ".js" : "";
     const browserEntry =
@@ -1242,42 +1215,7 @@ export const parseVsixPackage = async (
         ? null
         : browserPath === null
           ? { path: browserDeclared.path, present: false }
-          : resolveEntryPoint(browserPath, [browserSuffix], pathCounts);
-    // Escaped entry points are skipped: no member lookup ran for them, so a
-    // case-only match against a traversal member would be noise.
-    for (const [entry, nestedPath, suffixes] of [
-      [
-        mainPath === null ? null : mainEntry,
-        mainDirectoryMain.kind === "main" ? mainDirectoryMain.path : undefined,
-        // A malformed or unread directory package.json stops the lookup
-        // before the index files, so their case cannot be why main is absent.
-        [
-          ...(mainDirectoryOnly ? [] : NODE_FILE_CANDIDATES),
-          ...(directoryMainStopsLookup(mainDirectoryMain)
-            ? []
-            : NODE_INDEX_CANDIDATES),
-        ],
-      ],
-      [browserPath === null ? null : browserEntry, undefined, [browserSuffix]],
-    ] as const) {
-      if (entry === null || entry.present) continue;
-      const backslashPath = entry.path.includes("\\")
-        ? entry.path
-        : nestedPath?.includes("\\") === true
-          ? nestedPath
-          : undefined;
-      if (backslashPath !== undefined)
-        limitations.push(VSIX_LIMITATIONS.entryPointBackslash(backslashPath));
-      const member = caseOnlyEntryPointMatch(
-        entry.path,
-        suffixes,
-        foldedMemberPaths,
-      );
-      if (member !== undefined)
-        limitations.push(
-          VSIX_LIMITATIONS.entryPointCaseOnlyMatch(entry.path, member),
-        );
-    }
+          : resolve(browserPath, [[browserPath, [browserSuffix]]]);
     const signatures = {
       p7s: foldedMemberPaths.has("extension.signature.p7s"),
       manifest: foldedMemberPaths.has(".signature.manifest"),

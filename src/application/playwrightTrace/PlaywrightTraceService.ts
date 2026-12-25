@@ -16,7 +16,6 @@ import {
 } from "../ProviderOperationExecution.js";
 import type { PlaywrightTracePort } from "../../ports/playwrightTrace/PlaywrightTracePort.js";
 
-/** The caller's selection is recorded as given; omitted fields stay omitted. */
 const evidence = (
   report: PlaywrightTrace,
   traceLimits: PlaywrightTraceLimitsInput | undefined,
@@ -42,7 +41,6 @@ const evidence = (
       locations: [{ kind: "artifact-path", path: report.artifact.path }],
     },
   );
-/** One Evidence workflow serves CLI and MCP; delivery selection never changes source identity. */
 export class PlaywrightTraceService {
   constructor(readonly port: PlaywrightTracePort) {}
   async inspect(raw: unknown, signal?: AbortSignal) {

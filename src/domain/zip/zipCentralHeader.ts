@@ -1,7 +1,6 @@
 import type { BinaryReader } from "../binaryContainer.js";
 import { type Result, err, ok } from "../result.js";
 
-/** ZIP APPNOTE §4.3.12. The three variable fields follow the fixed header in order. */
 export const ZIP_CENTRAL_HEADER = {
   signature: 0x02014b50,
   bytes: 46,
@@ -25,10 +24,6 @@ type ZipCentralExtentError = {
   readonly offset: number;
 };
 
-/**
- * Admit the entire record against the containing directory. A positional
- * probe can supply just the fixed bytes, which are all this calculation reads.
- */
 export const readZipCentralExtent = (
   reader: BinaryReader,
   at: number,

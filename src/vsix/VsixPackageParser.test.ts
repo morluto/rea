@@ -1,3 +1,5 @@
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
+import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
@@ -7,15 +9,12 @@ import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { VsixPackageProvider } from "./VsixPackageProvider.js";
 import { ZipReader } from "@zip.js/zip.js";
 
 import {
   inspectVsixPackageInputSchema,
   MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
   MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES,
   VSIX_COMMANDS_CAP,
   vsixPackageSchema,
@@ -241,6 +240,20 @@ it("reads identity from both manifests, activation, contributes and hashed membe
   expect(report.limitations).not.toContain(VSIX_LIMITATIONS.noVsixmanifest);
 });
 
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await vsixPackageFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parseFixtureReport(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
+});
+
 it("records identity, engine and dependency disagreements", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: defaultPackageJson
@@ -274,6 +287,9 @@ it.each([
             { command: "demo.run", title: "%demo.run.title%" },
             { command: "demo.missing", title: "%missing%" },
             { command: "demo.literal", title: "Run 100%" },
+            { command: "demo.label", title: "  Run Demo  " },
+            { command: "demo.padded", title: " %demo.run.title% " },
+            { command: "demo.blank", title: "\t" },
           ],
         },
       }),
@@ -295,9 +311,86 @@ it.each([
       },
       { command: "demo.missing", title: "%missing%" },
       { command: "demo.literal", title: "Run 100%" },
+      { command: "demo.label", title: "  Run Demo  " },
+      { command: "demo.padded", title: " %demo.run.title% " },
+      { command: "demo.blank", title: null },
     ]);
   },
 );
+
+it("ignores a malformed catalog when the only title is a padded literal", async () => {
+  const row = { command: "demo.run", title: " %demo.run.title% " };
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands: [row] } }),
+    extraMembers: { "extension/package.nls.json": "{" },
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.limitations).not.toContainEqual(
+    expect.stringContaining("package.nls.json"),
+  );
+  expect(report.contributes.commands).toEqual([row]);
+});
+
+it.each([
+  [
+    "with comments",
+    '{/* translators */ "demo.run.title":"Run // Demo"}',
+    "Run // Demo",
+  ],
+  [
+    "with trailing commas",
+    '{"demo.run.title":{"message":"Run","comment":["Hint",],},}',
+    "Run",
+  ],
+  [
+    "with a syntax error after a title",
+    '{"demo.run.title":"Run",,}',
+    undefined,
+  ],
+])("handles a default catalog %s", async (_label, catalog, title) => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: {
+        commands: [{ command: "demo.run", title: "%demo.run.title%" }],
+      },
+    }),
+    extraMembers: { "extension/package.nls.json": catalog },
+  });
+  const result = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  expect(result.contributes.commands).toEqual([
+    {
+      command: "demo.run",
+      title: "%demo.run.title%",
+      ...(title === undefined ? {} : { default_title: title }),
+    },
+  ]);
+  if (title === undefined)
+    expect(result.limitations).toContain(
+      "Could not parse default command titles from extension/package.nls.json: invalid JSONC.",
+    );
+});
+
+it("enforces the catalog value budget when a comment contains a quote", async () => {
+  const values = "0,".repeat(16);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: {
+        commands: [{ command: "demo.run", title: "%demo.run.title%" }],
+      },
+    }),
+    extraMembers: {
+      "extension/package.nls.json": `{/* " */ "demo.run.title":"Run","padding":[${values}0]}`,
+    },
+  });
+  const result = await parseVsixPackage(bytes, artifactOf(bytes), {
+    ...defaults,
+    max_json_values: 16,
+  });
+  expect(result.contributes.commands).toEqual([
+    { command: "demo.run", title: "%demo.run.title%" },
+  ]);
+  expect(result.limitations.join(" ")).toContain("max_json_values (16)");
+});
 
 it.each([null, {}, { message: 42 }, { message: "   " }])(
   "preserves the raw title when a translation has no usable message (%j)",
@@ -385,6 +478,54 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("counts a single configuration or keybinding object as one entry", async () => {
+  const configuration = {
+    title: "Demo",
+    order: 1,
+    properties: { "demo.a": { type: "string" }, "demo.b": { type: "string" } },
+  };
+  const keybinding = {
+    command: "demo.run",
+    key: "ctrl+d",
+    when: "editorFocus",
+  };
+  const single = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration,
+          keybindings: keybinding,
+          menus: {
+            "editor/title": [{ command: "demo.run" }],
+            commandPalette: [],
+          },
+        },
+      }),
+    }),
+  );
+  expect(single.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+    { name: "keybindings", count: 1 },
+    { name: "menus", count: 2 },
+  ]);
+  const listed = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: [configuration, configuration],
+          keybindings: [keybinding],
+        },
+      }),
+    }),
+  );
+  expect(listed.contributes.keys).toEqual([
+    { name: "configuration", count: 2 },
+    { name: "keybindings", count: 1 },
+  ]);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
@@ -401,8 +542,6 @@ it(
   "stops decoding members once the package-wide decode budget is spent",
   { tags: ["long-running"] },
   async () => {
-    // Seventeen highly compressible 16 MiB members expand past the 256 MiB
-    // package floor while each stays within its own member budget.
     const member = new Uint8Array(MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES);
     const extraBinaryMembers = Object.fromEntries(
       Array.from({ length: 17 }, (_, index) => [
@@ -436,10 +575,6 @@ it(
 );
 
 it("charges members that inflate past an understated size to the package budget", async () => {
-  // Each member declares one byte but its decoder keeps producing output, so
-  // every read fails after decoding its full 16 KiB allowance. Three such
-  // failures spend the 48 KiB package budget; later members must not get a
-  // fresh allowance.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -502,9 +637,6 @@ it("charges members that inflate past an understated size to the package budget"
 });
 
 it("skips zero-declared members once the package budget is spent", async () => {
-  // Each member declares zero bytes and inflates to its full 16 KiB
-  // allowance. After three members spend the 48 KiB package budget, later
-  // members must not start their decoders at all.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -733,8 +865,6 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
   const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
   await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
-  // Bytes without a ZIP signature are another format: the refusal carries
-  // only the unrecognized-format fact, no partial inventory.
   await expect(parsed).rejects.toSatisfy(
     (error: ParseFailureError) =>
       Object.keys(error).sort().join(",") === "_tag,failure,name",
@@ -745,6 +875,46 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
       format: "vsix-package",
       detail: "Selected file is not a ZIP archive (VS Code .vsix).",
     },
+  });
+});
+
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("vsix-package", parseFixtureReport);
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a VS Code extension cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseVsixPackage(
+      bytes,
+      artifactOf(bytes),
+      defaults,
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "vsix-package",
+        detail: "VS Code extension ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file beginning with a ZIP signature prefix unrecognized as a VSIX package", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseVsixPackage(
+    bytes,
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "vsix-package" },
   });
 });
 
@@ -779,40 +949,12 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
       ]),
     ),
   });
-  // The end-of-central-directory record declares the archive's entry total.
-  const packed = Buffer.from(bytes);
-  const declared = packed.readUInt16LE(
-    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  await expectZipEnumerationEntryLimit(bytes, (maximum) =>
+    parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_entries: maximum,
+    }),
   );
-  expect(declared).toBeGreaterThan(20);
-  const original = ZipReader.prototype.getEntriesGenerator;
-  let yielded = 0;
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-      for await (const entry of original.call(this, options)) {
-        yielded += 1;
-        yield entry;
-      }
-      return true;
-    });
-  try {
-    await expect(
-      parseVsixPackage(bytes, artifactOf(bytes), {
-        ...defaults,
-        max_entries: 2,
-      }),
-    ).rejects.toMatchObject({
-      constructor: ParseFailureError,
-      failure: {
-        kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: declared },
-      },
-    });
-    expect(yielded).toBe(3);
-  } finally {
-    enumeration.mockRestore();
-  }
 });
 
 it("refuses a vsixmanifest larger than the metadata budget before reading it", async () => {
@@ -833,7 +975,7 @@ it("refuses a vsixmanifest larger than the metadata budget before reading it", a
 
 it("refuses a vsixmanifest with more XML nodes than its tree allowance", async () => {
   const bytes = await vsixPackageFixture({
-    vsixmanifest: `<PackageManifest>${"<x/>".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES)}</PackageManifest>`,
+    vsixmanifest: `<PackageManifest>${"<x/>".repeat(defaults.max_xml_nodes)}</PackageManifest>`,
   });
   await expect(
     parseVsixPackage(bytes, artifactOf(bytes), {
@@ -846,8 +988,8 @@ it("refuses a vsixmanifest with more XML nodes than its tree allowance", async (
       kind: "limit",
       limit: {
         name: "xml_nodes",
-        maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
-        required: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES + 1,
+        maximum: defaults.max_xml_nodes,
+        lowerBound: defaults.max_xml_nodes + 1,
       },
     },
   });
@@ -865,13 +1007,15 @@ const packageJsonWithMain = (main: string): string =>
     main,
   });
 
-/** A package.json whose unused `padding` array alone fills the value allowance. */
-const manyValuesPackageJson = (main: string): string =>
-  `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)}0]}`;
+const manyValuesPackageJson = (main: string, count: number): string =>
+  `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(count)}0]}`;
 
 it("refuses a package.json with more JSON values than its parse allowance", async () => {
   const bytes = await vsixPackageFixture({
-    packageJson: manyValuesPackageJson("./out/extension.js"),
+    packageJson: manyValuesPackageJson(
+      "./out/extension.js",
+      defaults.max_json_values,
+    ),
   });
   await expect(
     parseVsixPackage(bytes, artifactOf(bytes), {
@@ -884,45 +1028,28 @@ it("refuses a package.json with more JSON values than its parse allowance", asyn
       kind: "limit",
       limit: {
         name: "json_values",
-        maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-        required: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES + 1,
+        maximum: defaults.max_json_values,
+        lowerBound: defaults.max_json_values + 1,
       },
     },
   });
 });
 
-it("reports the package.json value refusal as a fixed parser allowance", async () => {
-  const root = await createTestTempDirectory("rea-vsix-json-values-");
-  const path = join(root, "demo.hello-1.2.3.vsix");
-  await writeFile(
-    path,
-    await vsixPackageFixture({
-      packageJson: manyValuesPackageJson("./out/extension.js"),
-    }),
-  );
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({
-        path,
-        max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      retryable: false,
-      fixedAllowance: {
-        kind: "parser",
-        limit: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-        unit: "values",
-      },
-    });
-    expect(JSON.stringify(projectAnalysisError(result.error))).not.toMatch(
-      /more memory|Raise /,
-    );
-  } finally {
-    await provider.close();
+it("accepts bounded overrides without changing the default VSIX structure budgets", () => {
+  for (const [parameter, maximum] of [
+    ["max_xml_nodes", 1_572_864],
+    ["max_json_values", 2_097_152],
+  ] as const) {
+    expect(defaults[parameter]).toBe(1_048_576);
+    const works = (n: number) =>
+      inspectVsixPackageInputSchema.safeParse({
+        path: defaults.path,
+        [parameter]: n,
+      }).success;
+    expect(works(0)).toBe(false);
+    expect(works(1)).toBe(true);
+    expect(works(maximum)).toBe(true);
+    expect(works(maximum + 1)).toBe(false);
   }
 });
 
@@ -953,7 +1080,7 @@ it("does not parse or use index files when the directory package.json exceeds th
   const bytes = await vsixPackageFixture({
     packageJson: packageJsonWithMain("./out"),
     extraMembers: {
-      "extension/out/package.json": manyValuesPackageJson("./start.js"),
+      "extension/out/package.json": manyValuesPackageJson("./start.js", 64),
       "extension/out/start.js": "exports.activate = () => {};",
       "extension/out/index.js": "exports.activate = () => {};",
     },
@@ -961,59 +1088,16 @@ it("does not parse or use index files when the directory package.json exceeds th
   const report = vsixPackageSchema.parse(
     await parseVsixPackage(bytes, artifactOf(bytes), {
       ...defaults,
-      max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+      max_json_values: 64,
     }),
   );
   expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
       "extension/out/package.json",
-      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+      64,
     ),
   );
-});
-
-it("reports the vsixmanifest node refusal as a fixed parser allowance", async () => {
-  const root = await createTestTempDirectory("rea-vsix-xml-nodes-");
-  const path = join(root, "demo.hello-1.2.3.vsix");
-  await writeFile(
-    path,
-    await vsixPackageFixture({
-      vsixmanifest: `<PackageManifest>${"<x/>".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES)}</PackageManifest>`,
-    }),
-  );
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({
-        path,
-        max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
-      retryable: false,
-      fixedAllowance: {
-        kind: "parser",
-        limit: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
-        unit: "nodes",
-      },
-    });
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      remediation: {
-        action: expect.stringContaining(
-          `${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES)}-node allowance`,
-        ),
-      },
-    });
-    expect(JSON.stringify(projected)).not.toMatch(/more memory|Raise /);
-  } finally {
-    await provider.close();
-  }
 });
 
 it("lists an oversize interesting member without a digest", async () => {
@@ -1780,6 +1864,37 @@ it("matches entry points by exact member case, reporting a case-only match", asy
       "extension/out/web.js",
     ),
   );
+});
+
+it("reports a case-only match for a directory's declared main before its index", async () => {
+  const files = {
+    "extension/out/package.json": JSON.stringify({ main: "./Start" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/Index.js": "exports.activate = () => {};",
+  };
+  const entry = packageJsonWithMain("./out/");
+  const missing = await parseFixtureReport(
+    await vsixWithMainFiles(entry, files),
+  );
+  expect(missing.entry_points.main).toEqual(missingOutEntryPoint());
+  expect(
+    missing.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([
+    VSIX_LIMITATIONS.entryPointCaseOnlyMatch(
+      "extension/out/Start",
+      "extension/out/start.js",
+    ),
+  ]);
+  const fallback = await parseFixtureReport(
+    await vsixWithMainFiles(entry, {
+      ...files,
+      "extension/out/index.js": "exports.activate = () => {};",
+    }),
+  );
+  expectResolvedMain(fallback, "extension/out/index.js");
+  expect(
+    fallback.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([]);
 });
 
 it("does not blame case when a malformed directory package.json stops main", async () => {

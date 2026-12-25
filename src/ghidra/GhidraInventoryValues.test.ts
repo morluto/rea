@@ -74,7 +74,6 @@ it.each(["other", 42, null, {}])(
 it.each(["list_procedures", "search_procedures"] as const)(
   "preserves real bridge symbol provenance in %s",
   (operation) => {
-    // Symbol captured from Ghidra 12.1.4 on the source-owned PowerPC DOL fixture.
     const rows = [
       {
         address: "0x80003130",
@@ -95,6 +94,30 @@ it.each(["list_procedures", "search_procedures"] as const)(
     });
   },
 );
+
+it("retains a loader-named entry point and rejects an undeclared loader role", () => {
+  const rows = (loader_role: string) => [
+    {
+      address: "0x401000",
+      value: "entry",
+      symbol: {
+        primary: true,
+        dynamic: false,
+        external: false,
+        type: "function",
+        source: "imported",
+        loader_role,
+      },
+      procedure: { external: false, thunk: false, thunk_target: null },
+    },
+  ];
+  expect(
+    parseGhidraInventoryResult("list_procedures", rows("entry-point"), null),
+  ).toEqual({ ok: true, value: { value: rows("entry-point") } });
+  expect(
+    parseGhidraInventoryResult("list_procedures", rows("startup"), null).ok,
+  ).toBe(false);
+});
 
 it("names the failing fields when an inventory reply misses its contract", () => {
   const parsed = parseGhidraInventoryResult(
@@ -226,7 +249,6 @@ describe("provider-owned overview boundary", () => {
   });
 });
 
-// Wire-boundary fixture only; real-provider acceptance belongs to the DOS verifier.
 describe("containing-procedure complete body evidence", () => {
   const identity = () => ({
     address: "0x1000",

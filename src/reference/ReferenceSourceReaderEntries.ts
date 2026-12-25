@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import type { BigIntStats, Dir, Dirent } from "node:fs";
@@ -31,7 +32,6 @@ import { pathFromRoot } from "./ReferenceSourceReaderPaths.js";
 import { readStableFile } from "./ReferenceSourceReaderFile.js";
 import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
 import {
-  isAborted,
   validateDirectory,
   bigLstat,
 } from "./ReferenceSourceReaderValidate.js";
@@ -68,29 +68,13 @@ const recordDirectoryFailure = (
     );
 };
 
-/**
- * How many identity observations run ahead of their turn: the next pending
- * directories' opening admissions, the metadata of the next listed names
- * within a directory, and the closing admissions of directories already
- * enumerated. Each is a read-only lookup. Callbacks run and the first error
- * is returned in traversal order, every started lookup settles before the
- * read returns, and the inventory is sorted; only the syscalls overlap.
- * Measured on macOS (#11365), 4 gives the gain of 8, 16 and 32: libuv runs
- * four filesystem calls at once by default.
- */
 const OBSERVATION_WINDOW = 4;
 
-/** A started observation stays handled until its turn consumes it. */
 const ahead = <T>(observation: Promise<T>): Promise<T> => {
   observation.catch(() => undefined);
   return observation;
 };
 
-/**
- * Start identity admission for the directories traversal pops next. Children
- * pushed later bury older siblings whose lookups may still run, so the count
- * of running lookups, not only the stack positions, is bounded.
- */
 export const prefetchDirectoryValidations = (state: TraversalState): void => {
   const { pending } = state;
   for (
@@ -161,9 +145,6 @@ export const traverseDirectory = async (
   let firstUnrepresentableNameHex: string | undefined;
   let handle: Dir | undefined;
   try {
-    // Preserve directory-entry identity until UTF-8 validity is established.
-    // Node's opendir accepts this byte-preserving encoding; @types/node's
-    // OpenDirOptions currently narrows it to text encodings.
     handle = await opendir(current.path, {
       encoding: "buffer" as BufferEncoding,
     });
@@ -176,11 +157,8 @@ export const traverseDirectory = async (
     const owner = new OwnedDirectoryHandle(handle);
     let result: ReferenceSourceResult<undefined> = ok(undefined);
     let cleanup: ArtifactCleanupAttempt;
-    // Names listed ahead of processing, each with its metadata lookup started.
     const listed: { readonly name: string; readonly metadata: Metadata }[] = [];
     let listingComplete = false;
-    // A listing failure takes effect after the names listed before it, as if
-    // each had been processed before the next read.
     let listingFailure:
       | {
           readonly detail: FilesystemFailureDetail;
@@ -188,8 +166,6 @@ export const traverseDirectory = async (
         }
       | undefined;
     try {
-      // A directory that cannot be opened retains its ordinary partial-entry
-      // failure; only an opened directory needs policy before enumeration.
       result = isAborted(state.signal)
         ? err(cancelled(state.signal))
         : ((await state.beforeDirectory?.(
@@ -250,7 +226,6 @@ export const traverseDirectory = async (
         listingFailure !== undefined &&
         (result.ok || result.error.code === "cancelled")
       ) {
-        // A later cancellation cannot replace a completed directory read failure.
         retainedCleanup = result.ok ? undefined : result.error.cleanup;
         result = ok(undefined);
         readFailureCause = listingFailure.cause;
@@ -300,8 +275,6 @@ export const traverseDirectory = async (
   }
   if (readFailure !== undefined) {
     scheduleObservedDirectories(state, directories);
-    // An unresolved file close keeps the directory read failure primary even
-    // when cancellation was the only entry result.
     const directoryFailure = {
       ...failure("io", readFailure.localDiagnostic ?? readFailure.message),
       ...(readFailureCause === undefined
@@ -314,8 +287,6 @@ export const traverseDirectory = async (
       : ok(undefined);
   }
   if (isAborted(state.signal)) return err(cancelled(state.signal));
-  // The closing admission decides only this directory's own record; its
-  // children are scheduled either way, so traversal continues while it runs.
   const settled = validateDirectory(
     state.root,
     state.rootIdentity,
@@ -351,10 +322,6 @@ export const traverseDirectory = async (
   return ok(undefined);
 };
 
-/**
- * Wait for every directory's closing admission. One that threw precedes, in
- * traversal order, any result returned after it, so its throw wins.
- */
 export const settleDirectoryAdmissions = async (
   state: TraversalState,
 ): Promise<void> => {
@@ -376,7 +343,6 @@ const directoryReadFailure = (cause: unknown): FilesystemFailureDetail => {
   return detail;
 };
 
-/** One entry's no-follow metadata lookup, started when its name was listed. */
 type Metadata = Promise<
   | { readonly ok: true; readonly value: BigIntStats }
   | ({ readonly ok: false } & FilesystemFailureDetail)
@@ -404,8 +370,6 @@ const processEntry = async (
 ): Promise<ReferenceSourceResult<undefined>> => {
   const absolute = join(current.path, name);
   const path = pathFromRoot(state.root, absolute);
-  // The lookup started when the name was listed; a failure it observed is
-  // retained even if cancellation arrived meanwhile.
   const metadata = await metadataLookup;
   if (!metadata.ok) {
     const excluded = applyExclusion(state.shouldExclude, path, "unknown");
@@ -522,7 +486,6 @@ const processFileEntry = async (
   return ok(undefined);
 };
 
-/** Bracket target observation with the symlink identity captured at enumeration. */
 export const readStableSymlinkTarget = async (
   absolute: string,
   path: string,
@@ -581,14 +544,8 @@ const readSymlinkTarget = async (
 ): Promise<ReferenceSourceEntry> => {
   let rawTarget: Buffer;
   try {
-    // Keep the symlink's source bytes until UTF-8 validity is known. The
-    // default string encoding can alias an invalid target with a real U+FFFD
-    // sibling during the subsequent path lookup.
     rawTarget = await readlink(absolute, { encoding: "buffer" });
   } catch (cause: unknown) {
-    // POSIX readlink reports EINVAL when the observed link became a non-link.
-    // Keep this classification at the syscall, rather than hiding EINVAL from
-    // unrelated metadata or target-resolution operations.
     if (cause instanceof Error && Reflect.get(cause, "code") === "EINVAL")
       return changedSymlink(path);
     throw cause;
@@ -607,10 +564,6 @@ const readSymlinkTarget = async (
   const nativeTarget = absoluteCallerPath(target, { cwd: dirname(absolute) });
   let canonicalTarget: string;
   try {
-    // The filesystem resolves parent segments after following symlinks. A
-    // lexical containment check can both select a decoy and misclassify scope.
-    // realpath can collapse file/.. on some hosts even though native lookup
-    // rejects that traversal, so establish existence through stat first.
     await stat(nativeTarget);
     canonicalTarget = await realpath(nativeTarget);
   } catch (cause: unknown) {
@@ -635,7 +588,6 @@ const readSymlinkTarget = async (
   };
 };
 
-/** Preserve the native spelling when a missing parent prevents canonical lookup. */
 const missingSymlinkPath = async (
   root: string,
   target: string,
@@ -670,9 +622,6 @@ const applyExclusion = (
   try {
     return { ok: true, value: shouldExclude?.(path, kind) === true };
   } catch (cause: unknown) {
-    // Exclusion predicates are caller-supplied; a throwing predicate fails
-    // closed and the caller-visible `{ ok: false }` preserves the rejection
-    // without propagating an arbitrary predicate cause.
     void cause;
     return { ok: false };
   }

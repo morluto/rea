@@ -24,7 +24,7 @@ import {
   readManagedResourceDirectory,
 } from "../domain/managed/managedMetadataInventory.js";
 import {
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
   type ManagedMetadataLayout,
 } from "../domain/managed/managedMetadataLayout.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
@@ -164,7 +164,6 @@ const unavailableResult = (
 
 interface RuntimeClassificationInput {
   readonly layout: ManagedPeLayout;
-  /** The layout's CLI header, which a managed classification requires. */
   readonly cli: ManagedCliHeader;
   readonly metadata: ManagedMetadataLayout;
   readonly inventory: ManagedMetadataInventory;
@@ -355,7 +354,6 @@ const partialMetadataResult = (
   return managedArtifactInspectionSchema.parse(admitManagedProjection(result));
 };
 
-/** Inspect PE/CLI identity directly from local bytes without CLR loading. */
 export const inspectManagedArtifactBytes = (
   bytes: Buffer,
   target: BinaryTarget,
@@ -366,15 +364,10 @@ export const inspectManagedArtifactBytes = (
   const cli = layout.cli;
   let metadata: ManagedMetadataLayout;
   try {
-    const metadataOffset = layout.rvaToOffset(
-      cli.metadata.rva,
-      cli.metadata.size,
-      "cli.metadata",
-    );
-    metadata = readManagedMetadataLayout(
+    metadata = readManagedCliMetadataLayout(
       bytes,
-      metadataOffset,
-      cli.metadata.size,
+      layout,
+      cli.metadata,
       maxRepresentationBytes,
     );
   } catch (cause: unknown) {

@@ -167,7 +167,6 @@ it("resolves comparison arrays and process pairs with complete source lineage", 
   expect(parseEvidence(pair.structuredContent)).toEqual(
     PROCESS_COMPARISON_EVIDENCE,
   );
-  // Neither selected comparison has to be pre-inserted: inline admission owns it.
   const inline = await client.callTool({
     name: "correlate_static_and_runtime",
     arguments: INVESTIGATION_EXAMPLES.correlate_static_and_runtime,
