@@ -49,6 +49,14 @@ const movieRegions = (movie: SwfMovie) => {
         entry,
       ),
     ),
+    ...movie.soundStreams.flatMap((stream, index) =>
+      stream.blocks.map((entry) =>
+        region(
+          `audio/streams/${String(index + 1)}/${String(entry.metadata.frame)}.bin`,
+          entry,
+        ),
+      ),
+    ),
     ...movie.sounds.map((entry) =>
       region(
         `audio/${String(entry.metadata.character_id)}.${entry.metadata.sound_format === 2 ? "mp3" : entry.metadata.wave_rate_hz === undefined ? "bin" : "wav"}`,
@@ -118,17 +126,18 @@ const swfRegions = (
       },
     });
   },
-  describe: (movie) => ({
-    metadata: movie.metadata,
-    regions: movieRegions(movie),
-    coverage: readerCoverageFromLimitations(
-      movie.trailing.bytes === 0
-        ? []
-        : [
-            `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
-          ],
-    ),
-  }),
+  describe: (movie) => {
+    const limitations = [...movie.streamLimitations];
+    if (movie.trailing.bytes)
+      limitations.push(
+        `${String(movie.trailing.bytes)} byte(s) after the SWF movie, starting at offset ${String(movie.trailing.offset)}, were not exposed as entries.`,
+      );
+    return {
+      metadata: movie.metadata,
+      regions: movieRegions(movie),
+      coverage: readerCoverageFromLimitations(limitations),
+    };
+  },
 });
 
 export class SwfArtifactReader extends DecodedRegionArtifactReader<SwfMovie> {
