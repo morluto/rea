@@ -2965,6 +2965,8 @@
 
 - Show the keys of WPF resources stored in `Style.Resources` and template resources when reading BAML. They were missing while the result still said complete. [#24600](https://github.com/morluto/rea/pull/24600). Thanks @Plastic-time.
 
+- Show WPF event handlers and their owning elements in `inspect_baml`. Binding reports now include the element name, mode, converter and relative source when recorded. [#21927](https://github.com/morluto/rea/pull/21927). Thanks @dark13b.
+
 - List `StaticResource` and `DynamicResource` references whose key is a `ComponentResourceKey` or another object when reading BAML, and show property values that use a stored static resource. They were missing while the result could still say complete. [#24655](https://github.com/morluto/rea/pull/24655). Thanks @Plastic-time.
 
 - Report inconsistent Ogg Opus channel maps and header order, and flag XMA2 playback ranges beyond the encoded samples. Thanks @Afloat16. [#19623](https://github.com/morluto/rea/pull/19623)
