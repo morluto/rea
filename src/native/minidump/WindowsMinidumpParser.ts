@@ -220,18 +220,16 @@ export const parseWindowsMinidump = async (
   const separateStacks: SeparateStack[] = [];
   for (const [index, at] of (await listEntries(3, THREAD_BYTES)).entries()) {
     const startAddress = reader.word(at + 24, 64);
-    const stackBytes = reader.u32(at + 32);
-    const stack: WindowsMinidump["threads"][number]["stack"] = {
+    const stackOffset = reader.u32(at + 36);
+    const stack: SeparateStack["stack"] = {
       start_address: hex(startAddress),
+      declared_bytes: reader.u32(at + 32),
       location: null,
     };
-    if (stackBytes > 0 && reader.u32(at + 36) === 0)
-      separateStacks.push({ stack, startAddress, bytes: stackBytes });
+    if (stack.declared_bytes > 0 && stackOffset === 0)
+      separateStacks.push({ stack, startAddress });
     else {
-      stack.location = location(
-        at + 32,
-        `Thread ${String(index)} stack memory`,
-      );
+      stack.location = require(stackOffset, stack.declared_bytes, `Thread ${String(index)} stack memory`);
       memoryContents.push({
         range: stack.location,
         what: `thread ${String(index)} stack`,
@@ -341,7 +339,7 @@ export const parseWindowsMinidump = async (
     }
   }
   rejectOverlaps(memoryContents, true);
-  const unlocatedStacks = await locateSeparateStacks(
+  const { unlocated, conflicting } = await locateSeparateStacks(
     separateStacks,
     memory,
     tick,
@@ -391,14 +389,18 @@ export const parseWindowsMinidump = async (
     limitations.push(
       `${String(unknownStreams)} stream(s) have uninterpreted types; their bytes are located but their meaning is unknown.`,
     );
-  const locatedStacks = separateStacks.length - unlocatedStacks;
+  const locatedStacks = separateStacks.length - unlocated - conflicting;
   if (locatedStacks > 0)
     limitations.push(
       `${String(locatedStacks)} thread stack(s) record no file offset; their locations are derived from the recorded memory ranges that hold their addresses.`,
     );
-  if (unlocatedStacks > 0)
+  if (unlocated > 0)
     limitations.push(
-      `${String(unlocatedStacks)} thread stack(s) record no file offset, and no single recorded memory range holds all of their bytes; their location is null.`,
+      `${String(unlocated)} thread stack(s) record no file offset, and no single recorded memory range holds all of their bytes; their location is null.`,
+    );
+  if (conflicting > 0)
+    limitations.push(
+      `${String(conflicting)} thread stack(s) record no file offset, and the covering memory ranges disagree about their file location; their location is null.`,
     );
   if (exception === null)
     limitations.push(
@@ -467,16 +469,18 @@ const readSystem = (
 };
 
 interface SeparateStack {
-  readonly stack: WindowsMinidump["threads"][number]["stack"];
+  readonly stack: WindowsMinidump["threads"][number]["stack"] & {
+    readonly declared_bytes: number;
+  };
   readonly startAddress: bigint;
-  readonly bytes: number;
 }
 
 const locateSeparateStacks = async (
   stacks: readonly SeparateStack[],
   memory: WindowsMinidump["memory"],
   tick: (index: number) => Promise<void>,
-): Promise<number> => {
+): Promise<{ unlocated: number; conflicting: number }> => {
+  if (stacks.length === 0) return { unlocated: 0, conflicting: 0 };
   const byAddress = (
     left: { readonly startAddress: bigint },
     right: { readonly startAddress: bigint },
@@ -487,37 +491,56 @@ const locateSeparateStacks = async (
         ? 1
         : 0;
   const ranges = memory
-    .map(({ start_address, location }) => ({
-      startAddress: BigInt(start_address),
-      endAddress: BigInt(start_address) + BigInt(location.bytes),
-      offset: location.offset,
-    }))
+    .map(({ start_address, location }) => {
+      const startAddress = BigInt(start_address);
+      return {
+        startAddress,
+        endAddress: startAddress + BigInt(location.bytes),
+        fileAddressDelta: BigInt(location.offset) - startAddress,
+      };
+    })
     .sort(byAddress);
   let furthest: (typeof ranges)[number] | undefined;
+  let furthestOtherMapping: (typeof ranges)[number] | undefined;
   let next = 0;
   let unlocated = 0;
-  for (const [index, { stack, startAddress, bytes }] of stacks
+  let conflicting = 0;
+  for (const [index, { stack, startAddress }] of stacks
     .toSorted(byAddress)
     .entries()) {
     await tick(index);
     for (; next < ranges.length; next++) {
       const range = ranges[next]!;
       if (range.startAddress > startAddress) break;
-      if (furthest === undefined || range.endAddress > furthest.endAddress)
+      await tick(next);
+      if (furthest === undefined || range.endAddress > furthest.endAddress) {
+        if (range.fileAddressDelta !== furthest?.fileAddressDelta)
+          furthestOtherMapping = furthest;
         furthest = range;
+      } else if (
+        range.fileAddressDelta !== furthest.fileAddressDelta &&
+        (furthestOtherMapping === undefined ||
+          range.endAddress > furthestOtherMapping.endAddress)
+      ) {
+        furthestOtherMapping = range;
+      }
     }
-    if (
-      furthest === undefined ||
-      startAddress + BigInt(bytes) > furthest.endAddress
-    )
+    const stackEnd = startAddress + BigInt(stack.declared_bytes);
+    if (furthest === undefined || stackEnd > furthest.endAddress) {
       unlocated += 1;
-    else
+    } else if (
+      furthestOtherMapping !== undefined &&
+      stackEnd <= furthestOtherMapping.endAddress
+    ) {
+      conflicting += 1;
+    } else {
       stack.location = {
-        offset: furthest.offset + Number(startAddress - furthest.startAddress),
-        bytes,
+        offset: Number(startAddress + furthest.fileAddressDelta),
+        bytes: stack.declared_bytes,
       };
+    }
   }
-  return unlocated;
+  return { unlocated, conflicting };
 };
 
 const rejectOverlaps = (

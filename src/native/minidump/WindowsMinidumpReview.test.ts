@@ -3,7 +3,10 @@ import { setImmediate } from "node:timers";
 import { describe, expect, it } from "vitest";
 import { inspectWindowsMinidumpInputSchema } from "../../domain/native/windowsMinidump.js";
 import { parseWindowsMinidump } from "./WindowsMinidumpParser.js";
-import { windowsMinidumpFixture } from "./WindowsMinidump.fixture.js";
+import {
+  separateStackMinidumpFixture,
+  windowsMinidumpFixture,
+} from "./WindowsMinidump.fixture.js";
 
 const PATH = "/fixtures/recorded.dmp";
 const parse = (bytes: Buffer, signal?: AbortSignal, maxEntries?: number) =>
@@ -65,29 +68,12 @@ describe("minidump review regressions", () => {
     });
   });
 
-  const separateStack = (
-    startAddress: bigint,
-    bytes: number,
-    memory64Address?: bigint,
-  ) => {
-    const fixture = windowsMinidumpFixture();
-    const thread = fixture.streams.get(3)!.offset + 4;
-    fixture.bytes.writeBigUInt64LE(startAddress, thread + 24);
-    fixture.bytes.writeUInt32LE(bytes, thread + 32);
-    fixture.bytes.writeUInt32LE(0, thread + 36);
-    if (memory64Address !== undefined)
-      fixture.bytes.writeBigUInt64LE(
-        memory64Address,
-        fixture.streams.get(9)!.offset + 16,
-      );
-    return fixture;
-  };
-
   it("locates a stack without a file offset inside the memory range that holds it", async () => {
-    const { bytes, memory64Rva } = separateStack(0x10003n, 10);
+    const { bytes, memory64Rva } = separateStackMinidumpFixture(0x10003n, 10);
     const result = await parse(bytes);
     expect(result.threads[0]!.stack).toEqual({
       start_address: "0x10003",
+      declared_bytes: 10,
       location: { offset: memory64Rva + 3, bytes: 10 },
     });
     expect(result.limitations).toContain(
@@ -115,17 +101,59 @@ describe("minidump review regressions", () => {
   });
 
   it("keeps an empty stack without a file offset at its recorded location", async () => {
-    const result = await parse(separateStack(0x10003n, 0).bytes);
+    const result = await parse(separateStackMinidumpFixture(0x10003n, 0).bytes);
     expect(result.threads[0]!.stack.location).toEqual({ offset: 0, bytes: 0 });
     expect(result.limitations.join(" ")).not.toContain("no file offset");
   });
 
-  it("uses the range that reaches furthest when recorded ranges share addresses", async () => {
-    const { bytes, stackRva } = separateStack(0x7ffe0004n, 16, 0x7ffe0002n);
+  it("uses the only range that covers the entire stack when ranges overlap", async () => {
+    const { bytes, stackRva } = separateStackMinidumpFixture(
+      0x7ffe0004n,
+      16,
+      0x7ffe0002n,
+    );
     const result = await parse(bytes);
     expect(result.threads[0]!.stack.location).toEqual({
       offset: stackRva + 4,
       bytes: 16,
+    });
+  });
+
+  it.each([0x7ffe0000n, 0x7ffe0002n])(
+    "leaves conflicting stack file locations unknown",
+    async (memory64Address) => {
+      const { bytes } = separateStackMinidumpFixture(
+        0x7ffe0004n,
+        8,
+        memory64Address,
+      );
+      const result = await parse(bytes);
+      expect(result.threads[0]!.stack).toEqual({
+        start_address: "0x7ffe0004",
+        declared_bytes: 8,
+        location: null,
+      });
+      expect(result.limitations).toContain(
+        "1 thread stack(s) record no file offset, and the covering memory ranges disagree about their file location; their location is null.",
+      );
+    },
+  );
+
+  it("locates a separate stack when both memory lists identify the same bytes", async () => {
+    const { bytes, streams, stackRva } = separateStackMinidumpFixture(
+      0x7ffe0004n,
+      8,
+      0x7ffe0000n,
+    );
+    const memory64 = streams.get(9)!.offset;
+    bytes.writeBigUInt64LE(BigInt(stackRva), memory64 + 8);
+    const stackBytes = bytes.readUInt32LE(streams.get(5)!.offset + 12);
+    bytes.writeBigUInt64LE(BigInt(stackBytes), memory64 + 24);
+    const result = await parse(bytes);
+    expect(result.threads[0]!.stack).toEqual({
+      start_address: "0x7ffe0004",
+      declared_bytes: 8,
+      location: { offset: stackRva + 4, bytes: 8 },
     });
   });
 
@@ -136,8 +164,14 @@ describe("minidump review regressions", () => {
   ])(
     "leaves a stack without a file offset unlocated when it %s",
     async (_case, startAddress, stackBytes) => {
-      const result = await parse(separateStack(startAddress, stackBytes).bytes);
-      expect(result.threads[0]!.stack.location).toBeNull();
+      const result = await parse(
+        separateStackMinidumpFixture(startAddress, stackBytes).bytes,
+      );
+      expect(result.threads[0]!.stack).toEqual({
+        start_address: "0x" + startAddress.toString(16),
+        declared_bytes: stackBytes,
+        location: null,
+      });
       expect(result.limitations).toContain(
         "1 thread stack(s) record no file offset, and no single recorded memory range holds all of their bytes; their location is null.",
       );
