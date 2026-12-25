@@ -90,6 +90,11 @@ export const documentationSections = [
       ),
       guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
       guideAtRoute(
+        "Delphi MAP symbols and source lines",
+        "/delphi-map",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Native toolchain identification",
         "/native-toolchain",
         "guides/native/",

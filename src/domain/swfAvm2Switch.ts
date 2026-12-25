@@ -196,7 +196,9 @@ export class Avm2Switch {
     const last = input.reader.bytes.length - 1;
     const returnsVoid = target === last && input.reader.u8(last) === 0x47;
     if (
-      (this.parent && (target === this.#end || returnsVoid)) ||
+      (this.parent &&
+        ((target === this.#end && target !== this.parent.#continuation) ||
+          returnsVoid)) ||
       (this.#end !== undefined && target > this.#end) ||
       (!returnsVoid && (target <= this.#arms.at(-1)![0] || target >= last)) ||
       (this.#exit !== undefined && this.#exit.target !== target) ||

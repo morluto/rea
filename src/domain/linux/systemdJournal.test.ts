@@ -259,6 +259,22 @@ describe("createJournalDecoder", () => {
     );
   });
 
+  it.each([0, 1, 15])(
+    "reports %i of 16 bytes for the first declared object header across chunks",
+    (available) => {
+      const header = makeJournalHeader({ arenaSize: 16n, nObjects: 1n });
+      const result = decodeAll(
+        Buffer.concat([header, Buffer.alloc(available)]),
+        0,
+        3,
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.limitations).toContain(
+        `the object chain ends before the next 16-byte object header at byte offset ${String(HEADER_SIZE)}: ${String(available)} of 16 bytes are present`,
+      );
+    },
+  );
+
   it("does not emit a clamped MAX_SAFE_INTEGER tail-object limitation when tail_object_offset overflows 2^53-1", () => {
     const header = makeJournalHeader({
       tailObjectOffset: 1n << 60n,

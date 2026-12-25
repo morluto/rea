@@ -293,9 +293,19 @@ of the listing, since the outer loop can run zero times. If a later loop
 initializes the same register, its body gets a fresh declaration. A step
 that writes back to the same register can appear as `register2++` or `register2--`.
 
+In a function, MTASC can enumerate an object with `ActionEnumerate2`.
+REA shows `for (var k in v)` when the loop saves each key in register
+zero, tests it against `null` and declares the local variable before the
+body. The back edge and any `continue` must return to the same key test.
+Nested loops keep their own key tests. If the temporary register is
+already in use, the listing stays unsupported.
+
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
 only changes the variable when the bytecode writes the result back.
+For example, `other = (i - (-1));` increments the numeric value of `i`
+without writing back to `i`. Subtraction converts a string such as `"2"`
+to a number even if the movie has replaced the global `Number` function.
 
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
@@ -309,6 +319,11 @@ uses the value left on the stack and subsequent tests read the saved
 register. REA keeps the assignment before the switch and prints the
 cases in bytecode order. The default can precede another case. When all
 cases return or throw, a shared fallback stays after the switch.
+
+SWF 5 and 6 look up parameter names without regard to case. If a function
+declares `Answer` and reads `ANSWER`, the listing uses `Answer` for both.
+Two parameters that differ only in case make the listing ambiguous, so
+REA leaves it unsupported. SWF 7 and later keep those names distinct.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
@@ -410,7 +425,9 @@ cannot be reconstructed, the reader withholds the entire listing.
 
 A `swap` exchanges the two top values on the stack. When two calls or
 getters supply those values, the listing saves their results in evaluation
-order before using them in reverse order. If a branch or an earlier
+order before using them in reverse order. When a value precedes a scope
+search, the listing can save the value and then look up the receiver
+for an immediate write to the same property. If a branch or an earlier
 operand prevents a safe rewrite, the method stays unsupported.
 
 Each entry in `methods` gives a method index and its code range in the
@@ -663,8 +680,10 @@ must fit inside the same arm. Inside the loop, forward branches can form
 nested conditions, alternatives and conditional expressions.
 A guarded jump to the test appears as `continue`. A jump out of the
 body appears as `break` only when all such jumps reach the instruction
-immediately after the branch back to the body. Other branches in the
-body must finish by the start of the test. The test itself can contain
+immediately after the branch back to the body. A conditional jump
+straight to that exit keeps the condition on the `break`. A guarded
+jump can have debug records before the next statement. Other branches
+in the body must finish by the start of the test. The test itself can contain
 choices, including a short-circuit call such as
 `while (ready ? check() : false)`. These paths must each supply one
 value and rejoin before the branch back to the body. A nested loop
@@ -687,6 +706,13 @@ last comparison. When the test reloads the same integer register right
 after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
+
+Apache Royale can place strict comparisons after the case bodies.
+REA follows a table that tests one register against distinct signed
+byte values in case order and ends with a jump to the default label.
+Each case must reach the next label or break to the same exit. The
+last case must skip the comparisons. For example, cases 10 and 80
+can share an exit without a dense table between them.
 
 For sparse case values, Haxe can emit a chain of comparisons instead
 of a switch table. A matching arm can leave the loop or continue to
@@ -903,9 +929,10 @@ A label that points directly at the jump has an empty body.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
 through the inner table returns or throws. An inner `break` resumes the
-enclosing arm at a shared continuation. Inner labels and that continuation
-must stay strictly inside the enclosing arm. More than 32 nested switches
-returns `limited`.
+enclosing arm at a shared continuation. Inner labels must stay strictly
+inside the enclosing arm. The final cases of two nested switches can
+resume at the same instruction when earlier cases in both switches jump
+to it. More than 32 nested switches returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
@@ -914,6 +941,9 @@ A guard or nested case that jumps directly to the test can use `continue`
 to skip the statements between the switch and the test. A final case can
 do this when an earlier case identifies the next instruction as the switch
 exit. The listing resumes the enclosing case there.
+A guard inside a case can choose between `continue` and a labeled
+`break`. The jump between the two branches must skip exactly the other
+jump and any debug records that precede it.
 
 If a jump leaves the loop as well as the switch, the listing names
 the loop. For example, `break loop4;` exits the loop whose bytecode
@@ -947,8 +977,8 @@ real start. REA skips that pair. Only an uncompressed movie can report
 a direct `source_location`. An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
-checks the tag code, character ID and any JPEG4 deblocking setting and
-ignores the offset. For separate opacity data, it also checks dimensions.
+checks the tag code, character ID, bitmap format and any JPEG4 deblocking
+setting. It ignores the offset. For separate opacity data, it also checks dimensions.
 
 [`DefineBitsJPEG3`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=141)
 and [`DefineBitsJPEG4`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=145)
@@ -956,13 +986,38 @@ may store opacity separately from the JPEG. Select both `images/1.jpeg`
 and `images/1.alpha.zlib` to preserve the two parts. The alpha occurrence
 contains the original compressed bytes. Its declared dimensions come from
 the JPEG. A valid stream expands to one opacity byte per pixel, in row order.
-Extraction preserves the stream even if it cannot be inflated.
+Use the matching `images/1.alpha.png` as a grayscale mask. Black means
+transparent and white means opaque. REA keeps the original `.alpha.zlib`
+even when it cannot generate a mask. The PNG has no physical
+`source_location`. Its normalized offset points to the compressed plane.
+
+The `encoding` field distinguishes `png` from `zlib`. If the compressed stream is
+incomplete, has trailing data or produces the wrong pixel count, the
+original reports `conversion: "malformed"`. The inflated plane, unfiltered
+PNG rows and encoded file count against the movie's shared media
+allowance. If the next step would exceed it, `conversion: "limited"` and
+`conversion_limits` explain which limits to raise. Compression stops at
+the remaining allowance. In that case, `required_at_least` is a lower
+bound because the complete PNG size is still unknown.
 
 The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
 256 for the fixed-point value. REA does not apply this filter. A split
 outside the tag or an extra alpha plane on a PNG or GIF leaves the full
 tag payload available as `.bin`. The filter setting remains available on a
 rejected image if both bytes are present.
+
+For [`DefineBitsLossless`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=142)
+and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=144),
+`bitmap_format: 5` gives one four-byte record per pixel. REA exports an
+RGB or RGBA PNG in the same definition order as embedded images. For
+RGBA pixels, it reverses premultiplication and rounds to the nearest
+channel value. A fully transparent pixel becomes transparent black.
+
+A generated PNG reports `conversion: "png"` and no physical
+`source_location`. Its normalized payload offset points to the compressed
+pixels. The same byte limits apply as for opacity masks. An invalid
+pixel, unsupported format or exhausted limit leaves the complete tag
+payload in `.bin`.
 
 ### Extract vector shapes
 
@@ -1001,8 +1056,8 @@ For a shape that needs another paint style, has incomplete geometry or
 exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
-share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
-share the media allowance described below.
+share a separate `tag_count` allowance across shapes. SVGs share the media
+allowance with WAVs, joined MP3 streams, opacity masks and lossless images.
 
 For a limited shape, `conversion_limits` lists each control that blocked
 the next operation. Each entry gives its `parameter`, the `effective`
@@ -1010,6 +1065,18 @@ maximum and the `required_at_least` value for that operation. Increase the
 listed fields in `artifact_limits` and rerun inspection. The full shape
 may need more room. The byte counts include earlier media, and the
 expansion count also includes the decoded body of a compressed movie.
+
+For `DefineMorphShape` (46) and `DefineMorphShape2` (84), extract the
+two endpoints separately. For example, `morphs/1.start.svg` and
+`morphs/1.end.svg` show the first morph at ratios 0 and 65535. Both
+carry the same character ID. Check `morph_endpoint` to tell them apart.
+REA applies the shared style changes to each endpoint's geometry and
+uses its own bounds, line widths and colors. It exports solid fills and
+strokes. It does not interpolate intermediate frames.
+
+If either endpoint cannot be converted, `morphs/1.bin` holds the complete
+tag payload. Morph numbering is independent of the static shapes above.
+Both endpoints count toward the same work and output limits as static shapes.
 
 ### Extract event sounds
 
@@ -1060,6 +1127,18 @@ For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
 
+For Flash ADPCM, REA starts each block with its own channel predictors
+and decodes the blocks into one 16-bit WAV. The header gives an average
+sample count. Padding at the end of a block can make several counts fit.
+If a block is incomplete or its length does not identify a single count,
+REA keeps all original blocks and omits the combined WAV.
+
+For 8-bit or little-endian 16-bit PCM, `audio/streams/1.wav` combines the
+blocks in order when each contains whole sample frames. REA counts the
+stored frames to set `sample_count`. The file uses the same WAV rates and
+shared media allowance as event sounds. Native-endian 16-bit PCM, partial
+sample frames and empty streams stay as blocks.
+
 For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
 The file omits SWF block headers. It does not apply seek counts, insert
 silence for missing blocks or mix sprite audio. Its `source_location` is
@@ -1069,7 +1148,8 @@ prevents assembly. The reader still exposes the blocks it kept.
 If a combined file exceeds the shared media allowance, check
 `conversion_limits` on its first block for the minimum needed. Individual
 blocks remain available. Event sounds use the allowance first, followed
-by combined streams in header order and then shapes.
+by combined streams in header order, images in tag order and then
+shapes.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for
 frame 3. The first number counts readable

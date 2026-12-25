@@ -1,6 +1,7 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
+import { readAvm1Enumeration } from "./swfAvm1Enumeration.js";
 import { readAvm1Try } from "./swfAvm1Try.js";
 import {
   readAvm1Switch,
@@ -72,24 +73,34 @@ const printedNames = new Set([
   "Infinity",
 ]);
 
+const foldedPrintedNames = new Set(
+  [...printedNames].map((name) => name.toLowerCase()),
+);
+
+const bindingKey = (name: string, caseInsensitive: boolean) =>
+  caseInsensitive ? name.toLowerCase() : name;
+
+const checkedKey = (name: string, caseInsensitive: boolean, offset: number) => {
+  const key = bindingKey(name, caseInsensitive);
+  if ((caseInsensitive ? foldedPrintedNames : printedNames).has(key))
+    throw new ScriptStop("unsupported", offset);
+  return key;
+};
+
 interface ActionBindings {
   readonly registers: Map<number, string>;
   readonly limit: number | undefined;
   readonly references: Set<string>;
   readonly generatedNames: Set<string>;
   readonly unavailable: Set<string>;
-  readonly parameters: ReadonlySet<string>;
+  readonly parameters: ReadonlyMap<string, string>;
   readonly caseInsensitive: boolean;
   readonly actionEnd: number;
   readonly parent: ActionBindings | undefined;
 }
 
-const bindingKey = (name: string, caseInsensitive: boolean) =>
-  caseInsensitive ? name.toLowerCase() : name;
-
 const variable = (name: string, bindings: ActionBindings, offset: number) => {
-  if (printedNames.has(name)) throw new ScriptStop("unsupported", offset);
-  const key = bindingKey(name, bindings.caseInsensitive);
+  const key = checkedKey(name, bindings.caseInsensitive, offset);
   for (
     let scope: ActionBindings | undefined = bindings;
     scope;
@@ -100,10 +111,10 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
         throw new ScriptStop("unsupported", offset);
       scope.references.add(key);
     }
-    if (scope.unavailable.has(name) || scope.unavailable.has(key))
-      throw new ScriptStop("unsupported", offset);
-    if (scope.parameters.has(key) || name === "this" || name === "arguments")
-      break;
+    if (scope.unavailable.has(key)) throw new ScriptStop("unsupported", offset);
+    const parameter = scope.parameters.get(key);
+    if (parameter !== undefined) return parameter;
+    if (key === "this" || key === "arguments") break;
   }
   return name;
 };
@@ -346,7 +357,7 @@ interface VariableWrite {
 const numericStep = (source: ScriptExpressions, op: number) => {
   const value = source.pop();
   const operator = op === 0x50 ? "++" : "--";
-  const text = `(+(${value.text}) ${operator[0]} 1)`;
+  const text = `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
   source.charge(text);
   source.stack.push(
     value.operand === "reference"
@@ -382,6 +393,7 @@ const readAction = (
         : bindingName(
             variable(identifier(key, offset), bindings, offset),
             offset,
+            bindings.caseInsensitive,
           );
     pushOperand(source, `delete ${target}`, "delete");
   } else if (code === 0x17) {
@@ -405,6 +417,7 @@ const readAction = (
     const name = bindingName(
       variable(identifier(source.pop(), offset), bindings, offset),
       offset,
+      bindings.caseInsensitive,
     );
     if (value === undefined) {
       source.emit(`var ${name};`);
@@ -445,8 +458,12 @@ const preloads = [
 
 const preloadNames = new Set<string>(preloads.map(([, , name]) => name));
 
-const bindingName = (name: string, offset: number) => {
-  if (preloadNames.has(name) || printedNames.has(name))
+const bindingName = (
+  name: string,
+  offset: number,
+  caseInsensitive: boolean,
+) => {
+  if (preloadNames.has(checkedKey(name, caseInsensitive, offset)))
     throw new ScriptStop("unsupported", offset);
   return name;
 };
@@ -471,7 +488,7 @@ const functionHeader = (
   const functionName =
     binding === ""
       ? null
-      : bindingName(scriptIdentifier(binding, offset), offset);
+      : bindingName(scriptIdentifier(binding, offset), offset, caseInsensitive);
   const count = reader.u16(at);
   at += 2;
   const registers = new Map<number, string>();
@@ -497,25 +514,22 @@ const functionHeader = (
   }
   if (at + count * (code === 0x8e ? 2 : 1) + 2 > header.length)
     throw new ScriptStop("malformed", offset);
-  const params: string[] = [];
+  const parameters = new Map<string, string>();
   for (let i = 0; i < count; i++) {
     const slot = code === 0x8e ? reader.u8(at++) : 0;
     const raw = name();
     const param = bindingName(
       scriptIdentifier(slot && !raw ? `arg${i + 1}` : raw, offset),
       offset,
+      caseInsensitive,
     );
-    if (unavailable.has(bindingKey(param, caseInsensitive)))
+    const key = bindingKey(param, caseInsensitive);
+    if (parameters.has(key) || unavailable.has(key))
       throw new ScriptStop("unsupported", offset);
     if (slot) bind(slot, param);
-    params.push(param);
+    parameters.set(key, param);
   }
   if (at + 2 !== header.length) throw new ScriptStop("malformed", offset);
-  const parameters = new Set(
-    params.map((param) => bindingKey(param, caseInsensitive)),
-  );
-  if (parameters.size !== params.length)
-    throw new ScriptStop("unsupported", offset);
   return {
     length: reader.u16(at),
     bindings: {
@@ -527,7 +541,7 @@ const functionHeader = (
       generatedNames: new Set<string>(),
     },
     functionName,
-    signature: `function(${params.join(", ")})`,
+    signature: `function(${[...parameters.values()].join(", ")})`,
   };
 };
 
@@ -585,6 +599,7 @@ const catchBinding = (
       name: bindingName(
         variable(scriptIdentifier(binding, offset), bindings, offset),
         offset,
+        bindings.caseInsensitive,
       ),
       bindings,
     };
@@ -650,7 +665,7 @@ export const inferAvm1 = (
       pool: ScriptValue[],
       kind: "script" | "function" | "branch" | "alternate",
       scope: ActionBindings,
-      loop?: { step: number; exit: number },
+      loop?: { step: number; exit?: number },
     ): Block => {
       if (depth > 32) throw new ScriptStop("limited", start);
       const bindings =
@@ -706,6 +721,44 @@ export const inferAvm1 = (
           if (cursor !== end || kind === "branch" || kind === "alternate")
             throw new ScriptStop("malformed", offset);
           return { source: source.finish() };
+        }
+        if (code === 0x55 && version >= 6) {
+          if (
+            !bindings.parent ||
+            !bindings.limit ||
+            bindings.registers.has(0) ||
+            source.stack.length !== 1
+          )
+            throw new ScriptStop("unsupported", offset);
+          const object = source.pop();
+          const enumeration = readAvm1Enumeration(reader, cursor, end);
+          const name = new ScriptExpressions(budget);
+          name.offset = enumeration.binding;
+          readOperands(0x96, enumeration.key, version, name, pool, bindings);
+          if (name.stack.length !== 1)
+            throw new ScriptStop("unsupported", offset);
+          const key = bindingName(
+            variable(identifier(name.pop(), offset), bindings, offset),
+            offset,
+            bindings.caseInsensitive,
+          );
+          const body = translate(
+            enumeration.body,
+            enumeration.exit,
+            depth + 1,
+            pool,
+            "branch",
+            bindings,
+            { step: cursor },
+          );
+          if (body.jump !== cursor) throw new ScriptStop("unsupported", offset);
+          source.emit(
+            `for (var ${key} in ${object.text}) ${braced(body.source)}`,
+          );
+          cursor = enumeration.exit;
+          straightLineStart = cursor;
+          write = undefined;
+          continue;
         }
         if (code === 0x4c && version >= 6) {
           if (source.stack.length !== 1)
@@ -937,6 +990,7 @@ export const inferAvm1 = (
             step = undefined;
           } else if (
             loop &&
+            skipped.jump !== undefined &&
             (skipped.jump === loop.step || skipped.jump === loop.exit)
           ) {
             const transfer =
@@ -1008,7 +1062,7 @@ export const inferAvm1 = (
     return translate(0, bytes.length, 0, [], "script", {
       registers: new Map(),
       limit: globalRegisters.length - 1,
-      parameters: new Set(),
+      parameters: new Map(),
       unavailable: new Set(),
       references: new Set(),
       generatedNames: new Set(),

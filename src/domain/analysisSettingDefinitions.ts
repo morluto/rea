@@ -195,6 +195,7 @@ const hopperAndGhidraBridgeOperations = [
   "inspect_native_load_image",
   "search_bytes",
   "search_instructions",
+  "derive_byte_signature",
   "annotate_native_function",
   "define_native_data_types",
   "inspect_native_data_type",
