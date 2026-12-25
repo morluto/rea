@@ -5,6 +5,7 @@ import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.FlowOverride;
+import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.FunctionManager;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Listing;
@@ -23,7 +24,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 public final class ReaGhidraXtensaLoops extends GhidraScript {
@@ -85,14 +85,15 @@ public final class ReaGhidraXtensaLoops extends GhidraScript {
   private static Instruction lastOf(Instruction loop, Address body, Address end) {
     Listing listing = loop.getProgram().getListing();
     FunctionManager functions = loop.getProgram().getFunctionManager();
-    Object owner = functions.getFunctionContaining(loop.getMinAddress());
+    Function owner = functions.getFunctionContaining(loop.getMinAddress());
+    if (owner == null) return null;
     Instruction instruction = loop;
     for (Address at = body; at != null && at.compareTo(end) < 0; ) {
       instruction = nextIn(listing, instruction, at);
       if (instruction == null
           || LOOPS.contains(instruction.getMnemonicString())
           || usesLoopRegister(instruction)
-          || !Objects.equals(owner, functions.getFunctionContaining(instruction.getMinAddress())))
+          || !owner.equals(functions.getFunctionContaining(instruction.getMinAddress())))
         return null;
       at = instruction.getMaxAddress().next();
       if (end.equals(at)) return instruction;

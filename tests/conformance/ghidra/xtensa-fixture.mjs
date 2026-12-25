@@ -69,18 +69,23 @@ export const XTENSA_CALL0_C_FIXTURE_VALUES = {
 export const XTENSA_LOOP_FIXTURE_TEXT = Buffer.from(
   "3641000c047683044242001b221df000" +
     "3641007683043000133df01df0000000" +
-    "3641007683024041601df0",
+    "3641007683024041601df00000000000" +
+    "3641007683074202001b221614000c021df0",
   "hex",
 );
 export const XTENSA_LOOP_FIXTURE_SYMBOLS = {
   rea_xtensa_clear: { address: BASE, size: 15, type: "FUNC" },
   rea_xtensa_moved_start: { address: BASE + 0x10, size: 13, type: "FUNC" },
   rea_xtensa_absolute: { address: BASE + 0x20, size: 11, type: "FUNC" },
+  rea_xtensa_find_end: { address: BASE + 0x30, size: 18, type: "FUNC" },
 };
 export const XTENSA_LOOP_FIXTURE_INSTRUCTIONS = {
   loop: BASE + 5,
   body: BASE + 8,
   last: BASE + 11,
+  searchBody: BASE + 0x36,
+  searchLast: BASE + 0x3b,
+  searchExit: BASE + 0x40,
 };
 export const XTENSA_LOOP_FIXTURE_LEFT_ALONE = {
   rea_xtensa_moved_start: BASE + 0x13,

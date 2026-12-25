@@ -37,7 +37,10 @@ export const XTENSA_CALL0_FIXTURE_VALUES: {
 };
 export const XTENSA_LOOP_FIXTURE_TEXT: Buffer;
 export const XTENSA_LOOP_FIXTURE_SYMBOLS: Record<
-  "rea_xtensa_clear" | "rea_xtensa_moved_start" | "rea_xtensa_absolute",
+  | "rea_xtensa_clear"
+  | "rea_xtensa_moved_start"
+  | "rea_xtensa_absolute"
+  | "rea_xtensa_find_end",
   { address: number; size: number; type: "FUNC" }
 >;
 export const XTENSA_LOOP_FIXTURE_LEFT_ALONE: Record<
@@ -45,7 +48,7 @@ export const XTENSA_LOOP_FIXTURE_LEFT_ALONE: Record<
   number
 >;
 export const XTENSA_LOOP_FIXTURE_INSTRUCTIONS: Record<
-  "loop" | "body" | "last",
+  "loop" | "body" | "last" | "searchBody" | "searchLast" | "searchExit",
   number
 >;
 export const XTENSA_CALL0_C_FIXTURE_VALUES: {

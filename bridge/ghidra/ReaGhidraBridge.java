@@ -2427,7 +2427,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             flow.addProperty("kind", type.isCall() ? "call" : type.isJump() ? "jump" : decodedReturn ? "return" : type.isTerminal() ? "terminal" : "fallthrough");
             flow.addProperty("conditional", type.isConditional());
             flow.addProperty("computed", type.isComputed());
-            if (!type.isComputed()) for (Address target : instruction.getFlows()) destinations.add(canonicalAddress(target));
+            Address[] direct = type.isComputed() ? instruction.getDefaultFlows() : instruction.getFlows();
+            for (Address target : direct) destinations.add(canonicalAddress(target));
             for (Reference reference : instruction.getReferencesFrom()) references.add(instructionReference(reference));
             for (int index = 0; index < instruction.getNumOperands(); index++) {
                 JsonObject operand = new JsonObject();
@@ -6956,8 +6957,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (checkHardwareLoops && ReaGhidraXtensaLoops.lacksRepeat(instruction) &&
                 !retain("The hardware loop at " + canonicalAddress(instruction.getAddress()) +
                     " can repeat the instructions that follow it. This analysis does not connect its end to its " +
-                    "start, so pseudocode and basic blocks show that code without the repeat and can leave " +
-                    "other code out. Read the instructions from that address.")) return;
+                    "start, so pseudocode shows that code without the repeat and can leave other code out. " +
+                    "Read the instructions from that address.")) return;
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
                     String seh = borlandSehHandlerLimitation(

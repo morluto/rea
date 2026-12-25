@@ -352,7 +352,7 @@ try {
   assert.doesNotMatch(clear.pseudocode, />> 4/u);
   assert.ok(
     (await deliveredLimitations(cleared)).some((item) =>
-      item.includes("connected the end of 1 of 3 loops"),
+      item.includes("connected the end of 2 of 4 loops"),
     ),
   );
   for (const [procedure, loop] of Object.entries(
@@ -373,6 +373,18 @@ try {
       JSON.stringify(untouched.limitations),
     );
   }
+  const { searchBody, searchLast, searchExit } =
+    XTENSA_LOOP_FIXTURE_INSTRUCTIONS;
+  const branch = await call("inspect_native_instruction", {
+    address: hex(searchLast),
+  });
+  assert.deepEqual(branch.flow.direct_destinations, [hex(searchExit)]);
+  assert.ok(
+    branch.references.some(
+      ({ target_address }) => BigInt(target_address) === BigInt(searchBody),
+    ),
+    JSON.stringify(branch),
+  );
   const last = await call("inspect_native_instruction", {
     address: hex(XTENSA_LOOP_FIXTURE_INSTRUCTIONS.last),
   });
