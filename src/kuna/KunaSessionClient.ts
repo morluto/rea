@@ -1,3 +1,9 @@
+import {
+  KUNA_XREF_BOUNDS_LIMITATION,
+  kunaFunctionBoundsLimitation,
+  kunaFunctionBoundsParameter,
+  kunaFunctionBoundsSource,
+} from "./KunaFunctionBounds.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import {
   buildKunaExecution,
@@ -102,6 +108,7 @@ import {
 import type { KunaExportStatus } from "./KunaProjectExport.js";
 import {
   parseKunaInventory,
+  type KunaInventory,
   type KunaInventoryFunction,
 } from "./KunaProjectFiles.js";
 import {
@@ -181,9 +188,7 @@ export class KunaSessionClient implements AnalysisClient {
     | SharedStartupAttempt<Result<KunaInstallation, AnalysisError>>
     | undefined;
   #acceptedProjectDeadline: KunaDeadline | undefined;
-  #inventory:
-    | Promise<Result<readonly KunaInventoryFunction[], AnalysisError>>
-    | undefined;
+  #inventory: Promise<Result<KunaInventory, AnalysisError>> | undefined;
   #layout: Promise<Result<KunaInventoryLayout, AnalysisError>> | undefined;
   readonly #sourceReads = new ArtifactResourceScope();
   readonly #encryption = new MachoEncryptionObservation((signal) =>
@@ -198,9 +203,7 @@ export class KunaSessionClient implements AnalysisClient {
   );
   #project: Promise<Result<KunaProject, AnalysisError>> | undefined;
   #starting: Promise<void> | undefined;
-  #exportInventory:
-    | Promise<readonly KunaInventoryFunction[] | undefined>
-    | undefined;
+  #exportInventory: Promise<KunaInventory | undefined> | undefined;
   #reader: KunaProjectReader | undefined;
   #inventoryIndex: KunaInventoryIndex | undefined;
   #status: KunaExportStatus | undefined;
@@ -523,7 +526,7 @@ export class KunaSessionClient implements AnalysisClient {
     return {
       state: "building",
       phase: this.#status?.phase ?? null,
-      inventory_functions: this.#status?.inventory?.length ?? null,
+      inventory_functions: this.#status?.inventory?.functions.length ?? null,
     };
   }
 
@@ -744,6 +747,15 @@ export class KunaSessionClient implements AnalysisClient {
             "Omit analysis to decompile the discovered procedure.",
         }),
       );
+    if (this.#target.functionBounds?.only === true)
+      return err(
+        new AnalysisInputError(operation, {
+          userMessage: `${address} is outside the function map, and function_bounds_only limits this session to it.`,
+          conformsToInputContract: true,
+          remediationAction:
+            "Add the function to the map, or reopen the target without function_bounds_only.",
+        }),
+      );
     const region = kunaExecutableInstructionRegion(index.layout, address);
     if (region === undefined)
       return err(
@@ -926,7 +938,7 @@ export class KunaSessionClient implements AnalysisClient {
     }[] = [];
     const omitted: KunaDataPlacement[] = [];
     let unclassified = 0;
-    for (const entry of inventory) {
+    for (const entry of inventory.functions) {
       let selected: {
         readonly address: string;
         readonly value: string;
@@ -960,15 +972,25 @@ export class KunaSessionClient implements AnalysisClient {
       if (unplaced.has(entry)) unclassified += 1;
       procedures.push(selected);
     }
+    const { functionBounds } = this.#target;
     return ok({
       result: procedures,
       source: null,
       locations: [],
-      limitations: kunaInventoryLimitations(
-        index.value.layout,
-        omitted,
-        unclassified,
-      ),
+      limitations: [
+        ...kunaInventoryLimitations(index.value.layout, omitted, unclassified),
+        ...(functionBounds === undefined
+          ? []
+          : [kunaFunctionBoundsLimitation(functionBounds, inventory.bounds)]),
+      ],
+      ...(functionBounds === undefined
+        ? {}
+        : {
+            functionBoundsSource: kunaFunctionBoundsSource(
+              functionBounds,
+              inventory.bounds,
+            ),
+          }),
     });
   }
 
@@ -1037,6 +1059,9 @@ export class KunaSessionClient implements AnalysisClient {
                 "Kuna pointer references come from relocation metadata. The reported metadata source does not establish successful or complete enumeration.",
               ]),
           ...coverageGaps.map(({ description }) => description),
+          ...(this.#target.functionBounds === undefined
+            ? []
+            : [KUNA_XREF_BOUNDS_LIMITATION]),
         ],
         ...(coverageGaps.length === 0
           ? {}
@@ -1357,6 +1382,7 @@ export class KunaSessionClient implements AnalysisClient {
     const run = await this.#commands.run({
       installation,
       arguments: (input) => ["decompile", input, address, "--addr"],
+      functionBounds: "declare",
       operation,
       deadline,
       outputBytes: KUNA_FUNCTION_TEXT_BYTES,
@@ -1557,7 +1583,7 @@ export class KunaSessionClient implements AnalysisClient {
   }
 
   #index(
-    inventory: readonly KunaInventoryFunction[],
+    inventory: KunaInventory,
     layout: KunaInventoryLayout,
   ): KunaInventoryIndex {
     const kept = this.#inventoryIndex;
@@ -1771,6 +1797,9 @@ export class KunaSessionClient implements AnalysisClient {
       kunaVersion: installation.version,
       jobs: installation.configuration.jobs,
       externalSpecs: installation.externalSpecIdentities,
+      functionBounds:
+        this.#target.functionBounds &&
+        kunaFunctionBoundsParameter(this.#target.functionBounds),
     });
     this.#key = key;
     const cached = await this.#cache.lookup(key, this.#session.signal);
@@ -1779,9 +1808,7 @@ export class KunaSessionClient implements AnalysisClient {
       this.#project = Promise.resolve(ok(cached));
       return;
     }
-    let listed!: (
-      inventory: readonly KunaInventoryFunction[] | undefined,
-    ) => void;
+    let listed!: (inventory: KunaInventory | undefined) => void;
     this.#exportInventory = new Promise((resolve) => {
       listed = resolve;
     });
@@ -1790,6 +1817,9 @@ export class KunaSessionClient implements AnalysisClient {
         installation,
         targetPath: this.#target.path,
         targetSha256: this.#target.sha256,
+        ...(this.#target.functionBounds === undefined
+          ? {}
+          : { functionBounds: this.#target.functionBounds }),
         signal: this.#session.signal,
         deadline,
         onStatus: (status) => {
@@ -2003,7 +2033,7 @@ export class KunaSessionClient implements AnalysisClient {
   async #ensureInventory(
     installation: KunaInstallation,
     options: ExecutionOptions,
-  ): Promise<Result<readonly KunaInventoryFunction[], AnalysisError>> {
+  ): Promise<Result<KunaInventory, AnalysisError>> {
     if (this.#reader !== undefined) return ok(this.#reader.project.inventory);
     const exported = this.#status?.inventory;
     if (exported !== undefined && exported !== null) return ok(exported);
@@ -2025,7 +2055,7 @@ export class KunaSessionClient implements AnalysisClient {
 
   async #listInventory(
     installation: KunaInstallation,
-  ): Promise<Result<readonly KunaInventoryFunction[], AnalysisError>> {
+  ): Promise<Result<KunaInventory, AnalysisError>> {
     await this.#starting?.catch(() => undefined);
     if (this.#reader !== undefined) return ok(this.#reader.project.inventory);
     const exported = await this.#exportInventory;
@@ -2040,6 +2070,7 @@ export class KunaSessionClient implements AnalysisClient {
     const run = await this.#commands.run({
       installation,
       arguments: (input) => ["functions", input, "--json"],
+      functionBounds: "map",
       operation: "list_procedures",
       deadline,
       outputBytes: KUNA_INVENTORY_OUTPUT_BYTES,

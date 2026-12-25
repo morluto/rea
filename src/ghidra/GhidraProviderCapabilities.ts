@@ -199,6 +199,11 @@ export const ghidraOperationLimitations = (
         "Each page examines at most ghidra.instruction_search_max_instructions instructions (REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS, default 1000000). A page that reaches it returns its matches with truncated true and a next_cursor; continue with that cursor or raise the setting with update_analysis_settings. A cursor resumes the same target, profile, query and scope; procedure names are read live on each page.",
         "An unbounded search covers loaded, initialized, non-overlay memory and lists skipped blocks; start/end select any address space, including an overlay. Regex mode uses Java Pattern semantics.",
       ];
+    case "derive_byte_signature":
+      return [
+        "Open bytes come from Ghidra's operand masks, references and relocation table. An address built by several instructions can keep a fixed part, such as the upper half in a MIPS lui or ARM movt, and then the signature may not match a build that moved the data.",
+        "Unique means unique in this image. A match in another build shows the same instructions, not that the function behaves the same.",
+      ];
     case "address_to_file_offset":
       return [
         "Offsets come from Ghidra source-byte mappings, not virtual-address arithmetic. Uninitialized memory, missing mappings and ambiguous mappings fail explicitly.",

@@ -1,9 +1,9 @@
 import { ok as javaProbeOk, ok } from "../../../src/domain/result.js";
 import type { GhidraJavaObservation } from "../../../src/ghidra/GhidraJavaProbe.js";
-import { spawn, type ChildProcess } from "node:child_process";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import type { ChildProcess } from "node:child_process";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -27,64 +27,31 @@ import { waitForExit } from "../../support/process/processFixture.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { readInventory } from "./sessionMcpHarness.js";
 
-const fixturePath = fileURLToPath(
-  new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
-);
-
 type FixtureLaunch = {
   child: ChildProcess;
   runtimeRoot: string;
   endpointPath: string;
 };
 
-class FixtureLauncher implements GhidraLauncher {
+class FixtureLauncher extends GhidraFixtureLauncher {
   readonly launches: FixtureLaunch[] = [];
-  readonly requests: string[] = [];
-  readonly handshakeReports: Record<string, unknown>[] = [];
-  mode: "success" | "interruptible_tools" = "success";
   cleanupAllowed = true;
   cleanupAttempts = 0;
 
-  async launch(session: GhidraLaunchSession) {
-    const projectRoot = join(session.runtimeRoot, "project");
-    await mkdir(projectRoot, { recursive: true });
-    const child = spawn(process.execPath, [fixturePath], {
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      env: {
-        ...process.env,
-        REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-          endpointPath: session.endpointPath,
-          token: session.token,
-          runId: session.runId,
-          providerVersion: session.providerVersion,
-          profileDigest: session.profileDigest,
-          targetSha256: session.targetSha256,
-          transport: session.transport,
-          mode: this.mode,
-          handshakeReports: this.handshakeReports.shift() ?? {},
-        }),
-      },
-    });
+  override async launch(
+    session: GhidraLaunchSession,
+    options?: Parameters<GhidraLauncher["launch"]>[1],
+  ) {
+    const launched = await super.launch(session, options);
+    if (!launched.ok) return launched;
+    const child = launched.value.process;
     this.launches.push({
       child,
       runtimeRoot: session.runtimeRoot,
       endpointPath: session.endpointPath,
     });
-    child.on("message", (value: unknown) => {
-      if (
-        typeof value === "object" &&
-        value !== null &&
-        "method" in value &&
-        typeof value.method === "string"
-      )
-        this.requests.push(value.method);
-    });
     return ok({
-      process: child,
-      ownsProcessLifetime: true as const,
-      projectRoot,
-      ghidraLogPath: join(session.runtimeRoot, "ghidra.log"),
-      scriptLogPath: join(session.runtimeRoot, "script.log"),
+      ...launched.value,
       cleanup: async () => {
         this.cleanupAttempts += 1;
         if (!this.cleanupAllowed)

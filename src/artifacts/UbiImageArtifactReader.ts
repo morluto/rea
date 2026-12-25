@@ -102,11 +102,7 @@ export class UbiImageArtifactReader implements ArtifactReader {
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
-      status:
-        this.#image?.volumeTable.copiesAgree === false ||
-        (this.#image?.corruptPebCount ?? 0) > 0
-          ? "unknown"
-          : "complete",
+      status: this.#image?.coverage ?? "unknown",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
