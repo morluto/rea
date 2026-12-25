@@ -11,6 +11,7 @@ import {
   artifactIntegrityPairOf,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactSha1PairSchema,
 } from "./artifactIntegrity.js";
 import { z } from "zod";
 import { basename } from "node:path";
@@ -78,6 +79,7 @@ const inspectionContradictionBaseSchema = z.strictObject({
 const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactSha256PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);
@@ -746,6 +748,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "sqlite",
     "evtx",
     "nettrace",
+    "windows-minidump",
     "python-pyc",
   ];
 
@@ -880,6 +883,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_nettrace",
     rationale:
       "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
+  },
+  "windows-minidump": {
+    operation: "inspect_windows_minidump",
+    rationale:
+      "List recorded threads, exception details, module names and present memory ranges from this saved dump.",
   },
   uefi: {
     operation: "inspect_uefi_firmware",

@@ -91,7 +91,7 @@ export const createProviderOperationToolHandler =
             mcpProgressReporter(context),
             contract.name,
           );
-          await progress.start();
+          await progress.start(context.mcpReq.signal);
           const providerParameters =
             contract.retainedSummary === undefined
               ? parameters
@@ -167,11 +167,18 @@ export const createProviderOperationToolHandler =
               await server.delivery.toCallToolResult(evidence, contract),
             );
           const projected =
-            delivery?.projectEvidence(resolved, evidence.value) ??
-            ok(evidence.value);
+            (await delivery?.projectEvidence(
+              resolved,
+              evidence.value,
+              context.mcpReq.signal,
+            )) ?? ok(evidence.value);
           if (!projected.ok)
             return progress.complete(
-              await server.delivery.toCallToolResult(projected, contract),
+              await server.delivery.toPartialErrorToolResult(
+                projected.error,
+                contract.returnsTargetContent,
+                dependencies.recordEvidence,
+              ),
             );
           const recorded = dependencies.recordEvidence?.(projected.value);
           return progress.complete(

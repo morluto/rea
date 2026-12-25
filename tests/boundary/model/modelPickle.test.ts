@@ -728,6 +728,41 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
+it.each([
+  ["without tensors", [], "empty legacy storage key list"],
+  ["with tensors", SAMPLE_TENSORS, "last legacy storage"],
+] as const)(
+  "reports a second torch.save appended to a legacy file %s",
+  async (_name, tensors, owner) => {
+    const { bytes: first } = legacyCheckpointFixture({ tensors });
+    const { bytes: second } = legacyCheckpointFixture();
+    const alone = await inspected(first);
+    expect(alone.tensors).toHaveLength(tensors.length);
+    expect(alone.limitations.join()).not.toContain("follow the");
+
+    const report = await inspected(Buffer.concat([first, second]));
+    expect(report.tensors).toEqual(alone.tensors);
+    expect(report.limitations).toEqual([
+      ...alone.limitations,
+      `${String(second.length)} byte(s) follow the ${owner} and were not interpreted.`,
+    ]);
+  },
+);
+
+it("does not count bytes after legacy storages it cannot locate", async () => {
+  const { bytes } = legacyCheckpointFixture();
+  const storage = Buffer.from("FloatStorage");
+  const storageOffset = bytes.indexOf(storage);
+  expect(storageOffset).toBeGreaterThanOrEqual(0);
+  bytes.write("OtherStorage", storageOffset);
+
+  const { limitations } = await inspected(bytes);
+  expect(limitations).toContain(
+    "Legacy storage 0 has unknown element size; file offsets of it and 1 later storage(s) are unknown.",
+  );
+  expect(limitations.join()).not.toContain("follow the");
+});
+
 it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
   const { bytes, dataStart } = legacyCheckpointFixture();
   const key = Buffer.from("little_endian");
@@ -1998,4 +2033,89 @@ it("scans a long backslash run in UNICODE text once", async () => {
     pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),
   );
   expect(report.format).toBe("pickle");
+});
+
+it.each([
+  ["BININT", Buffer.of(0x4a, 1, 2), 5],
+  ["BINUNICODE length", Buffer.of(0x58, 5, 0), 5],
+  ["BINUNICODE payload", Buffer.of(0x58, 5, 0, 0, 0, 97, 98), 10],
+  ["FRAME payload", Buffer.of(0x95, 4, 0, 0, 0, 0, 0, 0, 0, 0x4e), 13],
+] as const)(
+  "measures a short %s from the opcode start",
+  async (_, operand, required) => {
+    const error = await refusal(pickle(op.proto(4), operand));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        offset: 2,
+        available_bytes: operand.length,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it.each([
+  [0, 0, 8, "storage_count"],
+  [0, 7, 8, "storage_count"],
+  [0, 8, 32, "storage_record"],
+  [0, 31, 32, "storage_record"],
+  [32, 7, 8, "storage_count"],
+] as const)(
+  "bounds a legacy storage at relative offset %i with %i bytes available",
+  async (relative, available, required, field) => {
+    const { bytes, dataStart } = legacyCheckpointFixture();
+    const offset = dataStart + relative;
+    const error = await refusal(bytes.subarray(0, offset + available));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset,
+        field,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
+  const elements = BigInt(Number.MAX_SAFE_INTEGER) - 6n;
+  const dataPickle = pickle(
+    op.proto(2),
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "ByteStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.long1(elements),
+    op.none,
+    op.tuple,
+    op.binpersid,
+    op.stop,
+  );
+  const { bytes, dataStart } = legacyCheckpointFixture({
+    dataPickle,
+    tensors: [
+      {
+        name: "weight",
+        storage: "0",
+        storageType: "ByteStorage",
+        elements: 0,
+        shape: [0],
+        stride: [1],
+      },
+    ],
+  });
+  bytes.writeBigUInt64LE(elements, dataStart);
+  const { details } = await refusal(bytes);
+  expect(details).toMatchObject({
+    failure_kind: "truncated",
+    format: "model",
+    field: "storage_record",
+    offset: dataStart,
+  });
+  expect(details).not.toHaveProperty("available_bytes");
+  expect(details).not.toHaveProperty("required_bytes");
 });

@@ -132,6 +132,8 @@ const image4MagicOffset = (prefix: Uint8Array): number | undefined => {
     inner.length !== 4
   )
     return undefined;
+  if (outer.length !== null && outer.length < inner.headerLength + inner.length)
+    return undefined;
   return outer.headerLength + inner.headerLength;
 };
 

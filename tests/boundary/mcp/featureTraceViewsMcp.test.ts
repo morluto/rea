@@ -3,7 +3,7 @@ import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -19,10 +19,16 @@ import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
 import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
+import * as analysisViewService from "../../../src/application/analysisView/AnalysisViewService.js";
 import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createTestBinarySession,
+  createTestProviderRouter,
+} from "../../fixtures/binarySession.js";
+import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -108,7 +114,14 @@ const connect = async (profile: "compact", maximumResponseBytes?: number) => {
     const result = await reply(name, args);
     return { evidence: structuredEvidence(result), result };
   };
-  return { client, session, inputs, reply, call };
+  return {
+    client,
+    session,
+    application: application.value,
+    inputs,
+    reply,
+    call,
+  };
 };
 
 const traced = (evidence: Evidence): Trace =>
@@ -452,6 +465,94 @@ it("recovers an oversized completed trace through its retained paths page", asyn
   });
 });
 
+it("recovers the complete trace when the investigation cannot retain the selected view", async () => {
+  const control = await connect("compact");
+  const { evidence: parent } = await control.call(
+    "trace_application_feature",
+    control.inputs,
+  );
+  const maximum =
+    control.session.investigationStatistics().retained_representation_bytes;
+  const records = new InvestigationRecords({
+    maximumRepresentationBytes: maximum,
+  });
+  const session = new BinarySession(
+    createTestProviderRouter(() => {
+      throw new Error("Feature trace views must not open a native provider");
+    }),
+    records,
+  );
+  const { client } = await createApplicationMcpHarness({ session });
+  expect(session.recordEvidence(control.application).ok).toBe(true);
+  expect(records.statistics().retainedRepresentationBytes).toBeLessThan(
+    maximum,
+  );
+
+  const refused = await client.callTool({
+    name: "trace_application_feature",
+    arguments: { ...control.inputs, view: { kind: "summary" } },
+  });
+  const retained = parseEvidence(session.evidenceById(parent.evidence_id));
+  const atCapacity = session.investigationStatistics();
+  expect(atCapacity).toEqual({
+    ...control.session.investigationStatistics(),
+    maximum_representation_bytes: maximum,
+  });
+  const { error } = parseMcpToolError(refused);
+  expect(error.code).toBe("resource_constraint");
+  expect(error.remediation.action).toContain("inspect_analysis_view");
+  const reference = {
+    kind: "retained-evidence",
+    evidence_id: parent.evidence_id,
+  };
+  expect(error.details).toMatchObject({
+    evidence_reference: reference,
+    partial_observation: {
+      kind: "unretained-evidence",
+      evidence: { normalized_result: { kind: "summary" } },
+    },
+    reported_limits: {
+      retained_representation_bytes: maximum,
+      maximum_representation_bytes: maximum,
+    },
+  });
+  const continuation = z
+    .object({
+      name: z.literal("inspect_analysis_view"),
+      arguments: toolContract("inspect_analysis_view").inputSchema,
+    })
+    .parse(error.details?.continuation);
+  expect(continuation.arguments).toEqual({
+    source: reference,
+    view: { kind: "evidence-json", offset: 0 },
+    retain_page: false,
+  });
+
+  const chunks: string[] = [];
+  let offset = 0;
+  for (;;) {
+    const reply = await client.callTool({
+      name: continuation.name,
+      arguments: {
+        ...continuation.arguments,
+        view: { ...continuation.arguments.view, offset },
+      },
+    });
+    const page = analysisViewResultSchema.parse(
+      structuredEvidence(reply).normalized_result,
+    );
+    if (page.kind !== "evidence-json") throw new Error("Expected a JSON page");
+    expect(page.parent_evidence_id).toBe(parent.evidence_id);
+    chunks.push(page.text);
+    const next = page.coverage.next_offset;
+    if (next === null) break;
+    expect(next).toBeGreaterThan(offset);
+    offset = next;
+  }
+  expect(JSON.parse(chunks.join(""))).toEqual(retained);
+  expect(session.investigationStatistics()).toEqual(atCapacity);
+});
+
 it("names the retained trace and a smaller page when a selected page is oversized", async () => {
   const budget = 64 * 1024;
   const { session, inputs, reply } = await connect("compact", budget);
@@ -507,11 +608,20 @@ it("commits no session facts when cancelled after the trace completes", async ()
     JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
   );
   if (!traceExecution.ok) throw traceExecution.error;
-  const before = session.exportEvidenceBundle();
-  for (const view of [undefined, { kind: "summary" } as const]) {
-    const cancelled = new AbortController();
-    cancelled.abort(new Error("client cancelled"));
-    const delivered = await deliverApplicationExecution(
+  const inspectView = analysisViewService.inspectAnalysisViewValidated;
+  const projector = vi.spyOn(
+    analysisViewService,
+    "inspectAnalysisViewValidated",
+  );
+  onTestFinished(async () => {
+    projector.mockRestore();
+    await session.close();
+  });
+  const deliver = (
+    view: { readonly kind: "summary" } | undefined,
+    signal: AbortSignal,
+  ) =>
+    deliverApplicationExecution(
       createToolResultDelivery(undefined),
       {
         evidenceById: (id) => session.evidenceById(id),
@@ -520,13 +630,48 @@ it("commits no session facts when cancelled after the trace completes", async ()
       toolContract("trace_application_feature"),
       settledExecution(traceExecution.value),
       view,
-      cancelled.signal,
+      signal,
     );
+  const before = session.exportEvidenceBundle();
+  for (const [view, queued] of [
+    [undefined, false],
+    [{ kind: "summary" }, false],
+    [{ kind: "summary" }, true],
+  ] as const) {
+    const cancelled = new AbortController();
+    const abort = () => cancelled.abort(new Error("client cancelled"));
+    if (queued) setImmediate(abort);
+    else abort();
+    const delivered = await deliver(view, cancelled.signal);
     expect(parseMcpToolError(delivered)).toMatchObject({
       error: { code: "cancelled" },
     });
     expect(session.exportEvidenceBundle()).toEqual(before);
+    expect(projector).not.toHaveBeenCalled();
   }
+  const duringProjection = new AbortController();
+  projector.mockImplementationOnce((...args) => {
+    const result = inspectView(...args);
+    setImmediate(() => duringProjection.abort(new Error("client cancelled")));
+    return result;
+  });
+  const interrupted = await deliver(
+    { kind: "summary" },
+    duringProjection.signal,
+  );
+  expect(parseMcpToolError(interrupted)).toMatchObject({
+    error: { code: "cancelled" },
+  });
+  expect(session.exportEvidenceBundle()).toEqual(before);
+  expect(projector).toHaveBeenCalledOnce();
+
+  projector.mockClear();
+  const active = await deliver(
+    { kind: "summary" },
+    new AbortController().signal,
+  );
+  expect(active.isError).not.toBe(true);
+  expect(projector).toHaveBeenCalledOnce();
 });
 
 it.each(["ordinary", "oversized-singleton"] as const)(

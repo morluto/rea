@@ -1,25 +1,12 @@
+import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import type { createExactArtifactRead } from "./ArtifactFileRange.js";
 
 const CHUNK_BYTES = 64 * 1024;
 let zeroChunk: Buffer | undefined;
 
-export class PaddingByteCounts {
-  nonzeroBytes = 0;
-  firstNonzero: number | undefined;
+export class PaddingByteCounts extends NonzeroByteCounts {
   uncheckedBytes = 0;
   firstUnchecked: number | undefined;
-
-  observe(bytes: Buffer, offset: number): void {
-    zeroChunk ??= Buffer.alloc(CHUNK_BYTES);
-    if (bytes.compare(zeroChunk, 0, bytes.length) === 0) return;
-    let first = 0;
-    while (bytes[first] === 0) first += 1;
-    this.firstNonzero ??= offset + first;
-    let count = 1;
-    for (let index = first + 1; index < bytes.length; index += 1)
-      if (bytes[index] !== 0) count += 1;
-    this.nonzeroBytes += count;
-  }
 }
 
 interface PaddingRange {
@@ -47,7 +34,9 @@ export const scanArtifactPadding = async (input: {
         size,
         buffer.length === size ? buffer : buffer.subarray(0, size),
       );
-      counts.observe(bytes, cursor);
+      zeroChunk ??= Buffer.alloc(CHUNK_BYTES);
+      if (bytes.compare(zeroChunk, 0, bytes.length) !== 0)
+        counts.observe(bytes, cursor);
       cursor += size;
       remaining -= size;
     }

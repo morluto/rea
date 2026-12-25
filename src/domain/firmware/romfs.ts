@@ -509,7 +509,14 @@ export async function inventoryRomfsImage(
         truncatedInput(
           ROMFS_FORMAT,
           "romfs superblock volume name is not NUL-terminated before end of file",
-          { offset: ROMFS_SUPERBLOCK_MIN_BYTES, field: "volume_name" },
+          {
+            offset: ROMFS_SUPERBLOCK_MIN_BYTES,
+            field: "volume_name",
+            extent: {
+              availableBytes: volumeReadLen,
+              requiredBytes: volumeReadLen + 1,
+            },
+          },
         ),
       );
     return err(

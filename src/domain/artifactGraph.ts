@@ -5,6 +5,7 @@ import {
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactSha1PairSchema,
   signedAfterPackingExplanationSchema,
 } from "./artifactIntegrity.js";
 import { artifactFormatMetadataSchema } from "./artifactFormatMetadata.js";
@@ -76,6 +77,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "anvil-region",
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
@@ -150,6 +152,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "kubernetes-audit-log",
   "evtx",
   "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "perf-data",
@@ -173,6 +176,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "anvil-region",
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
@@ -233,6 +237,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "plist",
   "evtx",
   "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "perf-data",
@@ -324,6 +329,7 @@ export const integrityContradictionSchema = z.union([
     signing_explanation: signedAfterPackingExplanationSchema.exactOptional(),
   }),
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);

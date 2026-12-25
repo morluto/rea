@@ -205,7 +205,7 @@ const retainedEvidenceOverflow = (
   retainedEvidenceId: string,
   facts: Readonly<Record<string, JsonValue>>,
   tools: RetainedRecoveryTools,
-): OverflowRecovery => {
+): Extract<OverflowRecovery, { readonly kind: "retained" }> => {
   const located = {
     ...facts,
     evidence_reference: {
@@ -222,7 +222,17 @@ const retainedEvidenceOverflow = (
       facts: located,
     };
   if (facts.continuation !== undefined)
-    return { kind: "retained", next: CONTINUATION_NEXT_CALL, facts: located };
+    return {
+      kind: "retained",
+      next:
+        facts.fallback_continuation === undefined
+          ? CONTINUATION_NEXT_CALL
+          : {
+              ...CONTINUATION_NEXT_CALL,
+              guidance: `${CONTINUATION_NEXT_CALL.guidance} If investigation storage is full, use fallback_continuation to page exact Evidence JSON without storing pages.`,
+            },
+      facts: located,
+    };
   const paging = retainedEvidencePagingCall(retainedEvidenceId);
   return {
     kind: "retained",
@@ -246,6 +256,7 @@ export type ProjectedErrorEncoding =
       readonly budgetBytes: number;
       readonly targetContent: boolean;
       readonly encoding: Extract<ToolResultEncoding, { readonly ok: false }>;
+      readonly inputDiagnostic?: string;
       readonly structuredContent: Readonly<Record<string, JsonValue>>;
     };
 
@@ -546,10 +557,37 @@ export class ToolResultDelivery {
 
   toSelectedViewToolResult(
     view: Evidence,
-    selection: { readonly parent: Evidence; readonly request: JsonValue },
+    selection: {
+      readonly parent: Evidence;
+      readonly parentRetained: boolean;
+      readonly request: JsonValue;
+    },
     contract: ToolContract,
     recorded: Result<unknown, AnalysisError> | undefined,
   ): Promise<CallToolResult> {
+    if (
+      selection.parentRetained &&
+      recorded?.ok === false &&
+      recorded.error instanceof AnalysisResourceConstraintError &&
+      recorded.error.resource === "capacity"
+    ) {
+      const projected = projectAnalysisError(recorded.error);
+      const recovery = retainedEvidenceOverflow(
+        selection.parent.evidence_id,
+        {},
+        this.retainedRecoveryTools,
+      );
+      return this.projectedErrorResult(
+        {
+          ...projected,
+          remediation: {
+            action: `The complete Evidence remains retained. ${recovery.next.guidance}`,
+          },
+          details: { ...projected.details, ...recovery.facts },
+        },
+        contract.returnsTargetContent,
+      );
+    }
     const refusal = this.evidenceDeliveryRefusal(contract, recorded);
     if (refusal !== undefined) return refusal;
     return this.successResult(
