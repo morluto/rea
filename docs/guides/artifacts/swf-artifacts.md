@@ -873,6 +873,9 @@ returns `limited`.
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
+A case can have a loop of its own. The loop body and test must both fit
+before the next case or shared exit, and the test must branch back to
+the loop's label.
 
 ### Reconstruction limits
 
@@ -897,6 +900,11 @@ The SVG represents the shape in its local coordinate system. The view box
 uses [SWF twips](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=14)
 and its size uses 20 twips per logical pixel. Straight and quadratic edges,
 solid fills, alpha, winding rules and simple round strokes are supported.
+For linear and radial gradients, REA maps the
+[gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
+through the shape's matrix. `DefineShape4` can also specify a focal point,
+repeat or reflect the gradient, and interpolate in linear RGB. The SVG
+viewer determines the final color interpolation.
 The SVG omits placement, animation and effects. Its `source_location` is
 null. The normalized offsets refer to the original tag and its payload.
 

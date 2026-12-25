@@ -11,6 +11,7 @@ import { firstNativeFeatureTraceView } from "../domain/analysisView/nativeFeatur
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
+import { smallerProcedureSelection } from "../domain/analysisView/nativeInventoryView.js";
 import { smallerBatchDecompileSelection } from "../domain/analysisView/batchDecompileView.js";
 import type { Evidence } from "../domain/evidence.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
@@ -61,15 +62,20 @@ const retainedEvidenceContinuation = (
   selected?: JsonValue,
   viewSource?: JsonValue,
 ): Readonly<Record<string, JsonValue>> => {
+  const aliases = smallerProcedureSelection(
+    evidence.operation,
+    evidence.normalized_result,
+  );
   if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) {
-    const view = smallerBatchDecompileSelection(evidence.normalized_result);
+    const view =
+      aliases ?? smallerBatchDecompileSelection(evidence.normalized_result);
     return view === undefined || viewSource === undefined
       ? {}
       : continuationOf(viewSource, view);
   }
   const smaller = smallerPage(selected);
   if (smaller === null) return {};
-  const view = smaller ?? ownerFirstPage(evidence);
+  const view = smaller ?? aliases ?? ownerFirstPage(evidence);
   if (view === undefined) return {};
   const continuation = continuationOf(
     { kind: "retained-evidence", evidence_id: evidence.evidence_id },

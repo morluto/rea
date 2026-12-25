@@ -1,3 +1,4 @@
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
 import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 export interface AdvertisedToolDescriptor {
@@ -12,8 +13,8 @@ export interface AdvertisedToolCatalog {
 
 export interface SearchableCatalogTool {
   readonly name: string;
-  readonly search: string;
-  readonly descriptionLead: string;
+  readonly spellings: readonly string[];
+  readonly description: string;
 }
 
 const MAX_UNKNOWN_TOOL_NAME_LENGTH = 128;
@@ -23,12 +24,12 @@ export const createSearchableCatalogTool = (
   name: string,
   description: string | undefined,
 ): SearchableCatalogTool => {
-  const descriptionLead = (description ?? "").trimStart().toLowerCase();
+  const normalized = name.toLowerCase();
+  const cli = cliCommandFor(normalized);
   return {
     name,
-    search:
-      `${name} ${name.replaceAll("_", " ")} ${descriptionLead}`.toLowerCase(),
-    descriptionLead,
+    spellings: cli === normalized ? [normalized] : [normalized, cli],
+    description: (description ?? "").trimStart().toLowerCase(),
   };
 };
 
@@ -42,33 +43,41 @@ export const rankCatalogToolMatches = (
     readonly name: string;
     readonly matchedWords: number;
     readonly nameScore: number;
+    readonly exactName: boolean;
     readonly leadMatch: number;
   }[] = [];
   for (const tool of tools) {
     let matchedWords = 0;
-    for (let i = 0; i < words.length; i += 1) {
-      if (tool.search.includes(words[i]!)) matchedWords += 1;
-    }
-    if (mode === "all") {
-      if (matchedWords !== words.length) continue;
-    } else if (matchedWords === 0) {
-      continue;
-    }
     let nameScore = 0;
-    for (let i = 0; i < words.length; i += 1) {
-      if (tool.name.includes(words[i]!)) nameScore += 1;
+    for (const word of words) {
+      if (tool.spellings.some((spelling) => spelling.includes(word))) {
+        nameScore += 1;
+        matchedWords += 1;
+      } else if (tool.description.includes(word)) {
+        matchedWords += 1;
+      }
     }
+    if (mode === "all" ? matchedWords !== words.length : matchedWords === 0)
+      continue;
+    const exactName = words.length === 1 && tool.spellings.includes(words[0]!);
     const leadMatch =
       preferDescriptionLead &&
       nameScore === 0 &&
-      words.some((word) => tool.descriptionLead.startsWith(word))
+      words.some((word) => tool.description.startsWith(word))
         ? 1
         : 0;
-    ranked.push({ name: tool.name, matchedWords, nameScore, leadMatch });
+    ranked.push({
+      name: tool.name,
+      matchedWords,
+      nameScore,
+      exactName,
+      leadMatch,
+    });
   }
   ranked.sort(
     (left, right) =>
       right.matchedWords - left.matchedWords ||
+      Number(right.exactName) - Number(left.exactName) ||
       right.nameScore - left.nameScore ||
       right.leadMatch - left.leadMatch ||
       compareUtf16Strings(left.name, right.name),
