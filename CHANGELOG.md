@@ -4,13 +4,18 @@
 
 - Inspect original JVM debug metadata from a loose class or an explicitly selected JAR release through the CLI and MCP, with line positions, local scopes, signatures, and ranged access to opaque source extensions. [#2377](https://github.com/morluto/rea/issues/2377). Thanks @FerroLx.
 
+- Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.
+
 - Analyze large JavaScript bundles with less CPU by not repeating two whole-program checks. Results are unchanged. [#7510](https://github.com/morluto/rea/issues/7510).
 - Read ZIP, JAR and APK members that follow each other in larger blocks, which cuts file operations by about 60% on archives with many small members. [#14276](https://github.com/morluto/rea/issues/14276).
 
 - Keep Electron windows, bridges and IPC calls from Webpack bundles whose loaded modules may be patched at run time, such as Mattermost Desktop, as unproven findings. `summary.unproven` counts them, so a zero no longer hides them. [#7253](https://github.com/morluto/rea/issues/7253).
 - Stop a Chrome or Chromium that REA started on Linux even after the browser overwrites its environment. Cleanup used to report a missing run token and leave every browser process running. [#13153](https://github.com/morluto/rea/issues/13153).
 
+- Start Ghidra sessions faster on Linux and macOS by keeping the compiled bridge between sessions. Ghidra used to compile the same Java sources again every time a binary was opened. [#18959](https://github.com/morluto/rea/issues/18959).
 - Start JavaScript analysis workers faster by keeping archive readers and runtime version checks out of the source analysis process.
+
+- Keep JavaScript `Headers.get()` lookups out of the endpoint inventory after a call to `Headers.getSetCookie()`. [#24206](https://github.com/morluto/rea/pull/24206). Thanks @XiaoBinGan.
 
 - Let MCP clients reuse cached analysis profiles, provider choices and limitations on repeated calls. The full Evidence stays available in the session. [#15315](https://github.com/morluto/rea/issues/15315). Thanks @kllin8154-arch.
 
@@ -92,6 +97,8 @@
 
 - Report partial coverage in `inspect_dwarf_units` when a file keeps DWARF 4 type units in `.debug_types`, which the reader does not decode, instead of complete. [#23892](https://github.com/morluto/rea/pull/23892). Thanks @Plastic-time.
 
+- Check the table of contents checksum stored in a macOS installer package, and report a mismatch as unknown inventory coverage instead of complete. [#24069](https://github.com/morluto/rea/issues/24069).
+
 - Read macOS installer packages whose `Distribution` uses the older `<installer-script>` root instead of reporting them as component packages with unknown coverage. [#23530](https://github.com/morluto/rea/pull/23530). Thanks @Plastic-time.
 
 - List every bundle, `preinstall` and `postinstall` script a macOS package's `PackageInfo` declares, including bundles described inside `<bundle-version>` or another bundle, and scripts that belong to one bundle. [#23659](https://github.com/morluto/rea/pull/23659). Thanks @Plastic-time.
@@ -120,7 +127,7 @@
 
 - Follow initialization actions, sprite timelines and [button and movie clip events](docs/guides/artifacts/swf-artifacts.md#read-handler-declarations), including key conditions and multiple handlers. This includes [images placed by class name](https://github.com/morluto/rea/pull/23866) without a character ID in `PlaceObject3` and `PlaceObject4`. Thanks @XiaoBinGan.
 
-- Read [ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) functions, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches with shared labels and fallthrough, and exception handlers. Read startup scripts that use the four global registers and pass `this` to an entry point. REA distinguishes [unnamed constructors](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"` and accepts the [last available register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
+- Read [ActionScript 1 and 2](docs/guides/artifacts/swf-artifacts.md#read-actionscript-1-and-2) functions, prototype assignments, calls, collections and deletions. Follow frame and label navigation, branches, counted loops, `do` loops, switches with shared labels and fallthrough, and exception handlers. Read startup scripts that use the four global registers and pass `this` to an entry point. Follow guarded class definitions that save a constructor and reuse its prototype. REA distinguishes [unnamed constructors](https://github.com/morluto/rea/pull/23831) from a property named `"undefined"` and accepts the [last available register](https://github.com/morluto/rea/pull/23845) as a catch binding. Thanks @XiaoBinGan.
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after class export. Signatures show types, defaults, nested vectors and argument arrays. When both argument flags are set, REA reports the [rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 

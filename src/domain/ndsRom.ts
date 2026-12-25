@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "./nonzeroByteCounts.js";
 import { hex16Literal as hex16 } from "./hex16Literal.js";
 import { z } from "zod";
 
@@ -6,7 +7,7 @@ import { readUint16At, readUint32At } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
 import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
 import { isPortablePathSegment } from "./portablePathSegment.js";
-import { unaccountedBytes } from "./unaccountedBytes.js";
+import { unaccountedBytes, unaccountedRanges } from "./unaccountedBytes.js";
 import { offset, uint16, uint32, uint8 } from "./formatMetadata/primitives.js";
 
 export const NDS_FORMAT = "nds";
@@ -785,31 +786,19 @@ export const parseNdsLayout = (
       metadata.fat,
       metadata.arm9_overlay_table,
       metadata.arm7_overlay_table,
-    ]
-      .map((extent) => ({
-        start: Math.max(extent.offset, areaStart),
-        end: Math.min(extent.offset + extent.length, areaEnd),
-      }))
-      .filter((extent) => extent.start < extent.end)
-      .sort((a, b) => a.start - b.start);
-    let nonzero = 0;
-    let firstOffset: number | null = null;
-    let cursor = areaStart;
-    const scanGap = (end: number) => {
-      for (let at = cursor; at < end; at++) {
-        if (unreadableArea[at - areaStart] === 0) continue;
-        nonzero += 1;
-        firstOffset ??= at;
-      }
-    };
-    for (const extent of covered) {
-      if (extent.start > cursor) scanGap(extent.start);
-      cursor = Math.max(cursor, extent.end);
+    ].map(({ offset, length }) => ({ offset, size: length }));
+    const counts = new NonzeroByteCounts();
+    for (const { offset, length } of unaccountedRanges(
+      areaStart,
+      areaEnd,
+      covered,
+    )) {
+      const start = offset - areaStart;
+      counts.observe(unreadableArea.subarray(start, start + length), offset);
     }
-    scanGap(areaEnd);
-    if (nonzero > 0)
+    if (counts.firstNonzero !== undefined)
       limitations.push(
-        `${String(nonzero)} nonzero byte(s) in the DS cartridge unreadable area, the first at offset ${String(firstOffset)}, were not exposed as entries.`,
+        `${String(counts.nonzeroBytes)} nonzero byte(s) in the DS cartridge unreadable area, the first at offset ${String(counts.firstNonzero)}, were not exposed as entries.`,
       );
   }
 

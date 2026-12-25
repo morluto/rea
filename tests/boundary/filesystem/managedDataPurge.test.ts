@@ -248,6 +248,28 @@ itOnPosix.each([
   },
 );
 
+it.each([
+  ["linux", ".cache/rea/ghidra-bridge"],
+  ["darwin", "Library/Caches/rea/ghidra-bridge"],
+] as const)(
+  "purges the compiled Ghidra bridge on %s",
+  async (platform, path) => {
+    const home = await createTestTempDirectory("rea-managed-ghidra-bridge-");
+    const cache = join(home, path);
+    await mkdir(cache, { recursive: true });
+    await writeFile(join(cache, "entry.json.gz"), "compiled");
+    const host = systemUninstallHost(home, undefined, {}, platform);
+    try {
+      expect(await host.purgeData()).toContainEqual(
+        expect.objectContaining({ name: "ghidra-bridge", status: "removed" }),
+      );
+      await expect(lstat(cache)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
 it("purges the Darwin ownership-helper cache with the default Kuna namespace", async () => {
   const home = await createTestTempDirectory("rea-managed-helper-cache-");
   const helper = join(home, "Library/Caches/rea/process-helper");
