@@ -392,6 +392,17 @@ const readSelectedGeometry = async (
   return result.value;
 };
 
+const unexaminedTail = (
+  fileSize: number,
+  examinedEnd: bigint,
+  description: string,
+): string | undefined => {
+  const extra = BigInt(fileSize) - examinedEnd;
+  return extra > 0n
+    ? `${String(extra)} byte(s) follow the ${description}, the first at offset ${String(examinedEnd)}, and were not examined.`
+    : undefined;
+};
+
 const unexaminedDeviceTail = (
   fileSize: number,
   deviceSizes: readonly bigint[],
@@ -400,10 +411,22 @@ const unexaminedDeviceTail = (
   const deviceBytes = deviceSizes.reduce((max, size) =>
     size > max ? size : max,
   );
-  const extra = BigInt(fileSize) - deviceBytes;
-  return extra > 0n
-    ? `${String(extra)} byte(s) follow the ${String(deviceBytes)}-byte Android super block device declared by the metadata, the first at offset ${String(deviceBytes)}, and were not examined.`
-    : undefined;
+  return unexaminedTail(
+    fileSize,
+    deviceBytes,
+    `${String(deviceBytes)}-byte Android super block device declared by the metadata`,
+  );
+};
+
+const nonzeroBytes = (
+  bytes: Buffer,
+  offset: number,
+  region: string,
+): string | undefined => {
+  const first = bytes.findIndex((byte) => byte !== 0);
+  if (first === -1) return undefined;
+  const count = bytes.filter((byte) => byte !== 0).length;
+  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset + first)}, were not interpreted.`;
 };
 
 interface Inventory {
@@ -469,6 +492,7 @@ export const readAndroidSuperImage = async (
     const failedCopies: CopyFailure[] = [];
     let coverage: Inventory["coverage"] = "complete";
     const superDeviceSizes: bigint[] = [];
+    let templateEnd: number | undefined;
     let recordLimit: ParseFailureError | undefined;
     const partitions: SuperPartition[] = [];
     if (template) {
@@ -479,6 +503,10 @@ export const readAndroidSuperImage = async (
       });
       copies.push(parsed.copy);
       partitions.push(...parsed.partitions);
+      templateEnd =
+        parsed.copy.metadata_offset +
+        parsed.copy.header_size +
+        parsed.copy.tables_size;
     } else {
       for (let slot = 0; slot < geometry.slotCount; slot++) {
         const primary = {
@@ -556,10 +584,27 @@ export const readAndroidSuperImage = async (
       limitations.push(
         "Some Android super linear extents extend beyond the captured image.",
       );
-    const deviceTail = unexaminedDeviceTail(fileSize, superDeviceSizes);
-    if (deviceTail !== undefined) {
+    const reservedArea = template
+      ? undefined
+      : nonzeroBytes(await read(0, PRIMARY_GEOMETRY), 0, "reserved area");
+    const paddingOffset = geometry.offset + GEOMETRY_SIZE;
+    const geometryPadding = nonzeroBytes(
+      await read(paddingOffset, GEOMETRY_BLOCK - GEOMETRY_SIZE),
+      paddingOffset,
+      "geometry padding",
+    );
+    const deviceTail =
+      templateEnd === undefined
+        ? unexaminedDeviceTail(fileSize, superDeviceSizes)
+        : unexaminedTail(
+            fileSize,
+            BigInt(templateEnd),
+            `${String(templateEnd)}-byte Android super template metadata`,
+          );
+    for (const limitation of [reservedArea, geometryPadding, deviceTail]) {
+      if (limitation === undefined) continue;
       coverage = "unknown";
-      limitations.push(deviceTail);
+      limitations.push(limitation);
     }
     const inventory: Inventory = {
       metadata: {

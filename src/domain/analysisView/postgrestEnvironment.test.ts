@@ -276,6 +276,129 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     ]);
   });
 
+  it("accepts PostgREST order values that omit the ascending direction", () => {
+    expect(parsePostgrestOrder("score")).toEqual({
+      column: "score",
+      descending: false,
+    });
+    expect(parsePostgrestOrder("score.nullsfirst")).toEqual({
+      column: "score",
+      descending: false,
+      nulls: "first",
+    });
+    expect(parsePostgrestOrder("score.nullslast")).toEqual({
+      column: "score",
+      descending: false,
+      nulls: "last",
+    });
+    const rows = [
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "a",
+        fields: { id: "a", score: 10 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "b",
+        fields: { id: "b", score: null },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "c",
+        fields: { id: "c", score: 20 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    const parameters = {
+      order: { role: "sort", syntax: "postgrest" },
+    } as const;
+    const idsFor = (order: string) =>
+      evaluateQuery(parameters, new Map([["order", order]]), rows)?.page.map(
+        (row) => row.id,
+      );
+    expect(idsFor("score")).toEqual(["a", "c", "b"]);
+    expect(idsFor("score.nullsfirst")).toEqual(["b", "a", "c"]);
+    expect(idsFor("score.nullslast")).toEqual(["a", "c", "b"]);
+  });
+
+  it("parses and evaluates is.not_null as the negation of is.null", () => {
+    for (const value of ["is.not_null", "is.NOT_NULL", "not.is.null"])
+      expect(parsePostgrestFilter(value)).toEqual({
+        operator: "is",
+        value: "null",
+        negated: true,
+      });
+    for (const value of ["not.is.not_null", "is.null"])
+      expect(parsePostgrestFilter(value)).toEqual({
+        operator: "is",
+        value: "null",
+        negated: false,
+      });
+    for (const value of ["IS.not_null", "is.notnull"])
+      expect(parsePostgrestFilter(value)).toBeUndefined();
+
+    const rows = [null, "2026-01-02", 0, false].map((done, index) => ({
+      type: "items",
+      collection: "/rest/v1/items",
+      id: String(index),
+      fields: { done },
+      view_fields: [],
+      record_ordinals: [0],
+    }));
+    const parameters = {
+      done: { role: "filter", field: "done", syntax: "postgrest" },
+    } as const;
+    const idsFor = (filter: string) =>
+      evaluateQuery(parameters, new Map([["done", filter]]), rows)?.page.map(
+        (row) => row.id,
+      );
+    expect(idsFor("is.not_null")).toEqual(["1", "2", "3"]);
+    expect(idsFor("not.is.not_null")).toEqual(["0"]);
+  });
+
+  it("learns a filter from a recorded is.not_null list read", () => {
+    const items = [
+      { id: "item-a1", title: "Bread", done: null },
+      { id: "item-b2", title: "Milk", done: "2026-01-02" },
+      { id: "item-c3", title: "Eggs", done: "2026-01-03" },
+    ];
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items",
+        responseBody: items,
+        startMs: 1000,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?done=is.not_null",
+        responseBody: items.slice(1),
+        startMs: 2000,
+      },
+      {
+        method: "GET",
+        path: "/rest/v1/items?id=eq.item-a1",
+        responseBody: items.slice(0, 1),
+        startMs: 3000,
+      },
+    ]);
+    const list = state.views.find((view) => view.shape === "list");
+    expect(list?.query?.parameters["done"]).toMatchObject({
+      role: "filter",
+      field: "done",
+      syntax: "postgrest",
+    });
+    expect(list?.query?.record_ordinals).toEqual([1, 2]);
+  });
+
   it("keeps PostgREST tables, RPCs, and edge functions as distinct manifest tools under default template rules", () => {
     const manifest = new EnvironmentManifestAccumulator(undefined, true, [
       "after-uid-literal",

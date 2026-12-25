@@ -45,15 +45,20 @@ These version numbers describe what the programs need to run.
   [Windows Ghidra's recovery guidance](../providers/windows-ghidra-p0.md#mach-o-targets-on-windows).
 - On **Linux**, the Node.js platform tables above list kernel 4.18 and
   glibc 2.28 as the baseline for the standard x64 and arm64 builds.
-  REA checks the distribution separately. `rea doctor` recognizes the
-  apt, dnf and pacman families.
+  REA checks the distribution separately. `rea doctor` recognizes NixOS
+  and the apt, dnf and pacman families.
+- The [Nix package](../getting-started/installation.md#nixos) targets x86_64
+  and aarch64 Linux. Run `nix flake check` to test the installed commands.
+  The optional [NixOS guest test](../getting-started/installation.md#declarative-nixos-installation)
+  also exercises the system module, per-user setup, MCP startup and built-in
+  ELF inspection. Verify external providers on your own host.
 - Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
   [Alpine 3.24 checks](https://github.com/morluto/rea/actions/runs/50081800227)
   exercised package startup and built-in ELF inspection on x64 and arm64 with
   REA 7.1.0 and Node.js 26.12.1. MCP doctor passed with `procps-ng`.
   To use MCP on Alpine, run `apk add procps-ng` as an administrator.
   Live terminal capture needs a glibc-based Node.js runtime on Linux.
-  NixOS, Android/Termux and FreeBSD lack full REA host verification.
+  Android/Termux and FreeBSD lack full REA host verification.
   Some built-in readers may still work on these systems.
 
 A package test checks that REA can start and perform selected tasks.
@@ -97,10 +102,10 @@ damaged or trying a smaller method page.
 | Offline ELF layout      | Sections, segments, original symbols/relocations and static mitigation candidates                                                  | Caller-supplied pwntools on Linux x64; [binary diagnostics](../guides/native/binary-diagnostics.md)                                                              |
 | Go binaries             | Embedded compiler version, modules, replacements and build settings                                                                | Built-in static ELF/PE/thin or universal Mach-O inspection; no Go installation required                                                                          |
 | GPU code objects        | CUDA/HIP/AMDGPU targets and ABI, kernel and AMD PAL pipeline declarations, retained PTX text                                       | Built-in static ELF/PE/fatbin/CUBIN/PTX inspection; [GPU code objects](../gpu-code-objects.md)                                                                   |
-| Model artifacts         | GGUF / safetensors / PyTorch / pickle declarations, tensors, pickle references and totals                                          | Built-in header inspection and static pickle walk, never unpickled; optional full-file hash; [model files](../model-artifacts.md)                                |
+| Model artifacts         | GGUF / safetensors (including shard indexes) / PyTorch / pickle declarations, tensors, pickle references and totals                | Built-in header inspection and static pickle walk, never unpickled; optional full-file hash; [model files](../model-artifacts.md)                                |
 | IL2CPP metadata         | Unity global-metadata.dat assembly images, type and method names and index ranges                                                  | Built-in static decoding of versions 24, 27, 29, 31 and 39; version 108 gets partial header and bounded string observation only; no Unity required               |
 | Godot PCK               | Archive inventory and extraction, original header/directory facts and selected content identities                                  | Built-in static formats 1, 2, 3 and 4; no Godot required                                                                                                         |
-| Flash SWF files         | Header facts, tag counts and top-level binary-data payloads from FWS/CWS; ZWS refused                                              | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
+| Flash SWF files         | FWS, CWS and ZWS headers, tag counts, top-level binary data, script blocks and inferred ActionScript for movies and sprites        | Built-in static reader; [Flash SWF files](../guides/artifacts/swf-artifacts.md)                                                                                  |
 | Amiga Hunk executables  | Hunk list, memory flags, relocation counts, symbols and stored code and data ranges                                                | Built-in static Hunk parsing; [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md)                                                               |
 | JAR, WAR and EAR        | List and extract stored entries by occurrence, including nested archives                                                           | Built-in ZIP reader. No JDK required.                                                                                                                            |
 | tar archives            | Member inventory and extraction for stored and gzip tar, including `.unitypackage`                                                 | Built-in static ustar, pax and GNU headers; [tar archives](../tar-archives.md)                                                                                   |
@@ -149,6 +154,7 @@ damaged or trying a smaller method page.
 | SQLite databases        | Tables, columns, indexes, views, triggers and selected ordinary-table rows                                                         | Local database/WAL snapshot; REA on Node.js 24.x or 26.x (unavailable on 22.x)                                                                                   |
 | Kubernetes audit logs   | Line, stage and verb totals, plus a bounded request sample joined by auditID                                                       | Built-in static JSON-lines reader; no cluster contact; [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md)                                     |
 | Windows event logs      | Record inventory with chunk, offset, EventRecordID and record-header timestamps                                                    | Built-in static EVTX reader; [Windows event logs](../guides/data/evtx-archives.md)                                                                               |
+| Saved .NET traces       | Recorded event identities, counts by provider, event headers and lost-event counts                                                 | Built-in static reader for NetTrace versions 4 and 5; [saved .NET traces](../guides/data/dotnet-traces.md)                                                       |
 | Recorded Linux crashes  | Raw notes, every recorded thread's registers/signals and optional mapping candidates                                               | Caller-supplied pwntools on Linux x64; optional GDB/pwndbg; [recorded crashes](../guides/native/recorded-crashes.md)                                             |
 | JavaScript / Electron   | Modules, imports, source maps, routes, IPC, native add-ons, `rea audit-release-exposure`                                           | [Host prerequisites](#host-compatibility) and [application analysis](../guides/javascript/javascript-application-workflows.md)                                   |
 | Websites                | Page structure, scripts, network observations and requested screenshots                                                            | A Chrome-family browser; [browser analysis](../guides/web/browser-observation.md)                                                                                |
@@ -168,6 +174,7 @@ damaged or trying a smaller method page.
 | Recorded logic signals  | Decoder annotations, sample ranges and diagnostics                                                                                 | Linux: sigrok-cli 0.7.2 + prlimit; [signal recordings](../guides/signals/signal-recordings.md)                                                                   |
 | Packages and resources  | File inventories, digests, plists, Apple bundle anatomy, CarPlay scene and entitlement detection, and extracted resources          | [Artifact and JavaScript guide](../guides/javascript/javascript-artifact-reconstruction.md), [Apple applications](../guides/apple/apple-application-analysis.md) |
 | Process behavior        | Terminal output, interactions, exit and filesystem observations, and run comparisons                                               | Linux/macOS with a native PTY; [process capture](../guides/runtime/process-capture.md)                                                                           |
+| Running programs        | Memory and registers at breakpoints, messages from caller-authored Frida scripts, and memory ranges saved for static analysis      | Frida; GDB or Rizin on Linux; Ghidra for saved ranges; [Frida](../guides/runtime/frida-instrumentation.md), [GDB/Rizin](../reverse-engineering-tools.md#gdb)     |
 | PyInstaller executables | CArchive members, Python version, entry scripts and extracted bytecode                                                             | None (static only); [Python packaged applications](../python-packaged-applications.md)                                                                           |
 | Python wheels           | File name tags, METADATA and WHEEL fields, entry points, ZIP contents and per-member RECORD digest checks                          | Built-in static .whl inspection; [Python wheel inspection](../guides/artifacts/python-wheel.md)                                                                  |
 | Deno compile binaries   | Virtual files, entry point, recorded options, npm snapshot length                                                                  | None (static only); [Deno compile executables](../deno-standalone.md)                                                                                            |

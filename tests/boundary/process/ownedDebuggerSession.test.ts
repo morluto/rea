@@ -18,6 +18,7 @@ import {
 } from "../../../src/process/ownedDebuggerCleanupError.js";
 import {
   closeOwnedDebuggerSessions,
+  type OwnedDebuggerDetachResult,
   type OwnedDebuggerStopResult,
   stopOwnedDebuggerProcess,
   verifyOwnedInferiorsEnded,
@@ -31,15 +32,74 @@ const triggerDescendantOutput = (port: number): void => {
   socket.on("connect", () => socket.end());
 };
 
-const createFakeSupervisor = () => ({
-  waitForExit: async () => true,
-  waitForOutputClose: async () => true,
-  limitAdditionalOutputBytes: vi.fn(),
-  dispose: vi.fn(),
-  unrefOutputStreams: vi.fn(),
-  ref: vi.fn(),
-  unref: vi.fn(),
-});
+type StopSession = Parameters<typeof stopOwnedDebuggerProcess>[0];
+
+const fakeDebugger = (
+  options: Partial<
+    Pick<
+      StopSession,
+      | "detachInferior"
+      | "verifiedInferior"
+      | "verifyInferiorsEndedAfterExit"
+      | "exited"
+    > &
+      Pick<StopSession["supervisor"], "waitForExit" | "waitForOutputClose">
+  > = {},
+) => {
+  const { waitForExit, waitForOutputClose, ...facts } = options;
+  const lifecycle: string[] = [];
+  const session = {
+    id: "debugger",
+    exited: false,
+    launched: {
+      process: {
+        pid: 101,
+        kill: (signal: NodeJS.Signals) => {
+          lifecycle.push(signal);
+          return true;
+        },
+      },
+    },
+    supervisor: {
+      waitForExit: waitForExit ?? (async () => true),
+      waitForOutputClose: waitForOutputClose ?? (async () => true),
+      limitAdditionalOutputBytes: vi.fn(),
+      dispose: () => {
+        lifecycle.push("dispose");
+      },
+      unrefOutputStreams: () => {
+        lifecycle.push("unref");
+      },
+      ref: vi.fn(),
+      unref: vi.fn(),
+    },
+    ...facts,
+  };
+  const stop = (platform: NodeJS.Platform = "linux") =>
+    stopOwnedDebuggerProcess(session, "GDB", { platform });
+  const closeAll = async () => {
+    const sessions = new Map([[session.id, session]]);
+    const closing = closeOwnedDebuggerSessions(sessions, () => stop(), "GDB");
+    return { closing, sessions };
+  };
+  return { session, lifecycle, stop, closeAll };
+};
+const pendingDetach = () => {
+  let settle!: (result: OwnedDebuggerDetachResult) => void;
+  const pending = new Promise<OwnedDebuggerDetachResult>((resolve) => {
+    settle = resolve;
+  });
+  return { detachInferior: vi.fn(() => pending), settle };
+};
+const noInferior = { state: "none_observed" };
+const lostTransport = {
+  status: "unavailable",
+  reason: "transport desynchronized",
+} as const;
+const unknownInferior = {
+  state: "unknown",
+  reason: "transport desynchronized",
+};
 
 const closableSession = (id: string, pid?: number) => ({
   id,
@@ -103,123 +163,88 @@ const startDebuggerWithInferior = (inferiorSource: string) => {
 };
 
 it("preserves the session receiver when invoking the provider detach callback", async () => {
-  const session = {
-    id: "receiver-bound-detach",
-    exited: false,
-    transport: { verified: true },
-    launched: { process: { kill: vi.fn(() => true) } },
-    async detachInferior(this: { transport: { verified: boolean } }) {
-      expect(this.transport.verified).toBe(true);
-      return { status: "no-inferior" } as const;
-    },
-    supervisor: createFakeSupervisor(),
-  };
-
+  const { session } = fakeDebugger();
   await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).resolves.toEqual({
-    status: "stopped",
-    inferior: { state: "none_observed" },
-  });
+    stopOwnedDebuggerProcess(
+      {
+        ...session,
+        id: "receiver",
+        async detachInferior(this: { id: string }) {
+          expect(this.id).toBe("receiver");
+          return { status: "no-inferior" };
+        },
+      },
+      "GDB",
+      { platform: "linux" },
+    ),
+  ).resolves.toEqual({ status: "stopped", inferior: noInferior });
   expect(session.supervisor.limitAdditionalOutputBytes).toHaveBeenCalledWith(
     64 * 1024,
   );
 });
 
-it("clears the detach timeout when provider detachment settles immediately", async () => {
-  vi.useFakeTimers();
-  try {
-    const session = {
-      id: "immediate-detach",
-      exited: false,
-      launched: { process: { kill: vi.fn(() => true) } },
-      detachInferior: async () => ({ status: "no-inferior" }) as const,
-      supervisor: createFakeSupervisor(),
-    };
-
-    await expect(
-      stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-    ).resolves.toEqual({
-      status: "stopped",
-      inferior: { state: "none_observed" },
-    });
-    expect(vi.getTimerCount()).toBe(0);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+it.each([
+  [{ status: "no-inferior" }, noInferior],
+  [{ status: "detached", outputSink: "durable" }, { state: "detached" }],
+  [{ status: "inferior-ended" }, { state: "exited" }],
+  [lostTransport, unknownInferior],
+] as const)(
+  "stops a debugger whose detach reported %j and escalates only when it ignores SIGTERM",
+  async (detached, inferior) => {
+    for (const signals of [["SIGTERM"], ["SIGTERM", "SIGKILL"]]) {
+      let waits = 0;
+      const { lifecycle, stop } = fakeDebugger({
+        detachInferior: async () => detached,
+        waitForExit: async () => ++waits === signals.length,
+      });
+      vi.useFakeTimers();
+      try {
+        expect(await stop()).toEqual({ status: "stopped", inferior });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(lifecycle).toEqual([...signals, "unref", "dispose"]);
+    }
+  },
+);
 
 it("retries provider detachment after a rejected attempt", async () => {
   const detachInferior = vi
     .fn<() => Promise<{ readonly status: "no-inferior" }>>()
     .mockRejectedValueOnce(new Error("detach transport failed"))
     .mockResolvedValueOnce({ status: "no-inferior" });
-  const session = {
-    id: "retry-rejected-detach",
-    exited: false,
-    launched: { process: { kill: vi.fn(() => true) } },
-    detachInferior,
-    supervisor: createFakeSupervisor(),
-  };
-
-  await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).resolves.toMatchObject({ status: "incomplete" });
-  await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).resolves.toEqual({
-    status: "stopped",
-    inferior: { state: "none_observed" },
-  });
+  const { stop } = fakeDebugger({ detachInferior });
+  expect(await stop()).toMatchObject({ status: "incomplete" });
+  expect(await stop()).toEqual({ status: "stopped", inferior: noInferior });
   expect(detachInferior).toHaveBeenCalledTimes(2);
 });
 
-it("retains ownership after stop until inherited output writers close", async () => {
-  let exited = false;
-  let outputClosed = false;
-  const supervisor = {
-    ...createFakeSupervisor(),
-    waitForOutputClose: async () => outputClosed,
-  };
-  const session = {
-    id: "stopped-with-open-output",
-    get exited() {
-      return exited;
-    },
-    launched: {
-      process: {
-        kill: vi.fn(() => {
-          exited = true;
-          return true;
-        }),
-      },
-    },
-    detachInferior: async () => ({ status: "no-inferior" }) as const,
-    supervisor,
-  };
-
-  await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).resolves.toMatchObject({ status: "incomplete", reason: /output streams/i });
-  expect(supervisor.unrefOutputStreams).not.toHaveBeenCalled();
-  expect(supervisor.dispose).not.toHaveBeenCalled();
-
-  outputClosed = true;
-  await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).resolves.toEqual({
-    status: "already_exited",
-    inferior: { state: "none_observed" },
-  });
-  expect(supervisor.unrefOutputStreams).toHaveBeenCalledOnce();
-  expect(supervisor.dispose).toHaveBeenCalledOnce();
-});
+it.each([
+  ["already_exited", true, { status: "no-inferior" }, noInferior],
+  ["stopped", false, lostTransport, unknownInferior],
+] as const)(
+  "retains ownership until inherited output writers close, then reports %s",
+  async (status, exitObserved, detached, inferior) => {
+    let outputClosed = false;
+    const { session, lifecycle, stop } = fakeDebugger({
+      detachInferior: async () => detached,
+      waitForOutputClose: async () => outputClosed,
+    });
+    expect(await stop()).toMatchObject({
+      status: "incomplete",
+      reason: expect.stringMatching(/output streams/i),
+    });
+    expect(lifecycle).toEqual(["SIGTERM"]);
+    session.exited = exitObserved;
+    outputClosed = true;
+    expect(await stop()).toEqual({ status, inferior });
+    expect(lifecycle.slice(-2)).toEqual(["unref", "dispose"]);
+  },
+);
 
 it("retains process supervision after an incomplete stop and disposes after a retry observes exit", async () => {
   let waits = 0;
-  let disposals = 0;
-  let outputUnrefs = 0;
-  const signals: NodeJS.Signals[] = [];
   const detachInferior = vi
     .fn<
       () => Promise<{
@@ -231,523 +256,177 @@ it("retains process supervision after an incomplete stop and disposes after a re
     .mockRejectedValue(
       new Error("debugger transport closed during termination"),
     );
-  const session = {
-    id: "debugger-session",
-    exited: false,
-    launched: {
-      process: {
-        kill: (signal: NodeJS.Signals): boolean => {
-          signals.push(signal);
-          return true;
-        },
-      },
-    },
+  const { lifecycle, stop } = fakeDebugger({
     detachInferior,
-    supervisor: {
-      waitForExit: async (): Promise<boolean> => {
-        waits += 1;
-        return waits === 3;
-      },
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async (): Promise<boolean> => true,
-      dispose: (): void => {
-        disposals += 1;
-      },
-      unrefOutputStreams: (): void => {
-        outputUnrefs += 1;
-      },
-    },
-  };
-
-  const first = await stopOwnedDebuggerProcess(session, "GDB", {
-    platform: "linux",
+    waitForExit: async () => ++waits === 3,
   });
-  expect(first).toEqual({
+  expect(await stop()).toEqual({
     status: "incomplete",
     code: "process-did-not-exit",
-    reason: "Owned GDB process did not exit after direct termination.",
+    reason: expect.any(String),
   });
-  expect(disposals).toBe(0);
-  expect(outputUnrefs).toBe(0);
-  expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
-
-  const retry = await stopOwnedDebuggerProcess(session, "GDB", {
-    platform: "linux",
+  expect(lifecycle).toEqual(["SIGTERM", "SIGKILL"]);
+  expect(await stop()).toEqual({
+    status: "stopped",
+    inferior: { state: "detached" },
   });
-  expect(retry).toEqual({ status: "stopped", inferior: { state: "detached" } });
-  expect(disposals).toBe(1);
-  expect(waits).toBe(3);
+  expect(lifecycle).toEqual([
+    "SIGTERM",
+    "SIGKILL",
+    "SIGTERM",
+    "unref",
+    "dispose",
+  ]);
   expect(detachInferior).toHaveBeenCalledOnce();
 });
 
 it("refuses Windows job-backed debugger termination before signaling", async () => {
-  const signals: NodeJS.Signals[] = [];
-  let outputUnrefs = 0;
-  const session = {
-    id: "windows-debugger",
-    exited: false,
-    launched: {
-      process: {
-        kill: (signal: NodeJS.Signals): boolean => {
-          signals.push(signal);
-          return true;
-        },
-      },
-    },
-    supervisor: {
-      waitForExit: async (): Promise<boolean> => false,
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async (): Promise<boolean> => false,
-      dispose: (): void => {},
-      unrefOutputStreams: (): void => {
-        outputUnrefs += 1;
-      },
-    },
-  };
-
-  await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "win32" }),
-  ).resolves.toEqual({
+  const { lifecycle, stop } = fakeDebugger();
+  expect(await stop("win32")).toEqual({
     status: "incomplete",
     code: "windows-stop-unsafe",
     reason: expect.stringMatching(
       /Windows.*job termination.*inferior processes/i,
     ),
   });
-  expect(signals).toEqual([]);
-  expect(outputUnrefs).toBe(0);
-});
-
-it("retains an already-exited Windows session while its job has descendants", async () => {
-  let outputUnrefs = 0;
-  let disposals = 0;
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "windows-already-exited",
-      exited: true,
-      verifiedInferior: () => "none_observed" as const,
-      launched: { process: { kill: () => true } },
-      supervisor: {
-        waitForExit: async () => false,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => false,
-        dispose: () => {
-          disposals += 1;
-        },
-        unrefOutputStreams: () => {
-          outputUnrefs += 1;
-        },
-      },
-    },
-    "GDB",
-    { platform: "win32" },
-  );
-
-  expect(result).toEqual({
-    status: "incomplete",
-    code: "output-unsettled",
-    reason: expect.stringMatching(
-      /leader exited.*Windows Job Object.*active descendants.*settlement/i,
-    ),
-  });
-  expect(disposals).toBe(0);
-  expect(outputUnrefs).toBe(0);
-});
-
-it("retains an exited POSIX session while descendants still hold its output streams", async () => {
-  let outputUnrefs = 0;
-  let disposals = 0;
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "posix-already-exited-with-descendant",
-      exited: true,
-      verifiedInferior: () => "none_observed" as const,
-      launched: { process: { kill: () => true } },
-      supervisor: {
-        waitForExit: async () => true,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => false,
-        dispose: () => {
-          disposals += 1;
-        },
-        unrefOutputStreams: () => {
-          outputUnrefs += 1;
-        },
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "incomplete",
-    code: "output-unsettled",
-    reason: expect.stringMatching(
-      /leader exited.*output streams.*open.*settlement/i,
-    ),
-  });
-  expect(disposals).toBe(0);
-  expect(outputUnrefs).toBe(0);
+  expect(lifecycle).toEqual([]);
 });
 
 it.each([
   [
-    "POSIX Error",
-    "linux",
-    new Error("pipe state unknown"),
-    "Owned GDB inherited output stream settlement could not be verified: pipe state unknown",
+    "win32",
+    "active descendants",
+    async (): Promise<boolean> => false,
+    "Windows Job Object",
   ],
   [
-    "POSIX non-Error",
     "linux",
+    "open output streams",
+    async (): Promise<boolean> => false,
+    "output streams",
+  ],
+  [
+    "linux",
+    "an Error",
+    (): Promise<never> => Promise.reject(new Error("pipe state unknown")),
     "pipe state unknown",
-    "Owned GDB inherited output stream settlement could not be verified: pipe state unknown",
   ],
   [
-    "Windows Error",
-    "win32",
-    new Error("job state unknown"),
-    "Owned GDB Windows Job Object settlement could not be verified: job state unknown",
+    "linux",
+    "a non-Error rejection",
+    (): Promise<never> => Promise.reject("pipe state unknown"),
+    "pipe state unknown",
   ],
   [
-    "Windows non-Error",
     "win32",
+    "an Error",
+    (): Promise<never> => Promise.reject(new Error("job state unknown")),
     "job state unknown",
-    "Owned GDB Windows Job Object settlement could not be verified: job state unknown",
   ],
 ] as const)(
-  "retains an exited debugger when output settlement throws (%s)",
-  async (_label, platform, cause, expectedReason) => {
-    let disposals = 0;
-    const result = await stopOwnedDebuggerProcess(
-      {
-        id: "output-settlement-error",
-        exited: true,
-        verifiedInferior: () => "none_observed" as const,
-        launched: { process: { kill: () => true } },
-        supervisor: {
-          waitForExit: async () => true,
-          waitForOutputClose: async () => Promise.reject(cause),
-          limitAdditionalOutputBytes: () => {},
-          dispose: () => {
-            disposals += 1;
-          },
-          unrefOutputStreams: () => {},
-        },
-      },
-      "GDB",
-      { platform },
-    );
-
-    expect(result).toEqual({
+  "retains an exited %s session when output settlement reports %s",
+  async (platform, _label, waitForOutputClose, reason) => {
+    const { lifecycle, stop } = fakeDebugger({
+      exited: true,
+      verifiedInferior: () => "none_observed",
+      waitForOutputClose,
+    });
+    expect(await stop(platform)).toEqual({
       status: "incomplete",
       code: "output-unsettled",
-      reason: expectedReason,
+      reason: expect.stringContaining(reason),
     });
-    expect(disposals).toBe(0);
+    expect(lifecycle).toEqual([]);
   },
 );
 
-it("does not signal an active debugger when its provider cannot detach the inferior", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "missing-detach-capability",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      supervisor: {
-        waitForExit: async () => false,
-        waitForOutputClose: async () => false,
-        limitAdditionalOutputBytes: () => {},
-        dispose: () => {},
-        unrefOutputStreams: () => {},
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "incomplete",
-    code: "detach-unsupported",
-    reason: expect.stringMatching(
-      /inferior detach.*cannot be verified.*no detach capability/i,
-    ),
-  });
-  expect(signals).toEqual([]);
-});
-
-it("preserves a non-Error provider detach rejection and does not signal the debugger", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "non-error-detach-failure",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      detachInferior: async () => Promise.reject("detach state unknown"),
-      supervisor: {
-        waitForExit: async () => false,
-        waitForOutputClose: async () => false,
-        limitAdditionalOutputBytes: () => {},
-        dispose: () => {},
-        unrefOutputStreams: () => {},
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "incomplete",
-    code: "detach-failed",
-    reason: expect.stringMatching(
-      /inferior detach.*could not be verified.*detach state unknown/i,
-    ),
-  });
-  expect(signals).toEqual([]);
-});
-
-it("does not signal a POSIX debugger when provider detach cannot be verified", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "unverified-detach",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      detachInferior: async () => {
-        throw new Error("MI detach failed");
-      },
-      supervisor: {
-        waitForExit: async () => false,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => false,
-        dispose: () => {},
-        unrefOutputStreams: () => {},
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "incomplete",
-    code: "detach-failed",
-    reason: "Owned GDB inferior detach could not be verified: MI detach failed",
-  });
-  expect(signals).toEqual([]);
-});
-
-it("terminates the owned debugger when the provider declares detach unavailable", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const supervisor = {
-    ...createFakeSupervisor(),
-    waitForExit: async () => true,
-  };
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "unavailable-detach",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      detachInferior: async () => ({
-        status: "unavailable",
-        reason: "Rizin did not resynchronize cleanup within 500 ms",
-      }),
-      supervisor,
-    },
-    "Rizin",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "stopped",
-    inferior: {
-      state: "unknown",
-      reason: "Rizin did not resynchronize cleanup within 500 ms",
-    },
-  });
-  expect(signals).toEqual(["SIGTERM"]);
-  expect(supervisor.dispose).toHaveBeenCalledOnce();
-  expect(supervisor.unrefOutputStreams).toHaveBeenCalledOnce();
-});
-
-it("escalates an unavailable-detach termination that ignores SIGTERM", async () => {
-  const signals: NodeJS.Signals[] = [];
-  let waits = 0;
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "unavailable-detach-forced",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      detachInferior: async () => ({
-        status: "unavailable",
-        reason: "transport desynchronized",
-      }),
-      supervisor: {
-        waitForExit: async () => ++waits === 2,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => true,
-        dispose: vi.fn(),
-        unrefOutputStreams: vi.fn(),
-      },
-    },
-    "Rizin",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "stopped",
-    inferior: { state: "unknown", reason: "transport desynchronized" },
-  });
-  expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
-});
-
-it("retains an unavailable-detach session until its output streams settle", async () => {
-  let outputClosed = false;
-  const session = {
-    id: "unavailable-detach-output",
-    exited: false,
-    launched: { process: { kill: vi.fn(() => true) } },
-    detachInferior: async () => ({
-      status: "unavailable" as const,
-      reason: "transport desynchronized",
-    }),
-    supervisor: {
-      waitForExit: async () => true,
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async () => outputClosed,
-      dispose: vi.fn(),
-      unrefOutputStreams: vi.fn(),
-    },
-  };
-
-  await expect(
-    stopOwnedDebuggerProcess(session, "Rizin", { platform: "linux" }),
-  ).resolves.toMatchObject({ status: "incomplete" });
-  outputClosed = true;
-  await expect(
-    stopOwnedDebuggerProcess(session, "Rizin", { platform: "linux" }),
-  ).resolves.toEqual({
-    status: "stopped",
-    inferior: { state: "unknown", reason: "transport desynchronized" },
-  });
-});
+it.each([
+  [
+    "has no detach capability",
+    undefined,
+    "detach-unsupported",
+    "no detach capability",
+  ],
+  [
+    "rejects with an Error",
+    (): Promise<never> => Promise.reject(new Error("MI detach failed")),
+    "detach-failed",
+    "MI detach failed",
+  ],
+  [
+    "rejects with a non-Error",
+    (): Promise<never> => Promise.reject("detach state unknown"),
+    "detach-failed",
+    "detach state unknown",
+  ],
+  [
+    "does not confirm a durable output sink",
+    async () => ({ status: "detached" }) as never,
+    "detach-unconfirmed",
+    "durable output sink",
+  ],
+] as const)(
+  "does not signal an active debugger when its provider %s",
+  async (_label, detachInferior, code, reason) => {
+    const { lifecycle, stop } = fakeDebugger(
+      detachInferior === undefined ? {} : { detachInferior },
+    );
+    expect(await stop()).toEqual({
+      status: "incomplete",
+      code,
+      reason: expect.stringContaining(reason),
+    });
+    expect(lifecycle).toEqual([]);
+  },
+);
 
 it("skips inferior-ended proof for a recorded unavailable detach after exit", async () => {
-  let exited = false;
-  let inferiorProofs = 0;
-  const session = {
-    id: "unavailable-detach-exited",
-    get exited() {
-      return exited;
-    },
-    verifyInferiorsEndedAfterExit: async () => {
-      inferiorProofs += 1;
-      return false;
-    },
-    launched: { process: { pid: 101, kill: vi.fn(() => true) } },
-    detachInferior: async () => ({
-      status: "unavailable" as const,
-      reason: "transport desynchronized",
-    }),
-    supervisor: {
-      waitForExit: async () => false,
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async () => true,
-      dispose: vi.fn(),
-      unrefOutputStreams: vi.fn(),
-    },
-  };
-
-  await expect(
-    stopOwnedDebuggerProcess(session, "Rizin", { platform: "linux" }),
-  ).resolves.toMatchObject({ status: "incomplete" });
-  exited = true;
-  await expect(
-    stopOwnedDebuggerProcess(session, "Rizin", { platform: "linux" }),
-  ).resolves.toEqual({
-    status: "already_exited",
-    inferior: { state: "unknown", reason: "transport desynchronized" },
+  const verifyInferiorsEndedAfterExit = vi.fn(async () => false);
+  const { session, stop } = fakeDebugger({
+    detachInferior: async () => lostTransport,
+    verifyInferiorsEndedAfterExit,
+    waitForExit: async () => false,
   });
-  expect(inferiorProofs).toBe(0);
+  expect(await stop()).toMatchObject({ status: "incomplete" });
+  session.exited = true;
+  expect(await stop()).toEqual({
+    status: "already_exited",
+    inferior: unknownInferior,
+  });
+  expect(verifyInferiorsEndedAfterExit).not.toHaveBeenCalled();
 });
 
-it("retains an exited debugger after provider detach failed", async () => {
-  let exited = false;
-  let disposals = 0;
-  const session = {
-    id: "detach-failed-then-exited",
-    get exited() {
-      return exited;
-    },
-    launched: { process: { pid: 101, kill: () => true } },
-    detachInferior: async () => {
-      throw new Error("MI detach failed");
-    },
-    supervisor: {
-      waitForExit: async () => true,
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async () => true,
-      dispose: () => {
-        disposals += 1;
-      },
-      unrefOutputStreams: () => {},
-      ref: () => {},
-      unref: () => {},
-    },
-  };
-  const sessions = new Map([[session.id, session]]);
-
-  expect(
-    await stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).toEqual({
-    status: "incomplete",
-    code: "detach-failed",
-    reason: "Owned GDB inferior detach could not be verified: MI detach failed",
+it("retains an exited debugger after provider detach failed without an inferior proof", async () => {
+  const { session, lifecycle, stop, closeAll } = fakeDebugger({
+    detachInferior: async () => Promise.reject(new Error("MI detach failed")),
   });
-
-  exited = true;
-  await expect(
-    closeOwnedDebuggerSessions(
-      sessions,
-      (owned) => stopOwnedDebuggerProcess(owned, "GDB", { platform: "linux" }),
-      "GDB",
-    ),
-  ).rejects.toThrow("One or more owned GDB processes did not stop cleanly");
+  expect(await stop()).toMatchObject({ code: "detach-failed" });
+  session.exited = true;
+  const { closing, sessions } = await closeAll();
+  await expect(closing).rejects.toThrow(
+    "One or more owned GDB processes did not stop cleanly",
+  );
   expect(sessions.get(session.id)).toBe(session);
-  expect(disposals).toBe(0);
+  expect(lifecycle).toEqual([]);
 });
 
 it("recovers failed detach only after the identified inferior ends and output settles", async () => {
-  let exited = false;
   let inferiorEnded = false;
-  const supervisor = {
-    ...createFakeSupervisor(),
-    waitForOutputClose: vi.fn(async () => true),
-  };
-  const session = {
-    id: "failed-detach-recovery",
-    get exited() {
-      return exited;
-    },
-    launched: { process: { pid: 101, kill: vi.fn(() => true) } },
-    detachInferior: async () => {
-      throw new Error("detach failed");
-    },
+  const waitForOutputClose = vi.fn(async () => true);
+  const { session, lifecycle, stop, closeAll } = fakeDebugger({
+    detachInferior: async () => Promise.reject(new Error("detach failed")),
     verifyInferiorsEndedAfterExit: async () => inferiorEnded,
-    supervisor,
-  };
-  const sessions = new Map([[session.id, session]]);
-  const stop = (owned: typeof session) =>
-    stopOwnedDebuggerProcess(owned, "GDB", { platform: "linux" });
-  expect(await stop(session)).toMatchObject({ status: "incomplete" });
-  exited = true;
-  expect(await stop(session)).toMatchObject({ status: "incomplete" });
-  expect(supervisor.waitForOutputClose).not.toHaveBeenCalled();
-  expect(session.launched.process.kill).not.toHaveBeenCalled();
+    waitForOutputClose,
+  });
+  expect(await stop()).toMatchObject({ status: "incomplete" });
+  session.exited = true;
+  expect(await stop()).toMatchObject({ status: "incomplete" });
+  expect(waitForOutputClose).not.toHaveBeenCalled();
   inferiorEnded = true;
-  await closeOwnedDebuggerSessions(sessions, stop, "GDB");
-  expect(supervisor.waitForOutputClose).toHaveBeenCalledOnce();
-  expect(supervisor.dispose).toHaveBeenCalledOnce();
+  const { closing, sessions } = await closeAll();
+  await closing;
+  expect(waitForOutputClose).toHaveBeenCalledOnce();
+  expect(lifecycle).toEqual(["unref", "dispose"]);
   expect(sessions.size).toBe(0);
 });
 
@@ -779,345 +458,112 @@ it("preserves unknown identity reads and rejects empty proof", async () => {
   expect(read).not.toHaveBeenCalled();
 });
 
-it.each([
-  [{ status: "no-inferior" } as const, "none_observed"],
-  [{ status: "detached", outputSink: "durable" } as const, "detached"],
-  [{ status: "inferior-ended" } as const, "exited"],
-])(
-  "reports the inferior state the provider's detach observed (%j)",
-  async (detachResult, state) => {
-    const session = {
-      id: `detach-${detachResult.status}`,
-      exited: false,
-      launched: { process: { kill: () => true } },
-      detachInferior: async () => detachResult,
-      supervisor: createFakeSupervisor(),
-    };
-    await expect(
-      stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-    ).resolves.toEqual({ status: "stopped", inferior: { state } });
-  },
-);
-
 it("keeps a provider-verified detach when the debugger exits before owned cleanup", async () => {
-  const session = {
-    id: "detached-then-exited",
+  const verifyInferiorsEndedAfterExit = vi.fn(async () => false);
+  const { lifecycle, stop } = fakeDebugger({
     exited: true,
-    verifiedInferior: () => "detached" as const,
-    verifyInferiorsEndedAfterExit: vi.fn(async () => false),
-    launched: { process: { kill: () => true } },
-    supervisor: createFakeSupervisor(),
-  };
-  await expect(
-    stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-  ).resolves.toEqual({
+    verifiedInferior: () => "detached",
+    verifyInferiorsEndedAfterExit,
+  });
+  expect(await stop()).toEqual({
     status: "already_exited",
     inferior: { state: "detached" },
   });
-  expect(session.verifyInferiorsEndedAfterExit).not.toHaveBeenCalled();
+  expect(verifyInferiorsEndedAfterExit).not.toHaveBeenCalled();
+  expect(lifecycle).toEqual(["unref", "dispose"]);
 });
 
-it("allows closing when the provider confirms no inferior is attached", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "no-inferior",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      detachInferior: async () => ({ status: "no-inferior" }),
-      supervisor: {
-        waitForExit: async () => true,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => true,
-        dispose: () => {},
-        unrefOutputStreams: () => {},
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "stopped",
-    inferior: { state: "none_observed" },
-  });
-  expect(signals).toEqual(["SIGTERM"]);
-});
-
-it("fails closed when detach lacks durable output sink confirmation", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "non-durable-sink",
-      exited: false,
-      launched: { process: { kill: (signal) => (signals.push(signal), true) } },
-      detachInferior: async () => ({ status: "detached" }) as never,
-      supervisor: {
-        waitForExit: async () => true,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => false,
-        dispose: () => {},
-        unrefOutputStreams: () => {},
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "incomplete",
-    code: "detach-unconfirmed",
-    reason: expect.stringMatching(
-      /did not confirm no inferior or detachment.*durable output sink/i,
-    ),
-  });
-  expect(signals).toEqual([]);
-});
-
-it("retains an owned debugger when inferior detach does not settle", async () => {
+it("retains an owned debugger until its single inferior detach settles", async () => {
   vi.useFakeTimers();
-  const signals: NodeJS.Signals[] = [];
-  let detachCalls = 0;
-  let resolveDetach!: (value: {
-    readonly status: "detached";
-    readonly outputSink: "durable";
-  }) => void;
-  let disposals = 0;
-  try {
-    const session = {
-      id: "detach-timeout",
-      exited: false,
-      launched: {
-        process: {
-          kill: (signal: NodeJS.Signals) => (signals.push(signal), true),
-        },
-      },
-      detachInferior: () => {
-        detachCalls += 1;
-        return new Promise<{
-          readonly status: "detached";
-          readonly outputSink: "durable";
-        }>((resolve) => {
-          resolveDetach = resolve;
-        });
-      },
-      supervisor: {
-        waitForExit: async () => true,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => true,
-        dispose: () => {
-          disposals += 1;
-        },
-        unrefOutputStreams: () => {},
-      },
-    };
-
-    const attempt = stopOwnedDebuggerProcess(session, "GDB", {
-      platform: "linux",
-    });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await attempt).toEqual({
-      status: "incomplete",
-      code: "detach-timeout",
-      reason: expect.stringMatching(
-        /inferior detach.*not verified.*1000 ms.*no runtime override/i,
-      ),
-    });
-    const retry = stopOwnedDebuggerProcess(session, "GDB", {
-      platform: "linux",
-    });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await retry).toEqual({
-      status: "incomplete",
-      code: "detach-timeout",
-      reason: expect.stringMatching(
-        /inferior detach.*not verified.*1000 ms.*no runtime override/i,
-      ),
-    });
-    expect(detachCalls).toBe(1);
-    expect(signals).toEqual([]);
-    expect(disposals).toBe(0);
-
-    resolveDetach({ status: "detached", outputSink: "durable" });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(
-      await stopOwnedDebuggerProcess(session, "GDB", { platform: "linux" }),
-    ).toEqual({ status: "stopped", inferior: { state: "detached" } });
-    expect(detachCalls).toBe(1);
-    expect(signals).toEqual(["SIGTERM"]);
-    expect(disposals).toBe(1);
-  } finally {
+  onTestFinished(() => {
     vi.useRealTimers();
+  });
+  const { detachInferior, settle } = pendingDetach();
+  const { lifecycle, stop } = fakeDebugger({ detachInferior });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const stopping = stop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await stopping).toEqual({
+      status: "incomplete",
+      code: "detach-timeout",
+      reason: expect.stringMatching(
+        /inferior detach.*not verified.*1000 ms.*no runtime override/i,
+      ),
+    });
   }
+  expect(lifecycle).toEqual([]);
+  settle({ status: "detached", outputSink: "durable" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await stop()).toEqual({
+    status: "stopped",
+    inferior: { state: "detached" },
+  });
+  expect(detachInferior).toHaveBeenCalledOnce();
+  expect(lifecycle).toEqual(["SIGTERM", "unref", "dispose"]);
 });
 
 it("retains an exited session while a timed-out detach attempt is still pending", async () => {
   vi.useFakeTimers();
-  let exited = false;
-  let resolveDetach!: (value: { readonly status: "no-inferior" }) => void;
-  let detachCalls = 0;
-  const session = {
-    id: "exited-with-pending-detach",
-    get exited() {
-      return exited;
-    },
-    launched: { process: { pid: 101, kill: () => true } },
-    detachInferior: () => {
-      detachCalls += 1;
-      return new Promise<{ readonly status: "no-inferior" }>((resolve) => {
-        resolveDetach = resolve;
-      });
-    },
-    supervisor: {
-      waitForExit: async () => true,
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async () => true,
-      dispose: vi.fn(),
-      unrefOutputStreams: vi.fn(),
-      ref: vi.fn(),
-      unref: vi.fn(),
-    },
-  };
-  const sessions = new Map([[session.id, session]]);
-
-  try {
-    const attempt = stopOwnedDebuggerProcess(session, "GDB", {
-      platform: "linux",
-    });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await attempt).toMatchObject({ status: "incomplete" });
-
-    exited = true;
-    await expect(
-      closeOwnedDebuggerSessions(
-        sessions,
-        (owned) =>
-          stopOwnedDebuggerProcess(owned, "GDB", { platform: "linux" }),
-        "GDB",
-      ),
-    ).rejects.toThrow("One or more owned GDB processes did not stop cleanly");
-    expect(sessions.get(session.id)).toBe(session);
-    expect(session.supervisor.dispose).not.toHaveBeenCalled();
-    expect(detachCalls).toBe(1);
-
-    resolveDetach({ status: "no-inferior" });
-    await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-    await expect(
-      closeOwnedDebuggerSessions(
-        sessions,
-        (owned) =>
-          stopOwnedDebuggerProcess(owned, "GDB", { platform: "linux" }),
-        "GDB",
-      ),
-    ).resolves.toBeUndefined();
-    expect(sessions.size).toBe(0);
-    expect(session.supervisor.dispose).toHaveBeenCalledTimes(1);
-    expect(detachCalls).toBe(1);
-  } finally {
+  onTestFinished(() => {
     vi.useRealTimers();
-  }
+  });
+  const { detachInferior, settle } = pendingDetach();
+  const { session, lifecycle, stop, closeAll } = fakeDebugger({
+    detachInferior,
+  });
+  const attempt = stop();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(await attempt).toMatchObject({ status: "incomplete" });
+
+  session.exited = true;
+  const retained = await closeAll();
+  await expect(retained.closing).rejects.toThrow(
+    "One or more owned GDB processes did not stop cleanly",
+  );
+  expect(retained.sessions.get(session.id)).toBe(session);
+  expect(lifecycle).toEqual([]);
+
+  settle({ status: "no-inferior" });
+  await vi.advanceTimersByTimeAsync(0);
+  const released = await closeAll();
+  await released.closing;
+  expect(released.sessions.size).toBe(0);
+  expect(lifecycle).toEqual(["unref", "dispose"]);
+  expect(detachInferior).toHaveBeenCalledOnce();
 });
 
 it("requires the Windows Job Object to close before releasing an exited session", async () => {
   let closeWaits = 0;
-  let disposals = 0;
-  const session = {
-    id: "windows-job-settlement",
+  const { lifecycle, stop } = fakeDebugger({
     exited: true,
-    verifiedInferior: () => "none_observed" as const,
-    launched: { process: { kill: () => true } },
-    supervisor: {
-      waitForExit: async () => true,
-      limitAdditionalOutputBytes: vi.fn(),
-      waitForOutputClose: async () => ++closeWaits > 1,
-      dispose: () => {
-        disposals += 1;
-      },
-      unrefOutputStreams: () => {},
-    },
-  };
-
-  expect(
-    await stopOwnedDebuggerProcess(session, "GDB", { platform: "win32" }),
-  ).toMatchObject({ status: "incomplete" });
-  expect(disposals).toBe(0);
-  expect(
-    await stopOwnedDebuggerProcess(session, "GDB", { platform: "win32" }),
-  ).toEqual({ status: "already_exited", inferior: { state: "none_observed" } });
-  expect(closeWaits).toBe(2);
-  expect(disposals).toBe(1);
-});
-
-it("disposes supervision when a process had already exited", async () => {
-  let disposals = 0;
-  const lifecycle: string[] = [];
-  let outputUnrefs = 0;
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "already-exited",
-      exited: true,
-      verifiedInferior: () => "none_observed" as const,
-      launched: { process: { kill: () => true } },
-      supervisor: {
-        waitForExit: async () => false,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => true,
-        dispose: () => {
-          lifecycle.push("dispose");
-          disposals += 1;
-        },
-        unrefOutputStreams: () => {
-          lifecycle.push("unref");
-          outputUnrefs += 1;
-        },
-      },
-    },
-    "GDB",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "already_exited",
-    inferior: { state: "none_observed" },
+    verifiedInferior: () => "none_observed",
+    waitForOutputClose: async () => ++closeWaits > 1,
   });
-  expect(disposals).toBe(1);
-  expect(outputUnrefs).toBe(1);
-  expect(lifecycle).toEqual(["unref", "dispose"]);
+  expect(await stop("win32")).toMatchObject({ status: "incomplete" });
+  expect(lifecycle).toEqual([]);
+  expect(await stop("win32")).toEqual({
+    status: "already_exited",
+    inferior: noInferior,
+  });
+  expect(closeWaits).toBe(2);
+  expect(lifecycle).toEqual(["dispose"]);
 });
 
 it("uses the host platform when an exited debugger is stopped without options", async () => {
-  let outputCloseWaits = 0;
-  let outputUnrefs = 0;
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "already-exited-default-platform",
-      exited: true,
-      verifiedInferior: () => "none_observed" as const,
-      launched: { process: { kill: () => true } },
-      supervisor: {
-        waitForExit: async () => true,
-        waitForOutputClose: async (timeoutMs) => {
-          expect(timeoutMs).toBe(1_000);
-          outputCloseWaits += 1;
-          return true;
-        },
-        limitAdditionalOutputBytes: () => {},
-        dispose: () => {},
-        unrefOutputStreams: () => {
-          outputUnrefs += 1;
-        },
-      },
-    },
-    "GDB",
-  );
-
-  expect(result).toEqual({
-    status: "already_exited",
-    inferior: { state: "none_observed" },
+  const waitForOutputClose = vi.fn(async () => true);
+  const { session, lifecycle } = fakeDebugger({
+    exited: true,
+    verifiedInferior: () => "none_observed",
+    waitForOutputClose,
   });
-  expect(outputCloseWaits).toBe(1);
-  expect(outputUnrefs).toBe(process.platform === "win32" ? 0 : 1);
+  expect(await stopOwnedDebuggerProcess(session, "GDB")).toEqual({
+    status: "already_exited",
+    inferior: noInferior,
+  });
+  expect(waitForOutputClose.mock.calls).toEqual([[1_000]]);
+  expect(lifecycle).toEqual(
+    process.platform === "win32" ? ["dispose"] : ["unref", "dispose"],
+  );
 });
 
 it.skipIf(process.platform === "win32")(
@@ -1256,100 +702,6 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
-
-it("does not escalate when the debugger exits after SIGTERM", async () => {
-  const signals: NodeJS.Signals[] = [];
-  const lifecycle: string[] = [];
-  let disposals = 0;
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "graceful-exit",
-      exited: false,
-      launched: {
-        process: {
-          kill: (signal: NodeJS.Signals): boolean => {
-            signals.push(signal);
-            return true;
-          },
-        },
-      },
-      detachInferior: async () =>
-        ({
-          status: "detached",
-          outputSink: "durable",
-        }) as const,
-      supervisor: {
-        waitForExit: async () => true,
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => true,
-        dispose: () => {
-          lifecycle.push("dispose");
-          disposals += 1;
-        },
-        unrefOutputStreams: () => lifecycle.push("unref"),
-      },
-    },
-    "Rizin",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "stopped",
-    inferior: { state: "detached" },
-  });
-  expect(signals).toEqual(["SIGTERM"]);
-  expect(disposals).toBe(1);
-  expect(lifecycle).toEqual(["unref", "dispose"]);
-});
-
-it("disposes supervision when the debugger exits after SIGKILL", async () => {
-  let waits = 0;
-  let disposals = 0;
-  const lifecycle: string[] = [];
-  const signals: NodeJS.Signals[] = [];
-  const result = await stopOwnedDebuggerProcess(
-    {
-      id: "forced-exit",
-      exited: false,
-      launched: {
-        process: {
-          kill: (signal: NodeJS.Signals): boolean => {
-            signals.push(signal);
-            return true;
-          },
-        },
-      },
-      detachInferior: async () =>
-        ({
-          status: "detached",
-          outputSink: "durable",
-        }) as const,
-      supervisor: {
-        waitForExit: async () => {
-          waits += 1;
-          return waits === 2;
-        },
-        limitAdditionalOutputBytes: vi.fn(),
-        waitForOutputClose: async () => true,
-        dispose: () => {
-          lifecycle.push("dispose");
-          disposals += 1;
-        },
-        unrefOutputStreams: () => lifecycle.push("unref"),
-      },
-    },
-    "Rizin",
-    { platform: "linux" },
-  );
-
-  expect(result).toEqual({
-    status: "stopped",
-    inferior: { state: "detached" },
-  });
-  expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
-  expect(disposals).toBe(1);
-  expect(lifecycle).toEqual(["unref", "dispose"]);
-});
 
 it.skipIf(process.platform === "win32")(
   "retains the debugger owner while an unknown descendant holds output pipes open",

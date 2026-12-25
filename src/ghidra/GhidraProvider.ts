@@ -8,6 +8,7 @@ import {
   checkpointCapabilities,
   CAPABILITIES,
   existingProjectCapabilities,
+  refusedConfigurationCapabilities,
   EXISTING_PROJECT_WINDOWS_REMEDIATION,
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   windowsP0Capabilities,
@@ -16,11 +17,13 @@ import {
 import {
   existingGhidraAnalysisProfile,
   ghidraPinnedLanguage,
+  ghidraTargetDebugCompanion,
   resolveGhidraAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { resolveGhidraProject } from "./GhidraProjectSnapshot.js";
 import { DeferredAnalysisClient } from "../providers/DeferredAnalysisClient.js";
+import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
@@ -75,6 +78,7 @@ import {
   type GhidraInstallationHost,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import { GhidraBridgeBundleCache } from "./GhidraBridgeBundleCache.js";
 import { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import {
   AnalysisCancelledError,
@@ -148,6 +152,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     | undefined;
   readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
   readonly #launchPreparation = new GhidraLaunchPreparation();
+  readonly #bridgeBundles: GhidraBridgeBundleCache;
   #closing: Promise<Result<null, AnalysisError>> | undefined;
   private readonly environment: NodeJS.ProcessEnv;
 
@@ -163,6 +168,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       environment,
       installationHost?.platform ?? HOST_PLATFORM.platform,
     );
+    this.#bridgeBundles = new GhidraBridgeBundleCache(this.environment);
   }
 
   identity(): ProviderIdentity {
@@ -170,6 +176,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   }
 
   capabilities(): readonly CapabilityDescriptor[] {
+    const refused = this.config.ghidraConfigurationFailure;
+    if (refused !== undefined)
+      return refusedConfigurationCapabilities(refusedConfiguration(refused));
     const platform = this.installationHost?.platform ?? HOST_PLATFORM.platform;
     return this.config.ghidraExistingProject !== undefined
       ? existingProjectCapabilities(platform)
@@ -199,6 +208,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     signal: AbortSignal,
     scope?: ProviderInspectionScope,
   ): Promise<AnalysisProviderReadinessSnapshot> {
+    const refused = this.config.ghidraConfigurationFailure;
+    if (refused !== undefined) {
+      const availability = refusedConfiguration(refused);
+      return {
+        availability,
+        capabilities: refusedConfigurationCapabilities(availability),
+      };
+    }
     const installation = await this.#inspectInstallation(
       signal,
       "binary_session",
@@ -436,6 +453,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
   ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
+    const refused = this.config.ghidraConfigurationFailure;
+    if (refused !== undefined) return err(refused);
     const installation = await this.#inspectInstallation(
       options?.signal,
       "resolve_analysis_profile",
@@ -484,16 +503,21 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       target.kind === "executable" &&
       installation.status === "available"
     ) {
-      if (
+      const unsupportedExistingProject =
         installation.platform === "win32" ||
         ghidraPinnedLanguage(target) !== undefined ||
         !(
           target.format === "elf" ||
           target.format === "pe" ||
           isMachOFormat(target.format)
-        )
-      )
-        return err(existingProjectUnsupported());
+        );
+      const debugCompanion = ghidraTargetDebugCompanion(target) !== undefined;
+      if (unsupportedExistingProject || debugCompanion)
+        return err(
+          existingProjectUnsupported(
+            !unsupportedExistingProject && debugCompanion,
+          ),
+        );
       const project = await resolveGhidraProject(
         this.config.ghidraExistingProject,
         target,
@@ -573,7 +597,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     const universalSlice =
       "universalSlice" in target ? target.universalSlice : undefined;
     const companionDsymSha256 =
-      installation.platform === "win32"
+      installation.platform === "win32" ||
+      ghidraTargetDebugCompanion(target) !== undefined
         ? null
         : await ghidraCompanionDsymDigest(
             target.path,
@@ -673,6 +698,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     resolvedInstallation?: GhidraInstallationInspection,
   ): AnalysisClient {
     return new DeferredAnalysisClient(async (signal, resourceOwner) => {
+      const refused = this.config.ghidraConfigurationFailure;
+      if (refused !== undefined) throw refused;
       const admitted = admitGhidraClient(
         target,
         profile,
@@ -718,6 +745,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         ...(context === undefined ? {} : { context }),
         installation,
         launchPreparation: this.#launchPreparation,
+        bridgeBundles: this.#bridgeBundles,
         signal,
       });
       if (!created.ok) throw created.error;
@@ -851,11 +879,27 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   }
 }
 
-const existingProjectUnsupported = (): ConfigurationError => {
-  const constraint =
-    "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
+const refusedConfiguration = (error: ConfigurationError) =>
+  refusedLaunchSettings(
+    error,
+    "Unsetting changes how Ghidra analyzes the target.",
+  );
+
+const existingProjectUnsupported = (
+  debugCompanion = false,
+): ConfigurationError => {
+  const constraint = debugCompanion
+    ? "Existing-project mode opens a saved Ghidra program with -process -noanalysis and does not import or analyze a dsym_path companion"
+    : "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
   return new ConfigurationError(constraint, {
     settings: [{ setting: "REA_GHIDRA_PROJECT_PATH", constraint }],
+    ...(debugCompanion
+      ? {
+          related: { parameters: ["dsym_path"] },
+          remediationAction:
+            "Unset REA_GHIDRA_PROJECT_PATH (and REA_GHIDRA_PROGRAM_NAME if set) to run a fresh Ghidra import with dsym_path, or omit dsym_path to inspect the saved Ghidra project as-is.",
+        }
+      : {}),
   });
 };
 

@@ -59,6 +59,10 @@ export const nativeTarget = (
         name: "vector-table-address",
         description: NATIVE_OPEN_HELP.vectorTableAddress,
       },
+      dsym_path: {
+        name: "dsym-path",
+        description: "Load a matching .dSYM bundle for a Mach-O executable",
+      },
       provider_id: { name: "provider", description: NATIVE_OPEN_HELP.provider },
     },
   },

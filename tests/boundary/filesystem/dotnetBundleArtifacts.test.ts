@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
 import { sha256 as sha } from "../../support/sha256.js";
 import { access, open, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -62,7 +63,10 @@ it.each([
     const handle = await open(path, "r");
     try {
       await expect(
-        readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+        readDotnetBundle(
+          artifactFileByteSource(handle, fixture.bytes.length),
+          fixture.headerOffset,
+        ),
       ).rejects.toMatchObject({ reason, message });
     } finally {
       await handle.close();
@@ -96,7 +100,10 @@ it.each([
     const handle = await open(path, "r");
     try {
       await expect(
-        readDotnetBundle(handle, bytes.length, fixture.headerOffset),
+        readDotnetBundle(
+          artifactFileByteSource(handle, bytes.length),
+          fixture.headerOffset,
+        ),
       ).rejects.toMatchObject({
         reason: "truncated",
         message: "Truncated .NET bundle manifest",
@@ -146,10 +153,15 @@ it("reports a truncated manifest before the metadata budget", async () => {
   const handle = await open(path, "r");
   try {
     await expect(
-      readDotnetBundle(handle, bytes.length, fixture.headerOffset, undefined, {
-        ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
-        metadata_bytes: rowStart - fixture.headerOffset,
-      }),
+      readDotnetBundle(
+        artifactFileByteSource(handle, bytes.length),
+        fixture.headerOffset,
+        undefined,
+        {
+          ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
+          metadata_bytes: rowStart - fixture.headerOffset,
+        },
+      ),
     ).rejects.toMatchObject({
       reason: "truncated",
       message: "Truncated .NET bundle manifest",
@@ -190,8 +202,7 @@ it.each(["bundle ID", "entry path"] as const)(
       try {
         await expect(
           readDotnetBundle(
-            handle,
-            content.length,
+            artifactFileByteSource(handle, content.length),
             fixture.headerOffset,
             undefined,
             {
@@ -230,7 +241,10 @@ it.each([
     const handle = await open(path, "r");
     try {
       await expect(
-        readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+        readDotnetBundle(
+          artifactFileByteSource(handle, fixture.bytes.length),
+          fixture.headerOffset,
+        ),
       ).rejects.toMatchObject({ reason: "malformed" });
     } finally {
       await handle.close();
@@ -249,7 +263,10 @@ it.each([2n, 2n ** 63n])(
     const handle = await open(path, "r");
     try {
       await expect(
-        readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+        readDotnetBundle(
+          artifactFileByteSource(handle, fixture.bytes.length),
+          fixture.headerOffset,
+        ),
       ).rejects.toMatchObject({
         reason: "unavailable",
         message: `Unsupported .NET bundle flags: ${flags}`,
@@ -308,8 +325,7 @@ it.each([
     const handle = await open(path, "r");
     try {
       const limited = readDotnetBundle(
-        handle,
-        fixture.bytes.length,
+        artifactFileByteSource(handle, fixture.bytes.length),
         fixture.headerOffset,
         undefined,
         {
@@ -340,8 +356,7 @@ it.each([
         );
       }
       const recovered = await readDotnetBundle(
-        handle,
-        fixture.bytes.length,
+        artifactFileByteSource(handle, fixture.bytes.length),
         fixture.headerOffset,
         undefined,
         { ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS, [field]: needed },
@@ -379,8 +394,7 @@ it.each([
       const handle = await open(path, "r");
       try {
         return await readDotnetBundle(
-          handle,
-          fixture.bytes.length,
+          artifactFileByteSource(handle, fixture.bytes.length),
           fixture.headerOffset,
           undefined,
           limits,
@@ -424,7 +438,10 @@ it("retains the exact integer representation ceiling independently of reader bud
   const handle = await open(path, "r");
   try {
     await expect(
-      readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
     ).rejects.toMatchObject({
       reason: "limit",
       boundary: "capacity",
@@ -546,6 +563,82 @@ it.each([1, 2, 6])(
   },
 );
 
+it.each([
+  { place: "between members", first: "HIDDEN", last: "", count: 6 },
+  { place: "before the manifest", first: "", last: "HIDDEN", count: 6 },
+  { place: "in both places", first: "AB", last: "CDE", count: 5 },
+])(
+  "reports nonzero bundle bytes $place as unknown coverage and keeps members extractable",
+  async ({ first, last, count }) => {
+    const root = await createTestTempDirectory("rea-dotnet-interior-");
+    const padded = (text: string) =>
+      Buffer.concat([Buffer.alloc(3), Buffer.from(text), Buffer.alloc(2)]);
+    const files = [
+      {
+        path: "App.dll",
+        bytes: Buffer.from("owned assembly bytes"),
+        paddingAfter: padded(first),
+      },
+      {
+        path: "data.bin",
+        bytes: Buffer.from("second member"),
+        paddingAfter: padded(last),
+      },
+    ];
+    const fixture = dotnetBundleFixture(files);
+    const path = join(root, "padded.exe");
+    await writeFile(path, fixture.bytes);
+    const inventory = await inventoryArtifact(path, {
+      resourceScope: new ArtifactResourceScope(),
+    });
+    const holder = first === "" ? 1 : 0;
+    const offset = fixture.offsets[holder]! + files[holder]!.bytes.length + 3;
+    expect(inventory.coverage).toEqual({
+      scope: "container-entries",
+      status: "unknown",
+    });
+    expect(inventory.limitations).toEqual([
+      `${String(count)} nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(offset)}, were not exposed as entries.`,
+    ]);
+    const outputRoot = join(root, "output");
+    await extractFixture(path, "pe", outputRoot);
+    for (const file of files)
+      expect(
+        (await readFile(join(outputRoot, file.path))).equals(file.bytes),
+      ).toBe(true);
+  },
+);
+
+it("keeps complete coverage for zero-filled bundle alignment longer than one scan window", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-alignment-");
+  const alignment = Buffer.alloc(64 * 1024 + 7);
+  const inspect = async (name: string, paddingAfter: Buffer) => {
+    const path = join(root, name);
+    await writeFile(
+      path,
+      dotnetBundleFixture([
+        { path: "empty.txt", bytes: Buffer.alloc(0) },
+        { path: "App.dll", bytes: Buffer.from("assembly"), paddingAfter },
+        { path: "data.bin", bytes: Buffer.from("data") },
+      ]).bytes,
+    );
+    return inventoryArtifact(path, {
+      resourceScope: new ArtifactResourceScope(),
+    });
+  };
+  const aligned = await inspect("aligned.exe", alignment);
+  expect(aligned.coverage.status).toBe("complete");
+  expect(aligned.limitations).toEqual([]);
+
+  const changed = Buffer.from(alignment);
+  changed[changed.length - 1] = 1;
+  const hidden = await inspect("hidden.exe", changed);
+  expect(hidden.coverage.status).toBe("unknown");
+  expect(hidden.limitations).toEqual([
+    `1 nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(1024 + 8 + alignment.length - 1)}, were not exposed as entries.`,
+  ]);
+});
+
 it("downgrades coverage for bytes after the manifest and keeps members extractable", async () => {
   const root = await createTestTempDirectory("rea-dotnet-trailing-");
   const fixture = dotnetBundleFixture();
@@ -606,7 +699,10 @@ it.each([
   const handle = await open(path, "r");
   try {
     await expect(
-      readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
     ).rejects.toMatchObject({ reason: "limit" });
   } finally {
     await handle.close();
@@ -627,8 +723,7 @@ it("admits many members beneath a shared deep path prefix", async () => {
     expect(
       (
         await readDotnetBundle(
-          handle,
-          fixture.bytes.length,
+          artifactFileByteSource(handle, fixture.bytes.length),
           fixture.headerOffset,
         )
       ).files,
@@ -971,7 +1066,11 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   await writeFile(path, padded);
   const handle = await open(path, "r");
   try {
-    expect(await findDotnetBundleHeader(handle, padded.length)).toBe(header);
+    expect(
+      await findDotnetBundleHeader(
+        artifactFileByteSource(handle, padded.length),
+      ),
+    ).toBe(header);
     const original = handle.read.bind(handle);
     handle.read = ((
       buffer: Buffer,
@@ -986,7 +1085,12 @@ it("finds a split marker and uses the first apphost marker, including offset zer
         position,
       )) as typeof handle.read;
     expect(
-      (await readDotnetBundle(handle, padded.length, header)).files,
+      (
+        await readDotnetBundle(
+          artifactFileByteSource(handle, padded.length),
+          header,
+        )
+      ).files,
     ).toMatchObject([{ path: "App.dll", size: 20 }]);
     const controller = new AbortController();
     const readFailure = new Error("injected read failure during cancellation");
@@ -995,7 +1099,10 @@ it("finds a split marker and uses the first apphost marker, including offset zer
       throw readFailure;
     }) as typeof handle.read;
     await expect(
-      findDotnetBundleHeader(handle, padded.length, controller.signal),
+      findDotnetBundleHeader(
+        artifactFileByteSource(handle, padded.length),
+        controller.signal,
+      ),
     ).rejects.toBe(readFailure);
     const metadataController = new AbortController();
     const manifestFailure = new Error(
@@ -1007,8 +1114,7 @@ it("finds a split marker and uses the first apphost marker, including offset zer
     }) as typeof handle.read;
     await expect(
       readDotnetBundle(
-        handle,
-        padded.length,
+        artifactFileByteSource(handle, padded.length),
         header,
         metadataController.signal,
       ),
@@ -1022,8 +1128,7 @@ it("finds a split marker and uses the first apphost marker, including offset zer
     }) as typeof handle.read;
     await expect(
       readDotnetBundle(
-        handle,
-        padded.length,
+        artifactFileByteSource(handle, padded.length),
         header,
         completedController.signal,
       ),
@@ -1036,7 +1141,9 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   const template = await open(path, "r");
   try {
     expect(
-      await findDotnetBundleHeader(template, padded.length),
+      await findDotnetBundleHeader(
+        artifactFileByteSource(template, padded.length),
+      ),
     ).toBeUndefined();
   } finally {
     await template.close();
@@ -1062,8 +1169,7 @@ it("reads the next member offset when it straddles a manifest read window", asyn
   const read = vi.spyOn(handle, "read");
   try {
     const bundle = await readDotnetBundle(
-      handle,
-      fixture.bytes.length,
+      artifactFileByteSource(handle, fixture.bytes.length),
       fixture.headerOffset,
     );
     expect(bundle.files).toMatchObject([
@@ -1106,7 +1212,10 @@ it("preserves source I/O failures while reading a manifest string across the cac
   }) as typeof handle.read;
   try {
     await expect(
-      readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
     ).rejects.toBe(failure);
   } finally {
     await handle.close();
@@ -1136,8 +1245,7 @@ it.each([3, 4])(
       expect(
         (
           await readDotnetBundle(
-            handle,
-            fixture.bytes.length,
+            artifactFileByteSource(handle, fixture.bytes.length),
             fixture.headerOffset,
           )
         ).files,
@@ -1145,7 +1253,10 @@ it.each([3, 4])(
       fixture.bytes.writeBigUInt64LE(3n, selected.size);
       await handle.write(fixture.bytes, 0, fixture.bytes.length, 0);
       await expect(
-        readDotnetBundle(handle, fixture.bytes.length, fixture.headerOffset),
+        readDotnetBundle(
+          artifactFileByteSource(handle, fixture.bytes.length),
+          fixture.headerOffset,
+        ),
       ).rejects.toMatchObject({
         reason: "malformed",
         message: expect.stringContaining("configuration location disagrees"),
@@ -1266,7 +1377,9 @@ it.each(["pe", "elf"] as const)(
       const handle = await open(path, "r");
       try {
         expect(
-          await findDotnetBundleHeader(handle, fixture.bytes.length),
+          await findDotnetBundleHeader(
+            artifactFileByteSource(handle, fixture.bytes.length),
+          ),
         ).toBeUndefined();
       } finally {
         await handle.close();

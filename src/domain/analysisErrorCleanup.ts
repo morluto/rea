@@ -192,9 +192,11 @@ export const providerCleanupErrorFromCloseRejections = (
 
 export const withInheritedCleanupOwnership = <Failure extends AnalysisError>(
   failure: Failure,
-  owner: AnalysisError,
+  ...owners: [AnalysisError, ...AnalysisError[]]
 ): Failure =>
-  owner.cleanupIncomplete ? failure.bindCleanupDependencies([owner]) : failure;
+  owners.some((owner) => owner.cleanupIncomplete)
+    ? failure.bindCleanupDependencies(owners)
+    : failure;
 
 export const withProjectedCleanupResources = <Failure extends AnalysisError>(
   failure: Failure,

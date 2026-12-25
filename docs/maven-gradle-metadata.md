@@ -120,6 +120,30 @@ two platform requests. Removing both artifact selectors leaves two
 rows with `null` in both fields. The row count alone cannot tell you
 how many different artifacts the declarations request.
 
+A dependency can also select a variant by capability, for example a
+library's test fixtures or the build of a plugin for one Gradle version.
+REA copies `requestedCapabilities` to the dependency row as
+`requested_capabilities`, and a variant's own `capabilities` to its entry in
+`gradle.variants`. Each entry has `group`, `name` and `version`. The version
+is `null` when the file omits it, as a request without a version does. Compare
+these fields before merging rows with the same coordinates.
+
+For example, the `gradle70ApiElements` variant in
+`kotlin-gradle-plugin-1.7.20.module` declares
+`org.jetbrains.kotlin:kotlin-gradle-plugin-api:1.7.20` twice. One row requests
+the capability `kotlin-gradle-plugin-api-gradle70`. The other row has no
+`requested_capabilities`. All their other fields are equal.
+
+When a variant or a dependency lacks the field, the file declares no
+capabilities for it. Gradle then uses the coordinates of the variant's module,
+or of the requested module, as the implicit capability. Constraint rows never
+carry the field, because Gradle does not read capabilities from a constraint.
+Older Evidence also omits both fields, without saying whether the file declared
+any.
+
+Both lists must be arrays of objects. The `group`, `name` and `version` of an
+entry must be strings when present, and `version` may also be `null`.
+
 The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
 variant attributes are not interpreted.
@@ -213,7 +237,8 @@ each counted before its report records are built: `xml_nodes` (1,048,576 XML
 nodes: elements, attributes, text, CDATA, comments and processing
 instructions), `dependency_rows` (65,536 dependency and constraint rows),
 `variants` (4,096 Gradle variants), `exclusions` (65,536 dependency exclusions
-summed over every row), `rejected_versions` (65,536 Gradle version rejection
+summed over every row), `capabilities` (65,536 Gradle variant capabilities and
+dependency capability requests), `rejected_versions` (65,536 Gradle version rejection
 entries across dependencies and constraints), `unresolved_records` (65,536 property-reference and
 coordinate-gap records) and `repeated_variant_name_chars` (4,194,304 UTF-16
 code units of variant names repeated across dependency and constraint rows).

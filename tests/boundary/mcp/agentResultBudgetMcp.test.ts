@@ -17,6 +17,7 @@ import {
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
@@ -31,14 +32,20 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
 
-const connect = async (overrides: Record<string, string> = {}) => {
+const connect = async (
+  overrides: Record<string, string> = {},
+  delivery?: ToolResultDelivery,
+) => {
   const session = createTestBinarySession(() => {
     throw new Error("Entropy inspection must not start a deep provider");
   });
   const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...environment } = process.env;
   const server = createServer(
     { kind: "session", session },
-    { environment: { ...environment, ...overrides } },
+    {
+      environment: { ...environment, ...overrides },
+      ...(delivery && { delivery }),
+    },
   );
   const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
@@ -191,6 +198,64 @@ it("stops encoding a retained resource when its MCP read is cancelled", async ()
     serialize.mockRestore();
   }
   expect(await client.readResource({ uri }, opts)).toEqual(complete);
+});
+
+it("stops sizing a retained resource link when its tool call is cancelled", async () => {
+  const request = {
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  };
+  const reference = await connect();
+  const control = deliveryOf(await reference.callTool(request));
+  const client = await connect(
+    {},
+    new ToolResultDelivery(Math.floor(control.complete_bytes * 1.75) + 1024),
+  );
+  const controller = new AbortController();
+  const scanFinished = createDeferred<boolean>();
+  let scannedEvidenceId: unknown;
+  const jsonParts = jsonSerialization.jsonParts;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  serialize.mockImplementation(function* (value, pretty) {
+    if (
+      value === null ||
+      typeof value !== "object" ||
+      !("operation" in value) ||
+      value.operation !== request.name ||
+      !("evidence_id" in value)
+    ) {
+      yield* jsonParts(value, pretty);
+      return;
+    }
+    scannedEvidenceId = value.evidence_id;
+    setImmediate(() => controller.abort());
+    let exhausted = false;
+    try {
+      yield* jsonParts(value, pretty);
+      exhausted = true;
+    } finally {
+      scanFinished.resolve(exhausted);
+    }
+  });
+  try {
+    const outcome = await client
+      .callTool(request, { signal: controller.signal })
+      .then(
+        () => "fulfilled",
+        () => "rejected",
+      );
+    expect(scannedEvidenceId).toBe(control.evidence_id);
+    expect(await scanFinished.promise).toBe(false);
+    expect(outcome).toBe("rejected");
+  } finally {
+    serialize.mockRestore();
+  }
+  const resource = { uri: control.link.uri };
+  const options = { cacheMode: "bypass" } as const;
+  expect(await client.readResource(resource, options)).toEqual(
+    await reference.readResource(resource, options),
+  );
+  expect(deliveryOf(await client.callTool(request)).link).toEqual(control.link);
 });
 
 it("stops a cancelled first Evidence JSON page before caching the record", async () => {
@@ -713,7 +778,7 @@ it("delivers the same over-budget summary through CLI publication, with complete
       signal: new AbortController().signal,
       detail,
       evidenceOutput,
-    });
+    }).then(({ value }) => value);
 
   const unretained = (await publish(undefined)) as {
     readonly summary: unknown;

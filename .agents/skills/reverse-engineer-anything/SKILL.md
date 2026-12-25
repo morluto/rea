@@ -265,6 +265,8 @@ explicit path or endpoint and do not need it.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
+  - Solidity source lines for bytecode PCs. `map_solidity_source`.
+    [source mapping guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md#map-bytecode-pcs-to-source).
   - Go binaries. `inspect_go_binary`.
     [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
   - Rust binaries. `inspect_rust_binary`.
@@ -273,7 +275,7 @@ explicit path or endpoint and do not need it.
     [UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md).
   - CUDA or HIP code objects. `inspect_gpu_code_objects`.
     [GPU code objects](https://github.com/morluto/rea/blob/main/docs/gpu-code-objects.md).
-  - GGUF or Safetensors. `inspect_model_artifact`.
+  - GGUF, Safetensors or Safetensors shard indexes. `inspect_model_artifact`.
     [model file guide](https://github.com/morluto/rea/blob/main/docs/model-artifacts.md).
   - Unity IL2CPP metadata. `inspect_il2cpp_metadata`.
     [IL2CPP metadata guide](https://github.com/morluto/rea/blob/main/docs/il2cpp-metadata.md).

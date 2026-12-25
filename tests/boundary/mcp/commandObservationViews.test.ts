@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
@@ -17,8 +16,8 @@ import { inspectAnalysisView } from "../../../src/application/analysisView/Analy
 import { TestReverseEngineeringService } from "../../support/reverseEngineeringService.js";
 import { ownedOutput } from "../../support/reverseEngineeringCompositionFixtures.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { callOk } from "../../support/mcp/toolResult.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const capture = {
@@ -98,24 +97,33 @@ const connect = async (retain = true) => {
       recordEvidence: retain ? record : undefined,
     },
   );
-  const client = new Client(
-    { name: "command-view-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "command-view-client",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await service.close();
   });
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  await server.connect(st);
-  await client.connect(ct);
   return { client, ledger, execute, run };
+};
+
+const expectCommandDetail = (schema: Record<string, unknown>) => {
+  const description = z
+    .object({
+      properties: z.object({ detail: z.object({ description: z.string() }) }),
+    })
+    .parse(schema).properties.detail.description;
+  expect(description).toContain("available_counts");
+  expect(description).toContain("evidence-json");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
 };
 
 it("delivers ordered GDB records once and queries their retained parent after close through advertised SDK schemas", async () => {
   const { client, ledger } = await connect();
   const schemas = await advertisedMcpToolSchemas(client, "gdb_console");
+  expectCommandDetail(schemas.inputSchema);
   const viewSchemas = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
@@ -184,6 +192,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     client,
     "inspect_with_objdump",
   );
+  expectCommandDetail(schemas.inputSchema);
   expect(
     schemas.ajv.validate(schemas.inputSchema, {
       operation: "architectures",
@@ -220,6 +229,7 @@ it("keeps pathless objdump observations subjectless and preserves the default co
     },
   });
   expect(summary.normalized_result).not.toHaveProperty("summary.stdout");
+  expect(summary.normalized_result).not.toHaveProperty("summary.stderr");
   expect(summary.raw_result).toBeNull();
   expect(summary.subject.identity.kind).toBe("unknown");
   expect(ledger.get(parent.evidence_id)).toEqual(parent);

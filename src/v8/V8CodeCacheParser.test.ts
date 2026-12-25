@@ -7,10 +7,14 @@ import {
   V8_CODE_CACHE_HEADER_BYTES,
   V8_CODE_CACHE_LEGACY_HEADER_BYTES,
   V8_CODE_CACHE_NARROW_HEADER_BYTES,
+  V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES,
+  V8_CODE_CACHE_TRUSTED_HEADER_BYTES,
   type V8CodeCache,
 } from "../domain/v8/v8CodeCache.js";
 import { parseV8CodeCacheFromHandle } from "./V8CodeCacheParser.js";
 import {
+  V8_CODE_CACHE_CAPTURED_SOURCE,
+  v8CodeCacheElectronCapture,
   v8CodeCacheFixture,
   v8FunctionCodeCacheFixture,
   withHeaderWord,
@@ -235,6 +239,223 @@ it("refuses a container whose payload length fits both layouts", async () => {
       message: expect.stringContaining("ambiguous"),
     }),
   );
+});
+
+const electron15_6 = v8CodeCacheElectronCapture(
+  "Electron 45.8.2, V8 15.6.75.113",
+);
+const electron15_8 = v8CodeCacheElectronCapture(
+  "Electron 46.0.0-alpha.5, V8 15.8.62",
+);
+const electron16_0 = v8CodeCacheElectronCapture(
+  "Electron 46.0.0-beta.7, V8 16.0.141.27",
+);
+
+const capturedSourceDigest = (): string => {
+  const preimage = Buffer.alloc(5 + V8_CODE_CACHE_CAPTURED_SOURCE.length);
+  preimage.writeUInt32LE(
+    (0x80000000 | V8_CODE_CACHE_CAPTURED_SOURCE.length) >>> 0,
+    1,
+  );
+  preimage.write(V8_CODE_CACHE_CAPTURED_SOURCE, 5, "latin1");
+  return createHash("sha256").update(preimage).digest("hex");
+};
+
+const rolesOf = (report: V8CodeCache): string[] =>
+  report.header.fields.map(({ role }) => role);
+
+const hash = Array.from({ length: 8 }, () => "source_hash");
+const length = [
+  "source_length",
+  ...Array.from({ length: 7 }, () => "reserved"),
+];
+
+it.each([
+  {
+    name: "Electron 45.8.2",
+    bytes: electron15_6,
+    headerBytes: 56,
+    payloadBytes: 232,
+    hashOffset: 8,
+    roles: [
+      "magic",
+      "version_hash",
+      ...hash,
+      "flag_hash",
+      "build_constant",
+      "payload_length",
+      "reserved",
+    ],
+  },
+  {
+    name: "Electron 46.0.0-beta.7",
+    bytes: electron16_0,
+    headerBytes: 64,
+    payloadBytes: 240,
+    hashOffset: 16,
+    roles: [
+      "magic",
+      "payload_length",
+      "trusted_payload_length",
+      "version_hash",
+      ...hash,
+      "flag_hash",
+      "build_constant",
+      "reserved",
+      "reserved",
+    ],
+  },
+])(
+  "reads the source digest $name writes without calling it a length",
+  async ({ bytes, headerBytes, payloadBytes, hashOffset, roles }) => {
+    const report = await parse(bytes);
+    expect(report.header).toMatchObject({
+      header_bytes: headerBytes,
+      source_length: null,
+      producer: "unknown",
+    });
+    expect(report.payload).toMatchObject({
+      offset: headerBytes,
+      bytes: payloadBytes,
+      sha256: createHash("sha256")
+        .update(bytes.subarray(headerBytes))
+        .digest("hex"),
+    });
+    expect(rolesOf(report)).toEqual(roles);
+    for (const field of report.header.fields)
+      expect(field.value).toBe(bytes.readUInt32LE(field.offset));
+    expect(bytes.toString("hex", hashOffset, hashOffset + 32)).toBe(
+      capturedSourceDigest(),
+    );
+    expect(report.limitations.join(" ")).toContain(
+      "not the SHA-256 of the source file",
+    );
+  },
+);
+
+it("reads the source length Electron 46.0.0-alpha.5 writes in the wide field", async () => {
+  const report = await parse(electron15_8);
+  expect(report.header).toMatchObject({
+    header_bytes: 64,
+    source_length: V8_CODE_CACHE_CAPTURED_SOURCE.length,
+    producer: "unknown",
+  });
+  expect(report.payload).toMatchObject({ offset: 64, bytes: 240 });
+  expect(rolesOf(report)).toEqual([
+    "magic",
+    "version_hash",
+    ...length,
+    "flag_hash",
+    "build_constant",
+    "payload_length",
+    "trusted_payload_length",
+    "reserved",
+    "reserved",
+  ]);
+  expect(report.limitations.join(" ")).not.toContain("SHA-256");
+});
+
+it.each([
+  { bytes: electron15_6, word: 2 },
+  { bytes: electron15_8, word: 2 },
+  { bytes: electron16_0, word: 4 },
+])(
+  "decodes producer flags when only word $word of the wide field is set",
+  async ({ bytes, word }) => {
+    const lengthOnly = Buffer.from(bytes);
+    lengthOnly.fill(0, word * 4, word * 4 + 32);
+    const report = await parse(withHeaderWord(lengthOnly, word, 0x20000009));
+    expect(report.header).toMatchObject({
+      source_length: 9,
+      producer: "compile_function",
+    });
+  },
+);
+
+it.each([
+  { bytes: electron15_6, lost: 4, message: "does not admit" },
+  { bytes: electron15_8, lost: 4, message: "ambiguous" },
+  { bytes: electron15_8, lost: 8, message: "ambiguous" },
+  { bytes: electron16_0, lost: 4, message: "ambiguous" },
+  { bytes: electron16_0, lost: 8, message: "does not admit" },
+])(
+  "refuses a wide source-field container that lost $lost bytes",
+  async ({ bytes, lost, message }) => {
+    await expect(parse(bytes.subarray(0, bytes.length - lost))).rejects.toThrow(
+      expect.objectContaining({
+        kind: "malformed",
+        message: expect.stringContaining(message),
+      }),
+    );
+  },
+);
+
+it.each([
+  { bytes: electron15_8, word: 13 },
+  { bytes: electron16_0, word: 2 },
+])(
+  "refuses a trusted section longer than its payload in word $word",
+  async ({ bytes, word }) => {
+    await expect(parse(withHeaderWord(bytes, word, 241))).rejects.toThrow(
+      expect.objectContaining({
+        kind: "malformed",
+        message: expect.stringContaining("trusted section longer"),
+      }),
+    );
+  },
+);
+
+it.each([electron15_8, electron16_0])(
+  "admits a synthetic four-byte aligned trusted-length header",
+  async (wide) => {
+    const narrow = Buffer.concat([
+      wide.subarray(0, V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES),
+      wide.subarray(V8_CODE_CACHE_TRUSTED_HEADER_BYTES),
+    ]);
+    const report = await parse(narrow);
+    expect(report.header.header_bytes).toBe(60);
+    expect(report.payload).toMatchObject({ offset: 60, bytes: 240 });
+  },
+);
+
+it("refuses a synthetic 60-byte trusted-length header that lost its last payload word", async () => {
+  const narrow = Buffer.concat([
+    electron15_8.subarray(0, V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES),
+    electron15_8.subarray(V8_CODE_CACHE_TRUSTED_HEADER_BYTES),
+  ]);
+  expect(narrow.readUInt32LE(60)).not.toBe(0);
+  await expect(parse(narrow.subarray(0, narrow.length - 4))).rejects.toThrow(
+    expect.objectContaining({
+      kind: "malformed",
+      message: expect.stringContaining("truncated 60-byte layout"),
+    }),
+  );
+});
+
+it("counts a trusted-length layout as a rival only when its trusted section fits", async () => {
+  const rivalLength = real.length - V8_CODE_CACHE_TRUSTED_HEADER_BYTES;
+  const rival = withHeaderWord(real, 12, rivalLength);
+  const impossible = withHeaderWord(rival, 13, rivalLength + 1);
+  const report = await parse(impossible);
+  expect(report.header.header_bytes).toBe(V8_CODE_CACHE_HEADER_BYTES);
+  expect(report.payload.offset).toBe(V8_CODE_CACHE_HEADER_BYTES);
+  await expect(parse(withHeaderWord(rival, 13, rivalLength))).rejects.toThrow(
+    expect.objectContaining({
+      kind: "malformed",
+      message: expect.stringContaining("More than one admitted layout"),
+    }),
+  );
+});
+
+it("does not suspect a truncated trusted-length header whose trusted section cannot fit", async () => {
+  const zeroStart = withHeaderWord(electron15_6, 14, 0);
+  await expect(parse(zeroStart)).rejects.toThrow(
+    expect.objectContaining({
+      message: expect.stringContaining("truncated 60-byte layout"),
+    }),
+  );
+  const checksummed = withHeaderWord(zeroStart, 13, 0xffffffff);
+  expect((await parse(checksummed)).payload.offset).toBe(56);
 });
 
 it("rejects contradictory retained word tables and payload coordinates", async () => {
