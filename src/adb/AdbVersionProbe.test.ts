@@ -1,7 +1,7 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it } from "vitest";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
@@ -23,7 +23,6 @@ const selection = {
   resources,
 } as const;
 
-/** The selected adb whose launch fails with `failure`. */
 const launchFailing = (failure: unknown) => ({
   ...selection,
   launcher: async () => {
@@ -31,12 +30,10 @@ const launchFailing = (failure: unknown) => ({
   },
 });
 
-/** The host refuses to start adb with this errno. */
 const refusedWith = (code: string) =>
   launchFailing(spawnFailure(code, selection.binary));
 
 it("reports the fixed adb version-probe deadline", async () => {
-  // The owner's deadline outcome, without waiting out the fixed 10 s probe.
   const failure = await inspectAdbClient(
     launchFailing(
       new OwnedCommandFailure("timeout", "Command deadline elapsed."),
@@ -59,8 +56,7 @@ it("reports the fixed adb version-output cap", async () => {
     ),
   );
   if (process.platform !== "win32") {
-    const root = await mkdtemp(join(tmpdir(), "rea-adb-version-cap-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const root = await createTestTempDirectory("rea-adb-version-cap-");
     const selected = join(root, "adb");
     await writeFile(
       selected,
@@ -135,7 +131,6 @@ it("names any other not-started spawn errno without an exit code", async () => {
 
 it.each([
   ["EMFILE", true, { boundary: "host-capacity" }],
-  // `adb version` has fixed arguments, so only the environment can shrink.
   [
     "E2BIG",
     false,
@@ -193,8 +188,7 @@ it.skipIf(process.platform === "win32").each([
     expectedPath: () => null,
   },
 ])("preserves the source identity for $name", async (testCase) => {
-  const root = await mkdtemp(join(tmpdir(), "rea-adb-version-"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const root = await createTestTempDirectory("rea-adb-version-");
   const binary = join(root, testCase.fileName);
   const output =
     "Android Debug Bridge version 1.0.41\nVersion 35.0.2-stub\n" +

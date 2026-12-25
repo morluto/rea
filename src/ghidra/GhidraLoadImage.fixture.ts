@@ -12,7 +12,6 @@ import { GhidraSessionError } from "./GhidraSessionError.js";
 const hash = (bytes: Buffer): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** Buffered tiny-fixture input for comparison tests; production streams the descriptor. */
 export const compareDosFixture = (
   bytes: Buffer,
   sha256: string,
@@ -28,11 +27,16 @@ export const compareDosFixture = (
     {
       sha256,
       fileBytes: bytes.length,
-      modifiedSha256: createHash("sha256")
-        .update(image.value.modified)
-        .update(bytes.subarray(image.value.header.imageBytes))
-        .digest("hex"),
-      image: image.value,
+      image:
+        image.value.kind === "exact"
+          ? {
+              ...image.value,
+              modifiedSha256: createHash("sha256")
+                .update(image.value.modified)
+                .update(bytes.subarray(image.value.header.imageBytes))
+                .digest("hex"),
+            }
+          : image.value,
     },
     sha256,
     observations,
@@ -46,13 +50,12 @@ export const compareDosClientFixture = (
   return compared.ok
     ? compared
     : err(
-        new GhidraSessionError("protocol", compared.error, {
+        GhidraSessionError.create("protocol", compared.error, {
           reason: compared.error,
         }),
       );
 };
 
-/** Source-owned MZ with one relocated word, overlay and uninitialized allocation. */
 export const fixtureDosLoadImage = (
   overlay = Buffer.from("private-overlay-fixture"),
 ): {
@@ -154,8 +157,13 @@ export const fixtureDosLoadImage = (
   };
 };
 
-/** Authored overlapping-word control adapted from #4156; no engine is run here. */
-export const fixtureDosOverlapLoadImage = () => {
+export const fixtureDosOverlapLoadImage = ({
+  reverseTable = false,
+  observedWindow = "001410",
+}: {
+  reverseTable?: boolean;
+  observedWindow?: "001410" | "000410";
+} = {}) => {
   const fixture = fixtureDosLoadImage();
   const bytes = Buffer.concat([
     fixture.bytes.subarray(0, 32),
@@ -165,11 +173,10 @@ export const fixtureDosOverlapLoadImage = () => {
   bytes.writeUInt16LE(176, 2);
   bytes.writeUInt16LE(2, 6);
   bytes.writeUInt16LE(3, 8);
-  bytes.writeUInt32LE(9, 28);
-  bytes.writeUInt32LE(8, 32);
+  bytes.writeUInt32LE(reverseTable ? 8 : 9, 28);
+  bytes.writeUInt32LE(reverseTable ? 9 : 8, 32);
   const modified = Buffer.from(bytes);
-  // Independent final-byte oracle: source 00 04 00 becomes 00 14 10.
-  modified.write("001410", 56, "hex");
+  modified.write(observedWindow, 56, "hex");
   const observation = fixture.observation;
   const source = observation.source_files[0];
   const headerMapping = observation.mappings[0];
@@ -204,7 +211,7 @@ export const fixtureDosOverlapLoadImage = () => {
       symbol: null,
       values: [0, 9, 0x1004],
       original_bytes_hex: "0400",
-      memory_bytes_hex: "1410",
+      memory_bytes_hex: observedWindow.slice(2),
     },
     {
       address: "0x10008",
@@ -215,13 +222,12 @@ export const fixtureDosOverlapLoadImage = () => {
       symbol: null,
       values: [0, 8, 0x1400],
       original_bytes_hex: "0004",
-      memory_bytes_hex: "0014",
+      memory_bytes_hex: observedWindow.slice(0, 4),
     },
   ];
   return { bytes, sha256: hash(bytes), observation };
 };
 
-/** Source-owned COM image ComLoader rejects, imported by the raw fallback. */
 export const fixtureDosComLoadImage = (
   bytes: Buffer = Buffer.from("b83412c3", "hex"),
 ): {
@@ -280,7 +286,6 @@ export const fixtureDosComLoadImage = (
   };
 };
 
-/** Source-owned COM image Ghidra 12.2 ComLoader accepts, at 0000:0100. */
 export const fixtureDosComLoaderLoadImage = (): {
   bytes: Buffer;
   sha256: string;

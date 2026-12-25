@@ -1,5 +1,6 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { basename, join, posix } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
 import { withVerifierCleanup } from "../scripts/lib/verifier-cleanup.mjs";
@@ -19,9 +20,18 @@ import * as pythonRuntime from "./application/LinuxHopperPython.js";
 import { err, ok } from "./domain/result.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "./domain/analysisErrorCore.js";
-import { createDoctorHostFixture } from "./application/Doctor.fixture.js";
-import { runDoctor, runDoctorOwned } from "./application/Doctor.js";
+import {
+  createDoctorHostFixture,
+  scopeChecksOf,
+} from "./application/Doctor.fixture.js";
+import {
+  runDoctor,
+  runDoctorOwned,
+  systemDoctorHost,
+} from "./application/Doctor.js";
+import { MAC_HOPPER_SYSTEM_LAUNCHER } from "./hopperPaths/MacHopperPaths.js";
 import { waitForAbortable } from "./process/AbortablePromise.js";
+import * as commands from "./process/ExecFileOutput.js";
 import { AnalysisCleanupLease } from "./resources/AnalysisCleanupLease.js";
 import { CURRENT_ENTRYPOINT_PATH } from "./process/CurrentEntrypointPath.js";
 import * as configurationFiles from "./application/ClientConfigurationFiles.js";
@@ -376,6 +386,75 @@ test("joins display finalization before preserving a late cancellation", async (
   ]);
 });
 
+test("cancels Mastra Code's Git lookup and waits for the command to settle", async () => {
+  const home = await createTestTempDirectory("rea-doctor-mastra-cancellation-");
+  const windowsGit = join(home, "git.exe");
+  if (process.platform === "win32") await writeFile(windowsGit, "");
+  const controller = new AbortController();
+  const reason = new Error("cancel client registration discovery");
+  let enter!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  let stop!: () => void;
+  const stopping = new Promise<void>((resolve) => {
+    stop = resolve;
+  });
+  let release!: () => void;
+  const commandClosed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const git = vi
+    .spyOn(commands, "execFileBytes")
+    .mockImplementation(async (_command, _args, options) => {
+      const signal = options?.signal;
+      enter();
+      await waitForAbortable(commandClosed, signal);
+      if (signal?.aborted) {
+        stop();
+        await commandClosed;
+        throw new commands.ExecFileOutputCancelledError(signal.reason);
+      }
+      return { stdout: Buffer.from(`${home}\n`), stderr: Buffer.alloc(0) };
+    });
+  const host = createSystemDoctorHost(
+    { HOME: home, USERPROFILE: home, PATH: home, PATHEXT: ".exe" },
+    controller.signal,
+  );
+  let settled = false;
+  const pending = host.clientRegistrations!(["mastracode"])
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    .finally(() => {
+      settled = true;
+    });
+  await withVerifierCleanup(async () => {
+    await awaitAcknowledgement(entered, pending, "Mastra Code Git query");
+    controller.abort(reason);
+    expect(git.mock.calls[0]?.[0]).toBe(
+      process.platform === "win32" ? windowsGit : "git",
+    );
+    expect(git.mock.calls[0]?.[2]?.signal?.reason).toBe(reason);
+    await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
+    expect(settled).toBe(false);
+    release();
+    const cancellation = await pending;
+    expect(cancellation).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancellation).toHaveProperty("cause", reason);
+  }, [
+    release,
+    async () => {
+      await pending;
+    },
+    async () => {
+      await host.close?.();
+    },
+    () => git.mockRestore(),
+  ]);
+});
+
 test("rejects a pre-aborted caller before the Hopper display check", async () => {
   const controller = new AbortController();
   controller.abort("pre-aborted");
@@ -532,18 +611,17 @@ it("does not save inherited cache defaults into a Kuna registration", async () =
   expect(environment).not.toHaveProperty("XDG_CACHE_HOME");
 });
 
-const createFakeJdk = async (root: string): Promise<string> => {
-  const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    "#!/bin/sh\nprintf 'java.base@21\\njdk.compiler@21\\n'\n",
-  );
-  await chmod(java, 0o700);
-  return javaHome;
-};
+const dshRegistrationHeader = [
+  "- insert:",
+  "    - id: rea-mcp",
+  '      name: "@deepseek-ai/dsh-mcp-client"',
+  "      config:",
+  "        serverName: rea",
+  "        transport: stdio",
+  "        command: rea",
+  "        args: [mcp]",
+  "        env:",
+] as const;
 
 const opencodeRegistration = (
   home: string,
@@ -585,6 +663,60 @@ test("probes the selected client's registration environment instead of the termi
   }
 });
 
+test.each(["native", "legacy user alias"] as const)(
+  "reports %s project provider settings without admitting them for probes",
+  async (layout) => {
+    const home = await createTestTempDirectory("rea-doctor-project-settings-");
+    const project = join(home, "project");
+    const direct = join(project, "opencode.json");
+    await mkdir(project);
+    const launcher = {
+      type: "local",
+      command: [process.execPath, CURRENT_ENTRYPOINT_PATH, "mcp"],
+    };
+    const setting = {
+      REA_KUNA_COMMAND: join(project, "unavailable-provider"),
+    };
+    if (layout === "legacy user alias") {
+      await writeFile(direct, JSON.stringify({ mcp: { rea: launcher } }));
+      await writeFile(
+        join(home, "opencode.json"),
+        JSON.stringify({ mcp: { rea: { ...launcher, environment: setting } } }),
+      );
+    } else {
+      await writeFile(
+        direct,
+        JSON.stringify({
+          mcp: { servers: { rea: { ...launcher, environment: setting } } },
+        }),
+      );
+    }
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    const host = createSystemDoctorHost({
+      HOME: home,
+      USERPROFILE: home,
+      ...(layout === "legacy user alias" ? { OPENCODE_CONFIG: direct } : {}),
+    });
+    try {
+      const inspections = await host.providerInspections?.(["opencode"]);
+      expect(inspections?.find(({ id }) => id === "kuna")).toMatchObject({
+        configured: null,
+        available: null,
+        registrationEnvironment: {},
+        checks: [
+          expect.objectContaining({
+            classification: "unknown",
+            code: "project_provider_settings_unapproved",
+          }),
+        ],
+      });
+    } finally {
+      cwd.mockRestore();
+      await host.close?.();
+    }
+  },
+);
+
 test("keeps reading this terminal when no client is selected", async () => {
   const home = await createTestTempDirectory("rea-opencode-doctor-ambient-");
   await opencodeRegistration(home, { GHIDRA_INSTALL_DIR: "/opt/ghidra" });
@@ -618,13 +750,10 @@ test("keeps a selected client without a registration on the setup's settings", a
 });
 
 test("decides whether an unresolved setting is one the probe actually reads", () => {
-  // JADX resolves Java from an explicit JAVA_HOME, so a PATH it never consults
-  // must not make the whole provider unknown.
   expect(
     settingAffectsProbe("jadx", "PATH", { JAVA_HOME: "/opt/java" }, "linux"),
   ).toBe(false);
   expect(settingAffectsProbe("jadx", "PATH", {}, "linux")).toBe(true);
-  // Only Windows refuses an existing Ghidra project.
   expect(
     settingAffectsProbe("ghidra", "REA_GHIDRA_PROJECT_PATH", {}, "darwin"),
   ).toBe(false);
@@ -639,7 +768,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(true);
-  // Ghidra still looks either the install directory or the JDK up on PATH.
   expect(
     settingAffectsProbe(
       "ghidra",
@@ -656,7 +784,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(false);
-  // Kuna's cache root falls back to XDG_CACHE_HOME off Darwin and to HOME.
   expect(settingAffectsProbe("kuna", "XDG_CACHE_HOME", {}, "linux")).toBe(true);
   expect(settingAffectsProbe("kuna", "XDG_CACHE_HOME", {}, "darwin")).toBe(
     false,
@@ -669,8 +796,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(false);
-  // Only cache-location defaults are decided by a literal cache directory; an
-  // unresolved command or timeout still leaves the probe's answer unknown.
   expect(
     settingAffectsProbe(
       "kuna",
@@ -709,21 +834,11 @@ test("lets a selected client keep the terminal settings its registration omits",
 
 test("does not fill a registration's unresolvable expression from the terminal", async () => {
   const home = await createTestTempDirectory("rea-dsh-doctor-expression-");
-  // Harness keeps a Cordis expression in the patch, so this process cannot
-  // know what the client passes on; the terminal is not that value.
   await mkdir(join(home, ".dsh"), { recursive: true });
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          GHIDRA_INSTALL_DIR: !!js caller.ghidra",
       "          REA_JADX_MCP_JAR: /opt/jadx.jar",
       "",
@@ -749,8 +864,6 @@ test("does not fill a registration's unresolvable expression from the terminal",
 
 test("keeps a Qwen registration's variable expression out of the probe", async () => {
   const home = await createTestTempDirectory("rea-qwen-doctor-expression-");
-  // Qwen expands $VAR and ${VAR} from the environment it runs with, so a
-  // recorded ${PATH} is not the terminal PATH this process sees.
   await mkdir(join(home, ".qwen"), { recursive: true });
   await writeFile(
     join(home, ".qwen/settings.json"),
@@ -809,8 +922,6 @@ test.each([["win32"], ["linux"]] as const)(
         OTHER: "kept",
       });
     } else {
-      // POSIX names are case-sensitive: the lowercase registration keys are
-      // separate settings and the terminal's uppercase ones survive.
       expect(settings).toEqual({
         GHIDRA_INSTALL_DIR: "/terminal/ghidra",
         REA_JADX_MCP_JAR: "/terminal/jadx.jar",
@@ -892,43 +1003,69 @@ test("retries a retained registration-file close after a failed retry", async ()
   }
 });
 
-test("does not use terminal readiness when a selected registration is malformed", async () => {
-  const home = await createTestTempDirectory(
-    "rea-doctor-malformed-registration-",
-  );
+test("scopes local provider readiness independently of manual registration status", async () => {
+  const home = await createTestTempDirectory("rea-doctor-registration-scope-");
+  const hopper = join(home, "hopper");
+  await writeFile(hopper, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  await mkdir(join(home, ".grokbot"));
   await mkdir(join(home, ".config/opencode"), { recursive: true });
   await writeFile(join(home, ".config/opencode/opencode.json"), "not JSON");
-  const host = createSystemDoctorHost({
-    HOME: home,
-    GHIDRA_INSTALL_DIR: "/opt/ghidra",
+  const doctorHost = () =>
+    createSystemDoctorHost(
+      {
+        HOME: home,
+        HOPPER_LAUNCHER_PATH: hopper,
+        GHIDRA_INSTALL_DIR: "/opt/ghidra",
+      },
+      undefined,
+      { platform: "darwin", architecture: "arm64" },
+    );
+  const terminal = await runDoctorOwned(undefined, doctorHost());
+  const manual = await runDoctorOwned(undefined, doctorHost(), {
+    clients: ["grok_bot"],
   });
-  try {
-    const inspections = await host.providerInspections?.(["opencode"]);
-    expect(inspections?.find(({ id }) => id === "ghidra")).toMatchObject({
-      configured: null,
-      available: null,
-      checks: [expect.objectContaining({ classification: "unknown" })],
-    });
-    const report = await runDoctor(undefined, host, {
-      clients: ["opencode"],
-      providers: ["ghidra"],
-    });
-    expect(report.scope_checks).toContainEqual(
-      expect.objectContaining({
-        name: "ghidra",
-        ok: false,
-        classification: "unknown",
-      }),
-    );
-    expect(report.scope_checks).not.toContainEqual(
-      expect.objectContaining({
-        name: "provider:ghidra",
-        classification: "missing_analysis_engine",
-      }),
-    );
-  } finally {
-    await host.close?.();
-  }
+  expect(terminal.hopperPath).toBe(hopper);
+  expect(manual.hopperPath).toBe(hopper);
+  expect(manual.scope_checks).toContainEqual(
+    expect.objectContaining({
+      name: "registration:grok_bot",
+      ok: false,
+      remediation: expect.stringContaining("hosted computer"),
+    }),
+  );
+
+  const malformed = await runDoctorOwned(undefined, doctorHost(), {
+    clients: ["opencode"],
+    providers: ["ghidra"],
+  });
+  expect(malformed.hopperPath).toBeUndefined();
+  expect(malformed.checks).toContainEqual(
+    expect.objectContaining({
+      name: "hopper",
+      ok: false,
+      classification: "unknown",
+    }),
+  );
+  expect(
+    malformed.providerInspections?.find(({ id }) => id === "ghidra"),
+  ).toMatchObject({
+    configured: null,
+    available: null,
+    checks: [expect.objectContaining({ classification: "unknown" })],
+  });
+  expect(malformed.scope_checks).toContainEqual(
+    expect.objectContaining({
+      name: "ghidra",
+      ok: false,
+      classification: "unknown",
+    }),
+  );
+  expect(malformed.scope_checks).not.toContainEqual(
+    expect.objectContaining({
+      name: "provider:ghidra",
+      classification: "missing_analysis_engine",
+    }),
+  );
 });
 
 test("keeps a known provider configuration when only its Java setting is unresolved", async () => {
@@ -937,15 +1074,7 @@ test("keeps a known provider configuration when only its Java setting is unresol
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          GHIDRA_INSTALL_DIR: /opt/ghidra",
       "          JAVA_HOME: !!js caller.java",
       "",
@@ -966,6 +1095,150 @@ test("keeps a known provider configuration when only its Java setting is unresol
     await host.close?.();
   }
 });
+
+test.each([
+  {
+    kind: "discovery needs HOME",
+    homeUnknown: true,
+    available: "fallback",
+    classification: "unknown",
+    timeout: { inherited: "0", classification: "config_drift" },
+  },
+  {
+    kind: "discovery needs USERPROFILE",
+    homeUnknown: false,
+    available: "fallback",
+    classification: "unknown",
+  },
+  {
+    kind: "literal HOME wins over unknown USERPROFILE",
+    homeUnknown: false,
+    available: "literal",
+    classification: "healthy",
+  },
+  {
+    kind: "system launcher wins before HOME is needed",
+    homeUnknown: true,
+    available: "system",
+    classification: "healthy",
+    timeout: {
+      value: "!!js caller.timeout",
+      inherited: "120000",
+      classification: "unknown",
+    },
+  },
+  {
+    kind: "explicit launcher bypasses HOME discovery",
+    homeUnknown: true,
+    available: "explicit",
+    classification: "healthy",
+    timeout: {
+      value: '"120000"',
+      inherited: "0",
+      classification: "healthy",
+    },
+  },
+])(
+  "keeps Hopper selection exact when $kind",
+  async ({ homeUnknown, available, classification, timeout }) => {
+    const home = await createTestTempDirectory("rea-dsh-hopper-home-");
+    const macRoot = posix.join("/fixture", basename(home));
+    const explicit = posix.join(macRoot, "explicit-hopper");
+    const literalHome = posix.join(macRoot, "client-home");
+    const fallbackHome = posix.join(macRoot, "fallback-home");
+    const userLauncher = (account: string) =>
+      posix.join(
+        account,
+        "Applications",
+        "Hopper Disassembler.app",
+        "Contents",
+        "MacOS",
+        "hopper",
+      );
+    const found =
+      available === "system"
+        ? MAC_HOPPER_SYSTEM_LAUNCHER
+        : available === "explicit"
+          ? explicit
+          : userLauncher(available === "literal" ? literalHome : fallbackHome);
+    await mkdir(join(home, ".dsh"));
+    await writeFile(
+      join(home, ".dsh", "cordis.patch.yml"),
+      [
+        ...dshRegistrationHeader,
+        `          XDG_CONFIG_HOME: ${JSON.stringify(posix.join(macRoot, "config"))}`,
+        ...(homeUnknown
+          ? [
+              "          HOME: !!js caller.home",
+              `          USERPROFILE: ${JSON.stringify(fallbackHome)}`,
+            ]
+          : [
+              `          HOME: ${JSON.stringify(available === "literal" ? literalHome : "")}`,
+              "          USERPROFILE: !!js caller.profile",
+            ]),
+        ...(available === "explicit"
+          ? [`          HOPPER_LAUNCHER_PATH: ${JSON.stringify(explicit)}`]
+          : []),
+        ...(timeout?.value === undefined
+          ? []
+          : [`          REA_HOPPER_STARTUP_TIMEOUT_MS: ${timeout.value}`]),
+      ].join("\n"),
+    );
+    const host = createSystemDoctorHost(
+      {
+        HOME: home,
+        USERPROFILE: fallbackHome,
+        REA_HOPPER_STARTUP_TIMEOUT_MS: timeout?.inherited,
+      },
+      undefined,
+      { platform: "darwin", architecture: "arm64" },
+    );
+    const report = await runDoctor(
+      undefined,
+      {
+        ...host,
+        async forProviderDiagnostics(clients) {
+          const selected = await host.forProviderDiagnostics!(clients);
+          return {
+            ...selected,
+            host: {
+              ...selected.host,
+              executable: async (path) => path === found,
+              manualHopperPaths: async () => [],
+              brewHopperPath: async () => undefined,
+            },
+          };
+        },
+      },
+      { clients: ["dsh"], providers: ["hopper"] },
+    );
+    expect(report.checks.find(({ name }) => name === "hopper")).toMatchObject({
+      classification,
+      detail:
+        classification === "healthy"
+          ? found
+          : expect.stringContaining(homeUnknown ? "HOME" : "USERPROFILE"),
+    });
+    expect(report.hopperPath).toBe(
+      classification === "healthy" ? found : undefined,
+    );
+    expect(
+      scopeChecksOf(report).filter(
+        ({ name }) => name === "hopper-startup-timeout",
+      ),
+    ).toEqual(
+      timeout === undefined
+        ? []
+        : [
+            expect.objectContaining({
+              ok: timeout.classification === "healthy",
+              classification: timeout.classification,
+              detail: expect.stringContaining("REA_HOPPER_STARTUP_TIMEOUT_MS"),
+            }),
+          ],
+    );
+  },
+);
 
 test("keeps a Qwen PATH expression unresolved for provider readiness", async () => {
   const home = await createTestTempDirectory("rea-qwen-doctor-path-");
@@ -1013,15 +1286,7 @@ it.each(["REA_KUNA_COMMAND", "REA_KUNA_JOBS", "USERPROFILE"] as const)(
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         ...(unknown === "USERPROFILE"
           ? ["          HOME: ''", "          USERPROFILE: !!js caller.home"]
           : [`          REA_KUNA_CACHE_DIR: ${join(home, "cache")}`]),
@@ -1046,6 +1311,61 @@ it.each(["REA_KUNA_COMMAND", "REA_KUNA_JOBS", "USERPROFILE"] as const)(
   },
 );
 
+it.each([
+  { platform: "linux", absoluteCache: true, available: true },
+  { platform: "linux", absoluteCache: false, available: null },
+  { platform: "darwin", absoluteCache: true, available: null },
+] as const)(
+  "checks the selected Kuna cache on $platform with absolute cache=$absoluteCache",
+  async ({ platform, absoluteCache, available }) => {
+    const home = await createTestTempDirectory("rea-dsh-kuna-cache-");
+    const command = join(home, "kuna");
+    const cache = join(home, "cache");
+    await writeFile(command, "#!/bin/sh\nprintf 'kuna 1.833\\n'\n", {
+      mode: 0o700,
+    });
+    await mkdir(join(home, ".dsh"));
+    await writeFile(
+      join(home, ".dsh/cordis.patch.yml"),
+      [
+        ...dshRegistrationHeader,
+        "          HOME: !!js caller.home",
+        `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
+        `          XDG_CACHE_HOME: ${JSON.stringify(absoluteCache ? cache : "relative")}`,
+        `          REA_KUNA_COMMAND: ${JSON.stringify(command)}`,
+      ].join("\n"),
+    );
+    const host = createSystemDoctorHost({ HOME: home }, undefined, {
+      platform,
+      architecture: "x64",
+    });
+    try {
+      const inspections = await host.providerInspections?.(["dsh"]);
+      const inspection = inspections?.find(({ id }) => id === "kuna");
+      expect(inspection).toMatchObject({ configured: true, available });
+      if (available)
+        expect(inspection?.checks).toContainEqual(
+          expect.objectContaining({
+            name: "cache",
+            ok: true,
+            details: expect.objectContaining({
+              cache_root: join(cache, "rea", "kuna"),
+            }),
+          }),
+        );
+      else
+        expect(inspection?.checks).toContainEqual(
+          expect.objectContaining({
+            classification: "unknown",
+            detail: expect.stringContaining("HOME"),
+          }),
+        );
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
 it("probes Kuna when only the unused client PATH is unresolved", async () => {
   const home = await createTestTempDirectory("rea-dsh-doctor-kuna-path-");
   const kuna = join(home, "kuna");
@@ -1054,15 +1374,7 @@ it("probes Kuna when only the unused client PATH is unresolved", async () => {
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
     [
-      "- insert:",
-      "    - id: rea-mcp",
-      '      name: "@deepseek-ai/dsh-mcp-client"',
-      "      config:",
-      "        serverName: rea",
-      "        transport: stdio",
-      "        command: rea",
-      "        args: [mcp]",
-      "        env:",
+      ...dshRegistrationHeader,
       "          PATH: !!js caller.path",
       `          REA_KUNA_COMMAND: ${JSON.stringify(kuna)}`,
       `          REA_KUNA_CACHE_DIR: ${JSON.stringify(join(home, "cache"))}`,
@@ -1090,15 +1402,7 @@ test.skipIf(process.platform !== "win32")(
     await writeFile(
       join(home, ".dsh/cordis.patch.yml"),
       [
-        "- insert:",
-        "    - id: rea-mcp",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        "        serverName: rea",
-        "        transport: stdio",
-        "        command: rea",
-        "        args: [mcp]",
-        "        env:",
+        ...dshRegistrationHeader,
         "          PATH: !!js caller.path",
         `          REA_KUNA_COMMAND: ${JSON.stringify(join(home, "kuna.exe"))}`,
         "",
@@ -1135,3 +1439,13 @@ test.each([
     ).toBe(expected);
   },
 );
+
+it("composes the macOS Hopper Python probe outside the shared doctor host", async () => {
+  const composed = createSystemDoctorHost({});
+  const shared = systemDoctorHost({ environment: {} });
+
+  expect(composed.macHopperPythonCheck).toBeTypeOf("function");
+  expect(shared.macHopperPythonCheck).toBeUndefined();
+  await composed.close?.();
+  await shared.close?.();
+});

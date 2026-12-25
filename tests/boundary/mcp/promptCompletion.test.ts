@@ -1,14 +1,11 @@
-import {
-  fileIdentity,
-  fileSubjectDisplay,
-} from "../../fixtures/evidenceSubject.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createStubHopperProject } from "../../fixtures/hopperProjectFile.js";
 
 import {
   createAnalysisExecution,
@@ -19,7 +16,11 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import { PROCESS_CAPTURE_REFERENCE } from "../../../src/contracts/investigationExamples.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import { createEvidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  evidenceSubjectInput,
+} from "../../../src/domain/evidence.js";
+import * as artifactInventoryEvidence from "../../../src/domain/artifactInventoryEvidence.js";
 import {
   artifactInspectionResultSchema,
   createArtifactInspection,
@@ -28,19 +29,15 @@ import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
+import * as processEvidence from "../../../src/application/process/ProcessEvidence.js";
 import { createPromptCompletionSource } from "../../../src/server/promptCompletion.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { fragmentInventoryEvidence } from "../../fixtures/artifactEvidence.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
-
-let directory: string | undefined;
-
-afterEach(async () => {
-  if (directory !== undefined)
-    await rm(directory, { recursive: true, force: true });
-  directory = undefined;
-});
 
 describe("guided prompt completion from live analysis", () => {
   it("reads live documents and complete procedures without ambiguous names", async () => {
@@ -51,21 +48,14 @@ describe("guided prompt completion from live analysis", () => {
         resolveAnalysisProfile: () =>
           Promise.resolve(
             resultOk({
-              profile: createAnalysisProfile(
-                {
-                  id: "fixture",
-                  name: "Fixture analysis provider",
-                  version: "1",
-                },
-                { fixture: true },
-              ),
+              profile: createAnalysisProfile(createFixtureProviderIdentity(), {
+                fixture: true,
+              }),
             }),
           ),
       },
     );
-    directory = await createTestTempDirectory("rea-prompt-completion-");
-    const target = join(directory, "fixture.hop");
-    await writeFile(target, "fixture");
+    const target = await createStubHopperProject("rea-prompt-completion-");
     expect((await session.open(target)).ok).toBe(true);
     const completion = createPromptCompletionSource(session, session);
     expect(await completion.complete("document", "app")).toEqual([]);
@@ -92,6 +82,54 @@ describe("guided prompt completion from live analysis", () => {
     expect(await completion.complete("document", "")).toEqual([]);
     expect(await completion.complete("procedure", "")).toEqual([]);
   });
+});
+
+it("matches an ASCII procedure prefix without normalizing every candidate", async () => {
+  const rows = Array.from({ length: 50_000 }, (_, index) => ({
+    address: `0x${(0x100000 + index * 4).toString(16)}`,
+    value: `Procedure_${index}_WithALongerName`,
+  }));
+  const completion = createPromptCompletionSource({
+    execute: async () =>
+      resultOk(createAnalysisExecution(rows, fixtureProvider)),
+  });
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  const lower = vi.spyOn(String.prototype, "toLowerCase");
+  onTestFinished(() => {
+    normalize.mockRestore();
+    lower.mockRestore();
+  });
+
+  const matches = await completion.complete("procedure", "procedure_4999", {
+    arguments: { document: "App" },
+  });
+  expect(matches).toEqual(
+    [4999, 49990, 49991, 49992, 49993, 49994, 49995, 49996, 49997, 49998, 49999]
+      .map((index) => `Procedure_${index}_WithALongerName`)
+      .sort(),
+  );
+  expect(normalize).toHaveBeenCalledTimes(1);
+  expect(lower).toHaveBeenCalledTimes(1);
+});
+
+it("keeps compatibility normalization for non-ASCII procedure names", async () => {
+  const completion = createPromptCompletionSource({
+    execute: async () =>
+      resultOk(
+        createAnalysisExecution(
+          [{ address: "0x1", value: "ＡppTests" }],
+          fixtureProvider,
+        ),
+      ),
+  });
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  onTestFinished(() => normalize.mockRestore());
+  expect(
+    await completion.complete("procedure", "app", {
+      arguments: { document: "App" },
+    }),
+  ).toEqual(["ＡppTests"]);
+  expect(normalize).toHaveBeenCalledTimes(2);
 });
 
 it("offers only captures admitted by the process comparison identity", async () => {
@@ -123,57 +161,49 @@ it("offers only captures admitted by the process comparison identity", async () 
       environment: fixtureEnvironment,
     },
   );
+  const {
+    selected_executable_sha256: _selectedDigest,
+    executable_identity: _identity,
+    executable_sha256,
+    ...legacyManifest
+  } = EMPTY_PROCESS_CAPTURE_EXAMPLE.manifest;
+  const legacyCapture = {
+    ...EMPTY_PROCESS_CAPTURE_EXAMPLE,
+    manifest: { ...legacyManifest, executable_sha256 },
+  };
+  const legacyEvidence = createEvidence(
+    unknownTarget("not-observed"),
+    PROCESS_PROVIDER,
+    {
+      predicateType: "rea.process-capture",
+      operation: "capture_process_scenario",
+      parameters: {},
+      result: legacyCapture,
+      confidence: "observed",
+      authority: "controlled-replay",
+      environment: fixtureEnvironment,
+    },
+  );
   for (const evidence of [
     PROCESS_CAPTURE_REFERENCE,
     unsupportedProvider,
     wrongPredicate,
+    legacyEvidence,
   ])
     expect(session.recordEvidence(evidence).ok).toBe(true);
   const completion = createPromptCompletionSource(session, session);
 
-  expect(await completion.complete("capture", "ev_")).toEqual([
-    PROCESS_CAPTURE_REFERENCE.evidence_id,
-  ]);
+  const id = PROCESS_CAPTURE_REFERENCE.evidence_id;
+  for (const prefix of ["ev_", id.slice(0, 12), id.toUpperCase()])
+    expect(await completion.complete("capture", prefix)).toEqual([id]);
+  const rejected = [unsupportedProvider, wrongPredicate, legacyEvidence];
+  for (const { evidence_id: invalidId } of rejected)
+    expect(await completion.complete("capture", invalidId)).toEqual([]);
 
   await session.close();
 });
 
 describe("guided prompt completion from investigation records", () => {
-  it("excludes process captures missing canonical executable identity", async () => {
-    const session = createTestBinarySession(() => client([]));
-    const {
-      selected_executable_sha256: _selectedDigest,
-      executable_identity: _identity,
-      executable_sha256,
-      ...legacyManifest
-    } = EMPTY_PROCESS_CAPTURE_EXAMPLE.manifest;
-    const legacyCapture = {
-      ...EMPTY_PROCESS_CAPTURE_EXAMPLE,
-      manifest: { ...legacyManifest, executable_sha256 },
-    };
-    const evidence = createEvidence(
-      unknownTarget("not-observed"),
-      PROCESS_PROVIDER,
-      {
-        predicateType: "rea.process-capture",
-        operation: "capture_process_scenario",
-        parameters: {},
-        result: legacyCapture,
-        confidence: "observed",
-        authority: "controlled-replay",
-        environment: fixtureEnvironment,
-      },
-    );
-    expect(session.recordEvidence(evidence).ok).toBe(true);
-    const completion = createPromptCompletionSource(session, session);
-
-    expect(
-      await completion.complete("capture", evidence.evidence_id.slice(0, 8)),
-    ).toEqual([]);
-
-    await session.close();
-  });
-
   it("projects only validated typed identifiers from the evidence ledger", async () => {
     const session = createTestBinarySession(() => client([]));
     const invalidCapture = createEvidence(
@@ -221,7 +251,7 @@ describe("guided prompt completion from investigation records", () => {
     for (const evidence of [
       ARTIFACT_COMPARISON_EXAMPLE.left,
       inspectionEvidence,
-      PROCESS_CAPTURE_REFERENCE,
+      structuredClone(PROCESS_CAPTURE_REFERENCE),
       invalidCapture,
       invalidInventory,
     ])
@@ -241,15 +271,26 @@ describe("guided prompt completion from investigation records", () => {
     if (!unknown.ok) throw unknown.error;
     const completion = createPromptCompletionSource(session, session);
 
-    expect(await completion.complete("capture", "ev_")).toEqual([
-      PROCESS_CAPTURE_REFERENCE.evidence_id,
-    ]);
-    expect(await completion.complete("manifest", "agm_")).toEqual([
+    const parses = vi.spyOn(processEvidence, "parseProcessCaptureEvidence");
+    onTestFinished(() => {
+      parses.mockRestore();
+    });
+    const id = PROCESS_CAPTURE_REFERENCE.evidence_id;
+    expect(await completion.complete("capture", "ev_")).toEqual([id]);
+    expect(await completion.complete("capture", id)).toEqual([id]);
+    expect(
+      await completion.complete("capture", invalidCapture.evidence_id),
+    ).toEqual([]);
+    expect(parses).toHaveBeenCalledTimes(2);
+    expect(parses).toHaveBeenCalledWith(invalidCapture);
+    expect(await completion.complete("manifest", "ＡＧＭ_")).toEqual([
       inventory.manifest.manifest_id,
     ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
+    expect(await completion.complete("occurrence", "ＯＣＣ_")).toEqual(
       inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
+    expect(await completion.complete("manifest", "agm_z")).toEqual([]);
+    expect(await completion.complete("occurrence", "occ_z")).toEqual([]);
     expect(await completion.complete("unknown", "unk_")).toEqual([
       unknown.value.unknown_id,
     ]);
@@ -274,9 +315,14 @@ describe("guided prompt completion from investigation records", () => {
     });
     expect(resolved.ok).toBe(true);
     expect(await completion.complete("unknown", "")).toEqual([]);
+    expect(
+      await completion.complete("unknown", unknown.value.unknown_id),
+    ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
-    expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);
+    expect(retained).toEqual(
+      session.evidenceInspectionRecords().records.map((row) => row.evidence_id),
+    );
     expect((await session.close()).ok).toBe(true);
     expect(await completion.complete("evidence", "ev_")).toEqual(retained);
     expect(await completion.complete("manifest", "agm_")).toEqual([
@@ -315,14 +361,27 @@ describe("guided prompt completion from retained records", () => {
       artifactInventoryResultSchema.parse(laterPage).occurrences.length,
     ).toBeGreaterThan(0);
 
-    expect(await completion.complete("manifest", "agm_")).toEqual([
-      completeInventory.manifest.manifest_id,
-    ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
-      completeInventory.occurrences
-        .map(({ occurrence_id }) => occurrence_id)
-        .sort(),
+    const parses = vi.spyOn(
+      artifactInventoryEvidence,
+      "parseArtifactInventoryEvidence",
     );
+    onTestFinished(() => {
+      parses.mockRestore();
+    });
+    const manifest = completeInventory.manifest.manifest_id;
+    const ids = completeInventory.occurrences
+      .map(({ occurrence_id }) => occurrence_id)
+      .sort();
+    expect(await completion.complete("manifest", "agm_")).toEqual([manifest]);
+    expect(await completion.complete("manifest", manifest)).toEqual([manifest]);
+    expect(await completion.complete("occurrence", "occ_")).toEqual(ids);
+    for (const id of ids) {
+      const exact = await completion.complete("occurrence", id.toUpperCase());
+      expect(exact).toEqual([id]);
+    }
+    expect(parses).toHaveBeenCalledTimes(2);
+    expect((await session.resetInvestigation()).ok).toBe(true);
+    expect(await completion.complete("occurrence", "")).toEqual([]);
 
     await session.close();
   });
@@ -349,46 +408,31 @@ describe("guided prompt completion from retained records", () => {
     },
   );
 
-  it("still completes a valid standalone inventory Evidence", async () => {
+  it("orders IDs across standalone inventories regardless of insertion order", async () => {
     const session = createTestBinarySession(() => client([]));
-    const inventoryEvidence = ARTIFACT_COMPARISON_EXAMPLE.left;
-    expect(session.recordEvidence(inventoryEvidence).ok).toBe(true);
+    const records = Object.values(ARTIFACT_COMPARISON_EXAMPLE);
     const completion = createPromptCompletionSource(session, session);
-    const inventory = artifactInventoryResultSchema.parse(
-      inventoryEvidence.normalized_result,
+    const inventories = records.map((record) =>
+      artifactInventoryResultSchema.parse(record.normalized_result),
+    );
+    const manifests = inventories.map(({ manifest }) => manifest.manifest_id);
+    const occurrences = inventories.flatMap((inventory) =>
+      inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
 
-    expect(await completion.complete("manifest", "agm_")).toEqual([
-      inventory.manifest.manifest_id,
-    ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
-      inventory.occurrences.map(({ occurrence_id }) => occurrence_id).sort(),
-    );
+    for (const order of [records, records.toReversed()]) {
+      for (const record of order)
+        expect(session.recordEvidence(record).ok).toBe(true);
+      expect(await completion.complete("manifest", "agm_")).toEqual(
+        manifests.toSorted(),
+      );
+      expect(await completion.complete("occurrence", "occ_")).toEqual(
+        occurrences.toSorted(),
+      );
+      expect((await session.resetInvestigation()).ok).toBe(true);
+    }
 
     await session.close();
-  });
-
-  it("deduplicates, case-folds, and returns deterministic live evidence IDs", async () => {
-    const session = createTestBinarySession(() => client([]));
-    for (let index = 149; index >= 0; index -= 1) {
-      const evidence = createEvidence(
-        unknownTarget("not-observed"),
-        fixtureProvider,
-        {
-          operation: `fixture-${String(index)}`,
-          parameters: { index },
-          result: index,
-          confidence: "derived",
-          authority: "analyst-inference",
-        },
-      );
-      expect(session.recordEvidence(evidence).ok).toBe(true);
-      expect(session.recordEvidence(evidence).ok).toBe(true);
-    }
-    const completion = createPromptCompletionSource(session, session);
-    const values = await completion.complete("evidence", "EV_");
-    expect(values).toHaveLength(150);
-    expect(values).toEqual([...values].sort());
   });
 });
 
@@ -446,7 +490,7 @@ describe("guided prompt completion from complete inventories", () => {
         return Promise.resolve(
           observed(
             operation === "list_documents"
-              ? ["Ａpp", "App", "app", "Zulu"]
+              ? ["Ａpp", "App", "app", "Zulu", "App"]
               : null,
           ),
         );
@@ -483,7 +527,9 @@ type InspectionCorruption =
 const createPagedInspectionEvidence = async (
   corruption?: InspectionCorruption,
 ) => {
-  directory = await createTestTempDirectory("rea-prompt-inspection-pages-");
+  const directory = await createTestTempDirectory(
+    "rea-prompt-inspection-pages-",
+  );
   const path = join(directory, "fixture.app");
   await mkdir(path);
   await Promise.all([
@@ -492,11 +538,7 @@ const createPagedInspectionEvidence = async (
   ]);
   const inventoryResult = await inventoryArtifact(path);
   const source = createEvidence(
-    {
-      path,
-      sha256: inventoryResult.manifest.root_sha256,
-      format: inventoryResult.manifest.root_format,
-    },
+    artifactInventoryEvidence.artifactInventorySubject(path, inventoryResult),
     fixtureProvider,
     {
       operation: "inventory_artifact",
@@ -592,15 +634,11 @@ const createPagedInspectionEvidence = async (
   };
   const target = source.subject;
   if (target === null) throw new Error("fixture inventory has no subject");
+  const subject = evidenceSubjectInput(target);
   const evidence = createEvidence(
-    {
-      path: fileSubjectDisplay(target).local_path,
-      sha256:
-        corruption === "carrier-subject"
-          ? "a".repeat(64)
-          : fileIdentity(target).sha256,
-      format: fileIdentity(target).format,
-    },
+    corruption === "carrier-subject" && "sha256" in subject
+      ? { ...subject, sha256: "a".repeat(64) }
+      : subject,
     fixtureProvider,
     {
       operation: "inspect_artifact",

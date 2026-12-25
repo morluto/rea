@@ -58,7 +58,6 @@ import { withRegularFile } from "../process/RegularFileRead.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Metadata/key inspection budget, independent of the compressed package budget. */
 const RELEASE_METADATA_BYTES = 1024 * 1024;
 const cacheRecordSchema = z.object({
   format: z.literal("rea-signed-hopper-release-v1"),
@@ -77,7 +76,6 @@ export interface VerifiedLinuxHopperPackage {
 
 export interface VerifiedLinuxHopperLauncher {
   readonly sha256: string;
-  /** Display value from release metadata; the package signature binds bytes, not this row. */
   readonly version: string;
   readonly primaryFingerprint: string;
   readonly signingFingerprint: string;
@@ -87,9 +85,7 @@ export interface VerifiedLinuxHopperLauncher {
     | "verified_process_cache";
 }
 
-/** Retain failed ephemeral cleanup independently of the caller's lifetime. */
 const pendingCleanup = new Set<ArtifactResourceScope>();
-/** Immutable cryptographic facts, bounded to eight packages for this process lifetime. */
 const packageProofs = new Map<
   string,
   Pick<VerifiedLinuxHopperPackage, "primaryFingerprint" | "signingFingerprint">
@@ -102,7 +98,6 @@ const retainProof = <T>(cache: Map<string, T>, key: string, proof: T): void => {
   if (cache.size > 8 && oldest !== undefined) cache.delete(oldest);
 };
 
-/** Authenticated package facts shared by setup, doctor, and the launch boundary. */
 export class LinuxHopperPublisher {
   readonly #resources = new ArtifactResourceScope();
   #feed: ReturnType<typeof parseLinuxHopperReleases> | undefined;
@@ -202,8 +197,6 @@ export class LinuxHopperPublisher {
         publicKey = decodeUtf8(response.value);
       }
       const packageSha256 = sha256Hex(bytes);
-      // Every read still validates file identity, byte bounds and selected metadata.
-      // Reuse only proof of the exact signed bytes/key/signature/payload interpretation.
       const proofKey = sha256Hex(
         JSON.stringify([
           family,
@@ -247,7 +240,6 @@ export class LinuxHopperPublisher {
         );
       const mainExeHash = await this.#withTemporary(
         async (root, temporaryResources) => {
-          // Extract only after authentication, from this operation's private byte snapshot.
           const snapshot = join(root, "package");
           await writeFile(snapshot, bytes, { flag: "wx", mode: 0o600 });
           return this.#packageLauncherHash(
@@ -279,7 +271,6 @@ export class LinuxHopperPublisher {
     }
   }
 
-  /** Durable evidence contains the signed bytes; an editable digest receipt cannot authorize a build. */
   async retainVerifiedArchive(
     verified: VerifiedLinuxHopperPackage,
     archive: string,
@@ -399,8 +390,6 @@ export class LinuxHopperPublisher {
       previous.uid !== process.getuid?.()
     )
       throw existing.error;
-    // Only approved retention under the publication lease may repair an entry.
-    // Preserve malformed evidence without following links or deleting content.
     const backup = `${target}.backup-${randomUUID()}`;
     await rename(target, backup);
     try {
@@ -462,8 +451,6 @@ export class LinuxHopperPublisher {
   ): Promise<never> {
     let preserved = backup;
     try {
-      // Under the publication lease, restore the previous directory on failure.
-      // POSIX rename cannot replace another nonempty evidence directory.
       await rename(backup, target);
       preserved = target;
     } catch (cause: unknown) {
@@ -538,7 +525,7 @@ export class LinuxHopperPublisher {
         return err(
           new HopperReleaseError(
             "unsupported_hopper_build",
-            "The selected Hopper launcher does not match an authenticated cached release or the official current Linux demo.",
+            `The selected Hopper launcher does not match an authenticated cached release or the current official Linux demo (${selected.value.version}). Unset or update HOPPER_LAUNCHER_PATH, then run rea setup --install-hopper to install and retain the current authenticated build.`,
           ),
         );
       const verified = await this.#withTemporary(
@@ -594,7 +581,6 @@ export class LinuxHopperPublisher {
     }
   }
 
-  /** Admit once at the publisher boundary; file reads use this operation's child scope. */
   async #runOperation<T>(
     signal: AbortSignal | undefined,
     operation: (
@@ -643,7 +629,6 @@ export class LinuxHopperPublisher {
     }
   }
 
-  /** Hash an installed launcher under this publisher's cleanup lifetime. */
   async hashLauncher(path: string): Promise<string> {
     const result = await this.#runOperation(undefined, async (resources) =>
       ok(
@@ -741,8 +726,6 @@ export class LinuxHopperPublisher {
         }
         throw cause;
       }
-      // Distinguish proven malformed/missing evidence from unavailable reads or
-      // inspection tools. Only the former authorize approved cache replacement.
       for (const name of ["release.json", "public-key.asc", "archive"])
         await this.#assertCacheFile(appendCallerPath(root, name));
       const metadata = await this.#read(
@@ -909,6 +892,7 @@ export class LinuxHopperPublisher {
           );
         const bytes = await readBoundedFileBytes(handle, stats.size, {
           signal,
+          expectedSize: stats.size,
         });
         if (bytes === undefined)
           throw new HopperReleaseError(
@@ -958,27 +942,10 @@ export class LinuxHopperPublisher {
     } catch (cause: unknown) {
       outcome = { ok: false, cause };
     }
-    const released = await temporaryResources.close().then(
-      () => ({ ok: true as const }),
-      (cause: unknown) => ({ ok: false as const, cause }),
-    );
-    if (!released.ok) {
-      this.#resources.retain(dependency);
-      pendingCleanup.add(this.#resources);
-      throw new HopperReleaseError(
-        "cleanup_failed",
-        `Hopper publisher verification retained temporary cleanup ownership for ${root.path}.`,
-        {
-          cause: new AggregateError(
-            outcome.ok ? [released.cause] : [outcome.cause, released.cause],
-            "Temporary operation and descendant cleanup outcomes",
-          ),
-        },
-      );
-    }
-    try {
-      await root.close();
-    } catch (cleanupCause: unknown) {
+    const retainTemporaryCleanupFailure = (
+      cleanupCause: unknown,
+      stage: "descendant cleanup" | "cleanup",
+    ): never => {
       this.#resources.retain(dependency);
       pendingCleanup.add(this.#resources);
       throw new HopperReleaseError(
@@ -987,10 +954,21 @@ export class LinuxHopperPublisher {
         {
           cause: new AggregateError(
             outcome.ok ? [cleanupCause] : [outcome.cause, cleanupCause],
-            "Temporary operation and cleanup outcomes",
+            `Temporary operation and ${stage} outcomes`,
           ),
         },
       );
+    };
+    const released = await temporaryResources.close().then(
+      () => ({ ok: true as const }),
+      (cause: unknown) => ({ ok: false as const, cause }),
+    );
+    if (!released.ok)
+      retainTemporaryCleanupFailure(released.cause, "descendant cleanup");
+    try {
+      await root.close();
+    } catch (cleanupCause: unknown) {
+      retainTemporaryCleanupFailure(cleanupCause, "cleanup");
     }
     if (!outcome.ok) throw outcome.cause;
     return outcome.value;
@@ -1044,7 +1022,6 @@ export class LinuxHopperPublisher {
   }
 }
 
-/** Retry only resources retained by this producer after failed cleanup. */
 export const retryLinuxHopperPublisherCleanup = async (): Promise<void> => {
   const causes: unknown[] = [];
   const observations = [];

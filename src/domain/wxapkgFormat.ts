@@ -1,97 +1,64 @@
+import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
-/**
- * WeChat mini-program package (wxapkg): an 18-byte big-endian header, a
- * name/offset/size member table, then verbatim member data. Members are stored
- * uncompressed at absolute file offsets. All multi-byte fields are big-endian.
- */
 export const WXAPKG_FIRST_MARK = 0xbe;
 export const WXAPKG_LAST_MARK = 0xed;
 export const WXAPKG_HEADER_BYTES = 18;
+const WXAPKG_LAST_MARK_OFFSET = 13;
 
-/** Minimum fixed row fields: name length, offset and size without name bytes. */
 export const WXAPKG_MIN_ROW_BYTES = 12;
 
-/**
- * The member count is stored in the last four header bytes. Some producers
- * include those bytes in `indexLength`; others count only the rows that follow.
- */
 const WXAPKG_MEMBER_COUNT_BYTES = 4;
 
-/**
- * Encrypted PC-client packages start with this ASCII magic instead of the
- * plain header. Their member data is ciphertext; no decryption is supported.
- */
 export const WXAPKG_ENCRYPTED_MAGIC = Buffer.from("V1MMWX", "latin1");
 
-/** Whether bytes start with the encrypted PC-client magic. */
-export const hasWxapkgEncryptedMagic = (bytes: Uint8Array): boolean =>
-  bytes.length >= WXAPKG_ENCRYPTED_MAGIC.length &&
-  Buffer.from(
-    bytes.buffer,
-    bytes.byteOffset,
-    WXAPKG_ENCRYPTED_MAGIC.length,
-  ).equals(WXAPKG_ENCRYPTED_MAGIC);
+export const hasWxapkgEncryptedMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean => {
+  const observed = bytes.subarray(0, WXAPKG_ENCRYPTED_MAGIC.length);
+  const complete = observed.length === WXAPKG_ENCRYPTED_MAGIC.length;
+  return (
+    (complete ||
+      (fileSize === WXAPKG_ENCRYPTED_MAGIC.length - 1 &&
+        observed.length === fileSize)) &&
+    WXAPKG_ENCRYPTED_MAGIC.subarray(0, observed.length).equals(observed)
+  );
+};
 
-/** Declared header fields; support and extent admission belong to callers. */
+export const hasWxapkgMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= WXAPKG_LAST_MARK_OFFSET + 1 &&
+  bytes[0] === WXAPKG_FIRST_MARK &&
+  bytes[WXAPKG_LAST_MARK_OFFSET] === WXAPKG_LAST_MARK;
+
+export const hasWxapkgHeader = (bytes: Uint8Array): boolean =>
+  bytes.length >= WXAPKG_HEADER_BYTES && hasWxapkgMagic(bytes);
+
 export interface WxapkgHeaderFacts {
-  /** Unknown header field after the first mark; producers write zero. */
   readonly info: number;
-  /**
-   * Declared index length. This is either the row bytes or those rows plus
-   * the 4-byte member count; {@link resolveWxapkgIndexLayouts} admits both.
-   */
   readonly indexLength: number;
-  /** Declared byte length of the member data region. */
   readonly dataLength: number;
   readonly fileCount: number;
 }
 
-/**
- * Decode declared fields after the caller admits a prefix covering the fixed
- * header. Undefined means the admitted bytes cannot carry a plausible header;
- * both mark checks and minimal row accounting must hold.
- */
 export const readWxapkgHeaderFacts = (
   bytes: Uint8Array,
 ): WxapkgHeaderFacts | undefined => {
-  if (
-    bytes.length < WXAPKG_HEADER_BYTES ||
-    bytes[0] !== WXAPKG_FIRST_MARK ||
-    bytes[13] !== WXAPKG_LAST_MARK
-  )
-    return undefined;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const info = view.getUint32(1);
-  const indexLength = view.getUint32(5);
-  const dataLength = view.getUint32(9);
-  const fileCount = view.getUint32(14);
-  // Every row carries at least its fixed fields; a table too small for the
-  // declared count cannot be a wxapkg index.
+  if (!hasWxapkgHeader(bytes)) return undefined;
+  const reader = BinaryReader.fromView(bytes, false, "wxapkg");
+  const info = reader.u32(1);
+  const indexLength = reader.u32(5);
+  const dataLength = reader.u32(9);
+  const fileCount = reader.u32(14);
   if (fileCount === 0 || indexLength < fileCount * WXAPKG_MIN_ROW_BYTES)
     return undefined;
   return { info, indexLength, dataLength, fileCount };
 };
 
-/**
- * Whether bytes carry the plain wxapkg marks. Recognition is intentionally
- * separate from admission: a damaged package keeps its format identity and the
- * reader rejects impossible table accounting as a typed format failure.
- */
-export const hasWxapkgHeader = (bytes: Uint8Array): boolean =>
-  bytes.length >= WXAPKG_HEADER_BYTES &&
-  bytes[0] === WXAPKG_FIRST_MARK &&
-  bytes[13] === WXAPKG_LAST_MARK;
-
-/** Row table and declared data region for one index-length convention. */
 export interface WxapkgIndexLayout {
-  /** Absolute offset of the first name/offset/size row. */
   readonly tableStart: number;
-  /** Row bytes to read. The member count, when included, stays in the header. */
   readonly tableBytes: number;
-  /** Inclusive start of the declared member-data region. */
   readonly dataStart: number;
-  /** Exclusive end of the declared member-data region. */
   readonly dataEnd: number;
 }
 
@@ -131,11 +98,6 @@ const indexLayout = (
   return { tableStart: WXAPKG_HEADER_BYTES, tableBytes, dataStart, dataEnd };
 };
 
-/**
- * Admit every index-length convention whose index and declared data region
- * both lie inside the carrier. Trailing bytes can make both fit, so callers
- * keep every candidate until the parsed rows and member ranges decide.
- */
 export const resolveWxapkgIndexLayouts = (
   facts: WxapkgHeaderFacts,
   fileSize: number,
@@ -169,30 +131,32 @@ const memberFitsIndex = (
   );
 };
 
-/**
- * Choose the admitted index that contains the parsed rows and every member
- * range. An index that ends on the last parsed row wins a tie. Neither the
- * carrier end nor the shorter table is enough on its own: four trailing bytes
- * can make the other convention land on EOF.
- */
-export const selectWxapkgIndexLayout = (
+type WxapkgMemberExtentFailure<Member> =
+  | { readonly _tag: "TruncatedRows" }
+  | { readonly _tag: "MemberOutsideDataRegion"; readonly member: Member }
+  | { readonly _tag: "ConflictingMemberExtents" };
+
+export const admitWxapkgMemberExtents = <
+  Member extends { readonly offset: number; readonly size: number },
+>(
   layouts: readonly WxapkgIndexLayout[],
   consumedRowBytes: number,
-  members: readonly { readonly offset: number; readonly size: number }[],
-): WxapkgIndexLayout | undefined => {
-  const fitting = layouts.filter(
-    (layout) =>
-      layout.tableBytes >= consumedRowBytes &&
+  members: readonly Member[],
+): Result<void, WxapkgMemberExtentFailure<Member>> => {
+  const candidates = layouts.filter(
+    (layout) => layout.tableBytes >= consumedRowBytes,
+  );
+  if (candidates.length === 0) return err({ _tag: "TruncatedRows" });
+  if (
+    candidates.some((layout) =>
       members.every((member) => memberFitsIndex(layout, member)),
+    )
+  )
+    return ok(undefined);
+  const outside = members.find((member) =>
+    candidates.every((layout) => !memberFitsIndex(layout, member)),
   );
-  const exactRows = fitting.filter(
-    (layout) => layout.tableBytes === consumedRowBytes,
-  );
-  const pool = exactRows.length > 0 ? exactRows : fitting;
-  let selected: WxapkgIndexLayout | undefined;
-  for (const layout of pool) {
-    if (selected === undefined || layout.tableBytes < selected.tableBytes)
-      selected = layout;
-  }
-  return selected;
+  return outside !== undefined
+    ? err({ _tag: "MemberOutsideDataRegion", member: outside })
+    : err({ _tag: "ConflictingMemberExtents" });
 };

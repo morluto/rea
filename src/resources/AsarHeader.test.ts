@@ -11,46 +11,27 @@ import {
 
 const makeArchive = (): Buffer => asarHeaderBytes(' \t\r\n{"files":{}} ');
 
-it("fills the fixed Pickle prefix across controlled short reads", async () => {
-  const archive = makeArchive();
-  const calls: Array<readonly [number, number, number]> = [];
-  const handle = {
-    stat: vi.fn(
-      async () =>
-        ({
-          isFile: () => true,
-          size: archive.length,
-        }) as Stats,
-    ),
-    read: vi.fn(
-      async (
-        target: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) => {
-        calls.push([offset, length, position]);
-        const bytesRead = Math.min(3, length, archive.length - position);
-        archive.copy(target, offset, position, position + bytesRead);
-        return { bytesRead, buffer: target };
-      },
-    ),
-  } as unknown as Parameters<typeof admitAsarHeader>[0];
-
-  await expect(admitAsarHeader(handle)).resolves.toEqual({
-    archiveBytes: archive.length,
-    headerBytes: archive.readUInt32LE(4),
-    jsonBytes: archive.readUInt32LE(12),
-  });
-  expect(calls).toEqual([
-    [0, 16, 0],
-    [3, 13, 3],
-    [6, 10, 6],
-    [9, 7, 9],
-    [12, 4, 12],
-    [15, 1, 15],
-  ]);
-});
+const positionalHeader = (archive: Buffer, maxRead = archive.length) => {
+  const read = vi.fn(
+    async (
+      target: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) => {
+      const bytesRead = Math.min(maxRead, length, archive.length - position);
+      archive.copy(target, offset, position, position + bytesRead);
+      return { bytesRead, buffer: target };
+    },
+  );
+  return {
+    read,
+    handle: {
+      read: read as unknown as FileHandle["read"],
+      stat: async () => ({ isFile: () => true, size: archive.length }) as Stats,
+    },
+  };
+};
 
 it("recognizes JSON whitespace before the object token and finalizes file extents", () => {
   const archive = makeArchive();
@@ -71,10 +52,21 @@ it("recognizes JSON whitespace before the object token and finalizes file extent
   });
 });
 
-it("rejects a signature whose declared header exceeds the observed archive", () => {
+it("reports a matched signature with an incomplete header as truncated", () => {
+  const archive = makeArchive();
+  const bytes = archive.subarray(0, archive.length - 1);
+  const probe = createAsarHeaderSignatureProbe();
+  expect(probe.write(bytes)).toMatchObject({ state: "matched" });
+  expect(probe.finish(bytes.length)).toMatchObject({
+    state: "truncated",
+    extents: { archiveBytes: bytes.length },
+  });
+});
+
+it("rejects a declared header that exceeds an archive before the object token is seen", () => {
   const archive = makeArchive();
   const probe = createAsarHeaderSignatureProbe();
-  probe.write(archive);
+  probe.write(archive.subarray(0, 16));
   expect(probe.finish(archive.length - 1)).toMatchObject({
     state: "rejected",
     reason: "archive-too-short",
@@ -85,46 +77,42 @@ it("refuses a header that declares one member name twice", async () => {
   const archive = asarHeaderBytes(
     '{"files":{"a.js":{"size":10,"offset":"0"},"a.js":{"size":5,"offset":"10"}}}',
   );
-  const handle = {
-    stat: async () => ({ isFile: () => true, size: archive.length }) as Stats,
-    read: async (
-      target: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => {
-      const bytesRead = Math.min(length, archive.length - position);
-      archive.copy(target, offset, position, position + bytesRead);
-      return { bytesRead, buffer: target };
-    },
-  } as unknown as Parameters<typeof admitAsarHeader>[0];
+  const { handle } = positionalHeader(archive);
   const extents = await admitAsarHeader(handle);
   await expect(readAsarHeader(handle, extents)).rejects.toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringContaining('"a.js"'),
   });
 });
 
-it("decodes admitted JSON across short reads without consuming padding", async () => {
+it("keeps binary padding out of JSON decoding across short reads", async () => {
   const archive = asarHeaderBytes('{"files":{"�":{}}}', {
     padding: Buffer.from([0xff]),
   });
-  const handle = {
-    stat: async () => ({ isFile: () => true, size: archive.length }) as Stats,
-    read: async (
-      target: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => {
-      const bytesRead = Math.min(2, length, archive.length - position);
-      archive.copy(target, offset, position, position + bytesRead);
-      return { bytesRead, buffer: target };
-    },
-  } as unknown as Parameters<typeof admitAsarHeader>[0];
+  const { handle, read } = positionalHeader(archive, 3);
   const extents = await admitAsarHeader(handle);
+  expect(extents).toEqual({
+    archiveBytes: archive.length,
+    headerBytes: archive.readUInt32LE(4),
+    jsonBytes: archive.readUInt32LE(12),
+  });
+  expect(
+    read.mock.calls.map(([, offset, length, position]) => [
+      offset,
+      length,
+      position,
+    ]),
+  ).toEqual([
+    [0, 16, 0],
+    [3, 13, 3],
+    [6, 10, 6],
+    [9, 7, 9],
+    [12, 4, 12],
+    [15, 1, 15],
+  ]);
   await expect(readAsarHeader(handle, extents)).resolves.toEqual({
-    files: { "�": {} },
+    header: { files: { "�": {} } },
+    firstNonzeroPadding: undefined,
   });
   await expect(
     readAsarHeader(
@@ -137,7 +125,20 @@ it("decodes admitted JSON across short reads without consuming padding", async (
       extents,
     ),
   ).rejects.toMatchObject({
-    reason: "format",
-    message: expect.stringMatching(/truncated.*header/iu),
+    reason: "integrity",
+    integrityCheck: "read-coverage",
   });
+});
+
+it("does not read packed bytes as padding when the declared header ends at the JSON", async () => {
+  const bytes = asarHeaderBytes('{"files":{}} ');
+  const length = bytes.readUInt32LE(12);
+  bytes.writeUInt32LE(length + 8, 4);
+  bytes.writeUInt32LE(length + 4, 8);
+  bytes[16 + length] = 0xff;
+  const { handle } = positionalHeader(bytes);
+  const extents = await admitAsarHeader(handle);
+  expect(
+    (await readAsarHeader(handle, extents)).firstNonzeroPadding,
+  ).toBeUndefined();
 });

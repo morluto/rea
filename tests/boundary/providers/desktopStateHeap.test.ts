@@ -9,11 +9,10 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const ROOT = join(import.meta.dirname, "../../..");
 
-/** What a script using one export of a desktop state module prints, run in a 32 MiB V8 old space. */
 const inSmallHeap = async (module: string, name: string, body: string) => {
   const folder = await createTestTempDirectory("desktop-state-heap-");
   const script = join(folder, "run.mjs");
-  const url = pathToFileURL(join(ROOT, "src/domain/desktop", module)).href;
+  const url = pathToFileURL(join(ROOT, "src/domain", module)).href;
   await writeFile(
     script,
     `import { ${name} } from ${JSON.stringify(url)};\n${body}`,
@@ -36,14 +35,17 @@ it(
   "checks JSON depth with one iterator per level, so a wide array fits a small heap",
   { tags: ["long-running"] },
   async () => {
-    // Queuing a pair per member needed more than 64 MiB here; one iterator per level runs in 18 MiB.
     const depths = await inSmallHeap(
-      "stateFormats.ts",
-      "deeperThan",
+      "jsonValue.ts",
+      "jsonValueExceedsDepth",
       `const wide = new Array(800_000).fill(null);
 let nested = [];
 for (let level = 0; level < 501; level += 1) nested = [nested];
-console.log(JSON.stringify({ wide: deeperThan(wide, 500), edge: deeperThan(nested, 501), over: deeperThan(nested, 500) }));
+console.log(JSON.stringify({
+  wide: jsonValueExceedsDepth(wide, 500),
+  edge: jsonValueExceedsDepth(nested, 501),
+  over: jsonValueExceedsDepth(nested, 500),
+}));
 `,
     );
 
@@ -55,9 +57,8 @@ it(
   "pairs elements with a long tag and many attributes in a small heap, spelling a selector only once chosen",
   { tags: ["long-running"] },
   async () => {
-    // Spelling the tag into a selector per attribute needed more than 140 MiB here.
     const pairing = await inSmallHeap(
-      "memberPairing.ts",
+      "desktop/memberPairing.ts",
       "pairMembers",
       `const tag = "t".repeat(40_000);
 const element = (id) => {
@@ -83,9 +84,8 @@ it(
   "refuses JSON over the parsed-view limit in a small heap, telling it apart from text without building it",
   { tags: ["long-running"] },
   async () => {
-    // Parsing the entry to detect its format needed more than 80 MiB here.
     const entries = await inSmallHeap(
-      "zipView.ts",
+      "desktop/zipView.ts",
       "zipEntry",
       `const read = (name, text) => {
   const bytes = new TextEncoder().encode(text);
@@ -110,9 +110,8 @@ it(
   "scrubs UTF-16 XML and JSON seeds of a million elements in a small heap, telling their format without building them",
   { tags: ["long-running"] },
   async () => {
-    // Building the XML document to choose the scrubber needed more than 768 MiB here, and parsing the JSON more than 64 MiB; the syntax checks and copying only changes run in 24 MiB.
     const outcomes = await inSmallHeap(
-      "seedScrub.ts",
+      "desktop/seedScrub.ts",
       "scrubSeed",
       `const scrub = (home, text, tail, clean) => {
   const seed = Buffer.from("\\uFEFF" + text + tail, "utf16le");
@@ -138,9 +137,8 @@ it(
   "compares objects of selector keys with arrays in a small heap, however many field sets or spellings they use",
   { tags: ["long-running"] },
   async () => {
-    // An index per field set or spelling needed more than 48 MiB for either comparison here.
     const removed = await inSmallHeap(
-      "stateChanges.ts",
+      "desktop/stateChanges.ts",
       "diffStateViews",
       `const fields = ["f0", "f1", "f2", "f3", "f4", "f5", "f6"];
 const members = Array.from({ length: 5000 }, (_, i) => Object.fromEntries(fields.map((f) => [f, f + "-" + i])));

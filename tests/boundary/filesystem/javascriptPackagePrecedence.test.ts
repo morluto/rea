@@ -1,7 +1,8 @@
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { execFile } from "node:child_process";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, join, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -135,12 +136,7 @@ it.each(cases)(
           }
         : {}),
     };
-    await Promise.all(
-      Object.entries(files).map(async ([path, text]) => {
-        await mkdir(dirname(join(root, path)), { recursive: true });
-        await writeFile(join(root, path), text);
-      }),
-    );
+    await writeFixtureFiles(root, files);
     const expected = relative(
       root,
       createRequire(join(root, "main.cjs")).resolve(specifier),
@@ -258,12 +254,7 @@ it.each([
       "node_modules/fixture/exported.mjs": "export default 'exported.mjs';",
       "node_modules/fixture/sync.mjs": "export default 'sync.mjs';",
     };
-    await Promise.all(
-      Object.entries(files).map(async ([path, text]) => {
-        await mkdir(dirname(join(root, path)), { recursive: true });
-        await writeFile(join(root, path), text);
-      }),
-    );
+    await writeFixtureFiles(root, files);
     const { stdout } = await runNode(process.execPath, [join(root, entry)], {
       cwd: root,
     });

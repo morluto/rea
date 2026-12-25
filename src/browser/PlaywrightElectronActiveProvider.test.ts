@@ -27,6 +27,7 @@ import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEviden
 import * as ownershipObservation from "../process/ProcessOwnershipObservation.js";
 import * as electronActions from "./PlaywrightElectronActiveActions.js";
 import { electronActiveObservationInputSchema } from "../domain/javascript/electronActiveObservation.js";
+import type { ElectronFuseImage } from "../electron/ElectronFuseReader.js";
 import type { PersistentOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   PlaywrightElectronActiveProvider,
@@ -35,9 +36,69 @@ import {
 import { waitFor } from "../../tests/support/testWait.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
+beforeEach(() => {
+  vi.spyOn(
+    ownershipObservation,
+    "prepareProcessOwnershipInspection",
+  ).mockResolvedValue(undefined);
+  if (
+    ownershipObservation.systemProcessOwnershipHost.captureBaseline !==
+    undefined
+  ) {
+    vi.spyOn(
+      ownershipObservation.systemProcessOwnershipHost,
+      "captureBaseline",
+    ).mockResolvedValue([]);
+  }
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+});
+
+const enabledFuseImage = async (): Promise<ElectronFuseImage> => ({
+  sha256: "0".repeat(64),
+  bytes: 0,
+  format: "elf",
+  slices: [
+    {
+      index: 0,
+      file_offset: 0,
+      size: 0,
+      architecture: null,
+      sentinel_count: 1,
+      sentinels: [
+        {
+          sentinel_offset: 0,
+          wire_version: 1,
+          declared_length: 4,
+          complete: true,
+          fuses: [
+            { index: 0, name: "RunAsNode", state: "unknown", raw_byte: 0 },
+            {
+              index: 1,
+              name: "EnableCookieEncryption",
+              state: "unknown",
+              raw_byte: 0,
+            },
+            {
+              index: 2,
+              name: "EnableNodeOptionsEnvironmentVariable",
+              state: "unknown",
+              raw_byte: 0,
+            },
+            {
+              index: 3,
+              name: "EnableNodeCliInspectArguments",
+              state: "enabled",
+              raw_byte: 0x31,
+            },
+          ],
+        },
+      ],
+    },
+  ],
 });
 
 it.each([false, true])(
@@ -369,6 +430,7 @@ it("passes the selected environment and ownership token to Electron launch", asy
       launchedEnvironment = options?.env;
       throw new Error("launch boundary reached");
     },
+    enabledFuseImage,
   );
   const result = await provider.capture({
     ...electronActiveObservationInputSchema.parse({
@@ -415,7 +477,6 @@ it("passes required Windows runtime variables without inheriting unrelated value
 let ownership: PersistentOwnedProcessGroup;
 
 beforeEach(() => {
-  // Fake applications have no hook to announce a refused lock.
   vi.spyOn(electronActions, "watchSingleInstanceLockRefusal").mockReturnValue(
     new AbortController().signal,
   );
@@ -571,8 +632,6 @@ it("signals a Windows Electron tree only after lineage is verified", async () =>
 });
 
 it("retains the partial capture without taskkill when Windows lineage is unavailable", async () => {
-  // Exercise the Windows decision branch; this is not native Windows coverage.
-  // The injected unavailable observation keeps this independent of host PID reuse.
   vi.spyOn(
     ownershipObservation,
     "observeOwnedProcessLineage",
@@ -612,7 +671,7 @@ it("retains the partial capture without taskkill when Windows lineage is unavail
       application as unknown as Awaited<
         ReturnType<typeof import("playwright-core")._electron.launch>
       >,
-    undefined,
+    enabledFuseImage,
     "win32",
   );
 
@@ -646,6 +705,7 @@ it("retains the partial capture without taskkill when Windows lineage is unavail
 });
 
 it("retains the initial snapshot when the final state read fails", async () => {
+  stubVerifiedElectronCleanup();
   const initialState = {
     windows: [],
     metrics: [],
@@ -669,6 +729,7 @@ it("retains the initial snapshot when the final state read fails", async () => {
       application as unknown as Awaited<
         ReturnType<typeof import("playwright-core")._electron.launch>
       >,
+    enabledFuseImage,
   );
 
   const result = await provider.capture({
@@ -696,6 +757,7 @@ it("retains the initial snapshot when the final state read fails", async () => {
 it.each(["initial", "final"] as const)(
   "refuses an application handed off to a running instance at the %s snapshot",
   async (stage) => {
+    stubVerifiedElectronCleanup();
     const state = (refused: boolean) => ({
       windows: [],
       metrics: [],
@@ -751,8 +813,6 @@ it.each(["initial", "final"] as const)(
         action: expect.stringContaining("Close the running application"),
       },
     });
-    // A refusal first seen in the final snapshot keeps that snapshot, which
-    // holds the blocked lock request and the action effects.
     expect(result.error.partialObservation).toMatchObject({
       kind: "electron-active-observation",
       capture: {
@@ -769,6 +829,7 @@ it.each(["initial", "final"] as const)(
 );
 
 it("stops pending actions when the lock is refused while they wait", async () => {
+  stubVerifiedElectronCleanup();
   const state = (refused: boolean) => ({
     windows: [],
     metrics: [],
@@ -784,7 +845,6 @@ it("stops pending actions when the lock is refused while they wait", async () =>
   vi.spyOn(electronActions, "readFinalApplicationState").mockResolvedValueOnce(
     state(true),
   );
-  // The refused path never opens the window the action waits for.
   const refusal = new AbortController();
   vi.spyOn(electronActions, "watchSingleInstanceLockRefusal").mockReturnValue(
     refusal.signal,
@@ -819,7 +879,6 @@ it("stops pending actions when the lock is refused while they wait", async () =>
     refusal.abort();
     result = await capture;
   } finally {
-    // A failed wait still stops and joins the capture before mocks restore.
     await provider.close();
     await capture;
   }
@@ -857,11 +916,11 @@ it("rejects active capture before launch when EnableNodeCliInspectArguments fuse
   if (result.ok) throw new Error("Expected capture to fail");
   expect(launchSpy).not.toHaveBeenCalled();
   expect(result.error).toMatchObject({
-    _tag: "AnalysisUnsupportedTargetError",
+    _tag: "AnalysisTargetFailureError",
     operation: "capture_electron_scenario",
     path: disabledBinary,
     message: expect.stringContaining("EnableNodeCliInspectArguments"),
-    remediationAction: expect.stringContaining("inspect_electron_page"),
+    related: { operations: ["inspect_electron_page"] },
   });
 });
 
@@ -893,7 +952,6 @@ const stubVerifiedElectronCleanup = () => {
   ];
 };
 
-/** Run a capture whose test doubles abort `controller` at a chosen phase. */
 const captureWithController = async (
   controller: AbortController,
   application: Record<string, unknown>,
@@ -905,6 +963,7 @@ const captureWithController = async (
       application as unknown as Awaited<
         ReturnType<typeof import("playwright-core")._electron.launch>
       >,
+    enabledFuseImage,
   );
   return provider.capture(
     {
@@ -919,50 +978,68 @@ const captureWithController = async (
   );
 };
 
-it("cancels a windowless wait action and cleans up the owned application", async () => {
-  const cleanupSpies = stubVerifiedElectronCleanup();
-  const state = {
-    windows: [],
-    metrics: [],
-    electronVersion: "44.0.0",
-    hookSnapshot: emptyHookSnapshot(),
-  };
-  vi.spyOn(electronActions, "readApplicationState").mockResolvedValue(state);
-  vi.spyOn(electronActions, "readFinalApplicationState").mockResolvedValue(
-    state,
-  );
-  const controller = new AbortController();
-  const reason = new Error("caller-reason");
-  const application = {
-    process: () => ({ pid: 424242 }),
-    close: vi.fn(async () => undefined),
-    windows: () => [],
-    firstWindow: vi.fn(() => {
-      queueMicrotask(() => controller.abort(reason));
-      return new Promise<never>(() => undefined);
-    }),
-  };
+it.each(["read succeeds", "Inspector closes"] as const)(
+  "cancels a windowless wait action and cleans up the owned application (%s)",
+  async (finalRead) => {
+    const cleanupSpies = stubVerifiedElectronCleanup();
+    const state = {
+      windows: [],
+      metrics: [],
+      electronVersion: "44.0.0",
+      hookSnapshot: emptyHookSnapshot(),
+    };
+    vi.spyOn(electronActions, "readApplicationState").mockResolvedValue(state);
+    const inspectorFailure = new Error("Inspector closed during final read");
+    const read = vi.spyOn(electronActions, "readFinalApplicationState");
+    if (finalRead === "Inspector closes")
+      read.mockRejectedValue(inspectorFailure);
+    else read.mockResolvedValue(state);
+    const controller = new AbortController();
+    const reason = new Error("caller-reason");
+    const application = {
+      process: () => ({ pid: 424242 }),
+      close: vi.fn(async () => undefined),
+      windows: () => [],
+      firstWindow: vi.fn(() => {
+        queueMicrotask(() => controller.abort(reason));
+        return new Promise<never>(() => undefined);
+      }),
+    };
 
-  const result = await captureWithController(controller, application, [
-    { step_id: "settle", kind: "wait", duration_ms: 10 },
-  ]);
+    const result = await captureWithController(controller, application, [
+      { step_id: "settle", kind: "wait", duration_ms: 10 },
+    ]);
 
-  expect(application.firstWindow).toHaveBeenCalledOnce();
-  expect(application.close).toHaveBeenCalledOnce();
-  expect(cleanupSpies.some((spy) => spy.mock.calls.length > 0)).toBe(true);
-  if (result.ok) throw new Error("Expected the capture to be cancelled");
-  expect(result.error).toMatchObject({
-    _tag: "BrowserObservationError",
-    reason: "cancelled",
-    partialObservation: {
-      kind: "electron-active-observation",
-      capture: {
-        actions: [{ step_id: "settle", kind: "wait", status: "cancelled" }],
+    expect(application.firstWindow).toHaveBeenCalledOnce();
+    expect(application.close).toHaveBeenCalledOnce();
+    expect(cleanupSpies.some((spy) => spy.mock.calls.length > 0)).toBe(true);
+    if (result.ok) throw new Error("Expected the capture to be cancelled");
+    expect(result.error).toMatchObject({
+      _tag: "BrowserObservationError",
+      reason: "cancelled",
+      partialObservation: {
+        kind: "electron-active-observation",
+        capture: {
+          actions: [{ step_id: "settle", kind: "wait", status: "cancelled" }],
+        },
       },
-    },
-  });
-  expect(result.error.cause).toBe(reason);
-});
+    });
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.secondaryFailures.map(({ cause }) => cause)).toEqual(
+      finalRead === "Inspector closes" ? [inspectorFailure] : [],
+    );
+    if (finalRead === "Inspector closes")
+      expect(result.error.partialObservation).toMatchObject({
+        capture: {
+          limitations: expect.arrayContaining([
+            expect.stringContaining(
+              "Final Windows, metrics, IPC, and timeline state is unknown",
+            ),
+          ]),
+        },
+      });
+  },
+);
 
 it("records actions after a failed action as not executed and keeps the capture", async () => {
   stubVerifiedElectronCleanup();
@@ -979,8 +1056,7 @@ it("records actions after a failed action as not executed and keeps the capture"
   const click = vi.fn(async () => {
     throw new Error("strict mode violation");
   });
-  const waitForTimeout = vi.fn(async () => undefined);
-  const page = { locator: () => ({ click }), waitForTimeout };
+  const page = { locator: () => ({ click }) };
   const application = {
     process: () => ({ pid: 424242 }),
     close: vi.fn(async () => undefined),
@@ -1010,7 +1086,6 @@ it("records actions after a failed action as not executed and keeps the capture"
 
   if (!result.ok) throw result.error;
   expect(click).toHaveBeenCalledOnce();
-  expect(waitForTimeout).not.toHaveBeenCalled();
   expect(application.close).toHaveBeenCalledOnce();
   expect(result.value.actions).toEqual([
     {
@@ -1083,7 +1158,6 @@ it("observes an initial state read started after cancellation and rejected by cl
     const closed = new Promise<never>((_, reject) => {
       rejectReads = reject;
     });
-    // Plain functions keep spy bookkeeping from observing the abandoned read.
     const application = {
       process: () => ({ pid: 424242 }),
       evaluate: () => {
@@ -1182,7 +1256,6 @@ it("reports an expired final state grace period as the caller's cancellation", a
       electronVersion: "44.0.0",
       hookSnapshot: emptyHookSnapshot(),
     });
-    // The real final read reaches these evaluations, which never settle.
     const evaluate = vi.fn(() => {
       queueMicrotask(() => controller.abort(reason));
       return new Promise<never>(() => undefined);
@@ -1235,111 +1308,53 @@ const stubCompletedCapture = () => {
   );
 };
 
-it("cancels a completed capture when cancellation arrives during application close", async () => {
-  stubVerifiedElectronCleanup();
-  stubCompletedCapture();
-  const controller = new AbortController();
-  const reason = new Error("SIGTERM during close");
-  const application = {
-    process: () => ({ pid: 424242 }),
-    close: vi.fn(async () => {
-      controller.abort(reason);
-    }),
-    windows: () => [],
-  };
-
-  const result = await captureWithController(controller, application, []);
-
-  expect(application.close).toHaveBeenCalledOnce();
-  if (result.ok) throw new Error("Expected the capture to be cancelled");
-  expect(result.error).toMatchObject({
-    _tag: "BrowserObservationError",
-    reason: "cancelled",
-    partialObservation: {
-      kind: "electron-active-observation",
-      capture: { application: { electron_version: "44.0.0" } },
-    },
-  });
-  expect(result.error.cause).toBe(reason);
-});
-
-it("cancels a completed capture when cancellation arrives during process cleanup", async () => {
-  stubVerifiedElectronCleanup();
-  stubCompletedCapture();
-  const controller = new AbortController();
-  const reason = new Error("SIGTERM during process cleanup");
-  // POSIX cleanup owns the final sweep; Windows uses tree termination.
-  vi.spyOn(processOwnership, "cleanupOwnedProcessGroup").mockImplementation(
-    async () => {
-      controller.abort(reason);
-      return {
-        cleaned: true,
-        signaled: false,
-        unverified: [{ pid: 777, diagnostic: "command line unavailable" }],
+it.each(["transport", "process"] as const)(
+  "retains completed capture evidence when cancellation arrives during %s cleanup",
+  async (phase) => {
+    stubVerifiedElectronCleanup();
+    stubCompletedCapture();
+    const controller = new AbortController();
+    const reason = new Error(`cancel during ${phase} cleanup`);
+    if (phase === "process") {
+      const finishProcesses = async () => {
+        controller.abort(reason);
+        return {
+          cleaned: true as const,
+          signaled: false,
+          unverified: [{ pid: 777, diagnostic: "command line unavailable" }],
+        };
       };
-    },
-  );
-  vi.spyOn(processOwnership, "cleanupWindowsProcessTree").mockImplementation(
-    async () => {
-      controller.abort(reason);
-      return { cleaned: true, signaled: true };
-    },
-  );
-  const application = {
-    process: () => ({ pid: 424242 }),
-    close: vi.fn(async () => undefined),
-    windows: () => [],
-  };
+      vi.spyOn(processOwnership, "cleanupOwnedProcessGroup").mockImplementation(
+        finishProcesses,
+      );
+      vi.spyOn(
+        processOwnership,
+        "cleanupWindowsProcessTree",
+      ).mockImplementation(finishProcesses);
+    }
+    const application = {
+      process: () => ({ pid: 424242 }),
+      close: vi.fn(async () => {
+        if (phase === "transport") controller.abort(reason);
+      }),
+      windows: () => [],
+    };
 
-  const result = await captureWithController(controller, application, []);
+    const result = await captureWithController(controller, application, []);
 
-  if (result.ok) throw new Error("Expected the capture to be cancelled");
-  expect(result.error).toMatchObject({
-    _tag: "BrowserObservationError",
-    reason: "cancelled",
-    partialObservation: {
-      kind: "electron-active-observation",
-      capture: { application: { electron_version: "44.0.0" } },
-    },
-  });
-  expect(result.error.cause).toBe(reason);
-});
-
-it("keeps cleanup failure precedence over cancellation observed during cleanup", async () => {
-  stubVerifiedElectronCleanup();
-  stubCompletedCapture();
-  const controller = new AbortController();
-  const failed = async () => {
-    controller.abort(new Error("SIGTERM during process cleanup"));
-    return { cleaned: false as const, reason: "process group still alive" };
-  };
-  vi.spyOn(processOwnership, "cleanupOwnedProcessGroup").mockImplementation(
-    failed,
-  );
-  vi.spyOn(processOwnership, "cleanupWindowsProcessTree").mockImplementation(
-    failed,
-  );
-  const application = {
-    process: () => ({ pid: 424242 }),
-    close: vi.fn(async () => undefined),
-    windows: () => [],
-  };
-
-  const result = await captureWithController(controller, application, []);
-
-  if (result.ok) throw new Error("Expected cleanup to fail");
-  expect(result.error).toMatchObject({
-    cleanupIncomplete: true,
-    partialObservation: {
-      kind: "electron-active-observation",
-      capture: { application: { cleanup: "unverified" } },
-    },
-  });
-  expect(result.error.cleanupPrimary).toMatchObject({
-    _tag: "BrowserObservationError",
-    reason: "cancelled",
-  });
-});
+    expect(application.close).toHaveBeenCalledOnce();
+    if (result.ok) throw new Error("Expected the capture to be cancelled");
+    expect(result.error).toMatchObject({
+      _tag: "BrowserObservationError",
+      reason: "cancelled",
+      partialObservation: {
+        kind: "electron-active-observation",
+        capture: { application: { electron_version: "44.0.0" } },
+      },
+    });
+    expect(result.error.cause).toBe(reason);
+  },
+);
 
 it.each(["process", "transport"] as const)(
   "preserves cancellation that preceded a %s cleanup failure",
@@ -1430,7 +1445,11 @@ it.each(["process", "transport", "both"] as const)(
           ReturnType<typeof import("playwright-core")._electron.launch>
         >,
     );
-    const provider = new PlaywrightElectronActiveProvider({}, launch);
+    const provider = new PlaywrightElectronActiveProvider(
+      {},
+      launch,
+      enabledFuseImage,
+    );
     const input = {
       ...electronActiveObservationInputSchema.parse({
         executable_path: process.execPath,
@@ -1508,6 +1527,7 @@ it.each(["process", "transport"] as const)(
         application as unknown as Awaited<
           ReturnType<typeof import("playwright-core")._electron.launch>
         >,
+      enabledFuseImage,
     );
     try {
       const result = await provider.capture(
@@ -1528,6 +1548,12 @@ it.each(["process", "transport"] as const)(
       expect(result.error.cleanupPrimary?.cause).toBe(reason);
       expect(result.error.partialObservation).toMatchObject({
         kind: "electron-active-observation",
+        capture: {
+          application: {
+            cleanup:
+              phase === "process" ? "unverified" : "terminated-owned-process",
+          },
+        },
       });
       denied = false;
       await provider.close();

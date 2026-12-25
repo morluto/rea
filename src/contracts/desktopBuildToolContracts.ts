@@ -130,13 +130,11 @@ const witnessRecord = z.strictObject({
   ]),
 });
 
-/** Session tools that keep an agentenv computer up and forward computer-use actions to it while an environment is built. */
 export const DESKTOP_BUILD_TOOL_CONTRACTS = [
   {
     name: "start_build_computer",
     ...toolContractMetadata(
       "start_build_computer",
-      // Builds and boots a container that installs and runs the requested app.
       toolEffects({
         mutatesSession: true,
         writesFilesystem: true,
@@ -187,7 +185,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "act_on_build_computer",
     ...toolContractMetadata(
       "act_on_build_computer",
-      // Drives the app through the computer's driver on a loopback port.
       toolEffects({
         mutatesSession: true,
         accessesNetwork: true,
@@ -238,7 +235,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "start_build_capture",
     ...toolContractMetadata(
       "start_build_capture",
-      // Downloads package lists and launches the app inside the computer.
       toolEffects({
         mutatesSession: true,
         launchesProcess: true,
@@ -307,7 +303,7 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
       }),
     ),
     kind: "application",
-    description: `Checkpoint the running capture under a unique name; returns acknowledged counts and up to ${String(MAX_ACKNOWLEDGED_FILES)} changed files. Files named by window titles rank first, then state_paths/open files, with caches last. Mark ${SEED_CHECKPOINT} after saving the seed and ${END_CHECKPOINT} after saving the first change. For later tasks, build on the preceding change and mark ${END_CHECKPOINT}-<task name>; mark near-<task name> after saving a near miss that must fail one task check. Duplicate names are refused.`,
+    description: `Checkpoint the running capture under a unique name; returns acknowledged counts and up to ${String(MAX_ACKNOWLEDGED_FILES)} changed files. Files named by window titles rank first, then state_paths/open files, with caches last. Mark ${SEED_CHECKPOINT} after saving the seed and ${END_CHECKPOINT} after saving the first change. For later tasks, build on the preceding change and mark ${END_CHECKPOINT}-<task name>; mark near-<task name> after saving a near miss that must fail one task check. If cancelled while saving the optional screenshot, retry the same name to recover its acknowledgement. Repeating a reported name is refused.`,
     inputSchema: z.strictObject({
       computer_id: computerId,
       name: buildCheckpointNameSchema,
@@ -349,7 +345,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "stop_build_capture",
     ...toolContractMetadata(
       "stop_build_capture",
-      // Closes the app and drafts the task with REA inside the computer.
       toolEffects({
         mutatesSession: true,
         launchesProcess: true,
@@ -401,7 +396,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "export_build_environment",
     ...toolContractMetadata(
       "export_build_environment",
-      // Runs the task's readers, commands the task names, on the captured files.
       toolEffects({
         mutatesSession: true,
         writesFilesystem: true,
@@ -412,7 +406,7 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
       }),
     ),
     kind: "application",
-    description: `Export the stopped capture and given tasks as an agentenv app bundle, seeded at ${SEED_CHECKPOINT}. Each task uses its selected end checkpoint (${END_CHECKPOINT} by default) and its captured near-<task name> when present. The bundle's eval lists every task; verified files are copied to a new/empty host directory. Refuses publication if names or contents contain declared secrets, including UTF-16/hex/base64/URL/gzip forms; errors identify handles and files. ${secrets.WITHHELD_EXPORT_DESCRIPTION} A check already passing on the seed or a near miss passing every check refuses the whole export, naming the task and reason. Witness each task on a fresh computer with start_build_computer and check_build_task.`,
+    description: `Export the stopped capture and given tasks as an agentenv app bundle, seeded at ${SEED_CHECKPOINT}. Each task uses its selected end checkpoint (${END_CHECKPOINT} by default) and its captured near-<task name> when present. The bundle's eval lists every task; verified files are copied to a new/empty host directory. Refuses publication if names or contents contain declared secrets, including UTF-16, hex, base64, URL, and gzip forms, and each stored or deflate member of a zip file. While a secret is declared, refuses a zip it cannot read, and an xz, zstd, bzip2, or 7z seed file, because the scan does not open them. With no declared secret, the export does not inspect archives. Errors identify handles and files. ${secrets.WITHHELD_EXPORT_DESCRIPTION} A check already passing on the seed or a near miss passing every check refuses the whole export, naming the task and reason. Witness each task on a fresh computer with start_build_computer and check_build_task.`,
     inputSchema: z.strictObject({
       computer_id: computerId,
       tasks: z
@@ -454,7 +448,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
         ),
       seed_files: strings,
       scrubbed_files: strings,
-      // gzip seeds compressed again only to clear their headers, their documents as captured.
       recompressed_files: strings,
       unscrubbed_files: strings,
       limitations: strings,
@@ -483,7 +476,6 @@ export const DESKTOP_BUILD_TOOL_CONTRACTS = [
     name: "check_build_task",
     ...toolContractMetadata(
       "check_build_task",
-      // A witness stage records the display, runs the task's readers or the bundle's judge, and writes its record here.
       toolEffects({
         mutatesSession: true,
         writesFilesystem: true,

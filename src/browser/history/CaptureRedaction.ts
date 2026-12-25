@@ -1,5 +1,6 @@
+import { recordedJsonNumber } from "../../domain/exactJsonNumber.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
-import { isSafeNumber, type LosslessNumber } from "lossless-json";
+import type { LosslessNumber } from "lossless-json";
 import type { WebNetworkCaptureRecord } from "../../domain/webNetworkCapture.js";
 import { parseRecordedTransportUrl } from "../../domain/recordedTransportUrl.js";
 import {
@@ -11,7 +12,6 @@ import {
 
 type Redaction = WebNetworkCaptureRecord["redactions"][number];
 type TransportUrlContext = { readonly credentialBaseUrl?: string };
-/** Match an ASCII header name without allocating a potentially enormous line. */
 export const isCaptureCredentialHeaderBytes = (
   bytes: Uint8Array,
   start: number,
@@ -33,7 +33,6 @@ export const isCaptureCredentialHeaderBytes = (
   return false;
 };
 
-/** Literal redaction and structural authentication exclusions preserve unrelated local evidence. */
 export class CaptureRedaction {
   readonly redactions: Redaction[] = [];
   readonly #sensitiveByteValues: readonly Buffer[];
@@ -51,7 +50,6 @@ export class CaptureRedaction {
     this.#sensitiveByteValues = explicitUtf8Spellings(sensitiveValues);
   }
 
-  /** Preserve exact text unless explicitly sensitive or known transport URL userinfo. */
   text(
     value: string,
     pointer: string,
@@ -67,8 +65,10 @@ export class CaptureRedaction {
       }
     }
     if (
-      explicitValuesOccurIn(value, this.sensitiveValues) ||
-      explicitValuesOccurIn(result, this.sensitiveValues)
+      this.sensitiveValues.length > 0 &&
+      (explicitValuesOccurIn(value, this.sensitiveValues) ||
+        (result !== value &&
+          explicitValuesOccurIn(result, this.sensitiveValues)))
     ) {
       this.redactions.push({ pointer, reason: "explicit-sensitive-value" });
       return null;
@@ -76,29 +76,24 @@ export class CaptureRedaction {
     return result;
   }
 
-  /** Remove a credential field's value without retaining its digest or encoded form. */
   credential(pointer: string): null {
     this.redactions.push({ pointer, reason: "transport-credential" });
     return null;
   }
 
-  /** Check both retained spellings before projecting a producer JSON number. */
   number(
     value: LosslessNumber,
     pointer: string,
-    redact = true,
   ): { reported: number | null; literal: string } | null {
-    const reported = isSafeNumber(value.value) ? Number(value.value) : null;
+    const reported = recordedJsonNumber(value.value);
     if (
-      redact &&
-      (this.text(value.value, pointer) === null ||
-        (reported !== null && this.text(String(reported), pointer) === null))
+      this.text(value.value, pointer) === null ||
+      (reported !== null && this.text(String(reported), pointer) === null)
     )
       return null;
     return { reported, literal: value.value };
   }
 
-  /** Known HAR credential surfaces; unknown extensions are ordinary caller-selected evidence. */
   harCredential(
     pointer: string,
     parent: Readonly<Record<string, unknown>>,
@@ -111,7 +106,6 @@ export class CaptureRedaction {
     );
   }
 
-  /** Only actual request/redirect fields and known transport header URLs declare URL semantics. */
   harTransportUrl(
     pointer: string,
     parent?: Readonly<Record<string, unknown>>,
@@ -132,7 +126,6 @@ export class CaptureRedaction {
       : undefined;
   }
 
-  /** Preserve bytes unless an explicitly declared UTF-8 literal occurs in them. */
   sensitiveBytes(bytes: Buffer): boolean {
     return this.#sensitiveByteValues.some((value) => bytes.includes(value));
   }
@@ -144,5 +137,4 @@ import { isRecord } from "../../kernel/isRecord.js";
 export const capturePointer = (parent: string, key: string): string =>
   `${parent}/${escapeJsonPointerToken(key)}`;
 
-/** Structural record guard does not duck-type number/byte sidecar markers. */
 export const captureObject = isRecord;

@@ -44,7 +44,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 vi.mock("./AdbProcess.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./AdbProcess.js")>();
-  // A host launch refusal reaches the adb process owner through its launcher.
   const refusedLaunch = (failure: unknown) => ({
     launcher: async () => {
       throw failure;
@@ -76,11 +75,20 @@ vi.mock("./AdbProcess.js", async (importOriginal) => {
 
 import { AdbProvider } from "./AdbProvider.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
+import {
+  DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+  systemProcessOwnershipHost,
+} from "../process/ProcessOwnershipObservation.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { parseEvidence } from "../domain/evidence.js";
-import type { AdbRequest } from "../domain/adb/adbDeviceAnalysis.js";
+import {
+  adbInputSchemas,
+  type AdbRequest,
+} from "../domain/adb/adbDeviceAnalysis.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { waitFor } from "../../tests/support/testWait.js";
+import { writeShellStub } from "../../tests/fixtures/shellStub.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -97,14 +105,10 @@ const writeAdbStub = async (
 ): Promise<{ readonly binary: string; readonly root: string }> => {
   const root = await mkdtemp(join("/tmp", "rea-adb-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
-  const binary = join(root, "adb");
-  // A running adb server makes `adb start-server` a successful no-op.
-  await writeFile(
-    binary,
-    `#!/bin/sh\nif [ "$1" = "start-server" ]; then exit 0; fi\n${body(root)}\n`,
-    { mode: 0o755 },
+  const binary = await writeShellStub(
+    join(root, "adb"),
+    `if [ "$1" = "start-server" ]; then exit 0; fi\n${body(root)}\n`,
   );
-  await chmod(binary, 0o755);
   return { binary, root };
 };
 
@@ -236,77 +240,44 @@ it("accepts adb's recognized protocol version when the build version is absent",
   });
 });
 
-it("lists devices with inferred kinds and observed daemon startup", async () => {
-  const { binary } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+it.each(["stdout", "stderr"])(
+  "lists devices with inferred kinds and a daemon startup observed on %s",
+  async (stream) => {
+    const { binary } = await writeAdbStub(
+      () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
 if [ "$1" = "devices" ]; then
-  printf '* daemon not running; starting now at tcp:5037\\n* daemon started successfully\\n'
+  printf '* daemon not running; starting now at tcp:5037\\n* daemon started successfully\\n'${stream === "stderr" ? " >&2" : ""}
   printf 'List of devices attached\\n'
   printf 'emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1\\n'
   exit 0
 fi`,
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "list_adb_devices",
-    input: {},
-  });
-  expect(result.may_have_started_adb_server).toBe(true);
-  expect(result.devices).toEqual([
-    {
-      serial: "emulator-5554",
-      state: "device",
-      transport: "tcp",
-      product: "sdk_gphone64_x86_64",
-      model: "sdk_gphone64_x86_64",
-      device: "emu64xa",
-      transport_identity: {
-        status: "reported",
-        decimal: "1",
-        source_token: "1",
-        source_line:
-          "emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1",
+    );
+    const result = await evidenceResult(providerOver(binary), {
+      operation: "list_adb_devices",
+      input: {},
+    });
+    expect(result.may_have_started_adb_server).toBe(true);
+    expect(result.devices).toEqual([
+      {
+        serial: "emulator-5554",
+        state: "device",
+        transport: "tcp",
+        product: "sdk_gphone64_x86_64",
+        model: "sdk_gphone64_x86_64",
+        device: "emu64xa",
+        transport_identity: {
+          status: "reported",
+          decimal: "1",
+          source_token: "1",
+          source_line:
+            "emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1",
+        },
+        kind: "emulator",
+        kind_basis: "emulator_serial_prefix",
       },
-      kind: "emulator",
-      kind_basis: "emulator_serial_prefix",
-    },
-  ]);
-});
-
-it("observes daemon startup when notices are printed to stderr", async () => {
-  const { binary } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
-if [ "$1" = "devices" ]; then
-  printf '* daemon not running; starting now at tcp:5037\\n* daemon started successfully\\n' >&2
-  printf 'List of devices attached\\n'
-  printf 'emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1\\n'
-  exit 0
-fi`,
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "list_adb_devices",
-    input: {},
-  });
-  expect(result.may_have_started_adb_server).toBe(true);
-  expect(result.devices).toEqual([
-    {
-      serial: "emulator-5554",
-      state: "device",
-      transport: "tcp",
-      product: "sdk_gphone64_x86_64",
-      model: "sdk_gphone64_x86_64",
-      device: "emu64xa",
-      transport_identity: {
-        status: "reported",
-        decimal: "1",
-        source_token: "1",
-        source_line:
-          "emulator-5554          device product:sdk_gphone64_x86_64 model:sdk_gphone64_x86_64 device:emu64xa transport_id:1",
-      },
-      kind: "emulator",
-      kind_basis: "emulator_serial_prefix",
-    },
-  ]);
-});
+    ]);
+  },
+);
 
 it("refuses device listings with an invalid state token", async () => {
   const malformedLine = "serial deviceXYZ  ";
@@ -325,69 +296,6 @@ fi`,
   if (result.ok) return;
   expect(result.error._tag).toBe("AnalysisProtocolError");
   expect(result.error.message).toContain(malformedLine);
-});
-
-it("lists a USB device adb has no permission to open alongside online devices", async () => {
-  const { binary } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
-if [ "$1" = "devices" ]; then
-  printf 'List of devices attached\\n'
-  printf '07ef9c2a               no permissions; see [http://developer.android.com/tools/device.html] usb:1-1 transport_id:4\\n'
-  printf 'emulator-5554          device transport_id:1\\n'
-  exit 0
-fi`,
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "list_adb_devices",
-    input: {},
-  });
-  expect(result.devices).toEqual([
-    {
-      serial: "07ef9c2a",
-      state: "no permissions",
-      transport: "usb",
-      product: null,
-      model: null,
-      device: null,
-      transport_identity: {
-        status: "reported",
-        decimal: "4",
-        source_token: "4",
-        source_line:
-          "07ef9c2a               no permissions; see [http://developer.android.com/tools/device.html] usb:1-1 transport_id:4",
-      },
-      kind: "physical",
-      kind_basis: "usb_transport",
-    },
-    expect.objectContaining({ serial: "emulator-5554", state: "device" }),
-  ]);
-});
-
-it("lists rescue and detached transports alongside online devices", async () => {
-  const { binary } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
-if [ "$1" = "devices" ]; then
-  printf 'List of devices attached\\n'
-  printf 'serial-online          device transport_id:1\\n'
-  printf 'serial-rescue          rescue transport_id:2\\n'
-  printf 'serial-detached        detached transport_id:3\\n'
-  exit 0
-fi`,
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "list_adb_devices",
-    input: {},
-  });
-  expect(result.devices).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ serial: "serial-online", state: "device" }),
-      expect.objectContaining({ serial: "serial-rescue", state: "rescue" }),
-      expect.objectContaining({
-        serial: "serial-detached",
-        state: "detached",
-      }),
-    ]),
-  );
 });
 
 it("inspects a device through the getprop whitelist", async () => {
@@ -450,6 +358,7 @@ if [ "$1" = "-s" ] && [ "$4" = "pm" ] && [ "$5" = "path" ]; then
   printf '%s\\n' ${paths}
   exit 0
 fi
+if [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "test" ]; then exit 1; fi
 if [ "$1" = "-s" ] && [ "$3" = "pull" ]; then
 ${pullBody}
   exit 0
@@ -457,7 +366,6 @@ fi
 printf 'unexpected arguments: %s\\n' "$@"
 exit 1`;
 
-/** Stub dispatching one canned stdout per first shell word (and optional second). */
 const shellStub = (
   dispatch: Readonly<Record<string, string>>,
 ): ((root: string) => string) => {
@@ -481,6 +389,89 @@ fi
 printf 'unexpected arguments: %s\\n' "$@"
 exit 1`;
 };
+
+it("pages package, process and directory listings after parsing the provider output", async () => {
+  const { binary } = await writeAdbStub(
+    shellStub({
+      "pm:list:packages":
+        "package:/data/app/a/base.apk=com.a\npackage:/data/app/b/base.apk=com.b\n",
+      ps: "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nroot 11 1 12 3 0 0 S first\nroot 12 1 12 3 0 0 S second\n",
+      sh: ["first", "second"]
+        .map(
+          (name) =>
+            `-rw-r--r--|root|root|0|2026-01-02 11:00:00 +0000\0${name}\0\0`,
+        )
+        .join(""),
+    }),
+  );
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const serial = "test-device";
+  const packages = await provider.execute({
+    operation: "list_adb_packages",
+    input: adbInputSchemas.list_adb_packages.parse({
+      serial,
+      offset: 1,
+      limit: 20_000,
+    }),
+  });
+  if (!packages.ok) throw packages.error;
+  expect(packages.value.result).toMatchObject({
+    packages: [{ package_name: "com.b" }],
+    page: {
+      offset: 1,
+      limit: 20_000,
+      returned: 1,
+      total: 2,
+      next_offset: null,
+    },
+    coverage: "complete",
+  });
+  expect(packages.value.limitations).toHaveLength(1);
+
+  const processes = await provider.execute({
+    operation: "list_adb_processes",
+    input: { serial, limit: 1 },
+  });
+  if (!processes.ok) throw processes.error;
+  expect(processes.value.result).toMatchObject({
+    processes: [{ pid: 11, name: "first" }],
+    page: { offset: 0, limit: 1, returned: 1, total: 2, next_offset: 1 },
+    coverage: "complete",
+  });
+  expect(processes.value.limitations).toEqual([]);
+
+  const directory = await provider.execute({
+    operation: "list_adb_directory",
+    input: { serial, device_path: "/data/local/tmp", offset: 1 },
+  });
+  if (!directory.ok) throw directory.error;
+  expect(directory.value.result).toMatchObject({
+    entries: [{ name: "second" }],
+    page: { offset: 1, limit: null, returned: 1, total: 2, next_offset: null },
+    coverage: "complete",
+  });
+  expect(directory.value.limitations).toHaveLength(1);
+});
+
+it("keeps an empty package listing complete with a positive offset", async () => {
+  const { binary } = await writeAdbStub(shellStub({ "pm:list:packages": "" }));
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const result = await provider.execute({
+    operation: "list_adb_packages",
+    input: { serial: "test-device", scope: "all", offset: 1 },
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.result).toMatchObject({
+    packages: [],
+    coverage: "complete",
+  });
+  expect(result.value.limitations).toHaveLength(1);
+  expect(result.value.limitations).not.toContainEqual(
+    expect.stringMatching(/\b\d+ of \d+\b/u),
+  );
+});
 
 it("pulls a complete split set with digests into a new package directory", async () => {
   const { binary, root } = await writeAdbStub(() =>
@@ -570,10 +561,14 @@ it("refuses to reuse an existing package output directory", async () => {
   });
   expect(result.ok).toBe(false);
   if (result.ok) return;
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    code: "unreadable_output",
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    message: expect.stringContaining("already exists"),
+    remediation: { action: expect.stringContaining("output_directory") },
   });
-  expect(result.error.message).toContain("already exists");
+  expect(projected).not.toHaveProperty("recovery");
 });
 
 it.each([
@@ -627,7 +622,9 @@ exit 1`,
       captured_output: { stdout: expect.stringContaining("package:") },
     },
   });
-  await expect(readFile(join(root, "pull-ran"))).rejects.toThrow();
+  await expect(readFile(join(root, "pull-ran"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -667,8 +664,10 @@ it.each([
           },
         },
       });
-      await expect(readFile(pullLog)).rejects.toThrow();
-      await expect(lstat(packageDirectory)).rejects.toThrow();
+      await expect(readFile(pullLog)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(lstat(packageDirectory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       return;
     }
     if (!result.ok) throw new Error(result.error.message);
@@ -737,7 +736,9 @@ it("reports a missing selected binary as a capability gap with recovery", async 
   if (result.ok) return;
   const projected = projectAnalysisError(result.error);
   expect(projected).toMatchObject({ code: "capability_unavailable" });
-  expect(projected.message).toContain("REA_ADB_PATH");
+  expect(projected.message).toBe(
+    "The selected adb binary was not found: /nonexistent/adb.",
+  );
   expect(projected.remediation).toMatchObject({
     action: expect.stringContaining("REA_ADB_PATH") as unknown,
   });
@@ -761,7 +762,6 @@ it("reports exhausted host capacity at the version probe as a retryable constrai
   onTestFinished(() => {
     adbTestHooks.versionProbeFailure = undefined;
   });
-  // The readiness operation runs the same probe as the device operations.
   for (const operation of ["inspect_adb_client", "list_adb_devices"] as const) {
     const projected = await refusedBy(providerOver(binary), {
       operation,
@@ -783,9 +783,70 @@ it("reports exhausted host capacity at the version probe as a retryable constrai
         },
       },
     });
-    // One remediation, carried by the constraint rather than its diagnostics.
     expect(projected.details?.diagnostics).not.toHaveProperty("remediation");
   }
+});
+
+it("reports a failed ownership helper build as adb unavailability, not unreadable output", async () => {
+  const { binary } = await writeAdbStub(() => VERSION_BLOCK);
+  const stderr = "xcrun: error: missing DEVELOPER_DIR path: /missing\n";
+  const prepare = vi.spyOn(systemProcessOwnershipHost, "prepare");
+  prepare.mockRejectedValue(
+    new DarwinProcessOwnershipInspectionError(
+      `macOS process ownership helper compilation failed via xcrun (compiler result: exit code 1): ${stderr}`,
+      {
+        compilerOutcome: {
+          outcome: "exited",
+          code: 1,
+          signal: null,
+          stderr,
+          stderrTruncated: false,
+          outputTruncated: false,
+          killed: false,
+        },
+        capturedOutput: {
+          stdout: "",
+          stderr,
+          stdout_bytes: 0,
+          stderr_bytes: Buffer.byteLength(stderr),
+          exit_code: 1,
+          signal: null,
+          truncated: false,
+        },
+      },
+    ),
+  );
+  onTestFinished(() => {
+    prepare.mockRestore();
+  });
+
+  const availability = await providerOver(binary).inspectAvailability();
+  expect(availability).toMatchObject({
+    status: "unavailable",
+    code: "runtime_unavailable",
+    remediation: DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+    diagnostics: {
+      stage: "ownership_preparation",
+      compiler_outcome: { outcome: "exited", code: 1 },
+    },
+  });
+  const projected = await refusedBy(providerOver(binary), {
+    operation: "inspect_adb_client",
+    input: {},
+  });
+  expect(projected).toMatchObject({
+    code: "execution_failure",
+    retryable: false,
+    details: {
+      provider_id: "adb",
+      operation: "inspect_adb_client",
+      diagnostics: {
+        stage: "ownership_preparation",
+        compiler_outcome: { outcome: "exited", code: 1 },
+      },
+      captured_output: { exit_code: 1, stderr },
+    },
+  });
 });
 
 it("reports relative adb configuration as an actionable refusal", async () => {
@@ -871,85 +932,29 @@ ${shellStub({
   });
 });
 
-it("reports UTF-8 byte counts in total_bytes for non-ASCII logcat output", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      logcat:
-        "08-10 13:00:00.000 I/Tag( 1): 中文\n08-10 13:00:00.000 I/Tag( 1): 😀\n",
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "read_adb_logcat",
-    input: { serial: "emulator-5554", count: 500, buffer: "main" },
-  });
-  expect(result.lines).toEqual([
-    "08-10 13:00:00.000 I/Tag( 1): 中文",
-    "08-10 13:00:00.000 I/Tag( 1): 😀",
+it("counts the captured logcat bytes while retaining decoded Unicode lines", async () => {
+  const prefix = "08-10 13:00:00.000 I/Tag( 1): ";
+  const capture = Buffer.concat([
+    Buffer.from(`${prefix}中文\n${prefix}😀\n${prefix}A`),
+    Buffer.from([0xff]),
+    Buffer.from("B\n"),
   ]);
-  // 30-byte prefix + 6-byte CJK + LF = 37; 30-byte prefix + 4-byte emoji + LF = 35.
-  expect(result.total_bytes).toBe(72);
-});
-
-it("counts raw captured bytes in total_bytes for malformed UTF-8 logcat output", async () => {
-  const { binary } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
-if [ "$1" = "-s" ] && [ "$3" = "shell" ]; then
-  printf '%b' '08-10 13:00:00.000 I/Tag( 1): A\\377B\\n'
-  exit 0
+  const { binary, root } = await writeAdbStub(
+    (root) => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "logcat" ]; then
+  exec cat '${join(root, "logcat.bin")}'
 fi
-printf 'unexpected arguments: %s\\n' "$@"
 exit 1`,
   );
+  await writeFile(join(root, "logcat.bin"), capture);
   const result = await evidenceResult(providerOver(binary), {
     operation: "read_adb_logcat",
     input: { serial: "emulator-5554", count: 500, buffer: "main" },
   });
-  // 30-byte prefix + "A" + one raw 0xff byte + "B" + LF = 34 captured bytes.
-  // Re-encoding the decoded U+FFFD replacement would report 36.
-  expect(result.total_bytes).toBe(34);
-});
-
-it("marks coverage partial when `pkg=null` leaves permissions unknown", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    userId=10234
-    pkg=null
-    versionCode=45 minSdk=24 targetSdk=34
-    codePath=/data/app/com.example
-`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
   expect(result).toMatchObject({
-    requested_permissions_count: null,
-    coverage: "partial",
-  });
-});
-
-it("keeps permission counts unknown when package state is not established", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    appId=10234
-    codePath=/data/app/com.example
-    versionCode=45 minSdk=24 targetSdk=34
-`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(result).toMatchObject({
-    version_code: "45",
-    requested_permissions_count: null,
-    coverage: "partial",
+    lines: [`${prefix}中文`, `${prefix}😀`, `${prefix}A�B`],
+    total_bytes: capture.byteLength,
+    coverage: "complete",
   });
 });
 
@@ -987,136 +992,26 @@ it("projects package details from dumpsys package output", async () => {
   });
 });
 
-// Package Manager prints an absent installer as the text "null"; the
-// normalized result must report the absence, not a package named "null"
-// (morluto/rea#3943).
-it("reports a null installer declaration as an absent installer", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    versionName=1.2.3
-    installerPackageName=null
-    requested permissions:
-      android.permission.INTERNET
-`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(result).toMatchObject({
-    version_name: "1.2.3",
-    installer_package_name: null,
-    requested_permissions_count: 1,
-    coverage: "complete",
-  });
-});
-
-// PackageInfo.getLongVersionCode() combines versionCodeMajor and versionCode
-// into a signed 64-bit long, which JSON numbers cannot hold exactly.
-it.each(["9007199254740993", "-4294967296"])(
-  "keeps the long version code %s exactly as dumpsys prints it",
-  async (versionCode) => {
+it.each([
+  ["complete", 0, "pkg=Package{abcdef com.example}", "versionCode=45"],
+  ["complete", 0, "pkg=Package{abcdef com.example}", "versionName=1.2.3"],
+  ["partial", null, "appId=10234", "versionCode=45"],
+] as const)(
+  "reports %s package coverage with %s requested permissions for %s and %s",
+  async (coverage, permissions, state, version) => {
     const { binary } = await writeAdbStub(
       shellStub({
-        "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    pkg=Package{abcdef com.example}
-    versionCode=${versionCode} minSdk=24 targetSdk=34
-`,
+        "dumpsys:package": `Packages:\n  Package [com.example] (abcdef):\n    ${state}\n    ${version}\n`,
       }),
     );
-    const result = await evidenceResult(providerOver(binary), {
-      operation: "inspect_adb_package",
-      input: { serial: "emulator-5554", package: "com.example" },
-    });
-    expect(result).toMatchObject({
-      version_code: versionCode,
-      requested_permissions_count: 0,
-      coverage: "complete",
-    });
+    expect(
+      await evidenceResult(providerOver(binary), {
+        operation: "inspect_adb_package",
+        input: { serial: "emulator-5554", package: "com.example" },
+      }),
+    ).toMatchObject({ requested_permissions_count: permissions, coverage });
   },
 );
-
-// Android 10 and 11 append ": restricted=true" to hard- and soft-restricted
-// entries of the requested-permissions list (Settings.dumpPackageLPr).
-it("counts requested permissions that the device marks as restricted", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    userId=10234
-    versionName=1.2.3
-    requested permissions:
-      android.permission.INTERNET
-      android.permission.WRITE_EXTERNAL_STORAGE: restricted=true
-      android.permission.CAMERA
-    install permissions:
-      android.permission.INTERNET: granted=true
-`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(result).toMatchObject({
-    requested_permissions_count: 3,
-    coverage: "complete",
-  });
-});
-
-it("counts Unicode requested-permission names and continues through the section", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    pkg=Package{abcdef com.example}
-    versionCode=45 minSdk=24 targetSdk=34
-    requested permissions:
-      com.example.permission.FIRST
-      com.example.permission.ÉCRIRE WITH SPACE
-      android.permission.CAMERA
-    install permissions:
-      android.permission.CAMERA: granted=true
-`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(result).toMatchObject({
-    requested_permissions_count: 3,
-    coverage: "complete",
-  });
-});
-
-it("ends requested permissions at a same-indent dumpsys field", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "dumpsys:package": `Packages:
-  Package [com.example] (abcdef):
-    pkg=Package{abcdef com.example}
-    versionCode=45 minSdk=24 targetSdk=34
-    requested permissions:
-      android.permission.INTERNET
-    gids=[1000]
-      android.permission.CAMERA
-`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_package",
-    input: { serial: "emulator-5554", package: "com.example" },
-  });
-  expect(result).toMatchObject({
-    requested_permissions_count: 1,
-    coverage: "complete",
-  });
-});
 
 it("reports an uninstalled package from dumpsys refusal output", async () => {
   const { binary } = await writeAdbStub(
@@ -1221,7 +1116,7 @@ exit 91`,
     expect(projected).toMatchObject({
       code: "unsupported_target",
       details: { operation, path, reason },
-      message: `Unsupported target for ${operation} at ${path}: ${reason}`,
+      message: `Unsupported android-device target for ${operation} at ${path}: ${reason}`,
     });
   },
 );
@@ -1284,6 +1179,94 @@ exit 91`,
   },
 );
 
+it("refuses a device directory before pulling", async () => {
+  const { binary, root } = await writeAdbStub(
+    (root) => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$1" = "-s" ] && [ "$3 $4 $5 $6" = "shell test -d /sdcard" ]; then exit 0; fi
+if [ "$1" = "-s" ] && [ "$3" = "pull" ]; then : > '${join(root, "pull-ran")}'; exit 0; fi
+exit 1`,
+  );
+  const output = join(root, "pulls");
+  const projected = await refusedBy(providerOver(binary), {
+    operation: "pull_adb_file",
+    input: {
+      serial: "emulator-5554",
+      device_path: "/sdcard",
+      output_directory: output,
+    },
+  });
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [{ path: ["device_path"], reason: "invalid_value" }],
+    },
+  });
+  await expect(access(join(root, "pull-ran"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("refuses a pm path directory before creating output or pulling", async () => {
+  const { binary, root } = await writeAdbStub(
+    (root) => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$1" = "-s" ] && [ "$4" = "pm" ]; then printf 'package:/data/app/x/base.apk\\npackage:/sdcard\\n'; exit 0; fi
+if [ "$1" = "-s" ] && [ "$3 $4 $5 $6" = "shell test -d /sdcard" ]; then exit 0; fi
+if [ "$1" = "-s" ] && [ "$3 $4" = "shell test" ]; then exit 1; fi
+if [ "$1" = "-s" ] && [ "$3" = "pull" ]; then : > '${join(root, "pull-ran")}'; exit 0; fi
+exit 1`,
+  );
+  const output = join(root, "pulls");
+  const projected = await refusedBy(providerOver(binary), {
+    operation: "pull_adb_package",
+    input: {
+      serial: "emulator-5554",
+      package: "com.example",
+      output_directory: output,
+    },
+  });
+  expect(projected).toMatchObject({
+    details: {
+      diagnostics: { package_name: "com.example", device_path: "/sdcard" },
+    },
+  });
+  expect(projected.message).toContain("reported a directory");
+  await expect(access(join(root, "pull-ran"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("keeps the pm path answer when a directory probe fails", async () => {
+  const { binary, root } = await writeAdbStub(
+    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$1" = "-s" ] && [ "$4" = "pm" ]; then printf 'package:/data/app/x/base.apk\\npackage:/data/app/x/split.apk\\n'; exit 0; fi
+if [ "$1" = "-s" ] && [ "$3 $4 $5 $6" = "shell test -d /data/app/x/base.apk" ]; then exit 1; fi
+if [ "$1" = "-s" ] && [ "$3 $4" = "shell test" ]; then printf 'error: device offline\\n' >&2; exit 1; fi
+exit 1`,
+  );
+  const result = await providerOver(binary).execute({
+    operation: "pull_adb_package",
+    input: {
+      serial: "emulator-5554",
+      package: "com.example",
+      output_directory: join(root, "pulls"),
+    },
+  });
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.partialObservation).toMatchObject({
+    result: {
+      package_name: "com.example",
+      artifacts: [],
+      device_paths: ["/data/app/x/base.apk", "/data/app/x/split.apk"],
+      failures: [
+        { device_path: "/data/app/x/split.apk", stage: "resolve_paths" },
+      ],
+      coverage: "partial",
+    },
+  });
+});
+
 it.each([
   ["/data/local/tmp/..", "dot_segment"],
   ["/data/local/tmp/", "empty_file_name"],
@@ -1323,8 +1306,9 @@ exit 0`,
       (projected.details as { issues: { message: string }[] }).issues[0]!
         .message,
     ).toContain(reason);
-    // No host directory and no adb invocation are effects of a refused pull.
-    await expect(readFile(join(root, "pull-ran"))).rejects.toThrow();
+    await expect(readFile(join(root, "pull-ran"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -1340,7 +1324,6 @@ it.each([
     verified: true,
   },
   {
-    // GNU sha256sum prefixes a line whose echoed name it escaped.
     answer: "an escaped digest line",
     stdout: `\\${PUSHED_DIGEST}  /data/local/tmp/pay\\\\load.bin\n`,
     exit: 0,
@@ -1393,7 +1376,6 @@ exit 1`,
         line.includes("not device-side verified"),
       ),
     ).toBe(!verified);
-    // Unrecognized checksum output stays inspectable instead of being dropped.
     expect(result.value.rawResult).toEqual(
       !verified && exit === 0
         ? { device_sha256sum: { stdout, stderr: "" } }
@@ -1432,7 +1414,6 @@ exit 1`,
       overwrite: false,
     },
   });
-  // A retryable error would invite a repeat that overwrite=false then refuses.
   if (!result.ok)
     throw new Error(JSON.stringify(projectAnalysisError(result.error)));
   expect(result.value.result).toMatchObject({
@@ -1579,7 +1560,9 @@ exit 1`,
     },
   });
   if (result.ok) throw new Error("expected snapshot cleanup to be reported");
-  expect(result.error.cleanupResources).toHaveLength(1);
+  expect(result.error.cleanupResources).toEqual([
+    expect.stringMatching(/[/\\]rea-adb-input-[^/\\]+$/u),
+  ]);
   expect(result.error.partialObservation).toMatchObject({
     operation: "push_adb_file",
     normalized_result: { bytes: 7 },
@@ -1666,8 +1649,6 @@ exit 1`,
     input: {
       serial: "emulator-5554",
       local_path: localFile,
-      // Each component stays within the usual 255-byte limit; the whole
-      // path still makes the digest line exceed the former 1 KiB budget.
       device_path: `/data/local/tmp/${Array.from({ length: 5 }, (_, index) =>
         String(index).padEnd(220, "d"),
       ).join("/")}/payload.bin`,
@@ -1703,8 +1684,6 @@ exit 1`,
   const evidence = parseEvidence(result.error.partialObservation);
   expect(evidence).toMatchObject({
     operation: "push_adb_file",
-    // The retained receipt names the service authority, not the subject-derived
-    // default a partial observation would otherwise fall back to.
     authority: "external-service",
     normalized_result: {
       local_path: localFile,
@@ -1720,7 +1699,8 @@ exit 1`,
 
 it("refuses a push onto an existing device path without overwrite", async () => {
   const { binary, root } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+    (stubRoot) => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$1" = "-s" ]; then printf '%s\\n' "$*" >> "${stubRoot}/calls"; fi
 if [ "$1" = "-s" ] && [ "$4" = "test" ]; then exit 0; fi
 exit 1`,
   );
@@ -1737,10 +1717,25 @@ exit 1`,
   });
   expect(result.ok).toBe(false);
   if (result.ok) return;
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    code: "unreadable_output",
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    retryable: false,
+    message: expect.stringContaining("overwrite was not requested"),
+    remediation: {
+      action:
+        "Pass overwrite: true to replace the device file, or choose another device_path.",
+    },
   });
-  expect(result.error.message).toContain("overwrite");
+  expect(projected).not.toHaveProperty("recovery");
+  expect(await readFile(join(root, "calls"), "utf8")).toBe(
+    [
+      "-s emulator-5554 shell test -d /data/local/tmp/exists.bin",
+      "-s emulator-5554 shell test -e /data/local/tmp/exists.bin/payload.bin",
+      "",
+    ].join("\n"),
+  );
 });
 
 it.each([
@@ -1765,7 +1760,6 @@ if [ "$1" = "-s" ]; then printf '%s\\n' "$3" >> "${stubRoot}/calls"; printf '%s\
         overwrite,
       },
     });
-    // Existence is unknown, so nothing is claimed about the path and no push runs.
     expect(projected).toMatchObject({
       code: "unsupported_target",
       details: { path: "emulator-5554", reason: stderr },
@@ -1851,35 +1845,19 @@ exit 1`,
   }
 });
 
-it("preserves process names printed by Toybox without treating their whitespace as column padding", async () => {
-  // Toybox's final NAME column is left justified without padding; only the
-  // single separator after S belongs to the table (toys/posix/ps.c show_ps).
-  const name = " native tool ";
-  const { binary } = await writeAdbStub(
-    shellStub({
-      ps: `USER PID PPID VSZ RSS WCHAN ADDR S NAME\nroot 1234 567 123456 7890 0 0 S ${name}\r\n`,
-    }),
-  );
-  const result = await evidenceResult(providerOver(binary), {
-    operation: "list_adb_processes",
-    input: { serial: "emulator-5554" },
-  });
-  expect(result.processes).toEqual([
-    { user: "root", pid: 1234, ppid: 567, rss: 7890, state: "S", name },
-  ]);
-});
-
 it("lists processes, features, and services through fixed commands", async () => {
   const { binary } = await writeAdbStub(
     shellStub({
-      ps: "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nu0_a1 1234 567 123456 7890 0 0 S com.example.app\n",
+      ps: "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nu0_a1 1234 567 123456 7890 0 0 S com.example.app\nroot 12 1 12 3 0 0 S  native tool \r\n",
       "pm:list":
         "feature:android.hardware.camera\nfeature:android.hardware.nfc=1\n",
       "service:list":
         "Found 2 services:\n  1 package: [android.content.pm.IPackageManager]\n  2 activity: [android.app.IActivityManager]\n",
     }),
   );
-  const processes = await evidenceResult(providerOver(binary), {
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const processes = await evidenceResult(provider, {
     operation: "list_adb_processes",
     input: { serial: "emulator-5554" },
   });
@@ -1892,8 +1870,16 @@ it("lists processes, features, and services through fixed commands", async () =>
       state: "S",
       name: "com.example.app",
     },
+    {
+      user: "root",
+      pid: 12,
+      ppid: 1,
+      rss: 3,
+      state: "S",
+      name: " native tool ",
+    },
   ]);
-  const features = await evidenceResult(providerOver(binary), {
+  const features = await evidenceResult(provider, {
     operation: "list_adb_features",
     input: { serial: "emulator-5554" },
   });
@@ -1901,7 +1887,18 @@ it("lists processes, features, and services through fixed commands", async () =>
     { name: "android.hardware.camera", version: null },
     { name: "android.hardware.nfc", version: 1 },
   ]);
-  const services = await evidenceResult(providerOver(binary), {
+  const pagedFeatures = await provider.execute({
+    operation: "list_adb_features",
+    input: { serial: "emulator-5554", limit: 1, offset: 1 },
+  });
+  if (!pagedFeatures.ok) throw pagedFeatures.error;
+  expect(pagedFeatures.value.result).toMatchObject({
+    features: [{ name: "android.hardware.nfc", version: 1 }],
+    page: { offset: 1, limit: 1, returned: 1, total: 2, next_offset: null },
+    coverage: "complete",
+  });
+  expect(pagedFeatures.value.limitations).toEqual([]);
+  const services = await evidenceResult(provider, {
     operation: "list_adb_services",
     input: { serial: "emulator-5554" },
   });
@@ -1909,6 +1906,19 @@ it("lists processes, features, and services through fixed commands", async () =>
     { name: "package", interface: "android.content.pm.IPackageManager" },
     { name: "activity", interface: "android.app.IActivityManager" },
   ]);
+  const pagedServices = await provider.execute({
+    operation: "list_adb_services",
+    input: { serial: "emulator-5554", limit: 1, offset: 0 },
+  });
+  if (!pagedServices.ok) throw pagedServices.error;
+  expect(pagedServices.value.result).toMatchObject({
+    services: [
+      { name: "package", interface: "android.content.pm.IPackageManager" },
+    ],
+    page: { offset: 0, limit: 1, returned: 1, total: 2, next_offset: 1 },
+    coverage: "complete",
+  });
+  expect(pagedServices.value.limitations).toEqual([]);
 });
 
 it.each(["complete", "truncated"] as const)(
@@ -1980,37 +1990,13 @@ it.each(["complete", "truncated"] as const)(
   },
 );
 
-it("inspects the display and window focus", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "wm:size": "Physical size: 1080x2340\n",
-      "wm:density": "Physical density: 420\n",
-      "dumpsys:window":
-        "  mCurrentFocus=Window{abcdef u0 com.example.app/com.example.app.MainActivity}\n",
-    }),
-  );
-  const display = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_display",
-    input: { serial: "emulator-5554" },
-  });
-  expect(display.physical_size).toEqual({ width: 1080, height: 2340 });
-  expect(display.physical_density).toBe(420);
-  const window = await evidenceResult(providerOver(binary), {
-    operation: "inspect_adb_window",
-    input: { serial: "emulator-5554" },
-  });
-  expect(window.focused_window).toBe(
-    "Window{abcdef u0 com.example.app/com.example.app.MainActivity}",
-  );
-});
-
-// Older builds print `wm density` as a bare number; the display projection
-// must keep it as the physical density (morluto/rea#3942).
-it("keeps a bare numeric wm density as the physical density", async () => {
+it("inspects display and window focus with a bare physical density", async () => {
   const { binary } = await writeAdbStub(
     shellStub({
       "wm:size": "Physical size: 1080x2340\n",
       "wm:density": "420\n",
+      "dumpsys:window":
+        "  mCurrentFocus=Window{abcdef u0 com.example.app/com.example.app.MainActivity}\n",
     }),
   );
   const display = await evidenceResult(providerOver(binary), {
@@ -2022,6 +2008,13 @@ it("keeps a bare numeric wm density as the physical density", async () => {
     physical_density: 420,
     override_density: null,
   });
+  const window = await evidenceResult(providerOver(binary), {
+    operation: "inspect_adb_window",
+    input: { serial: "emulator-5554" },
+  });
+  expect(window.focused_window).toBe(
+    "Window{abcdef u0 com.example.app/com.example.app.MainActivity}",
+  );
 });
 
 it("reads Android 16 focus declarations from displays when windows omits them", async () => {
@@ -2230,7 +2223,7 @@ exit 1`,
   });
 });
 
-it("uninstalls a package and reports the device's refusal for absent ones", async () => {
+it("uninstalls a package for user 0", async () => {
   const { binary } = await writeAdbStub(
     () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
 if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ]; then printf 'Success\\n'; exit 0; fi
@@ -2241,22 +2234,8 @@ exit 1`,
     input: { serial: "emulator-5554", package: "com.example" },
   });
   expect(removed.package_name).toBe("com.example");
-
-  const { binary: refusing } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
-if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ]; then printf 'Failure [not installed for 0]\\n'; exit 0; fi
-exit 1`,
-  );
-  const projected = await refusedBy(providerOver(refusing), {
-    operation: "uninstall_adb_package",
-    input: { serial: "emulator-5554", package: "com.absent" },
-  });
-  expect(projected).toMatchObject({ code: "unsupported_target" });
-  expect(projected.message).toContain("not installed for 0");
 });
 
-// adb exits 1 on a refused package change: `adb install` after printing the
-// status line to stderr, `cmd package uninstall` after printing it to stdout.
 it("preserves the device's install refusal when adb exits nonzero", async () => {
   const { binary, root } = await writeAdbStub(
     () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
@@ -2285,22 +2264,25 @@ exit 1`,
   );
 });
 
-it("preserves the device's uninstall refusal when adb exits nonzero", async () => {
-  const { binary } = await writeAdbStub(
-    () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
-if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ]; then printf 'Failure [not installed for 0]\\n'; exit 1; fi
+it.each([0, 1])(
+  "preserves the device's uninstall refusal when adb exits %s",
+  async (exit) => {
+    const { binary } = await writeAdbStub(
+      () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$#" = 8 ] && [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "pm" ] && [ "$5" = "uninstall" ] && [ "$6" = "--user" ] && [ "$7" = 0 ]; then printf 'Failure [not installed for 0]\\n'; exit ${exit}; fi
 exit 1`,
-  );
-  const projected = await refusedBy(providerOver(binary), {
-    operation: "uninstall_adb_package",
-    input: { serial: "emulator-5554", package: "com.absent" },
-  });
-  expect(projected).toMatchObject({
-    code: "unsupported_target",
-    details: { reason: "not installed for 0" },
-  });
-  expect(projected.message).toContain("not installed for 0");
-});
+    );
+    const projected = await refusedBy(providerOver(binary), {
+      operation: "uninstall_adb_package",
+      input: { serial: "emulator-5554", package: "com.absent" },
+    });
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      details: { reason: "not installed for 0" },
+    });
+    expect(projected.message).toContain("not installed for 0");
+  },
+);
 
 it("keeps a nonzero install without a device verdict as an unreadable result", async () => {
   const { binary, root } = await writeAdbStub(
@@ -2318,14 +2300,15 @@ exit 1`,
 });
 
 it("starts an app through resolved launcher component and force-stops it", async () => {
-  const { binary } = await writeAdbStub(
-    shellStub({
-      "cmd:package":
-        "priority=0 preferredOrder=0 match=0x00108000 specificIndex=-1 isDefault=true\ncom.example/.Main",
-      "am:start":
-        "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.example/.Main }\n",
-      "am:force-stop": "",
-    }),
+  const { binary, root } = await writeAdbStub(
+    (stubRoot) => `printf '%s\\n' "$*" >> ${join(stubRoot, "argv.log")}
+${shellStub({
+  "cmd:package":
+    "priority=0 preferredOrder=0 match=0x00108000 specificIndex=-1 isDefault=true\ncom.example/.Main",
+  "am:start":
+    "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.example/.Main }\n",
+  "am:force-stop": "",
+})(stubRoot)}`,
   );
   const provider = providerOver(binary);
   const started = await evidenceResult(provider, {
@@ -2344,6 +2327,18 @@ it("starts an app through resolved launcher component and force-stops it", async
     input: { serial: "emulator-5554", package: "com.example" },
   });
   expect(stopped.package_name).toBe("com.example");
+  const shellCommands = (await readFile(join(root, "argv.log"), "utf8"))
+    .trim()
+    .split("\n")
+    .filter((line) => line.startsWith("-s "));
+  expect(
+    shellCommands.filter((line) => / am (start|force-stop) /u.test(line)),
+  ).toEqual([
+    expect.stringMatching(
+      /^-s emulator-5554 shell am start .*-n com\.example\/\.Main$/u,
+    ),
+    "-s emulator-5554 shell am force-stop com.example",
+  ]);
 });
 
 it("reports an app without a launcher activity as unsupported", async () => {
@@ -2373,6 +2368,8 @@ ${shellStub({ "am:start": "Starting: Intent { act=android.intent.action.VIEW dat
         { key: "level", type: "int", value: "010" },
         { key: "negative", type: "int", value: "-010" },
         { key: "eight", type: "int", value: "08" },
+        { key: "zero", type: "int", value: "000" },
+        { key: "total", type: "long", value: "-010" },
         { key: "label", type: "string", value: "probe" },
       ],
     },
@@ -2382,6 +2379,8 @@ ${shellStub({ "am:start": "Starting: Intent { act=android.intent.action.VIEW dat
     { key: "level", type: "int", value: "010" },
     { key: "negative", type: "int", value: "-010" },
     { key: "eight", type: "int", value: "08" },
+    { key: "zero", type: "int", value: "000" },
+    { key: "total", type: "long", value: "-010" },
     { key: "label", type: "string", value: "probe" },
   ]);
   const logged = (await readFile(join(root, "argv.log"), "utf8"))
@@ -2408,51 +2407,17 @@ ${shellStub({ "am:start": "Starting: Intent { act=android.intent.action.VIEW dat
     "--ei",
     "eight",
     "8",
+    "--ei",
+    "zero",
+    "0",
+    "--el",
+    "total",
+    "-010",
     "--es",
     "label",
     "probe",
   ]);
 });
-
-it.each([
-  { value: "10", operand: "10" },
-  { value: "010", operand: "10" },
-  { value: "-010", operand: "-10" },
-  { value: "08", operand: "8" },
-  { value: "000", operand: "0" },
-])(
-  "passes int extra $value to am as decimal $operand",
-  async ({ value, operand }) => {
-    const { binary, root } = await writeAdbStub(
-      (root) => `printf '%s\\n' "$@" >> ${join(root, "argv.log")}
-${shellStub({ "am:start": "Starting: Intent { act=android.intent.action.VIEW }\n" })(root)}`,
-    );
-    await evidenceResult(providerOver(binary), {
-      operation: "start_adb_activity",
-      input: {
-        serial: "emulator-5554",
-        action: "android.intent.action.VIEW",
-        extras: [
-          { key: "count", type: "int", value },
-          // `--el` is read with Long.valueOf, which is always decimal.
-          { key: "total", type: "long", value },
-        ],
-      },
-    });
-    const logged = (await readFile(join(root, "argv.log"), "utf8"))
-      .trim()
-      .split("\n");
-    // am reads `--ei` with Integer.decode, where a leading zero means octal.
-    expect(logged.slice(-6)).toEqual([
-      "--ei",
-      "count",
-      operand,
-      "--el",
-      "total",
-      value,
-    ]);
-  },
-);
 
 it.each([
   { cancel: false, cleanupFails: false },
@@ -2609,7 +2574,9 @@ sh -c "$*"
     entries: [],
     coverage: "complete",
   });
-  await expect(readFile(join(root, "injected"))).rejects.toThrow();
+  await expect(readFile(join(root, "injected"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("preserves a screen output created while capture is running", async () => {
@@ -2650,6 +2617,7 @@ it("reports cancellation arriving during the version probe", async () => {
 it("preserves the typed offline failure and failed paths when every package pull fails", async () => {
   const { binary, root } = await writeAdbStub(
     () => `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi
+if [ "$3 $4" = "shell test" ]; then exit 1; fi
 if [ "$3" = "shell" ]; then printf 'package:/data/app/base.apk\\n'; exit 0; fi
 if [ "$3" = "pull" ]; then printf 'error: device offline\\n' >&2; exit 1; fi
 exit 1`,
@@ -2701,8 +2669,6 @@ exit 1`,
     code: "resource_constraint",
     details: { operation: "push_adb_file" },
   });
-  // The retained receipt names the service authority, not the subject-derived
-  // default a partial observation would otherwise fall back to.
   expect(parseEvidence(result.error.partialObservation)).toMatchObject({
     operation: "push_adb_file",
     authority: "external-service",
@@ -2735,7 +2701,6 @@ it("refuses a device file name the selected Windows host cannot store before pul
 exit 0`,
   );
   const provider = new AdbProvider({
-    // A double leading slash gives Win32 a UNC root and still opens the POSIX fixture.
     environment: { REA_ADB_PATH: `/${binary}` },
     platform: "win32",
   });

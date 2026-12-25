@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
+import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
@@ -13,19 +14,32 @@ const registry = () => {
   const cli = createCommandCli();
   registerCliCommand(cli, "instructions", {
     options: z.object({
+      dryRun: z.boolean().optional(),
+      noDryRun: z.string().optional(),
       procedure: z.string().optional(),
+      provider: z.array(z.enum(["desktop_build", "other"])).default([]),
+      labels: z.array(z.string()).optional(),
+      fail_on: z.enum(["warning", "error"]).optional(),
+      evidence_output: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
     }),
+    alias: { targetFormat: "f" },
     run: () => {
       throw new Error("Completion must not execute a command");
     },
   });
   return cli;
 };
-const complete = (words: string[], index = words.length - 1) => {
+const completionOutput = (
+  shell: CompletionShell,
+  words: string[],
+  index = words.length - 1,
+  transport: Readonly<NodeJS.ProcessEnv> = {},
+) => {
   let text = "";
   const callback = createCliCompletions(registry(), {
-    COMPLETE: "bash",
+    ...transport,
+    COMPLETE: shell,
     _COMPLETE_INDEX: String(index),
   });
   expect(
@@ -35,6 +49,10 @@ const complete = (words: string[], index = words.length - 1) => {
       },
     }),
   ).toBe(true);
+  return text;
+};
+const complete = (words: string[], index = words.length - 1) => {
+  const text = completionOutput("bash", words, index);
   return text === ""
     ? []
     : text
@@ -42,30 +60,64 @@ const complete = (words: string[], index = words.length - 1) => {
         .map((value) => (value.endsWith("\x01") ? value.slice(0, -1) : value));
 };
 
+const completeInstructions = (...words: string[]) =>
+  complete(["rea", "instructions", ...words]);
+
+const completeBash = (
+  line: string,
+  fragment: string,
+  words: readonly string[],
+  index = words.length,
+) =>
+  completionOutput("bash", ["rea", ...words], index, {
+    _COMPLETE_BASH_LINE: `rea ${line}`,
+    _COMPLETE_BASH_FRAGMENT: fragment,
+  });
+
 it("resolves enabled builtin scopes in the same tree as registered commands", () => {
   expect(complete(["rea", "mcp", "d"])).toEqual(["doctor"]);
   expect(complete(["rea", "mcp"], 2)).toEqual(["add", "doctor"]);
   expect(complete(["rea", ""])).toEqual(["instructions", "mcp", "completions"]);
   expect(complete(["rea", "completions", "b"])).toEqual(["bash"]);
-  expect(complete(["rea", "mcp", "add", "--c"])).toEqual([
-    "--command",
-    "--columns",
-  ]);
+  expect(complete(["rea", "mcp", "add", "--c"])).toEqual(["--command"]);
+});
+
+it("offers only document formats for mcp add", () => {
+  const add = ["rea", "mcp", "add"];
+  const formats = ["toon", "json", "yaml", "md"];
+  expect(complete([...add, "--format", ""])).toEqual(formats);
+  expect(complete([...add, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(
+    completeBash("mcp add --format=c", "c", [
+      "mcp",
+      "add",
+      "--format",
+      "=",
+      "c",
+    ]),
+  ).toBe("");
+  expect(complete([...add, "--filter-output", "clients", "--col"])).toEqual([]);
+  expect(complete([...add, "--fi"])).toEqual(["--filter-output"]);
+  expect(completeInstructions("--col")).toEqual(["--columns"]);
+  expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
 });
 
 it("uses canonical global flag metadata and retains command options and enum hints", () => {
-  expect(complete(["rea", "instructions", "--", "--he"])).toEqual([]);
-  expect(complete(["rea", "instructions", "--he"])).toEqual(["--help"]);
-  expect(complete(["rea", "instructions", "--for"])).toEqual(["--format"]);
-  expect(complete(["rea", "instructions", "--tok"])).toEqual(
+  expect(completeInstructions("--", "--he")).toEqual([]);
+  expect(completeInstructions("--he")).toEqual(["--help"]);
+  expect(completeInstructions("--for")).toEqual(["--format"]);
+  expect(completeInstructions("--tok")).toEqual(
     expect.arrayContaining([
       "--token-count",
       "--token-limit",
       "--token-offset",
     ]),
   );
-  expect(complete(["rea", "instructions", "--proc"])).toEqual(["--procedure"]);
-  expect(complete(["rea", "instructions", "--target-format", ""])).toEqual([
+  expect(completeInstructions("--proc")).toEqual(["--procedure"]);
+  expect(completeInstructions("--target-format", "--he")).toEqual(["--help"]);
+  expect(completeInstructions("--target-format", "")).toEqual([
     "dos-com",
     "raw-binary",
   ]);
@@ -83,10 +135,272 @@ it("uses canonical global flag metadata and retains command options and enum hin
     "mcp",
     "completions",
   ]);
-  expect(complete(["rea", "instructions", "--"])).not.toContain(
-    "--incur-update-check",
-  );
-  expect(complete(["rea", "instructions", "--"])).not.toContain("--mcp");
+  expect(completeInstructions("--")).not.toContain("--incur-update-check");
+  expect(completeInstructions("--")).not.toContain("--mcp");
+});
+
+it("completes canonical and legacy underscore-key options", () => {
+  const command = ["rea", "instructions"];
+  for (const flag of ["--fail-on", "--fail_on"]) {
+    expect(complete([...command, flag, "w"])).toEqual(["warning"]);
+    expect(complete([...command, `${flag}=w`])).toEqual([`${flag}=warning`]);
+  }
+  expect(complete([...command, "--fail"])).toEqual(["--fail-on"]);
+  expect(complete([...command, "--evidence"])).toEqual(["--evidence_output"]);
+});
+
+it("completes one enum value per occurrence of a repeatable option", () => {
+  expect(completeInstructions("--provider", "")).toEqual([
+    "desktop_build",
+    "other",
+  ]);
+  expect(completeInstructions("--provider", "desk")).toEqual(["desktop_build"]);
+  expect(completeInstructions("--provider=other", "--provider=desk")).toEqual([
+    "--provider=desktop_build",
+  ]);
+  expect(
+    completeBash("instructions --provider=desk", "desk", [
+      "instructions",
+      "--provider",
+      "=",
+      "desk",
+    ]),
+  ).toBe("desktop_build");
+  expect(completeInstructions("--provider=desk=more")).toEqual([]);
+  expect(completeInstructions("--labels=desk")).toEqual([]);
+});
+
+it("distinguishes enum flags from values consumed by a previous option", () => {
+  for (const flag of ["--target-format", "-f"]) {
+    expect(completeInstructions("--procedure", flag, "r")).toEqual([]);
+    expect(completeInstructions("--procedure", flag, flag, "r")).toEqual([
+      "raw-binary",
+    ]);
+  }
+});
+
+it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
+  "keeps %s when it belongs to a command option",
+  (value) => {
+    expect(
+      completeInstructions("--procedure", value, "--target-format", "r"),
+    ).toEqual(["raw-binary"]);
+    expect(
+      completeInstructions("--procedure", value, "--target-format=r"),
+    ).toEqual(["--target-format=raw-binary"]);
+  },
+);
+
+it("does not offer output formats after --format was consumed as text", () => {
+  expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
+  expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);
+});
+
+it("still removes actual global options before resolving the pending flag", () => {
+  expect(
+    complete([
+      "rea",
+      "--format",
+      "json",
+      "instructions",
+      "--help",
+      "--target-format",
+      "r",
+    ]),
+  ).toEqual(["raw-binary"]);
+  expect(
+    completeInstructions(
+      "--format",
+      "json",
+      "--timings",
+      "--target-format",
+      "r",
+    ),
+  ).toEqual(["raw-binary"]);
+});
+
+it("completes whole-word inline values with their option spelling", () => {
+  expect(
+    JSON.parse(
+      completionOutput("nushell", ["rea", "instructions", "--format=j"]),
+    ),
+  ).toEqual([{ value: "--format=json" }, { value: "--format=jsonl" }]);
+  expect(completeInstructions("--target-format=")).toEqual([
+    "--target-format=dos-com",
+    "--target-format=raw-binary",
+  ]);
+  expect(completeInstructions("--targetFormat=r")).toEqual([]);
+  expect(completeInstructions("-f", "r")).toEqual(["raw-binary"]);
+  expect(completeInstructions("-f=r")).toEqual([]);
+  expect(completeInstructions("example.f", "--target-format=r")).toEqual([
+    "--target-format=raw-binary",
+  ]);
+  expect(completeInstructions("--no-dry-run", "--target-format=r")).toEqual([
+    "--target-format=raw-binary",
+  ]);
+  expect(
+    completeInstructions("example.bin", "--procedure", "--target-format=r"),
+  ).toEqual([]);
+  expect(
+    completeInstructions("--procedure", "--target-format", "--target-format=r"),
+  ).toEqual(["--target-format=raw-binary"]);
+  for (const word of [
+    "--unknown=j",
+    "--procedure=j",
+    "--help=t",
+    "--format=j=",
+  ])
+    expect(completeInstructions(word)).toEqual([]);
+  expect(completeInstructions("--", "--format=j")).toEqual([]);
+  expect(
+    JSON.parse(
+      completionOutput("nushell", [
+        "rea",
+        "instructions",
+        "--filter-output",
+        "--format=j",
+      ]),
+    ),
+  ).toEqual([]);
+});
+
+it("preserves command scope and the replacement fragment in Bash inline words", () => {
+  expect(
+    completeBash("--filter-output=mcp instructions --target-format=r", "r", [
+      "--filter-output",
+      "=",
+      "mcp",
+      "instructions",
+      "--target-format",
+      "=",
+      "r",
+    ]),
+  ).toBe("raw-binary");
+  expect(
+    completeBash("--filter-output=instructions mcp doctor --format=c", "c", [
+      "--filter-output",
+      "=",
+      "instructions",
+      "mcp",
+      "doctor",
+      "--format",
+      "=",
+      "c",
+    ]),
+  ).toBe("");
+  expect(
+    completeBash("instructions --filter-output=--format=y", "y", [
+      "instructions",
+      "--filter-output",
+      "=",
+      "--format",
+      "=",
+      "y",
+    ]),
+  ).toBe("");
+  expect(
+    completeBash("instructions --target-format=", "", [
+      "instructions",
+      "--target-format",
+      "=",
+    ]),
+  ).toBe("dos-com\vraw-binary");
+  expect(
+    completeBash("instructions --target-format = r", "r", [
+      "instructions",
+      "--target-format",
+      "=",
+      "r",
+    ]),
+  ).toBe("");
+  expect(
+    completeBash(
+      "--filter-output /tmp/word instructions --target-format=r",
+      "r",
+      [
+        "--filter-output",
+        "C:/Temp/word",
+        "instructions",
+        "--target-format",
+        "=",
+        "r",
+      ],
+    ),
+  ).toBe("");
+  expect(
+    completeBash("providers \u00a0--he", "\u00a0--he", [
+      "providers",
+      "\u00a0--he",
+    ]),
+  ).toBe("");
+});
+
+it.each([
+  [
+    "providers --filter-output foo=--format=j",
+    "j",
+    ["providers", "--filter-output", "foo", "=", "--format", "=", "j"],
+    "",
+  ],
+  [
+    "--filter-output foo:providers mcp doctor --format c",
+    "c",
+    [
+      "--filter-output",
+      "foo",
+      ":",
+      "providers",
+      "mcp",
+      "doctor",
+      "--format",
+      "c",
+    ],
+    "",
+  ],
+  [
+    "providers --format=j",
+    "j",
+    ["providers", "--format", "=", "j"],
+    "json\vjsonl",
+  ],
+  ["providers --format j", "j", ["providers", "--format", "j"], "json\vjsonl"],
+  [
+    "instructions>/dev/null --target-format=r",
+    "r",
+    ["instructions", ">", "/dev/null", "--target-format", "=", "r"],
+    "raw-binary",
+  ],
+] as const)(
+  "preserves Bash word boundaries in %s",
+  (line, fragment, words, expected) => {
+    expect(completeBash(line, fragment, words)).toBe(expected);
+  },
+);
+
+it("keeps text beyond the cursor in a spaced Bash filter value", () => {
+  const line = "providers --filter-output --he";
+  expect(
+    completeBash(line, "--he", ["providers", "--filter-output", "--hello"]),
+  ).toBe("");
+  expect(
+    completeBash(
+      line,
+      "--he",
+      ["providers", "--filter-output", "--he", ":", "llo"],
+      4,
+    ),
+  ).toBe("");
+});
+
+it("offers Bash enum values when the cursor is just after the equals sign", () => {
+  expect(
+    completeBash("providers --format=", "", [
+      "providers",
+      "--format",
+      "=",
+      "y",
+    ]),
+  ).toBe("toon\vjson\vyaml\vmd\vjsonl\vcsv\vtsv");
 });
 
 it("serves the Bash script through both public generation routes", async () => {
@@ -125,6 +439,50 @@ it("refuses a second shell", async () => {
   expect(reply.exitCode).toBe(1);
   expect(reply.stdout).toContain("completions expects exactly one shell");
 });
+
+workspaceCliTest(
+  "honors structured output for completion argument errors",
+  async ({ processes, workspace }) => {
+    const run = (args: string[]) =>
+      processes.run(process.execPath, [resolve("scripts/rea.mjs"), ...args], {
+        env: { ...process.env, ...workspace.environment },
+      });
+
+    for (const args of [
+      ["--json", "completions", "bogus"],
+      ["completions", "bogus", "--json"],
+    ]) {
+      const reply = await run(args);
+      expect(reply.exitCode).toBe(1);
+      expect(reply.stderr).toBe("");
+      expect(JSON.parse(reply.stdout)).toEqual({
+        code: "INVALID_SHELL",
+        message: "Unknown shell 'bogus'. Supported: bash, fish, nushell, zsh",
+      });
+    }
+
+    const extraShell = await run(["completions", "bash", "fish", "--json"]);
+    expect(extraShell.exitCode).toBe(1);
+    expect(extraShell.stderr).toBe("");
+    expect(JSON.parse(extraShell.stdout)).toMatchObject({
+      code: "PARSE_ERROR",
+    });
+
+    const lines = await run(["completions", "bogus", "--format", "jsonl"]);
+    expect(lines.exitCode).toBe(1);
+    expect(lines.stderr).toBe("");
+    expect(JSON.parse(lines.stdout)).toMatchObject({
+      type: "error",
+      ok: false,
+      result: { code: "INVALID_SHELL" },
+    });
+
+    const script = await run(["completions", "bash"]);
+    expect(script.exitCode).toBe(0);
+    expect(script.stderr).toBe("");
+    expect(script.stdout).toContain('export COMPLETE="bash"');
+  },
+);
 
 workspaceCliTest(
   "explains zsh completion initialization in public help",
@@ -201,6 +559,26 @@ COMP_WORDS=(rea instructions --format "")
 COMP_CWORD=3
 _incur_complete_rea || exit
 printf 'format=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea instructions --format=j'
+COMP_POINT=\${#COMP_LINE}
+COMP_WORDS=(rea instructions --format = j)
+COMP_CWORD=4
+_incur_complete_rea rea j = || exit
+printf 'inline=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea instructions --format='
+COMP_POINT=\${#COMP_LINE}
+COMP_WORDS=(rea instructions --format =)
+COMP_CWORD=3
+_incur_complete_rea rea '' --format || exit
+printf 'empty-inline=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea instructions --format = j'
+COMP_POINT=\${#COMP_LINE}
+COMP_WORDS=(rea instructions --format = j)
+COMP_CWORD=4
+_incur_complete_rea rea j = || exit
+printf 'separate-equals=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea mcp doctor --'
+COMP_POINT=\${#COMP_LINE}
 COMP_WORDS=(rea mcp doctor --)
 COMP_CWORD=3
 _incur_complete_rea || exit
@@ -221,8 +599,89 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("mcp=add doctor\n");
     expect(result.stdout).toContain("format=toon json yaml md jsonl csv tsv\n");
+    expect(result.stdout).toContain("inline=json jsonl\n");
+    expect(result.stdout).toContain(
+      "empty-inline=toon json yaml md jsonl csv tsv\n",
+    );
+    expect(result.stdout).toContain("separate-equals=\n");
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );
   },
 );
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to filenames in Fish without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("fish", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Fish is not installed");
+      throw cause;
+    }
+
+    for (const path of [
+      "sample file.txt",
+      "yaml-backup",
+      "inspect-byte-entropy-draft",
+    ])
+      await workspace.write(path, "fixture");
+    const result = await processes.run(
+      "fish",
+      [
+        "--no-config",
+        "-c",
+        `
+function rea
+    "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" $argv
+end
+rea completions fish | source; or exit 1
+printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
+printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+complete -C 'rea inspect-byte-ent'
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("path=sample file.txt\n");
+    expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("inspect-byte-entropy\t");
+    expect(result.stdout).not.toContain("yaml-backup");
+    expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
+  },
+);
+
+it("defaults an omitted cursor to the last word and rejects malformed indices", () => {
+  const words = ["rea", "mcp", "d"];
+  const invoke = (input: string[], cursor?: string) => {
+    const callback = createCliCompletions(registry(), {
+      COMPLETE: "bash",
+      ...(cursor === undefined ? {} : { _COMPLETE_INDEX: cursor }),
+    });
+    let text = "";
+    callback.complete(["--", ...input], {
+      stdout: (value) => {
+        text += value;
+      },
+    });
+    return text;
+  };
+  expect(complete(words)).toEqual(["doctor"]);
+  expect(invoke(words)).toBe(completionOutput("bash", words, 2));
+  expect(invoke([""], "")).toBe("");
+  for (const cursor of ["2e0", " 2 ", "0x2"])
+    expect(invoke(words, cursor)).toBe("");
+});

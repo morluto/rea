@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   createMftDecoder,
+  endsInsideMftFileRecordMagic,
+  hasMftFileRecordHeader,
   parseMftIndex,
   selectMftMetadata,
 } from "./ntfsMft.js";
 
-// The fixtures use the documented 1024-byte default, independently of the reader.
 const MFT_DEFAULT_RECORD_BYTES = 1024;
 
 interface RecordOptions {
@@ -15,14 +17,11 @@ interface RecordOptions {
   readonly flags?: number;
   readonly baseRecordReference?: bigint;
   readonly recordBytes?: number;
-  /** Write a wrong trailer value into this sector, leaving the others correct. */
   readonly corruptSector?: number;
-  /** Truncate the update sequence array to this many entries; 0 omits it. */
   readonly usaEntries?: number;
   readonly usaOffset?: number;
 }
 
-/** One FILE record with a zeroed body and fixups applied the way NTFS writes them. */
 const recordOf = (options: RecordOptions = {}): Uint8Array => {
   const recordBytes = options.recordBytes ?? MFT_DEFAULT_RECORD_BYTES;
   const record = new Uint8Array(recordBytes);
@@ -39,7 +38,6 @@ const recordOf = (options: RecordOptions = {}): Uint8Array => {
     view.setUint16(usaOffset, sequenceNumber, true);
     for (let sector = 0; sector < sectors; sector += 1) {
       const trailer = sector * 512 + 510;
-      // A saved trailer is what the sector held before the fixup replaced it.
       view.setUint16(usaOffset + 2 * (sector + 1), 0xa5a5, true);
       view.setUint16(
         trailer,
@@ -210,12 +208,19 @@ describe("MFT header facts", () => {
     );
   });
 
-  it("verifies the older FILE header without reading its fixup words as a record number", () => {
+  it("recognizes the older FILE header and verifies its fixups without reading them as a record number", () => {
     const oldRecord = recordOf({ usaOffset: 42 });
     const newRecord = recordOf();
     new DataView(newRecord.buffer).setUint32(44, 1, true);
 
-    const parsed = parseMftIndex(streamOf(oldRecord, newRecord));
+    const stream = streamOf(oldRecord, newRecord);
+    const carrier = Buffer.alloc(stream.length + 7, 0xcc);
+    carrier.set(stream, 7);
+    const bytes = carrier.subarray(7);
+    expect(hasMftFileRecordHeader(bytes.subarray(0, 42), bytes.length)).toBe(
+      true,
+    );
+    const parsed = parseMftIndex(bytes);
     if (!parsed.ok) throw new Error(parsed.error.message);
     expect(parsed.value.records).toMatchObject([
       {
@@ -399,7 +404,6 @@ describe("MFT fixup failures", () => {
   });
 
   it("reports an array that covers fewer sectors than the record has", () => {
-    // A 4 KiB record holds eight sectors; a three-entry array leaves five unverified.
     const parsed = parseMftIndex(
       streamOf(recordOf({ recordBytes: 4096, usaEntries: 3 })),
     );
@@ -508,14 +512,48 @@ describe("MFT record slots", () => {
 });
 
 describe("parseMftIndex refusals and limits", () => {
-  it("refuses a file shorter than one record header", () => {
-    const parsed = parseMftIndex(new Uint8Array(32));
+  it("reports a FILE-signed file shorter than one record header as truncated", () => {
+    const parsed = parseMftIndex(recordOf().subarray(0, 32));
     expect(parsed.ok).toBe(false);
     if (parsed.ok) return;
-    expect(parsed.error.message).toMatch(
-      /shorter than one 42-byte record header/u,
-    );
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      message: "file is 32 bytes, shorter than one 42-byte record header",
+      extent: { availableBytes: 32, requiredBytes: 42 },
+    });
   });
+
+  it.each([
+    { length: 8, usaEntries: 3 },
+    { length: 31, usaEntries: 3 },
+    { length: 32, usaEntries: 0 },
+  ])(
+    "recognizes a $length-byte record prefix from an available declaration",
+    ({ length, usaEntries }) => {
+      const bytes = Buffer.from(recordOf({ usaEntries }).subarray(0, length));
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    },
+  );
+
+  it.each(["FILE", "FILE NOT FOUND", "FILE NOT FOUND: no matching file"])(
+    "does not recognize plain text starting with FILE as ntfs-mft (%s)",
+    (text) => {
+      const bytes = Buffer.from(text);
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("ntfs-mft");
+    },
+  );
 
   it("refuses bytes that do not start with the FILE signature", () => {
     const parsed = parseMftIndex(Buffer.alloc(2048, 0x41));
@@ -524,6 +562,29 @@ describe("parseMftIndex refusals and limits", () => {
     expect(parsed.error.message).toMatch(
       /does not begin with the FILE signature/u,
     );
+  });
+
+  it("recognizes a file that ends inside the FILE magic", () => {
+    const cutMagic = Buffer.from("FIL", "latin1");
+    expect(endsInsideMftFileRecordMagic(cutMagic, 3)).toBe(true);
+    expect(endsInsideMftFileRecordMagic(cutMagic, 64)).toBe(false);
+    expect(endsInsideMftFileRecordMagic(Buffer.from("FIX", "latin1"), 3)).toBe(
+      false,
+    );
+    expect(
+      recognizeArtifactFormat({
+        prefix: cutMagic,
+        fileSize: cutMagic.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    const parsed = parseMftIndex(cutMagic);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      extent: { availableBytes: 3, requiredBytes: 42 },
+    });
   });
 
   it("refuses a file above the fixed ceiling", () => {
@@ -536,37 +597,41 @@ describe("parseMftIndex refusals and limits", () => {
     });
   });
 
-  it("refuses streams that differ from the admitted byte count", () => {
+  it("refuses streams that differ from the admitted byte count", async () => {
     const stream = recordOf();
     const short = createMftDecoder(stream.length + 1);
     if (!short.ok) throw new Error(short.error.message);
     expect(short.value.write(stream).ok).toBe(true);
-    expect(short.value.finish()).toMatchObject({
-      ok: false,
-      error: {
-        kind: "format",
-        message: "stream ended before the admitted file length",
+    expect(await short.value.finish(async () => Buffer.alloc(0))).toMatchObject(
+      {
+        ok: false,
+        error: {
+          kind: "malformed",
+          message: "stream ended before the admitted file length",
+        },
       },
-    });
+    );
 
     const long = createMftDecoder(stream.length - 1);
     if (!long.ok) throw new Error(long.error.message);
     expect(long.value.write(stream)).toMatchObject({
       ok: false,
       error: {
-        kind: "format",
+        kind: "malformed",
         message: "received more bytes than the admitted file length",
       },
     });
   });
 
-  it("returns the same inventory without retaining all the decoded records", () => {
+  it("returns the same inventory without retaining all the decoded records", async () => {
     const bytes = streamOf(...Array.from({ length: 33 }, () => recordOf()));
     const decoder = createMftDecoder(bytes.length);
     const parsed = parseMftIndex(bytes);
     if (!decoder.ok || !parsed.ok) throw new Error("invalid fixture");
     expect(decoder.value.write(bytes).ok).toBe(true);
-    const inventory = decoder.value.finish();
+    const inventory = await decoder.value.finish(async (offset, length) =>
+      bytes.subarray(offset, offset + length),
+    );
     if (!inventory.ok) throw new Error(inventory.error.message);
     expect(inventory.value).not.toHaveProperty("records");
     expect(inventory.value.metadata).toEqual(parsed.value.metadata);
@@ -576,19 +641,44 @@ describe("parseMftIndex refusals and limits", () => {
     expect(parsed.value.records[32]).not.toHaveProperty("fileNames");
   });
 
-  it("decodes the same stream through the chunked decoder", () => {
+  it("decodes the same stream through the chunked decoder", async () => {
     const stream = streamOf(recordOf(), recordOf({ flags: 0x0003 }));
     const decoder = createMftDecoder(stream.length);
     expect(decoder.ok).toBe(true);
     if (!decoder.ok) return;
-    // Feed one byte past a record boundary so a chunk never aligns with a record.
     for (const chunk of [stream.subarray(0, 1025), stream.subarray(1025)])
       expect(decoder.value.write(chunk).ok).toBe(true);
-    const image = decoder.value.finish();
+    const image = await decoder.value.finish(async (offset, length) =>
+      stream.subarray(offset, offset + length),
+    );
     expect(image.ok).toBe(true);
     if (!image.ok) return;
     expect(image.value.metadata.record_count).toBe(2);
     expect(image.value.metadata.directory_record_count).toBe(1);
+  });
+
+  it("matches parseMftIndex across tiny unaligned chunks beyond the inline header window", async () => {
+    const stream = streamOf(
+      ...Array.from({ length: 40 }, (_, slot) =>
+        slot === 35
+          ? new Uint8Array(1024)
+          : recordOf({ flags: slot % 2 === 0 ? 0x0003 : 0x0001 }),
+      ),
+      new Uint8Array(123),
+    );
+    const parsed = parseMftIndex(stream);
+    const decoder = createMftDecoder(stream.length);
+    if (!parsed.ok || !decoder.ok) throw new Error("invalid fixture");
+    for (let offset = 0; offset < stream.length; offset += 17)
+      expect(decoder.value.write(stream.subarray(offset, offset + 17)).ok).toBe(
+        true,
+      );
+    const streamed = await decoder.value.finish(async (offset, length) =>
+      stream.subarray(offset, offset + length),
+    );
+    if (!streamed.ok) throw new Error(streamed.error.message);
+    expect(streamed.value.metadata).toEqual(parsed.value.metadata);
+    expect(streamed.value.limitations).toEqual(parsed.value.limitations);
   });
 });
 

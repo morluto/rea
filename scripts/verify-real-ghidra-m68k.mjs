@@ -1,24 +1,29 @@
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
-  requireMcpOperationResult,
-  requireMcpOutput,
+  requireMcpToolError,
+  requireMcpAnalysisEvidenceOrSessionResult,
 } from "./lib/mcp-verifier-results.mjs";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  assertVerifierCleanupComplete,
+  createVerifierRun,
+  completeVerifierRun,
+} from "./lib/verifier-run.mjs";
+import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-m68k.mjs");
-// Windows Ghidra P0 admits raw 6502 only; m68k has no Windows lane.
 if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "m68k raw-binary verification requires a Linux or macOS Ghidra host.",
@@ -27,20 +32,8 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "Set GHIDRA_INSTALL_DIR to a bring-your-own Ghidra installation.",
   );
-const exec = promisify(execFile);
 const run = createVerifierRun();
 const root = fileURLToPath(new URL("..", import.meta.url));
-// Source-owned big-endian 68000 image, loaded at 0x1000:
-//   0x1000 7007      moveq   #7,d0
-//   0x1002 610e      bsr.b   add_three (0x1012)
-//   0x1004 0c40000a  cmpi.w  #10,d0
-//   0x1008 6604      bne.b   mismatch (0x100e)
-//   0x100a 702a      moveq   #42,d0
-//   0x100c 4e75      rts
-//   0x100e 7000      mismatch: moveq #0,d0
-//   0x1010 4e75      rts
-//   0x1012 5680      add_three: addq.l #3,d0
-//   0x1014 4e75      rts
 const bytes = Buffer.from(
   "7007610e0c40000a6604702a4e7570004e7556804e75",
   "hex",
@@ -53,16 +46,10 @@ assert.equal(
 await mkdir(join(root, "build"), { recursive: true });
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-m68k-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
   private: false,
   parent: join(root, "build"),
 });
 const workspace = workspaceFixture.path;
-// A failed run keeps its workspace for diagnosis; the fixture records why.
-const retainWorkspace = (message, options) => {
-  workspaceFixture.retain(message);
-  return new Error(message, options);
-};
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
 const path = join(workspace, "image.bin");
@@ -77,18 +64,17 @@ const env = {
   REA_ANALYSIS_PROVIDER: "ghidra",
   REA_PROCESS_RUN_ID: run.run_id,
 };
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const commands = await createVerifierCommands();
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = new Client({ name: "rea-real-m68k-proof", version: "1" });
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
+  "rea-real-m68k-proof",
+);
+const call = createGhidraVerifierMcpOperations(client, {
+  timeout: 240000,
+}).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
 let report;
+let primaryFailure;
 try {
   await client.connect(transport);
   const opened = await call("open_binary", {
@@ -145,17 +131,26 @@ try {
     ),
   );
   const pseudo = evidence(
-    await call("procedure_pseudo_code", { procedure: "0x1012" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "0x1012",
+    }),
   );
   assert.match(pseudo.normalized_result, /\+\s*(?:3|0x3)\b/u);
   const caller = evidence(
-    await call("procedure_pseudo_code", { procedure: "0x1000" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "0x1000",
+    }),
   );
   assert.match(caller.normalized_result, /==\s*(?:10|0xa)\b/iu);
   assert.match(caller.normalized_result, /return\s+(?:42|0x2a)\s*;/iu);
   assert.match(caller.normalized_result, /return\s+0\s*;/u);
   const filePseudo = evidence(
-    await call("procedure_pseudo_code", { procedure: "file-offset:0x12" }),
+    await call("procedure_pseudo_code", {
+      detail: "complete",
+      procedure: "file-offset:0x12",
+    }),
   );
   assert.equal(filePseudo.normalized_result, pseudo.normalized_result);
   assert.ok(
@@ -165,10 +160,10 @@ try {
   );
   // Rejected selections must not replace the live session.
   for (const [entryPoint, reason] of [
-    ["0x1001", /raw-binary m68k entry_point 0x1001 must be 2-byte aligned/u],
+    ["0x1001", "raw-binary m68k entry_point 0x1001 must be 2-byte aligned"],
     [
       "0xfffffff0",
-      /raw-binary mapping from 0xfffffff0 must fit in the m68k address width/u,
+      "raw-binary mapping from 0xfffffff0 must fit in the m68k address width",
     ],
   ]) {
     const rejected = await client.callTool({
@@ -180,19 +175,28 @@ try {
         entry_point: entryPoint,
       },
     });
-    assert.equal(rejected.isError, true);
-    assert.match(JSON.stringify(rejected.content), reason);
+    const rejectedError = requireMcpToolError(rejected);
+    assert.partialDeepStrictEqual(rejectedError, {
+      code: "invalid_request",
+      details: {
+        path,
+        reason,
+        constraint: "load_selection_rejected",
+      },
+    });
     const preserved = await call("binary_session");
     assert.equal(preserved.analysis_run.run_id, status.analysis_run.run_id);
     assert.equal(preserved.entry_point, "0x1000");
   }
   await call("close_binary");
   await client.ping();
-  const { stdout } = await exec(
+  const { stdout } = await commands.exec(
     process.execPath,
     [
       entrypoint,
       "inspect-native-load-image",
+      "--detail",
+      "complete",
       path,
       "--target-format",
       "raw-binary",
@@ -209,11 +213,13 @@ try {
   const cli = evidence(JSON.parse(stdout));
   assert.deepEqual(cli.normalized_result, image.normalized_result);
   assert.equal(cli.analysis_profile.digest, image.analysis_profile.digest);
-  const fileCli = await exec(
+  const fileCli = await commands.exec(
     process.execPath,
     [
       entrypoint,
       "decompile",
+      "--detail",
+      "complete",
       path,
       "--file-offset=0x12",
       "--target-format",
@@ -232,8 +238,6 @@ try {
   assert.equal(fileCliEvidence.normalized_result, filePseudo.normalized_result);
   assert.deepEqual(fileCliEvidence.locations, filePseudo.locations);
   assert.deepEqual(await readFile(path), bytes);
-  // Ghidra projects end with their sessions; on macOS the server keeps its
-  // process-token helper under TMPDIR until shutdown, checked after close.
   assert.deepEqual(
     (await readdir(runtime)).filter((name) => name.startsWith("rea-ghidra-")),
     [],
@@ -261,45 +265,73 @@ try {
     runtime_cleanup: "complete",
   };
 } catch (cause) {
+  const stderr = readStderr();
   if (stderr) process.stderr.write(stderr);
-  workspaceFixture.retain(
-    `m68k verification failed; retained workspace: ${workspace}`,
-  );
-  throw cause;
+  primaryFailure = cause;
 } finally {
+  // Client, transport, and command cleanup are independent. A failure in one
+  // must not skip the others.
+  const shutdownFailures = [];
   try {
-    await client.close();
-  } finally {
-    await transport.close();
+    await closeVerifierResources([
+      () => client.close(),
+      () => transport.close(),
+    ]);
+  } catch (cause) {
+    shutdownFailures.push(
+      ...(cause instanceof AggregateError ? cause.errors : [cause]),
+    );
+  }
+  try {
+    await workspaceFixture.closeEarly([() => commands.close()]);
+  } catch (cause) {
+    shutdownFailures.push(
+      ...(cause instanceof AggregateError ? cause.errors : [cause]),
+    );
+  }
+  if (shutdownFailures.length > 0) {
+    const shutdown =
+      shutdownFailures.length === 1
+        ? shutdownFailures[0]
+        : new AggregateError(shutdownFailures, "m68k shutdown failed");
+    primaryFailure =
+      primaryFailure === undefined
+        ? shutdown
+        : new AggregateError(
+            [primaryFailure, shutdown],
+            "m68k verification and shutdown both failed",
+          );
   }
 }
-const survivors = await readdir(runtime);
-if (survivors.length > 0)
-  throw retainWorkspace(
-    `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
-  );
+if (primaryFailure === undefined) {
+  try {
+    const survivors = await readdir(runtime);
+    if (survivors.length > 0)
+      primaryFailure = workspaceFixture.retainedError(
+        `Runtime resources survived server shutdown (${survivors.join(", ")}); retained workspace: ${workspace}`,
+      );
+  } catch (cause) {
+    primaryFailure = cause;
+  }
+}
 const verifierRun = await completeVerifierRun(run);
-if (
-  verifierRun.process_lineage.status !== "verified" ||
-  verifierRun.process_lineage.descendants.length !== 0
-)
-  throw retainWorkspace(
+try {
+  assertVerifierCleanupComplete(verifierRun.process_lineage);
+} catch (cause) {
+  throw workspaceFixture.retainedError(
     `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
+    { cause: primaryFailure ?? cause },
+  );
+}
+if (primaryFailure !== undefined)
+  throw workspaceFixture.retainedError(
+    `m68k verification failed; retained workspace: ${workspace}`,
+    { cause: primaryFailure },
   );
 await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify({ verifier_run: verifierRun, ...report }) + "\n",
 );
-
-async function call(name, args = {}) {
-  const result = await client.callTool(
-    { name, arguments: args },
-    { timeout: 240000 },
-  );
-  if (["open_binary", "binary_session", "close_binary"].includes(name))
-    return requireMcpOperationResult(result, name);
-  return requireMcpOutput(result, name);
-}
 
 function evidence(value) {
   const result = parseEvidence(value);

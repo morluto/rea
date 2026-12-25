@@ -1,6 +1,11 @@
 import { err, ok, type Result } from "../result.js";
 import type { DownloadInstall } from "./appDownloadInstall.js";
-import { withoutCredentials, withoutCredentialsIn } from "./aptRepositories.js";
+import {
+  aptRepositoryHoldsCredentials,
+  aptRepositoryReplay,
+  withoutCredentials,
+  withoutCredentialsIn,
+} from "./aptRepositories.js";
 import {
   DEBIAN_PACKAGE_NAME,
   dependencyPackages,
@@ -16,25 +21,17 @@ import {
 
 const NOBLE_SUITE =
   / noble(?:-updates|-security|-backports)?\/(?:main|restricted|universe|multiverse) /u;
-/** Canonical's own archive hosts, for captures made before apt origins were recorded. */
 const CANONICAL_ARCHIVE =
   /^https?:\/\/(?:[a-z]{2}\.)?(?:archive|ports|security)\.ubuntu\.com\//u;
-/** The Debian architecture of each Node.js architecture an agentenv computer runs. */
 const COMPUTER_ARCHITECTURES: ReadonlyMap<string, string> = new Map([
   ["x64", "amd64"],
   ["arm64", "arm64"],
 ]);
 
-/** The Debian architecture of a capture host's Node.js architecture, when an agentenv computer runs it. */
 export const computerArchitecture = (
   hostArchitecture: string,
 ): string | undefined => COMPUTER_ARCHITECTURES.get(hostArchitecture);
 
-/**
- * Whether apt installed the package from the Ubuntu 24.04 archive, which the
- * computer installs from by name: a noble suite whose apt origin is Ubuntu,
- * so mirrors count and PPAs or other repositories do not.
- */
 export const fromUbuntuNobleArchive = (
   sources: readonly string[],
   origins: readonly (string | null)[] | undefined,
@@ -47,54 +44,37 @@ export const fromUbuntuNobleArchive = (
         : origins[index] === "Ubuntu"),
   );
 
-/** A vendor apt repository the bundle declares, with its retained key copied into the environment folder. */
 export interface ExportAptSource {
   readonly uri: string;
   readonly suite: string;
   readonly components: readonly string[];
-  /** The key file's path in the environment folder. */
   readonly keyFile: string;
   readonly keySha256: string;
 }
 
-/** A captured package file the computer downloads when the bundle is put and installs with dpkg. */
 export interface ExportPackageFile {
   readonly url: string;
   readonly sha256: string;
-  /** Where the download is put, in the environment folder. */
   readonly path: string;
   readonly architecture: string;
-  /** apt packages installed before it: the first alternative of each of its Depends and Pre-Depends entries. */
   readonly dependencies: readonly string[];
-  /** Relationship entries that name no package REA could read. */
   readonly unreadDependencies: readonly string[];
 }
 
-/** How the computer installs the captured package. */
 export interface ExportInstall {
   readonly aptPackage: string;
-  /** The vendor release the package is taken from as `<package>/<release>`; null to install it by name. */
   readonly release: string | null;
   readonly libraryPackages: readonly string[];
-  /** Empty when the package comes from the Ubuntu 24.04 archive. */
   readonly sources: readonly ExportAptSource[];
-  /** Vendor repositories left out, each with why. */
   readonly skipped: readonly string[];
-  /** The Debian architectures the bundle supports. */
   readonly architectures: readonly string[];
-  /** The package file installed in place of an apt package; null when apt installs the package. */
   readonly packageFile: ExportPackageFile | null;
-  /** The package of the program the desktop entry runs, installed by name beside the app's; absent when the app's package owns it. */
   readonly executablePackage?: string;
-  /** Packages the capture found only in repositories the export leaves out, which the computer cannot install. */
   readonly strandedPackages?: readonly string[];
-  /** Packages installed beside the app because the export was asked for them, other than the app's and its package file's dependencies; absent when none. */
   readonly extraPackages?: readonly string[];
-  /** The AppImage or tarball the computer downloads and unpacks in place of a package; absent for a package. */
   readonly download?: DownloadInstall;
 }
 
-/** Why the computer cannot install the captured package: the input to change, and how. */
 export interface InstallRefusal {
   readonly field:
     | "capture"
@@ -105,7 +85,6 @@ export interface InstallRefusal {
   readonly remediation: string;
 }
 
-/** The run script that installs a downloaded package file. */
 export const INSTALL_SCRIPT = "install-package.sh";
 
 const CAPTURE_REMEDIATION =
@@ -122,73 +101,59 @@ const describe = (repository: AptRepository): string =>
     ? withoutCredentialsIn(repository.source)
     : `${withoutCredentials(repository.uri)} ${[repository.suite, ...repository.components].join(" ")}`;
 
-/** A repository from a capture written before credentials were removed whose URI still holds them. */
-const heldCredentials = (repository: AptRepository): boolean =>
-  repository.uri !== null &&
-  withoutCredentials(repository.uri) !== repository.uri;
+const repositoryReplay = (repository: AptRepository) => {
+  const replay = aptRepositoryReplay(repository);
+  if (!replay.ok && replay.error.kind === "credentials")
+    return err(replay.error.reason);
+  if (repository.signing_key === null)
+    return err(
+      repository.signing_key_reason ?? "its signing key was not verified",
+    );
+  return replay.ok ? replay : err(replay.error.reason);
+};
 
-/** Why the computer cannot install from a vendor repository, or undefined when the export can declare it. */
 export const repositoryRefusal = (
   repository: AptRepository,
 ): string | undefined => {
-  if (
-    repository.uri_credentials_removed === true ||
-    heldCredentials(repository)
-  )
-    return "its sources entry's URI held a user name or password, which REA neither records nor exports";
-  if (repository.signing_key === null)
-    return repository.signing_key_reason ?? "its signing key was not verified";
-  if (repository.uri === null || repository.suite === null)
-    return "no apt sources entry configures it";
-  return /^https?:\/\//u.test(repository.uri)
-    ? undefined
-    : "agentenv installs apt repositories over http or https only";
+  const replay = repositoryReplay(repository);
+  return replay.ok ? undefined : replay.error;
 };
 
-/**
- * Why a repository's architecture restriction leaves out the host's. A
- * capture written before restrictions were recorded counts as unrestricted:
- * apt listed the installed version from it on that host.
- */
 const architectureRefusal = (
   repository: AptRepository,
   architecture: string,
+  packageArchitecture: string | null,
 ): string | undefined => {
   const served = repository.architectures ?? [];
-  return served.length === 0 || served.includes(architecture)
+  return served.length === 0 ||
+    served.includes(architecture) ||
+    (packageArchitecture === "all" && served.includes("all"))
     ? undefined
     : `it serves only ${served.join(", ")}, not the capture host's ${architecture}`;
 };
 
-/**
- * Each usable repository as an apt source, one per URI and suite since apt
- * allows one key for them: entries with the same key merge their
- * components, and one with another key is left out.
- */
 const declaredSources = (
   repositories: readonly AptRepository[],
   environment: string,
   architecture: string,
+  packageArchitecture: string | null,
 ) => {
   const declared = new Map<string, ExportAptSource>();
   const keyFiles = new Map<string, string>();
   const refused: string[] = [];
   const kept: AptRepository[] = [];
   for (const repository of repositories) {
-    const { uri, suite, components, signing_key: key } = repository;
-    const reason =
-      repositoryRefusal(repository) ??
-      architectureRefusal(repository, architecture);
-    if (
-      reason !== undefined ||
-      key === null ||
-      uri === null ||
-      suite === null
-    ) {
+    const { signing_key: key } = repository;
+    const replay = repositoryReplay(repository);
+    const reason = replay.ok
+      ? architectureRefusal(repository, architecture, packageArchitecture)
+      : replay.error;
+    if (!replay.ok || reason !== undefined || key === null) {
       refused.push(`${describe(repository)}: ${reason ?? "it is unusable"}`);
       continue;
     }
-    const id = `${uri}\n${suite}`;
+    const { uri, repoUri, suite, components } = replay.value;
+    const id = `${repoUri}\n${suite}`;
     const existing = declared.get(id);
     if (existing !== undefined && existing.keySha256 !== key.sha256) {
       refused.push(
@@ -201,7 +166,7 @@ const declaredSources = (
       `apt-keys/${environment}${keyFiles.size === 0 ? "" : `-${String(keyFiles.size + 1)}`}.${key.format === "armored" ? "asc" : "gpg"}`;
     keyFiles.set(key.sha256, keyFile);
     declared.set(id, {
-      uri,
+      uri: existing?.uri ?? uri,
       suite,
       components: [
         ...new Set([...(existing?.components ?? []), ...components]),
@@ -219,11 +184,6 @@ const declaredSources = (
   };
 };
 
-/**
- * The library packages the computer installs given the repositories the
- * export declares, and the packages it cannot: those only repositories it
- * leaves out supply, such as one whose key the capture could not retain.
- */
 const suppliedLibraries = (
   installed: DesktopPackage,
   kept: readonly AptRepository[],
@@ -232,18 +192,20 @@ const suppliedLibraries = (
   const supplied = new Set(
     kept.flatMap((repository) => repository.supplies ?? []),
   );
+  const retained = new Set(kept);
   const stranded = [
     ...new Set(
       repositories
-        .filter((repository) => !kept.includes(repository))
+        .filter((repository) => !retained.has(repository))
         .flatMap((repository) => repository.supplies ?? []),
     ),
   ]
     .filter((name) => !supplied.has(name))
     .sort();
+  const unavailable = new Set(stranded);
   return {
     libraryPackages: (installed.library_packages ?? []).filter(
-      (name) => !stranded.includes(name),
+      (name) => !unavailable.has(name),
     ),
     ...(stranded.length === 0 ? {} : { strandedPackages: stranded }),
   };
@@ -252,7 +214,6 @@ const suppliedLibraries = (
 const describePackage = (installed: DesktopPackage): string =>
   `${installed.kind}${installed.name === null ? "" : ` ${installed.name}`}; sources: ${installed.sources.map(withoutCredentialsIn).join(", ") || "none"}; apt origins: ${installed.source_origins === undefined ? "not recorded" : installed.source_origins.map((origin) => origin ?? "none").join(", ") || "none"}`;
 
-/** A package no apt source the capture recorded lists: from its recorded package file, or else with how to record one. */
 const localInstallRefusal = (installed: DesktopPackage): InstallRefusal => {
   const file = installed.package_file;
   if (file !== undefined)
@@ -269,7 +230,6 @@ const localInstallRefusal = (installed: DesktopPackage): InstallRefusal => {
   );
 };
 
-/** Each usable vendor repository as an apt source, or why the computer cannot install from them, with the repositories left out. */
 const vendorInstall = (
   installed: DesktopPackage,
   aptPackage: string,
@@ -282,8 +242,7 @@ const vendorInstall = (
   const repositories = installed.apt_repositories ?? [];
   if (repositories.length === 0)
     return err({ refusal: localInstallRefusal(installed), skipped: [] });
-  // Such a capture counted that repository's libraries as installable.
-  if (repositories.some(heldCredentials))
+  if (repositories.some(aptRepositoryHoldsCredentials))
     return err({
       refusal: refusal(
         "The capture recorded a user name or password in an apt repository's URI, from before REA removed them, so it cannot tell which library packages only that repository offers.",
@@ -304,6 +263,7 @@ const vendorInstall = (
     repositories,
     environment,
     architecture,
+    installed.architecture,
   );
   if (sources.length === 0)
     return err({
@@ -323,9 +283,7 @@ const vendorInstall = (
   });
 };
 
-/** Why agentenv cannot download from a URL, or undefined when it can: http or https, spelled so, without a user name or password. */
 const packageUrlRefusal = (url: string): string | undefined => {
-  // No refusal repeats the URL, and credentials are checked first, so a password in it is never echoed.
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -340,7 +298,6 @@ const packageUrlRefusal = (url: string): string | undefined => {
     : "--package-url does not start with http:// or https:// in lowercase, the only URLs the computer downloads";
 };
 
-/** The captured package file from the caller's URL, after its dependencies and library packages, for the file's architecture. */
 const packageFileInstall = (
   installed: DesktopPackage,
   named: Pick<ExportInstall, "aptPackage" | "skipped">,
@@ -369,7 +326,6 @@ const packageFileInstall = (
         "Pass --package-url with an http:// or https:// URL that holds no user name or password.",
       ),
     );
-  // A package for all architectures installs on the capture host's.
   const architecture =
     file.architecture === "all"
       ? COMPUTER_ARCHITECTURES.get(hostArchitecture)
@@ -400,19 +356,12 @@ const packageFileInstall = (
   });
 };
 
-/**
- * Install a Debian package by name from the Ubuntu 24.04 archive, or from
- * each vendor repository listing the installed version whose signing key the
- * capture verified and retained, taking the package from the first one's
- * release for the capture host's architecture; or why apt cannot.
- */
 const aptInstall = (
   installed: DesktopPackage,
   aptPackage: string,
   environment: string,
   hostArchitecture: string,
 ): ReturnType<typeof vendorInstall> =>
-  // An archive package's declared dependencies are complete; a vendor package's may not be.
   fromUbuntuNobleArchive(installed.sources, installed.source_origins)
     ? ok({
         aptPackage,
@@ -426,11 +375,6 @@ const aptInstall = (
       })
     : vendorInstall(installed, aptPackage, environment, hostArchitecture);
 
-/**
- * Whether the export installs the captured package from its package file,
- * and so takes `--package-url`: a Debian package apt does not install by
- * name. The environment name only names key files, so any name answers.
- */
 export const installsFromPackageFile = (
   installed: DesktopPackage,
   hostArchitecture: string,
@@ -444,11 +388,6 @@ export const installsFromPackageFile = (
     hostArchitecture,
   ).ok;
 
-/**
- * Install by name from apt where it can; a package apt does not install,
- * given `--package-url`, is downloaded from it and installed from its
- * captured package file; anything else is refused with the reason.
- */
 const packageInstall = (
   installed: DesktopPackage,
   environment: string,
@@ -487,7 +426,6 @@ const packageInstall = (
   );
 };
 
-/** How the computer installs the captured package and, when another package owns the program its desktop entry runs, that package too. */
 export const exportInstall = (
   ...request: Parameters<typeof packageInstall>
 ): Result<ExportInstall, InstallRefusal> => {
@@ -519,12 +457,6 @@ export const exportInstall = (
       );
 };
 
-/**
- * The install with the extra packages the export was asked for beside the
- * app, once each, without those the bundle installs anyway: the app's own
- * package and the packages its package file is installed after; or why one
- * is not a package name.
- */
 export const withExtraPackages = (
   install: ExportInstall,
   extraPackages: readonly string[],
@@ -538,7 +470,6 @@ export const withExtraPackages = (
         "Pass --extra-package with a package name of the Ubuntu 24.04 archive: lowercase letters, digits, +, - and ., at least two long.",
       ),
     );
-  // Only what the bundle names: apt may satisfy an alternative the captured .deb lists with another package.
   const declared = new Set([
     install.aptPackage,
     ...(install.packageFile?.dependencies ?? []),
@@ -551,7 +482,6 @@ export const withExtraPackages = (
   );
 };
 
-/** Chromium's sandbox needs user namespaces a container does not grant, so an Electron launch runs with `--no-sandbox` right after the program. */
 export const electronLaunchArguments = (
   argv: readonly string[],
   electron: boolean,
@@ -562,11 +492,6 @@ export const electronLaunchArguments = (
   return [...argv.slice(0, at), "--no-sandbox", ...argv.slice(at)];
 };
 
-/**
- * The desktop entry after its main `Exec` command has been prepared with
- * `electronLaunchArguments`. A non-Electron entry, and an Electron command
- * that already passes `--no-sandbox`, keep their original text.
- */
 export const adjustInstalledDesktopText = (
   text: string,
   electron: boolean,

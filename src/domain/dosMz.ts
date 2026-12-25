@@ -1,6 +1,50 @@
+import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Source declarations in the fixed DOS header, independent of load-module validity. */
+export const DOS_MZ_FIXED_HEADER_BYTES = 28;
+
+export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
+  bytes[0] === 0x4d && bytes[1] === 0x5a;
+
+const dosMzMagic = (bytes: Uint8Array): MzHeaderEvidence["magic"] =>
+  bytes.length >= 2
+    ? hasDosMzMagic(bytes)
+      ? "mz"
+      : "other"
+    : bytes.length === 1 && bytes[0] !== 0x4d
+      ? "other"
+      : "incomplete";
+
+export interface DosMzHeaderTruncation {
+  readonly offset: 0;
+  readonly field: "header";
+  readonly availableBytes: number;
+  readonly requiredBytes: typeof DOS_MZ_FIXED_HEADER_BYTES;
+}
+
+const fixedHeaderTruncation = (
+  bytes: Uint8Array,
+  fileSize: number,
+  magicPrefix: boolean,
+): DosMzHeaderTruncation | undefined =>
+  Number.isSafeInteger(fileSize) &&
+  fileSize >= bytes.length &&
+  fileSize < DOS_MZ_FIXED_HEADER_BYTES &&
+  (magicPrefix ? dosMzMagic(bytes) !== "other" : hasDosMzMagic(bytes))
+    ? {
+        offset: 0,
+        field: "header",
+        availableBytes: fileSize,
+        requiredBytes: DOS_MZ_FIXED_HEADER_BYTES,
+      }
+    : undefined;
+
+export const dosMzFixedHeaderTruncation = (
+  bytes: Uint8Array,
+  fileSize: number,
+): DosMzHeaderTruncation | undefined =>
+  fixedHeaderTruncation(bytes, fileSize, false);
+
 export interface DosMzDeclarations {
   readonly lastPageBytes: number;
   readonly pages: number;
@@ -12,30 +56,38 @@ export interface DosMzDeclarations {
   readonly entryOffset: number;
 }
 
-const fixedDosMzDeclarations = (bytes: Buffer): DosMzDeclarations => {
-  const relocationCount = bytes.readUInt16LE(6);
-  const relocationTableOffset = bytes.readUInt16LE(24);
+const fixedDosMzDeclarations = (reader: BinaryReader): DosMzDeclarations => {
+  const relocationCount = reader.u16(6);
+  const relocationTableOffset = reader.u16(24);
   return {
-    lastPageBytes: bytes.readUInt16LE(2),
-    pages: bytes.readUInt16LE(4),
-    headerBytes: bytes.readUInt16LE(8) * 16,
+    lastPageBytes: reader.u16(2),
+    pages: reader.u16(4),
+    headerBytes: reader.u16(8) * 16,
     relocationCount,
     relocationTableOffset,
     relocationTableEnd: relocationTableOffset + relocationCount * 4,
-    entrySegment: bytes.readUInt16LE(22),
-    entryOffset: bytes.readUInt16LE(20),
+    entrySegment: reader.u16(22),
+    entryOffset: reader.u16(20),
   };
 };
 
-/** Admit only the fixed source header; malformed page and load declarations remain observable. */
 export const readDosMzDeclarations = (
   bytes: Buffer,
-): Result<DosMzDeclarations, string> =>
-  bytes.length < 28 || bytes.toString("latin1", 0, 2) !== "MZ"
+  fileSize?: number,
+): Result<DosMzDeclarations, string> => {
+  const extent =
+    fileSize === undefined
+      ? undefined
+      : fixedHeaderTruncation(bytes, fileSize, true);
+  if (extent !== undefined)
+    return err(
+      `truncated DOS MZ header: ${String(extent.availableBytes)} bytes available, at least ${String(extent.requiredBytes)} required`,
+    );
+  return bytes.length < DOS_MZ_FIXED_HEADER_BYTES || !hasDosMzMagic(bytes)
     ? err("invalid or truncated DOS MZ header")
-    : ok(fixedDosMzDeclarations(bytes));
+    : ok(fixedDosMzDeclarations(new BinaryReader(bytes, true, "dos-mz")));
+};
 
-/** Derive the initialized source extent from already admitted fixed declarations. */
 export const dosMzDeclaredImageByteLength = ({
   pages,
   lastPageBytes,
@@ -45,7 +97,9 @@ export const dosMzDeclaredImageByteLength = ({
   return ok((pages - 1) * 512 + (lastPageBytes === 0 ? 512 : lastPageBytes));
 };
 
-/** One validated relocation, retaining raw words and both target coordinate spaces. */
+const dosModuleOffset = (segment: number, offset: number): number =>
+  (segment * 16 + offset) % 0x100000;
+
 export interface DosMzRelocation {
   readonly segment: number;
   readonly offset: number;
@@ -53,7 +107,6 @@ export interface DosMzRelocation {
   readonly fileOffset: number;
 }
 
-/** DOS load-module coordinates before applying the loader's segment relocation. */
 export interface DosMzHeader {
   readonly headerBytes: number;
   readonly imageBytes: number;
@@ -71,7 +124,6 @@ export type MzWindowsHeaderObservation =
   | { readonly state: "header-needed" }
   | { readonly state: "signature-needed"; readonly offset: number }
   | {
-      /** A nonzero pointer exists, but no Windows signature confirms it. */
       readonly state: "candidate";
       readonly offset: number;
       readonly signature: "other" | "unobserved";
@@ -82,19 +134,16 @@ export type MzWindowsHeaderObservation =
       readonly signature: "PE" | "NE" | "LE" | "LX";
     };
 
-/** Bytes observed at the DOS header's declared Windows-header offset. */
 export interface MzWindowsHeaderSignatureEvidence {
   readonly offset: number;
   readonly bytes: Buffer;
 }
 
-/** Structural bytes observed at a PE header's declared offset. */
 export interface MzWindowsHeaderRecordEvidence {
   readonly offset: number;
   readonly bytes: Buffer;
 }
 
-/** A reader's layout limitation does not invalidate a recognized Windows signature. */
 export const mzWindowsHeaderLayoutLimitation = (
   header: Extract<MzWindowsHeaderObservation, { state: "declared" }>,
 ): string | undefined =>
@@ -102,15 +151,6 @@ export const mzWindowsHeaderLayoutLimitation = (
     ? `Unsupported overlapping ${header.signature} header at file offset ${String(header.offset)}; this reader requires the Windows header outside the 64-byte DOS header`
     : undefined;
 
-/**
- * Observe the Windows new-header pointer without mistaking short DOS module
- * bytes for e_lfanew. A nonzero pointer in a complete DOS header is only a
- * candidate until a PE/NE/LE/LX signature is observed. For shorter DOS headers,
- * only a recognized signature confirms a candidate because the field may be
- * module data.
- * A bounded prefix that does not reach the candidate requests one bounded read
- * from its owner instead of treating unexamined bytes as absent.
- */
 export const observeMzWindowsHeader = (
   bytes: Buffer,
   fileSize = bytes.length,
@@ -123,26 +163,22 @@ const observeWindowsHeader = (
   fileSize: number,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
   declarations?: DosMzDeclarations,
+  magic = dosMzMagic(bytes),
 ): MzWindowsHeaderObservation => {
+  if (magic === "other") return { state: "absent" };
   if (bytes.length < 64)
     return fileSize >= 64 ? { state: "header-needed" } : { state: "absent" };
+  const reader = new BinaryReader(bytes, true, "dos-mz");
+  const fields = declarations ?? fixedDosMzDeclarations(reader);
   const {
     headerBytes,
     relocationCount,
     relocationTableOffset: tableStart,
     relocationTableEnd: tableEnd,
-  } = declarations ?? fixedDosMzDeclarations(bytes);
-  if (
-    headerBytes !== 0 &&
-    relocationCount > 0 &&
-    tableStart < 64 &&
-    tableEnd > 60
-  )
-    return { state: "absent" };
-  const offset = bytes.readUInt32LE(60);
-  if (offset === 0) return { state: "absent" };
+  } = fields;
+  const offset = reader.u32(60);
   const inlineSignature =
-    offset < bytes.length
+    offset !== 0 && offset < bytes.length
       ? bytes.subarray(offset, Math.min(offset + 4, bytes.length))
       : undefined;
   const available =
@@ -150,12 +186,26 @@ const observeWindowsHeader = (
       ? signatureEvidence.bytes
       : inlineSignature;
   const signature = windowsHeaderSignature(available);
+  if (
+    headerBytes !== 0 &&
+    relocationCount > 0 &&
+    tableStart < 64 &&
+    tableEnd > 60
+  ) {
+    const dosOwnsPointer =
+      tableStart >= DOS_MZ_FIXED_HEADER_BYTES &&
+      dosMzDeclaredImageByteLength(fields).ok;
+    if (dosOwnsPointer || offset === 0) return { state: "absent" };
+    if (signature === "PE") return { state: "declared", offset, signature };
+    return signature === "unobserved" &&
+      signatureEvidence?.offset !== offset &&
+      fileSize - offset >= 4
+      ? { state: "signature-needed", offset }
+      : { state: "absent" };
+  }
+  if (offset === 0) return { state: "absent" };
   if (signature !== "other" && signature !== "unobserved")
     return { state: "declared", offset, signature };
-  // A relocation table that ends inside a complete DOS header owns the rest of
-  // that header as padding. An observed non-Windows signature confirms that a
-  // dword in that padding is DOS data. An unread signature still requests the
-  // bounded follow-up read when enough bytes remain to recognize one.
   if (
     headerBytes >= 64 &&
     relocationCount > 0 &&
@@ -209,7 +259,6 @@ const parseDeclaredDosMzHeader = (
   if (!declarations.ok) return declarations;
   if (!Number.isSafeInteger(fileSize) || fileSize < bytes.length)
     return err("invalid DOS MZ file length");
-  // DOS structure is parsed independently from the meaning of bytes at 0x3c.
   const extent = dosMzDeclaredImageByteLength(declarations.value);
   if (!extent.ok) return extent;
   const imageBytes = extent.value;
@@ -221,12 +270,13 @@ const parseDeclaredDosMzHeader = (
     entryOffset,
     entrySegment,
   } = declarations.value;
-  if (headerBytes < 28 || headerBytes >= imageBytes)
+  if (headerBytes < DOS_MZ_FIXED_HEADER_BYTES || headerBytes >= imageBytes)
     return err("invalid DOS MZ header size or empty load module");
   if (imageBytes > fileSize) return err("truncated DOS MZ load module");
   if (
     relocationCount > 0 &&
-    (relocationTableOffset < 28 || tableEnd > headerBytes)
+    (relocationTableOffset < DOS_MZ_FIXED_HEADER_BYTES ||
+      tableEnd > headerBytes)
   )
     return err("DOS MZ relocation table lies outside its header");
   if (relocationCount > 0 && tableEnd > bytes.length)
@@ -240,7 +290,7 @@ const parseDeclaredDosMzHeader = (
     moduleBytes,
   );
   if (!relocations.ok) return relocations;
-  if (entrySegment * 16 + entryOffset >= moduleBytes)
+  if (dosModuleOffset(entrySegment, entryOffset) >= moduleBytes)
     return err("DOS MZ entry point lies outside its initialized load module");
   return ok({
     headerBytes,
@@ -255,10 +305,10 @@ const parseDeclaredDosMzHeader = (
   });
 };
 
-/** Preserve DOS structural facts and Windows-pointer evidence independently. */
 export interface MzHeaderEvidence {
+  readonly magic: "mz" | "other" | "incomplete";
   readonly declarations: Result<DosMzDeclarations, string>;
-  /** A source-bounded prefix read, independent of later DOS module validity. */
+  readonly headerTruncation?: DosMzHeaderTruncation;
   readonly relocationTableRead?: {
     readonly offset: 0;
     readonly byteLength: number;
@@ -275,18 +325,21 @@ export const parseMzHeaderEvidence = (
   parseDeclaredMzHeaderEvidence(
     bytes,
     fileSize,
-    readDosMzDeclarations(bytes),
+    readDosMzDeclarations(bytes, fileSize),
     signatureEvidence,
   );
 
-/** Complete evidence using fixed declarations from the same captured source. */
 export const parseDeclaredMzHeaderEvidence = (
   bytes: Buffer,
   fileSize: number,
   declarations: Result<DosMzDeclarations, string>,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
 ): MzHeaderEvidence => {
+  const magic = dosMzMagic(bytes);
   const fields = declarations.ok ? declarations.value : undefined;
+  const headerTruncation = fields
+    ? undefined
+    : fixedHeaderTruncation(bytes, fileSize, true);
   const needed =
     fields !== undefined &&
     Number.isSafeInteger(fileSize) &&
@@ -296,7 +349,9 @@ export const parseDeclaredMzHeaderEvidence = (
     fields.relocationTableEnd <= fields.headerBytes &&
     fields.relocationTableEnd <= fileSize;
   return {
+    magic,
     declarations,
+    ...(headerTruncation === undefined ? {} : { headerTruncation }),
     ...(needed
       ? {
           relocationTableRead: {
@@ -311,11 +366,11 @@ export const parseDeclaredMzHeaderEvidence = (
       fileSize,
       signatureEvidence,
       fields,
+      magic,
     ),
   };
 };
 
-/** Add a signature observation without reinterpreting the captured DOS structure. */
 export const withMzWindowsHeaderSignature = (
   bytes: Buffer,
   fileSize: number,
@@ -328,6 +383,7 @@ export const withMzWindowsHeaderSignature = (
     fileSize,
     signature,
     evidence.declarations.ok ? evidence.declarations.value : undefined,
+    evidence.magic,
   ),
 });
 
@@ -338,12 +394,13 @@ const readRelocations = (
   headerBytes: number,
   moduleBytes: number,
 ): Result<readonly DosMzRelocation[], string> => {
+  const reader = new BinaryReader(bytes, true, "dos-mz");
   const relocations: DosMzRelocation[] = [];
   for (let index = 0; index < relocationCount; index += 1) {
     const record = relocationTableOffset + index * 4;
-    const offset = bytes.readUInt16LE(record);
-    const segment = bytes.readUInt16LE(record + 2);
-    const moduleOffset = segment * 16 + offset;
+    const offset = reader.u16(record);
+    const segment = reader.u16(record + 2);
+    const moduleOffset = dosModuleOffset(segment, offset);
     if (moduleOffset + 2 > moduleBytes)
       return err(`DOS MZ relocation ${index} points outside its load module`);
     relocations.push({

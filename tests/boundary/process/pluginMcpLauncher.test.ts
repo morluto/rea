@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { processTest } from "../../support/process/processFixture.js";
 
 const launcher = fileURLToPath(
   new URL("../../../scripts/plugin-mcp-launcher.mjs", import.meta.url),
@@ -65,7 +66,6 @@ it("runs the matching runtime in-process and preserves cwd, stdio, and exit stat
   const caller = await createTestTempDirectory("rea-plugin-caller-");
   const cwd = join(caller, "caller with spaces");
   await mkdir(cwd);
-  // Built source plugins and npm artifacts use the same runtime owner.
   await writeFile(join(root, ".git"), "gitdir: /fixture/worktree");
   const { child, closed } = start(entry, cwd);
   child.stdin.end('{"jsonrpc":"2.0","id":1}\n');
@@ -111,20 +111,43 @@ it("rejects a mismatched runtime instead of downloading another package", async 
   });
 });
 
-it("reports how to repair an incomplete artifact or unbuilt source checkout", async () => {
-  const { root, entry } = await pluginFixture(
-    'process.stdout.write("unexpected");',
-  );
-  await rm(join(root, "dist"), { recursive: true });
-  const { child, closed } = start(entry, root);
-  child.stdin.end();
-  expect(await closed).toEqual({
-    code: 1,
-    stdout: "",
-    stderr:
-      "REA plugin runtime is missing; reinstall the plugin, or run npm ci && npm run build:cached in a source checkout.\n",
-  });
-});
+it.each(["missing", "a regular file"])(
+  "reports how to repair the plugin when dist/mcp is %s",
+  async (condition) => {
+    const { root, entry } = await pluginFixture(
+      'process.stdout.write("unexpected");',
+    );
+    const directory = join(root, "dist/mcp");
+    await rm(directory, { recursive: true });
+    if (condition === "a regular file") await writeFile(directory, "");
+    const { child, closed } = start(entry, root);
+    child.stdin.end();
+    expect(await closed).toEqual({
+      code: 1,
+      stdout: "",
+      stderr:
+        "REA plugin runtime is missing; reinstall the plugin, or run npm ci && npm run build:cached in a source checkout.\n",
+    });
+  },
+);
+
+it.each(["scripts/rea.mjs", "dist/mcp/main.js"])(
+  "reports an incomplete plugin when %s is a directory",
+  async (path) => {
+    const { root, entry } = await pluginFixture(
+      'process.stdout.write("unexpected");',
+    );
+    const file = join(root, path);
+    await rm(file);
+    await mkdir(file);
+    const { child, closed } = start(entry, root);
+    child.stdin.end();
+    const result = await closed;
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("runtime is missing; reinstall the plugin");
+  },
+);
 
 it("preserves runtime startup failures", async () => {
   const { root, entry } = await pluginFixture(
@@ -159,6 +182,70 @@ it.skipIf(process.platform === "win32")(
       code: 0,
       stdout: "ready",
       stderr: "cleaned",
+    });
+  },
+);
+
+const configPrinter = fileURLToPath(
+  new URL("../../../scripts/print-mcp-config.mjs", import.meta.url),
+);
+
+processTest(
+  "prints a startup config with explicit loader arguments",
+  async ({ processes }) => {
+    const result = await processes.run(process.execPath, [
+      configPrinter,
+      "--kind",
+      "database",
+      "example",
+      "--loader-args",
+      '["-l","a b"]',
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const { env } = JSON.parse(result.stdout).mcpServers.rea;
+    expect(env.HOPPER_TARGET_KIND).toBe("database");
+    expect(JSON.parse(env.HOPPER_LOADER_ARGS_JSON)).toEqual(["-l", "a b"]);
+  },
+);
+
+processTest(
+  "invalid config invocations cannot print an apparently usable registration",
+  async ({ processes }) => {
+    for (const args of [
+      [],
+      ["a", "b"],
+      ["target", "--knid", "database"],
+      ["target", "--kind"],
+      ["target", "--kind", "unknown"],
+      ["target", "--kind", "database", "--kind", "executable"],
+      ["target", "--loader-args", "invalid"],
+      ["target", "--loader-args", "[1]"],
+      ["target", "--loader-args", '["a\\u0000b"]'],
+    ]) {
+      const result = await processes.run(process.execPath, [
+        configPrinter,
+        ...args,
+      ]);
+      expect(result, JSON.stringify(args)).toMatchObject({
+        exitCode: 1,
+        stdout: "",
+        stderr: expect.stringMatching(/Usage:/),
+      });
+    }
+  },
+);
+
+processTest(
+  "config help describes the generator without emitting a registration",
+  async ({ processes }) => {
+    const result = await processes.run(process.execPath, [
+      configPrinter,
+      "--help",
+    ]);
+    expect(result).toMatchObject({
+      exitCode: 0,
+      stdout: expect.stringMatching(/^Usage:/),
+      stderr: "",
     });
   },
 );

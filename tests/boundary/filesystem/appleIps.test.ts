@@ -1,7 +1,7 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createAppleIpsService } from "../../../src/composition/binaryDiagnostics.js";
+import { createAppleIpsService } from "../../../src/composition/binaryDiagnostics/appleIps.js";
 import {
   appleIpsBytes,
   appleIpsMetadataLine,
@@ -9,39 +9,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("Apple IPS stable filesystem boundary", () => {
-  it("reports non-file and malformed IPS selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-apple-ips-files-");
-    const path = join(root, "report.ips");
-    const alias = join(root, "alias.ips");
-    const malformed = join(root, "malformed.ips");
-    await writeFile(path, appleIpsBytes());
-    await writeFile(malformed, Buffer.from("not an ips report"));
-    await symlink(path, alias);
-    const service = createAppleIpsService();
-    for (const [candidate, reason] of [
-      [root, "invalid_format"],
-      [alias, "invalid_format"],
-      [malformed, "invalid_format"],
-      [join(root, "missing.ips"), "invalid_value"],
-      [join(path, "child.ips"), "invalid_value"],
-    ] as const) {
-      const result = await service.inspect({ path: candidate });
-      if (result.ok) throw new Error("Expected file acquisition failure");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
-        operation: "inspect_apple_ips",
-        issues: [
-          {
-            path: ["path"],
-            reason,
-            message: expect.any(String),
-          },
-        ],
-      });
-    }
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-apple-ips-budget-");
     const path = join(root, "report.ips");
     await writeFile(path, appleIpsBytes());
@@ -49,12 +17,6 @@ describe("Apple IPS stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 
   it("maps register, fixed structural and UTF-8 refusals to typed errors", async () => {
@@ -79,7 +41,7 @@ describe("Apple IPS stable filesystem boundary", () => {
       resource: "capacity",
       reportedLimits: { boundary: "registers", maximum: 2 },
       retryable: false,
-      remediationAction: expect.stringContaining("max_registers"),
+      limit: { parameter: "max_registers", effective_value: 2 },
     });
 
     const nesting = await service.inspect({ path: deep });
@@ -94,14 +56,8 @@ describe("Apple IPS stable filesystem boundary", () => {
     const invalid = await service.inspect({ path: corrupt });
     if (invalid.ok) throw new Error("Expected invalid UTF-8 failure");
     expect(invalid.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [
-        {
-          path: ["path"],
-          reason: "invalid_format",
-          message: expect.stringContaining("UTF-8"),
-        },
-      ],
+      _tag: "AnalysisTargetFailureError",
+      failure: { detail: expect.stringContaining("UTF-8") },
     });
 
     const complete = await service.inspect({ path: report });

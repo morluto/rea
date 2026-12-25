@@ -7,8 +7,6 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 
-// Requires a running Docker daemon, network access for the pinned fixture
-// producer, and `npm run build:cached`. Never executes the injected application.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-node-sea-real-",
   private: false,

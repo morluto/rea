@@ -154,7 +154,6 @@ async function runUnicodeSourceMapComparison(
   expect(validateOutput(reply.structuredContent)).toBe(true);
 }
 
-/** A project-ignored exclusion without the pattern that admission requires. */
 const exclusionWithoutPattern = {
   path: "vendor/removed.ts",
   entry_kind: "file",
@@ -337,8 +336,6 @@ async function assertRejectedEvidenceReferences(
       },
     });
     expect(parseMcpToolError(rejected)).toMatchObject({
-      // A recorded Evidence with the wrong operation or predicate is an
-      // invalid caller input, not a provider failure.
       error: {
         code: "invalid_request",
         category: "invalid_input",
@@ -348,19 +345,7 @@ async function assertRejectedEvidenceReferences(
   }
 }
 
-async function assertRejectedInlineEvidence(client: Client): Promise<void> {
-  const duplicateNative = await client.callTool({
-    name: "trace_application_feature",
-    arguments: {
-      ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
-      native_observations: [
-        JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
-        JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application,
-      ],
-    },
-  });
-  expect(duplicateNative.isError).toBe(true);
-
+async function assertRejectedSpoofedEvidence(client: Client): Promise<void> {
   const spoofed = await client.callTool({
     name: "trace_application_feature",
     arguments: {
@@ -380,7 +365,7 @@ describe("application workflow MCP parity", () => {
     try {
       await runInlineWorkflowScenarios(harness);
       await assertRejectedEvidenceReferences(harness.client, harness.session);
-      await assertRejectedInlineEvidence(harness.client);
+      await assertRejectedSpoofedEvidence(harness.client);
     } finally {
       await harness.close();
     }

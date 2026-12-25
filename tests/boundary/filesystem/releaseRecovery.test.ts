@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import {
+  parseRecoveryJobs,
   selectRecoveryRelease,
   verifyRecoveryPackage,
 } from "../../../scripts/ci/release-recovery.mjs";
@@ -13,12 +14,14 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const sourceSha = "a".repeat(40);
 const job = (name: string, conclusion = "success") => ({
+  run_id: 123,
   name,
   status: "completed",
   conclusion,
   steps: [],
 });
 const selection = () => ({
+  runId: 123,
   repository: "fixture/rea",
   version: "6.5.0",
   tagSha: sourceSha,
@@ -53,6 +56,103 @@ it("recovers a failed post-publication run using its successful original qualifi
     run_id: 123,
     run_attempt: 1,
   });
+});
+
+it("recovers after qualification precedes tagging and requires the tag job to pass", () => {
+  const input = selection();
+  input.jobs[0] = job("Create qualified GitHub release");
+  expect(selectRecoveryRelease(input)).toMatchObject({ source_sha: sourceSha });
+  input.jobs[0] = job("Create qualified GitHub release", "failure");
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    "did not pass Create qualified GitHub release",
+  );
+});
+
+it("recovers npm publication before GitHub tagging from the original qualified workflow revision", () => {
+  const existing = selection();
+  const input = {
+    runId: existing.runId,
+    repository: existing.repository,
+    version: existing.version,
+    run: {
+      ...existing.run,
+      run_attempt: 2,
+      referenced_workflows: [
+        {
+          path: `fixture/rea/.github/workflows/ci.yml@${sourceSha}`,
+          sha: sourceSha,
+        },
+      ],
+    },
+    jobs: [
+      { ...job("Authorize qualified npm publication"), run_attempt: 1 },
+      ...existing.jobs.slice(1).map((entry) => ({ ...entry, run_attempt: 1 })),
+      { ...job("Verify published npm package", "failure"), run_attempt: 2 },
+    ],
+  };
+  expect(selectRecoveryRelease(input)).toMatchObject({
+    source_sha: sourceSha,
+    run_attempt: 2,
+  });
+  expect(
+    selectRecoveryRelease({
+      ...input,
+      release: existing.release,
+      tagSha: sourceSha,
+    }),
+  ).toMatchObject({
+    source_sha: sourceSha,
+  });
+  expect(() =>
+    selectRecoveryRelease({
+      ...input,
+      release: existing.release,
+      tagSha: "b".repeat(40),
+    }),
+  ).toThrow("differs");
+  input.jobs[0]!.conclusion = "failure";
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    "Authorize qualified npm publication",
+  );
+});
+
+it("requires qualification and authorization to precede the selected publication", () => {
+  const { run, jobs, repository, version, runId } = selection();
+  const recover = (
+    qualification: number,
+    authorization: number,
+    publication: number,
+  ) =>
+    selectRecoveryRelease({
+      runId,
+      repository,
+      version,
+      run: {
+        ...run,
+        run_attempt: 3,
+        referenced_workflows: [
+          {
+            path: `fixture/rea/.github/workflows/ci.yml@${sourceSha}`,
+            sha: sourceSha,
+          },
+        ],
+      },
+      jobs: [
+        {
+          ...job("Qualify exact release revision / CI required"),
+          run_attempt: qualification,
+        },
+        {
+          ...job("Authorize qualified npm publication"),
+          run_attempt: authorization,
+        },
+        { ...jobs[2]!, run_attempt: publication },
+      ],
+    });
+  expect(recover(1, 2, 3)).toMatchObject({ source_sha: sourceSha });
+  expect(recover(2, 2, 2)).toMatchObject({ source_sha: sourceSha });
+  expect(() => recover(1, 3, 2)).toThrow("authorization");
+  expect(() => recover(2, 1, 3)).toThrow("qualification");
 });
 
 it.each(["legacy publisher", "separate verification"])(
@@ -126,19 +226,43 @@ it.each(["duplicate", "running"])(
   },
 );
 
-it("refuses foreign runs, unrelated workflows and unpublished releases", () => {
-  const foreign = selection();
-  foreign.run.head_repository.full_name = "outside/rea";
-  expect(() => selectRecoveryRelease(foreign)).toThrow();
-  const unrelated = selection();
-  unrelated.run.path = ".github/workflows/ci.yml";
-  expect(() => selectRecoveryRelease(unrelated)).toThrow();
-  const draft = selection();
-  draft.release.draft = true;
-  expect(() => selectRecoveryRelease(draft)).toThrow();
-  const wrongTag = selection();
-  wrongTag.release.tag_name = "rea-agents-6.6.0";
-  expect(() => selectRecoveryRelease(wrongTag)).toThrow();
+it.each([
+  {
+    name: "a foreign run",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.head_repository.full_name = "outside/rea";
+    },
+    path: ["head_repository", "full_name"],
+  },
+  {
+    name: "an unrelated workflow",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.path = ".github/workflows/ci.yml";
+    },
+    path: ["path"],
+  },
+  {
+    name: "a draft release",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.draft = true;
+    },
+    path: ["draft"],
+  },
+  {
+    name: "another release tag",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.tag_name = "rea-agents-6.6.0";
+    },
+    path: ["tag_name"],
+  },
+])("refuses $name", ({ change, path }) => {
+  const input = selection();
+  change(input);
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    expect.objectContaining({
+      issues: [expect.objectContaining({ code: "invalid_value", path })],
+    }),
+  );
 });
 
 it.each([1, 2])(
@@ -201,8 +325,14 @@ it("limits recovery to verification and dependent MCP publication from the relea
           permissions: z.record(z.string(), z.string()),
           steps: z.array(step),
         }),
-        "publish-mcp": z.object({
+        "tag-release": z.object({
           needs: z.string(),
+          if: z.string(),
+          steps: z.array(step),
+        }),
+        "publish-mcp": z.object({
+          needs: z.array(z.string()),
+          if: z.string(),
           permissions: z.record(z.string(), z.string()),
           steps: z.array(step),
         }),
@@ -216,6 +346,7 @@ it("limits recovery to verification and dependent MCP publication from the relea
   expect(workflow.jobs.verify.permissions).toEqual({
     contents: "read",
     actions: "read",
+    "pull-requests": "read",
   });
   const steps = workflow.jobs.verify.steps;
   for (const name of ["verified-release-package", "rea-test-runtime"])
@@ -238,8 +369,31 @@ it("limits recovery to verification and dependent MCP publication from the relea
   expect(digest).toBeGreaterThanOrEqual(0);
   expect(rehearsal).toBeGreaterThan(digest);
   expect(canary).toBeGreaterThan(rehearsal);
+  expect(steps[canary]?.run).toBe(
+    'node scripts/verify-published-package.mjs "$RECOVERY_VERSION" --recovery',
+  );
   const publisher = workflow.jobs["publish-mcp"];
-  expect(publisher.needs).toBe("verify");
+  const tag = workflow.jobs["tag-release"];
+  expect(tag.needs).toBe("verify");
+  expect(tag.if).toContain("github_published == 'false'");
+  const tagIndex = tag.steps.findIndex(({ uses }) =>
+    uses?.startsWith("googleapis/release-please-action@"),
+  );
+  const notesIndex = tag.steps.findIndex(({ run }) =>
+    run?.includes("release-notes.mjs publication"),
+  );
+  expect(notesIndex).toBeGreaterThanOrEqual(0);
+  expect(tagIndex).toBeGreaterThan(notesIndex);
+  expect(tag.steps[tagIndex]?.with?.["target-branch"]).toBe("main");
+  expect(tag.steps[notesIndex]?.run).toContain("--target-branch main");
+  expect(tag.steps[notesIndex]?.run).toContain(
+    '--source "$RELEASE_SOURCE" --pr "$RELEASE_PR"',
+  );
+  expect(tag.steps.at(-1)?.run).toBe(
+    "node scripts/ci/release-attempt.mjs verify-github",
+  );
+  expect(publisher.needs).toEqual(["verify", "tag-release"]);
+  expect(publisher.if).toContain("needs.tag-release.result == 'success'");
   expect(
     publisher.steps.find(
       (candidate) => candidate.with?.path === ".cache/release-source",
@@ -255,5 +409,84 @@ it("limits recovery to verification and dependent MCP publication from the relea
       /npm publish|git tag|gh release create/u,
     );
     expect(candidate.uses ?? "").not.toContain("release-please");
+  }
+});
+
+it("requires the requested release run and its own publication evidence", () => {
+  const input = selection();
+  expect(() => selectRecoveryRelease({ ...input, runId: 456 })).toThrow("id");
+  expect(() =>
+    selectRecoveryRelease({
+      ...input,
+      jobs: input.jobs.map((entry) =>
+        entry.name === "Publish to npm" ? { ...entry, run_id: 456 } : entry,
+      ),
+    }),
+  ).toThrow("run_id");
+});
+
+it("requires a complete set of distinct job IDs before choosing the newest qualification", () => {
+  const first = { total_count: 2, jobs: [{ id: 1, name: "qualify" }] };
+  const last = { total_count: 2, jobs: [{ id: 2, name: "qualify" }] };
+  expect(parseRecoveryJobs([first, last])).toEqual([
+    ...first.jobs,
+    ...last.jobs,
+  ]);
+  for (const pages of [
+    [first],
+    [first, first],
+    [first, { ...last, total_count: 3 }],
+  ])
+    expect(() => parseRecoveryJobs(pages)).toThrow("recovery job pages");
+});
+it("does not assign unversioned qualification evidence to a rerun", () => {
+  const input = selection();
+  input.run.run_attempt = 2;
+  expect(() => selectRecoveryRelease(input)).toThrow("Missing job attempt");
+});
+
+it("does not use earlier verification to prove a later failed publish", () => {
+  const input = selection();
+  const jobs = input.jobs.map((entry) => ({ ...entry, run_attempt: 1 }));
+  const publish = {
+    ...job("Publish to npm", "failure"),
+    run_attempt: 2,
+    steps: [{ name: "Publish", conclusion: "failure" }],
+  };
+  const verification = {
+    ...job("Verify published npm package"),
+    run_attempt: 1,
+    steps: [
+      {
+        name: "Verify published npm bytes and dist-tag",
+        conclusion: "success",
+      },
+    ],
+  };
+  const recover = (attempt: number) =>
+    selectRecoveryRelease({
+      ...input,
+      run: { ...input.run, run_attempt: 2 },
+      jobs: [...jobs, publish, { ...verification, run_attempt: attempt }],
+    });
+  expect(() => recover(1)).toThrow("Original npm publication");
+  expect(recover(2)).toMatchObject({ source_sha: sourceSha });
+});
+
+it("rejects coerced run and job attempts before trusting publication evidence", () => {
+  const input = selection();
+  for (const attempt of [true, [1], "1e0", "01", " 1 "]) {
+    expect(() =>
+      selectRecoveryRelease({
+        ...input,
+        run: { ...input.run, run_attempt: attempt },
+      }),
+    ).toThrow('"run_attempt"');
+    expect(() =>
+      selectRecoveryRelease({
+        ...input,
+        jobs: input.jobs.map((job) => ({ ...job, run_attempt: attempt })),
+      }),
+    ).toThrow('"run_attempt"');
   }
 });

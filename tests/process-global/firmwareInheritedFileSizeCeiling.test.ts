@@ -5,13 +5,11 @@ import { expect, it, onTestFinished } from "vitest";
 import { AnalysisResourceConstraintError } from "../../src/domain/analysisErrorCore.js";
 import { FIRMWARE_LIMITS } from "../../src/firmware/FirmwareRelease.js";
 import { firmwareFileSizeService } from "../fixtures/firmware/fileSizeProducer.js";
-import { assertFirmwareCleanup } from "../fixtures/firmware/provider.js";
+import { expectProviderLaunchCleanup } from "../support/process/expectProviderLaunchCleanup.js";
 
 const execFileAsync = promisify(execFile);
 const budget = 16 * 1024 * 1024;
 
-// Lowers this isolated fork's soft RLIMIT_FSIZE to the staging budget, which
-// removes the one byte of headroom the producer limit normally keeps.
 it.skipIf(process.platform !== "linux")(
   "rejects a staged file that reaches an inherited file-size ceiling",
   async () => {
@@ -49,8 +47,6 @@ it.skipIf(process.platform !== "linux")(
     if (outcome.ok) throw new Error("Expected a file-size refusal");
     if (!(outcome.error instanceof AnalysisResourceConstraintError))
       throw outcome.error;
-    // Inventory identifies the inherited ceiling and its recovery independently
-    // of the producer's SIGXFSZ guidance.
     const recovery = outcome.error.remediationAction;
     expect(recovery).toContain(String(budget));
     expect(recovery).toMatch(/inherited.*file-size limit.*RLIMIT_FSIZE/iu);
@@ -60,6 +56,6 @@ it.skipIf(process.platform !== "linux")(
     await expect(access(fixture.output)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    await assertFirmwareCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );

@@ -11,7 +11,8 @@ import {
   renderTaskVerifier,
   taskVerifierArtifact,
 } from "../../../src/domain/desktop/appTaskPython.js";
-import { callOk, connectBuildServer } from "../../fixtures/buildComputerMcp.js";
+import { connectBuildServer } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { fakeAgentEnvSolves } from "../../fixtures/fakeAgentEnvSolves.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -37,7 +38,6 @@ const TASK = {
 const MODEL = "anthropic/claude-sonnet-5-5";
 const README = "# Notes computer app\n\n## Task `set-year`\n\nThe task.\n";
 
-/** A bundle holding TASK as the export writes it, with its README. */
 const bundleWithTask = async () => {
   const parsed = parseDesktopTask(TASK);
   if (!parsed.ok) throw new Error(parsed.error);

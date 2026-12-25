@@ -34,9 +34,7 @@ const scope = {
     ),
   native_ui_deadline_ms: nativeUiDeadlineField,
 };
-/** Opt-in passive observation binds one already-running process and window. */
 export const nativeUiObservationInputSchema = z.strictObject(scope);
-/** Active scenarios use explicit actions and leave application state as-is. */
 export const nativeUiScenarioInputSchema = z.strictObject({
   ...scope,
   steps: z
@@ -70,7 +68,6 @@ export const nativeUiScenarioInputSchema = z.strictObject({
     )
     .min(1),
 });
-/** Ordered captures and failures distinguish missing observation from a failed action. */
 const nativeUiScreenshotSchema = z
   .strictObject({
     mime_type: z.literal("image/png"),
@@ -78,7 +75,7 @@ const nativeUiScreenshotSchema = z
       .string()
       .min(4)
       .describe(
-        "Canonical base64 encoding of PNG bytes; the decoded bytes must have a PNG signature and IHDR chunk.",
+        "Canonical base64 encoding of PNG bytes; the decoded bytes must have a PNG signature and a valid IHDR chunk.",
       ),
     sha256: z
       .string()
@@ -132,6 +129,7 @@ export const nativeUiSnapshotSchema = z.strictObject({
     executable: z.string(),
     launch_time: z.number(),
     title: z.string(),
+    class_name: z.string().optional(),
   }),
   nodes: z.array(
     z.strictObject({
@@ -141,6 +139,19 @@ export const nativeUiSnapshotSchema = z.strictObject({
       value: z.union([z.string(), z.number(), z.boolean()]).nullable(),
       actions: z.array(z.string()),
       children_count: z.int().nonnegative().nullable(),
+      automation_id: z.string().nullable().optional(),
+      class_name: z.string().nullable().optional(),
+      control_id: z.int().nonnegative().nullable().optional(),
+      is_enabled: z.boolean().nullable().optional(),
+      bounds: z
+        .strictObject({
+          x: z.number(),
+          y: z.number(),
+          width: z.number().nonnegative(),
+          height: z.number().nonnegative(),
+        })
+        .nullable()
+        .optional(),
     }),
   ),
   truncated: z.boolean(),

@@ -1,24 +1,20 @@
+import {
+  createKeyedArchiveLeafBundle,
+  inspectKeyedArchiveLeafBundle,
+} from "./KeyedArchiveReader.fixture.js";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
-import { build } from "plist";
 import { expect, it } from "vitest";
 
-import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
 import { ArtifactProvider } from "../ArtifactProvider.js";
 import { AnalysisAccessDeniedError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 const run = promisify(execFile);
 const isRoot = process.getuid?.() === 0;
 
-/**
- * Make the selected entry unreadable for this process using the host's own
- * mechanism, so the refusal is a real filesystem error and not a simulated one.
- */
 const denyRead = async (path: string): Promise<() => Promise<void>> => {
   if (process.platform !== "win32") {
     await chmod(path, 0);
@@ -34,24 +30,12 @@ const denyRead = async (path: string): Promise<() => Promise<void>> => {
 it.skipIf(isRoot)(
   "reports a real host read refusal on the selected archive as access denial",
   async () => {
-    const root = await createTestTempDirectory("rea-keyed-host-denial-");
-    await mkdir(join(root, "Contents", "Resources"), { recursive: true });
-    const selected = join(root, "Contents", "Resources", "Model.plist");
-    await writeFile(
-      selected,
-      Buffer.from(
-        build({
-          $archiver: "NSKeyedArchiver",
-          $version: 100000,
-          $objects: ["$null", "leaf"],
-          $top: { root: { CF$UID: 1 } },
-        }),
-      ),
+    const { root, path: selected } = await createKeyedArchiveLeafBundle(
+      "rea-keyed-host-denial-",
     );
 
     const restore = await denyRead(selected);
     try {
-      // Establish that the host, not this fixture, refuses the read.
       const refusal = await readFile(selected).catch((cause: unknown) => cause);
       expect(refusal).toMatchObject({
         code: process.platform === "win32" ? "EPERM" : "EACCES",
@@ -61,12 +45,9 @@ it.skipIf(isRoot)(
           ? String(refusal.code)
           : undefined;
 
-      const rejected = await inspectBundleKeyedArchive({
-        bundlePath: root,
-        targetSha256: "a".repeat(64),
-        parameters: { path: "Contents/Resources/Model.plist" },
-        platform: "darwin",
-      }).catch((cause: unknown) => cause);
+      const rejected = await inspectKeyedArchiveLeafBundle(root).catch(
+        (cause: unknown) => cause,
+      );
 
       expect(rejected).toBeInstanceOf(AnalysisAccessDeniedError);
       if (!(rejected instanceof AnalysisAccessDeniedError))
@@ -85,8 +66,6 @@ it.skipIf(isRoot)(
         remediation: { action: expect.stringContaining("read access") },
       });
 
-      // The provider translate step must keep the typed error, not replace it
-      // with a generic artifact io failure.
       const executed = await new ArtifactProvider(process.env, "darwin")
         .createClient({
           path: selected,

@@ -5,6 +5,7 @@ import {
   nativeValueTraceSchema,
 } from "../../domain/native/nativeValueTrace.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
+import { jsonValueByteLength } from "../../domain/jsonValueByteLength.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
@@ -28,17 +29,9 @@ import {
 } from "./NativeValueTraceBindings.js";
 import { createValueTraceBudget } from "./NativeValueTraceBudget.js";
 
-/** The located unknown where unconfirmed provider cleanup stopped a trace. */
 const CLEANUP_STOPPED_VALUE_TRACE =
   "Trace stopped because the provider did not confirm cleanup of resources it owns";
 
-/**
- * A provider can classify a procedure as a thunk whose model either borrows
- * its target's operations (an internal branch) or holds only a synthetic
- * return (an external import). Name the target the trace did not reach so a
- * stub's small model is not mistaken for the end of the selected call chain.
- * The target is reported, never traversed, loaded or executed.
- */
 const unexaminedThunkTarget = (
   dossier: typeof functionDossierSchema._output,
   represented: (target: string) => boolean,
@@ -61,11 +54,9 @@ const thunkTargetUnknown = (procedure: string, target: string) => ({
   reason: `Thunk target ${target} is not represented in this thunk's value-flow model and was not traced`,
 });
 
-/** Fallback when a dossier has no native value-flow facet for this procedure. */
 const UNRECORDED_NATIVE_VALUE_FLOW =
   "Native def-use was not recorded for this procedure.";
 
-/** Compose bounded high-p-code def-use graphs across exactly referenced call destinations. */
 export const traceNativeValues = async (
   analysis: AnalysisOperationPort,
   parameters: unknown,
@@ -81,11 +72,7 @@ export const traceNativeValues = async (
   const pending = [{ procedure: input.procedure, depth: 0 }];
   const attempted = new Set<string>();
   const visited = new Set<string>();
-  // Thunk targets a thunk's own model does not represent. They are reconciled
-  // after traversal, since another path may still reach them.
   const thunkTargets: { procedure: string; target: string }[] = [];
-  // Calls not followed because of depth or candidate policy. They narrow the
-  // traversal only if no other path analyzes or queues the destination.
   const unexpanded: {
     caller: string;
     address: string;
@@ -97,10 +84,7 @@ export const traceNativeValues = async (
   let targetSha256: string | undefined;
   let decompilations = 0;
   let callSites = 0;
-  // A provider that cannot confirm cleanup of resources it owns stops the
-  // trace; its own failure becomes the outcome, holding the admitted work.
   let stopped: AnalysisError | undefined;
-  /** Record a failed read after the validated seed; true when it ends the trace. */
   const endsTrace = (
     error: AnalysisError,
     procedure: string,
@@ -118,9 +102,10 @@ export const traceNativeValues = async (
       });
     return true;
   };
-  while (pending.length > 0) {
+  let pendingIndex = 0;
+  while (pendingIndex < pending.length) {
     if (signal?.aborted) return err(cancelledBy("trace_native_values", signal));
-    const next = pending.shift();
+    const next = pending[pendingIndex++];
     if (
       next === undefined ||
       attempted.has(next.procedure) ||
@@ -133,13 +118,9 @@ export const traceNativeValues = async (
         address: null,
         reason: "decompilation budget reached",
       });
-      // Keep the unanalyzed selector queued so later accounting attributes
-      // it to this budget rather than to a depth limit.
-      pending.unshift(next);
+      pendingIndex -= 1;
       break;
     }
-    // An exact selector is attempted once per trace, even on failure. Only
-    // successful dossiers establish canonical procedure identity in visited.
     attempted.add(next.procedure);
     const execution = await analysis.execute(
       "analyze_function",
@@ -152,8 +133,6 @@ export const traceNativeValues = async (
     );
     decompilations++;
     if (!execution.ok) {
-      // A seed failure has no trace to qualify. Preserve the provider's typed
-      // refusal; later failures are unknowns unless they end the trace.
       if (next.depth === 0) return err(execution.error);
       if (endsTrace(execution.error, next.procedure, null)) {
         stopped = execution.error;
@@ -196,8 +175,6 @@ export const traceNativeValues = async (
           "The function observation has no Evidence retention owner.",
         ).retainPartialObservation(partialEvidence()),
       );
-    // An alias still needs its own retained observation before it can
-    // establish identity, even when the canonical procedure was already seen.
     procedureAddresses.set(next.procedure, address);
     procedureAddresses.set(address, address);
     if (visited.has(address)) continue;
@@ -237,10 +214,7 @@ export const traceNativeValues = async (
         reason: "Provider p-code was truncated",
       });
     const ids = new Set<string>();
-    // Call destinations whose edge this procedure retained.
     const retainedCalls = new Set<string>();
-    // Keep generated parameter identity independent of which operations fit
-    // the budget, while preserving every provider-supplied operation ID.
     const operationIds = new Set(flow.operations.map(({ id }) => id));
     const parameterIds = new Map<number, string>();
     const qualified = (id: string) => `${address}/${id}`;
@@ -327,7 +301,6 @@ export const traceNativeValues = async (
         !["CALL", "CALLIND"].includes(operation.opcode)
       )
         continue;
-      // A full edge budget cannot retain this call or expand its destination.
       if (budget.edgesExhausted()) break;
       if (callSites >= input.max_call_sites) {
         budget.narrow("max_call_sites", {
@@ -379,8 +352,6 @@ export const traceNativeValues = async (
           address: operation.address,
           reason: `Call target ${targets.data.status}`,
         });
-      // Preserve resolution rows, but finalize each exact call/destination
-      // binding once so repeated targets cannot multiply recovered-input groups.
       const bindingDestinations = new Set<string>();
       for (const target of targets.data.targets) {
         const destination = target.procedure ?? target.address;
@@ -428,10 +399,6 @@ export const traceNativeValues = async (
           });
       }
     }
-    // An internal thunk's model borrows its target's operations; an external
-    // import's model holds only a synthetic return and names no target. Only
-    // admitted operations represent the target: a detached, dead or
-    // budget-rejected one leaves no node in this trace.
     const thunkTarget = unexaminedThunkTarget(
       dossier,
       (target) =>
@@ -442,10 +409,8 @@ export const traceNativeValues = async (
     );
     if (thunkTarget !== null)
       thunkTargets.push({ procedure: address, target: thunkTarget });
-    // Remaining work is attributed to the rejecting budget recorded above.
     if (stopped !== undefined || budget.exhausted()) break;
   }
-  // Cancellation leaves no outcome to qualify; unconfirmed cleanup keeps one.
   if (stopped !== undefined && !stopped.cleanupIncomplete) return err(stopped);
   if (targetSha256 === undefined)
     return err(
@@ -454,9 +419,11 @@ export const traceNativeValues = async (
         "No seed function could be analyzed",
       ),
     );
-  // A destination queued at a lower depth is omitted by the budget that ended
-  // traversal, and one already attempted was not narrowed by this call.
-  const queued = new Set(pending.map(({ procedure }) => procedure));
+  const queued = new Set<string>();
+  for (let index = pendingIndex; index < pending.length; index += 1) {
+    const entry = pending[index];
+    if (entry !== undefined) queued.add(entry.procedure);
+  }
   for (const skipped of unexpanded) {
     const { destination } = skipped;
     if (
@@ -474,8 +441,6 @@ export const traceNativeValues = async (
           : "Call depth budget reached",
     });
   }
-  // A thunk target another path analyzed is traced; one attempted failed as
-  // its own unknown, and one still queued is attributed to the ending budget.
   for (const { procedure, target } of thunkTargets) {
     if (visited.has(target) || attempted.has(target) || queued.has(target))
       continue;
@@ -490,8 +455,6 @@ export const traceNativeValues = async (
   });
   const page = nodes.slice(input.offset, input.offset + input.limit);
   const pageIds = new Set(page.map(({ id }) => id));
-  // Every edge source is a retained node, so a page holding every node holds
-  // every edge; traversal truncation is independent of the requested page.
   const pageTruncated = page.length !== nodes.length;
   const traversal = budget.traversal();
   const result = nativeValueTraceSchema.parse({
@@ -519,9 +482,9 @@ export const traceNativeValues = async (
       ...renderSourceLimitations(sourceLimitations),
     ],
   });
+  const maxResultBytes = 32 * 1024 * 1024;
   const oversized =
-    Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024;
-  // The stopping failure stays primary over output size and a later abort.
+    jsonValueByteLength(result, maxResultBytes) > maxResultBytes;
   if (stopped !== undefined)
     return oversized ? err(stopped) : failedWithPartialResult(stopped, result);
   if (oversized)

@@ -58,7 +58,6 @@ describe("decompile-all CLI", () => {
         },
         normalized_result: {
           output_directory: join(root, "out"),
-          // The fake inventory also lists the import puts at 0x2000.
           counts: { selected: 2, excluded: 2, written: 1, remaining: 1 },
         },
       });
@@ -67,9 +66,11 @@ describe("decompile-all CLI", () => {
       expect(await readdir(join(root, "out", "functions"))).toEqual([
         "0x1000.c",
       ]);
-      expect(JSON.stringify(result.json)).not.toContain(
+      const pseudocode = "// single-function";
+      expect(
         await readFile(join(root, "out", "functions", "0x1000.c"), "utf8"),
-      );
+      ).toContain(pseudocode);
+      expect(JSON.stringify(result.json)).not.toContain(pseudocode);
       const resumed = await cli.run({
         arguments: [
           "decompile-all",
@@ -100,8 +101,6 @@ describe("decompile-all CLI", () => {
           counts: { selected: 2, written: 1, skipped: 1, remaining: 0 },
         },
       });
-      // Kuna lacks procedure_info, so every retained record keeps an
-      // unavailable body. A resume that writes nothing still summarizes them.
       const bodyCaveat = expect.stringMatching(
         /^2 exported function record.*procedure_info is unavailable/u,
       );

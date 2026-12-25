@@ -1,9 +1,9 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import { inspectApkSignatureInputSchema } from "../../domain/apkSignature/apkSignatureQuery.js";
 import {
   requireAnalysisViewRetention,
-  projectRetainedAnalysis,
   type AnalysisViewRetention,
-} from "../analysisView/AnalysisViewService.js";
+} from "../analysisView/AnalysisViewRetention.js";
 
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ApkSignaturePort } from "../../ports/apkSignature/ApkSignaturePort.js";
@@ -21,15 +21,7 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 
 const OPERATION = "inspect_apk_signature";
 
-/** Shared artifact validation and typed inline Evidence for CLI/MCP. */
-export class ApkSignatureService {
-  constructor(readonly provider: ApkSignaturePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
-  /** Preserve exact selected artifact identity and the decoded signing facts. */
+export class ApkSignatureService extends ArtifactProviderService<ApkSignaturePort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -76,14 +68,16 @@ export class ApkSignatureService {
       options?.signal,
     );
     if (!completed.ok) return completed;
-    return detail === "summary"
-      ? projectRetainedAnalysis(
-          completed.value,
-          retention,
-          view === undefined
-            ? { kind: "summary" }
-            : { kind: "apk-signature", ...view },
-        )
-      : completed;
+    if (detail !== "summary") return completed;
+    const service = await import("../analysisView/AnalysisViewService.js");
+    const ready = completeProviderEvidence(completed.value, options?.signal);
+    if (!ready.ok) return ready;
+    return service.projectRetainedAnalysis(
+      ready.value,
+      retention,
+      view === undefined
+        ? { kind: "summary" }
+        : { kind: "apk-signature", ...view },
+    );
   }
 }

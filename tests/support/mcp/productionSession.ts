@@ -7,7 +7,6 @@ import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import type { TestMcp } from "./mcpFixture.js";
 
-/** Open one real target in a production session served over MCP. */
 export const openProductionTarget = async (
   mcp: TestMcp,
   onTestFinished: (handler: OnTestFinishedHandler) => void,

@@ -1,14 +1,19 @@
+import { int32LE as int32 } from "../../native/BinaryInteger.fixture.js";
 import { pythonPycFixture } from "../../python/PythonPyc.fixture.js";
 import { parsePythonPyc } from "../../python/PythonPycParser.js";
 import { pythonPycLimitsSchema } from "../../domain/python/pythonPyc.js";
 import { createHash } from "node:crypto";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open } from "node:fs/promises";
 import { expect, it } from "vitest";
 
 import { readPyzArchive } from "./PyzArchive.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { PYTHON_39_MAGIC, pyzArchive } from "./CArchive.fixture.js";
+import { observePyInstallerCookie, readCArchiveToc } from "./CArchiveLayout.js";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  cArchiveExecutable,
+  PYTHON_39_MAGIC,
+  pyzArchive,
+} from "./CArchive.fixture.js";
 
 it("lists modules from a supported PYZ and leaves an unknown magic opaque", async () => {
   const body = Buffer.from("module");
@@ -70,23 +75,28 @@ it("reports an entry that extends outside the PYZ as an integrity error", async 
   expect(parsed.error.reason).toBe("integrity");
 });
 
-it.each(["PYZ\0", "BAD\0"])(
-  "rejects an oversized sparse table before deferred signature rejection (%s)",
-  async (signature) => {
-    const root = await createTestTempDirectory("rea-pyz-table-budget-");
-    const path = join(root, "image.pyz");
+it.each([
+  ["PYZ\0", "limit", /table exceeds/iu],
+  ["BAD\0", "malformed", /magic does not match/iu],
+] as const)(
+  "charges the table budget only after PYZ signature admission (%j)",
+  async (signature, reason, message) => {
     const header = Buffer.alloc(12);
     header.write(signature);
     PYTHON_39_MAGIC.copy(header, 4);
     header.writeUInt32BE(12, 8);
-    await writeFile(path, header);
+    const path = await createTestTempFile(
+      "rea-pyz-table-budget-",
+      "image.pyz",
+      header,
+    );
     const handle = await open(path, "r+");
     try {
       const size = 12 + 16 * 1024 * 1024 + 1;
       await handle.truncate(size);
       expect(await readPyzArchive(handle, 0, size)).toMatchObject({
         ok: false,
-        error: { reason: "limit" },
+        error: { reason, message: expect.stringMatching(message) },
       });
     } finally {
       await handle.close();
@@ -97,9 +107,6 @@ it.each(["PYZ\0", "BAD\0"])(
 it.each([0x61, 0xe9])(
   "rejects a PYZ table whose back-references repeat one long row (byte %i)",
   async (byte) => {
-    // One namespace row with a 16 KiB name, flagged for reference, then 999
-    // back-references to it. The table is about 21 KiB but would expand to
-    // 16 or 32 MiB of UTF-8 entry names.
     const name = Buffer.alloc(16 * 1024, byte);
     const refs = 1_000;
     const row = Buffer.concat([
@@ -172,16 +179,8 @@ it.each([0x61, 0x41, 0x7a, 0x5a, 0x75])(
   },
 );
 
-const int32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeInt32LE(value);
-  return bytes;
-};
-
 const readImage = async (bytes: Buffer, declaredSize = bytes.length) => {
-  const root = await createTestTempDirectory("rea-pyz-file-");
-  const path = join(root, "image.pyz");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile("rea-pyz-file-", "image.pyz", bytes);
   const handle = await open(path, "r");
   try {
     return await readPyzArchive(handle, 0, declaredSize);
@@ -208,31 +207,58 @@ it.each([0, 0xffffffff])(
   },
 );
 
-it("reports a truncated table before deferred signature rejection", async () => {
-  const header = Buffer.alloc(12);
-  header.write("BAD\0");
-  PYTHON_39_MAGIC.copy(header, 4);
-  header.writeUInt32BE(12, 8);
-  expect(await readImage(header, 16)).toMatchObject({
+it.each([4, 8, 11])(
+  "reports a PYZ header cut to %i bytes after its magic as truncated",
+  async (size) => {
+    const header = Buffer.alloc(size);
+    header.write("PYZ\0", 0, "latin1");
+    PYTHON_39_MAGIC.copy(header, 4, 0, Math.max(0, Math.min(4, size - 4)));
+    expect(await readImage(header)).toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated",
+        message: `PYZ header needs 12 bytes; the archive has ${String(size)} bytes`,
+      },
+    });
+  },
+);
+
+it.each([0, 3])(
+  "keeps a %i-byte PYZ signature too short to be present malformed",
+  async (size) => {
+    expect(await readImage(Buffer.alloc(size))).toMatchObject({
+      ok: false,
+      error: {
+        reason: "malformed",
+        message: "PYZ archive magic does not match",
+      },
+    });
+  },
+);
+
+it("keeps a short foreign PYZ magic malformed", async () => {
+  expect(await readImage(Buffer.from("BAD\0", "latin1"))).toMatchObject({
     ok: false,
-    error: {
-      reason: "format",
-      message: expect.stringMatching(/table.*truncated/iu),
-    },
+    error: { reason: "malformed", message: "PYZ archive magic does not match" },
   });
 });
 
-it("reports the signature after completing a readable table and image hash", async () => {
-  const image = pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] });
-  image.write("BAD\0");
-  expect(await readImage(image)).toMatchObject({
-    ok: false,
-    error: {
-      reason: "format",
-      message: expect.stringMatching(/magic.*match/iu),
-    },
-  });
-});
+it.each([
+  ["PYZ\0", "truncated", /table.*truncated/iu],
+  ["BAD\0", "malformed", /magic does not match/iu],
+] as const)(
+  "reads a table only after PYZ signature admission (%j)",
+  async (signature, reason, message) => {
+    const header = Buffer.alloc(12);
+    header.write(signature);
+    PYTHON_39_MAGIC.copy(header, 4);
+    header.writeUInt32BE(12, 8);
+    expect(await readImage(header, 16)).toMatchObject({
+      ok: false,
+      error: { reason, message: expect.stringMatching(message) },
+    });
+  },
+);
 
 it.each([
   { magic: 3412, layout: "py38", version: "3.8", reconstructable: false },
@@ -269,5 +295,72 @@ it.each([
       expect(parsed.value.entries).toMatchObject([
         { name: "module", typeCode: 0, role: "module" },
       ]);
+  },
+);
+
+it("reports read-coverage integrity instead of truncation when a CArchive shrinks before reading its TOC", async () => {
+  const bytes = cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 309,
+    members: [
+      {
+        name: "main",
+        typeCode: "s",
+        payload: Buffer.from("pass\n"),
+        compress: false,
+      },
+    ],
+  });
+  const path = await createTestTempFile(
+    "rea-pyinstaller-toc-shrink-",
+    "app",
+    bytes,
+  );
+  const handle = await open(path, "r+");
+  try {
+    const observed = await observePyInstallerCookie(handle, bytes.length);
+    expect(observed).toMatchObject({ ok: true, value: { state: "located" } });
+    if (!observed.ok || observed.value.state !== "located")
+      throw new Error("Expected a located CArchive cookie");
+    const { cookie } = observed.value;
+    await handle.truncate(cookie.archiveStart + cookie.tocOffset + 4);
+    await expect(
+      readCArchiveToc(handle, cookie, undefined, bytes.length),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  } finally {
+    await handle.close();
+  }
+});
+
+it.each([
+  ["header", 4],
+  ["table", 12],
+] as const)(
+  "reports read-coverage integrity instead of truncation when a PYZ shrinks before reading its %s",
+  async (_stage, shrunkBytes) => {
+    const image = pyzArchive({
+      magic: PYTHON_39_MAGIC,
+      modules: [{ name: "app", typeCode: 0, body: Buffer.from("module body") }],
+    });
+    const path = await createTestTempFile(
+      "rea-pyz-shrink-",
+      "image.pyz",
+      image,
+    );
+    const handle = await open(path, "r+");
+    try {
+      await handle.truncate(shrunkBytes);
+      await expect(
+        readPyzArchive(handle, 0, image.length, undefined, image.length),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+    } finally {
+      await handle.close();
+    }
   },
 );

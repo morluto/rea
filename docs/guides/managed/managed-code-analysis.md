@@ -6,13 +6,16 @@ builds, and connect declared native calls to supplied native-analysis evidence.
 CIL is Common Intermediate Language, the instruction format used by managed
 assemblies.
 
-The seven shipped tools are:
+The canonical tool inventory is the
+[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 | Task                                                                        | MCP tool                            |
 | --------------------------------------------------------------------------- | ----------------------------------- |
 | Identify an artifact and its managed deployment form                        | `inspect_managed_artifact`          |
 | Inspect types, signatures, method bodies, calls, and field access           | `inspect_managed_members`           |
 | List declared native calls and native implementation indicators             | `inspect_managed_native_boundaries` |
+| Inventory enums, enum arguments, and GUID literals                          | `inventory_managed_features`        |
+| Recover embedded Protobuf descriptors                                       | `recover_protobuf_descriptors`      |
 | Compare members across builds and map build-local tokens                    | `compare_managed_members`           |
 | Check native call declarations against supplied export or function evidence | `verify_managed_native_boundaries`  |
 | Import decompiled code against verified static member identities            | `import_managed_reconstruction`     |
@@ -22,9 +25,6 @@ Each has a matching CLI command: replace underscores with hyphens and prefix
 the name with `rea`, for example `rea inspect-managed-artifact`.
 Native-body bridge mapping and managed runtime execution are outside the
 current tool set.
-
-The canonical tool inventory is the
-[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 ## Inspect an assembly
 
@@ -39,6 +39,11 @@ relationships. Use an exact reported `full_name` with `--type` when a focused
 inspection is needed; see [selected member inspection](#selected-member-inspection).
 Compare separate builds with [member comparison](#member-comparison), preserving
 their paths, digests, and selection scope.
+
+If the PE's `SizeOfHeaders` fails to cover its section table or exceeds the
+file size, the artifact inspection retains PE identity and reports partial
+coverage with the offset of that field. Managed metadata and CIL remain
+unavailable because the section table cannot establish their file mappings.
 
 ### Field constant defaults
 
@@ -73,8 +78,17 @@ The encoding follows [ECMA-335, Partition II, sections 22.9 and 23.1.16](https:/
 
 ### Metadata overview and retained rows
 
-The existing CLI and omitted/complete MCP detail return complete metadata
-inventories. For identity and classification questions, select
+The CLI and MCP return complete metadata inventories when `detail` is omitted
+and the result fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and can return a summary for larger inventories. In a retaining MCP session
+with `inspect_analysis_view`, if the summary and delivery facts exceed the
+budget together or the summary cannot be retained, use the
+`resource_constraint` error's `details.reported_limits.agent_budget.next`
+to page the complete record. Explicit `detail: "complete"` bypasses the agent
+budget. The MCP transport limit still applies.
+
+For identity and classification questions, select
 `inspect_managed_artifact` with
 `{"path":"/absolute/path/Assembly.dll","detail":"summary"}` on the first call.
 This keeps the complete source in the session and returns a distinct linked
@@ -85,7 +99,47 @@ coverage/issues and limitations. No assembly is loaded or executed.
 ECMA-335 permits empty metadata streams to be omitted. An absent `#Blob`
 stream therefore does not prevent module or assembly identity from being read
 when all blob indexes are zero; a nonzero reference to that missing heap is
-reported as a missing-stream issue.
+reported as a missing-stream issue. Repeated `#Blob` declarations for the same
+file range keep the blob facts and disclose the duplicate. Distinct ranges
+leave nonzero blob indices unresolved. The result keeps module identity, row
+counts, and other independent observations. A row whose current result requires
+a decoded blob is omitted with partial coverage. A separate blob-backed fact
+such as a method's local-variable signature remains unknown when other facts
+about that method are available. An out-of-root stream declaration is malformed.
+
+Repeated `#Strings` declarations for the same range keep the existing name
+facts and disclose the duplicate. Distinct ranges leave nonzero string
+indices unresolved. When there is exactly one Module row, its token, file
+offset, generation, raw name index, and independently readable GUIDs remain
+in `metadata.unresolved_module_name` if a malformed or ambiguous name lookup
+prevents reading its name. The usual `module` object is null in this case.
+Index zero still reads as an empty string when the Module row is unique.
+If there are competing string heaps and multiple Module rows, Module
+identity remains unknown even when a name index is zero. A known MVID can bound
+build-local token identity even when the Module name is unresolved. Unreadable
+names do not supply nominal member or type lookup keys. A nil or empty
+TypeDef, MethodDef, or Field name leaves member inventory and cross-build
+comparison coverage partial when the unreadable name could affect a match. A nil
+TypeDef namespace is valid and leaves the type name unqualified.
+
+Member inspection records readable row coordinates for unresolved names in
+`unresolved_definitions`. It reports the TypeDef or MethodDef token, file offset,
+and each failed Name or Namespace column with its original heap index. Method
+rows also retain the raw RVA and any known declaring TypeDef token. TypeDef
+coordinates cover the assembly-wide name scan. MethodDef coordinates cover the
+source method interval and any exact declaring-type selection. Use
+`inspect_analysis_view` with `kind: "managed-members"` and
+`collection: "unresolved_definitions"` to page retained coordinates. A missing
+collection in earlier Evidence means the inspection did not record it. When
+capacity recovery keeps only the type inventory, `method_names_examined` is false.
+
+If the metadata root declares both compressed (`#~`) and uncompressed (`#-`)
+tables, REA reports both declarations and leaves the row layout unresolved.
+The metadata version and PE/CLI evidence remain available. Member inventories,
+module identity, and native imports that depend on the table layout are
+unavailable. This applies even when the two declarations point to the same
+bytes, because the table kinds differ. A declaration outside the metadata
+root is still malformed.
 
 Use `normalized_result.parent_evidence_id` to page original rows:
 
@@ -119,9 +173,12 @@ rejects selected summary before analysis; complete delivery remains available.
 
 ### Member summary and retained member rows
 
-Complete `inspect_managed_members` delivery always includes the assembly-wide
-`member_refs` and `exported_types`, which `type_names` does not narrow, so even
-one selected or unmatched type can return megabytes. In MCP, select
+`type_names` narrows the member inventory. It keeps MemberRef rows used by
+selected method bodies and exported types with a selected full name.
+Unresolved TypeDef coordinates still cover the assembly-wide name scan. Complete delivery of a whole assembly can still be megabytes, so an
+omitted `detail` uses the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+described above. In MCP, select
 `{"path":"/absolute/path/Assembly.dll","type_names":["Namespace.Type"],"detail":"summary"}`
 to keep the complete source in the session and receive identity, metadata
 status, the selection with its unmatched names, coverage/issues, the separate
@@ -144,7 +201,8 @@ rows with view kind `managed-members`:
 ```
 
 Collections are `types`, `exported_types`, `fields`, `methods`, `member_refs`,
-`call_edges`, `field_accesses` and `user_strings` (the literals). Each page names
+`call_edges`, `field_accesses`, `user_strings` and `unresolved_definitions`.
+Use only `offset` and `limit` to page `unresolved_definitions`. Each page names
 its collection, retains original rows, order, tokens, signatures and body facts,
 and carries the source selection and coverage; `user_strings` pages carry the
 literal pool's own coverage. Evidence whose member decoding exceeded capacity
@@ -197,8 +255,13 @@ prove absence among unresolved or unexamined source rows.
 
 #### CLI summary and saved member rows
 
-The CLI accepts the same `complete` and `summary` detail choices. Omitted or
-`--detail complete` returns complete Evidence. To receive a summary, choose a
+The CLI accepts the same `complete` and `summary` detail choices.
+`--detail complete` returns complete Evidence. Omitted, it returns complete
+Evidence within the agent result budget. For larger metadata or member
+inventories, the CLI prints delivery facts and includes a summary only when
+it fits. Follow `delivery.next` to page a saved inventory even when the
+summary is absent. If no copy was retained, rerun with `--evidence_output`
+and a new path. To request a summary explicitly, choose a
 new Evidence bundle destination so its original complete parent remains
 available after the command exits:
 
@@ -212,8 +275,7 @@ bundle format and prints `{"summary": …, "evidence_bundle": {"path", "bytes"}}
 Its parent directory must exist, and it never replaces an existing path.
 Relative paths resolve against the command's working directory. The option
 also works with complete delivery when a saved bundle is useful. Summary
-without a destination is rejected before analysis. Earlier releases spelled
-this option `--evidence-bundle` and printed the summary Evidence alone. For partial Evidence
+without a destination is rejected before analysis. For partial Evidence
 and committed-file receipts after failure or cancellation, see
 [Evidence publication and source recovery](../../reference/mcp-contracts.md#evidence-publication-and-source-recovery).
 
@@ -267,11 +329,12 @@ is retained in the classification evidence list.
 
 The static provider defaults to a 128 MiB eagerly retained PE snapshot and a
 separate conservative 64 MiB budget for metadata, CIL decoding and projected
-inspection records. All three static inspection tools accept
-`max_snapshot_bytes` and `max_metadata_representation_bytes` as positive safe
-integers in bytes. CLI inspection and path comparison expose
-`--max-snapshot-bytes` and `--max-metadata-representation-bytes`. An omitted
-value keeps its default; explicit values apply to that call without a restart.
+inspection records. The static inspection tools and Protobuf descriptor
+recovery accept `max_snapshot_bytes` and `max_metadata_representation_bytes`
+as positive safe integers in bytes. Their CLI commands and path comparison
+expose `--max-snapshot-bytes` and `--max-metadata-representation-bytes`.
+An omitted value keeps its default. Explicit values apply to that call without
+a restart.
 
 Snapshot refusal names its selected byte budget and tells the caller to raise
 it for the same complete file. Representation exhaustion retains partial or
@@ -378,8 +441,23 @@ The result preserves the requested names in `selection.type_names` and reports
 unmatched names separately. If metadata names are unreadable, limitations retain
 that uncertainty. With no selection, `selection` is null and whole-assembly
 inspection keeps its existing resource policy. Selection restricts types,
-fields, methods, call edges, field accesses and user strings; member references
-remain an assembly-wide inventory, so output size is not guaranteed to be small.
+fields, methods, member references, exported types, call edges, field accesses
+and user strings. Output size is still not guaranteed to be small.
+
+Check `selection.unmatched_type_names` even when `coverage.state` is
+`complete`. For example, suppose an assembly defines the top-level enum
+`Demo.Mode` with two constants and no other type named `Mode`.
+
+```sh
+rea inspect-managed-members feature.dll --type Mode --json
+rea inspect-managed-members feature.dll --type Demo.Mode --json
+```
+
+The first call succeeds with `selection.unmatched_type_names: ["Mode"]`
+and empty `types` and `fields` arrays. The second returns one type and
+three fields, including the enum's underlying `value__` field. Both
+calls report complete coverage. Before treating an empty result as a
+type with no fields, check that the selector matched a declaration.
 
 Coverage describes the selected members. Comparisons leave members outside the
 opposite observation's selection unknown, and application graphs report their
@@ -411,8 +489,8 @@ method absence; observed pairs and field inventory comparisons remain available.
 For MCP callers, request `detail: "summary"` and page the `types` collection
 using the returned parent Evidence ID. Select one or more returned full names
 in a subsequent `inspect_managed_members` request. Selection is a recovery path,
-not a guarantee: a single type or the assembly-wide member references can still
-exhaust the representation budget. A successful command exit means the Evidence
+not a guarantee: a single large type can still exhaust the representation
+budget. A successful command exit means the Evidence
 was returned; inspect `coverage.state` and `coverage.issues` before treating any
 collection as complete.
 
@@ -428,8 +506,11 @@ length prefix against the width II.23.2 assigns. A difference is reported with
 its byte offset as a user-string issue while preserving the readable literal.
 Toolchain conventions can differ; this conformance observation does not
 establish runtime rejection. A missing `#US` stream is one stream-level issue;
-a malformed item is reported against its token. User strings carry their own
-coverage: any of these makes `user_strings.state` partial and lists the issue
+a malformed item is reported against its token. Repeated `#US` declarations
+with the same file range keep the literals and disclose the duplicate. Distinct
+ranges leave the literals unresolved and preserve the `ldstr` token anchors.
+A declaration outside the metadata root still makes the metadata malformed.
+User strings carry their own coverage: any of these makes `user_strings.state` partial and lists the issue
 in `user_strings.issues`, while the member `coverage` and `metadata.status` are
 unaffected, and readable literals remain. The state is also partial when an
 inspected method's CIL was not fully decoded (a malformed exception section
@@ -476,10 +557,20 @@ When the selected source changes during acquisition or no longer matches its
 admitted digest, inspection and comparison report retryable `artifact_changed`;
 any completed hash retains the observed digest and byte count. Retry against a
 stable source. This differs from corrupted retained Evidence, which remains an
-Evidence-integrity failure. Malformed selected PE input has the same input-format
-classification in inspection and comparison. Its issue identifies the selected
-filename and argument: `path` for inspection, or `leftPath` / `rightPath` for CLI
-comparison. A failed right-side comparison retains the completed left observation.
+Evidence-integrity failure. Malformed selected PE/CLI bytes are a target refusal,
+not an input error, in inspection and comparison: `unsupported_target` with
+`details.format` `pe-cli`, `details.failure_kind` `malformed`, and
+`details.path` naming the file whose bytes are at fault, so a comparison names
+the malformed side by its own path. `details.field` and `details.offset` give
+the reader's structure and byte offset when known. The arguments are not at
+fault, so no input recovery is offered. A metadata layout or signature form
+outside decoder coverage is `unsupported_target` with `details.failure_kind`
+`unsupported`.
+Inventory status follows the same split: when a reader stops on such a form
+(`unsupported-metadata` or `unsupported-signature`), `metadata.status` is
+`partial` and an artifact's `classification.status` stays `managed`; only a
+broken rule makes them `malformed`. A failed right-side comparison retains the
+completed left observation.
 
 ## Member comparison
 
@@ -505,6 +596,9 @@ signature, preserving generic argument distinctions.
 
 Names and semantic labels do not establish durable member identity. Comparison
 preserves observed differences, structural inferences, and unknowns separately.
+
+Check the unavailable side's coverage and input diagnostics before interpreting
+an empty list of changes.
 
 Cross-version matching first pairs members of the same declared type and name.
 A current declared type uses its observed `name_sha256`, so same-named nested
@@ -586,12 +680,11 @@ score and remains ambiguous when the evidence does not distinguish them. The
 digest does not itself remap metadata tokens.
 
 Matched methods also compare aligned references. `call-shape` and
-`field-shape` report opcode and operand-kind differences; `call-target` and
-`field-target` report differences in the observed target declaring type or
-name from `call_edges` and `field_accesses`. Target tokens remain build-local
-and are not compared across artifacts. Missing or unaligned edges and missing
-target names leave that facet unknown; equal names do not establish overload
-identity or runtime dispatch. `exception-shape` compares clause flags and
+`field-shape` report opcode and operand-kind differences. `call-target`
+and `field-target` compare resolved member identities from `call_edges` and
+`field_accesses`. Within the same artifact they can also match the same
+metadata row. Across artifacts, tokens and display names alone cannot
+establish target identity. Missing or unaligned edges leave it unknown. `exception-shape` compares clause flags and
 ranges. `exception-target` compares the nested nominal catch-type name digest;
 for resolved TypeDefs it also compares the enclosing assembly identity. A
 different known name or assembly scope establishes a change. Equal TypeRef
@@ -783,8 +876,10 @@ The retained inverse indexes are admitted against the existing representation
 budget before allocation.
 
 Custom-attribute `type_name` uses `Outer+Nested` when its local TypeDef or
-TypeRef enclosing chain is readable. It remains `null` when the constructor's
-type or required enclosing facts cannot be resolved.
+TypeRef enclosing chain is readable. A constructor on a generic-instantiation
+TypeSpec, as a generic attribute such as `[Field<EnumValue>]` emits, names its
+generic type, such as ``ObjCBindings.FieldAttribute`1``. It remains `null`
+when the constructor's type or required enclosing facts cannot be resolved.
 
 `exported_types` reports ExportedType rows as declared. Facade assemblies such
 as .NET `System.Runtime.dll` provide their types this way: `forwarder: true`
@@ -838,6 +933,21 @@ Tuple operands use these exact projections:
 - `switch`: the case count as a decimal string, without target offsets;
 - signed integer and variable operands: decimal strings; floating-point
   operands: JavaScript's `String` representation of the decoded IEEE value.
+
+Complete `switch` instruction anchors also retain `switch_targets`, an ordered
+array of CIL byte offsets, and `switch_fallthrough`, the offset immediately
+after the complete table. Each signed table displacement is relative to that
+fallthrough offset. Duplicate targets and case order are preserved; an empty
+table is recorded as `[]`. Historical anchors may omit both fields. A malformed
+or truncated table has no complete anchor, while earlier decoded anchors remain
+available. The shared metadata representation limit admits the target array
+before allocation and charges its retained output.
+
+These fields report encoded branch destinations. They do not establish that
+targets are instruction boundaries, are inside the method, or form valid runtime
+control flow. Negative or out-of-body offsets remain observable. They do not
+change the `member-result-v1` normalized fingerprint: its switch operand remains
+the case count, and exact CIL comparison continues to use the raw IL digest.
 
 For `ldtoken` MemberRef operands, `operand_kind` follows the parsed member
 signature (`field` or `method`); if that signature does not establish the kind,
@@ -896,7 +1006,7 @@ The current lane uses source-owned byte-built fixtures and malformed-input
 regressions, with optional operator-supplied applications and ILSpy verification.
 
 Run the deterministic lane with `npm run verify:managed`. See
-[testing](../../development/testing.md#real-toolchain-verification-lanes) for prerequisites and
+[testing](../../testing-lanes.md#real-toolchain-verification-lanes) for prerequisites and
 coverage. Generated outputs belong outside tracked fixture directories and must
 not remain after verification or packaging.
 

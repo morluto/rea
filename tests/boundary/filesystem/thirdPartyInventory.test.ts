@@ -8,6 +8,22 @@ import { processTest as test } from "../../support/process/processFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
+const runtime = {
+  version: "1.0.0",
+  license: "MIT",
+  resolved:
+    "https://registry.npmjs.org/fixture-runtime/-/fixture-runtime-1.0.0.tgz",
+  integrity: "sha512-fixture-integrity",
+  optional: true,
+};
+const bundler = {
+  version: "2.0.0",
+  license: "MIT",
+  resolved: "https://registry.npmjs.org/rolldown/-/rolldown-2.0.0.tgz",
+  integrity: "sha512-bundler-integrity",
+  dev: true,
+};
+
 test("generates locked inventory and rejects stale notice metadata or preserved texts", async ({
   processes,
 }) => {
@@ -18,21 +34,18 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     root,
   );
   const script = resolve(root, "scripts/generate-third-party-inventory.mjs");
-  const runtime = {
-    version: "1.0.0",
-    license: "MIT",
-    resolved:
-      "https://registry.npmjs.org/fixture-runtime/-/fixture-runtime-1.0.0.tgz",
-    integrity: "sha512-fixture-integrity",
-    optional: true,
-  };
   await writeFile(
     resolve(root, "package-lock.json"),
     JSON.stringify({
       packages: {
         "": { name: "fixture", version: "1.0.0" },
         "node_modules/fixture-runtime": runtime,
-        "node_modules/fixture-dev": { ...runtime, dev: true, optional: false },
+        "node_modules/another/node_modules/fixture-runtime": runtime,
+        "node_modules/rolldown": bundler,
+        "node_modules/vite/node_modules/rolldown": {
+          ...bundler,
+          version: "1.0.0",
+        },
       },
     }),
   );
@@ -42,11 +55,11 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     resolve(root, "licenses/npm-dependencies.txt"),
     "utf8",
   );
-  expect(inventory).toContain("Locked package entries: 2; runtime: 1.");
+  expect(inventory).toContain("Locked package entries: 4; runtime: 2.");
   expect(inventory).toContain(
     "fixture-runtime@1.0.0 | runtime, optional | MIT",
   );
-  expect(inventory).toContain("fixture-dev@1.0.0 | development | MIT");
+  expect(inventory).toContain("rolldown@2.0.0 | development | MIT");
   const fingerprint = (
     JSON.parse(generated.stdout) as { runtime_dependency_fingerprint: string }
   ).runtime_dependency_fingerprint;
@@ -60,8 +73,19 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     "",
     "Fixture text; this test does not establish real package attribution.",
     "",
+    "===== rolldown@2.0.0 =====",
+    "Declared license: MIT",
+    `Archive: ${bundler.resolved}`,
+    `Integrity: ${bundler.integrity}`,
+    "",
+    "Fixture helper notice.",
+    "",
+    "===== incur@0.6.1 =====",
+    "Fixture notice for source retained outside the dependency tree.",
+    "",
   ].join("\n");
   const noticePath = resolve(root, "licenses/npm-runtime-notices.txt");
+  const guidePath = resolve(root, "licenses/README.md");
   const referencePath = resolve(root, "licenses/reference.txt");
   await writeFile(noticePath, notice);
   await writeFile(referencePath, "preserved fixture text\n");
@@ -77,6 +101,12 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     ]),
   );
   const check = () => processes.run(process.execPath, [script, "--check"]);
+  await writeFile(guidePath, "Retained CLI source from `incur@0.6.10`.\n");
+  const staleGuide = await check();
+  expect(staleGuide.exitCode).toBe(1);
+  expect(staleGuide.stderr).toContain("licenses/README.md");
+  expect(staleGuide.stderr).toContain("incur@0.6.1");
+  await writeFile(guidePath, "Retained CLI source from `incur@0.6.1`.\n");
   const valid = await check();
   expect(valid.exitCode, valid.stderr).toBe(0);
   for (const [changed, diagnostic] of [
@@ -92,12 +122,31 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
       "Runtime notice metadata differs",
     ],
     [
+      notice.replace(
+        "===== rolldown@2.0.0 =====",
+        "===== rolldown@1.0.0 =====",
+      ),
+      "Missing runtime notice: rolldown@2.0.0",
+    ],
+    [
+      notice.replace(bundler.integrity, "sha512-outdated"),
+      "Runtime notice metadata differs for rolldown@2.0.0",
+    ],
+    [
       notice.replace(fingerprint, "0".repeat(64)),
       "Runtime notice fingerprint differs",
     ],
     [
       notice + notice.slice(notice.indexOf("===== ")),
       "Duplicate runtime notice",
+    ],
+    [
+      notice + "===== retired@1.0.0 =====\nOutdated notice.\n",
+      "Unexpected runtime notice: retired@1.0.0",
+    ],
+    [
+      notice.slice(0, notice.indexOf("===== incur@")),
+      "Missing retained source notice: incur@0.6.1",
     ],
   ] as const) {
     await writeFile(noticePath, changed);

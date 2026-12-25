@@ -14,6 +14,12 @@ headers, segments, integrity and descriptors appear in the root
 `bootloader_common_loader.c`, `bootloader_utility.c` and each chip's
 `esp_rom_caps.h`).
 
+A download can end after the application and before the end of its
+partition. When the decoder reaches the checksum and any declared
+appended SHA-256 in a short partition, the inventory reports how many
+bytes it found through that point. This describes the captured range.
+Check integrity separately. A later signature sector may be missing.
+
 ## Recognition
 
 A file is a flash image when REA finds a partition table in the entry
@@ -23,7 +29,10 @@ before it, and a terminating entry within `0xC00` bytes. ESP-IDF accepts a
 table with no partition entries, but REA requires one, so that neither
 erased flash nor a lone MD5 entry is read as a table. A table whose MD5 does not match, or that has a second MD5 entry, is
 still read, with `md5.status` `invalid` and a limitation, because the
-bootloader would refuse it. The table is located in this order:
+bootloader would refuse it. Partition entries after the MD5 record are
+kept. The digest covers only the entries before it, and
+`entries_after_checksum` counts the later ones. The table is located in
+this order:
 
 1. at the caller's `partition_table_offset`, when given; no scan follows;
 2. at the default `0x8000`;
@@ -60,6 +69,21 @@ bootloader and the table, is one cause. When a table is found without a
 located bootloader and `flash_offset` is omitted, a limitation says that
 each partition's file offset assumes the dump starts at flash `0x0`.
 
+### A dump cut inside a partition table entry
+
+If the table at the default or selected offset begins with `0x50AA` and
+the dump ends partway through an entry, inspection can report a
+`truncated` failure for `partition_table`. The offset is the start of
+the incomplete entry in the file. The byte counts refer to that entry
+alone. For example, a table starting at `0x8000` in a dump ending at
+`0x802A` has 10 of the required 32 bytes at `0x8020`.
+
+For a shifted dump, subtract `flash_offset` from the table's flash address
+before comparing it with the reported file offset. If the dump starts at
+`0x1000`, the first entry of a table at flash address `0x8000` starts at
+file offset `0x7000`. Recover the missing bytes from the original capture.
+An end exactly between entries does not establish a cut entry.
+
 ## Caller inputs
 
 | Input                     | Meaning                                                                       |
@@ -77,6 +101,24 @@ them again instead of reusing the earlier reading. The `open_binary` summary
 reports them as `flash_offset` and `partition_table_offset`, null when
 omitted.
 
+### Selecting a table in a shifted dump
+
+Suppose a dump starts at flash address `0x1000` and a hex editor shows
+the table at file offset `0x7000`. Add the dump origin to the file offset
+to get the address for `--partition-table-offset`.
+
+```sh
+rea inspect-artifact from-0x1000.bin --target-format esp-flash-image \
+  --flash-offset 0x1000 --partition-table-offset 0x8000 --json
+```
+
+Check `partition_table.flash_address` in the root metadata. It should be
+`32768` (`0x8000`), with `method: "caller"`. Omitting just the table
+option finds the same table by default with `method: "default"`.
+Passing `0x7000` selects file offset `0x6000` and disables fallback.
+An empty first entry there can produce `target_unavailable` even when the
+table at file offset `0x7000` is intact.
+
 ## Layout facts
 
 The root `format_metadata` (`esp-flash-image`) records:
@@ -89,7 +131,13 @@ The root `format_metadata` (`esp-flash-image`) records:
   table, with its ESP image facts;
 - `partition_table`: its flash address, the `method` that found it
   (`default`, `caller` or `scan`), the partition count and the MD5 `status`
-  (`valid`, `invalid` or `absent`) with the stored and computed digests;
+  (`valid`, `invalid` or `absent`) with the stored and computed digests.
+  `entries_after_checksum`, when present, is how many partition entries
+  follow the MD5 record and sit outside its digest. New inventories emit
+  0 when the record is absent or every partition entry precedes it.
+  Evidence saved before the field omits it, and that omission leaves the
+  count unknown. When the count is greater than zero, a limitation names
+  it and the MD5 entry's offset from the start of the table;
 - `apps`: ESP image facts for each app partition the dump holds; app
   partitions declared over the same bytes share one decode;
 - `otadata`: the otadata partition's records, or null without one;
@@ -147,6 +195,25 @@ that begins before the dump's first byte has no entry and is listed in
 others: partitions outside the dump or overlapping another are each reported
 while the rest stay readable.
 
+### Check how much of a partition was captured
+
+Compare the occurrence's `declared_size` with `format_metadata.size`
+before treating a slot as empty. The first counts captured bytes. The
+second comes from the partition table. For example, suppose a dump starts
+at flash address zero and the table places a 65536-byte `ota_1` partition
+at `0x30000`. All captured bytes in that partition are `0xFF`.
+
+| Dump length | `declared_size` for `partitions/ota_1.bin` | `written_bytes` | App facts  |
+| ----------- | ------------------------------------------ | --------------- | ---------- |
+| `0x30000`   | 0                                          | `null`          | No app row |
+| `0x30100`   | 256                                        | 0               | `erased`   |
+| `0x40000`   | 65536                                      | 0               | `erased`   |
+
+All three occurrences have `hash_status: "verified"` and the same
+`format_metadata.size` of 65536. Only the last dump establishes that
+the whole partition contains erased bytes. Check the entry's `limitations`
+for missing bytes before comparing slot contents across dumps.
+
 ### App partitions and the bootloader
 
 Each app partition and the bootloader region carry their entry's `path`
@@ -156,7 +223,9 @@ as in an empty OTA slot) or `unrecognized` (ciphertext or other data). For an
 image they hold the [ESP image](esp-image.md) root facts, `segments`,
 `signature_blocks`, `coverage` and `limitations`, with offsets relative to
 the region. Extract a partition and inspect it as an ESP image for its
-segments as entries.
+segments as entries. A region that begins with an ESP8266 image header is
+`unrecognized`, because only the caller can name that chip: extract it and
+inspect the extracted file with format `esp8266-image`.
 
 The summary view (`inspect_artifact` with `detail: "summary"`, or the
 inventory summary of `inspect_analysis_view`) reports the root facts under
@@ -168,9 +237,32 @@ classification of each segment that is mapped, loaded or unclassified),
 builds apart (an app's `project_name`, `version`, `idf_ver`,
 `secure_version` and `app_elf_sha256`; a bootloader's `version`, `idf_ver`
 and `secure_version`), the `checksum` and `appended_sha256` statuses,
-`coverage` and `limitations`. The default complete detail keeps the full
-facts, every segment included, and the summary's `inventory_evidence_ids`
-name the Evidence that holds them.
+`coverage` and `limitations`. The summary's `inventory_evidence_ids` name the
+Evidence that holds the full facts, every segment included.
+
+To [check a build ELF](esp-image.md#checking-a-build-elf), choose the app
+by partition path and use its `facts.image.descriptor.app_elf_sha256`
+(`summary.descriptor.app_elf_sha256` in the summary). Several slots can
+hold the same build. The digest cannot tell you which slot is running.
+
+With `detail` omitted, the CLI and MCP return complete Evidence inline when it
+fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger result can use a retained
+summary when the summary fits and can be retained. MCP budgeted delivery
+requires a session with Evidence retention and paging. `detail: "complete"`
+requests the full facts inline, every segment included, even when they exceed
+the agent result budget. The MCP transport limit still applies.
+
+When the summary itself exceeds the budget or cannot be retained, the CLI
+prints the retention and paging details. MCP returns `resource_constraint`
+with the paging call at `details.reported_limits.agent_budget.next`.
+
+```sh
+rea inspect-artifact /absolute/path/to/flash.bin --json
+rea inspect-artifact /absolute/path/to/flash.bin --detail summary \
+  --evidence_output /absolute/path/to/flash.bundle.json --json
+```
 
 `erased` is the bootloader's view: with no image header at the start of the
 slot, it finds no app there. An erased slot can still hold data further in,
@@ -231,7 +323,8 @@ another partition when an app fails to load.
 Erased flash (`0xFF`) between regions is described. In a gap between
 regions, the first byte that is not erased starts an `undescribed` range to
 the end of the gap, and makes coverage `unknown`; the rest of that range is
-not examined. Coverage is also `unknown` when no bootloader is located, or
+not examined. Coverage is also `unknown` when no bootloader region is described
+(no bootloader is located, or the partition table does not follow it), or
 when a declared partition begins before the dump's first byte, since it has
 no entry. A partition cut short or left out by the end of the file does not
 make it `unknown`: its entry holds the bytes the file has, none for one past
@@ -254,8 +347,10 @@ NVS.
 
 Artifact comparison uses each partition's `label`, `label_hex`, `type`,
 `subtype`, `flash_address`, `size` and flags as its declaration, so a
-partition that moves, changes type or flags, or is renamed with unchanged
-bytes is `changed` in `metadata`. Partitions pair by path. The root facts
+partition paired by path can report `changed` in `metadata` when those
+fields change. A rename that changes the path produces a removal and
+addition when both inventories have complete coverage. An index-based path
+can stay the same and report the new label as changed metadata. The root facts
 are not compared as a declaration: they derive from the dump's bytes, which
 content comparison covers, and from the caller's `flash_offset` and
 `partition_table_offset`, which are part of the target's identity and

@@ -11,22 +11,10 @@ const directory = (mode: number) => ({
   isFile: () => false,
   isSymbolicLink: () => false,
 });
-const symlink = (mode: number) => ({
-  mode,
-  isFile: () => false,
-  isSymbolicLink: () => true,
-});
-
 describe("hostExecutableMarking", () => {
   it("marks Windows launchable files by extension because NTFS has no execute bit", () => {
-    expect(
-      hostExecutableMarking("C:\\scratch\\whoami.exe", file(0o666), "win32"),
-    ).toBe(true);
-    expect(
-      hostExecutableMarking("C:\\scratch\\SETUP.CMD", file(0o444), "win32"),
-    ).toBe(true);
     for (const path of [
-      "tools/SETUP.EXE",
+      "C:\\scratch\\SETUP.EXE",
       "run.Cmd",
       "build.bat",
       "legacy.com",
@@ -35,9 +23,6 @@ describe("hostExecutableMarking", () => {
     expect(hostExecutableMarking("readonly.exe", file(0o444), "win32")).toBe(
       true,
     );
-    expect(
-      hostExecutableMarking("C:\\scratch\\library.dll", file(0o666), "win32"),
-    ).toBe(false);
     expect(
       hostExecutableMarking(
         "C:\\scratch\\tools.exe",
@@ -48,7 +33,7 @@ describe("hostExecutableMarking", () => {
   });
 
   it("does not treat other Windows filenames as executable even with execute bits", () => {
-    for (const path of ["notes.txt", "README", "archive.exe.bak"])
+    for (const path of ["library.dll", "README", "archive.exe.bak"])
       expect(hostExecutableMarking(path, file(0o777), "win32")).toBe(false);
   });
 
@@ -61,14 +46,26 @@ describe("hostExecutableMarking", () => {
     ).toBe(false);
   });
 
-  it("never marks a symlink, whose target decides what runs", () => {
-    for (const [path, platform] of [
-      ["/scratch/current", "linux"],
-      ["/scratch/current", "darwin"],
-      ["C:\\scratch\\tool.exe", "win32"],
-    ] as const)
-      expect(hostExecutableMarking(path, symlink(0o120777), platform)).toBe(
+  it("never marks a POSIX directory or symlink executable from its mode bits", () => {
+    const symlink = {
+      mode: 0o120777,
+      isFile: () => false,
+      isSymbolicLink: () => true,
+    };
+    for (const platform of ["linux", "darwin"] as const) {
+      expect(
+        hostExecutableMarking("/scratch/app", directory(0o755), platform),
+      ).toBe(false);
+      expect(
+        hostExecutableMarking(
+          "/scratch/app",
+          { ...directory(0o755), mode: 0o40755n },
+          platform,
+        ),
+      ).toBe(false);
+      expect(hostExecutableMarking("/scratch/link", symlink, platform)).toBe(
         false,
       );
+    }
   });
 });

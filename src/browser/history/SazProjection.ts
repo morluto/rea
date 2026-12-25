@@ -12,7 +12,8 @@ export type SazValue =
   | { readonly [key: string]: SazValue }
   | readonly SazValue[];
 
-/** Project native byte fields with the same credential and explicit-literal exclusions as HAR. */
+const SAZ_HTTP_FIELD_POINTER_RE = /^\/(request|response)\//;
+
 export const projectSazRecord = (
   source: SazValue,
   sensitiveValues: readonly string[],
@@ -70,10 +71,9 @@ export const projectSazRecord = (
       return isUtf8(value) ? value.toString("utf8") : null;
     }
     if (typeof value === "string") {
-      // HTTP fields are Latin-1 views of bytes. A UTF-8 declaration must also
-      // exclude its byte spelling, even when its display is mojibake.
       if (
-        /^\/(request|response)\//.test(pointer) &&
+        sensitiveValues.length > 0 &&
+        SAZ_HTTP_FIELD_POINTER_RE.test(pointer) &&
         !pointer.endsWith("/member") &&
         redactor.sensitiveBytes(Buffer.from(value, "latin1"))
       ) {

@@ -1,76 +1,87 @@
+import { fileURLToPath } from "node:url";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { access } from "node:fs/promises";
 
-import { expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  findPackagedDarwinHelper,
+  PackagedDarwinHelperError,
+} from "./packagedDarwinHelper.js";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+
+interface HelperRequest {
+  readonly arguments: readonly string[];
+  readonly executable?: string;
+  readonly rows?: readonly unknown[];
+  readonly failure?: Error;
+}
 
 const command = vi.hoisted(() => {
-  let helperMode: "read" | "identities" = "read";
-  let identityAbsent = false;
-  let helperSessions: Array<{
-    readonly pid: number;
-    readonly failed: boolean;
-    readonly gate: Promise<void>;
-    readonly release: () => void;
-  }> = [];
-  let expectedHelpers = 1;
-  let startedHelpers = 0;
-  let failRootRemovals = 0;
-  let startedResolve: (() => void) | undefined;
-  let started: Promise<void> = Promise.resolve();
   const events: string[] = [];
-
-  const makeGate = () => {
-    let release = (): void => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    return { gate, release };
-  };
+  let helpers = new Map<
+    string,
+    HelperRequest & {
+      gate: Promise<void>;
+      release: () => void;
+      finalized: Promise<void>;
+      finalize: () => void;
+    }
+  >();
+  let started: Promise<void>;
+  let acknowledge: () => void;
+  const startedRequests = new Set<string>();
+  let failRootRemovals = 0;
 
   return {
-    configure(mode: "read" | "identities", absent = false) {
-      helperMode = mode;
-      identityAbsent = absent;
+    configure(requests: readonly HelperRequest[], failedRemovals = 0) {
       events.length = 0;
-      expectedHelpers = 1;
-      startedHelpers = 0;
-      failRootRemovals = 0;
-      const session = makeGate();
-      helperSessions = [{ pid: 123, failed: false, ...session }];
-      started = new Promise<void>((resolve) => {
-        startedResolve = resolve;
+      startedRequests.clear();
+      failRootRemovals = failedRemovals;
+      started = new Promise((resolve) => {
+        acknowledge = resolve;
       });
+      helpers = new Map(
+        requests.map((request) => {
+          let release!: () => void;
+          const gate = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          let finalize!: () => void;
+          const finalized = new Promise<void>((resolve) => {
+            finalize = resolve;
+          });
+          return [
+            JSON.stringify(request.arguments),
+            {
+              ...request,
+              gate,
+              release,
+              finalized,
+              finalize,
+            },
+          ];
+        }),
+      );
     },
-    configureMixed() {
-      helperMode = "read";
-      events.length = 0;
-      expectedHelpers = 2;
-      startedHelpers = 0;
-      failRootRemovals = 1;
-      helperSessions = [
-        { pid: 123, failed: false, ...makeGate() },
-        { pid: 124, failed: true, ...makeGate() },
-      ];
-      started = new Promise<void>((resolve) => {
-        startedResolve = resolve;
-      });
-    },
-    waitUntilStarted() {
-      return started;
-    },
+    waitUntilStarted: () => started,
     release() {
-      for (const session of helperSessions) session.release();
+      for (const helper of helpers.values()) helper.release();
     },
-    releaseHelper(pid: number) {
-      helperSessions.find((session) => session.pid === pid)?.release();
+    releaseRequest(args: readonly string[]) {
+      const key = JSON.stringify(args);
+      const helper = helpers.get(key);
+      if (helper === undefined)
+        throw new Error(`Unexpected helper request ${key}`);
+      helper.release();
+      return helper.finalized;
     },
-    async remove(path: string) {
-      const ownedPath = String(path);
-      if (ownedPath.includes("rea-process-token-")) {
-        events.push(`root-remove:${ownedPath}`);
+    remove(path: string) {
+      if (path.includes("rea-process-token-")) {
+        events.push(`remove:${path}`);
         if (failRootRemovals > 0) {
           failRootRemovals -= 1;
           throw new Error("fixture root removal failure");
@@ -80,48 +91,28 @@ const command = vi.hoisted(() => {
     get events() {
       return [...events];
     },
-    async run(commandPath: string, arguments_: readonly string[]) {
-      if (basename(commandPath) === "fixture-swiftc") {
-        const outputIndex = arguments_.indexOf("-o");
-        const output = arguments_[outputIndex + 1];
+    async run(commandPath: string, args: readonly string[]) {
+      if (basename(commandPath) === "fixture-swiftc" || args[0] === "swiftc") {
+        const output = args[args.indexOf("-o") + 1];
         if (output === undefined) throw new Error("Missing helper output path");
         const fs = await import("node:fs/promises");
         await fs.writeFile(output, "fixture helper");
         return { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 };
       }
-      const session = helperSessions[startedHelpers];
-      if (session === undefined)
-        throw new Error("Unexpected helper invocation");
-      startedHelpers += 1;
-      events.push(`helper-start:${session.pid}`);
-      if (startedHelpers === expectedHelpers) startedResolve?.();
+      const key = JSON.stringify(args);
+      const helper = helpers.get(key);
+      if (helper === undefined || startedRequests.has(key))
+        throw new Error(`Unexpected helper request ${key}`);
+      if (helper.executable !== undefined)
+        expect(commandPath).toBe(helper.executable);
+      startedRequests.add(key);
+      const request = args.join(" ");
+      events.push(`start:${request}`);
+      if (startedRequests.size === helpers.size) acknowledge();
       try {
-        await session.gate;
-        if (session.failed) throw new Error("fixture helper failure");
-        const stdout = JSON.stringify({
-          results: [
-            helperMode === "read"
-              ? { pid: session.pid, state: "readable", run_id: "run" }
-              : identityAbsent
-                ? {
-                    pid: session.pid,
-                    state: "absent",
-                    identity: null,
-                    reason: "not-in-snapshot",
-                  }
-                : {
-                    pid: session.pid,
-                    state: "readable",
-                    identity: "start:456",
-                    lifecycle: "non-zombie",
-                    relation: {
-                      state: "observed",
-                      parent_pid: 1,
-                      process_group_id: 123,
-                    },
-                  },
-          ],
-        });
+        await helper.gate;
+        if (helper.failure !== undefined) throw helper.failure;
+        const stdout = JSON.stringify({ results: helper.rows });
         return {
           stdout,
           stderr: "",
@@ -129,41 +120,46 @@ const command = vi.hoisted(() => {
           stderrBytes: 0,
         };
       } finally {
-        events.push(`helper-finalized:${session.pid}`);
+        events.push(`finalized:${request}`);
+        helper.finalize();
       }
     },
   };
+});
+
+vi.mock("./packagedDarwinHelper.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./packagedDarwinHelper.js")>()),
+  findPackagedDarwinHelper: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(findPackagedDarwinHelper).mockReset();
 });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...original,
-    rm: async (
-      path: Parameters<typeof original.rm>[0],
-      options?: Parameters<typeof original.rm>[1],
-    ) => {
-      const ownedPath = String(path);
-      await command.remove(ownedPath);
-      return original.rm(path, options);
+    rm: async (...args: Parameters<typeof original.rm>) => {
+      command.remove(String(args[0]));
+      return original.rm(...args);
     },
   };
 });
 
-vi.mock("./ExecFileOutput.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./ExecFileOutput.js")>();
-  return {
-    ...original,
-    execFileOutput: (commandPath: string, arguments_: readonly string[]) =>
-      command.run(commandPath, arguments_),
-  };
-});
+vi.mock("./ExecFileOutput.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ExecFileOutput.js")>()),
+  execFileOutput: command.run,
+}));
 
-import { createDarwinProcessRunTokenReader } from "./DarwinProcessRunTokenReader.js";
+import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
+import {
+  createDarwinProcessRunTokenReader,
+  DarwinProcessOwnershipInspectionError,
+} from "./DarwinProcessRunTokenReader.js";
 
-it("decodes a successful native snapshot absence as a distinct identity fact", async () => {
-  command.configure("identities", true);
-  const reader = createDarwinProcessRunTokenReader({
+const createReader = () =>
+  createDarwinProcessRunTokenReader({
     compiler: {
       kind: "swiftc",
       executable: join(tmpdir(), "fixture-swiftc"),
@@ -171,187 +167,320 @@ it("decodes a successful native snapshot absence as a distinct identity fact", a
     },
     environment: {},
   });
+
+it("checks the packaged reader again after a repair without invoking Swift", async () => {
+  const unavailable = new PackagedDarwinHelperError(
+    "rea-process-token-reader",
+    new Error("missing execute permission"),
+  );
+  vi.mocked(findPackagedDarwinHelper)
+    .mockImplementationOnce(() => {
+      throw unavailable;
+    })
+    .mockImplementationOnce((path) => path);
+  command.configure([]);
+  const reader = createDarwinProcessRunTokenReader({ environment: {} });
   try {
-    const processes = [
-      {
-        pid: 123,
-        parentPid: 1,
-        processGroupId: 123,
-        state: "S",
-        command: "fixture",
-      },
-    ];
-    const operation = reader.identities(processes);
-    await command.waitUntilStarted();
-    command.release();
-    await expect(operation).resolves.toEqual(
-      new Map([[123, { state: "absent", reason: "not-in-snapshot" }]]),
-    );
+    await expect(reader.checkPrerequisites()).rejects.toBe(unavailable);
+    await reader.checkPrerequisites();
+    expect(command.events).toEqual([]);
   } finally {
-    command.release();
     await reader.close();
   }
 });
 
-it.each(["read", "identities"] as const)(
-  "waits for an active helper %s before removing its executable root",
-  async (mode) => {
-    command.configure(mode);
-    const reader = createDarwinProcessRunTokenReader({
-      compiler: {
-        kind: "swiftc",
-        executable: join(tmpdir(), "fixture-swiftc"),
-        sdkRoot: tmpdir(),
+it("uses the packaged reader without compiling or cleaning up the package file", async () => {
+  const executable = fileURLToPath(
+    new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+  );
+  vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+  command.configure([
+    {
+      executable,
+      arguments: ["123"],
+      rows: [{ pid: 123, state: "readable", run_id: "run" }],
+    },
+  ]);
+  const reader = createDarwinProcessRunTokenReader({ environment: {} });
+  const reading = reader.read([{ pid: 123 }]);
+  try {
+    await awaitAcknowledgement(
+      command.waitUntilStarted(),
+      reading,
+      "packaged helper",
+    );
+    command.release();
+    await expect(reading).resolves.toEqual(
+      new Map([[123, { state: "readable", runId: "run" }]]),
+    );
+    await reader.close();
+    expect(command.events).toEqual(["start:123", "finalized:123"]);
+  } finally {
+    command.release();
+    await Promise.allSettled([reading, reader.close()]);
+  }
+});
+
+it.each(["Swift compiler", "macOS SDK"] as const)(
+  "keeps the %s lookup failure when cancellation stops the other lookup",
+  async (failedLookup) => {
+    const compilerArgs = ["--find", "swiftc"];
+    const sdkArgs = ["--show-sdk-path"];
+    const [failedArgs, cancelledArgs] =
+      failedLookup === "Swift compiler"
+        ? [compilerArgs, sdkArgs]
+        : [sdkArgs, compilerArgs];
+    const diagnostic = `fixture ${failedLookup} lookup failed`;
+    const failure = Object.assign(new Error("xcrun exited"), {
+      stdout: "",
+      stderr: diagnostic,
+      code: 1,
+    });
+    const reason = { source: "caller" };
+    const controller = new AbortController();
+    command.configure([
+      { arguments: failedArgs, failure },
+      {
+        arguments: cancelledArgs,
+        failure: new ProcessOwnershipInspectionCancelled(reason),
       },
+    ]);
+    const reader = createDarwinProcessRunTokenReader({
+      compiler: { kind: "xcrun", executable: "/usr/bin/xcrun" },
       environment: {},
     });
-    let operation: Promise<unknown> | undefined;
-    let closing: Promise<void> | undefined;
-    onTestFinished(async () => {
+    const discovery = reader.checkPrerequisites(controller.signal);
+    try {
+      await awaitAcknowledgement(
+        command.waitUntilStarted(),
+        discovery,
+        "both toolchain lookups",
+      );
+      await awaitAcknowledgement(
+        command.releaseRequest(failedArgs),
+        discovery,
+        "failed lookup finalization",
+      );
+      controller.abort(reason);
+      await command.releaseRequest(cancelledArgs);
+      await expect(discovery).rejects.toBeInstanceOf(
+        DarwinProcessOwnershipInspectionError,
+      );
+      await expect(discovery).rejects.toMatchObject({
+        origin: "physical",
+        cause: failure,
+        capturedOutput: { stderr: diagnostic, exit_code: 1 },
+        cancellation: { reason },
+      });
+    } finally {
       command.release();
-      await Promise.allSettled([operation, closing, reader.close()]);
-    });
-
-    const processes = [
-      {
-        pid: 123,
-        parentPid: 1,
-        processGroupId: 123,
-        state: "S",
-        command: "fixture",
-      },
-    ];
-    operation =
-      mode === "read" ? reader.read(processes) : reader.identities(processes);
-    await command.waitUntilStarted();
-
-    let closeSettled = false;
-    closing = reader.close().then(() => {
-      closeSettled = true;
-    });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    const closeWaitedForHelper = !closeSettled;
-    command.release();
-    const result = await operation;
-    await closing;
-
-    expect(closeWaitedForHelper).toBe(true);
-    const events = command.events;
-    const helperFinalizedAt = events.findIndex((event) =>
-      event.startsWith("helper-finalized:"),
-    );
-    const rootRemovedAt = events.findIndex((event) =>
-      event.startsWith("root-remove:"),
-    );
-    expect(helperFinalizedAt).toBeGreaterThanOrEqual(0);
-    expect(rootRemovedAt).toBeGreaterThan(helperFinalizedAt);
-    expect(result).toEqual(
-      new Map([
-        [
-          123,
-          mode === "read"
-            ? { state: "readable", runId: "run" }
-            : {
-                state: "readable",
-                identity: "start:456",
-                lifecycle: { state: "observed", lifecycle: "non-zombie" },
-                relation: {
-                  state: "observed",
-                  parentPid: 1,
-                  processGroupId: 123,
-                },
-              },
-        ],
-      ]),
-    );
-    await expect(
-      mode === "read" ? reader.read(processes) : reader.identities(processes),
-    ).rejects.toThrow("closed");
+      await Promise.allSettled([discovery, reader.close()]);
+    }
   },
 );
 
-it("drains mixed helper outcomes before cleanup and retries failed root removal", async () => {
-  command.configureMixed();
-  const reader = createDarwinProcessRunTokenReader({
-    compiler: {
-      kind: "swiftc",
-      executable: join(tmpdir(), "fixture-swiftc"),
-      sdkRoot: tmpdir(),
-    },
-    environment: {},
-  });
-  const entry = (pid: number) => ({
-    pid,
-    parentPid: 1,
-    processGroupId: pid,
-    state: "S",
-    command: "fixture",
-  });
-  let successfulRead: Promise<unknown> | undefined;
-  let failedRead: Promise<unknown> | undefined;
-  let closing: Promise<void> | undefined;
-  onTestFinished(async () => {
-    command.release();
-    await Promise.allSettled([
-      successfulRead,
-      failedRead,
-      closing,
-      reader.close(),
+it.each(["queued", "prepared"])(
+  "cancels a %s packaged read before launch during close",
+  async (state) => {
+    const executable = fileURLToPath(
+      new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+    );
+    vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+    command.configure([
+      {
+        executable,
+        arguments: ["123"],
+        rows: [{ pid: 123, state: "readable", run_id: "run" }],
+      },
     ]);
-  });
+    command.release();
+    const reader = createDarwinProcessRunTokenReader({ environment: {} });
+    if (state === "prepared") await reader.prepare();
+    const reading = reader.read([{ pid: 123 }]);
+    const closing = reader.close();
+    try {
+      await expect(reading).rejects.toBeInstanceOf(
+        ProcessOwnershipInspectionCancelled,
+      );
+      await closing;
+      expect(command.events).toEqual([]);
+    } finally {
+      await Promise.allSettled([reading, closing, reader.close()]);
+    }
+  },
+);
 
-  successfulRead = reader.read([entry(123)]);
-  failedRead = reader.read([entry(124)]);
-  await command.waitUntilStarted();
+it.each(["compiler", "module cache"])(
+  "honors the explicit %s selection when a packaged reader is available",
+  async (selection) => {
+    vi.mocked(findPackagedDarwinHelper).mockImplementation((path) => path);
+    const reader =
+      selection === "compiler"
+        ? createReader()
+        : createDarwinProcessRunTokenReader({
+            environment: {},
+            moduleCachePath: await createTestTempDirectory(
+              "reader-module-cache-",
+            ),
+          });
+    try {
+      await expect(reader.prepare()).resolves.toContain("rea-process-token-");
+      expect(findPackagedDarwinHelper).not.toHaveBeenCalled();
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
-  closing = reader.close();
-  command.releaseHelper(124);
-  const failedOutcome = await failedRead.then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  expect(failedOutcome).toBeInstanceOf(Error);
-  expect(command.events.some((event) => event.startsWith("root-remove:"))).toBe(
-    false,
-  );
+it("joins native identity observation before close and distinguishes absence from a live generation", async () => {
+  command.configure([
+    {
+      arguments: ["--identities", "123", "124"],
+      rows: [
+        {
+          pid: 123,
+          state: "readable",
+          identity: "start:456",
+          lifecycle: "non-zombie",
+          relation: { state: "observed", parent_pid: 1, process_group_id: 123 },
+        },
+        {
+          pid: 124,
+          state: "absent",
+          identity: null,
+          reason: "not-in-snapshot",
+        },
+      ],
+    },
+  ]);
+  const reader = createReader();
+  const processes = [{ pid: 123 }, { pid: 124 }];
+  const observing = reader.identities(processes);
+  let closing: Promise<void> | undefined;
+  try {
+    await awaitAcknowledgement(
+      command.waitUntilStarted(),
+      observing,
+      "identity helper",
+    );
+    const closed = vi.fn<() => void>();
+    closing = reader.close().then(closed);
+    void closing.catch(() => undefined);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(closed).not.toHaveBeenCalled();
 
-  command.releaseHelper(123);
-  await expect(successfulRead).resolves.toEqual(
-    new Map([[123, { state: "readable", runId: "run" }]]),
-  );
-  const closeFailure = await closing.then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  if (!(closeFailure instanceof ProviderCleanupError))
-    throw new Error("Expected retained helper-root cleanup failure");
-  expect(closeFailure.cleanupIncomplete).toBe(true);
-  expect(closeFailure.cleanupResources).toHaveLength(1);
-  const [retainedRoot] = closeFailure.cleanupResources;
-  if (retainedRoot === undefined)
-    throw new Error("Expected retained helper root");
-  await expect(access(retainedRoot)).resolves.toBeUndefined();
+    command.release();
+    await expect(observing).resolves.toEqual(
+      new Map<number, unknown>([
+        [
+          123,
+          {
+            state: "readable",
+            identity: "start:456",
+            lifecycle: { state: "observed", lifecycle: "non-zombie" },
+            relation: { state: "observed", parentPid: 1, processGroupId: 123 },
+          },
+        ],
+        [124, { state: "absent", reason: "not-in-snapshot" }],
+      ]),
+    );
+    await closing;
+    expect(command.events).toEqual([
+      "start:--identities 123 124",
+      "finalized:--identities 123 124",
+      expect.stringMatching(/^remove:/u),
+    ]);
+    await expect(reader.identities(processes)).rejects.toThrow("closed");
+  } finally {
+    command.release();
+    await Promise.allSettled([observing, closing, reader.close()]);
+  }
+});
 
-  const events = command.events;
-  const finalHelperAt = Math.max(
-    events.indexOf("helper-finalized:123"),
-    events.indexOf("helper-finalized:124"),
+it("drains mixed token read outcomes and retries only the failed root removal", async () => {
+  const helperFailure = new Error("fixture helper failure");
+  command.configure(
+    [
+      {
+        arguments: ["123"],
+        rows: [{ pid: 123, state: "readable", run_id: "run" }],
+      },
+      { arguments: ["124"], failure: helperFailure },
+    ],
+    1,
   );
-  const removalEvents = events.filter((event) =>
-    event.startsWith("root-remove:"),
-  );
-  expect(finalHelperAt).toBeGreaterThanOrEqual(0);
-  expect(removalEvents).toHaveLength(1);
-  expect(events.indexOf(removalEvents[0]!)).toBeGreaterThan(finalHelperAt);
+  const reader = createReader();
+  const failed = reader.read([{ pid: 124 }]);
+  const successful = reader.read([{ pid: 123 }]);
+  let closing: Promise<void> | undefined;
+  try {
+    await awaitAcknowledgement(
+      command.waitUntilStarted(),
+      Promise.race([failed, successful]),
+      "both token helpers",
+    );
+    closing = reader.close();
+    void closing.catch(() => undefined);
+    await command.releaseRequest(["124"]);
+    await expect(failed).rejects.toBe(helperFailure);
+    expect(command.events).not.toContainEqual(
+      expect.stringMatching(/^remove:/u),
+    );
 
-  await reader.close();
-  await expect(access(retainedRoot)).rejects.toMatchObject({ code: "ENOENT" });
-  expect(closeFailure.cleanupIncomplete).toBe(false);
-  expect(
-    command.events.filter((event) => event.startsWith("helper-start:")),
-  ).toHaveLength(2);
-  expect(
-    command.events.filter((event) => event.startsWith("root-remove:")),
-  ).toHaveLength(2);
-  await expect(reader.read([entry(123)])).rejects.toThrow("closed");
+    await command.releaseRequest(["123"]);
+    await expect(successful).resolves.toEqual(
+      new Map([[123, { state: "readable", runId: "run" }]]),
+    );
+    const closeFailure = await closing.catch((cause: unknown) => cause);
+    if (!(closeFailure instanceof ProviderCleanupError))
+      throw new Error("Expected retained helper-root cleanup failure");
+    expect(closeFailure.cleanupIncomplete).toBe(true);
+    expect(closeFailure.cleanupResources).toHaveLength(1);
+    const [root] = closeFailure.cleanupResources;
+    if (root === undefined) throw new Error("Expected retained helper root");
+    await access(root);
+    expect(command.events.slice(-3)).toEqual([
+      "finalized:124",
+      "finalized:123",
+      `remove:${root}`,
+    ]);
+
+    const before = command.events;
+    await reader.close();
+    await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(closeFailure.cleanupIncomplete).toBe(false);
+    expect(command.events).toEqual([...before, `remove:${root}`]);
+    await expect(reader.read([{ pid: 123 }])).rejects.toThrow("closed");
+  } finally {
+    command.release();
+    await Promise.allSettled([failed, successful, closing, reader.close()]);
+  }
+});
+
+it("keeps the packaged helper path and repair advice when launch fails after preparation", async () => {
+  const executable = fileURLToPath(
+    new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+  );
+  vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+  const failure = Object.assign(new Error("launch blocked"), { code: "EPERM" });
+  command.configure([{ executable, arguments: ["123"], failure }]);
+  const reader = createDarwinProcessRunTokenReader({ environment: {} });
+  await reader.prepare();
+  const reading = reader.read([{ pid: 123 }]);
+  try {
+    await awaitAcknowledgement(
+      command.waitUntilStarted(),
+      reading,
+      "packaged launch failure",
+    );
+    command.release();
+    const result = await reading.catch((cause: unknown) => cause);
+    expect(result).toBeInstanceOf(PackagedDarwinHelperError);
+    expect(result).toMatchObject({ path: executable, cause: failure });
+    expect((result as Error).message).toContain("Reinstall REA");
+    expect(command.events).toEqual(["start:123", "finalized:123"]);
+  } finally {
+    command.release();
+    await Promise.allSettled([reading, reader.close()]);
+  }
 });

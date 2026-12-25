@@ -8,8 +8,8 @@ import type { AppConfig } from "../../config/types.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisUnsupportedTargetError,
   cancelledBy,
+  unsupportedTarget,
 } from "../../domain/analysisErrorCore.js";
 import {
   type ArtifactResourceScope,
@@ -25,9 +25,10 @@ import { jsonObjectSchema } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { nativeAotAdapter } from "./nativeaot/NativeAotAdapter.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { BinaryReader } from "../../domain/binaryContainer.js";
+import { ZIP_LOCAL_HEADER_SIGNATURE } from "../../domain/zip/zipLocalHeader.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
-/** Exact executable extension artifact committed before the session starts. */
 export const ghidraExtensionSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9\x2d]*$/u),
   path: z.string().refine(isAbsolute, "Extension path must be absolute"),
@@ -40,7 +41,6 @@ export const ghidraExtensionSchema = z.strictObject({
 });
 export type GhidraExtension = z.infer<typeof ghidraExtensionSchema>;
 
-/** Shared extension envelope; each adapter validates its own producer result. */
 export const ghidraExtensionResultSchema = z.strictObject({
   id: z.string().min(1),
   sha256: digest,
@@ -55,13 +55,11 @@ export const ghidraExtensionResultSchema = z.strictObject({
 });
 export type GhidraExtensionResult = z.infer<typeof ghidraExtensionResultSchema>;
 
-/** Why an adapter cannot run here: on this host at all, or for this target. */
 export interface GhidraExtensionRefusal {
   readonly constraint: "host" | "target";
   readonly reason: string;
 }
 
-/** Provider-local registration contract for independently replaceable analysis adapters. */
 export interface GhidraExtensionAdapter {
   readonly id: string;
   readonly entryClass: string;
@@ -77,7 +75,6 @@ export interface GhidraExtensionAdapter {
 const adapters: readonly GhidraExtensionAdapter[] = [nativeAotAdapter];
 const MAX_EXTENSION_BYTES = 8 * 1024 * 1024;
 
-/** JAR framing belongs to the extension adapter; file lifecycle is shared. */
 const readJar = (
   path: string,
   resources: ArtifactResourceScope,
@@ -89,13 +86,16 @@ const readJar = (
     resources,
     signal,
     (bytes) => {
-      if (bytes.length < 4 || bytes.readUInt32LE(0) !== 0x04034b50)
+      if (
+        bytes.length < 4 ||
+        new BinaryReader(bytes, true, "jar").u32(0) !==
+          ZIP_LOCAL_HEADER_SIGNATURE
+      )
         throw new GhidraAdmissionError("not_jar", { path });
       return bytes;
     },
   );
 
-/** Resolve explicitly configured optional extensions into the immutable analysis profile. */
 export const resolveGhidraExtensions = async (
   config: AppConfig,
   target: BinaryTarget,
@@ -148,7 +148,6 @@ export const resolveGhidraExtensions = async (
       ),
     );
 
-/** Require explicit local configuration before admitting executable code from a profile. */
 export const validateGhidraExtensionProfile = (
   extensions: readonly GhidraExtension[],
   config: AppConfig,
@@ -178,10 +177,6 @@ export const validateGhidraExtensionProfile = (
   return null;
 };
 
-/**
- * A deliberate host or target refusal is not an execution failure: retrying
- * cannot change it, and its reason already names the remedy.
- */
 const extensionRefusalError = (
   refusal: GhidraExtensionRefusal,
   target: BinaryTarget,
@@ -193,15 +188,13 @@ const extensionRefusalError = (
         refusal.reason,
         { userMessage: refusal.reason },
       )
-    : new AnalysisUnsupportedTargetError(
+    : unsupportedTarget(
         "resolve_analysis_profile",
         target.path,
+        target.format,
         refusal.reason,
-        // The reason names the workflows that remain available.
-        { remediationAction: refusal.reason },
       );
 
-/** Snapshot committed extension bytes into the private runtime before Java loads them. */
 export const snapshotGhidraExtensions = async (
   extensions: readonly GhidraExtension[],
   runtimeRoot: string,
@@ -247,7 +240,6 @@ export const snapshotGhidraExtensions = async (
       throw classifyProviderFailure(cause, ghidraFileDialect("open_binary"));
     });
 
-/** Require every configured producer result to match its artifact and registered ABI. */
 export const validateGhidraExtensionResults = (
   expected: readonly GhidraExtension[],
   results: readonly GhidraExtensionResult[],
@@ -272,7 +264,6 @@ export const validateGhidraExtensionResults = (
   return null;
 };
 
-/** Exact adapter limitations for explicitly configured session extensions. */
 export const ghidraExtensionLimitations = (
   extensions: readonly GhidraExtension[],
 ): readonly string[] =>

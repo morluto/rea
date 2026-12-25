@@ -1,14 +1,12 @@
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
-import { APPLICATION_TOOL_CONTRACTS } from "../contracts/applicationToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
-import { registerContractDocumentCommand } from "./contractCommand.js";
+import { COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT } from "../contracts/sourceToBundleToolContract.js";
+import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import {
   evidenceBundleOption,
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** The reference file path exactly as the caller spelled it, if any. */
 const spelledReferencePath = (document: unknown): string | undefined => {
   if (typeof document !== "object" || document === null) return undefined;
   const reference = (document as { readonly reference?: unknown }).reference;
@@ -17,7 +15,6 @@ const spelledReferencePath = (document: unknown): string | undefined => {
   return typeof path === "string" ? path : undefined;
 };
 
-/** CLI file transport delegates graph authentication and comparison to the same owners as MCP. */
 export const registerSourceToBundleCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -25,7 +22,7 @@ export const registerSourceToBundleCommand = (
   registerContractDocumentCommand(
     cli,
     logger,
-    contractNamed(APPLICATION_TOOL_CONTRACTS, "compare_source_to_bundle"),
+    COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT,
     {
       description:
         "Compare historical source (inline graph or reference {kind:file,path}) with authenticated application Evidence. Save the complete JSON to query with inspect-analysis-view.",

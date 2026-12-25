@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterAll, expect, it, onTestFinished } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -22,11 +21,11 @@ import { startJebMcpFixture } from "../../fixtures/jebMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-/** Read final capability discovery through the production MCP composition. */
 const discoverTools = async (environment: NodeJS.ProcessEnv) => {
   const { client, close } = await createApplicationMcpHarness({
     serverOptions: { environment },
@@ -126,8 +125,6 @@ it.skipIf(process.platform === "win32").each([
           available: false,
           remediation: expect.stringMatching(repair),
         });
-        // Independent of wording: the repair names the setting and matches
-        // the observed failure, not the other outcome's repair.
         expect(entry?.remediation).toContain(setting);
         expect(/execute permission/u.test(entry?.remediation ?? "")).toBe(
           selection === "non-executable",
@@ -147,7 +144,6 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
   const ida = new IdaProvider(config.value, {}, () => {
     throw new Error("Selection must not connect to IDA");
   });
-  // The readiness owner is the oracle for the repair the caller receives.
   const owner = await ida.inspectAvailability();
   if (owner.status !== "unavailable")
     throw new Error("A missing registration must be unavailable");
@@ -156,12 +152,10 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "selection-remediation", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "selection-remediation",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -170,8 +164,6 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
     const released = await ida.closeOwnedResources();
     if (!released.ok) throw released.error;
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
 
   const { error } = parseMcpToolError(
     (await client.callTool({

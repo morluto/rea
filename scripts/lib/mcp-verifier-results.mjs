@@ -103,14 +103,10 @@ export const requireMcpOutput = (
   if (contract.name !== operation)
     throw new Error(`${operation} received the ${contract.name} contract`);
   const text = jsonValue(result);
-  // parse on a contract union widens to every contract's output; the guard
-  // above bound this contract to the operation's name.
   const output = /** @type {ToolOutput<NamedToolContract<N>>} */ (
     contract.outputSchema.parse(text)
   );
   if (result.structuredContent !== undefined) {
-    // The producer emits both representations from the same JSON value.
-    // Compare before schema projection can discard disagreeing source fields.
     if (!isDeepStrictEqual(text, result.structuredContent))
       throw new Error(`${operation} text and structured results disagree`);
   }
@@ -222,13 +218,7 @@ export const requireMcpLifecycleResult = (result, operation) => {
   const contract = toolContract(operation);
   if (operationResultKey(contract) !== "result")
     throw new Error(`${operation} requires the Evidence result extractor`);
-  return expandOperationResult(
-    operation,
-    projectOperationResult(
-      requireMcpOutput(result, operation, contract),
-      "result",
-    ),
-  );
+  return requireMcpOperationResult(result, operation, contract);
 };
 
 /**
@@ -264,6 +254,17 @@ export const requireMcpOperationResult = (
       operationResultKey(contract),
     ),
   );
+
+/**
+ * Return session operations as projected results and analysis calls as their full Evidence.
+ * @template {ToolName} N
+ * @param {CallToolResult} result
+ * @param {N} operation
+ */
+export const requireMcpAnalysisEvidenceOrSessionResult = (result, operation) =>
+  ["open_binary", "binary_session", "close_binary"].includes(operation)
+    ? requireMcpOperationResult(result, operation)
+    : requireMcpOutput(result, operation);
 
 /**
  * Read the member that operationResultKey selected from the contract.

@@ -17,7 +17,10 @@ so the parser keeps unknown report fields and reported module statuses.
 
 Set `REA_WAKARU_COMMAND` to the absolute path of an executable supplied by the
 caller. The adapter uses util-linux `prlimit` (default `/usr/bin/prlimit`;
-override with an absolute `REA_JAVASCRIPT_PRLIMIT_COMMAND`). REA does not install
+override with an absolute `REA_JAVASCRIPT_PRLIMIT_COMMAND`). Each recovery admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the
+request is refused as a capability gap before Wakaru runs. REA does not install
 either tool. Engine configuration is checked only when recovery is requested;
 other REA capabilities remain available without it.
 
@@ -48,6 +51,11 @@ Both give the same binary (SHA-256
 `664fa06782a61eda7ed15885134b52525fd565dd77607e642062ceb6cd927c38`).
 
 ## Recover and analyze
+
+The integrated `recover_javascript_sources` / `recover-javascript-sources` flow
+below is available only on supported hosts (Linux x64 with a configured Wakaru
+engine and `prlimit`). For other hosts, see
+[Unsupported hosts and manual recovery](#unsupported-hosts-and-manual-recovery-example-windows).
 
 ```sh
 rea recover-javascript-sources /tmp/web-scripts/app.js /tmp/recovered-app --json
@@ -149,6 +157,26 @@ non-retryable `resource_constraint` with `resource: "file-size"` and
 valid UTF-8 is an `invalid_format` request issue. These limits apply per
 operation and do not claim aggregate host containment across concurrent callers.
 
-See [testing.md](../../development/testing.md#javascript-source-recovery) for the focused real
+See [source recovery verification](../../testing-lanes.md#javascript-source-recovery) for the focused real
 Wakaru CLI/MCP lane and its source-owned compiler fixtures. Other host platforms
-and Bun/Vue recovery are not claimed by this adapter.
+and Bun/Vue recovery are not claimed by this adapter; for an unsupported-host
+workflow, see
+[Unsupported hosts and manual recovery](#unsupported-hosts-and-manual-recovery-example-windows).
+
+## Unsupported hosts and manual recovery (example: Windows)
+
+To use REA's integrated recovery from Windows, run it on a Linux x64 host with
+Wakaru and `prlimit` configured as described in [Install Wakaru](#install-wakaru).
+
+If you already have a directory of modules recovered with an external tool,
+you can analyze it locally. Use the directory that contains the recovered
+modules as the input:
+
+```powershell
+rea analyze-javascript-application 'C:\path\to\recovered\modules' --json
+```
+
+In MCP, call `analyze_javascript_application` with that directory's absolute
+`input_path`. This reads the recovered files statically. Keep the original
+bundle, the recovery tool's version, and any source mappings you want to
+use as provenance.

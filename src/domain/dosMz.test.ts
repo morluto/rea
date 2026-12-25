@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dosMz, pe } from "./binaryTarget.fixture.js";
+import { dosMz, dosMzWithHeaderPadding, pe } from "./binaryTarget.fixture.js";
 import { parseExecutableHeader } from "./binaryTarget.js";
 import {
   observeMzWindowsHeader,
@@ -161,6 +161,36 @@ describe("DOS MZ load-module validation", () => {
     expect(dosHeader(bytes)).toEqual({ ok: false, error });
   });
 
+  it("places wrapped header segments where the DOS loader does", () => {
+    const bytes = dosMz();
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0xfff0, 22);
+    bytes.writeUInt16LE(1, 6);
+    bytes.writeUInt16LE(0x0102, 28);
+    bytes.writeUInt16LE(0xfff0, 30);
+    expect(dosHeader(bytes)).toMatchObject({
+      ok: true,
+      value: {
+        entrySegment: 0xfff0,
+        entryOffset: 0x0100,
+        relocations: [
+          { segment: 0xfff0, offset: 0x0102, moduleOffset: 2, fileOffset: 34 },
+        ],
+      },
+    });
+    bytes.writeUInt16LE(0x00ff, 20);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ entry point lies outside its initialized load module",
+    });
+    bytes.writeUInt16LE(0x0100, 20);
+    bytes.writeUInt16LE(0x00ff, 28);
+    expect(dosHeader(bytes)).toEqual({
+      ok: false,
+      error: "DOS MZ relocation 0 points outside its load module",
+    });
+  });
+
   it("rejects a truncated relocation table even when the file size is known", () => {
     const bytes = dosMz();
     bytes.writeUInt16LE(1, 6);
@@ -179,10 +209,9 @@ describe("MZ Windows header observations", () => {
       offset: 4,
       signature: "PE",
     });
-    expect(parseExecutableHeader(bytes, "x64")).toEqual({
-      ok: false,
-      error:
-        "Unsupported overlapping PE header at file offset 4; this reader requires the Windows header outside the 64-byte DOS header",
+    expect(parseExecutableHeader(bytes, "x64")).toMatchObject({
+      ok: true,
+      value: { format: "pe", architecture: "x86" },
     });
   });
 
@@ -293,16 +322,7 @@ describe("MZ Windows header observations", () => {
 
 describe("MZ header padding observations", () => {
   it("treats a complete header after the relocation table as DOS padding", () => {
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.writeUInt32LE(0, 28);
-    bytes.writeUInt32LE(0, 32);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
 
     const evidence = parseMzHeaderEvidence(bytes);
     expect(evidence.dos).toMatchObject({
@@ -410,7 +430,6 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
     { segment: 0, offset: 16, moduleOffset: 16, fileOffset: 80 },
     { segment: 0, offset: 17, moduleOffset: 17, fileOffset: 81 },
   ]);
-  // Parsed facts are snapshots, independent of later source-buffer edits.
   bytes.writeUInt16LE(63, 32);
   expect(parsed.value.relocations[1]).toEqual({
     segment: 0,
@@ -426,7 +445,7 @@ it("retains ordered DOS relocation aliases and their source/module target coordi
 
 const extendedRelocationImage = (): Buffer => {
   const bytes = dosMz(8192);
-  bytes.writeUInt16LE(257, 8); // 4112-byte header.
+  bytes.writeUInt16LE(257, 8);
   bytes.writeUInt16LE(2, 6);
   bytes.writeUInt16LE(4096, 24);
   return bytes;
@@ -586,4 +605,19 @@ it("adds distant Windows signatures while retaining prior DOS observations", () 
   expect(completed).toEqual(
     parseMzHeaderEvidence(prefix, bytes.length, signature),
   );
+});
+
+it("declares a PE image when its signature sits at e_lfanew inside a DOS relocation table", () => {
+  const bytes = pe(0x14c);
+  bytes.writeUInt16LE(4200, 2);
+  bytes.writeUInt16LE(16, 4);
+  bytes.writeUInt16LE(0xff01, 6);
+  bytes.writeUInt16LE(0x6015, 8);
+  bytes.writeUInt16LE(0, 24);
+  expect(observeMzWindowsHeader(bytes)).toEqual({
+    state: "declared",
+    offset: 64,
+    signature: "PE",
+  });
+  expect(dosHeader(bytes).ok).toBe(false);
 });

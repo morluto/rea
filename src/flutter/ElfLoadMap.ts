@@ -1,6 +1,8 @@
 import { assertArtifactReadActive } from "../resources/index.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { err, ok, type Result } from "../domain/result.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 interface LoadSegment {
   readonly vaddr: number;
@@ -8,7 +10,6 @@ interface LoadSegment {
   readonly filesz: number;
 }
 
-/** Normalize overlapping file-backed interpretations once, before any lookups. */
 export const createElfLoadMap = async (
   segments: readonly LoadSegment[],
   signal?: AbortSignal,
@@ -46,20 +47,16 @@ export const createElfLoadMap = async (
     else active.set(event.delta, count);
     previous = event.at;
   }
-  // Prefix counts keep growing GNU-hash range checks logarithmic even with
-  // many load segments. Null denotes conflicting interpretations, not a hole.
   const conflicts = [0];
   for (const span of spans)
     conflicts.push(conflicts.at(-1)! + Number(span.delta === null));
   const locate = (address: number): number => {
-    let low = 0,
-      high = spans.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (spans[middle]!.start <= address) low = middle + 1;
-      else high = middle;
-    }
-    return low - 1;
+    return (
+      partitionPoint(
+        spans.length,
+        (middle) => spans[middle]!.start <= address,
+      ) - 1
+    );
   };
   assertArtifactReadActive(signal);
   return (address, size) => {
@@ -67,10 +64,7 @@ export const createElfLoadMap = async (
       err({ reason: "has no contiguous file-backed PT_LOAD range" });
     const ambiguous = () => err({ reason: "has conflicting PT_LOAD mappings" });
     if (
-      !Number.isSafeInteger(address) ||
-      !Number.isSafeInteger(size) ||
-      address < 0 ||
-      size < 0 ||
+      !isSafeByteRange(address, size) ||
       !Number.isSafeInteger(address + size)
     )
       return missing();
@@ -79,7 +73,6 @@ export const createElfLoadMap = async (
     if (span === undefined || (size > 0 && address >= span.end))
       return missing();
     if (size === 0) {
-      // A zero-width symbol at a shared endpoint still needs one file offset.
       if (address > span.end) return missing();
       const left = spans[first - 1];
       if (

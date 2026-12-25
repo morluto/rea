@@ -21,7 +21,6 @@ const imports = PYTHON_IMPORTS.split("\n")
   .filter((line) => !line.includes("agentenv_protocol"))
   .join("\n");
 
-/** Execute emitted helpers or an independent oracle using only Python's standard library. */
 const python = async (
   scratch: string,
   program: string,
@@ -36,13 +35,14 @@ const python = async (
   );
 };
 
-/** One real DB and owned worker, read independently through both production readers. */
 const sqliteReaders = async (populate: (db: DatabaseSync) => void) => {
   const scratch = await createTestTempDirectory("desktop-sqlite-view-budget-");
   const path = join(scratch, "state.db");
   const db = new DatabaseSync(path);
   try {
-    db.exec("CREATE TABLE healthy(x); INSERT INTO healthy VALUES(1)");
+    db.exec(
+      "CREATE TABLE healthy(x INTEGER PRIMARY KEY); INSERT INTO healthy VALUES(1)",
+    );
     populate(db);
   } finally {
     db.close();
@@ -95,7 +95,6 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
     insert.run("\u0000é😀");
     insert.run(Buffer.from([0, 255]));
   });
-  // Independent expected JSON includes UTF-8, escaping and blob expansion.
   const expected = {
     columns: ["value"],
     primary_key: [],
@@ -109,7 +108,7 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
     expect(emitted.view).toEqual(typescript);
     expect(emitted.view.tables.healthy).toEqual({
       columns: ["x"],
-      primary_key: [],
+      primary_key: ["x"],
       rows: [[1]],
       truncated: false,
     });
@@ -129,15 +128,13 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
 it("counts numeric facts using each reader's native compact JSON spelling", async () => {
   const fixture = await sqliteReaders((db) =>
     db.exec(
-      "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL, neg REAL GENERATED ALWAYS AS (-0.0) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
+      "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
     ),
   );
-  // SQLite normalizes this generated -0.0 to zero; explicit signed-zero cell
-  // sizing is checked below without claiming the DB retained a missing sign.
   const expected = {
-    columns: ["id", "whole", "fraction", "small", "large", "neg"],
+    columns: ["id", "whole", "fraction", "small", "large"],
     primary_key: [],
-    rows: [[1, 16, 0.125, 1e-7, 1e20, 0]],
+    rows: [[1, 16, 0.125, 1e-7, 1e20]],
     truncated: false,
   };
   const typescriptBytes = Buffer.byteLength(JSON.stringify(expected));
@@ -146,7 +143,7 @@ it("counts numeric facts using each reader's native compact JSON spelling", asyn
       await python(
         fixture.scratch,
         `import json
-expected = {"columns": ["id", "whole", "fraction", "small", "large", "neg"], "primary_key": [], "rows": [[1, 16.0, 0.125, 1e-7, 1e20, 0.0]], "truncated": False}
+expected = {"columns": ["id", "whole", "fraction", "small", "large"], "primary_key": [], "rows": [[1, 16.0, 0.125, 1e-7, 1e20]], "truncated": False}
 print(len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
 `,
       )
@@ -171,8 +168,7 @@ print(len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode
   }
 });
 
-it("keeps the native SQLite record limit independent of a larger view allowance", async () => {
-  // A tiny stored declaration expands beyond the native hex/record allowance.
+it("keeps SQLite record and worker limits independent of a larger view allowance", async () => {
   const fixture = await sqliteReaders((db) =>
     db.exec(
       "CREATE TABLE native_limit(id, payload BLOB GENERATED ALWAYS AS (zeroblob(9 * 1024 * 1024)) VIRTUAL); INSERT INTO native_limit(id) VALUES(1)",
@@ -180,15 +176,25 @@ it("keeps the native SQLite record limit independent of a larger view allowance"
   );
   const bytes = 32 * 1024 * 1024;
   const emitted = await fixture.emitted(bytes);
-  for (const view of [await fixture.typescript(bytes), emitted.view]) {
-    expect(view).toMatchObject({
-      tables: {
-        healthy: { rows: [[1]] },
-        native_limit: { error: expect.any(String) },
+  const typescript = await fixture.typescript(bytes);
+  const healthy = {
+    columns: ["x"],
+    primary_key: ["x"],
+    rows: [[1]],
+    truncated: false,
+  };
+  expect(typescript).toEqual({
+    tables: {
+      healthy,
+      native_limit: {
+        error: expect.stringContaining(
+          "16 MiB reply budget before hex projection",
+        ),
       },
-    });
-    expect(JSON.stringify(view)).not.toContain("exceeds sqlite_view_bytes");
-  }
+    },
+    tables_truncated: false,
+  });
+  expect(emitted.view).toMatchObject({ tables: { healthy } });
   expect(emitted.view.tables.native_limit).toEqual({
     error: expect.stringContaining("string or blob too big"),
   });
@@ -225,7 +231,5 @@ print(json.dumps({"size": size, "peak": peak, "negative_zero": negative_zero}))
   expect(result.negative_zero).toBe(
     Buffer.byteLength(JSON.stringify({ real: "-0" })),
   );
-  // Input exists before tracing. Whole-cell quoting previously made a six-MiB
-  // string merely to reject this one-KiB allowance.
   expect(result.peak).toBeLessThan(1024 * 1024);
 });

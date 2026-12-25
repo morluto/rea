@@ -248,7 +248,6 @@ const report = await withVerifierFixture(rootFixture, async () => {
     scope,
     { environment: process.env },
   );
-  // A selection failure carries its helper code in the issue, not in its message.
   if (
     mismatch.ok ||
     !mismatch.error.issues?.some(({ message }) =>
@@ -272,8 +271,6 @@ const report = await withVerifierFixture(rootFixture, async () => {
 process.stdout.write(`${JSON.stringify(report)}\n`);
 
 /**
- * Each stage gives the native inspection owner its own cancellation budget.
- * Wait for admitted reads to settle so cancellation cannot orphan helper work.
  * @template T
  * @param {number} milliseconds
  * @param {(scope: { signal: AbortSignal, active: () => boolean }) => Promise<T>} observe
@@ -343,8 +340,6 @@ async function stopOwnedFixture(identify) {
 }
 
 /**
- * The app announces its PID before AppKit starts. A different record names
- * its ready window. Only the app with the launch's token owns the fixture.
  * @param {string} bundle
  * @param {string} coordinates
  * @param {VerifierFixture} fixture
@@ -376,7 +371,6 @@ async function waitForOwnedFixture(bundle, coordinates, fixture) {
   });
   /** @type {{ pid: number, identity: string } | undefined} */
   let owner;
-  // A final unterminated row can still be in flight.
   const records = async () =>
     (await readFile(coordinates, "utf8")).split("\n").slice(0, -1);
   const identify = async (startup, { signal, active }) => {
@@ -404,8 +398,6 @@ async function waitForOwnedFixture(bundle, coordinates, fixture) {
       );
   });
   fixture.releaseAfter(async () => {
-    // The ChildProcess handle owns the launcher, regardless of app ownership.
-    // Launcher completion does not establish anything about the app.
     if (
       launcher.exitCode === null &&
       launcher.signalCode === null &&

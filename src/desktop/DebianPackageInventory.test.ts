@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
-  access,
   chmod,
   mkdir,
   readFile,
@@ -28,18 +27,19 @@ import {
 import { exportInstall } from "../domain/desktop/appExportInstall.js";
 import { elfImage } from "../domain/desktop/elfImage.fixture.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { mixedDpkgOwnershipStdout } from "./DpkgOwnershipQuery.fixture.js";
 import {
   runHostQuery,
   type QueryOutcome,
   type QueryRunner,
 } from "./HostQuery.js";
 import { inspectLinuxApplication } from "./LinuxApplicationInventory.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const NOBLE = "http://ports.ubuntu.com/ubuntu-ports noble/main arm64 Packages";
 const PPA =
   "https://ppa.launchpadcontent.net/a/b/ubuntu noble/main arm64 Packages";
 
-/** One repository the fixture installs Typora from, as apt lists it on Ubuntu 24.04. */
 interface Repository {
   readonly list: string;
   readonly line: (root: string) => string;
@@ -47,7 +47,6 @@ interface Repository {
   readonly release: string;
   readonly indexTarget: string;
   readonly releaseFile: string;
-  /** Other indexes of the same entry, such as its other components. */
   readonly others?: readonly {
     readonly source: string;
     readonly indexTarget: string;
@@ -70,7 +69,6 @@ const TYPORA: Repository = {
   releaseFile: "downloads.typora.io_linux_._",
 };
 
-/** pkgs.k8s.io's flat `/` suite: policy prints an empty release, two spaces. */
 const K8S: Repository = {
   list: "kubernetes.list",
   line: (root) =>
@@ -107,7 +105,6 @@ const ESM: Repository = {
   releaseFile: "esm.ubuntu.com_apps_ubuntu_dists_noble-apps-security_",
 };
 
-/** A vendor index target of the suite `stable` for one component. */
 const vendorTarget = (component: string) =>
   [
     "Codename: stable",
@@ -121,7 +118,6 @@ const vendorTarget = (component: string) =>
 
 const EXTRAS = "https://apt.vendor.example/repo stable/extras arm64 Packages";
 
-/** A repository whose entry lists two components: Typora is in `main`, and only `extras` offers libnspr4. */
 const COMPONENTS: Repository = {
   list: "vendor.list",
   line: () => "deb https://apt.vendor.example/repo stable main extras\n",
@@ -132,7 +128,6 @@ const COMPONENTS: Repository = {
   others: [{ source: EXTRAS, indexTarget: vendorTarget("extras") }],
 };
 
-/** A vendor repository whose sources entry holds a user name and password, which apt-get indextargets prints too. */
 const PRIVATE: Repository = {
   list: "private.list",
   line: () =>
@@ -148,7 +143,6 @@ const PRIVATE: Repository = {
 
 const PPA_URI = "https://ppa.launchpadcontent.net/vendor/typora/ubuntu";
 
-/** A PPA as `add-apt-repository ppa:vendor/typora` adds it on Ubuntu 24.04, with the key it holds in Signed-By. */
 const heldKeyPpa = (armored: string): Repository => ({
   list: "vendor-ubuntu-typora-noble.sources",
   line: () =>
@@ -177,17 +171,12 @@ const heldKeyPpa = (armored: string): Repository => ({
 
 interface FixtureOptions {
   readonly repository?: Repository;
-  /** The bytes of trusted.gpg.d/typora.gpg (or .asc when armored). */
   readonly key?: Buffer;
-  /** The legacy /etc/apt/trusted.gpg keyring. */
   readonly trusted?: Buffer;
-  /** Where the installed version comes from, when not the repository; null for a local install no source lists. */
   readonly installedFrom?: string | null;
-  /** Where libnspr4 comes from, when not the Ubuntu archive. */
   readonly libraryFrom?: string;
 }
 
-/** `apt-cache policy` text: the installed version's sources, or every package file with its release. */
 const policy = (
   options: FixtureOptions,
   repository: Repository,
@@ -234,7 +223,6 @@ const policy = (
     .join("\n");
 };
 
-/** Typora installed from a vendor repository: an ELF executable with RPATH $ORIGIN, apt's files, and two libraries. */
 const vendorFixture = async (options: FixtureOptions = {}) => {
   const root = await createTestTempDirectory("desktop-vendor-");
   const repository = options.repository ?? TYPORA;
@@ -365,7 +353,6 @@ it.skipIf(process.platform === "win32")(
   "carries compatible library ownership through application inventory into the export install plan",
   async () => {
     const { root, inspect } = await vendorFixture();
-    // A foreign same-name library in $ORIGIN must not shadow the native cache entry.
     await writeFile(
       join(root, "bin/libnss3.so"),
       elfImage({ machine: 62, needed: ["libdecoy.so"] }),
@@ -379,6 +366,58 @@ it.skipIf(process.platform === "win32")(
     const plan = exportInstall(installed, "typora", "arm64");
     if (!plan.ok) throw new Error(plan.error.reason);
     expect(plan.value.libraryPackages).toEqual(["libnspr4", "libnss3"]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "does not join a lossy installed source to a different index with a literal replacement character",
+  async () => {
+    const uri = "https://vendor.invalid/a\ufffdb";
+    const source = `${uri} ./ Packages`;
+    const repository = {
+      ...TYPORA,
+      source,
+      line: () => "deb https://vendor.invalid/a%EF%BF%BDb ./\n",
+      indexTarget: TYPORA.indexTarget.replaceAll(
+        "https://downloads.typora.io/linux",
+        uri,
+      ),
+    };
+    const { inspect, runQuery } = await vendorFixture({ repository });
+    const result = await inspect(async (command, argv, signal, options) => {
+      if (
+        command !== "apt-cache" ||
+        argv.length !== 2 ||
+        argv[1] !== "typora:arm64"
+      )
+        return runQuery(command, argv, signal, options);
+      const outcome = await runQuery(command, argv, signal, options);
+      if (typeof outcome !== "object")
+        throw new Error("Fixture did not return APT policy");
+      const malformed = Buffer.from(
+        outcome.stdout.replace("\ufffd", "ÿ"),
+        "latin1",
+      );
+      return runHostQuery(
+        process.execPath,
+        [
+          "-e",
+          'process.stdout.write(Buffer.from(process.argv[1], "base64"))',
+          malformed.toString("base64"),
+        ],
+        signal,
+        options,
+      );
+    });
+    if (!result.ok) throw new Error(result.error.reason);
+    expect(result.value.inventory.package).toMatchObject({
+      name: "typora",
+      sources: [],
+    });
+    expect(result.value.inventory.package.apt_repositories).toEqual([]);
+    expect(result.value.limitations).toContain(
+      "apt-cache policy contained unreadable UTF-8, so the installed version's repository sources are unknown.",
+    );
   },
 );
 
@@ -417,9 +456,8 @@ describe.skipIf(process.platform === "win32")("vendor repositories", () => {
     expect(signingKeys.get(sha256(VENDOR_A.key))?.equals(VENDOR_A.key)).toBe(
       true,
     );
-    // The candidate keyrings were private copies, removed afterwards.
     expect(keyrings.every((keyring) => !keyring.startsWith(root))).toBe(true);
-    await expect(access(keyrings[0] ?? "")).rejects.toThrow();
+    await expectRemoved(keyrings[0]);
   });
 
   it("retains only the verifying key of a keyring that holds several", async () => {
@@ -579,7 +617,7 @@ describe.skipIf(process.platform === "win32")(
       expect(signingKeys.get(sha256(armored))?.equals(armored)).toBe(true);
       expect(keyrings).toHaveLength(1);
       expect(keyrings[0]?.startsWith(root)).toBe(false);
-      await expect(access(keyrings[0] ?? "")).rejects.toThrow();
+      await expectRemoved(keyrings[0]);
       const install = exportInstall(installed, "typora", "arm64");
       expect(install.ok && install.value.sources).toEqual([
         {
@@ -712,7 +750,6 @@ describe.skipIf(process.platform === "win32")("library packages", () => {
           signing_key: expect.objectContaining({
             fingerprint: VENDOR_A.fingerprint,
           }),
-          // libnss3 comes from the archive, which does not depend on the repository.
           supplies: ["libnspr4"],
         },
       ],
@@ -721,7 +758,6 @@ describe.skipIf(process.platform === "win32")("library packages", () => {
     });
   });
 
-  // dpkg-query exits 1 when no package owns a path and 2 when it could not tell.
   it("reports a failed library owner query rather than calling the libraries unpackaged", async () => {
     const { runQuery, inspect } = await vendorFixture();
     const failing: QueryRunner = async (command, argv, signal) =>
@@ -736,7 +772,6 @@ describe.skipIf(process.platform === "win32")("library packages", () => {
     if (!result.ok) throw new Error(result.error.reason);
     expect(result.value.inventory.package).toMatchObject({
       library_packages: [],
-      // The soname the fixture never provides stays missing; the two it locates are not called unpackaged.
       missing_libraries: ["libsecret-1.so.0"],
       unpackaged_libraries: [],
       library_packages_reason:
@@ -767,8 +802,6 @@ describe.skipIf(process.platform === "win32")(
           : close.call(this);
       });
 
-      // From the repository check on, the sources file's close and the
-      // executable's, the first read of each side, fail.
       const failure = await inspect(async (command, argv, signal) => {
         if (command === "apt-get") failing = true;
         return runQuery(command, argv, signal);
@@ -797,7 +830,6 @@ describe.skipIf(process.platform === "win32")(
 
 const WRITER_VERSION = "4:24.2.7-0ubuntu0.24.04.4";
 
-/** LibreOffice Writer from the Ubuntu archive: libreoffice-writer owns the entry, libreoffice-common the `libreoffice` it runs. */
 const writerFixture = async () => {
   const root = await createTestTempDirectory("desktop-entry-package-");
   for (const folder of [
@@ -815,7 +847,6 @@ const writerFixture = async () => {
     join(root, "share/applications/libreoffice-writer.desktop"),
     entry,
   );
-  // A copy the user made, which no package owns.
   await writeFile(
     join(root, "home/.local/share/applications/my-writer.desktop"),
     entry,
@@ -963,7 +994,6 @@ describe.skipIf(process.platform === "win32")("desktop entry package", () => {
     "finds apt's package lists in %j, or the default when it cannot say",
     async (name) => {
       const { root, runQuery, inspect } = await writerFixture();
-      // A user-space apt-get update under APT_CONFIG keeps its lists elsewhere.
       const userLists = join(root, name);
       await rename(join(root, "lists"), userLists);
       await mkdir(join(root, "lists"));
@@ -1095,12 +1125,48 @@ describe.skipIf(process.platform === "win32")("desktop entry package", () => {
   });
 });
 
+it.skipIf(process.platform === "win32")(
+  "keeps exact executable ownership and stops on an undecodable first spelling",
+  async () => {
+    const { root, runQuery, inspect } = await writerFixture();
+    const selected = join(root, "bin/libreoffice");
+    const aliasName = "damaged-�";
+    const alias = join(root, "bin", aliasName);
+    await symlink(selected, alias);
+    const raw = mixedDpkgOwnershipStdout(selected, alias);
+    const queried: string[] = [];
+    const run: QueryRunner = async (command, argv, signal, options) => {
+      if (command !== "dpkg-query" || argv[0] !== "-S")
+        return runQuery(command, argv, signal, options);
+      queried.push(...argv.slice(1));
+      return {
+        stdout: raw.toString("utf8"),
+        ...(options?.preserveStdoutBytes ? { stdoutBuffer: raw } : {}),
+        exitCode: 1,
+      };
+    };
+
+    const owned = await inspect({ executable: "libreoffice" }, { run });
+    expect(owned.installed).toMatchObject({
+      kind: "deb",
+      name: "actual-owner",
+    });
+    expect(queried.splice(0)).toEqual([selected]);
+
+    const unknown = await inspect({ executable: aliasName }, { run });
+    expect(unknown.installed).toMatchObject({ kind: "unknown", name: null });
+    expect(unknown.limitations).toContain(
+      `dpkg-query returned unreadable ownership records for ${alias}, so the package that owns the executable is unknown.`,
+    );
+    expect(queried).toEqual([alias]);
+  },
+);
+
 describe.skipIf(process.platform === "win32")(
   "desktop entry program ownership",
   () => {
     it("keeps the entry's package and records that no package owns the program it runs", async () => {
       const { runQuery, inspect } = await writerFixture();
-      // A program of the user's own, such as ~/.local/bin/libreoffice, found first on PATH.
       const unpackaged: QueryRunner = async (command, argv, signal) =>
         command === "dpkg-query" &&
         argv[1]?.endsWith("/bin/libreoffice") === true
@@ -1188,7 +1254,6 @@ it.skipIf(process.platform === "win32")(
             argv[0] === "-S" &&
             argv.includes(executable)
           )
-            // A glob search can name another file without establishing who owns the literal brackets.
             return {
               stdout: `other-package: ${executable.replace("[1]", "1")}`,
               exitCode: 0,

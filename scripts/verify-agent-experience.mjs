@@ -1,7 +1,7 @@
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { closeAgentEvaluation } from "./lib/agent-evaluation-cleanup.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
-import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -10,44 +10,12 @@ import { tsImport } from "tsx/esm/api";
 
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { createAgentEvaluationCommands } from "./lib/agent-evaluation-commands.mjs";
-import { assertAgentEvaluationReportPassed } from "./lib/agent-evaluation-report-gate.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 
 const { parseSkillManifestMetadata } = await importVerifierSource(
   new URL("../src/domain/skillManifest.ts", import.meta.url).href,
-  import.meta.url,
-);
-
-const { evaluateCodexEvents } = await tsImport(
-  new URL("../tests/evaluation/model-evals/CodexAgentEval.ts", import.meta.url)
-    .href,
-  import.meta.url,
-);
-const { MISSING_TARGET_SCENARIO, nativeProviderScenario } = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationScenarios.ts",
-    import.meta.url,
-  ).href,
-  import.meta.url,
-);
-const {
-  createAgentEvaluationFixtures,
-  agentFixtureClaims,
-  agentFixtureAnswerInstructions,
-} = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationFixtures.ts",
-    import.meta.url,
-  ).href,
-  import.meta.url,
-);
-const { summarizeFactualCorrectness } = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
-    import.meta.url,
-  ).href,
   import.meta.url,
 );
 
@@ -59,14 +27,11 @@ const optionalModel = process.env.REA_AGENT_EVAL_MODEL;
 
 if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 10_000)
   throw new Error("REA_AGENT_EVAL_TIMEOUT_MS must be an integer >= 10000");
-// Codex refuses helper aliases when CODEX_HOME is under the OS temp directory.
-// Keep the disposable account in a private cache, then release the owned run.
 const evaluationParent = resolve(
   process.env.REA_AGENT_EVAL_ROOT ??
     join(homedir(), ".cache", "rea-agent-evaluations"),
 );
 await mkdir(evaluationParent, { recursive: true, mode: 0o700 });
-// Codex and its tools create files beneath the run, so it is a plain directory.
 const evaluation = await VerifierFixture.open({
   prefix: "run-",
   parent: evaluationParent,
@@ -110,6 +75,40 @@ const { runCodex, runProcess, readCommandVersion } = commands;
 await withVerifierCleanup(
   async () => {
     const codexVersion = await readCommandVersion(codex);
+    const { evaluateCodexEvents } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/CodexAgentEval.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const { MISSING_TARGET_SCENARIO, nativeProviderScenario } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/AgentEvaluationScenarios.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const {
+      createAgentEvaluationFixtures,
+      agentFixtureClaims,
+      agentFixtureAnswerInstructions,
+    } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/AgentEvaluationFixtures.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const { assertAgentEvaluationReportPassed, summarizeAgentEvaluation } =
+      await tsImport(
+        new URL(
+          "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
+          import.meta.url,
+        ).href,
+        import.meta.url,
+      );
+
     await Promise.all([
       mkdir(fixtureRoot, { recursive: true }),
       mkdir(account),
@@ -125,7 +124,6 @@ await withVerifierCleanup(
       await chmod(authPath, 0o600);
     } catch (cause) {
       if (cause?.code !== "ENOENT") throw cause;
-      // Environment/API-key authentication can work without a local auth file.
     }
     await writeFile(
       join(codexHome, "config.toml"),
@@ -165,6 +163,7 @@ await withVerifierCleanup(
         .filter((value) => value.length > 0),
     );
     const targets = await createTargets(
+      createAgentEvaluationFixtures,
       fixtureRoot,
       requestedScenarioIds.size === 0 || requestedScenarioIds.has("managed"),
     );
@@ -325,8 +324,6 @@ await withVerifierCleanup(
           ...(fixtureClaims === undefined ? {} : { fixtureClaims }),
         },
       );
-      // Fixtures are deliberately visible beside prior investigation artifacts.
-      // Their existence does not identify the unnamed app in this request.
       const targetClarificationPassed =
         scenario.expectedFirstTool === null
           ? scenario.validTargetClarification(metrics.finalMessage)
@@ -358,7 +355,7 @@ await withVerifierCleanup(
       );
     }
 
-    const factualCorrectness = summarizeFactualCorrectness(results);
+    const { factualCorrectness, totals } = summarizeAgentEvaluation(results);
     const summary = {
       schemaVersion: 4,
       evaluationScope: "routing_workflow_and_configured_fixture_claims",
@@ -375,42 +372,7 @@ await withVerifierCleanup(
         authentication: "caller_auth_only_removed_after_run",
       },
       scenarios: results,
-      totals: {
-        scenarios: results.length,
-        naturalUse: results.filter(({ naturalUse }) => naturalUse).length,
-        correctFirstTool: results.filter(
-          ({ correctFirstTool }) => correctFirstTool,
-        ).length,
-        repeatedCallCount: results.reduce(
-          (total, { repeatedCallCount }) => total + repeatedCallCount,
-          0,
-        ),
-        inputValidationFailureCount: results.reduce(
-          (total, { inputValidationFailureCount }) =>
-            total + inputValidationFailureCount,
-          0,
-        ),
-        requiredToolSubsequence: results.filter(
-          ({ requiredToolSubsequenceMet }) => requiredToolSubsequenceMet,
-        ).length,
-        inputTokens: results.reduce(
-          (total, { inputTokens }) => total + inputTokens,
-          0,
-        ),
-        cachedInputTokens: results.reduce(
-          (total, { cachedInputTokens }) => total + cachedInputTokens,
-          0,
-        ),
-        answerHeuristicsMet: results.filter(({ answerHeuristicsMet }) =>
-          Boolean(answerHeuristicsMet),
-        ).length,
-        epistemicCuePresent: results.filter(({ epistemicCuePresent }) =>
-          Boolean(epistemicCuePresent),
-        ).length,
-        factualScenariosPassed: factualCorrectness.counts.passed,
-        factualScenariosFailed: factualCorrectness.counts.failed,
-        factualScenariosNotAssessed: factualCorrectness.counts.notAssessed,
-      },
+      totals,
     };
     const encoded = `${JSON.stringify(summary, null, 2)}\n`;
     process.stdout.write(encoded);
@@ -434,7 +396,11 @@ await withVerifierCleanup(
   ],
 );
 
-async function createTargets(root, includeManaged) {
+async function createTargets(
+  createAgentEvaluationFixtures,
+  root,
+  includeManaged,
+) {
   const fixtures = await createAgentEvaluationFixtures(root, repositoryRoot);
   const largeJavascript = join(root, "large-app");
   await mkdir(join(largeJavascript, "lib"), { recursive: true });
@@ -491,9 +457,7 @@ async function createTargets(root, includeManaged) {
     managed: join(managedOutput, "AgentEval.dll"),
     ...(includeManaged
       ? {
-          managedSha256: createHash("sha256")
-            .update(await readFile(join(managedOutput, "AgentEval.dll")))
-            .digest("hex"),
+          managedSha256: await sha256File(join(managedOutput, "AgentEval.dll")),
         }
       : {}),
   };

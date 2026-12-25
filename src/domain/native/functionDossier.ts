@@ -19,7 +19,6 @@ import {
 import { nativeApiBoundarySchema } from "./nativeApiBoundary.js";
 import { nativeValueFlowSchema } from "./nativeValueFlow.js";
 
-/** Provider-neutral complete raw-instruction list for one analyzed function. */
 export const functionInstructionWindowSchema = z
   .object({
     procedure: procedureIdentitySchema,
@@ -33,7 +32,6 @@ const facetAvailabilitySchema = z.discriminatedUnion("available", [
   z.object({ available: z.literal(false), reason: z.string().min(1) }).strict(),
 ]);
 
-/** Provider-declared availability per dossier facet; an omitted facet declares nothing. */
 export const functionFacetAvailabilitySchema = z
   .object({
     pseudocode: facetAvailabilitySchema.exactOptional(),
@@ -46,6 +44,15 @@ export const functionFacetAvailabilitySchema = z
     cfg: facetAvailabilitySchema.exactOptional(),
   })
   .strict();
+
+export const FUNCTION_DOSSIER_LIMITATION_CODES = [
+  "unresolved_computed_or_indirect_flows",
+  "provider_specific_representations",
+] as const;
+
+export const functionDossierLimitationCodeSchema = z.enum(
+  FUNCTION_DOSSIER_LIMITATION_CODES,
+);
 
 const SWIFT_LITERALS_TOGETHER =
   "Swift literals and their omissions must be recorded together";
@@ -109,6 +116,9 @@ export const functionDossierSchema = requirePresence(
       native_api: nativeApiBoundarySchema.nullable(),
       native_value_flow: nativeValueFlowSchema.nullable(),
       facet_availability: functionFacetAvailabilitySchema.exactOptional(),
+      limitation_codes: z
+        .array(functionDossierLimitationCodeSchema)
+        .exactOptional(),
       limitations: z.array(z.string()),
     })
     .strict(),
@@ -127,10 +137,8 @@ export const functionDossierSchema = requirePresence(
   ],
 );
 
-/** Strict analyzed-function dossier shared by provider and comparison boundaries. */
 export type FunctionDossier = z.infer<typeof functionDossierSchema>;
 
-/** Strictly parse a complete provider-neutral function dossier. */
 export const parseFunctionDossier = (
   value: JsonValue,
 ): Result<FunctionDossier, AnalysisOutputError> => {

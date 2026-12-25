@@ -23,6 +23,15 @@ not name its entry function `entry`. MCP uses `open_binary`, `list_procedures`,
 `procedure_info`, `read_function_instructions`, and `analyze_function` with the
 same admitted target and provider semantics.
 
+If the file begins with `MZ` but is shorter than the 28-byte fixed header,
+REA rejects it before Ghidra import. Check the file with
+`rea inspect-artifact /absolute/path/to/legacy.exe --json`. For a 27-byte
+file, the CLI returns `target_unavailable` with `details.constraint` set to
+`file_format_rejected` and `details.reason` set to
+`truncated DOS MZ header: 27 bytes available, at least 28 required`.
+Retrieve a complete copy before retrying. The 28-byte minimum covers only
+the fixed fields, so padding the file cannot recover the missing declarations.
+
 The DOS MZ parser validates page counts, initialized module length, header and
 relocation-table bounds, relocation destinations, and the initialized entry
 point using the available structural bytes and actual file length. It reports
@@ -156,9 +165,20 @@ FileBytes digests, every source mapping and its memory digest, relocation record
 module partitions, relocation fixups and linear coordinates rather than relying
 on the imported executable SHA alone.
 
-Expected DOS relocation records retain each fixup's pre-application bytes and
-applied value. Their memory-byte windows come from the final relocated image,
-including changes made by later overlapping fixups.
+REA derives each Ghidra MZ relocation value from its original file word.
+Exact duplicate writes and equivalent segment:offset locations retain separate
+records and produce the same final word. When adjacent relocation words propose
+different values for their shared byte, verification returns `unsupported` with
+the measured relocation records, byte windows and mapping digests. Ghidra
+applies these writes without an established order.
+
+In three paired Ghidra 12.2 imports on macOS ARM64 with Temurin 25.0.5.1,
+the authored table order gave final bytes `00 14 10` and the reversed table
+gave `00 04 10`. A separate original-order import also gave `00 04 10`.
+The paired results agreed on both original-word relocation values and a direct
+read confirmed each final window. The run used the release archive with
+locally built macOS ARM64 native helpers. This evidence covers the authored
+fixtures and this runtime. [Verification issue](https://github.com/morluto/rea/issues/12590)
 
 The result is `verified`, `mismatch`, or `unsupported`. Every check retains its
 expected and observed values. A memory-digest mismatch identifies the source
@@ -196,6 +216,15 @@ are separate from the initialized MZ module. Headerless COM requires the
 from the filename or unrecognized bytes. DOS extenders without an admitted
 MZ real-mode entry remain outside this import boundary.
 
+The import maps only the initialized MZ module. Code that a program loads at run
+time from overlays, such as Borland VROOMM, Turbo Pascal, Microsoft LINK, or
+Microsoft MOVE overlays, whether appended or in separate files, stays unmapped.
+Calls into it end at the resident overlay stubs. Programs distributed only on
+disk images, such as PC-98 D88 or HDM images, are not admitted. An external
+exporter, such as [retrore](https://github.com/jjanow/retrore), can place the
+root and overlay units at distinct segments in a Ghidra project and record
+their file offsets. Its output is not an REA target.
+
 DOS MZ is available through Ghidra, with no Hopper support claim. Windows Ghidra
 P0 admits DOS MZ read-only: function annotations and naming edits are refused
 there, and explicit COM is not admitted. macOS x64 DOS verification remains unverified.
@@ -206,15 +235,8 @@ there, and explicit COM is not admitted. macOS x64 DOS verification remains unve
 npm run verify:ghidra:dos
 ```
 
-The lane generates a small public fixture from source at runtime. It verifies
-16-bit instruction bytes, a near call, a segment-relocated far call, actual
-decompilation, disjoint function ranges, stable CLI/MCP observations, unchanged
-input bytes, and session/process cleanup. It does not require external
-executable fixtures, an emulator, or an existing analysis database.
-
-Provider p-code representations can contain process-specific address-space selector
-tokens. The lane preserves those reported values and compares stable dossier
-observations rather than asserting cross-process identity of raw p-code.
+See the [DOS verification lane](../testing-lanes.md#dos-ghidra-analysis) for
+fixtures, platform coverage, and provider checks.
 
 ## Function annotations
 
@@ -236,4 +258,20 @@ rea annotate-native-function /local/rejected.com 0x10100 --target-format dos-com
 
 `0x100` is the ComLoader entry. A fallback image is annotated at `0x10100`.
 
-The CLI returns the updated analysis before closing its isolated session. MCP edits remain visible to later reads until `close_binary`. Original bytes remain unchanged, database edits are discarded on close, and immutable analysis snapshots are invalidated after edits. This operation does not save a Ghidra project, change ABI/types/body ranges, patch instructions, or emulate a DOS runtime. Windows P0 does not admit it.
+The CLI returns the updated analysis before closing its isolated session.
+In MCP, reopening the target keeps your edits when REA
+[reuses the same live analysis](../reference/mcp-contracts.md#identity-and-discovery). Closing with `close_binary`
+or switching to another target or provider discards these DOS edits. A
+switch can release the old session even if opening the next target fails.
+
+To keep a record, call `analyze_function` after editing and
+`export_evidence_bundle` before switching. Importing that Evidence lets you
+read the earlier result without reapplying the edits. After a failed switch,
+check `binary_session`. If `open` is true and the original target and
+`analysis_run.run_id` are still active, use `analyze_function` to check the
+live annotations. A run retained for cleanup alone cannot answer new reads.
+
+The original bytes stay unchanged. Edits invalidate immutable analysis
+snapshots. This operation does not save a Ghidra project, change ABI, types
+or function body ranges, patch instructions, or emulate a DOS runtime.
+Windows P0 does not admit it.

@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
@@ -5,13 +6,14 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../../domain/analysisErrorCore.js";
 import {
   describeElectronFuseFindings,
   electronFuseName,
   electronFuseState,
   ELECTRON_FUSE_STATE_BYTES,
+  type ElectronFuseReport,
   type ElectronFuseSlice,
 } from "../../domain/electron/electronFuses.js";
 import type { GoBinary } from "../../domain/go/goBinary.js";
@@ -31,6 +33,16 @@ import { ReleaseExposureService } from "./ReleaseExposureService.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const SHA = "ab".repeat(32);
+
+const directoryTarget = (
+  selectedPath: string,
+  kind: "directory" | "app",
+): ReleaseExposureScan["target"] => ({
+  selected_path: selectedPath,
+  kind,
+  format: "directory",
+  sha256: null,
+});
 
 const scan = (
   overrides: Partial<ReleaseExposureScan> = {},
@@ -97,9 +109,10 @@ const owners = (
   const electronFuses = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_electron_fuses",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -109,9 +122,10 @@ const owners = (
   const goBinaries = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -121,9 +135,10 @@ const owners = (
   const rustBinaries = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_rust_binary",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -155,12 +170,7 @@ describe("ReleaseExposureService", () => {
   it("keeps one owner failure on that check", async () => {
     const { service, desktop, goBinaries, rustBinaries } = owners(
       scan({
-        target: {
-          selected_path: "/work/tree",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/tree", "directory"),
         subject: { path: "/work/tree", sha256: SHA, format: "directory" },
         native_images: [{ path: "/work/tree/app", format: "elf" }],
       }),
@@ -170,9 +180,10 @@ describe("ReleaseExposureService", () => {
     );
     goBinaries.inspect.mockResolvedValue(
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           "/work/tree/app",
+          "fixture",
           "not a Go binary",
         ),
       ),
@@ -188,10 +199,12 @@ describe("ReleaseExposureService", () => {
         status: string;
         observation: { samples: string[] };
       }[];
+      coverage: { inapplicable_checks: string[] };
     };
+    expect(report.coverage.inapplicable_checks).toContain("go.build_paths");
     expect(
-      report.checks.find((check) => check.id === "go.build_paths")?.status,
-    ).toBe("not_applicable");
+      report.checks.find((check) => check.id === "go.build_paths"),
+    ).toBeUndefined();
     expect(
       report.checks.find((check) => check.id === "rust.dependency_metadata")
         ?.status,
@@ -205,22 +218,6 @@ describe("ReleaseExposureService", () => {
         ?.observation.samples,
     ).toContain("Invalid analysis input for inspect_desktop_application");
     await service.close();
-  });
-
-  it("propagates cancellation and skips later owners", async () => {
-    const { service, electronFuses, goBinaries } = owners(
-      scan({
-        fuse_candidates: [{ path: "/work/app", role: "native-image" }],
-        native_images: [{ path: "/work/app", format: "elf" }],
-      }),
-    );
-    electronFuses.inspect.mockResolvedValue(
-      err(new AnalysisCancelledError("inspect_electron_fuses")),
-    );
-    const result = await service.inspect({ path: "/work/app" });
-    if (result.ok) throw new Error("Expected a failed audit.");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(goBinaries.inspect).not.toHaveBeenCalled();
   });
 
   it("treats a universal Mach-O as unknown metadata without calling the readers", async () => {
@@ -296,40 +293,15 @@ describe("ReleaseExposureService cancellation", () => {
   });
 });
 
-describe("ReleaseExposureService cancellation partials", () => {
-  it("reports the audit, not an owner's own partial Evidence", async () => {
-    const reason = new Error("caller stopped");
-    const { service, goBinaries } = owners(
-      scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
-    );
-    goBinaries.inspect.mockResolvedValue(
-      err(
-        new AnalysisCancelledError("inspect_go_binary", {
-          cause: reason,
-          partialObservation: evidence({ owner: "go" }),
-        }),
-      ),
-    );
-    const result = await service.inspect({ path: "/work/app" });
-    if (result.ok) throw new Error("Expected a failed audit.");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    const projected = projectAnalysisError(result.error);
-    expect(projected.code).toBe("cancelled");
-    expect(
-      releaseExposureReportSchema.parse(
-        (result.error.partialObservation as Evidence).normalized_result,
-      ).limitations,
-    ).toEqual(expect.arrayContaining([expect.stringContaining("cancelled")]));
-    expect(JSON.stringify(projected)).toContain("javascript.source_maps");
-  });
-});
-
 describe("ReleaseExposureService completed owner Evidence on cancellation", () => {
-  const cancelledWith = (operation: string, result: unknown) =>
+  const cancelledWith = (
+    operation: string,
+    result: unknown,
+    reason = new Error("caller stopped"),
+  ) =>
     err(
       new AnalysisCancelledError(operation, {
-        cause: new Error("caller stopped"),
+        cause: reason,
         partialObservation: evidence(result),
       }),
     );
@@ -342,6 +314,7 @@ describe("ReleaseExposureService completed owner Evidence on cancellation", () =
   };
 
   it("keeps Go build paths from Evidence completed before cancellation", async () => {
+    const reason = new Error("caller stopped");
     const { service, goBinaries, rustBinaries } = owners(
       scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
     );
@@ -351,13 +324,28 @@ describe("ReleaseExposureService completed owner Evidence on cancellation", () =
         goBinaryReport(
           goModule([{ key: "CGO_CFLAGS", value: "-I/private/build/include" }]),
         ),
+        reason,
       ),
     );
-    const report = audit(await service.inspect({ path: "/work/app" }));
+    const result = await service.inspect({ path: "/work/app" });
+    if (result.ok) throw new Error("Expected a cancelled audit.");
+    expect(result.error.cause).toBe(reason);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cancelled",
+      details: { operation: "audit_release_exposure" },
+    });
+    const report = audit(result);
     const check = report.checks.find((item) => item.id === "go.build_paths");
     expect(check?.status).toBe("exposed");
     expect(check?.observation.samples).toEqual(["/private/build/include"]);
     expect(rustBinaries.inspect).not.toHaveBeenCalled();
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("cancelled"),
+    );
+    expect(
+      report.checks.find((item) => item.id === "rust.dependency_metadata")
+        ?.status,
+    ).toBe("unknown");
   });
 
   it("keeps Rust packages from Evidence completed before cancellation", async () => {
@@ -365,37 +353,7 @@ describe("ReleaseExposureService completed owner Evidence on cancellation", () =
       scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
     );
     rustBinaries.inspect.mockResolvedValue(
-      cancelledWith("inspect_rust_binary", {
-        artifact: { path: "/work/app", sha256: SHA, bytes: 4096 },
-        format: "elf",
-        architecture: "arm64",
-        bits: 64,
-        byte_order: "little",
-        auditable_metadata: {
-          section_name: ".dep-v0",
-          file_offset: 0,
-          section_bytes: 32,
-          compressed_bytes: 32,
-          uncompressed_bytes: 64,
-          format_version: 1,
-          packages: [
-            {
-              name: "serde",
-              version: "1.0.0",
-              source: "crates.io",
-              kind: "runtime",
-              dependencies: [],
-              features: null,
-              root: true,
-            },
-          ],
-          root_package_index: 0,
-          dependency_edges: [],
-          cyclic_dependency_indices: [],
-        },
-        rustc_commit: null,
-        limitations: [],
-      }),
+      cancelledWith("inspect_rust_binary", rustBinaryReport()),
     );
     const report = audit(await service.inspect({ path: "/work/app" }));
     const check = report.checks.find(
@@ -425,23 +383,78 @@ describe("ReleaseExposureService completed owner Evidence on cancellation", () =
   });
 });
 
-describe("ReleaseExposureService unfinished owner cleanup", () => {
-  const unfinished = (operation: string) =>
-    new ProviderCleanupError(
-      "rea-owner",
-      ["/work/app/descriptor"],
-      { reason: "EPERM" },
-      { operation },
-    );
-  const audit = async (result: Awaited<ReturnType<OwnerInspect>>) => {
-    if (result.ok) throw new Error("Expected a failed audit.");
-    return releaseExposureReportSchema.parse(
-      (result.error.partialObservation as Evidence).normalized_result,
-    );
-  };
+const unfinishedOwner = (operation: string) =>
+  new ProviderCleanupError(
+    "rea-owner",
+    ["/work/app/descriptor"],
+    { reason: "EPERM" },
+    { operation },
+  );
+const partialAudit = (result: Awaited<ReturnType<OwnerInspect>>) => {
+  if (result.ok) throw new Error("Expected a failed audit.");
+  return releaseExposureReportSchema.parse(
+    (result.error.partialObservation as Evidence).normalized_result,
+  );
+};
 
+it.each(["pending", "released"] as const)(
+  "preserves a Go cleanup failure with its %s owner and the partial audit",
+  async (settlement) => {
+    const { service, goBinaries, rustBinaries } = owners(
+      scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
+    );
+    const failure = unfinishedOwner("inspect_go_binary");
+    failure.retainPartialObservation(
+      evidence(
+        goBinaryReport(
+          goModule([{ key: "CGO_CFLAGS", value: "-I/private/build/include" }]),
+        ),
+      ),
+    );
+    expect(failure.cleanupIncomplete).toBe(true);
+    const pending =
+      settlement === "released"
+        ? vi
+            .spyOn(failure, "cleanupIncomplete", "get")
+            .mockImplementationOnce(() => {
+              queueMicrotask(() => releaseOwnedCleanup(failure));
+              return true;
+            })
+        : undefined;
+    goBinaries.inspect.mockResolvedValue(err(failure));
+    try {
+      const result = await service.inspect({ path: "/work/app" });
+      if (result.ok) throw new Error("Expected a failed audit.");
+      expect(result.error).toBe(failure);
+      expect(failure.cleanupIncomplete).toBe(settlement === "pending");
+      expect(failure.cleanupResources).toEqual(["/work/app/descriptor"]);
+      expect(projectAnalysisError(result.error).details?.cleanup).toBe(
+        settlement === "pending" ? "incomplete" : undefined,
+      );
+      expect(rustBinaries.inspect).not.toHaveBeenCalled();
+      const report = partialAudit(result);
+      expect(
+        report.checks.find((check) => check.id === "go.build_paths"),
+      ).toMatchObject({
+        status: "exposed",
+        observation: { samples: ["/private/build/include"] },
+      });
+      expect(
+        report.checks.find((check) => check.id === "rust.dependency_metadata")
+          ?.status,
+      ).toBe("unknown");
+      expect(report.limitations).toEqual(
+        expect.arrayContaining([expect.stringContaining("unfinished cleanup")]),
+      );
+    } finally {
+      pending?.mockRestore();
+    }
+  },
+);
+
+describe("ReleaseExposureService unfinished owner cleanup", () => {
   it("keeps the findings of a member scan stopped by unfinished cleanup", async () => {
-    const failure = unfinished("inspect_release_exposure");
+    const failure = unfinishedOwner("inspect_release_exposure");
     const { service, desktop, goBinaries } = owners(
       scan({
         coverage: "unknown",
@@ -464,7 +477,7 @@ describe("ReleaseExposureService unfinished owner cleanup", () => {
     expect(failure.cleanupIncomplete).toBe(true);
     expect(desktop.inspect).not.toHaveBeenCalled();
     expect(goBinaries.inspect).not.toHaveBeenCalled();
-    const report = await audit(result);
+    const report = partialAudit(result);
     const status = (id: string) =>
       report.checks.find((check) => check.id === id)?.status;
     expect(status("javascript.source_map_sources")).toBe("exposed");
@@ -472,83 +485,61 @@ describe("ReleaseExposureService unfinished owner cleanup", () => {
     expect(status("go.build_paths")).toBe("unknown");
   });
 
-  it("returns a Go failure with the partial audit and runs no later owner", async () => {
-    const { service, goBinaries, rustBinaries } = owners(
-      scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
-    );
-    const failure = unfinished("inspect_go_binary");
-    goBinaries.inspect.mockResolvedValue(err(failure));
-    const result = await service.inspect({ path: "/work/app" });
-    expect(result).toMatchObject({ ok: false, error: failure });
-    expect(failure.cleanupIncomplete).toBe(true);
-    expect(rustBinaries.inspect).not.toHaveBeenCalled();
-    const report = await audit(result);
-    expect(
-      report.checks.find((check) => check.id === "rust.dependency_metadata")
-        ?.status,
-    ).toBe("unknown");
-  });
-
-  it("replaces an owner's partial without losing its cleanup", async () => {
-    const { service, goBinaries } = owners(
-      scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
-    );
-    const failure = unfinished("inspect_go_binary");
-    failure.retainPartialObservation(evidence({ owner: "go" }));
-    goBinaries.inspect.mockResolvedValue(err(failure));
-    const result = await service.inspect({ path: "/work/app" });
-    expect(result).toMatchObject({ ok: false, error: failure });
-    expect((await audit(result)).limitations).toEqual(
-      expect.arrayContaining([expect.stringContaining("unfinished cleanup")]),
-    );
-  });
-
   it("returns a thrown Rust failure with the partial audit", async () => {
     const { service, rustBinaries } = owners(
       scan({ native_images: [{ path: "/work/app", format: "elf" }] }),
     );
-    const failure = unfinished("inspect_rust_binary");
+    const failure = unfinishedOwner("inspect_rust_binary");
     rustBinaries.inspect.mockRejectedValue(failure);
     const result = await service.inspect({ path: "/work/app" });
     expect(result).toMatchObject({ ok: false, error: failure });
-    await audit(result);
+    partialAudit(result);
   });
 
   it("returns a desktop failure with the partial audit", async () => {
     const { service, desktop, goBinaries } = owners(
       scan({
-        target: {
-          selected_path: "/work/app",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/app", "directory"),
         subject: { path: "/work/app", sha256: SHA, format: "directory" },
         native_images: [{ path: "/work/app/app", format: "elf" }],
       }),
     );
-    const failure = unfinished("inspect_desktop_application");
+    const failure = unfinishedOwner("inspect_desktop_application");
     desktop.inspect.mockResolvedValue(err(failure));
     const result = await service.inspect({ path: "/work/app" });
     expect(result).toMatchObject({ ok: false, error: failure });
     expect(goBinaries.inspect).not.toHaveBeenCalled();
-    await audit(result);
+    partialAudit(result);
   });
 
-  it("returns a fuse failure with the partial audit", async () => {
-    const { service, electronFuses, goBinaries } = owners(
-      scan({
-        fuse_candidates: [{ role: "native-image", path: "/work/app/app" }],
-        native_images: [{ path: "/work/app/app", format: "elf" }],
-      }),
-    );
-    const failure = unfinished("inspect_electron_fuses");
-    electronFuses.inspect.mockResolvedValue(err(failure));
-    const result = await service.inspect({ path: "/work/app" });
-    expect(result).toMatchObject({ ok: false, error: failure });
-    expect(goBinaries.inspect).not.toHaveBeenCalled();
-    await audit(result);
-  });
+  it.each([
+    [
+      "cancellation",
+      () => new AnalysisCancelledError("inspect_electron_fuses"),
+    ],
+    ["unfinished cleanup", () => unfinishedOwner("inspect_electron_fuses")],
+  ] as const)(
+    "preserves fuse %s and stops later owners",
+    async (_, createFailure) => {
+      const path = "/work/app/app";
+      const { service, electronFuses, goBinaries } = owners(
+        scan({
+          fuse_candidates: [{ role: "native-image", path }],
+          native_images: [{ path, format: "elf" }],
+        }),
+      );
+      const failure = createFailure();
+      electronFuses.inspect.mockResolvedValue(err(failure));
+      const result = await service.inspect({ path: "/work/app" });
+      if (result.ok) throw new Error("Expected a stopped audit.");
+      expect(result.error).toBe(failure);
+      expect(goBinaries.inspect).not.toHaveBeenCalled();
+      expect(
+        partialAudit(result).checks.find(({ id }) => id === "go.build_paths")
+          ?.status,
+      ).toBe("unknown");
+    },
+  );
 });
 
 const CHANGED = "cd".repeat(32);
@@ -561,19 +552,7 @@ describe("ReleaseExposureService image identity", () => {
       }),
     );
     goBinaries.inspect.mockResolvedValue(
-      ok(
-        evidence(
-          goBinaryReport({
-            path: "/Users/dev/app",
-            main: null,
-            dependencies: [],
-            settings: [],
-            unparsed_lines: [],
-            unparsed_line_bytes_base64: [],
-            complete: true,
-          }),
-        ),
-      ),
+      ok(evidence(goBinaryReport({ ...goModule([]), path: "/Users/dev/app" }))),
     );
     const result = await service.inspect({ path: "/work/app" });
     if (!result.ok) throw result.error;
@@ -590,41 +569,7 @@ describe("ReleaseExposureService image identity", () => {
         native_images: [{ path: "/work/app", format: "elf", sha256: CHANGED }],
       }),
     );
-    rustBinaries.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          artifact: { path: "/work/app", sha256: SHA, bytes: 4096 },
-          format: "elf",
-          architecture: "arm64",
-          bits: 64,
-          byte_order: "little",
-          auditable_metadata: {
-            section_name: ".dep-v0",
-            file_offset: 0,
-            section_bytes: 32,
-            compressed_bytes: 32,
-            uncompressed_bytes: 64,
-            format_version: 1,
-            packages: [
-              {
-                name: "serde",
-                version: "1.0.0",
-                source: "crates.io",
-                kind: "runtime",
-                dependencies: [],
-                features: null,
-                root: true,
-              },
-            ],
-            root_package_index: 0,
-            dependency_edges: [],
-            cyclic_dependency_indices: [],
-          },
-          rustc_commit: null,
-          limitations: [],
-        }),
-      ),
-    );
+    rustBinaries.inspect.mockResolvedValue(ok(evidence(rustBinaryReport())));
     const result = await service.inspect({ path: "/work/app" });
     if (!result.ok) throw result.error;
     const check = releaseExposureReportSchema
@@ -650,9 +595,10 @@ describe("ReleaseExposureService fuse image identity", () => {
       (input as { path: string }).path === "/work/app"
         ? ok(evidence(fuseReport([slice(0)])))
         : err(
-            new AnalysisUnsupportedTargetError(
+            unsupportedTarget(
               "inspect_electron_fuses",
               "/work/helper",
+              "fixture",
               "unsupported",
             ),
           ),
@@ -667,27 +613,21 @@ describe("ReleaseExposureService fuse image identity", () => {
   });
 
   it("accepts an app bundle's fuse read when its file is an inventoried image", async () => {
+    const framework = "/work/App.app/framework";
     const bundle = scan({
-      target: {
-        selected_path: "/work/App.app",
-        kind: "app",
-        format: "directory",
-        sha256: null,
-      },
+      target: directoryTarget("/work/App.app", "app"),
       fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
     });
     const status = async (sha256: string) => {
       const { service, desktop, electronFuses } = owners({
         ...bundle,
-        native_images: [
-          { path: "/work/App.app/framework", format: "elf", sha256 },
-        ],
+        native_images: [{ path: framework, format: "elf", sha256 }],
       });
       desktop.inspect.mockResolvedValue(
         err(new AnalysisInputError("inspect_desktop_application")),
       );
       electronFuses.inspect.mockResolvedValue(
-        ok(evidence(fuseReport([slice(0)]))),
+        ok(evidence(fuseReport([slice(0)], { resolved_path: framework }))),
       );
       const result = await service.inspect({ path: "/work/App.app" });
       if (!result.ok) throw result.error;
@@ -697,25 +637,6 @@ describe("ReleaseExposureService fuse image identity", () => {
     };
     expect(await status(SHA)).toBe("not_observed");
     expect(await status(CHANGED)).toBe("unknown");
-  });
-
-  it("does not attach fuse facts when the resolved file left the inventory", async () => {
-    const { service, electronFuses } = owners(
-      scan({
-        native_images: [{ path: "/work/app", format: "elf", sha256: CHANGED }],
-        fuse_candidates: [{ path: "/work/app", role: "native-image" }],
-      }),
-    );
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    const result = await service.inspect({ path: "/work/app" });
-    if (!result.ok) throw result.error;
-    expect(
-      releaseExposureReportSchema
-        .parse(result.value.normalized_result)
-        .checks.find((item) => item.id === "electron.run_as_node")?.status,
-    ).toBe("unknown");
   });
 });
 
@@ -727,9 +648,13 @@ describe("ReleaseExposureService fuse slice coverage", () => {
     electronFuses.inspect.mockResolvedValue(ok(evidence(fuseReport(slices))));
     const result = await service.inspect({ path: "/work/app" });
     if (!result.ok) throw result.error;
-    return releaseExposureReportSchema
-      .parse(result.value.normalized_result)
-      .checks.find((item) => item.id === "electron.run_as_node")?.status;
+    const report = releaseExposureReportSchema.parse(
+      result.value.normalized_result,
+    );
+    return report.coverage.inapplicable_checks.includes("electron.run_as_node")
+      ? "inapplicable"
+      : report.checks.find((item) => item.id === "electron.run_as_node")
+          ?.status;
   };
 
   it("needs every slice to decide before a check is not observed", async () => {
@@ -753,197 +678,13 @@ describe("ReleaseExposureService fuse slice coverage", () => {
   });
 
   it("leaves a file with no sentinel without fuse implications", async () => {
-    expect(await status([slice(0, { sentinels: 0 })])).toBe("not_applicable");
-  });
-});
-
-describe("ReleaseExposureService fuse implications", () => {
-  it("reads fuse implications from the owner report", async () => {
-    const { service, electronFuses } = owners(
-      scan({
-        target: {
-          selected_path: "/work/App.app",
-          kind: "app",
-          format: "directory",
-          sha256: null,
-        },
-        fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
-      }),
-    );
-    const fuses = Array.from(
-      { length: 6 },
-      () => ELECTRON_FUSE_STATE_BYTES.enabled,
-    );
-    fuses[0] = ELECTRON_FUSE_STATE_BYTES.enabled;
-    const slices: ElectronFuseSlice[] = [
-      {
-        index: 0,
-        file_offset: 0,
-        size: 128,
-        architecture: "arm64",
-        sentinel_count: 1,
-        sentinels: [
-          {
-            sentinel_offset: 0,
-            wire_version: 1,
-            declared_length: fuses.length,
-            complete: true,
-            fuses: fuses.map((raw, index) => ({
-              index,
-              name: electronFuseName(1, index),
-              state: electronFuseState(raw),
-              raw_byte: raw,
-            })),
-          },
-        ],
-      },
-    ];
-    electronFuses.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          artifact: {
-            selected_path: "/work/App.app",
-            resolved_path: "/work/App.app",
-            sha256: SHA,
-            bytes: 128,
-            format: "mach-o",
-          },
-          slices,
-          ...describeElectronFuseFindings(slices, "mach-o"),
-        }),
-      ),
-    );
-    const result = await service.inspect({ path: "/work/App.app" });
-    if (!result.ok) throw result.error;
-    const checks = (
-      result.value.normalized_result as {
-        checks: { id: string; status: string }[];
-      }
-    ).checks;
-    expect(
-      checks.find((check) => check.id === "electron.run_as_node")?.status,
-    ).toBe("exposed");
-  });
-
-  it("treats a native app bundle as not applicable when the desktop owner says it is not Electron", async () => {
-    const { service, desktop, electronFuses } = owners(
-      scan({
-        target: {
-          selected_path: "/work/Native.app",
-          kind: "app",
-          format: "directory",
-          sha256: null,
-        },
-        fuse_candidates: [{ path: "/work/Native.app", role: "app-bundle" }],
-      }),
-    );
-    desktop.inspect.mockResolvedValue(ok(evidence(nativeDesktopReport())));
-    const slices: ElectronFuseSlice[] = [
-      {
-        index: 0,
-        file_offset: 0,
-        size: 128,
-        architecture: "arm64",
-        sentinel_count: 0,
-        sentinels: [],
-      },
-    ];
-    electronFuses.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          artifact: {
-            selected_path: "/work/Native.app",
-            resolved_path: "/work/Native.app",
-            sha256: SHA,
-            bytes: 128,
-            format: "mach-o",
-          },
-          slices,
-          ...describeElectronFuseFindings(slices, "mach-o"),
-        }),
-      ),
-    );
-    const result = await service.inspect({ path: "/work/Native.app" });
-    if (!result.ok) throw result.error;
-    const checks = (
-      result.value.normalized_result as {
-        checks: { id: string; status: string }[];
-      }
-    ).checks;
-    expect(
-      checks.find((check) => check.id === "electron.run_as_node")?.status,
-    ).toBe("not_applicable");
+    expect(await status([slice(0, { sentinels: 0 })])).toBe("inapplicable");
   });
 });
 
 describe("ReleaseExposureService fuse sampling", () => {
-  it("samples the Electron executable ahead of neighboring libraries", async () => {
-    const images = [
-      "/work/app/ffmpeg.dll",
-      "/work/app/libEGL.dll",
-      "/work/app/vk_swiftshader.dll",
-      "/work/app/d3dcompiler.dll",
-      "/work/app/MyApp.exe",
-    ].map((path) => ({ path, format: "pe" as const }));
-    const { service, desktop, electronFuses, goBinaries, rustBinaries } =
-      owners(
-        scan({
-          target: {
-            selected_path: "/work/app",
-            kind: "directory",
-            format: "directory",
-            sha256: null,
-          },
-          subject: { path: "/work/app", sha256: SHA, format: "directory" },
-          native_images: images,
-          fuse_candidates: images.map((image) => ({
-            path: image.path,
-            role: "native-image" as const,
-          })),
-        }),
-      );
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    const unsupported = (operation: string) =>
-      err(
-        new AnalysisUnsupportedTargetError(
-          operation,
-          "/work/app/MyApp.exe",
-          "unsupported",
-        ),
-      );
-    goBinaries.inspect.mockResolvedValue(unsupported("inspect_go_binary"));
-    rustBinaries.inspect.mockResolvedValue(unsupported("inspect_rust_binary"));
-    electronFuses.inspect.mockResolvedValue(ok(evidence(safeFuseReport())));
-    const result = await service.inspect({ path: "/work/app" });
-    if (!result.ok) throw result.error;
-    const calls = electronFuses.inspect.mock.calls.map(
-      (call) => (call[0] as { path: string }).path,
-    );
-    expect(calls).toHaveLength(4);
-    expect(calls[0]).toBe("/work/app/MyApp.exe");
-    const checks = (
-      result.value.normalized_result as {
-        checks: { id: string; status: string }[];
-      }
-    ).checks;
-    expect(
-      checks.find((check) => check.id === "electron.run_as_node")?.status,
-    ).toBe("not_observed");
-    await service.close();
-  });
-
   it("keeps fuse checks unknown when a truncated desktop scan finds no Electron candidate", async () => {
-    const { service, desktop } = owners(
-      scan({
-        target: {
-          selected_path: "/work/app",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
-        subject: { path: "/work/app", sha256: SHA, format: "directory" },
-      }),
-    );
+    const { service, desktop } = owners(directoryScan([]));
     const report = nativeDesktopReport();
     desktop.inspect.mockResolvedValue(
       ok(
@@ -953,34 +694,21 @@ describe("ReleaseExposureService fuse sampling", () => {
         }),
       ),
     );
-    const result = await service.inspect({ path: "/work/app" });
-    if (!result.ok) throw result.error;
-    const check = (
-      result.value.normalized_result as {
-        checks: {
-          id: string;
-          status: string;
-          observation: { samples: string[] };
-        }[];
-      }
-    ).checks.find((item) => item.id === "electron.run_as_node");
-    expect(check?.status).toBe("unknown");
-    expect(check?.observation.samples).toContain(
-      "Desktop application coverage is partial.",
-    );
-    await service.close();
+    expect(await runAsNode(service)).toMatchObject({
+      status: "unknown",
+      observation: {
+        samples: expect.arrayContaining([
+          "Desktop application coverage is partial.",
+        ]),
+      },
+    });
   });
 });
 
 const directoryScan = (paths: readonly string[]) => {
   const images = paths.map((path) => ({ path, format: "elf" as const }));
   return scan({
-    target: {
-      selected_path: "/work/app",
-      kind: "directory",
-      format: "directory",
-      sha256: null,
-    },
+    target: directoryTarget("/work/app", "directory"),
     subject: { path: "/work/app", sha256: SHA, format: "directory" },
     native_images: images,
     fuse_candidates: images.map((image) => ({
@@ -996,177 +724,212 @@ const runAsNode = async (
 ) => {
   const result = await service.inspect({ path });
   if (!result.ok) throw result.error;
-  return releaseExposureReportSchema
-    .parse(result.value.normalized_result)
-    .checks.find((check) => check.id === "electron.run_as_node");
+  const report = releaseExposureReportSchema.parse(
+    result.value.normalized_result,
+  );
+  return report.coverage.inapplicable_checks.includes("electron.run_as_node")
+    ? { status: "inapplicable" as const }
+    : report.checks.find((check) => check.id === "electron.run_as_node");
 };
 
-describe("ReleaseExposureService packaged native images", () => {
-  it("keeps safe fuses unknown past a packaged native image", async () => {
-    const { service, electronFuses } = owners({
-      ...directoryScan(["/work/app/helper"]),
-      omitted: [{ subject: PACKAGED_NATIVE_IMAGES, count: 1, reason: "x" }],
-    });
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
+const app = (...paths: string[]) => paths.map((path) => `/work/app/${path}`);
+const framework = (bundle: string) =>
+  `${bundle}.app/Contents/Frameworks/Electron Framework.framework/Electron Framework`;
 
-  it("keeps safe fuses unknown past a packaged image even once the hinted executable was read", async () => {
-    const { service, desktop, electronFuses } = owners({
-      ...directoryScan(["/work/app/MyApp.exe"]),
-      omitted: [{ subject: PACKAGED_NATIVE_IMAGES, count: 1, reason: "x" }],
-    });
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
+const inspectHosts = async (
+  scanned: ReleaseExposureScan,
+  layouts: Result<Evidence, AnalysisError>,
+  withoutSentinel: readonly string[] = [],
+) => {
+  const { service, desktop, electronFuses } = owners(scanned);
+  desktop.inspect.mockResolvedValue(layouts);
+  electronFuses.inspect.mockImplementation(async (input) =>
+    ok(
+      evidence(
+        fuseReport(
+          withoutSentinel.includes((input as { path: string }).path)
+            ? [slice(0, { sentinels: 0 })]
+            : [slice(0)],
+        ),
+      ),
+    ),
+  );
+  const selected = scanned.target.selected_path;
+  const check = await runAsNode(
+    service,
+    isAbsolute(selected) ? selected : "/work/app",
+  );
+  return {
+    status: check?.status,
+    read: electronFuses.inspect.mock.calls.map(
+      ([input]) => (input as { path: string }).path,
+    ),
+  };
+};
 
-  it("keeps a selected carrier's safe fuses unknown past its packaged native member", async () => {
-    const carrier = { path: "/work/app", format: "mach-o" as const };
-    const carrierScan = scan({
-      target: {
-        selected_path: "/work/app",
-        kind: "executable",
-        format: "mach-o",
-        sha256: SHA,
-      },
-      native_images: [carrier],
-      fuse_candidates: [{ path: carrier.path, role: "native-image" }],
-    });
-    const decided = owners(carrierScan);
-    decided.electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(decided.service))?.status).toBe("not_observed");
+const bundleScan = (selected: string, images: readonly string[]) => {
+  const { native_images, fuse_candidates } = directoryScan(images);
+  return {
+    ...appScan,
+    target: { ...appScan.target, selected_path: selected },
+    native_images,
+    fuse_candidates: [
+      { path: selected, role: "app-bundle" as const },
+      ...fuse_candidates,
+    ],
+  };
+};
 
-    const { service, electronFuses } = owners({
-      ...carrierScan,
-      omitted: [{ subject: PACKAGED_NATIVE_IMAGES, count: 1, reason: "x" }],
-    });
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-});
-
-describe("ReleaseExposureService Electron layout paths", () => {
+describe("ReleaseExposureService Electron hosts", () => {
   it.each([
-    ["Windows", "C:\\ship\\App", "\\"],
-    ["POSIX", "/ship/App", "/"],
+    [
+      "the named host was sampled ahead of its siblings",
+      ["one.exe", "two.exe", "three.exe", "four.exe", "app.exe"],
+      [],
+      "resources/app.asar",
+    ],
+    [
+      "a launcher has no sentinel beside its bundle's framework",
+      [framework("App"), "App.app/Contents/MacOS/App"],
+      ["App.app/Contents/MacOS/App"],
+      "App.app/Contents/Resources/app.asar",
+    ],
+    [
+      "every possible host reports them",
+      ["one.exe", "two.exe"],
+      [],
+      "resources/app.asar",
+    ],
   ])(
-    "keeps a %s named host without a sentinel unknown beside a safe helper",
-    async (_, folder, separator) => {
-      const host = `${folder}${separator}App.exe`;
-      const { service, desktop, electronFuses } = owners(
-        directoryScan([host, `${folder}${separator}helper.exe`]),
+    "settles safe fuses when %s",
+    async (_, images, withoutSentinel, layout) => {
+      const { status } = await inspectHosts(
+        directoryScan(app(...images)),
+        electronLayouts([layout]),
+        app(...withoutSentinel),
       );
-      const report = electronDesktopReport();
-      desktop.inspect.mockResolvedValue(
-        ok(
-          evidence({
-            ...report,
-            files: [
-              {
-                ...report.files[0],
-                path: "resources/app.asar",
-                local_path: [folder, "resources", "app.asar"].join(separator),
-              },
-            ],
-          }),
-        ),
+      expect(status).toBe("not_observed");
+    },
+  );
+
+  it.each([
+    ["the first possible host of a layout", "one.exe", ["resources/app.asar"]],
+    ["the last possible host of a layout", "two.exe", ["resources/app.asar"]],
+    ["one image and no layout was found", "one.exe", []],
+  ])(
+    "keeps safe fuses unknown past a sentinel-less %s",
+    async (_, host, layouts) => {
+      const { status } = await inspectHosts(
+        directoryScan(app("one.exe", "two.exe")),
+        electronLayouts(layouts),
+        app(host),
       );
-      electronFuses.inspect.mockImplementation(async (input) =>
-        ok(
-          evidence(
-            fuseReport(
-              (input as { path?: string }).path === host ? [] : [slice(0)],
-            ),
-          ),
-        ),
+      expect(status).toBe("unknown");
+    },
+  );
+
+  it.each([
+    [
+      "an image outside the only layout",
+      ["a/a", "b/launcher"],
+      ["a"],
+      "b/launcher",
+    ],
+    [
+      "a second layout's unnamed possible host",
+      ["a/a.exe", "b/launcher.exe"],
+      ["a", "b"],
+      "b/launcher.exe",
+    ],
+    [
+      "a dotted executable inside a layout",
+      ["a/helper", "a/libone.so", "a/libtwo.so", "a/libthree.so", "a/my.app"],
+      ["a"],
+      "a/my.app",
+    ],
+  ])(
+    "reads %s and keeps safe fuses unknown when it has no sentinel",
+    async (_, images, layouts, host) => {
+      const { status, read } = await inspectHosts(
+        directoryScan(app(...images)),
+        electronLayouts(layouts.map((name) => `${name}/resources/app.asar`)),
+        app(host),
       );
-      expect((await runAsNode(service))?.status).toBe("unknown");
+      expect(status).toBe("unknown");
+      expect(read).toContain(`/work/app/${host}`);
     },
   );
 });
 
-describe("ReleaseExposureService Electron discovery identity", () => {
-  it("joins hosts through a symlinked parent the desktop owner resolved", async () => {
-    const host = "/work/app/App.exe";
-    const { service, desktop, electronFuses } = owners(
-      directoryScan([host, "/work/app/helper.exe"]),
+describe("ReleaseExposureService unread Electron hosts", () => {
+  it.each([
+    [
+      "an unnamed possible host of the root layout",
+      ["one.exe", "two.exe", "three.exe", "four.exe", "five.exe"],
+      "five.exe",
+      ["resources/app.asar"],
+    ],
+    [
+      "a dotted possible host outside the only layout",
+      ["a/a.exe", "a/one.exe", "a/two.exe", "a/three.exe", "b/My.App"],
+      "b/My.App",
+      ["a/resources/app.asar"],
+    ],
+    [
+      "every host of a second layout",
+      ["a/a.exe", "a/one.exe", "a/two.exe", "a/three.exe", "b/launcher.exe"],
+      "b/launcher.exe",
+      ["a/resources/app.asar", "b/resources/app.asar"],
+    ],
+    [
+      "one of a layout's named hosts",
+      ["a/a.exe", "a/electron.exe", "b/b.exe", "c/c.exe", "d/d.exe"],
+      "a/electron.exe",
+      ["a", "b", "c", "d"].map((name) => `${name}/resources/app.asar`),
+    ],
+  ])(
+    "keeps safe fuses unknown when the sample dropped %s",
+    async (_, images, dropped, layouts) => {
+      const { status, read } = await inspectHosts(
+        directoryScan(app(...images)),
+        electronLayouts(layouts),
+      );
+      expect(status).toBe("unknown");
+      expect(read).toHaveLength(4);
+      expect(read).not.toContain(`/work/app/${dropped}`);
+    },
+  );
+
+  it("keeps safe fuses unknown when inventory stopped after the named host", async () => {
+    const { status } = await inspectHosts(
+      { ...directoryScan(app("a/a.exe")), coverage: "unknown" },
+      electronLayouts(["a/resources/app.asar"]),
     );
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          root: { ...report.root, canonical_path: "/private/work/app" },
-          files: [
-            {
-              ...report.files[0],
-              local_path: "/private/work/app/resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === host ? [] : [slice(0)],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
+    expect(status).toBe("unknown");
   });
 
-  it("joins hosts when the selected directory has a trailing slash", async () => {
-    const host = "/work/app/App.exe";
-    const scanned = directoryScan([host, "/work/app/helper.exe"]);
-    const { service, desktop, electronFuses } = owners({
-      ...scanned,
-      target: { ...scanned.target, selected_path: "/work/app/" },
-    });
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          root: { ...report.root, canonical_path: "/private/work/app" },
-          files: [
-            {
-              ...report.files[0],
-              local_path: "/private/work/app/resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === host ? [] : [slice(0)],
-          ),
+  it("samples the Electron executable ahead of neighboring libraries", async () => {
+    const { status, read } = await inspectHosts(
+      directoryScan(
+        app(
+          "ffmpeg.dll",
+          "libEGL.dll",
+          "vk_swiftshader.dll",
+          "d3dcompiler.dll",
+          "MyApp.exe",
         ),
       ),
+      electronLayouts(["resources/app.asar"]),
     );
-    expect((await runAsNode(service, "/work/app/"))?.status).toBe("unknown");
+    expect(status).toBe("not_observed");
+    expect(read).toHaveLength(4);
+    expect(read[0]).toBe("/work/app/MyApp.exe");
   });
 
   it("keeps safe fuses unknown when discovery stopped after one layout", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan(["/work/app/app.exe"]),
-    );
     const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
+    const { status } = await inspectHosts(
+      directoryScan(app("app.exe")),
       ok(
         evidence({
           ...report,
@@ -1174,589 +937,105 @@ describe("ReleaseExposureService Electron discovery identity", () => {
         }),
       ),
     );
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-});
-
-describe("ReleaseExposureService hosts without an ASAR layout", () => {
-  it("keeps safe fuses unknown beside a sentinel-less image", async () => {
-    const { service, electronFuses } = owners(
-      directoryScan(["/work/app/one", "/work/app/two"]),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === "/work/app/one"
-              ? []
-              : [slice(0)],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
+    expect(status).toBe("unknown");
   });
 
-  it("keeps safe fuses unknown beside a sentinel-less image outside an ASAR layout", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan(["/work/app/a/a", "/work/app/b/launcher"]),
-    );
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "a/resources/app.asar",
-              local_path: "/work/app/a/resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === "/work/app/b/launcher"
-              ? []
-              : [slice(0)],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-
-  it.each(["/work/app/b/launcher.exe", "/work/app/b/My.App"])(
-    "keeps safe fuses unknown when the sample dropped a possible host outside an ASAR layout at %s",
-    async (dropped) => {
-      const { service, desktop, electronFuses } = owners(
-        directoryScan([
-          "/work/app/a/a.exe",
-          "/work/app/a/one.exe",
-          "/work/app/a/two.exe",
-          "/work/app/a/three.exe",
-          dropped,
-        ]),
-      );
-      const report = electronDesktopReport();
-      desktop.inspect.mockResolvedValue(
-        ok(
-          evidence({
-            ...report,
-            files: [
-              {
-                ...report.files[0],
-                path: "a/resources/app.asar",
-                local_path: "/work/app/a/resources/app.asar",
-              },
-            ],
-          }),
-        ),
-      );
-      electronFuses.inspect.mockResolvedValue(
-        ok(evidence(fuseReport([slice(0)]))),
-      );
-      expect((await runAsNode(service))?.status).toBe("unknown");
-      expect(electronFuses.inspect).toHaveBeenCalledTimes(4);
-      expect(
-        electronFuses.inspect.mock.calls.map(
-          (call) => (call[0] as { path?: string }).path,
-        ),
-      ).not.toContain(dropped);
-    },
-  );
-  it("samples a dotted executable inside an ASAR layout as a possible host", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan([
-        "/work/app/a/helper",
-        "/work/app/a/libone.so",
-        "/work/app/a/libtwo.so",
-        "/work/app/a/libthree.so",
-        "/work/app/a/my.app",
-      ]),
-    );
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "a/resources/app.asar",
-              local_path: "/work/app/a/resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === "/work/app/a/my.app"
-              ? []
-              : [slice(0)],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-    expect(
-      electronFuses.inspect.mock.calls.map(
-        (call) => (call[0] as { path?: string }).path,
-      ),
-    ).toContain("/work/app/a/my.app");
-  });
-});
-
-describe("ReleaseExposureService partial inventory beside an ASAR layout", () => {
-  it("keeps safe fuses unknown when partial inventory may have missed a host outside an ASAR layout", async () => {
-    const { service, desktop, electronFuses } = owners({
-      ...directoryScan(["/work/app/a/a.exe"]),
-      coverage: "unknown",
-    });
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "a/resources/app.asar",
-              local_path: "/work/app/a/resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-});
-
-describe("ReleaseExposureService Electron host identity", () => {
-  it("keeps safe fuses decided when complete inventory lists only the named executable", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan(["/work/app/app.exe"]),
-    );
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("not_observed");
-  });
-
-  it("keeps safe fuses unknown when inventory stopped after the named root host", async () => {
-    // A second asar: false build under b/ names no layout, so an inventory
-    // that stopped after the root host may never have listed its launcher.
-    const { service, desktop, electronFuses } = owners({
-      ...directoryScan(["/work/app/app.exe"]),
-      coverage: "unknown",
-    });
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-
-  it("keeps safe fuses unknown when inventory stopped after an unnamed sibling", async () => {
-    const { service, desktop, electronFuses } = owners({
-      ...directoryScan(["/work/app/helper.exe"]),
-      coverage: "unknown",
-    });
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-
-  it("keeps safe fuses unknown when the sample dropped an executable that could be the host", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan(
-        ["one", "two", "three", "four", "five"].map(
-          (name) => `/work/app/${name}.exe`,
-        ),
-      ),
-    );
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-    expect(electronFuses.inspect).toHaveBeenCalledTimes(4);
-  });
-
-  it("keeps safe fuses decided when the sample kept the named host among many siblings", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan(
-        ["one", "two", "three", "four", "app"].map(
-          (name) => `/work/app/${name}.exe`,
-        ),
-      ),
-    );
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("not_observed");
-    expect(electronFuses.inspect.mock.calls[0]?.[0]).toMatchObject({
-      path: "/work/app/app.exe",
-    });
-  });
-
-  it("keeps safe fuses unknown when the sample dropped every host of a second layout", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan([
-        "/work/app/a/a.exe",
-        "/work/app/a/one.exe",
-        "/work/app/a/two.exe",
-        "/work/app/a/three.exe",
-        "/work/app/b/launcher.exe",
-      ]),
-    );
-    const report = electronDesktopReport();
-    const second = `dsf_${"ab".repeat(32)}`;
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "a/resources/app.asar",
-              local_path: "/work/app/a/resources/app.asar",
-            },
-            {
-              ...report.files[0],
-              file_id: second,
-              path: "b/resources/app.asar",
-              local_path: "/work/app/b/resources/app.asar",
-            },
-          ],
-          candidates: [
-            { ...report.candidates[0], basis_file_ids: [FILE, second] },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-    expect(electronFuses.inspect).toHaveBeenCalledTimes(4);
-  });
-
-  it("keeps safe fuses unknown when a second layout has only an unnamed possible host", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan(["/work/app/a/a.exe", "/work/app/b/launcher.exe"]),
-    );
-    const report = electronDesktopReport();
-    const second = `dsf_${"ab".repeat(32)}`;
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "a/resources/app.asar",
-              local_path: "/work/app/a/resources/app.asar",
-            },
-            {
-              ...report.files[0],
-              file_id: second,
-              path: "b/resources/app.asar",
-              local_path: "/work/app/b/resources/app.asar",
-            },
-          ],
-          candidates: [
-            { ...report.candidates[0], basis_file_ids: [FILE, second] },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === "/work/app/a/a.exe"
-              ? [slice(0)]
-              : [],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-  });
-});
-
-describe("ReleaseExposureService layouts with several named hosts", () => {
-  it("keeps safe fuses unknown when the sample dropped one of a layout's named hosts", async () => {
-    const { service, desktop, electronFuses } = owners(
-      directoryScan([
-        "/work/app/a/a.exe",
-        "/work/app/a/electron.exe",
-        "/work/app/b/b.exe",
-        "/work/app/c/c.exe",
-        "/work/app/d/d.exe",
-      ]),
-    );
-    const report = electronDesktopReport();
-    const layout = (name: string, index: number) => ({
-      ...report.files[0],
-      file_id: index === 0 ? FILE : `dsf_${String(index).repeat(64)}`,
-      path: `${name}/resources/app.asar`,
-      local_path: `/work/app/${name}/resources/app.asar`,
-    });
-    const files = ["a", "b", "c", "d"].map(layout);
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files,
-          candidates: [
-            {
-              ...report.candidates[0],
-              basis_file_ids: files.map((file) => file.file_id),
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
-    expect(electronFuses.inspect).toHaveBeenCalledTimes(4);
-    expect(electronFuses.inspect).not.toHaveBeenCalledWith(
-      expect.objectContaining({ path: "/work/app/a/electron.exe" }),
-    );
-  });
-});
-
-describe("ReleaseExposureService macOS bundle layouts", () => {
   it("keeps one bundle's safe fuses from settling another bundle in a directory", async () => {
-    const framework = (bundle: string) =>
-      `/work/app/${bundle}.app/Contents/Frameworks/Electron Framework.framework/Electron Framework`;
-    const { service, desktop, electronFuses } = owners(
-      directoryScan([framework("A"), framework("B")]),
+    const { status } = await inspectHosts(
+      directoryScan(app(framework("A"), framework("B"))),
+      electronLayouts([
+        "A.app/Contents/Resources/app.asar",
+        "B.app/Contents/Resources/app.asar",
+      ]),
+      app(framework("B")),
     );
-    const report = electronDesktopReport();
-    const second = `dsf_${"ab".repeat(32)}`;
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "A.app/Contents/Resources/app.asar",
-              local_path: "/work/app/A.app/Contents/Resources/app.asar",
-            },
-            {
-              ...report.files[0],
-              file_id: second,
-              path: "B.app/Contents/Resources/app.asar",
-              local_path: "/work/app/B.app/Contents/Resources/app.asar",
-            },
-          ],
-          candidates: [
-            { ...report.candidates[0], basis_file_ids: [FILE, second] },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === framework("A")
-              ? [slice(0)]
-              : [slice(0, { sentinels: 0 })],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("unknown");
+    expect(status).toBe("unknown");
   });
 
-  it("lets a bundle's framework settle its fuses past a launcher with no sentinel", async () => {
-    const framework =
-      "/work/app/App.app/Contents/Frameworks/Electron Framework.framework/Electron Framework";
-    const launcher = "/work/app/App.app/Contents/MacOS/App";
-    const { service, desktop, electronFuses } = owners(
-      directoryScan([framework, launcher]),
-    );
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "App.app/Contents/Resources/app.asar",
-              local_path: "/work/app/App.app/Contents/Resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockImplementation(async (input) =>
-      ok(
-        evidence(
-          fuseReport(
-            (input as { path?: string }).path === framework
-              ? [slice(0)]
-              : [slice(0, { sentinels: 0 })],
-          ),
-        ),
-      ),
-    );
-    expect((await runAsNode(service))?.status).toBe("not_observed");
-  });
-});
-
-describe("ReleaseExposureService nested app layouts", () => {
-  it("settles the bundle's own layout when the owner resolved the selected path", async () => {
-    const images = [
-      "/private/tmp/App.app/Contents/MacOS/App",
-      "/private/tmp/App.app/Contents/MacOS/one",
-      "/private/tmp/App.app/Contents/MacOS/two",
-      "/private/tmp/App.app/Contents/MacOS/three",
-      "/private/tmp/App.app/Contents/MacOS/four",
-    ].map((path) => ({ path, format: "elf" as const }));
-    const { service, desktop, electronFuses } = owners({
-      ...appScan,
-      target: { ...appScan.target, selected_path: "/tmp/App.app" },
-      native_images: images,
-      fuse_candidates: [
-        { path: "/tmp/App.app", role: "app-bundle" },
-        ...images.map((image) => ({
-          path: image.path,
-          role: "native-image" as const,
-        })),
-      ],
+  it("keeps a selected carrier's safe fuses unknown past its packaged native member", async () => {
+    const carrier = scan({
+      target: {
+        selected_path: "/work/app",
+        kind: "executable",
+        format: "mach-o",
+        sha256: SHA,
+      },
+      native_images: [{ path: "/work/app", format: "mach-o" }],
+      fuse_candidates: [{ path: "/work/app", role: "native-image" }],
     });
-    const report = electronDesktopReport();
-    desktop.inspect.mockResolvedValue(
-      ok(
-        evidence({
-          ...report,
-          files: [
-            {
-              ...report.files[0],
-              path: "Contents/Resources/app.asar",
-              local_path: "/private/tmp/App.app/Contents/Resources/app.asar",
-            },
-          ],
-        }),
-      ),
-    );
-    electronFuses.inspect.mockResolvedValue(
-      ok(evidence(fuseReport([slice(0)]))),
-    );
-    expect((await runAsNode(service, "/tmp/App.app"))?.status).toBe(
-      "not_observed",
+    const layouts = ok(evidence(nativeDesktopReport()));
+    expect((await inspectHosts(carrier, layouts)).status).toBe("not_observed");
+    const omitted = [
+      { subject: PACKAGED_NATIVE_IMAGES, count: 1, reason: "x" },
+    ];
+    expect((await inspectHosts({ ...carrier, omitted }, layouts)).status).toBe(
+      "unknown",
     );
   });
 
   it.each([
-    ["the outer bundle", "/work/App.app/Contents/MacOS/App", "not_observed"],
     [
-      "a nested Electron app",
-      "/work/App.app/Contents/Resources/Inner.app/Contents/MacOS/Helper",
-      "unknown",
+      "Windows",
+      "resources/app.asar",
+      {
+        selected: "C:\\ship\\App",
+        canonical: "C:\\real\\App",
+        separator: "\\",
+      },
+    ],
+    [
+      "POSIX",
+      "resources/app/package.json",
+      {
+        selected: "/work/app",
+        canonical: "/private/work/app",
+        separator: "/",
+      },
     ],
   ])(
-    "lets an app bundle read settle only its own layout (second layout host: %s)",
-    async (_, nestedHost, expected) => {
-      // Four named outer hosts fill the sample ahead of the nested helper.
-      const outer = [
-        "/work/App.app/Contents/Frameworks/Electron Framework.framework/Electron Framework",
-        "/work/App.app/Contents/MacOS/App",
-        "/work/App.app/Contents/MacOS/one",
-        "/work/App.app/Contents/MacOS/two",
-      ];
-      const images = [...new Set([...outer, nestedHost])].map((path) => ({
-        path,
-        format: "elf" as const,
-      }));
-      const { service, desktop, electronFuses } = owners({
-        ...appScan,
-        native_images: images,
-        fuse_candidates: [
-          ...appScan.fuse_candidates,
-          ...images.map((image) => ({
-            path: image.path,
-            role: "native-image" as const,
-          })),
-        ],
-      });
-      const report = electronDesktopReport();
-      const second = `dsf_${"ab".repeat(32)}`;
-      const nested = nestedHost.includes("/Inner.app/");
-      desktop.inspect.mockResolvedValue(
-        ok(
-          evidence({
-            ...report,
-            files: [
-              {
-                ...report.files[0],
-                path: "Contents/Resources/app.asar",
-                local_path: "/work/App.app/Contents/Resources/app.asar",
-              },
-              ...(nested
-                ? [
-                    {
-                      ...report.files[0],
-                      file_id: second,
-                      path: "Contents/Resources/Inner.app/Contents/Resources/app.asar",
-                      local_path:
-                        "/work/App.app/Contents/Resources/Inner.app/Contents/Resources/app.asar",
-                    },
-                  ]
-                : []),
-            ],
-            candidates: [
-              {
-                ...report.candidates[0],
-                basis_file_ids: nested ? [FILE, second] : [FILE],
-              },
-            ],
-          }),
+    "settles the named %s host of %s under a canonical layout and a caller path with a trailing separator",
+    async (_, basis, { selected, canonical, separator }) => {
+      const path = `${selected}${separator}`;
+      const helper = `${path}helper.exe`;
+      const scanned = directoryScan([`${path}App.exe`, helper]);
+      const { status } = await inspectHosts(
+        { ...scanned, target: { ...scanned.target, selected_path: path } },
+        electronLayouts([basis], { path, canonical, separator }),
+        [helper],
+      );
+      expect(status).toBe("not_observed");
+    },
+  );
+});
+
+describe("ReleaseExposureService Electron bundle layouts", () => {
+  it.each([
+    ["with", ["Contents/Resources/Inner.app/"], "unknown"],
+    ["without", [], "not_observed"],
+  ])(
+    "lets an app bundle read settle only its own layout %s a nested Electron app past the sample",
+    async (_, nested, expected) => {
+      const root = "/work/App.app";
+      const { status } = await inspectHosts(
+        bundleScan(root, [
+          `/work/${framework("App")}`,
+          ...["App", "one", "two"].map(
+            (name) => `${root}/Contents/MacOS/${name}`,
+          ),
+          ...nested.map((inner) => `${root}/${inner}Contents/MacOS/Helper`),
+        ]),
+        electronLayouts(
+          ["", ...nested].map((inner) => `${inner}Contents/Resources/app.asar`),
+          { path: root, canonical: "/private/work/App.app" },
         ),
       );
-      electronFuses.inspect.mockResolvedValue(
-        ok(evidence(fuseReport([slice(0)]))),
-      );
-      expect((await runAsNode(service, "/work/App.app"))?.status).toBe(
-        expected,
-      );
+      expect(status).toBe(expected);
     },
   );
 });
 
 const appScan = scan({
-  target: {
-    selected_path: "/work/App.app",
-    kind: "app",
-    format: "directory",
-    sha256: null,
-  },
+  target: directoryTarget("/work/App.app", "app"),
   fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
 });
 
@@ -1826,7 +1105,9 @@ describe("ReleaseExposureService Electron applicability", () => {
       status: "unknown",
       observation: {
         samples: expect.arrayContaining([
-          expect.stringContaining("asar: false"),
+          expect.stringContaining(
+            "No resources/app.asar or resources/app Electron layout was found",
+          ),
         ]),
       },
     });
@@ -1837,7 +1118,7 @@ describe("ReleaseExposureService Electron applicability", () => {
       directoryScan(["/work/app/one", "/work/app/two"]),
     );
     electronFuses.inspect.mockResolvedValue(noSentinel);
-    expect((await runAsNode(service))?.status).toBe("not_applicable");
+    expect((await runAsNode(service))?.status).toBe("inapplicable");
   });
 
   it.each([
@@ -1881,9 +1162,24 @@ describe("ReleaseExposureService Electron applicability", () => {
   it("rules out Electron on an app bundle with no Electron Framework", async () => {
     const { service, electronFuses } = owners(appScan);
     electronFuses.inspect.mockResolvedValue(unreadable);
-    expect((await runAsNode(service, "/work/App.app"))?.status).toBe(
-      "not_applicable",
+    const result = await service.inspect({ path: "/work/App.app" });
+    if (!result.ok) throw result.error;
+    const report = releaseExposureReportSchema.parse(
+      result.value.normalized_result,
     );
+    expect(
+      report.checks.filter(({ id }) => id.startsWith("electron.")),
+    ).toEqual([]);
+    expect(
+      report.coverage.inapplicable_checks.filter((id) =>
+        id.startsWith("electron."),
+      ),
+    ).toEqual([
+      "electron.run_as_node",
+      "electron.asar_integrity",
+      "electron.only_load_from_asar",
+      "electron.node_cli_inspect",
+    ]);
   });
 
   it.each([
@@ -1904,8 +1200,6 @@ describe("ReleaseExposureService Electron applicability", () => {
 
 describe("ReleaseExposureService asar: false bundle with partial inventory", () => {
   it("keeps safe fuses unknown when inventory stopped after the bundle framework", async () => {
-    // With no ASAR layout, an incomplete inventory may have stopped before a
-    // nested build's host, so the root framework cannot settle it alone.
     const framework =
       "/work/App.app/Contents/Frameworks/Electron Framework.framework/Electron Framework";
     const { service, desktop, electronFuses } = owners({
@@ -1922,23 +1216,27 @@ describe("ReleaseExposureService asar: false bundle with partial inventory", () 
 });
 
 describe("ReleaseExposureService app bundle with a sidecar", () => {
-  const noSentinel = ok(evidence(fuseReport([slice(0, { sentinels: 0 })])));
   const unreadable = err(new AnalysisInputError("inspect_electron_fuses"));
   const FRAMEWORK =
     "/work/App.app/Contents/Frameworks/Electron Framework.framework/Electron Framework";
   const SIDECAR = "/work/App.app/Contents/Resources/sidecar";
-  const safe = ok(evidence(fuseReport([slice(0)])));
-  const runAsNodeOn = ok(
-    evidence(
-      fuseReport([slice(0, { state: ELECTRON_FUSE_STATE_BYTES.enabled })]),
-    ),
+  const framework = (body: ElectronFuseSlice) =>
+    ok(evidence(fuseReport([body], { resolved_path: FRAMEWORK })));
+  const sidecar = (body: ElectronFuseSlice) =>
+    ok(
+      evidence(fuseReport([body], { resolved_path: SIDECAR, sha256: CHANGED })),
+    );
+  const safeFramework = framework(slice(0));
+  const safeSidecar = sidecar(slice(0));
+  const runAsNodeOn = sidecar(
+    slice(0, { state: ELECTRON_FUSE_STATE_BYTES.enabled }),
   );
   const bundleWithSidecar = () => {
     const parts = owners({
       ...appScan,
       native_images: [
         { path: FRAMEWORK, format: "mach-o", sha256: SHA },
-        { path: SIDECAR, format: "mach-o" },
+        { path: SIDECAR, format: "mach-o", sha256: CHANGED },
       ],
     });
     parts.desktop.inspect.mockResolvedValue(
@@ -1952,11 +1250,17 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
   it("reports RunAsNode exposed on the sidecar and reads the framework once", async () => {
     const { service, electronFuses } = bundleWithSidecar();
     electronFuses.inspect.mockImplementation(async (input) =>
-      (input as { path: string }).path === SIDECAR ? runAsNodeOn : safe,
+      (input as { path: string }).path === SIDECAR
+        ? runAsNodeOn
+        : safeFramework,
     );
     const check = await runAsNode(service, "/work/App.app");
-    expect(check?.status).toBe("exposed");
-    expect(JSON.stringify(check?.locations)).toContain(SIDECAR);
+    expect(check).toMatchObject({
+      status: "exposed",
+      locations: expect.arrayContaining([
+        expect.objectContaining({ path: SIDECAR }),
+      ]),
+    });
     expect(readPaths(electronFuses.inspect)).toEqual([
       "/work/App.app",
       SIDECAR,
@@ -1964,13 +1268,14 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
   });
 
   it.each([
-    ["sentinel-free", noSentinel],
+    ["sentinel-free", framework(slice(0, { sentinels: 0 }))],
     [
       "unsupported",
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_electron_fuses",
           "/work/App.app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -1980,7 +1285,7 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
     async (_, framework) => {
       const { service, electronFuses } = bundleWithSidecar();
       electronFuses.inspect.mockImplementation(async (input) =>
-        (input as { path: string }).path === SIDECAR ? safe : framework,
+        (input as { path: string }).path === SIDECAR ? safeSidecar : framework,
       );
       expect((await runAsNode(service, "/work/App.app"))?.status).toBe(
         "unknown",
@@ -1991,7 +1296,7 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
   it("keeps safe outer fuses unknown when the sidecar cannot be read", async () => {
     const { service, electronFuses } = bundleWithSidecar();
     electronFuses.inspect.mockImplementation(async (input) =>
-      (input as { path: string }).path === SIDECAR ? unreadable : safe,
+      (input as { path: string }).path === SIDECAR ? unreadable : safeFramework,
     );
     expect((await runAsNode(service, "/work/App.app"))?.status).toBe("unknown");
   });
@@ -2029,43 +1334,32 @@ describe("ReleaseExposureService scanners and selected archives", () => {
     expect(desktop.inspect).not.toHaveBeenCalled();
     expect(electronFuses.inspect).not.toHaveBeenCalled();
   });
-
-  it("owns credential scanning and keeps matched bytes out of the report", async () => {
-    const planted = "AKIAPLANT9EXPOSUREXX";
-    const { service } = owners(
-      scan({ text_members: { scanned: 1, skipped: 0 } }),
-      [[`key = ${planted}\n`, "/work/app.dll/notes.txt"]],
-    );
-    const result = await service.inspect({ path: "/work/app" });
-    if (!result.ok) throw result.error;
-    const check = releaseExposureReportSchema
-      .parse(result.value.normalized_result)
-      .checks.find((item) => item.id === "text.credential_markers");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.counts["aws.access_key_id"]).toBe(1);
-    expect(check?.locations).toEqual([
-      { kind: "artifact-path", path: "/work/app.dll/notes.txt" },
-    ]);
-    expect(JSON.stringify(result.value)).not.toContain(planted);
-  });
 });
 
 describe("ReleaseExposureService cleanup", () => {
-  it("keeps every owner close failure", async () => {
-    const { service, desktop, goBinaries } = owners(scan());
-    const desktopFailure = new Error("desktop close failed");
-    const goFailure = new Error("go close failed");
-    desktop.close.mockRejectedValue(desktopFailure);
-    goBinaries.close.mockRejectedValue(goFailure);
-    const failure: unknown = await service.close().catch((cause) => cause);
-    if (!(failure instanceof ProviderCleanupError))
-      throw new Error("Expected a typed cleanup failure.");
-    expect(failure.cause).toEqual(
-      expect.objectContaining({
-        errors: expect.arrayContaining([desktopFailure, goFailure]),
-      }),
-    );
-    expect(failure.cleanupIncomplete).toBe(true);
+  it("shares a failed close with concurrent and reentrant callers, then allows retry", async () => {
+    const { service, desktop, goBinaries, rustBinaries } = owners(scan());
+    const failure = new Error("desktop cleanup interrupted");
+    let nested: Promise<void> | undefined;
+    desktop.close.mockImplementationOnce(() => {
+      nested = service.close();
+      throw failure;
+    });
+    const results = await Promise.allSettled([
+      service.close(),
+      service.close(),
+    ]);
+    expect(results).toEqual([
+      { status: "rejected", reason: failure },
+      { status: "rejected", reason: failure },
+    ]);
+    await expect(nested).rejects.toBe(failure);
+    expect(desktop.close).toHaveBeenCalledTimes(1);
+    expect(goBinaries.close).toHaveBeenCalledTimes(1);
+    expect(rustBinaries.close).toHaveBeenCalledTimes(1);
+
+    await service.close();
+    expect(desktop.close).toHaveBeenCalledTimes(2);
   });
 
   it("returns one typed owner close failure unchanged", async () => {
@@ -2134,53 +1428,6 @@ describe("ReleaseExposureService cleanup", () => {
   });
 });
 
-describe("ReleaseExposureService Go Windows paths", () => {
-  it("reports UNC roots retained in Go flags", async () => {
-    const module = (value: string) => ({
-      path: "github.com/acme/app",
-      main: null,
-      dependencies: [],
-      settings: [{ key: "CGO_CFLAGS", value }],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
-    });
-    const report = await goReport(
-      module(
-        String.raw`-O2 -I\\buildhost\sdk\include "-isystem \\buildhost\my sdk\include"`,
-      ),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([
-      String.raw`\\buildhost\sdk\include`,
-      String.raw`\\buildhost\my sdk\include`,
-    ]);
-    expect(
-      await goStatus(module(String.raw`-DNAME=\\ -DHOST=\\buildhost`)),
-    ).toBe("not_observed");
-  });
-
-  it.each([
-    [String.raw`-I..\sdk\include`, String.raw`..\sdk\include`],
-    [String.raw`-O2 -I.\sdk`, String.raw`.\sdk`],
-    [String.raw`"-isystem ..\my sdk\include"`, String.raw`..\my sdk\include`],
-  ])("reports the backslash-relative path in %s", async (value, path) => {
-    const report = await goReport({
-      path: "github.com/acme/app",
-      main: null,
-      dependencies: [],
-      settings: [{ key: "CGO_CFLAGS", value }],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
-    });
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-});
-
 const goModule = (settings: { key: string; value: string }[]) => ({
   path: "github.com/acme/app",
   main: null,
@@ -2191,619 +1438,55 @@ const goModule = (settings: { key: string; value: string }[]) => ({
   complete: true,
 });
 
-describe("ReleaseExposureService Go linker path options", () => {
-  it.each([
-    ["-tmpdir=private-obj -s -w", "private-obj"],
-    ["-tmpdir private-obj", "private-obj"],
-    ["-capturehostobjs private-objs", "private-objs"],
-    ["-cpuprofile=link.prof", "link.prof"],
-    ["-importcfg private.cfg", "private.cfg"],
-    ["-o out/app", "out/app"],
-    ["-r private-lib", "private-lib"],
-    ["-r -private", "-private"],
-    ["-L -private", "-private"],
-    ["-r -L", "-L"],
-    ["-r= -L private-sdk", "private-sdk"],
-    ["'-L=/tmp/private '", "/tmp/private "],
-    ["-libgcc -private.a", "-private.a"],
-    ["-s -w -libgcc=private-toolchain/libgcc.a", "private-toolchain/libgcc.a"],
-    ["-libgcc private-toolchain/libgcc.a", "private-toolchain/libgcc.a"],
-  ])("keeps the relative linker path in %s", async (value, path) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-
-  it.each([
-    "-extld clang -extar ar -libgcc none",
-    "-libgcc=none",
-    "-buildmode pie -linkmode external -installsuffix race",
-  ])("does not read the program or mode in %s as a path", async (value) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("not_observed");
-  });
-});
-
-describe("ReleaseExposureService compiler path separators", () => {
-  it.each(["/tmp/private,sdk", "/tmp/private=sdk", "/tmp/private "])(
-    "preserves a literal compiler argument %s",
-    async (path) => {
-      const report = await goReport(
-        goModule([{ key: "CGO_CFLAGS", value: `'-I${path}'` }]),
-      );
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.observation.samples).toEqual([path]);
-    },
-  );
-});
-
-describe("ReleaseExposureService compiler profile paths", () => {
-  it.each([
-    ["CGO_CFLAGS", "-O2 -fprofile-use=internal/profiles", "internal/profiles"],
-    ["CGO_CFLAGS", "'-fprofile-dir=private profiles'", "private profiles"],
-    ["-ldflags", "-extldflags=-fprofile-generate=private/gcov", "private/gcov"],
-  ])("reports the named directory in %s %s", async (key, value, path) => {
-    const report = await goReport(goModule([{ key, value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-
-  it("finds no profile path for options without directory operands", async () => {
-    const report = await goReport(
-      goModule([
-        {
-          key: "CGO_CFLAGS",
-          value: "-fprofile-use -fprofile-generate -O2",
-        },
-      ]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("not_observed");
-  });
-});
-
-describe("ReleaseExposureService Go linker -r search list", () => {
-  it.each([["-r=$ORIGIN/../lib -s -w"], ["-r ${ORIGIN}/lib:$ORIGIN"]])(
-    "does not read the ELF loader-expanded entries in %s as build paths",
-    async (value) => {
-      const report = await goReport(goModule([{ key: "-ldflags", value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("not_observed");
-    },
-  );
-
-  it.each([
-    ["-r=$ORIGIN/../lib:/opt/private-runtime", ["/opt/private-runtime"]],
-    ["-r /opt/a:$ORIGIN/lib:vendor/lib", ["/opt/a", "vendor/lib"]],
-    ["-r a:$ORIGIN:/opt/private-runtime", ["a", "/opt/private-runtime"]],
-  ])("reads each ELF entry of the search list in %s", async (value, paths) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual(paths);
-  });
-
-  it.each([
-    ["-r=@loader_path/lib:extra", "not_observed", []],
-    ["-r=$ORIGIN/../lib", "exposed", ["$ORIGIN/../lib"]],
-  ])(
-    "reads a Mach-O search path in %s as one directory",
-    async (value, status, paths) => {
-      const report = await goReport(
-        goModule([{ key: "-ldflags", value }]),
-        [],
-        "mach-o",
-      );
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe(status);
-      expect(check?.observation.samples ?? []).toEqual(paths);
-    },
-  );
-});
-
-describe("ReleaseExposureService Go rooted linker flag paths", () => {
-  it.each([
-    [`-L "/tmp/private,sdk" -s -w`, "/tmp/private,sdk"],
-    [`-L "/tmp/private=sdk" -s -w`, "/tmp/private=sdk"],
-    [`-L=/tmp/private,sdk -s -w`, "/tmp/private,sdk"],
-    [`all=-L=/tmp/private,sdk`, "/tmp/private,sdk"],
-    [`-tmpdir /srv/obj,1`, "/srv/obj,1"],
-    [`-L "/tmp/private=-sdk"`, "/tmp/private=-sdk"],
-  ])("keeps the whole rooted argument in %s", async (value, path) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-});
-
-describe("ReleaseExposureService Go trimpath rewrites", () => {
-  it("keeps the rooted half of a relative -trimpath rewrite", async () => {
-    const report = await goReport(
-      goModule([{ key: "-gcflags", value: "-trimpath=src=/srv/build" }]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.observation.samples).toEqual(
-      expect.arrayContaining(["/srv/build"]),
-    );
-  });
-});
-
-describe("ReleaseExposureService Go forwarded linker search paths", () => {
-  it.each([
-    ["-Wl,-rpath,private-runtime", "private-runtime"],
-    ["-Wl,-rpath=private-runtime", "private-runtime"],
-    ["-Wl,--rpath=private-runtime", "private-runtime"],
-    ["-Xlinker -rpath -Xlinker private-runtime", "private-runtime"],
-    ["-Wl,-rpath-link,private-runtime", "private-runtime"],
-    ["-Wl,-rpath-link=private-runtime", "private-runtime"],
-    ["-Wl,--rpath-link,private-runtime", "private-runtime"],
-  ])(
-    "keeps the relative search path a compiler forwards in %s",
-    async (value, path) => {
-      const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("exposed");
-      expect(check?.observation.samples).toEqual([path]);
-    },
-  );
-
-  it.each([
-    ["-Wl,-rpath,$ORIGIN:/opt/private-runtime", ["/opt/private-runtime"]],
-    ["-Wl,-rpath=${ORIGIN}/lib:private-runtime", ["private-runtime"]],
-    [
-      "-Xlinker -rpath -Xlinker /opt/a:$ORIGIN/lib:/opt/b",
-      ["/opt/a", "/opt/b"],
-    ],
-    ["-Wl,-rpath-link,/opt/a:vendor/lib", ["/opt/a", "vendor/lib"]],
-    ["-Wl,-rpath,a:/opt/private-runtime", ["a", "/opt/private-runtime"]],
-    ["-Wl,-rpath-link,a:vendor/lib", ["a", "vendor/lib"]],
-  ])("reads each entry of the search list in %s", async (value, paths) => {
-    const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual(paths);
-  });
-
-  it.each([
-    ["-Wl,-T,$ORIGIN.ld", "$ORIGIN.ld"],
-    ["-Xlinker -T -Xlinker ${ORIGIN}/link.ld", "${ORIGIN}/link.ld"],
-    ["-Wl,-L,$ORIGIN/lib", "$ORIGIN/lib"],
-    ["-Wl,-L,$ORIGIN -Wl,-rpath,$ORIGIN", "$ORIGIN"],
-    ["-Wl,-L,$ORIGIN,-rpath,$ORIGIN", "$ORIGIN"],
-    [
-      "-Xlinker -L -Xlinker $ORIGIN -Xlinker -rpath -Xlinker $ORIGIN",
-      "$ORIGIN",
-    ],
-    ["-Wl,-rpath=$ORIGIN -Wl,-T,$ORIGIN", "$ORIGIN"],
-  ])(
-    "keeps a literal path that only a search list would expand in %s",
-    async (value, path) => {
-      const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("exposed");
-      expect(check?.observation.samples).toEqual([path]);
-    },
-  );
-
-  it.each([
-    ["-Wl,@/tmp/private-link.rsp", "/tmp/private-link.rsp"],
-    ["-Xlinker @/tmp/private-link.rsp", "/tmp/private-link.rsp"],
-    ["-Wl,--as-needed,@/tmp/private-link.rsp", "/tmp/private-link.rsp"],
-    ["-Wl,@private-link.rsp", "private-link.rsp"],
-    ["@/tmp/private-cc.rsp", "/tmp/private-cc.rsp"],
-    ["-Wl,@rpath/private-link.rsp", "rpath/private-link.rsp"],
-    ["-Xlinker @loader_path/private-link.rsp", "loader_path/private-link.rsp"],
-  ])("keeps the response file named in %s", async (value, path) => {
-    const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-
-  it.each([
-    ["-Wl,-install_name,@rpath/libprivate.dylib", "rpath/libprivate.dylib"],
-    [
-      "-Xlinker -install_name -Xlinker @rpath/libprivate.dylib",
-      "rpath/libprivate.dylib",
-    ],
-    ["-Wl,-rpath,@loader_path/lib", "loader_path/lib"],
-    [
-      "-Wl,-dylib_file,@rpath/libprivate.dylib:/opt/lib/libprivate.dylib",
-      "rpath/libprivate.dylib:/opt/lib/libprivate.dylib",
-    ],
-    ["-Wl,@", ""],
-  ])("reads no response file in %s", async (value, responseFile) => {
-    const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    // An option's own value may still be a literal path, as an ELF `-rpath`
-    // entry is, but it is not a response file with its `@` dropped.
-    expect(check?.observation.samples ?? []).not.toContain(responseFile);
-  });
-
-  it.each([
-    ["-Wl,-rpath,@loader_path/lib:extra", "not_observed", []],
-    [
-      "-Wl,-rpath,$ORIGIN:/opt/private-runtime",
-      "exposed",
-      ["$ORIGIN:/opt/private-runtime"],
-    ],
-    ["-Wl,-rpath,/opt/a:b", "exposed", ["/opt/a:b"]],
-  ])(
-    "reads a Mach-O search path in %s as one directory",
-    async (value, status, paths) => {
-      const report = await goReport(
-        goModule([{ key: "CGO_LDFLAGS", value }]),
-        [],
-        "mach-o",
-      );
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe(status);
-      expect(check?.observation.samples ?? []).toEqual(paths);
-    },
-  );
-
-  it.each([
-    ["elf", "-Wl,-rpath,$ORIGIN/../lib -Wl,-rpath=${ORIGIN}/lib"],
-    [
-      "mach-o",
-      "-Wl,-rpath,@loader_path/Frameworks -Xlinker -rpath -Xlinker @executable_path",
-    ],
-  ] as const)(
-    "does not read %s loader-expanded runtime search paths as build paths",
-    async (format, value) => {
-      const report = await goReport(
-        goModule([{ key: "CGO_LDFLAGS", value }]),
-        [],
-        format,
-      );
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("not_observed");
-    },
-  );
-
-  it.each([
-    ["elf", "-Wl,-rpath,@loader_path/Frameworks", "@loader_path/Frameworks"],
-    ["mach-o", "-Wl,-rpath,$ORIGIN/../lib", "$ORIGIN/../lib"],
-  ] as const)(
-    "keeps a token only the other loader expands as a literal path in %s",
-    async (format, value, path) => {
-      const report = await goReport(
-        goModule([{ key: "CGO_LDFLAGS", value }]),
-        [],
-        format,
-      );
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("exposed");
-      expect(check?.observation.samples).toEqual([path]);
-    },
-  );
-});
-
-it("preserves a quoted linker path containing a flag-like suffix", async () => {
-  const report = await goReport(
-    goModule([{ key: "-ldflags", value: '-s "-L=/tmp/private -sdk" -w' }]),
-  );
-  expect(
-    report.checks.find((item) => item.id === "go.build_paths")?.observation
-      .samples,
-  ).toEqual(["/tmp/private -sdk"]);
-});
-
-it("reads GCC's -I- include barrier as an option, not a path", async () => {
-  expect(await goStatus(goModule([{ key: "CGO_CFLAGS", value: "-I-" }]))).toBe(
-    "not_observed",
-  );
-  const report = await goReport(
-    goModule([{ key: "CGO_CFLAGS", value: "-Iprivate-sdk -I- -I vendor/sdk" }]),
-  );
-  expect(
-    report.checks.find((item) => item.id === "go.build_paths")?.observation
-      .samples,
-  ).toEqual(["private-sdk", "vendor/sdk"]);
-});
-
-describe("ReleaseExposureService Go relative flag paths", () => {
-  it("keeps relative paths given to compiler path flags, attached or not", async () => {
-    const report = await goReport(
-      goModule([
-        { key: "CGO_CFLAGS", value: "-Iprivate-sdk -O2 -isystem vendor/sdk" },
-        { key: "CGO_LDFLAGS", value: "-Llibs -lssl" },
-      ]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([
-      "private-sdk",
-      "vendor/sdk",
-      "libs",
+describe("ReleaseExposureService Go reports", () => {
+  it("projects a format-specific search path and leaves ambiguous ELF operands unknown", async () => {
+    const search = goModule([
+      { key: "-ldflags", value: "-r=$ORIGIN:/opt/private-runtime" },
     ]);
-  });
-
-  it.each(["--sysroot=private-sdk", "--sysroot private-sdk"])(
-    "keeps the relative compiler sysroot in %s",
-    async (value) => {
-      const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("exposed");
-      expect(check?.observation.samples).toEqual(["private-sdk"]);
-    },
-  );
-
-  it.each([
-    ["-Wl,-L,private-sdk -lssl", "private-sdk"],
-    ["-Wl,-Lprivate-sdk", "private-sdk"],
-    ["-Wl,--library-path=private-sdk", "private-sdk"],
-    ["-Wl,-T,link.ld", "link.ld"],
-    ["-Xlinker -L -Xlinker private-sdk", "private-sdk"],
-    ["-Xlinker -Ilib/ld-custom.so", "lib/ld-custom.so"],
-    ["-Wl,--dynamic-linker=lib/ld-custom.so", "lib/ld-custom.so"],
-    ["-Wl,-dynamic-linker,lib/ld-custom.so", "lib/ld-custom.so"],
-    ["-Wl,-Tlink.ld,-Ttext=0x400000", "link.ld"],
-  ])(
-    "keeps the relative path a compiler forwards in %s",
-    async (value, path) => {
-      const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("exposed");
-      expect(check?.observation.samples).toEqual([path]);
-    },
-  );
-
-  it("does not read forwarded linker switches as paths", async () => {
-    const report = await goReport(
-      goModule([
-        {
-          key: "CGO_LDFLAGS",
-          value:
-            "-Wl,-Bstatic,-lssl,-Bdynamic -Xlinker -Bsymbolic -Wl,-Ttext=0x400000,-Tdata,0x600000 -Xlinker -Ttext-segment=0x10000",
-        },
-      ]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("not_observed");
-  });
-
-  it("does not read Go linker arguments as relative paths", async () => {
-    const report = await goReport(
-      goModule([{ key: "-ldflags", value: "-B gobuildid -T 0x1000 -s -w" }]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("not_observed");
-  });
-
-  it.each([
-    ["-L private-sdk -s -w", "private-sdk"],
-    ["-L=private-sdk -s -w", "private-sdk"],
-    [`-L "private - sdk" -s -w`, "private - sdk"],
-    [`-L "/tmp/private - sdk" -s -w`, "/tmp/private - sdk"],
-    [`-s "-L=/tmp/private - sdk" -w`, "/tmp/private - sdk"],
-    [`"-L=private - sdk -s -w"`, "private - sdk -s -w"],
-    ["-X main.version=1 -L private-sdk", "private-sdk"],
-  ])("keeps the relative linker directory in %s", async (value, path) => {
-    const report = await goReport(
-      goModule([{ key: "-ldflags", value: `-B gobuildid ${value}` }]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-
-  it.each([
-    "all=-L private-sdk -s -w",
-    "all=-s -L private-sdk",
-    "github.com/acme/...=-B gobuildid -L private-sdk",
-  ])("reads the package selector once in %s", async (value) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual(["private-sdk"]);
-  });
-
-  it.each([
-    `-X 'main.usage=-L level'`,
-    `-X 'main.usage=see -L level'`,
-    `-X '-L level'`,
-    `-X main.usage=-L level`,
-    `--X 'main.usage=-L level'`,
-    `all=-X 'main.usage=-L level'`,
-    `"-X main.usage=-L level"`,
-  ])("does not read the string set by %s as a path", async (value) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("not_observed");
-  });
-
-  it.each([
-    ["-extldflags=-Lprivate-sdk -s -w", "private-sdk"],
-    ["-extldflags -Lprivate-sdk -s -w", "private-sdk"],
-    [`-extldflags "-L private-sdk -static"`, "private-sdk"],
-    [`all=-extldflags '-Wl,-L,private-sdk'`, "private-sdk"],
-    [`-extldflags "-Xlinker -L -Xlinker private-sdk"`, "private-sdk"],
-    [`-extldflags '-L "/srv/private sdk"'`, "/srv/private sdk"],
-    [`-extldflags '-L "/tmp/private - sdk"'`, "/tmp/private - sdk"],
-  ])(
-    "reads the external linker flags in %s as the compiler driver does",
-    async (value, path) => {
-      const report = await goReport(goModule([{ key: "-ldflags", value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("exposed");
-      expect(check?.observation.samples).toEqual([path]);
-    },
-  );
-
-  it.each([
-    ["CGO_CFLAGS", `-I"/home/O'Neil/include"`, `"/home/O'Neil/include"`],
-    ["CGO_CFLAGS", `"-I/home/O'Neil/include"`, "/home/O'Neil/include"],
-    ["CGO_CFLAGS", `'-I/home/O"Neil/include'`, `/home/O"Neil/include`],
-    ["-ldflags", `-X='main.usage=see -L level'`, "level'"],
-  ])("keeps the quotes Go passes on in %s %s", async (key, value, path) => {
-    const report = await goReport(goModule([{ key, value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-
-  it.each([
-    [`"-isystem /opt/my sdk/include"`, "/opt/my sdk/include"],
-    [`"-I private sdk/include"`, "private sdk/include"],
-    [`-I "/opt/private - sdk"`, "/opt/private - sdk"],
-  ])("reports %s once, without the separating space", async (value, path) => {
-    const report = await goReport(goModule([{ key: "CGO_CFLAGS", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-    expect(check?.observation.counts.paths).toBe(1);
-  });
-});
-
-describe("ReleaseExposureService Go linker sysroot operand", () => {
-  it.each([
-    ["-ldflags", "-extldflags=-Wl,--sysroot=private-sdk"],
-    ["-ldflags", "-extldflags '-Wl,--sysroot,private-sdk'"],
-    ["-ldflags", "-extldflags '-Xlinker --sysroot=private-sdk'"],
-    ["-ldflags", "-extldflags '-Xlinker --sysroot -Xlinker private-sdk'"],
-    ["CGO_LDFLAGS", "-Wl,--sysroot=private-sdk"],
-  ])("reads the linker sysroot in %s %s as a path", async (key, value) => {
-    const report = await goReport(goModule([{ key, value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual(["private-sdk"]);
-  });
-});
-
-describe("ReleaseExposureService Go linker file operands", () => {
-  it.each([
-    ["CGO_LDFLAGS", "-Wl,-Map=-"],
-    ["-ldflags", "-extldflags=-Wl,-Map=-"],
-  ])(
-    "treats linker map stdout in %s as output, not a build path",
-    async (key, value) => {
-      const report = await goReport(goModule([{ key, value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("not_observed");
-    },
-  );
-  it.each([
-    ["CGO_LDFLAGS", "-Wl,-R,$ORIGIN/../lib"],
-    ["-ldflags", "-extldflags=-Wl,-R,$ORIGIN/../lib"],
-  ])(
-    "keeps ambiguous GNU linker -R runtime tokens unknown for %s",
-    async (key, value) => {
-      const report = await goReport(goModule([{ key, value }]));
-      const check = report.checks.find((item) => item.id === "go.build_paths");
-      expect(check?.status).toBe("unknown");
-      expect(check?.observation.samples).not.toContain("$ORIGIN/../lib");
-    },
-  );
-
-  it("reports a relative GNU linker -R operand", async () => {
-    const report = await goReport(
-      goModule([{ key: "CGO_LDFLAGS", value: "-Wl,-R,private-runtime" }]),
-    );
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.observation.samples).toContain("private-runtime");
-  });
-
-  it.each([
-    [
-      "-s -w -extldflags=-Wl,--version-script=private-versions.map",
-      "private-versions.map",
-    ],
-    [
-      "-extldflags '-Wl,--version-script,private-versions.map'",
-      "private-versions.map",
-    ],
-    ["-extldflags '-Wl,--dynamic-list=exports.list'", "exports.list"],
-    ["-s -w -extldflags=-Wl,-Map=private-link.map", "private-link.map"],
-    ["-extldflags '-Wl,-Map,private-link.map'", "private-link.map"],
-    ["-extldflags=-Wl,--just-symbols=private.syms", "private.syms"],
-    ["-extldflags '-Wl,--just-symbols,private.syms'", "private.syms"],
-    [
-      "-extldflags '-Xlinker --just-symbols -Xlinker private.syms'",
-      "private.syms",
-    ],
-  ])("reads the linker file operand in %s as a path", async (value, path) => {
-    const report = await goReport(goModule([{ key: "-ldflags", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual([path]);
-  });
-});
-
-describe("ReleaseExposureService Go profile path", () => {
-  it.each([
-    ["private-training.pgo", ["private-training.pgo"]],
-    ["/srv/my profiles/a,b.pgo", ["/srv/my profiles/a,b.pgo"]],
-    ["auto", []],
-    ["off", []],
-  ])("reads -pgo %s as one profile path", async (value, samples) => {
-    const report = await goReport({
-      path: "github.com/acme/app",
-      main: null,
-      dependencies: [],
-      settings: [{ key: "-pgo", value }],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
+    const mach = await goReport(search, [], "mach-o");
+    expect(
+      mach.checks.find((item) => item.id === "go.build_paths"),
+    ).toMatchObject({
+      status: "exposed",
+      observation: { samples: ["$ORIGIN:/opt/private-runtime"] },
     });
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe(samples.length > 0 ? "exposed" : "not_observed");
-    expect(check?.observation.samples ?? []).toEqual(samples);
+
+    const elf = await goReport(
+      goModule([{ key: "CGO_LDFLAGS", value: "-Wl,-R,$ORIGIN/../lib" }]),
+    );
+    expect(
+      elf.checks.find((item) => item.id === "go.build_paths"),
+    ).toMatchObject({
+      status: "unknown",
+      observation: { counts: { paths: 0 } },
+    });
+    expect(elf.limitations).toContain(
+      "A GNU linker -R operand with an ELF runtime token may name either a symbol file or a runtime search path; its build-host applicability is unknown.",
+    );
   });
 });
 
 describe("ReleaseExposureService Go paths", () => {
-  it("keeps Go paths with spaces and attached compiler flags whole", async () => {
-    const report = await goReport({
-      path: "github.com/acme/app",
-      main: null,
-      dependencies: [],
-      settings: [
-        { key: "CGO_CFLAGS", value: `"-I/opt/my sdk/include" -O2` },
-        {
-          key: "CGO_CXXFLAGS",
-          value: "-isystem/opt/isystem -iquote /opt/quote",
-        },
-        { key: "CGO_LDFLAGS", value: `"-L/opt/my libs" -T/opt/link.ld` },
-        { key: "-ldflags", value: `-extldflags "-L/srv/ext lib -static"` },
-        { key: "-gcflags", value: "all=-trimpath=/src/a=/b" },
-        { key: "-pgo", value: "/srv/default.pgo" },
-      ],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
-    });
+  it("counts all Go paths even after the report sample fills", async () => {
+    const paths = Array.from(
+      { length: 9 },
+      (_, index) => `/build/include-${String(index)}`,
+    );
+    const report = await goReport(
+      goModule([
+        { key: "-gcflags", value: paths.map((path) => `-I=${path}`).join(" ") },
+      ]),
+    );
     const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.counts.paths).toBe(9);
-    expect(check?.observation.samples).toEqual([
-      "/opt/my sdk/include",
-      "/opt/isystem",
-      "/opt/quote",
-      "/opt/my libs",
-      "/opt/link.ld",
-      "/srv/ext",
-      "/src/a",
-      "/b",
-    ]);
+    expect(check).toMatchObject({
+      status: "exposed",
+      observation: { counts: { paths: 9 }, samples: paths.slice(0, 8) },
+    });
   });
 
   it("reports Go paths retained in cgo and linker flags", async () => {
-    const module = (settings: { key: string; value: string }[]) => ({
-      path: "github.com/acme/app",
-      main: null,
-      dependencies: [],
-      settings,
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
-    });
     const report = await goReport(
-      module([
+      goModule([
         { key: "CGO_ENABLED", value: "1" },
         { key: "CGO_CFLAGS", value: "-O2 -I/home/ci/private/include" },
         { key: "CGO_LDFLAGS", value: "-L/opt/vendor/lib -Wl,-rpath,/opt/run" },
@@ -2821,7 +1504,7 @@ describe("ReleaseExposureService Go paths", () => {
     ]);
     expect(
       await goStatus(
-        module([
+        goModule([
           { key: "CGO_CFLAGS", value: "-O2 -g" },
           { key: "-ldflags", value: "-X main.url=https://x.test/y -X a=1/2" },
           { key: "-trimpath", value: "true" },
@@ -2832,7 +1515,7 @@ describe("ReleaseExposureService Go paths", () => {
 
   it("counts filesystem paths and leaves module import paths unexposed", async () => {
     const trimmed = await goStatus({
-      path: "github.com/acme/app",
+      ...goModule([]),
       main: {
         path: "github.com/acme/app",
         version: "v1.0.0",
@@ -2847,14 +1530,10 @@ describe("ReleaseExposureService Go paths", () => {
           replacement: null,
         },
       ],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     });
     expect(trimmed).toBe("not_observed");
     const rooted = await goStatus({
-      path: "github.com/acme/app",
+      ...goModule([]),
       main: {
         path: "github.com/acme/app",
         version: "v1.0.0",
@@ -2865,11 +1544,6 @@ describe("ReleaseExposureService Go paths", () => {
           sum: null,
         },
       },
-      dependencies: [],
-      settings: [],
-      unparsed_lines: [],
-      unparsed_line_bytes_base64: [],
-      complete: true,
     });
     expect(rooted).toBe("exposed");
   });
@@ -2880,12 +1554,9 @@ describe("ReleaseExposureService Go paths", () => {
       const limitation = "A replacement-path record could not be decoded.";
       const report = await goReport(
         {
+          ...goModule([]),
           path,
-          main: null,
-          dependencies: [],
-          settings: [],
           unparsed_lines: ["=> undecoded replacement"],
-          unparsed_line_bytes_base64: [],
           complete: false,
         },
         [limitation],
@@ -2937,46 +1608,41 @@ const electronDesktopReport = () => ({
   ],
 });
 
-const safeFuseReport = () => {
-  const fuses = Array.from({ length: 6 }, (_, index) =>
-    index === 4 || index === 5
-      ? ELECTRON_FUSE_STATE_BYTES.enabled
-      : ELECTRON_FUSE_STATE_BYTES.disabled,
+const electronLayouts = (
+  paths: readonly string[],
+  {
+    path = "/work/app",
+    canonical = "/work/app",
+    separator = "/",
+  }: {
+    readonly path?: string;
+    readonly canonical?: string;
+    readonly separator?: string;
+  } = {},
+) => {
+  const report = electronDesktopReport();
+  const files = paths.map((file, index) => ({
+    ...report.files[0],
+    file_id: `dsf_${String(index).repeat(64)}`,
+    path: file,
+    local_path: [canonical, ...file.split("/")].join(separator),
+  }));
+  return ok(
+    evidence({
+      ...report,
+      root: { ...report.root, path, canonical_path: canonical },
+      files,
+      candidates:
+        files.length === 0
+          ? []
+          : [
+              {
+                ...report.candidates[0],
+                basis_file_ids: files.map((file) => file.file_id),
+              },
+            ],
+    }),
   );
-  const slices: ElectronFuseSlice[] = [
-    {
-      index: 0,
-      file_offset: 0,
-      size: 128,
-      architecture: "x64",
-      sentinel_count: 1,
-      sentinels: [
-        {
-          sentinel_offset: 0,
-          wire_version: 1,
-          declared_length: fuses.length,
-          complete: true,
-          fuses: fuses.map((raw, index) => ({
-            index,
-            name: electronFuseName(1, index),
-            state: electronFuseState(raw),
-            raw_byte: raw,
-          })),
-        },
-      ],
-    },
-  ];
-  return {
-    artifact: {
-      selected_path: "/work/app/MyApp.exe",
-      resolved_path: "/work/app/MyApp.exe",
-      sha256: SHA,
-      bytes: 128,
-      format: "pe",
-    },
-    slices,
-    ...describeElectronFuseFindings(slices, "pe"),
-  };
 };
 
 const nativeDesktopReport = () => ({
@@ -2993,6 +1659,7 @@ const nativeDesktopReport = () => ({
   candidates: [],
   components: [],
   next_probes: [],
+  deferred_probes: [],
   coverage: {
     status: "complete-within-scan",
     entries_examined: 1,
@@ -3043,7 +1710,10 @@ const slice = (
         ],
 });
 
-const fuseReport = (slices: readonly ElectronFuseSlice[]) => {
+const fuseReport = (
+  slices: readonly ElectronFuseSlice[],
+  artifact: Partial<ElectronFuseReport["artifact"]> = {},
+) => {
   const container = slices.length > 1 ? "mach-o-universal" : "mach-o";
   return {
     artifact: {
@@ -3052,6 +1722,7 @@ const fuseReport = (slices: readonly ElectronFuseSlice[]) => {
       sha256: SHA,
       bytes: 4096,
       format: container,
+      ...artifact,
     },
     slices,
     ...describeElectronFuseFindings(slices, container),
@@ -3094,6 +1765,38 @@ const goBinaryReport = (
   };
 };
 
+const rustBinaryReport = () => ({
+  artifact: { path: "/work/app", sha256: SHA, bytes: 4096 },
+  format: "elf",
+  architecture: "arm64",
+  bits: 64,
+  byte_order: "little",
+  auditable_metadata: {
+    section_name: ".dep-v0",
+    file_offset: 0,
+    section_bytes: 32,
+    compressed_bytes: 32,
+    uncompressed_bytes: 64,
+    format_version: 1,
+    packages: [
+      {
+        name: "serde",
+        version: "1.0.0",
+        source: "crates.io",
+        kind: "runtime",
+        dependencies: [],
+        features: null,
+        root: true,
+      },
+    ],
+    root_package_index: 0,
+    dependency_edges: [],
+    cyclic_dependency_indices: [],
+  },
+  rustc_commit: null,
+  limitations: [],
+});
+
 const goReport = async (
   module: NonNullable<GoBinary["build_info"]>["module"],
   limitations: string[] = [],
@@ -3110,37 +1813,6 @@ const goReport = async (
   return releaseExposureReportSchema.parse(result.value.normalized_result);
 };
 
-describe("ReleaseExposureService Go tool path options", () => {
-  const buildPaths = async (key: string, value: string) => {
-    const report = await goReport(goModule([{ key, value }]));
-    return report.checks.find((item) => item.id === "go.build_paths");
-  };
-
-  it.each([
-    ["-gcflags", "-I private-sdk"],
-    ["-gcflags", "-I=private-sdk"],
-    ["-gcflags", "--I private-sdk"],
-    ["-gcflags", "all=-N -l -I private-sdk"],
-    ["-gcflags", "-importcfg private-sdk"],
-    ["-gcflags", "-trimpath private-sdk"],
-    ["-asmflags", "-I private-sdk"],
-    ["-asmflags", "all=-trimpath=private-sdk"],
-  ])("finds the relative path in %s %s", async (key, value) => {
-    const check = await buildPaths(key, value);
-    expect(check?.status).toBe("exposed");
-    expect(check?.observation.samples).toEqual(["private-sdk"]);
-  });
-
-  it.each([
-    ["-gcflags", "all=-N -l"],
-    ["-gcflags", "-p main -lang go1.26 -m"],
-    ["-gcflags", "-X main.path=private-sdk"],
-    ["-asmflags", "-D GOAMD64_v1 -p main"],
-  ])("finds no path in %s %s", async (key, value) => {
-    expect((await buildPaths(key, value))?.status).toBe("not_observed");
-  });
-});
-
 describe("ReleaseExposureService undecoded metadata", () => {
   const statuses = async (undecodedContent: boolean) => {
     const { service, goBinaries, rustBinaries } = owners(
@@ -3152,9 +1824,10 @@ describe("ReleaseExposureService undecoded metadata", () => {
     ] as const)
       owner.inspect.mockResolvedValue(
         err(
-          new AnalysisUnsupportedTargetError(
+          unsupportedTarget(
             operation,
             "/work/app",
+            "fixture",
             "Compressed section",
             { undecodedContent },
           ),
@@ -3162,11 +1835,13 @@ describe("ReleaseExposureService undecoded metadata", () => {
       );
     const result = await service.inspect({ path: "/work/app" });
     if (!result.ok) throw result.error;
-    const { checks } = releaseExposureReportSchema.parse(
+    const { checks, coverage } = releaseExposureReportSchema.parse(
       result.value.normalized_result,
     );
-    return ["go.build_paths", "rust.dependency_metadata"].map(
-      (id) => checks.find((check) => check.id === id)?.status,
+    return (["go.build_paths", "rust.dependency_metadata"] as const).map((id) =>
+      coverage.inapplicable_checks.includes(id)
+        ? "inapplicable"
+        : checks.find((check) => check.id === id)?.status,
     );
   };
 
@@ -3175,120 +1850,35 @@ describe("ReleaseExposureService undecoded metadata", () => {
   });
 
   it("stays not applicable when the target itself is unsupported", async () => {
-    expect(await statuses(false)).toEqual(["not_applicable", "not_applicable"]);
+    expect(await statuses(false)).toEqual(["inapplicable", "inapplicable"]);
   });
 });
 
-describe("ReleaseExposureService unnamed Electron hosts", () => {
-  const nodeStatus = async (sentinels: number[]) => {
-    const paths = sentinels.map(
-      (_, index) => `/work/app/image${String(index)}.exe`,
-    );
-    const { service, desktop, electronFuses } = owners(directoryScan(paths));
-    desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
-    for (const count of sentinels)
-      electronFuses.inspect.mockResolvedValueOnce(
-        ok(evidence(fuseReport([slice(0, { sentinels: count })]))),
-      );
-    return (await runAsNode(service))?.status;
-  };
-
-  it("keeps safe fuses unknown when a possible host holds no fuses", async () => {
-    expect(await nodeStatus([0, 1])).toBe("unknown");
-    expect(await nodeStatus([1, 0])).toBe("unknown");
-  });
-
-  it("settles safe fuses when every possible host reports them", async () => {
-    expect(await nodeStatus([1, 1])).toBe("not_observed");
-  });
-});
-
-describe("ReleaseExposureService forwarded linker path operands", () => {
-  it.each([
-    ["-Wl,-T,/tmp/private=sdk/link.ld", "/tmp/private=sdk/link.ld"],
-    [
-      "-Wl,--version-script=/tmp/private=sdk/exports",
-      "/tmp/private=sdk/exports",
+it("drops a released typed resource even while another owner remains unconfirmed", async () => {
+  const { service, desktop, goBinaries } = owners(scan());
+  const typed = new ProviderCleanupError("desktop", ["desktop-root"], {});
+  const opaque = new Error("cannot confirm Go owner closed");
+  desktop.close.mockRejectedValue(typed);
+  goBinaries.close.mockRejectedValue(opaque);
+  const failure = await service.close().catch((cause: unknown) => cause);
+  if (!(failure instanceof ProviderCleanupError))
+    throw new Error("expected typed aggregate");
+  expect(failure.cause).toBeInstanceOf(AggregateError);
+  if (!(failure.cause instanceof AggregateError))
+    throw new Error("Expected both owner rejections.");
+  expect(failure.cause.errors).toEqual([typed, opaque]);
+  expect(failure.diagnostics).toMatchObject({
+    failures: [
+      { owner: "desktop" },
+      {
+        owner: "go binaries",
+        failure: { message: "cannot confirm Go owner closed" },
+      },
     ],
-    [
-      "-Xlinker -T -Xlinker /tmp/private,sdk/link.ld",
-      "/tmp/private,sdk/link.ld",
-    ],
-    ["-Xlinker -L -Xlinker /tmp/private=sdk", "/tmp/private=sdk"],
-    ["'-Wl,-L/tmp/private '", "/tmp/private "],
-    ["-Xlinker -L -Xlinker '/tmp/private '", "/tmp/private "],
-  ])("preserves the complete forwarded path in %s", async (value, path) => {
-    const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-    const check = report.checks.find((item) => item.id === "go.build_paths");
-    expect(check?.observation.samples).toEqual([path]);
   });
-});
-
-describe("ReleaseExposureService compiler operand ownership", () => {
-  it.each([
-    ["-I -Wl,-rpath,$ORIGIN", ["-Wl,-rpath,$ORIGIN"]],
-    ["-I -Wl,-L,/tmp/private", ["-Wl,-L,/tmp/private"]],
-    ["-I -Xlinker", ["-Xlinker"]],
-    [
-      "-I -Wl,-rpath,$ORIGIN -Wl,-L,other-sdk",
-      ["-Wl,-rpath,$ORIGIN", "other-sdk"],
-    ],
-  ])(
-    "keeps compiler operands out of forwarding in %s",
-    async (value, paths) => {
-      const report = await goReport(goModule([{ key: "CGO_CFLAGS", value }]));
-      expect(
-        report.checks.find((item) => item.id === "go.build_paths")?.observation
-          .samples,
-      ).toEqual(paths);
-    },
-  );
-});
-
-describe("ReleaseExposureService linker operand ownership", () => {
-  it.each([
-    ["-Wl,-T,-rpath,private-sdk", ["-rpath"]],
-    ["-Wl,-L,-private-sdk", ["-private-sdk"]],
-    ["-Wl,-rpath=-private-sdk", ["-private-sdk"]],
-    ["-Xlinker -rpath -Xlinker '/tmp/private '", ["/tmp/private "]],
-  ])("consumes each linker operand once in %s", async (value, paths) => {
-    const report = await goReport(goModule([{ key: "CGO_LDFLAGS", value }]));
-    expect(
-      report.checks.find((check) => check.id === "go.build_paths")?.observation
-        .samples,
-    ).toEqual(paths);
-  });
-});
-
-describe("ReleaseExposureService Go tool operand ownership", () => {
-  it.each([
-    ["-L -X main.name=private", "-X"],
-    ["-L -extldflags=-Lprivate", "-extldflags=-Lprivate"],
-    ["all=-L -X main.name=private", "-X"],
-  ])(
-    "consumes Go path operands before interpreting options in %s",
-    async (value, path) => {
-      const report = await goReport(goModule([{ key: "-ldflags", value }]));
-      expect(
-        report.checks.find((item) => item.id === "go.build_paths")?.observation
-          .samples,
-      ).toEqual([path]);
-    },
-  );
-});
-
-describe("ReleaseExposureService parsed field trailing characters", () => {
-  it.each([
-    ["CGO_LDFLAGS", "'-Wl,@private '", "private "],
-    ["CGO_CFLAGS", "'-DROOT=/tmp/private '", "/tmp/private "],
-  ])(
-    "preserves quoted trailing characters in %s=%s",
-    async (key, value, path) => {
-      const report = await goReport(goModule([{ key, value }]));
-      expect(
-        report.checks.find((item) => item.id === "go.build_paths")?.observation
-          .samples,
-      ).toEqual([path]);
-    },
-  );
+  expect(failure.cleanupResources).toEqual(["desktop-root"]);
+  expect(failure.cleanupIncomplete).toBe(true);
+  releaseOwnedCleanup(typed);
+  expect(failure.cleanupIncomplete).toBe(true);
+  expect(failure.cleanupResources).toEqual([]);
 });

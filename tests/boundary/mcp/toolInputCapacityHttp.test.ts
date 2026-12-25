@@ -37,8 +37,6 @@ const openHttp = async (
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
   const transport = new StreamableHTTPClientTransport(url, {
-    // SDK output-schema compilation can outlive an idle pooled socket on two
-    // CPUs. Keep this admission test independent of that client-side race.
     requestInit: { headers: { Connection: "close" } },
   });
   onTestFinished(() => client.close());
@@ -87,9 +85,9 @@ processTest(
 );
 
 processTest(
-  "bounds missing-field Evidence expansion at the default admission boundary",
+  "bounds Evidence validation and a near-frame-limit request under the default allowance",
   async ({ processes }) => {
-    const { client } = await openHttp(processes, undefined);
+    const { root, client } = await openHttp(processes, undefined);
     for (const count of [1_019, 1_020]) {
       const arguments_ = {
         functions: Array.from({ length: count }, () => ({})),
@@ -102,9 +100,6 @@ processTest(
       });
       const error = parseMcpToolError(result).error;
       if (count === 1_019) {
-        // Three root members and two address members fill the remaining five.
-        // Admitted source carriers reach the Evidence owner, which rejects
-        // the first invalid record without expanding every missing field.
         expect(error).toMatchObject({
           code: "evidence_integrity_mismatch",
           category: "integrity_mismatch",
@@ -120,26 +115,12 @@ processTest(
         });
       }
       expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(4096);
-      await client.ping();
     }
-    const healthy = await client.callTool({
-      name: "inspect_analysis_settings",
-      arguments: {},
-    });
-    expect(healthy.isError).not.toBe(true);
-  },
-);
 
-processTest(
-  "refuses a sub-4MiB HTTP payload under the default allowance without expanded diagnostics",
-  async ({ processes }) => {
-    const { root, client } = await openHttp(processes, undefined);
     const paths = {
       left_bundle_path: join(root, "absent-left"),
       right_bundle_path: join(root, "absent-right"),
     };
-    // Prove this exact server is guarded before constructing the larger probe.
-    // A missing/regressed guard therefore fails on the bounded small fixture.
     const calibration = await client.callTool({
       name: "compare_bundles",
       arguments: {

@@ -10,10 +10,8 @@ import {
   bindProcessInspectionCancellations,
   retainProcessInspectionCleanup,
 } from "../../providers/OwnedCommandCleanup.js";
-import {
-  projectAnalysisError,
-  type AnalysisErrorProjection,
-} from "../../domain/analysisErrorProjection.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { err, ok, type Result } from "../../domain/result.js";
 import {
   unretainedOpenedDirectories,
   unretainedOpenedLimitation,
@@ -22,6 +20,7 @@ import {
   checkpointTaken,
   type DesktopApplicationCapture,
   type DesktopCaptureEvent,
+  type DesktopCheckpoint,
   type DesktopSession,
 } from "../../domain/desktop/desktopCapture.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
@@ -59,7 +58,6 @@ import { retainSigningKeys } from "./DesktopSigningKeys.js";
 
 const POLL_INTERVAL_MS = 500;
 
-/** What the caller asked to capture, after CLI parsing. */
 export interface DesktopCaptureRequest {
   readonly libraryPolicy?: DesktopLibraryPolicyInput;
   readonly desktopEntry: string | undefined;
@@ -72,32 +70,21 @@ export interface DesktopCaptureRequest {
   readonly maxEntries: number;
   readonly maxFileBytes: number;
   readonly maxContentBytes: number;
-  /** The absolute path of the `.deb` file the application was installed from; only its facts are recorded. */
   readonly packageFile: string | undefined;
 }
 
-/** Host facilities the capture reads, replaceable in tests. */
 export interface DesktopCaptureHost {
   readonly platform: NodeJS.Platform;
   readonly environment: NodeJS.ProcessEnv;
-  /** Directory relative executables and paths are resolved from. */
   readonly callerDirectory: string;
-  /** The desktop provider's observers, session runner and content store. */
   readonly desktop: DesktopCaptureProvider;
   readonly nextRequest: () => SessionRequest | undefined;
-  /** Progress text, with the event a driver waits on when there is one. */
   readonly report: (
     message: string,
     event?: DesktopCaptureEvent,
   ) => Promise<void>;
 }
 
-/** Safe failure returned to the CLI adapter. */
-export interface DesktopCaptureErrorOutput extends AnalysisErrorProjection {
-  readonly error: "Desktop capture failed";
-}
-
-/** The host's name and the user's, each left out when the system cannot say, as for a user with no passwd entry. */
 const hostIdentity = (): { hostname?: string; user?: string } => {
   const name = hostname();
   let user: string | undefined;
@@ -199,7 +186,6 @@ const captureEvidence = (
     limitations: capture.limitations,
   });
 
-/** Admit the application and the output folder before writing or launching. */
 const admit = async (
   request: DesktopCaptureRequest,
   host: DesktopCaptureHost,
@@ -216,7 +202,8 @@ const admit = async (
     signal,
   );
   if (!inspected.ok) throw applicationRefusal(inspected.error);
-  const { inventory, limitations, signingKeys } = inspected.value;
+  const { inventory, envProgramIndex, limitations, signingKeys } =
+    inspected.value;
   const windows = host.desktop.observeWindows(xprop, host.environment);
   const windowMatching = applicationWindowMatching(inventory);
   const running = await host.desktop.runningApplicationWindows(
@@ -240,6 +227,7 @@ const admit = async (
     home: await canonicalCallerPath(home),
     output: prepared.path,
     inventory,
+    envProgramIndex,
     limitations,
     signingKeys,
     windows,
@@ -249,7 +237,6 @@ const admit = async (
 
 type Admitted = Awaited<ReturnType<typeof admit>>;
 
-/** Record the baseline, run the session and assemble its Evidence. */
 const recordCapture = async (
   request: DesktopCaptureRequest,
   host: DesktopCaptureHost,
@@ -269,9 +256,15 @@ const recordCapture = async (
     store,
   );
   const recorder = new CheckpointRecorder(scope, store, host.desktop.walkHome);
-  const acknowledge = async (titles: readonly string[] = []) => {
-    const taken = recorder.checkpoints.at(-1);
-    if (taken === undefined) return;
+  let committedOmissions = 0;
+  const recordCheckpoint = async (
+    name: string,
+    trigger: DesktopCheckpoint["trigger"],
+    atMs: number,
+    titles: readonly string[] = [],
+  ) => {
+    const taken = await recorder.record(name, trigger, atMs, signal);
+    committedOmissions = store.omissions.length;
     const event = checkpointTaken(
       taken,
       home,
@@ -284,11 +277,13 @@ const recordCapture = async (
     );
   };
   await host.report("Recording the starting state.");
-  await recorder.record("baseline", "baseline", 0, signal);
-  await acknowledge();
+  await recordCheckpoint("baseline", "baseline", 0);
   await host.report(`Launching ${inventory.argv.join(" ")}.`);
   const outcome = await host.desktop.runSession({
     argv: inventory.argv,
+    ...(admitted.envProgramIndex === undefined
+      ? {}
+      : { envProgramIndex: admitted.envProgramIndex }),
     workingDirectory: inventory.working_directory,
     environment: host.environment,
     windows: admitted.windows,
@@ -300,8 +295,7 @@ const recordCapture = async (
     checkpoint: async (name, trigger, atMs, seen) => {
       await host.report(`Recording checkpoint ${name}.`);
       recorder.openedFiles = seen.openedFiles;
-      await recorder.record(name, trigger, atMs, signal);
-      await acknowledge(seen.titles);
+      await recordCheckpoint(name, trigger, atMs, seen.titles);
     },
     report: host.report,
     signal,
@@ -331,7 +325,7 @@ const recordCapture = async (
       checkpoints: recorder.checkpoints,
       content_files: store.files,
       content_bytes: store.bytes,
-      omitted_content: [...store.omissions],
+      omitted_content: store.omissions.slice(0, committedOmissions),
       unretained_opened_directories: [...unretained],
     },
     limitations: [
@@ -373,7 +367,6 @@ const runCapture = async (
     );
     published = await captureFile.publish(recorded.evidence);
   } catch (cause: unknown) {
-    // Adopt inspection cleanup before the capture's existing store close retries it.
     const primary =
       cause instanceof DesktopSessionCleanupError ? cause.primary : cause;
     const projected = projectFailure(primary, undefined);
@@ -381,7 +374,6 @@ const runCapture = async (
     const cleanupInspections = inspections.filter(
       (inspection) => processInspectionCleanupFailures(inspection).length > 0,
     );
-    // The supervisor owns every cleanup-bearing fact in this explicit source vector.
     const sessionOwnsInspection =
       cause instanceof DesktopSessionCleanupError &&
       cleanupInspections.length > 0 &&
@@ -407,7 +399,6 @@ const runCapture = async (
       cause instanceof DesktopSessionCleanupError
         ? cause.cleanup
         : recorded?.unreleased;
-    // Nothing was published, so a failure or cancellation removes what was written.
     throw failedCaptureError(
       sessionCleanup === undefined
         ? failure
@@ -426,22 +417,14 @@ const runCapture = async (
   return evidence;
 };
 
-/**
- * Capture one desktop application session and return its Evidence or a
- * projected failure. A cancellation after launch still returns the
- * checkpoints already recorded, with end reason `cancelled`.
- */
 export const captureDesktopApplication = async (
   request: DesktopCaptureRequest,
   host: DesktopCaptureHost,
   signal?: AbortSignal,
-): Promise<Evidence | DesktopCaptureErrorOutput> => {
+): Promise<Result<Evidence, AnalysisError>> => {
   try {
-    return await runCapture(request, host, signal);
+    return ok(await runCapture(request, host, signal));
   } catch (cause: unknown) {
-    return {
-      error: "Desktop capture failed",
-      ...projectAnalysisError(projectFailure(cause, signal)),
-    };
+    return err(projectFailure(cause, signal));
   }
 };

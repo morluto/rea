@@ -11,8 +11,12 @@ rea inspect-playwright-trace /absolute/trace.zip --detail summary \
 ```
 
 MCP defaults to a compact summary and retains complete supported Evidence.
-CLI defaults to complete delivery; summary and selected pages require an absent
-`--evidence_output` destination, so later queries can read the original parent.
+The CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` for the full result inline. `--detail summary` and selected pages
+require `--evidence_output` with a new file path. REA refuses to overwrite
+an existing bundle.
 
 ```json
 {
@@ -30,9 +34,36 @@ CLI defaults to complete delivery; summary and selected pages require an absent
 }
 ```
 
-`view` takes precedence over `detail`. The retained parent can be queried with
-`inspect_analysis_view`; CLI can use the same request against an exported
-Evidence bundle with `inspect-analysis-view`.
+On MCP, `view` takes precedence over `detail`. To query the retained parent
+with `inspect_analysis_view`, reuse the `view` object and replace the trace
+`path` with a `source` of kind `retained-evidence` and the returned
+`normalized_result.parent_evidence_id` as its `evidence_id`.
+
+On the CLI, combining `--view` with `--detail complete` returns
+`invalid_request` even with a fresh output path. To get a page and save
+the complete supported Evidence in one pass, supply the inner view
+object with summary delivery.
+
+```sh
+rea inspect-playwright-trace trace.zip --detail summary \
+  --evidence_output /absolute/network.bundle.json \
+  --view '{"kind":"playwright-trace","collection":"events","kinds":["network"],"fields":["method","url","status"],"limit":10}' --json
+```
+
+Read the selected rows at `summary.normalized_result.items`. When querying
+the saved bundle with `inspect-analysis-view`, the same rows appear at
+`normalized_result.items` without the outer `summary` key.
+
+On the CLI, use an `evidence-file` source pointing to the bundle saved above.
+This reads the network events even if the original ZIP has moved:
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind": "evidence-file", "path": "/absolute/network.bundle.json"},
+  "view": {"kind": "playwright-trace", "collection": "events", "kinds": ["network"],
+           "fields": ["method", "url", "status"], "limit": 10}
+}' --json
+```
 
 ## Facts, selection and text
 
@@ -48,13 +79,17 @@ The `playwright-trace` view offers:
 
 An omitted filter selects all retained rows; an explicit empty filter selects
 none. Minimal event rows keep event/stream IDs, source member/line, producer
-ordinal, kind and credential-redaction status. Page exhaustion describes only
+ordinal, kind and credential-redaction status. The 1 MiB projection budget
+can shorten a row page. Continue at `coverage.next_offset` with the same
+filters and fields. If one row cannot fit, select fewer fields or read its
+text through `event-text`. Page exhaustion describes only
 the selected facts and never establishes complete recording coverage.
 
 Default event pages return at most 256 UTF-16 code units in `text_preview`,
-with explicit text coverage. Continue from that preview's `next_offset` using
-`collection: "event-text"`, its `event_id`, `offset`, and a character `limit`
-(default 2,048). Character offsets do not split surrogate pairs. Explicit
+with explicit text coverage. Continue from the row's
+`text_preview.coverage.next_offset` using `collection: "event-text"`, its
+`event_id`, `offset`, and a character `limit` (default 2,048). Character
+offsets do not split surrogate pairs. Explicit
 `fields: ["text"]` returns the complete interpreted text value; `reported`
 returns the retained supported payload and sidecars remain selectable.
 Complete Evidence remains accessible through ordinary bundle operations.
@@ -73,6 +108,13 @@ records its normalized interpretation. Resource references, exact `paths` filter
 and trace/network profile pairing use original names, so `resources/x` and
 `./resources/x` remain distinct. Reader limitations remain attached to each member
 and keep source interpretation partial when present.
+
+A trace ZIP can follow a file preamble. If the file has neither a leading ZIP
+signature nor a recognizable trailing ZIP archive, including when the file is
+empty, the result is `unrecognized` with `details.format: "playwright-trace"`.
+A file that ends inside the four-byte signature is
+`truncated` with `details.available_bytes` and `details.required_bytes: 4`. A
+ZIP without `.trace` or `.network` members is also `unrecognized`.
 
 `decoder_profile` names the selected interpretation policy, not a verified source version.
 Trace members require an initial numeric v10 context header. Other declared
@@ -109,13 +151,20 @@ retained pages have been read.
 
 Each decoder admits one archive import at a time; concurrent imports receive a
 retryable capacity error. Retained queries do not require another import.
-Resource policies admit a 256-MiB archive, 32 MiB of decoded streams, a
-conservative 32-MiB retained-facts representation, 4-MiB metadata reads and
-4-MiB physical lines. JSON parsing additionally checks heap headroom, a
-131,072-node record allowance and the shared 64-level capture nesting budget.
-These are resource policies, not Playwright format limits. Paging or field
-selection does not increase parsing allowances; choose a smaller complete
-recorder chunk when admission fails.
+These are resource policies, not Playwright format limits, and each is a
+`trace_limits` field (CLI `--trace-limits` JSON) on the next call. Defaults:
+`archive_bytes` 256 MiB, `decoded_bytes` 32 MiB of decoded streams,
+`facts_bytes` a conservative 32 MiB retained-facts representation,
+`metadata_bytes` 4 MiB of ZIP metadata reads, `line_bytes` 4 MiB physical
+lines and `nesting_depth` 64 levels per record (at most 996, so a retained
+record still fits the Evidence JSON depth). JSON parsing additionally checks
+heap headroom and a record node allowance of `facts_bytes / 256` (131,072 by
+default), recovered by raising `facts_bytes`. A refusal reports the field,
+its effective value and range in `details.limit`, and parser refusals keep the
+exhausted limit name and maximum in `details.reported_limits`. Paging or field
+selection does not increase parsing allowances; raise the named field, or
+choose a smaller complete recorder chunk. The ZIP plaintext-work allowance is
+derived from the archive size.
 
 The owned fixtures in `tests/fixtures/playwright-trace/` preserve actual
 Playwright 1.64.1 v10 recorder text. Public CLI/MCP tests exercise advertised

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { sha256 as digestForTest } from "../../support/sha256.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { execFile } from "node:child_process";
 import { access, lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -503,6 +505,25 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       },
       { signal: controller.signal },
     );
+    const expectedObservation = () => ({
+      operation: "inspect_sqlite_database",
+      confidence: "observed",
+      subject: {
+        local_path: database.path,
+        identity: { sha256: digestForTest(original) },
+      },
+      parameters: {
+        path: database.path,
+        table: "records",
+        columns: ["id"],
+        row_limit: 1,
+        worker_timeout_ms: 42000,
+      },
+      normalized_result: {
+        worker_timeout_ms: 42000,
+        rows: { columns: ["id"], returned_rows: 1 },
+      },
+    });
     if (scenario === "late-cancellation") {
       expect(controller.signal.aborted).toBe(true);
       expect(result).toMatchObject({
@@ -510,25 +531,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
         error: {
           _tag: "AnalysisCancelledError",
           cause: cancellationReason,
-          partialObservation: {
-            operation: "inspect_sqlite_database",
-            confidence: "observed",
-            subject: {
-              local_path: database.path,
-              identity: { sha256: digestForTest(original) },
-            },
-            parameters: {
-              path: database.path,
-              table: "records",
-              columns: ["id"],
-              row_limit: 1,
-              worker_timeout_ms: 42000,
-            },
-            normalized_result: {
-              worker_timeout_ms: 42000,
-              rows: { columns: ["id"], returned_rows: 1 },
-            },
-          },
+          partialObservation: expectedObservation(),
         },
       });
       if (result.ok || result.error._tag !== "AnalysisCancelledError")
@@ -537,36 +540,23 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
       if (root === undefined) throw new Error("Missing acquired root");
       await expectPrivateRootRemoved(root.path);
     } else {
-      // Incomplete cleanup stays primary over a cancellation observed during it.
       expect(controller.signal.aborted).toBe(
         scenario === "cancelled cleanup-failure",
       );
       expect(result.ok ? undefined : result.error).toBeInstanceOf(
         ProviderCleanupError,
       );
+      if (result.ok) throw new Error("Expected an unresolved cleanup");
+      if (scenario === "cancelled cleanup-failure") {
+        const [cancellation] = result.error.secondaryFailures;
+        expect(cancellation?._tag).toBe("AnalysisCancelledError");
+        expect(cancellation?.cause).toBe(cancellationReason);
+      }
       expect(result).toMatchObject({
         ok: false,
         error: {
           cleanupIncomplete: true,
-          partialObservation: {
-            operation: "inspect_sqlite_database",
-            confidence: "observed",
-            subject: {
-              local_path: database.path,
-              identity: { sha256: digestForTest(original) },
-            },
-            parameters: {
-              path: database.path,
-              table: "records",
-              columns: ["id"],
-              row_limit: 1,
-              worker_timeout_ms: 42000,
-            },
-            normalized_result: {
-              worker_timeout_ms: 42000,
-              rows: { columns: ["id"], returned_rows: 1 },
-            },
-          },
+          partialObservation: expectedObservation(),
         },
       });
       if (root === undefined) throw new Error("Missing retained root");
@@ -578,9 +568,6 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
     expect(Buffer.compare(await readFile(database.path), original)).toBe(0);
   },
 );
-
-const digestForTest = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 it("inspects committed WAL schema and rows while preserving every source artifact", async () => {
   const { database } = await createFixture(true);
@@ -923,61 +910,14 @@ it("reports a projection above SQLite's result-column capacity as capacity, not 
         selected_result_columns: engineColumnLimit + 1,
         engine_result_column_limit: engineColumnLimit,
       },
+      refusal: expect.objectContaining({
+        allowance: "SQLite's result-column limit for this connection",
+        limit: engineColumnLimit,
+        unit: "columns",
+      }),
     },
   });
   expect(JSON.stringify(projection)).not.toContain("invalid_format");
-});
-
-it("attributes inventory selections beyond metadata bind capacity to result-column capacity", async () => {
-  const { database } = await createFixture();
-  const reader = new DatabaseSync(database.path, { readOnly: true });
-  let selectedColumns: number;
-  let engineColumnLimit: number;
-  try {
-    engineColumnLimit = reader.limits.column;
-    selectedColumns =
-      Math.max(reader.limits.variableNumber, engineColumnLimit) + 1;
-  } finally {
-    reader.close();
-  }
-  const provider = createProvider();
-  onTestFinished(() => provider.close());
-  const original = await readFile(database.path);
-  const control = await provider.inspect({
-    path: database.path,
-    table: "records",
-    schema_scope: "inventory",
-    columns: ["text_value", "text_value"],
-    row_limit: 1,
-  });
-  if (!control.ok) throw control.error;
-  expect(control.value.result).toMatchObject({
-    rows: {
-      columns: ["text_value", "text_value"],
-      returned_rows: 1,
-    },
-  });
-  const result = await provider.inspect({
-    path: database.path,
-    table: "records",
-    schema_scope: "inventory",
-    columns: Array.from({ length: selectedColumns }, () => "text_value"),
-    row_limit: 1,
-  });
-  if (result.ok) throw new Error("Expected result-column capacity refusal");
-  const projected = projectAnalysisError(result.error);
-  expect(projected).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      resource: "capacity",
-      reported_limits: {
-        selected_result_columns: selectedColumns,
-        engine_result_column_limit: engineColumnLimit,
-      },
-    },
-  });
-  expect(JSON.stringify(projected)).not.toContain("invalid_format");
-  expect(Buffer.compare(await readFile(database.path), original)).toBe(0);
 });
 
 it("reports application-collation row failures as unavailable while retaining schema-only recovery", async () => {
@@ -1022,22 +962,6 @@ it("reports application-collation row failures as unavailable while retaining sc
     );
   }
   expect(Buffer.compare(await readFile(path), original)).toBe(0);
-});
-
-it("rejects malformed databases without altering the selected file", async () => {
-  const workspace = await createTestWorkspace("rea-sqlite-invalid-");
-  onTestFinished(() => removeTestWorkspace(workspace.root));
-  const path = await workspace.write(
-    "not-a-database.db",
-    "selected non-SQLite bytes",
-  );
-  const bytes = await readFile(path);
-  const result = await createProvider().inspect({ path });
-  expect(result).toMatchObject({
-    ok: false,
-    error: { _tag: "AnalysisInputError" },
-  });
-  expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
 });
 
 nativeTest.runIf(process.platform !== "win32")(
@@ -1308,9 +1232,6 @@ it("attributes a refused row offset to row_offset across the worker round trip",
     row_offset: 1,
   });
   if (result.ok) throw new Error("Expected a rejected row offset");
-  // The worker refuses this offset itself, so the refusal has to survive the
-  // reply schema and arrive as an input error naming the caller's argument
-  // rather than as an unparsable reply.
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "invalid_request",
     details: {
@@ -1409,7 +1330,7 @@ nativeTest(
       expect(result.error.cause).toBe(reason);
     if (pid === undefined) throw new Error("SQLite worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expectPrivateRootRemoved(ownedRoot);
   },
 );

@@ -1,4 +1,4 @@
-import { JebAnalysisService } from "../application/jeb/JebAnalysisService.js";
+import { createJebAnalysisService } from "../application/ProviderOperationServices.js";
 import type { JebAnalysisPort } from "../ports/jeb/JebAnalysisPort.js";
 import { createJebAnalysisProvider } from "../composition/jeb.js";
 import { JEB_TOOL_CONTRACTS } from "../contracts/jeb/jebToolContracts.js";
@@ -6,27 +6,22 @@ import type { JebOperation } from "../domain/jeb/jebAnalysis.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 import { contractNamed } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
-  registerContractCommand,
-  type EvidenceInspectionService,
-} from "./contractCommand.js";
+  bindProviderInspection,
+} from "./contractCommandRunners.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
-/** Expose the same explicit JEB requests through one-shot CLI commands. */
 export const registerJebCommands = (
   cli: CliInstance,
   logger: Logger,
   environment: Readonly<Record<string, string | undefined>>,
   provider: JebAnalysisPort = createJebAnalysisProvider(environment),
 ): void => {
-  const service = new JebAnalysisService(provider);
-  const run = (operation: JebOperation) => (): EvidenceInspectionService => ({
-    inspect: (input, { signal }) =>
-      service.execute(operation, input, { signal }),
-    close: () => provider.close(),
-  });
+  const service = createJebAnalysisService(provider);
+  const run = bindProviderInspection(service, provider);
   const contract = <Name extends JebOperation>(name: Name) =>
     contractNamed(JEB_TOOL_CONTRACTS, name);
 
@@ -47,8 +42,6 @@ export const registerJebCommands = (
     {
       description:
         "Open or create a JEB project from an artifact or .jdb2 database",
-      // JEB resolves the path it is given; the CLI passes it on as spelled
-      // and records that spelling in Evidence.
       positionals: ["path"],
     },
     (input, { operation, signal }) => {

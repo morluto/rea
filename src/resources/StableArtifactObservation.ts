@@ -7,21 +7,24 @@ import {
   completedStableArtifactIdentity,
 } from "./readStableArtifact.js";
 
-/**
- * Completed file identity survives finalization and later decoding failures;
- * `completed` is the snapshot a provider already holds when its parser fails.
- */
+export type CompletedStableArtifact =
+  | StableArtifactSnapshot
+  | { readonly sha256: string; readonly bytes: number };
+
 export const completedStableArtifactObservation = (
   cause: unknown,
   path: string,
-  completedSnapshot?: StableArtifactSnapshot,
+  completedSnapshot?: CompletedStableArtifact,
 ): FileSnapshotPartialObservation | undefined => {
   const identity =
     completedSnapshot === undefined
       ? completedStableArtifactIdentity(cause)
       : {
           sha256: completedSnapshot.sha256,
-          bytes: completedSnapshot.bytes.length,
+          bytes:
+            typeof completedSnapshot.bytes === "number"
+              ? completedSnapshot.bytes
+              : completedSnapshot.bytes.length,
         };
   return identity === undefined
     ? undefined

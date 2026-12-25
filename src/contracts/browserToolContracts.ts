@@ -3,14 +3,20 @@ import {
   javaScriptRoutesCompleteDeliveryShape,
   webRoutesSummaryDeliveryShape,
 } from "../domain/analysisView/javascriptRoutesView.js";
+import { javaScriptRoutesViewResultSchema } from "../domain/analysisView/summarySchemas/javascriptRoutesSummarySchema.js";
 import {
-  javaScriptRoutesViewResultSchema,
-  webBundleSummaryViewResultSchema,
   webBundlePageViewResultSchema,
-} from "../domain/analysisView/analysisViewResult.js";
+  webBundleSummaryViewResultSchema,
+} from "../domain/analysisView/summarySchemas/webBundleSummarySchemas.js";
+import {
+  webPagePageViewResultSchema,
+  webPageSummaryViewResultSchema,
+} from "../domain/analysisView/summarySchemas/webPageSummarySchemas.js";
+import { analysisDetailSchema } from "./analysisDetail.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import {
-  inspectWebPageInputSchema,
+  inspectWebPageShapeSchema,
+  refineInspectWebPageInput,
   listBrowserTargetsInputSchema,
 } from "../domain/browserObservation.js";
 import {
@@ -30,7 +36,7 @@ import {
   webMcpDiscoverySchema,
 } from "../domain/webMcpDiscovery.js";
 import {
-  browserCaptureComparisonInputSchema,
+  browserCaptureComparisonRequestSchema,
   browserCaptureComparisonSchema,
 } from "../domain/browserCaptureComparison.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../domain/browserScenarioCaptureLimits.js";
@@ -50,7 +56,16 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { presentRootDiscriminator } from "../domain/schemaAnnotations.js";
 
 const listOutputSchema = evidenceResultOf(browserTargetListSchema);
-const inspectionOutputSchema = evidenceResultOf(webPageInspectionSchema);
+const inspectWebPageRequestSchema = inspectWebPageShapeSchema
+  .extend({ detail: analysisDetailSchema })
+  .superRefine(refineInspectWebPageInput);
+const inspectionOutputSchema = evidenceResultOf(
+  z.union([
+    webPageInspectionSchema,
+    webPageSummaryViewResultSchema,
+    webPagePageViewResultSchema,
+  ]),
+);
 export const analyzeWebBundleRequestSchema = presentRootDiscriminator(
   z.discriminatedUnion("detail", [
     analyzeWebBundleInputSchema.extend(javaScriptRoutesCompleteDeliveryShape),
@@ -172,7 +187,6 @@ const exampleScenarioCapture = () => ({
   ],
 });
 
-/** Passive browser reverse-engineering contracts. */
 export const BROWSER_TOOL_CONTRACTS = [
   {
     name: "list_browser_targets",
@@ -197,9 +211,9 @@ export const BROWSER_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("inspect_web_page", browserEvidenceEffects),
     description:
-      "Passively inspect one selected page target through CDP without evaluating JavaScript, navigating, clicking, closing, or mutating the page. If no origin filter is supplied, capture is scoped to the target's current origin. Returns DOM structure, accessibility, scripts, resources, attach-window network and console metadata, workers, and redacted storage inventory as Evidence.",
+      'Passively inspect one selected page target through CDP without evaluating JavaScript, navigating, clicking, closing, or mutating the page. If no origin filter is supplied, capture is scoped to the target\'s current origin. Returns DOM structure, accessibility, scripts, resources, attach-window network and console metadata, workers, and redacted storage inventory as Evidence. Omitted detail returns complete Evidence inline when it fits the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. The CLI returns delivery facts when the summary exceeds the budget. Follow delivery.next to page saved Evidence or delivery.rerun to recover an unsaved result. Other MCP sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. detail summary returns one summary and requires a retaining MCP session or CLI --evidence_output to keep complete Evidence available. Page dom, accessibility, console, network, scripts or resources with inspect_analysis_view view {kind: "web-page", collection}; compare_web_captures accepts either evidence_id.',
     kind: "browser-provider",
-    inputSchema: inspectWebPageInputSchema,
+    inputSchema: inspectWebPageRequestSchema,
     outputSchema: inspectionOutputSchema,
     examples: [
       {
@@ -223,7 +237,7 @@ export const BROWSER_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      'Recover a static chunk graph, route/endpoint candidates, vendor fingerprints and page-declared WebMCP metadata from JavaScript on one selected CDP page. May fetch source maps only from the target origin or explicitly selected origins; application JavaScript is not executed. detail summary retains complete Evidence; view {kind: "web-bundle", collection: "endpoints"} selects endpoint rows, and javascript-routes views select route patterns/occurrences/sources/unknowns. Read later pages with inspect_analysis_view. Static candidates do not establish runtime reachability or a complete route set.',
+      'Recover a static chunk graph, route/endpoint candidates, vendor fingerprints and page-declared WebMCP metadata from JavaScript on one selected CDP page. May fetch source maps only from the target origin or explicitly selected origins; application JavaScript is not executed. Omitted detail returns complete Evidence inline when it fits the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. Other MCP sessions return complete Evidence within the transport limit. For over-budget CLI delivery, follow delivery.next to page saved Evidence or delivery.rerun to recover an unsaved result. detail complete requests full inline Evidence within the transport limit. detail summary returns one summary and requires a retaining MCP session or CLI --evidence_output to keep complete Evidence available. view {kind: "web-bundle", collection: "endpoints"} selects endpoint rows, and javascript-routes views select route patterns/occurrences/sources/unknowns. Read later pages with inspect_analysis_view. Static candidates do not establish runtime reachability or a complete route set.',
     kind: "browser-provider",
     inputSchema: analyzeWebBundleRequestSchema,
     outputSchema: bundleOutputSchema,
@@ -287,9 +301,10 @@ export const BROWSER_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("compare_web_captures", evidenceEffects),
     description:
-      "Compare two passive page inspections or two recorded browser scenarios. For passive captures, pass before/after with each complete inspect_web_page normalized_result in inspection and optional complete discover_webmcp_tools normalized_result in webmcp. For scenarios, pass complete normalized_result objects as before_scenario/after_scenario; use exactly one input group. Returns artifact differences and alignment failures. Scenario steps align by exact IDs; optional literal normalization is recorded. HTTP requests and ordered WebSocket streams are compared without inventing stable identities for same-URL connections. Missing or truncated Evidence never proves equality.",
+      'Compare two passive page inspections or two recorded browser scenarios. For passive captures, pass before/after with each inspect_web_page capture in inspection and an optional discover_webmcp_tools result in webmcp. For scenarios, pass before_scenario/after_scenario capture_browser_scenario results; use exactly one input group. Each capture is its complete normalized_result or {kind: "retained-evidence", evidence_id} naming the retained producer Evidence or its inspect_analysis_view summary, so a summarized capture need not be resent. Returns artifact differences and alignment failures. Scenario steps align by exact IDs; optional literal normalization is recorded. HTTP requests and ordered WebSocket streams are compared without inventing stable identities for same-URL connections. Missing or truncated Evidence never proves equality.',
+    availability: "standalone",
     kind: "browser-provider",
-    inputSchema: browserCaptureComparisonInputSchema,
+    inputSchema: browserCaptureComparisonRequestSchema,
     outputSchema: captureDiffOutputSchema,
     examples: [
       {
@@ -335,7 +350,8 @@ export const BROWSER_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("compare_web_screenshots", evidenceEffects),
     description:
-      "Compare two self-verifying PNG screenshot artifacts with local pixel metrics. Returns exact changed-pixel ratios and channel deltas without OCR or external services.",
+      "Compare two self-verifying PNG screenshot artifacts with local pixel metrics, changed-pixel bounds, and optional rectangular regions in PNG pixels. Returns whole-image and per-region ratios and channel deltas without OCR or external services.",
+    availability: "standalone",
     kind: "browser-provider",
     inputSchema: compareWebScreenshotsInputSchema,
     outputSchema: screenshotDiffOutputSchema,
@@ -346,6 +362,7 @@ export const BROWSER_TOOL_CONTRACTS = [
           before: exampleScreenshot(),
           after: exampleScreenshot(),
           channel_threshold: 0,
+          regions: [{ x: 0, y: 0, width: 1, height: 1 }],
         },
       },
     ],

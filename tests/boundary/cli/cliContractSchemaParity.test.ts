@@ -9,18 +9,6 @@ import { z } from "zod";
 import { createCli } from "../../../src/cli.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 
-/**
- * Report-only parity between each CLI command's own field schemas and the MCP
- * contract it reaches. A CLI field that admits a value its contract refuses
- * fails late, under the wrong field name, or not at all. Mismatches already on
- * main are recorded in the baseline, which may only shrink: a new mismatch
- * fails, and so does a recorded one that no longer occurs.
- *
- * Fields are matched by mechanical name (camelCase or kebab-case to
- * snake_case). Renamed fields cannot be compared yet (W1 derives CLI fields
- * from contracts). Remove an entry from the baseline once its drift is fixed.
- */
-
 const BASELINE_CEILING = 16;
 const BASELINE_URL = new URL(
   "./cliContractSchemaParity.baseline.json",
@@ -30,11 +18,6 @@ const BASELINE_URL = new URL(
 type Probe = {
   readonly id: string;
   readonly value: unknown;
-  /**
-   * "refused": the contract refuses the value, so the CLI must refuse it too.
-   * "resolved": the CLI resolves a caller-relative host path before the
-   * contract sees it, so the CLI must admit the spelling the contract refuses.
-   */
   readonly expect: "refused" | "resolved";
 };
 
@@ -44,7 +27,6 @@ const admits = (schema: z.ZodType, value: unknown): boolean =>
 const ABSOLUTE = process.platform === "win32" ? "C:\\rea\\x" : "/rea/x";
 const RELATIVE = "rea/x";
 
-/** The host-path owner's refusal of a relative spelling (src/domain/localPath.ts). */
 const refusesAsRelativeHostPath = (contract: z.ZodType): boolean =>
   contract
     .safeParse(RELATIVE)
@@ -52,7 +34,6 @@ const refusesAsRelativeHostPath = (contract: z.ZodType): boolean =>
       message.includes("absolute local filesystem path"),
     ) === true;
 
-/** Numeric argv spellings: signs, exponents, radixes, separators, overflow. */
 const NUMERIC_SPELLINGS = [
   "01",
   "+1",
@@ -65,7 +46,6 @@ const NUMERIC_SPELLINGS = [
   "99999999999999999999",
 ] as const;
 
-/** The schema a field validates after optional, default, pipe and similar wrappers. */
 const innermost = (contract: z.ZodType): unknown => {
   let current: unknown = contract;
   for (
@@ -84,7 +64,6 @@ const innermost = (contract: z.ZodType): unknown => {
   return current;
 };
 
-/** Probes that exercise refusals of one contract field. */
 const probesFor = (contract: z.ZodType): readonly Probe[] => {
   const probes: Probe[] = [];
   const unwrapped = innermost(contract);
@@ -108,8 +87,6 @@ const probesFor = (contract: z.ZodType): readonly Probe[] => {
     if (text === ABSOLUTE && refusesAsRelativeHostPath(contract))
       probes.push({ id: "relative", value: RELATIVE, expect: "resolved" });
   }
-  // Numeric fields are identified by type, not by admitting 0 or 1, so a
-  // range such as 256..65536 is probed too, including just past each bound.
   const numeric = unwrapped instanceof z.ZodNumber;
   if (numeric || admits(contract, 0) || admits(contract, 1)) {
     const minValue = numeric ? unwrapped.minValue : null;
@@ -135,7 +112,6 @@ const probesFor = (contract: z.ZodType): readonly Probe[] => {
 const snake = (name: string): string =>
   name.replaceAll("-", "_").replace(/[A-Z]/gu, (c) => `_${c.toLowerCase()}`);
 
-/** The object shape a contract validates, through refinements and pipes. */
 const contractShape = (
   schema: unknown,
 ): Readonly<Record<string, z.ZodType>> | undefined => {
@@ -164,17 +140,6 @@ const contractShape = (
   return undefined;
 };
 
-/** One CLI token as incur passes it: a single argv string or the value. */
-const cliAdmittedValue = (
-  field: z.ZodType,
-  value: unknown,
-): { readonly admitted: boolean; readonly value?: unknown } => {
-  const parsed = field.safeParse(value);
-  return parsed.success
-    ? { admitted: true, value: parsed.data }
-    : { admitted: false };
-};
-
 const collectParity = () => {
   const cli = createCli();
   const commands = cliCommands(cli);
@@ -185,7 +150,6 @@ const collectParity = () => {
   const uncomparable: string[] = [];
   let compared = 0;
   let commandsCompared = 0;
-  let unmatchedFields = 0;
   for (const command of commands) {
     const { name, definition: entry } = command;
     const ownOperations = commandOwnOperations(command);
@@ -213,17 +177,14 @@ const collectParity = () => {
             : {};
         for (const [fieldName, cliField] of Object.entries(fields)) {
           const contractField = shape[snake(fieldName)];
-          if (contractField === undefined) {
-            unmatchedFields += 1;
-            continue;
-          }
+          if (contractField === undefined) continue;
           for (const probe of probesFor(contractField)) {
             compared += 1;
-            const cliValue = cliAdmittedValue(cliField, probe.value);
+            const cliValue = cliField.safeParse(probe.value);
             const mismatch =
               probe.expect === "resolved"
-                ? !cliValue.admitted
-                : cliValue.admitted && !admits(contractField, cliValue.value);
+                ? !cliValue.success
+                : cliValue.success && !admits(contractField, cliValue.data);
             if (mismatch)
               mismatches.push(`${name} ${group}.${fieldName} ${probe.id}`);
           }
@@ -235,7 +196,6 @@ const collectParity = () => {
     mismatches: [...new Set(mismatches)].sort(),
     compared,
     commandsCompared,
-    unmatchedFields,
     uncomparable,
   };
 };
@@ -269,7 +229,6 @@ describe("CLI and contract field admission parity", () => {
   it("admits no new value the contract refuses, and the baseline only shrinks", () => {
     const { mismatches, compared, commandsCompared, uncomparable } =
       collectParity();
-    // CLI-only commands and non-object contract unions require a different comparison.
     expect(uncomparable).toEqual(
       JSON.parse(
         readFileSync(
@@ -281,13 +240,11 @@ describe("CLI and contract field admission parity", () => {
         ),
       ),
     );
-    // Guard against a vacuous run, such as a CLI that registers nothing.
     expect(commandsCompared).toBeGreaterThan(100);
     expect(compared).toBeGreaterThan(500);
     const baseline = JSON.parse(
       readFileSync(BASELINE_URL, "utf8"),
     ) as readonly string[];
-    // The recorded count can only go down; raise it only with a reviewed reason.
     expect(baseline.length).toBeLessThanOrEqual(BASELINE_CEILING);
     expect(new Set(baseline).size).toBe(baseline.length);
     const recorded = new Set(baseline);

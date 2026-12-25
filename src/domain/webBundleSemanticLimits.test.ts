@@ -25,7 +25,6 @@ const analyze = (
   const results = inspection.scripts.items
     .filter(isIncludedScript)
     .map((script) => analyzeCapturedWebScript(script, precision));
-  // Exercise the same strict serializable result boundary the worker uses.
   const transferred = results.map((result) =>
     webBundleScriptAnalysisSchema.parse(JSON.parse(JSON.stringify(result))),
   );
@@ -107,11 +106,15 @@ it("attributes each reached budget to its own script and preserves unaffected sc
     [results[0]!.script_key],
     [results[1]!.script_key],
   ]);
-  expect(report.observations.endpoints.map((entry) => entry.value)).toEqual([
-    "/health",
-    "/health",
-    "/unaffected",
+  expect(report.observations.endpoints).toMatchObject([
+    {
+      value: "/health",
+      occurrences: 2,
+      script_keys: [results[0]!.script_key, results[1]!.script_key],
+    },
+    { value: "/unaffected" },
   ]);
+  expect(report.observations.endpoints).toHaveLength(2);
   expect(report.completeness).toMatchObject({
     status: "partial",
     parsed_scripts: 3,

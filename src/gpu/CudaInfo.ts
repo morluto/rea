@@ -2,24 +2,49 @@ import {
   BinaryReader,
   BinaryResourceFailure,
 } from "../domain/binaryContainer.js";
-import { GPU_OBJECT_BYTES, GPU_REPORT_BYTES, rejectGpu } from "./GpuSource.js";
+import {
+  DEFAULT_GPU_OBJECT_BYTES,
+  DEFAULT_GPU_PARSER_VISITS,
+  DEFAULT_GPU_REPORT_BYTES,
+  GPU_OBJECT_BYTES_LIMIT,
+  GPU_PARSER_VISITS_LIMIT,
+  type GpuCodeObjectsBudgets,
+} from "../domain/gpu/gpuCodeObjectsBudgets.js";
+import { rejectGpu } from "./GpuSource.js";
 import { Budget } from "../domain/budget.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** Shared by every metadata record, symbol and temporary index in one CUDA ELF. */
 export class CudaMetadataBudget {
-  readonly #visits = new Budget(262144);
-  readonly #readBytes = new Budget(GPU_OBJECT_BYTES);
-  readonly #indexBytes = new Budget(GPU_REPORT_BYTES);
+  readonly #maxVisits: number;
+  readonly #maxReadBytes: number;
+  readonly #maxIndexBytes: number;
+  readonly #visits: Budget;
+  readonly #readBytes: Budget;
+  readonly #indexBytes: Budget;
+  constructor(
+    budgets?: Pick<
+      GpuCodeObjectsBudgets,
+      "maxParserVisits" | "maxObjectBytes" | "maxReportBytes"
+    >,
+  ) {
+    this.#maxVisits = budgets?.maxParserVisits ?? DEFAULT_GPU_PARSER_VISITS;
+    this.#maxReadBytes = budgets?.maxObjectBytes ?? DEFAULT_GPU_OBJECT_BYTES;
+    this.#maxIndexBytes = budgets?.maxReportBytes ?? DEFAULT_GPU_REPORT_BYTES;
+    this.#visits = new Budget(this.#maxVisits);
+    this.#readBytes = new Budget(this.#maxReadBytes);
+    this.#indexBytes = new Budget(this.#maxIndexBytes);
+  }
   visit(): void {
     this.#visits.charge(
       1,
       () =>
         new BinaryResourceFailure(
           "structure",
-          262144,
-          "CUDA metadata exceeds 262144 aggregate record/symbol visits",
+          this.#maxVisits,
+          `CUDA metadata exceeds ${String(this.#maxVisits)} aggregate record/symbol visits`,
+          GPU_PARSER_VISITS_LIMIT,
+          "entries",
         ),
     );
   }
@@ -29,19 +54,23 @@ export class CudaMetadataBudget {
       () =>
         new BinaryResourceFailure(
           "structure",
-          GPU_OBJECT_BYTES,
-          "CUDA metadata exceeds 128 MiB aggregate section reads",
+          this.#maxReadBytes,
+          `CUDA metadata exceeds ${String(this.#maxReadBytes)}-byte aggregate section reads`,
+          GPU_OBJECT_BYTES_LIMIT,
+          "bytes",
         ),
     );
   }
   retain(value: JsonValue): void {
     this.#indexBytes.charge(
-      jsonValueByteLength(value, GPU_REPORT_BYTES) + 2,
+      jsonValueByteLength(value, this.#maxIndexBytes) + 2,
       () =>
         new BinaryResourceFailure(
           "structure",
-          GPU_REPORT_BYTES,
-          "CUDA metadata exceeds the 16 MiB temporary index budget",
+          this.#maxIndexBytes,
+          `CUDA metadata exceeds the ${String(this.#maxIndexBytes)}-byte temporary index budget`,
+          "gpu-retained-report-bytes",
+          "bytes",
         ),
     );
   }
@@ -54,7 +83,6 @@ interface CudaInfoRecord {
   readonly length: number;
   readonly data: Buffer;
 }
-/** CUDA nv.info is a numeric record format, not a string-keyed metadata map. */
 export function* readCudaInfo(
   bytes: Buffer,
   little: boolean,
@@ -82,7 +110,10 @@ export function* readCudaInfo(
   }
 }
 
-/** Kernel argument interpretation owns duplicate and range semantics at the numeric-record boundary. */
+const CUDA_ARGUMENT_ATTRIBUTES = new Set([
+  0x0a, 0x0b, 0x0c, 0x17, 0x18, 0x19, 0x45,
+]);
+
 export const readCudaParameters = (
   bytes: Buffer,
   little: boolean,
@@ -92,8 +123,12 @@ export const readCudaParameters = (
     [];
   const byteDeclarations = new Set<number>();
   const limitations: string[] = [];
+  const reader = new BinaryReader(bytes, little, "cuda-nv-info");
   let complete = true;
+  let declaresArguments = false;
   for (const record of readCudaInfo(bytes, little, budget)) {
+    if (CUDA_ARGUMENT_ATTRIBUTES.has(record.attribute))
+      declaresArguments = true;
     if (record.format === 3 && record.attribute === 0x19)
       byteDeclarations.add(record.value);
     if (
@@ -105,13 +140,16 @@ export const readCudaParameters = (
       complete = false;
       continue;
     }
-    const r = new BinaryReader(record.data, little, "cuda-nv-info");
-    if (r.u32(0) !== 0) complete = false;
+    const base = record.offset + 4;
+    if (reader.u32(base) !== 0) complete = false;
     const parameter = {
-      ordinal: r.u16(4),
+      ordinal: reader.u16(base + 4),
       name: null,
-      offset: r.u16(6),
-      size: record.attribute === 0x45 ? r.u32(8) : r.u32(8) >>> 18,
+      offset: reader.u16(base + 6),
+      size:
+        record.attribute === 0x45
+          ? reader.u32(base + 8)
+          : reader.u32(base + 8) >>> 18,
       type: null,
       hidden: null,
     };
@@ -121,7 +159,11 @@ export const readCudaParameters = (
   parameters.sort((a, b) => a.ordinal - b.ordinal);
   if (parameters.some((row, index) => row.ordinal !== index)) complete = false;
   const parameter_bytes =
-    byteDeclarations.size === 1 ? [...byteDeclarations][0]! : null;
+    byteDeclarations.size === 1
+      ? [...byteDeclarations][0]!
+      : declaresArguments
+        ? null
+        : 0;
   if (byteDeclarations.size > 1)
     limitations.push(
       `Conflicting CUDA argument-area byte declarations: ${[...byteDeclarations].join(", ")}; parameter_bytes remains unknown`,

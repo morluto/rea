@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,20 +18,8 @@ import { JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT } from "../../../src/domain/javas
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../../src/process/JavaScriptWorkerMemoryLimit.js";
-import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource as source } from "../../fixtures/javascriptWorkerSource.js";
 
-const source = (path: string, value: string): JavaScriptArtifactFile => ({
-  path,
-  sha256: createHash("sha256").update(value).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(value),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value },
-});
-
-/** The Job Object limit the worker requests for its 128 MiB heap budget, if any. */
 const processLimit = javaScriptWorkerMemoryLimitBytes(128);
 
 it("reuses one real owned analyzer while retaining distinct source identities and exported returns", async () => {
@@ -114,7 +101,6 @@ it("reuses one real owned analyzer while retaining distinct source identities an
 
 it("applies a changed member-mutation allowance to the next analysis on the same scope", async () => {
   const scope = new ArtifactResourceScope();
-  // Four conditional self-selections before one member write (#8294).
   const file = source(
     "allowance.js",
     [
@@ -704,8 +690,6 @@ catch (error) {
   }
 });
 
-// The real server reports a parent-declined semantic budget through its
-// resource frame.
 it("formats a real worker's declined semantic budget once", async () => {
   const worker = new JavaScriptAnalysisWorker(
     { heapMb: 128, timeoutMs: 30_000 },
@@ -754,7 +738,6 @@ it("formats a real worker's declined semantic budget once", async () => {
   }
 });
 
-// The handshake mirrors the real server: only Node.js reports an enforced V8 heap limit.
 const resourceFailureWorker = (
   heapLimit: string,
   failure: { readonly resource: string; readonly limits: unknown } = {
@@ -810,7 +793,6 @@ it("reports the worker heap limit only when the runtime enforces V8 heap flags",
 });
 
 it("sends the accepted member-mutation allowance and names its setting on refusal", async () => {
-  // The fixture reports the allowance the parent sent, as the real worker does.
   const worker = new JavaScriptAnalysisWorker(
     {
       heapMb: 128,
@@ -853,7 +835,9 @@ require("node:readline").createInterface({ input: process.stdin }).once("line", 
       },
     });
     expect(error.fixedAllowance).toBeUndefined();
-    expect(error.remediationAction).toContain("update_analysis_settings");
+    expect(projectAnalysisError(error).remediation.action).toContain(
+      "update_analysis_settings",
+    );
   } finally {
     await worker.close();
   }
@@ -875,9 +859,6 @@ it("rejects a worker heap report that contradicts the launching runtime", async 
   }
 });
 
-// The launcher runs a real child without a job limit, so any artifact can run
-// it, and its handle reports the notification an owned Windows job records
-// before exit. Bun exits 3 (panic) or 1 (exception) at a reached job limit.
 it.each([true, false])(
   "classifies a worker exit by the job memory notification (reached: %s)",
   async (reached) => {
@@ -1003,3 +984,82 @@ it("keeps wrapped route ancestry, navigation and unknown named parents in the re
     await worker.close();
   }
 });
+
+it.each([
+  ["preload-discovery", "before", 1],
+  ["preload-discovery", "after", 1],
+  ["analysis", "before", 2],
+  ["analysis", "after", 2],
+] as const)(
+  "after a %s member-mutation refusal %s an accepted source, the next checkout uses %i launch(es)",
+  async (purpose, order, expectedLaunches) => {
+    const scope = new ArtifactResourceScope();
+    const launches: number[] = [];
+    const launcher: typeof spawnOwnedProviderProcess = async (request) => {
+      const spawned = await spawnOwnedProviderProcess(request);
+      if (spawned.process.pid !== undefined) launches.push(spawned.process.pid);
+      return spawned;
+    };
+    const limits = {
+      heapMb: 128,
+      timeoutMs: 30_000,
+      memberMutationAllowance: { aliasStates: 8, source: "runtime" } as const,
+    };
+    const refused = source(
+      "refused.js",
+      [
+        "function probe(input, env) { var m; if (env.first) m = env.first.info;",
+        ...Array.from(
+          { length: 4 },
+          (_, index) =>
+            `if (/case${String(index)}/.test(input)) m = m[${String(index % 2)}];`,
+        ),
+        "m[1] = input.length; return m; } module.exports = probe;",
+      ].join(" "),
+    );
+    const accepted = source("accepted.js", "module.exports = 1;");
+    try {
+      const first = await createJavaScriptSourceAnalysis(limits, 2, {
+        scope,
+        launcher,
+      });
+      try {
+        const capacity = { nodes: 0, unknowns: 0 };
+        const analyze = (file: typeof accepted) =>
+          first.analyze(
+            file,
+            capacity,
+            undefined,
+            undefined,
+            "commonjs",
+            purpose,
+          );
+        for (const file of order === "before"
+          ? [refused, accepted]
+          : [accepted, refused]) {
+          const result = await analyze(file);
+          if (file === accepted && !result.ok) throw result.error.error;
+          if (file === refused) expect(result.ok).toBe(false);
+        }
+      } finally {
+        await first.close();
+      }
+      const next = await createJavaScriptSourceAnalysis(limits, 1, {
+        scope,
+        launcher,
+      });
+      try {
+        const result = await next.analyze(accepted, {
+          nodes: 100,
+          unknowns: 100,
+        });
+        if (!result.ok) throw result.error.error;
+      } finally {
+        await next.close();
+      }
+      expect(launches).toHaveLength(expectedLaunches);
+    } finally {
+      await scope.close();
+    }
+  },
+);

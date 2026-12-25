@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { JebAnalysisService } from "../dist/application/jeb/JebAnalysisService.js";
+import { createJebAnalysisService } from "../dist/application/ProviderOperationServices.js";
 import { createJebAnalysisProvider } from "../dist/composition/jeb.js";
 import {
   verifierFailureReasons,
@@ -28,7 +28,7 @@ if (options.help) {
 }
 
 const provider = createJebAnalysisProvider(process.env);
-const service = new JebAnalysisService(provider);
+const service = createJebAnalysisService(provider);
 let fixture;
 let fixtureDirectory;
 try {
@@ -44,9 +44,6 @@ try {
     if (engine.version === null)
       throw new Error("The JEB client did not report its version");
 
-    // JEB 5.48 headless clients do not advertise open_project; a project opened
-    // at engine start is the supported target-selection route there. Attempt the
-    // tool and record the engine's exact refusal when it is unavailable.
     let openRefusal = null;
     const target = await resolveTarget(options, fixtureDirectory);
     const opened = await service.execute("open_jeb_project", {
@@ -97,7 +94,6 @@ try {
     };
   }, [
     async () => {
-      // The fixture is removed only after the provider confirms it closed.
       await provider.close();
       await fixture?.release();
     },
@@ -106,7 +102,6 @@ try {
 } catch (cause) {
   if (fixture !== undefined && !fixture.released)
     process.stderr.write(`JEB fixture retained at ${fixtureDirectory}\n`);
-  // Fixture and cleanup failures nest AggregateErrors; report each leaf reason.
   process.stderr.write(
     `JEB real-provider verification failed: ${verifierFailureReasons(cause).join("; ")}\n`,
   );

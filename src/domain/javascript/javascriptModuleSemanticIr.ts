@@ -1,6 +1,5 @@
 import type { JavaScriptSemanticIr } from "./javascriptSemanticIr.js";
 
-/** Module facts needed after file-local semantic projection has finished. */
 export type JavaScriptModuleSemanticIr = Pick<
   JavaScriptSemanticIr,
   | "scopes"
@@ -11,7 +10,6 @@ export type JavaScriptModuleSemanticIr = Pick<
   | "limitations"
 >;
 
-/** Retain facts consumed by source-module and export-return composition. */
 export const projectJavaScriptModuleSemantics = (
   ir: JavaScriptSemanticIr,
 ): JavaScriptModuleSemanticIr => {

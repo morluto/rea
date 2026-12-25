@@ -1,3 +1,4 @@
+import { managedModuleRow } from "./managedModuleIdentity.js";
 import { z } from "zod";
 
 import type { Evidence } from "../evidence.js";
@@ -20,10 +21,10 @@ import {
   type ManagedNativeBoundaryInspection,
 } from "./managedArtifact.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
+import { incrementCount } from "../valueCounts.js";
 import {
   assessManagedGraphOmissions,
   managedGraphEvidenceCoverage,
-  managedGraphResultCoverage,
   type ManagedGraphProjectionOmissions,
 } from "./managedApplicationGraphCoverage.js";
 import {
@@ -52,7 +53,6 @@ const managedApplicationGraphReferenceShape = z.strictObject({
   managed_native_boundaries: evidenceInputSchema.optional(),
 });
 
-/** Inline or exact retained Evidence sources for managed application graph projection. */
 export const managedApplicationGraphReferenceInputSchema = z
   .union([
     managedApplicationGraphReferenceShape.extend({
@@ -76,8 +76,6 @@ export const managedApplicationGraphReferenceInputSchema = z
         code: "custom",
         message: "Provide at least one managed Evidence source",
       });
-    // The derived frame borrows unadmitted payloads. Their owner reports a
-    // malformed carrier rather than mistaking its missing ID for duplication.
     if (sources.some((source) => typeof source?.evidence_id !== "string"))
       return;
     const ids = sources.map((source) => source.evidence_id);
@@ -88,12 +86,10 @@ export const managedApplicationGraphReferenceInputSchema = z
       });
   });
 
-/** Borrow source payloads until the managed owner authenticates each role. */
 const managedGraphRequestSchema = getEvidenceInputContract(
   managedApplicationGraphReferenceInputSchema,
 ).frameSchema;
 
-/** Managed-code projection result containing a validated application graph. */
 export const managedApplicationGraphResultSchema = z
   .strictObject({
     projection_id: prefixedDigestSchema("magp"),
@@ -179,16 +175,19 @@ export interface ManagedGraphProjection {
   readonly artifact: { readonly sha256: string; readonly path: string };
 }
 
-/** Build from authenticated sources whose shared identity has been established. */
 export const projectManagedGraph = (
   request: ManagedGraphProjection,
 ): ManagedApplicationGraphResult => {
   const { sources: parsed, artifact: artifactIdentity } = request;
-  const evidenceLinks = [
-    parsed.artifact?.evidence.evidence_id,
-    parsed.members?.evidence.evidence_id,
-    parsed.boundaries?.evidence.evidence_id,
-  ].filter((id): id is string => id !== undefined);
+  const sourceEvidence = {
+    managed_artifact_evidence_id: parsed.artifact?.evidence.evidence_id ?? null,
+    managed_members_evidence_id: parsed.members?.evidence.evidence_id ?? null,
+    managed_native_boundaries_evidence_id:
+      parsed.boundaries?.evidence.evidence_id ?? null,
+  };
+  const evidenceLinks = Object.values(sourceEvidence).filter(
+    (id) => id !== null,
+  );
   const state: GraphBuildState = {
     nodes: [],
     edges: [],
@@ -223,31 +222,15 @@ export const projectManagedGraph = (
   });
   const withoutId = {
     root_artifact_sha256: state.artifactSha256,
-    source_evidence: {
-      managed_artifact_evidence_id:
-        parsed.artifact?.evidence.evidence_id ?? null,
-      managed_members_evidence_id: parsed.members?.evidence.evidence_id ?? null,
-      managed_native_boundaries_evidence_id:
-        parsed.boundaries?.evidence.evidence_id ?? null,
-    },
-    summary: {
-      graph_nodes: graph.nodes.length,
-      graph_edges: graph.edges.length,
-      assemblies: countNodes(graph.nodes, "managed-assembly"),
-      modules: countNodes(graph.nodes, "managed-module"),
-      types: countNodes(graph.nodes, "managed-type"),
-      methods: countNodes(graph.nodes, "managed-method"),
-      fields: countNodes(graph.nodes, "managed-field"),
-      pinvoke_imports: countNodes(graph.nodes, "managed-pinvoke-import"),
-      native_implementations: countNodes(
-        graph.nodes,
-        "managed-native-implementation",
-      ),
-      calls: countEdges(graph.edges, "calls"),
-      field_accesses: countEdges(graph.edges, "accesses"),
-    },
+    source_evidence: sourceEvidence,
+    summary: summarizeManagedGraph(graph),
     graph,
-    coverage: managedGraphResultCoverage(omissions),
+    coverage: {
+      status:
+        graph.coverage.status === "complete"
+          ? "complete-within-inputs"
+          : graph.coverage.status,
+    },
     evidence_links: evidenceLinks,
     limitations,
   };
@@ -260,17 +243,34 @@ export const projectManagedGraph = (
   });
 };
 
-const countNodes = (
-  nodes: readonly ApplicationNode[],
-  kind: ApplicationNode["kind"],
-): number => nodes.filter((node) => node.kind === kind).length;
+const summarizeManagedGraph = (graph: {
+  readonly nodes: readonly ApplicationNode[];
+  readonly edges: readonly ApplicationEdge[];
+}) => {
+  const nodeCounts = new Map<ApplicationNode["kind"], number>();
+  for (const { kind } of graph.nodes) incrementCount(nodeCounts, kind);
+  let calls = 0;
+  let field_accesses = 0;
+  for (const edge of graph.edges) {
+    if (edge.relation === "calls") calls += 1;
+    else if (edge.relation === "accesses") field_accesses += 1;
+  }
+  return {
+    graph_nodes: graph.nodes.length,
+    graph_edges: graph.edges.length,
+    assemblies: nodeCounts.get("managed-assembly") ?? 0,
+    modules: nodeCounts.get("managed-module") ?? 0,
+    types: nodeCounts.get("managed-type") ?? 0,
+    methods: nodeCounts.get("managed-method") ?? 0,
+    fields: nodeCounts.get("managed-field") ?? 0,
+    pinvoke_imports: nodeCounts.get("managed-pinvoke-import") ?? 0,
+    native_implementations:
+      nodeCounts.get("managed-native-implementation") ?? 0,
+    calls,
+    field_accesses,
+  };
+};
 
-const countEdges = (
-  edges: readonly ApplicationEdge[],
-  relation: ApplicationEdge["relation"],
-): number => edges.filter((edge) => edge.relation === relation).length;
-
-/** Authenticate each source once, then establish the shared projection identity. */
 export const readManagedGraphProjection = (
   input: unknown,
 ): Result<
@@ -344,7 +344,6 @@ export const readManagedGraphProjection = (
 
 const OPERATION = "project_managed_application_graph";
 
-/** The first supplied source's artifact, or `undefined` when none was supplied. */
 const chooseArtifact = (
   parsed: ParsedManagedGraphInput,
 ): { readonly sha256: string; readonly path: string } | undefined => {
@@ -371,15 +370,18 @@ const artifactMismatch = (
   return null;
 };
 
-/** Reject contradictory known module identities while leaving null fields unknown. */
 const moduleIdentityMismatch = (
   parsed: ParsedManagedGraphInput,
 ): string | null => {
+  const modules = [parsed.artifact, parsed.members, parsed.boundaries].flatMap(
+    (source) => {
+      const row = source === null ? null : managedModuleRow(source.result);
+      return row === null ? [] : [row];
+    },
+  );
   const mvidClaims = [
-    parsed.artifact?.result.module?.mvid,
-    parsed.members?.result.module?.mvid,
+    ...modules.map(({ mvid }) => mvid),
     parsed.members?.result.identity_scope.requires_mvid,
-    parsed.boundaries?.result.module?.mvid,
     parsed.boundaries?.result.identity_scope.requires_mvid,
   ]
     .filter((mvid): mvid is string => mvid !== undefined && mvid !== null)
@@ -387,16 +389,10 @@ const moduleIdentityMismatch = (
   if (new Set(mvidClaims).size > 1)
     return "Managed graph inputs report conflicting known module MVIDs or token scopes";
 
-  const modules = [
-    parsed.artifact?.result.module,
-    parsed.members?.result.module,
-    parsed.boundaries?.result.module,
-  ].filter(
-    (module): module is NonNullable<ManagedArtifactInspection["module"]> =>
-      module !== undefined && module !== null,
-  );
   for (const field of ["name", "generation", "token", "row_offset"] as const) {
-    const values = new Set(modules.map((module) => module[field]));
+    const values = new Set(
+      modules.map((module) => module[field]).filter((value) => value !== null),
+    );
     if (values.size > 1)
       return `Managed graph inputs report conflicting module ${field} values`;
   }

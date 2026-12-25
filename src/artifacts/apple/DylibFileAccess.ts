@@ -23,7 +23,6 @@ import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { readMachoImage } from "../../domain/apple/machoLoadCommandReader.js";
 import { readFileHandleRange } from "../../filesystem/readFileHandleRange.js";
 
-/** One owner for dyld descriptor admission, physical identity and finalization. */
 export class DylibFileAccess {
   constructor(
     private readonly resources: ArtifactResourceScope,
@@ -31,38 +30,54 @@ export class DylibFileAccess {
     private readonly signal?: AbortSignal,
   ) {}
 
-  startsWithMachoMagic(entry: ArtifactEntry): Promise<boolean> {
+  readMachoIfMagic(entry: ArtifactEntry): Promise<
+    | {
+        readonly facts: Awaited<ReturnType<typeof readMachoImage>>;
+        readonly identity: BigIntStats;
+      }
+    | undefined
+  > {
     return this.#read(entry.adapterKey, async (file, initial) => {
       if (!sameArtifactSourceIdentity(entry.sourceIdentity, initial))
         throw changed(entry.adapterKey);
-      const bytes = await readFileHandleRange(file, 0, 4, () =>
+      const magic = await readFileHandleRange(file, 0, 4, () =>
         assertArtifactReadActive(this.signal),
       );
       assertArtifactReadActive(this.signal);
-      return hasMachoMagic(bytes);
+      if (!hasMachoMagic(magic)) return undefined;
+      return this.#image(entry.adapterKey, file, initial, magic);
     });
   }
 
   image(path: string) {
-    return this.#read(path, async (file, identity) => {
-      const size = Number(identity.size);
-      if (!Number.isSafeInteger(size))
-        throw new ArtifactReaderFailure(
-          "limit",
-          `Mach-O file extent is not safely addressable: ${path}`,
-        );
-      const facts = await readMachoImage(async (offset, length) => {
-        const bytes = await readFileHandleRange(
-          file,
-          offset,
-          Math.max(0, Math.min(length, size - offset)),
-          () => assertArtifactReadActive(this.signal),
-        );
-        assertArtifactReadActive(this.signal);
-        return bytes;
-      }, size);
-      return { facts, identity };
-    });
+    return this.#read(path, (file, identity) =>
+      this.#image(path, file, identity),
+    );
+  }
+
+  async #image(
+    path: string,
+    file: FileHandle,
+    identity: BigIntStats,
+    prefix?: Buffer,
+  ) {
+    const size = Number(identity.size);
+    if (!Number.isSafeInteger(size))
+      throw new ArtifactReaderFailure(
+        "limit",
+        `Mach-O file extent is not safely addressable: ${path}`,
+      );
+    const facts = await readMachoImage(async (offset, length) => {
+      const clamped = Math.max(0, Math.min(length, size - offset));
+      if (prefix !== undefined && offset === 0 && clamped <= prefix.length)
+        return prefix.subarray(0, clamped);
+      const bytes = await readFileHandleRange(file, offset, clamped, () =>
+        assertArtifactReadActive(this.signal),
+      );
+      assertArtifactReadActive(this.signal);
+      return bytes;
+    }, size);
+    return { facts, identity };
   }
 
   sha256(path: string, expected: BigIntStats | undefined): Promise<string> {
@@ -70,8 +85,6 @@ export class DylibFileAccess {
       if (expected !== undefined && !sameRegularFileState(expected, initial))
         throw changed(path);
       const hash = createHash("sha256");
-      // Admit the extent plus one byte to detect growth without following an
-      // actively appended file indefinitely. The descriptor remains owned.
       const source = readArtifactFileChunks(file, {
         end: initial.size,
         signal: this.signal,
@@ -97,8 +110,6 @@ export class DylibFileAccess {
           const initial = await file.stat({ bigint: true });
           assertArtifactReadActive(this.signal);
           const result = await operation(file, initial);
-          // Parsed headers, magic and digest must refer to the same physical
-          // version still selected by the pathname when the read completes.
           const opened = await file.stat({ bigint: true });
           let named: BigIntStats;
           try {
@@ -122,7 +133,6 @@ export class DylibFileAccess {
   }
 }
 
-/** Normalize dyld admission and permission facts inside their physical outcome. */
 export const classifyDylibReadFailure = (
   root: string,
   cause: unknown,
@@ -130,7 +140,7 @@ export const classifyDylibReadFailure = (
   mapArtifactFileFailure(cause, (primary) => {
     if (primary instanceof NonRegularFileReadError)
       return new ArtifactReaderFailure(
-        "format",
+        "path",
         `Dyld input is not a regular file: ${primary.path}`,
         { cause: primary },
       );

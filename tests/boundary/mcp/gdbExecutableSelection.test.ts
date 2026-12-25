@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -29,6 +28,7 @@ import {
   fakeGdbModeledReplies,
   fakeGdbStartupPreamble,
 } from "../providers/gdbTestHelpers.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const selectedBytes = Buffer.from("caller-selected executable bytes\n");
 const selectedDigest = createHash("sha256").update(selectedBytes).digest("hex");
@@ -133,7 +133,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-/** The fake acknowledges only modeled MI operations, and never runs an inferior. */
 const fixture = async (
   mode: "load" | "refuse" | "wait",
   options: Pick<
@@ -141,7 +140,7 @@ const fixture = async (
     "stopProcess"
   > = {},
 ) => {
-  const root = await mkdtemp(join(tmpdir(), "rea-gdb-selected-file-"));
+  const root = await createTestTempDirectory("rea-gdb-selected-file-");
   const owner = createGdbFixtureOwner();
   const managers: GdbSessionManager[] = [];
   const connections: Array<() => void | Promise<void>> = [];
@@ -151,11 +150,7 @@ const fixture = async (
       ...connections,
       () =>
         owner.cleanup(managers, async () => {
-          try {
-            await expectNoUnmodeledGdbCommands(unmodeled);
-          } finally {
-            await rm(root, { recursive: true, force: true });
-          }
+          await expectNoUnmodeledGdbCommands(unmodeled);
         }),
     ]),
   );
@@ -270,8 +265,6 @@ it.skipIf(process.platform === "win32")(
     expect(validate({ executable: f.executable, unexpected: true })).toBe(
       false,
     );
-    // Advertised patterns may widen; canonical admission must still refuse
-    // a relative path before any debugger operation is sent.
     const invalid = await f.client.callTool({
       name: "start_gdb_session",
       arguments: { executable: "relative-file" },

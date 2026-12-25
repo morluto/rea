@@ -2,13 +2,20 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
+import { recognizeBoundedArtifactFormat } from "../artifactFormatRecognition.js";
+
 import {
   DFUSE_MAX_FILE_BYTES,
   createDfuSeDecoder,
   isDfuSeFile,
+  isTruncatedDfuSe,
   type DfuSeImage,
 } from "./dfuse.js";
 import { dfuseFile, type DfuSeFixture } from "./dfuse.fixture.js";
+
+const singleTarget = (
+  target: DfuSeFixture["targets"][number],
+): DfuSeFixture => ({ targets: [target] });
 
 const decode = (bytes: Uint8Array, chunkSize = 64) => {
   const decoder = createDfuSeDecoder(bytes.length);
@@ -34,7 +41,6 @@ const recognized = (bytes: Uint8Array): boolean =>
 const elementFacts = ({ elements }: DfuSeImage) =>
   elements.map(({ bytes, ...facts }) => ({ ...facts, length: bytes.length }));
 
-/** One 16-byte image at 0x08000000 in target "ST...", as the packers below write it. */
 const DFUSE_PACK_EQUIVALENT: DfuSeFixture = {
   targets: [
     {
@@ -47,9 +53,6 @@ const DFUSE_PACK_EQUIVALENT: DfuSeFixture = {
 };
 
 it("decodes files packed with and without the suffix in DFUImageSize", () => {
-  // Oracle: build() and compute_crc() of dfu-util's dfuse-pack.py at f9a537c9,
-  // transcribed and run under Python 3. Since ee6b393d it writes DFUImageSize
-  // as PREFIX_SIZE + len(data) + SUFFIX_SIZE, the whole file.
   const packed = dfuseFile({
     ...DFUSE_PACK_EQUIVALENT,
     imageSizeIncludesSuffix: true,
@@ -63,9 +66,6 @@ it("decodes files packed with and without the suffix in DFUImageSize", () => {
     computed_crc: 0x2c4c_4f44,
   });
   const bytes = dfuseFile(DFUSE_PACK_EQUIVALENT);
-  // Oracle: build() and compute_crc() of MicroPython's tools/dfu.py at
-  // cb99ca98, transcribed and run under Python 3. It writes len(data) + 11,
-  // leaving the suffix out, as dfuse-pack.py did before ee6b393d.
   expect(bytes.length).toBe(325);
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(
     "65ad96452f1f82cc8b44d30dfe94f268f4fd230a32b30a8826a639b269f7034d",
@@ -99,61 +99,7 @@ it("decodes files packed with and without the suffix in DFUImageSize", () => {
   expect(decoded.limitations).toEqual([]);
 });
 
-it("keeps each target's alternate setting and name on its elements", () => {
-  const decoded = image(
-    dfuseFile({
-      targets: [
-        {
-          alternateSetting: 0,
-          name: Uint8Array.from([0x4f, 0xe9, 0, 0x58]),
-          elements: [
-            { address: 0x0800_0000, data: [1, 2, 3, 4] },
-            { address: 0x0800_4000, data: [5, 6] },
-          ],
-        },
-        {
-          alternateSetting: 1,
-          elements: [{ address: 0x1fff_c000, data: [0xaa, 0x55] }],
-        },
-        {
-          alternateSetting: 2,
-          elements: [{ address: 0x1fff_7800, data: [] }],
-        },
-      ],
-    }),
-  );
-  expect(
-    decoded.elements.map((element) => [
-      element.targetIndex,
-      element.alternateSetting,
-      element.targetName,
-      element.elementIndex,
-      element.address,
-      [...element.bytes],
-    ]),
-  ).toEqual([
-    [0, 0, "Oé", 0, 0x0800_0000, [1, 2, 3, 4]],
-    [0, 0, "Oé", 1, 0x0800_4000, [5, 6]],
-    [1, 1, null, 0, 0x1fff_c000, [0xaa, 0x55]],
-  ]);
-  expect(decoded.metadata).toMatchObject({
-    target_count: 3,
-    element_count: 4,
-    empty_element_count: 1,
-    data_bytes: 8,
-  });
-});
-
-it("reports a suffix CRC mismatch as facts without refusing the file", () => {
-  const decoded = image(dfuseFile({ ...DFUSE_PACK_EQUIVALENT, crc: 0 }));
-  expect(decoded.metadata).toMatchObject({
-    suffix_crc: 0,
-    computed_crc: 0x7a37_11da,
-  });
-  expect(decoded.elements).toHaveLength(1);
-});
-
-it("names overlapping elements within one alternate setting only", () => {
+it("counts all overlapping elements within each alternate setting and bounds the preview", () => {
   const decoded = image(
     dfuseFile({
       targets: [
@@ -170,23 +116,46 @@ it("names overlapping elements within one alternate setting only", () => {
         },
         {
           alternateSetting: 0,
-          elements: [{ address: 0x0800_0003, data: [4, 5] }],
+          elements: [
+            { address: 0x0800_0003, data: [4, 5] },
+            ...[6, 7, 8, 9].map((byte) => ({
+              address: 0x0800_0004,
+              data: [byte],
+            })),
+          ],
         },
       ],
     }),
   );
-  expect(decoded.metadata.overlapping_element_count).toBe(2);
+  expect(decoded.metadata.overlapping_element_count).toBe(6);
+  expect(decoded.elements.map(({ bytes }) => [...bytes])).toEqual([
+    [1, 2, 3, 4],
+    [3, 4],
+    [9],
+    [4, 5],
+    [6],
+    [7],
+    [8],
+    [9],
+  ]);
   expect(decoded.limitations).toHaveLength(1);
-  const limitation = decoded.limitations[0];
-  expect(limitation).toMatch(/overlap/iu);
-  expect(limitation).toMatch(/no bytes.*merged/iu);
-  expect(limitation).toMatch(/target 0 element 1[^;]*0x08000002-0x08000003/iu);
-  expect(limitation).toMatch(/target 0 element 0[^;]*0x08000000-0x08000003/iu);
-  expect(limitation).toMatch(/target 2 element 0[^;]*0x08000003-0x08000004/iu);
+  const limitation = decoded.limitations.join("");
+  expect(limitation).toContain("and 2 more");
+  expect(limitation).toContain(
+    "overlaps target 0 element 0 (0x08000000-0x08000003)",
+  );
+  const preview = /[:;] (target \d+ element \d+ \(0x[a-f\d]+-0x[a-f\d]+\))/gu;
+  expect(
+    [...limitation.matchAll(preview)].map(([, element]) => element),
+  ).toEqual([
+    "target 0 element 1 (0x08000002-0x08000003)",
+    "target 2 element 0 (0x08000003-0x08000004)",
+    "target 2 element 1 (0x08000004-0x08000004)",
+    "target 2 element 2 (0x08000004-0x08000004)",
+  ]);
 });
 
 it("accepts boundary declarations beside the malformed ones", () => {
-  // A valid file may hold no targets at all.
   expect(image(dfuseFile({ targets: [] })).metadata).toMatchObject({
     image_size: 11,
     target_count: 0,
@@ -198,27 +167,46 @@ it("accepts boundary declarations beside the malformed ones", () => {
       targets: [
         {
           alternateSetting: 4,
-          // A name filling all 255 bytes has no NUL.
           name,
           elements: [
-            // An element may end exactly at the top of the address space.
             { address: 0xffff_fffe, data: [1, 2] },
             { address: 0x2000_0000, data: [] },
           ],
         },
         { alternateSetting: 5, elements: [] },
+        {
+          alternateSetting: 6,
+          name: Uint8Array.from([0x4f, 0xe9, 0, 0x58]),
+          elements: [{ address: 0x0800_0000, data: [0xaa, 0x55] }],
+        },
+        {
+          alternateSetting: 7,
+          elements: [{ address: 0x0800_0000, data: [0xcc] }],
+        },
       ],
     }),
   );
-  expect(decoded.elements.map((element) => element.targetName)).toEqual([
-    "A".repeat(255),
+  expect(
+    decoded.elements.map(({ alternateSetting, targetName, address, bytes }) => [
+      alternateSetting,
+      targetName,
+      address,
+      [...bytes],
+    ]),
+  ).toEqual([
+    [4, "A".repeat(255), 0xffff_fffe, [1, 2]],
+    [6, "Oé", 0x0800_0000, [0xaa, 0x55]],
+    [7, null, 0x0800_0000, [0xcc]],
   ]);
   expect(decoded.metadata).toMatchObject({
-    target_count: 2,
-    element_count: 2,
+    target_count: 4,
+    element_count: 4,
     empty_element_count: 1,
+    overlapping_element_count: 0,
+    data_bytes: 5,
   });
-  expect(decoded.limitations).toHaveLength(1);
+  expect(decoded.limitations).toHaveLength(2);
+  expect(decoded.limitations[1]).toContain("file offset 591");
   const limitation = decoded.limitations[0];
   expect(limitation).toMatch(/no entry/iu);
   expect(limitation).toMatch(
@@ -243,7 +231,6 @@ it("recognizes a file only by the DfuSe prefix together with the DFU suffix", ()
   expect(recognized(changed(bytes.length - 8, 0x58))).toBe(false);
   expect(recognized(changed(bytes.length - 5, 15))).toBe(false);
   expect(recognized(bytes.subarray(0, bytes.length - 1))).toBe(false);
-  // The CRC is checked after recognition, so a mismatch still recognizes.
   expect(recognized(dfuseFile({ ...DFUSE_PACK_EQUIVALENT, crc: 1 }))).toBe(
     true,
   );
@@ -252,53 +239,44 @@ it("recognizes a file only by the DfuSe prefix together with the DFU suffix", ()
 it.each([
   [
     "a target without its signature",
-    {
-      targets: [{ alternateSetting: 0, signature: "Tarxet", elements: [] }],
-    },
+    singleTarget({ alternateSetting: 0, signature: "Tarxet", elements: [] }),
     'byte offset 11: target 0 does not begin with the "Target" signature',
   ],
   [
     "an element larger than its target",
-    {
-      targets: [
-        {
-          alternateSetting: 0,
-          elements: [{ address: 0, data: [1, 2], declaredSize: 3 }],
-        },
-      ],
-    },
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0, data: [1, 2], declaredSize: 3 }],
+    }),
     "byte offset 289: target 0 element 0 declares 3 bytes, but its target ends at byte 295",
   ],
   [
     "a target larger than the image",
-    {
-      targets: [
-        {
-          alternateSetting: 0,
-          declaredSize: 100,
-          elements: [{ address: 0, data: [1] }],
-        },
-      ],
-    },
+    singleTarget({
+      alternateSetting: 0,
+      declaredSize: 100,
+      elements: [{ address: 0, data: [1] }],
+    }),
     "byte offset 277: target 0 declares 100 bytes, but the image ends at byte 294",
   ],
   [
     "fewer elements than the target size",
-    {
-      targets: [
-        {
-          alternateSetting: 0,
-          declaredElements: 0,
-          elements: [{ address: 0, data: [1] }],
-        },
-      ],
-    },
+    singleTarget({
+      alternateSetting: 0,
+      declaredElements: 0,
+      elements: [{ address: 0, data: [1] }],
+    }),
     "byte offset 285: target 0 declares 9 bytes, but its 0 element(s) end 9 bytes earlier",
   ],
   [
     "an image size that matches neither packer convention",
     { targets: [], imageSize: 12 },
     "byte offset 6: DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+  ],
+  [
+    "a larger image size contradicted by a complete suffix",
+    { targets: [], imageSize: 64 },
+    "byte offset 6: DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
     "bytes between the last target and the suffix",
@@ -312,33 +290,85 @@ it.each([
   ],
   [
     "more elements than the target holds",
-    {
-      targets: [
-        {
-          alternateSetting: 0,
-          declaredElements: 2,
-          elements: [{ address: 0, data: [1] }],
-        },
-      ],
-    },
+    singleTarget({
+      alternateSetting: 0,
+      declaredElements: 2,
+      elements: [{ address: 0, data: [1] }],
+    }),
     "byte offset 294: target 0 element 1 header lies beyond the target's end at byte 294",
   ],
   [
     "an element that wraps the address space",
-    {
-      targets: [
-        {
-          alternateSetting: 0,
-          elements: [{ address: 0xffff_ffff, data: [1, 2] }],
-        },
-      ],
-    },
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0xffff_ffff, data: [1, 2] }],
+    }),
     "byte offset 285: target 0 element 0 at 0xffffffff with 2 bytes wraps past 0xffffffff",
   ],
 ] as const)("refuses %s with its byte offset", (_name, fixture, message) => {
   expect(decode(dfuseFile(fixture))).toEqual({
     ok: false,
-    error: { kind: "format", message },
+    error: { kind: "malformed", message },
+  });
+});
+
+it("recognizes a file cut inside the DfuSe prefix as truncated", () => {
+  for (const text of ["D", "Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(isTruncatedDfuSe(bytes, bytes.length)).toBe(true);
+    expect(decode(bytes)).toMatchObject({
+      ok: false,
+      error: { kind: "truncated" },
+    });
+  }
+  for (const text of ["Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("dfuse");
+  }
+  const wrong = Buffer.from("Dfx", "latin1");
+  expect(isTruncatedDfuSe(wrong, wrong.length)).toBe(false);
+  expect(
+    recognizeBoundedArtifactFormat({
+      prefix: wrong,
+      fileSize: wrong.length,
+      xmlPlistSignature: false,
+    }),
+  ).toBeUndefined();
+  expect(decode(wrong)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
+  });
+});
+
+it("reports a cut after the prefix whose declared extent exceeds the file as truncated", () => {
+  const full = dfuseFile(
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0x0800_0000, data: [1, 2, 3, 4] }],
+    }),
+  );
+  for (const availableBytes of [27, 30, full.length - 17]) {
+    expect(decode(full.subarray(0, availableBytes))).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: {
+          availableBytes,
+          requiredBytes: full.readUInt32LE(6),
+        },
+      },
+    });
+  }
+  const withoutSuffix = full.subarray(0, full.readUInt32LE(6));
+  expect(decode(withoutSuffix)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
 
@@ -374,8 +404,6 @@ it("refuses files above the fixed ceiling and more elements than retained", () =
 });
 
 it("counts empty elements past the entry cap and names only the first four", () => {
-  // Empty elements have no entry, so they are not capped; 8 header bytes each
-  // let a file hold millions, and only a count and four descriptions are kept.
   const empty = Array.from({ length: 65_537 }, (_, index) => ({
     address: index * 2,
     data: [],

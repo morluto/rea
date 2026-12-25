@@ -1,3 +1,4 @@
+import { TOOL_FAMILY_IDS } from "../../../src/contracts/toolFamilyIds.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import {
@@ -27,6 +28,8 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import { OwnedMcpStdioTransport } from "../../../src/process/OwnedMcpStdioTransport.js";
+import { LinuxOwnedProcessPrerequisiteError } from "../../../src/process/ProcessOwnershipObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
@@ -47,19 +50,12 @@ import {
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { runSessionStatus } from "../../../src/application/DirectAnalysisStatus.js";
 import { ok } from "../../../src/domain/result.js";
-import {
-  resolveMcpStartupBudgets,
-  MCP_PHASE_BUDGET_FLOOR_MS,
-} from "../../../src/config/mcpStartupBudgets.js";
-import {
-  mcpDoctorDeadlineRecovery,
-  MCP_STARTUP_POLICY,
-} from "../../../src/config/mcpStartupPolicy.js";
+import { MCP_PHASE_BUDGET_FLOOR_MS } from "../../../src/config/mcpStartupBudgets.js";
+import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { waitFor } from "../../support/testWait.js";
 import { COMPACT_INPUT_SCHEMA_PRESENTATION } from "../../../src/contracts/mcpSchemaPresentation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 const cliSession = createCliCommandSession();
 let compileCacheRoot = "";
@@ -96,13 +92,6 @@ const expectDoctorDeadline = (
   detail: string | undefined,
   milliseconds: number,
 ) => {
-  expect(detail).toContain(
-    mcpDoctorDeadlineRecovery(
-      resolveMcpStartupBudgets({
-        REA_MCP_DOCTOR_DEADLINE_MS: String(milliseconds),
-      }).doctor,
-    ),
-  );
   expect(detail).toContain("REA_MCP_DOCTOR_DEADLINE_MS");
   expect(detail).toContain(`${String(milliseconds)} ms`);
   expect(detail).toContain("source setting");
@@ -174,8 +163,6 @@ const assertCliCatalogIdentity = async (
   }
 };
 
-// The CLI commands share this workflow. Exercise each profile here, while
-// retaining representative compiled CLI checks for each public command.
 const assertStatusCatalogIdentity = async (
   environment: NodeJS.ProcessEnv,
   identity: ReturnType<typeof createCatalogIdentity>,
@@ -189,13 +176,25 @@ const assertStatusCatalogIdentity = async (
     createBinarySession: () => session,
   });
   expect(status).toMatchObject({
-    server_identity: {
-      catalog: { counts: identity.counts, digests: identity.digests },
+    ok: true,
+    value: {
+      server_identity: {
+        catalog: { counts: identity.counts, digests: identity.digests },
+      },
     },
   });
 };
 
 const catalogProfiles = [
+  {
+    name: "all families explicitly selected",
+    cliParity: true,
+    environment: {
+      REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
+    },
+    identity: DEFAULT_CATALOG_IDENTITY,
+  },
   {
     name: "default",
     cliParity: true,
@@ -228,7 +227,6 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
     command: process.execPath,
     args: [resolve("scripts/rea.mjs"), "mcp"],
     cwd: process.cwd(),
-    // The product default output profile, not the test suite's.
     environment: {
       ...withoutOutputProfile(process.env),
       REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
@@ -256,7 +254,6 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
 
 describe("production MCP doctor", () => {
   it("reuses immutable compiled profile digests and preserves custom-budget identity", async () => {
-    // Exercise the generated module with Node, outside Vitest's source loader.
     await promisify(execFile)(
       process.execPath,
       [
@@ -352,6 +349,59 @@ describe("production MCP doctor", () => {
       await assertStatusCatalogIdentity(selectedEnvironment, identity);
       if (cliParity)
         await assertCliCatalogIdentity(selectedEnvironment, identity);
+    },
+  );
+});
+
+describe("production MCP doctor catalog recovery", () => {
+  it("keeps the server's recovery when one tool cannot fit on a page", async () => {
+    const report = await runCachedMcpDoctor({
+      command: process.execPath,
+      args: [resolve("scripts/rea.mjs"), "mcp"],
+      cwd: process.cwd(),
+      environment: {
+        ...process.env,
+        REA_MCP_TOOL_FAMILIES: "session",
+        REA_MCP_TOOLS_LIST_PAGE_BYTES: "128",
+      },
+    });
+    expect(report.healthy).toBe(false);
+    expect(report.inventory).toBeNull();
+    const detail = report.checks.find(
+      ({ name }) => name === "transport",
+    )?.detail;
+    expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+    expect(detail).toContain("128 bytes");
+    expect(detail).toContain("source setting");
+    expect(detail).toContain("rea mcp doctor --json");
+  });
+
+  it.each(["tools/list", "prompts/list"])(
+    "distinguishes the SDK page limit on %s from a server refusal",
+    async (method) => {
+      const report = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpStartupProbeChild.mjs")],
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          REA_MCP_PROBE_MODE: `page-${method}`,
+          REA_MCP_TOOLS_LIST_PAGE_BYTES: "8192",
+        },
+      });
+      expect(report.healthy).toBe(false);
+      expect(report.inventory).toBeNull();
+      const detail = report.checks.find(
+        ({ name }) => name === "transport",
+      )?.detail;
+      expect(detail).toContain(method);
+      if (method === "tools/list") {
+        expect(detail).toContain("64 pages");
+        expect(detail).toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+        expect(detail).toContain("rea mcp doctor --json");
+      } else {
+        expect(detail).not.toContain("REA_MCP_TOOLS_LIST_PAGE_BYTES");
+      }
     },
   );
 });
@@ -502,15 +552,6 @@ describe("production MCP doctor output", () => {
     ]);
 
     expect([json.exitCode, jsonl.exitCode]).toEqual([1, 1]);
-    const parseable = [json.stdout, jsonl.stdout].map((output) => {
-      try {
-        JSON.parse(output);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    expect(parseable).toEqual([true, true]);
     expect(JSON.parse(json.stdout)).toMatchObject({
       healthy: false,
       inventory: {
@@ -574,40 +615,51 @@ describe("production MCP doctor output", () => {
     });
   });
 
+  const refusedCatalog = { healthy: false, server: { name: "probe-fixture" } };
   it.each([
-    { name: "report", args: ["--json"] },
-    { name: "full-output envelope", args: ["--json", "--full-output"] },
-    { name: "validation error", args: ["--json", "--unknown"] },
-  ])("indents $name JSON only for a terminal stdout", async ({ args }) => {
-    const render = (stdoutIsTerminal: boolean) =>
-      runProductionMcpDoctorCli(args, {
-        dispatcherPath: resolve("tests/fixtures/mcpDoctorExit.mjs"),
-        packageRoot: process.cwd(),
-        stdoutIsTerminal,
-      });
-    const [redirected, terminal] = await Promise.all([
-      render(false),
-      render(true),
-    ]);
+    { name: "report", args: ["--json"], expected: refusedCatalog },
+    {
+      name: "full-output envelope",
+      args: ["--json", "--full-output"],
+      expected: { ok: false, error: refusedCatalog },
+    },
+    {
+      name: "validation error",
+      args: ["--json", "--unknown"],
+      expected: { code: "VALIDATION_ERROR" },
+    },
+  ])(
+    "indents $name JSON only for a terminal stdout",
+    async ({ args, expected }) => {
+      const render = (stdoutIsTerminal: boolean) =>
+        runProductionMcpDoctorCli(args, {
+          dispatcherPath: resolve("tests/fixtures/mcpStartupProbeChild.mjs"),
+          packageRoot: process.cwd(),
+          stdoutIsTerminal,
+        });
+      vi.stubEnv("REA_MCP_PROBE_MODE", "refuse-list");
+      const [redirected, terminal] = await Promise.all([
+        render(false),
+        render(true),
+      ]).finally(() => vi.unstubAllEnvs());
 
-    expect(redirected.output.split("\n")).toHaveLength(2);
-    expect(redirected.output.endsWith("\n")).toBe(true);
-    expect(terminal.output).toContain('\n  "');
-    const withoutDuration = (output: string): unknown => {
-      const value = JSON.parse(output) as { meta?: { duration?: string } };
-      if (value.meta) delete value.meta.duration;
-      return value;
-    };
-    expect(withoutDuration(redirected.output)).toEqual(
-      withoutDuration(terminal.output),
-    );
-    expect(redirected.exitCode).toBe(terminal.exitCode);
-  });
+      expect(redirected.output.split("\n")).toHaveLength(2);
+      expect(redirected.output.endsWith("\n")).toBe(true);
+      expect(terminal.output).toContain('\n  "');
+      const withoutDuration = (output: string): unknown => {
+        const value = JSON.parse(output) as { meta?: { duration?: string } };
+        if (value.meta) delete value.meta.duration;
+        return value;
+      };
+      const compact = withoutDuration(redirected.output);
+      expect(compact).toMatchObject(expected);
+      expect(compact).toEqual(withoutDuration(terminal.output));
+      expect([redirected.exitCode, terminal.exitCode]).toEqual([1, 1]);
+    },
+  );
 });
 
 describe("production MCP doctor probe validation", () => {
-  // The default lists no output schemas and `compact` lists widened ones; the
-  // doctor validates the reply against the canonical contract under each.
   it.each([undefined, "compact"] as const)(
     "reports schema-invalid probes and mismatched inventory from the child (output profile %s)",
     async (outputProfile) => {
@@ -666,7 +718,6 @@ describe("production MCP doctor probe validation", () => {
         await client.close();
         await transport.close();
       }
-      // Replay real production metadata through a synthetic stdio producer.
       for (const mode of ["valid", "invalid", "inventory"]) {
         const result = await runCachedMcpDoctor({
           command: process.execPath,
@@ -727,6 +778,37 @@ describe("production MCP doctor probe validation", () => {
 });
 
 describe("production MCP doctor child lifecycle", () => {
+  it("shows compatible ps recovery when Linux rejects the process-table flags", async () => {
+    const failure = Object.assign(
+      new Error("/bin/ps: unrecognized option: x"),
+      {
+        code: 1,
+      },
+    );
+    const start = vi
+      .spyOn(OwnedMcpStdioTransport.prototype, "start")
+      .mockRejectedValueOnce(
+        new LinuxOwnedProcessPrerequisiteError(failure, { missing: false }),
+      );
+    try {
+      const result = await runCachedMcpDoctor({
+        command: process.execPath,
+        args: [resolve("tests/fixtures/mcpDoctorExit.mjs")],
+        cwd: process.cwd(),
+        environment: { ...process.env },
+      });
+      expect(result.healthy).toBe(false);
+      const transport = result.checks.find(({ name }) => name === "transport");
+      expect(transport?.detail).toContain("/bin/ps: unrecognized option: x");
+      expect(transport?.detail).toContain(
+        "Install your distribution's procps or procps-ng package",
+      );
+      expect(result.server).toBeNull();
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it("captures startup exit diagnostics", async () => {
     const result = await runCachedMcpDoctor({
       command: process.execPath,
@@ -741,32 +823,14 @@ describe("production MCP doctor child lifecycle", () => {
     });
   });
 
-  it("retains only the stderr prefix while draining and counting the full child stream", async () => {
-    const result = await runNoisyDoctorChild(`
-      for (let index = 0; index < 64; index += 1) {
-        await new Promise((resolve, reject) => {
-          process.stderr.write(Buffer.alloc(65_536, 0x78), (error) =>
-            error ? reject(error) : resolve(),
-          );
-        });
-      }
-      process.exitCode = 1;
-    `);
-
-    expect(result.healthy).toBe(false);
-    expect(result.diagnostics).toEqual({
-      stderr: "x".repeat(MCP_STARTUP_POLICY.doctorStderrBytes),
-      stderr_bytes: 4 * 1024 * 1024,
-      stderr_truncated: true,
-    });
-  });
-
-  it("does not manufacture a replacement character when the retained prefix ends inside UTF-8", async () => {
+  it("drains the complete child stderr and withholds a code point split by the byte limit", async () => {
     const prefixBytes = MCP_STARTUP_POLICY.doctorStderrBytes - 1;
+    const trailingBytes = 4 * 1024 * 1024;
     const result = await runNoisyDoctorChild(`
       for (const chunk of [
         Buffer.alloc(${prefixBytes}, 0x78),
         Buffer.from([0xe2, 0x82, 0xac]),
+        Buffer.alloc(${trailingBytes}, 0x79),
       ]) {
         await new Promise((resolve, reject) => {
           process.stderr.write(chunk, (error) =>
@@ -777,10 +841,13 @@ describe("production MCP doctor child lifecycle", () => {
       process.exitCode = 1;
     `);
 
-    expect(result.diagnostics).toEqual({
-      stderr: "x".repeat(prefixBytes),
-      stderr_bytes: prefixBytes + 3,
-      stderr_truncated: true,
+    expect(result).toMatchObject({
+      healthy: false,
+      diagnostics: {
+        stderr: "x".repeat(prefixBytes),
+        stderr_bytes: prefixBytes + 3 + trailingBytes,
+        stderr_truncated: true,
+      },
     });
   });
 
@@ -804,8 +871,6 @@ describe("production MCP doctor child lifecycle", () => {
   it("applies the configured startup deadline and kills the child", async () => {
     const root = await createTestTempDirectory("rea-mcp-doctor-");
     const pidPath = join(root, "pid");
-    // Keep filesystem/process I/O real. Advance only the deadline timers,
-    // after the fixture proves it started and published its PID.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const pending = runCachedMcpDoctor({
       command: process.execPath,
@@ -833,30 +898,31 @@ describe("production MCP doctor child lifecycle", () => {
 });
 
 describe("production MCP doctor child ownership", () => {
-  it("does not hand an ambient target variable to the diagnostic child", async () => {
-    const root = await createTestTempDirectory("rea-mcp-doctor-target-free-");
-    const seenPath = join(root, "env.json");
-    const result = await runCachedMcpDoctor({
-      command: process.execPath,
-      args: [resolve("tests/fixtures/mcpDoctorEnvironment.mjs")],
-      cwd: root,
-      environment: {
-        ...process.env,
-        HOPPER_TARGET_PATH: "/tmp/ambient-target",
-        HOPPER_TARGET_KIND: "hop",
-        REA_MCP_DOCTOR_SEEN_PATH: seenPath,
-        REA_MCP_DOCTOR_DEADLINE_MS: "5000",
+  it("omits inherited target selection using the host's environment key identity", async () => {
+    const result = await runNoisyDoctorChild(
+      `process.stderr.write(JSON.stringify({
+        pathPresent: process.env.HOPPER_TARGET_PATH !== undefined,
+        kindPresent: process.env.HOPPER_TARGET_KIND !== undefined,
+        loaderArgsPresent: process.env.HOPPER_LOADER_ARGS_JSON !== undefined,
+        caseAliasPresent: process.env.hopper_target_kind !== undefined,
+        callerSetting: process.env.REA_MCP_DOCTOR_FIXTURE_SENTINEL,
+      }));`,
+      {
+        HOPPER_TARGET_PATH: "/fixture/ambient-target",
+        HOPPER_TARGET_KIND: "database",
+        HOPPER_LOADER_ARGS_JSON: '["fixture-loader"]',
+        hopper_target_kind: "caller-case-alias",
+        REA_MCP_DOCTOR_FIXTURE_SENTINEL: "preserved",
       },
-    });
+    );
     expect(result.healthy).toBe(false);
-    const seen = JSON.parse(await readFile(seenPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    expect(seen).not.toHaveProperty("HOPPER_TARGET_PATH");
-    expect(seen).not.toHaveProperty("HOPPER_TARGET_KIND");
-    // The rest of the caller's environment still reaches the child.
-    expect(seen.REA_MCP_DOCTOR_SEEN_PATH).toBe(seenPath);
+    expect(JSON.parse(result.diagnostics.stderr)).toEqual({
+      pathPresent: false,
+      kindPresent: false,
+      loaderArgsPresent: false,
+      caseAliasPresent: process.platform !== "win32",
+      callerSetting: "preserved",
+    });
   });
 
   it.each([
@@ -890,8 +956,6 @@ describe("production MCP doctor child ownership", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       const result = await waitFor(() => pending);
       vi.useRealTimers();
-      // The launcher exits at once, so only owned cleanup can stop the descendant.
-      // The SDK transport signaled only its direct child and reported success.
       expect(result.healthy).toBe(false);
       expect(result.checks.map(({ name }) => name)).toEqual(["transport"]);
       expectDoctorDeadline(result.checks[0]?.detail, 60_000);
@@ -932,31 +996,45 @@ describe("production MCP doctor request-flow deadline", () => {
   });
 
   it.each([
-    "unrelated fixture method refusal",
-    "Request timed out while reading a remote fixture",
-    "Maximum total timeout exceeded in a remote operation",
-    "Production MCP doctor deadline expired is remote diagnostic text",
-  ])(
-    "does not infer the doctor deadline from remote failure prose: %s",
-    async (message) => {
+    [
+      "refuse-list",
+      "transport",
+      "Request timed out while reading a remote fixture",
+    ],
+    [
+      "refuse-call",
+      "request-flow",
+      "Maximum total timeout exceeded in a remote operation",
+    ],
+    ["refuse-call", "request-flow", "Production MCP doctor deadline expired"],
+  ] as const)(
+    "keeps initialization evidence when %s reports %s: %s",
+    async (mode, failedCheck, message) => {
       const result = await runCachedMcpDoctor({
         command: process.execPath,
         args: [resolve("tests/fixtures/mcpStartupProbeChild.mjs")],
         cwd: process.cwd(),
         environment: {
           ...process.env,
-          REA_MCP_PROBE_MODE: "refuse-call",
+          REA_MCP_PROBE_MODE: mode,
           REA_MCP_PROBE_ERROR_MESSAGE: message,
           REA_MCP_DOCTOR_DEADLINE_MS: "5000",
         },
       });
-      expect(result.server).not.toBeNull();
-      const requestFlow = result.checks.find(
-        (check) => check.name === "request-flow",
-      );
-      expect(requestFlow?.ok).toBe(false);
-      expect(requestFlow?.detail).toContain(message);
-      expect(requestFlow?.detail).not.toContain("REA_MCP_DOCTOR_DEADLINE_MS");
+      expect(result.server).toEqual({
+        name: "probe-fixture",
+        version: "1",
+        protocol_version: expect.any(String),
+      });
+      expect(result.checks).toContainEqual({
+        name: "initialize",
+        ok: false,
+        detail: `probe-fixture@1; protocol=${result.server?.protocol_version}`,
+      });
+      const refusal = result.checks.find(({ name }) => name === failedCheck);
+      expect(refusal?.ok).toBe(false);
+      expect(refusal?.detail).toContain(message);
+      expect(refusal?.detail).not.toContain("REA_MCP_DOCTOR_DEADLINE_MS");
     },
   );
 
@@ -985,7 +1063,10 @@ describe("production MCP doctor request-flow deadline", () => {
   });
 });
 
-const runNoisyDoctorChild = async (body: string) => {
+const runNoisyDoctorChild = async (
+  body: string,
+  environment: NodeJS.ProcessEnv = {},
+) => {
   const root = await createTestTempDirectory("rea-mcp-doctor-stderr-");
   const scriptPath = join(root, "noisy.mjs");
   await writeFile(scriptPath, body);
@@ -993,7 +1074,11 @@ const runNoisyDoctorChild = async (body: string) => {
     command: process.execPath,
     args: [scriptPath],
     cwd: root,
-    environment: { ...process.env, REA_MCP_DOCTOR_DEADLINE_MS: "5000" },
+    environment: {
+      ...process.env,
+      REA_MCP_DOCTOR_DEADLINE_MS: "5000",
+      ...environment,
+    },
   });
 };
 

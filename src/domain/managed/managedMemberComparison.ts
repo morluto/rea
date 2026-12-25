@@ -1,3 +1,4 @@
+import { appendToMapList, groupByNonNullKey } from "../appendToMapList.js";
 import { z } from "zod";
 
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -13,10 +14,8 @@ import {
 } from "./managedArtifact.js";
 import {
   buildComparisonCoverage,
-  hasCompleteMethodRows,
   managedComparisonScope,
-  buildComparisonMatching,
-  buildComparisonSummary,
+  buildComparisonCounts,
   comparisonLimitations,
   sideManifest,
 } from "./managedMemberComparisonCoverage.js";
@@ -53,7 +52,6 @@ const distinctMemberSources = (
     });
 };
 
-/** Public member comparison selects records inline or by exact retained identity. */
 export const compareManagedMembersRequestSchema = z
   .strictObject(memberComparisonShape(evidenceInputSchema))
   .superRefine(distinctMemberSources);
@@ -132,7 +130,6 @@ const comparisonItemSchema = <
     }),
   ]);
 
-/** Stable codes for why one comparison item's facts stayed limited. */
 export const MANAGED_MEMBER_COMPARISON_LIMITATION_CODES = [
   "declaring-type-name-not-resolved",
   "counterpart-declaring-type-name-not-resolved",
@@ -153,7 +150,6 @@ export const MANAGED_MEMBER_COMPARISON_LIMITATION_CODES = [
   "catch-type-unavailable",
 ] as const;
 
-/** One reason a comparison item's facts stayed limited, with its explanation. */
 const comparisonItemLimitationSchema = z.strictObject({
   code: z.enum(MANAGED_MEMBER_COMPARISON_LIMITATION_CODES),
   side: z
@@ -221,7 +217,6 @@ const comparisonSideSchema = z.strictObject({
     ),
 });
 
-/** Obfuscation-resistant, execution-free managed member comparison. */
 export const managedMemberComparisonResultSchema = z.strictObject({
   comparison_id: prefixedDigestSchema("mmc"),
   algorithm: z.strictObject({
@@ -265,32 +260,17 @@ export type ManagedMemberComparisonResult = z.infer<
   typeof managedMemberComparisonResultSchema
 >;
 
-/** One authenticated side of a managed member comparison. */
 export interface ManagedMemberComparisonSide {
   readonly evidenceId: string;
   readonly result: ManagedMemberInspection;
 }
 
-const callEdgesByCaller = (
-  result: ManagedMemberInspection,
-): ReadonlyMap<
-  string,
-  readonly ManagedMemberInspection["call_edges"][number][]
-> => {
-  const edges = new Map<
-    string,
-    ManagedMemberInspection["call_edges"][number][]
-  >();
-  for (const edge of result.call_edges) {
-    const callerEdges = edges.get(edge.caller_token);
-    if (callerEdges === undefined) edges.set(edge.caller_token, [edge]);
-    else callerEdges.push(edge);
-  }
-  return edges;
-};
+const callEdgesByCaller = (result: ManagedMemberInspection) =>
+  groupByNonNullKey(result.call_edges, ({ caller_token }) => caller_token);
 
 const fieldAccessesByCaller = (
   result: ManagedMemberInspection,
+  emptyFieldTokens: ReadonlySet<string>,
 ): ReadonlyMap<
   string,
   readonly ManagedMemberInspection["field_accesses"][number][]
@@ -300,15 +280,16 @@ const fieldAccessesByCaller = (
     ManagedMemberInspection["field_accesses"][number][]
   >();
   for (const access of result.field_accesses) {
-    const callerAccesses = accesses.get(access.method_token);
-    if (callerAccesses === undefined)
-      accesses.set(access.method_token, [access]);
-    else callerAccesses.push(access);
+    const observed =
+      emptyFieldTokens.has(access.field_token) &&
+      access.target_identity_sha256 !== null
+        ? { ...access, target_identity_sha256: null }
+        : access;
+    appendToMapList(accesses, access.method_token, observed);
   }
   return accesses;
 };
 
-/** Compare managed members with constrained exact and structural identities. */
 export const compareManagedMembers = (
   left: ManagedMemberComparisonSide,
   right: ManagedMemberComparisonSide,
@@ -318,39 +299,30 @@ export const compareManagedMembers = (
   const itemContext = {
     leftEvidenceId: left.evidenceId,
     rightEvidenceId: right.evidenceId,
-    leftComplete: left.result.metadata.status === "complete",
-    rightComplete: right.result.metadata.status === "complete",
-    leftMethodsComplete:
-      left.result.metadata.status === "complete" &&
-      hasCompleteMethodRows(left.result),
-    rightMethodsComplete:
-      right.result.metadata.status === "complete" &&
-      hasCompleteMethodRows(right.result),
     scope,
     sameArtifact: left.result.artifact.sha256 === right.result.artifact.sha256,
     leftAssembly: left.result.assembly,
     rightAssembly: right.result.assembly,
     leftCallEdgesByCaller: callEdgesByCaller(left.result),
     rightCallEdgesByCaller: callEdgesByCaller(right.result),
-    leftFieldAccessesByCaller: fieldAccessesByCaller(left.result),
-    rightFieldAccessesByCaller: fieldAccessesByCaller(right.result),
+    leftFieldAccessesByCaller: fieldAccessesByCaller(
+      left.result,
+      scope.left.emptyFieldTokens,
+    ),
+    rightFieldAccessesByCaller: fieldAccessesByCaller(
+      right.result,
+      scope.right.emptyFieldTokens,
+    ),
   };
   const methodItems = buildMethodItems(methodMatches, itemContext);
   const fieldItems = buildFieldItems(fieldMatches, itemContext);
-  const allItems = [...methodItems, ...fieldItems];
-  const summary = buildComparisonSummary(allItems);
-  const matching = buildComparisonMatching(methodItems, fieldItems);
-  const selectionAgreement = scope.agreement;
+  const { summary, matching } = buildComparisonCounts(methodItems, fieldItems);
   const coverage = buildComparisonCoverage({
     left: left.result,
     right: right.result,
-    selectionAgreement,
+    scope,
   });
-  const limitations = comparisonLimitations(
-    left.result,
-    right.result,
-    selectionAgreement,
-  );
+  const limitations = comparisonLimitations(left.result, right.result, scope);
   const result = {
     comparison_id: `mmc_${digestCanonicalValue(
       {

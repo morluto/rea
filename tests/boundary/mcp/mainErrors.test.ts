@@ -10,8 +10,8 @@ import {
   MCP_CONNECTION_START_FAILED,
   mcpHttpListenFailed,
   MCP_SHUTDOWN_FAILED,
-  SERVER_START_FAILED,
 } from "../../../src/main/messages.js";
+import { SERVER_START_FAILED } from "../../../src/server/serverStartFailure.js";
 import type { McpServeOptions } from "../../../src/main/types.js";
 import {
   StreamableHttpHostAllowlistError,
@@ -23,15 +23,31 @@ type RuntimeDependencies = NonNullable<Parameters<typeof run>[0]>;
 const nextTurn = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
 
-const wrappedListenerDisconnect = (code: "EPIPE" | "ECONNRESET") => {
+const wrappedListenerDisconnect = (
+  code: "EPIPE" | "ECONNRESET" | "ENOTCONN",
+) => {
   const error = new StreamableHttpListenError(
     Object.assign(new Error("SECRET listener stack"), { code }),
     "serving",
   );
-  // Consumers must use the owner's parsed facts, not re-read its native cause.
   Object.defineProperty(error, "cause", { value: new Error("opaque cause") });
   return error;
 };
+
+const notConnectedCases = [
+  {
+    name: "a disconnected stdio socket",
+    cause: Object.assign(new Error("SECRET not connected"), {
+      code: "ENOTCONN",
+    }),
+    message: MCP_CONNECTION_LOST,
+  },
+  {
+    name: "a wrapped HTTP socket that is no longer connected",
+    cause: wrappedListenerDisconnect("ENOTCONN"),
+    message: MCP_CONNECTION_LOST,
+  },
+];
 
 const dependencies = ({
   serve,
@@ -60,6 +76,33 @@ const dependencies = ({
 });
 
 describe("MCP runtime errors", () => {
+  it.each([
+    [undefined, "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    ["http", "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    [undefined, "REA_IDA_MCP_CONFIG", "relative.json"],
+    ["http", "REA_IDA_MCP_CONFIG", "relative.json"],
+  ] as const)(
+    "starts with a warning over %s transport when only %s is invalid",
+    async (transport, setting, value) => {
+      const output: string[] = [];
+      const shutdown: Array<() => void> = [];
+      const status = await run({
+        ...dependencies({
+          output,
+          shutdown,
+          exitCodes: [],
+          serve: () => ({ close: () => Promise.resolve() }),
+        }),
+        ...(transport === undefined ? {} : { transport }),
+        env: { [setting]: value },
+      });
+      shutdown[0]?.();
+      await nextTurn();
+      expect(status).toBe(0);
+      expect(output.join("")).toContain(setting);
+    },
+  );
+
   it("imports the compiled runtime when argv[1] is a missing synthetic path", () => {
     const runtimeUrl = pathToFileURL(resolve("dist/main.js")).href;
     const script = [
@@ -86,12 +129,16 @@ describe("MCP runtime errors", () => {
       message: MCP_CONNECTION_LOST,
     },
     {
-      name: "a disconnected stdio socket",
-      cause: Object.assign(new Error("SECRET not connected"), {
-        code: "ENOTCONN",
-      }),
+      name: "a broken pipe whose reported code changes on a second read",
+      get cause() {
+        const codes = ["EPIPE", "EIO"];
+        return Object.defineProperty(new Error("SECRET broken pipe"), "code", {
+          get: () => codes.shift(),
+        });
+      },
       message: MCP_CONNECTION_LOST,
     },
+    ...notConnectedCases,
     {
       name: "a wrapped HTTP broken pipe",
       cause: wrappedListenerDisconnect("EPIPE"),

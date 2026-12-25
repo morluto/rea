@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { pe } from "../../domain/binaryTarget.fixture.js";
 import { elfHardeningFixture } from "../hardening/BinaryHardening.fixture.js";
 import { elfUnwindSectionlessFixture } from "../elf/ElfUnwindTables.fixture.js";
+import { elfSectionTableFixture } from "../elf/ElfSectionTable.fixture.js";
 import { compressedElfNoteSectionFixture } from "../elf/ElfNotes.fixture.js";
 import {
   ELF_PT_GNU_EH_FRAME,
@@ -48,6 +49,23 @@ it.each([0x014c, 0x8664])(
   },
 );
 
+it("reports the declared optional-header extent when the PE directory ends early", () => {
+  const offset = 64 + 24;
+  const availableBytes = 200;
+  const bytes = pe(0x8664).subarray(0, offset + availableBytes);
+  expect(() => readDirectory(bytes)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        format: "pe",
+        kind: "truncated",
+        field: "pe.optional-header",
+        offset,
+        extent: { availableBytes, requiredBytes: 240 },
+      }),
+    }),
+  );
+});
+
 it("does not classify an unconfirmed pointer overlapping DOS data as a PE layout", () => {
   const bytes = pe(0x014c);
   bytes.writeUInt32LE(4, 60);
@@ -59,6 +77,7 @@ it("does not classify an unconfirmed pointer overlapping DOS data as a PE layout
 it("admits PT_INTERP, PT_GNU_STACK and PT_GNU_RELRO program headers", () => {
   const directory = readElfDirectoryFromBuffer(
     elfHardeningFixture({ interp: true, gnuRelro: true }),
+    "elf-directory",
   );
   expect(directory.elf_type).toBe(3);
   expect(directory.programs.map((program) => program.type)).toEqual(
@@ -74,7 +93,7 @@ it("admits PT_INTERP, PT_GNU_STACK and PT_GNU_RELRO program headers", () => {
 
 it("retains PT_GNU_EH_FRAME with its file and address span", () => {
   const bytes = elfUnwindSectionlessFixture();
-  const directory = readElfDirectoryFromBuffer(bytes);
+  const directory = readElfDirectoryFromBuffer(bytes, "elf-directory");
   expect(directory.programs.map((program) => program.type)).toEqual([
     1,
     ELF_PT_GNU_EH_FRAME,
@@ -86,6 +105,36 @@ it("retains PT_GNU_EH_FRAME with its file and address span", () => {
     virtual_address: bytes.readBigUInt64LE(64 + 56 + 16),
     file_size: bytes.readBigUInt64LE(64 + 56 + 32),
   });
+});
+
+it("preserves Latin-1 suffix names, empty names, and their logical scan budget", () => {
+  const name = ".café".repeat(64);
+  const bytes = elfSectionTableFixture(
+    Array.from({ length: 4 }, () => ({
+      name,
+      type: 1,
+      body: Buffer.alloc(1),
+    })),
+    { bits: 64, little: true, type: 3, machine: 62 },
+  );
+  const firstName = bytes.readUInt32LE(128);
+  bytes.writeUInt32LE(firstName + 220, 192);
+  bytes.writeUInt32LE(firstName + 20, 256);
+  bytes.writeUInt32LE(firstName + name.length, 320);
+  const result = readElfDirectoryFromBuffer(bytes, "elf-directory");
+  expect(
+    result.sections
+      .slice(1, 5)
+      .map(({ name, name_state }) => [name, name_state]),
+  ).toEqual([
+    [name, "known"],
+    [name.slice(220), "known"],
+    [name.slice(20), "known"],
+    ["", "known"],
+  ]);
+  expect(() =>
+    readElfDirectoryFromBuffer(bytes, "elf-directory", { structureBytes: 512 }),
+  ).toThrow(/Decoded ELF section names/u);
 });
 
 it("retains a confirmed overlapping PE when the COFF record extends past EOF", () => {
@@ -110,21 +159,24 @@ it.each([
   "retains ELF%i little=%s compression independently of stored section coverage",
   (bits, little) => {
     const bytes = compressedElfNoteSectionFixture(bits, little);
-    const initial = readElfDirectoryFromBuffer(bytes).sections[1]!;
+    const initial = readElfDirectoryFromBuffer(bytes, "elf-directory")
+      .sections[1]!;
     expect(initial).toMatchObject({ compressed: true, file_backed: true });
-    expect(readElfDirectoryFromBuffer(bytes).sections[2]).toMatchObject({
+    expect(
+      readElfDirectoryFromBuffer(bytes, "elf-directory").sections[2],
+    ).toMatchObject({
       compressed: false,
       file_backed: true,
     });
-    // Compression metadata describes the encoding even if its stored range
-    // subsequently proves incomplete. It must not be inferred from readability.
     const sizeAt = initial.header_offset + (bits === 64 ? 32 : 20);
     if (bits === 64) {
       if (little) bytes.writeBigUInt64LE(BigInt(bytes.length), sizeAt);
       else bytes.writeBigUInt64BE(BigInt(bytes.length), sizeAt);
     } else if (little) bytes.writeUInt32LE(bytes.length, sizeAt);
     else bytes.writeUInt32BE(bytes.length, sizeAt);
-    expect(readElfDirectoryFromBuffer(bytes).sections[1]).toMatchObject({
+    expect(
+      readElfDirectoryFromBuffer(bytes, "elf-directory").sections[1],
+    ).toMatchObject({
       compressed: true,
       file_backed: false,
       offset: initial.offset,

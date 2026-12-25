@@ -1,3 +1,4 @@
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import assert from "node:assert/strict";
 import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -11,10 +12,11 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 
 import { createCliShell } from "#dist/cli/cliShell.js";
+import { CliOutcome } from "#dist/cliLogging.js";
 import { registerCliCommand } from "#dist/cli/commandRegistry.js";
 import { estimateTokenCount } from "tokenx";
 
-import { parseCliOutputArguments } from "#dist/cliOutput.js";
+import { parseCliOutputArguments } from "#dist/cli/cliOutput.js";
 import { createCliResultOutput } from "#dist/cli/cliResultOutput.js";
 import { createEvidence } from "#dist/domain/evidence.js";
 import { unknownTarget } from "#dist/domain/targetIdentity.js";
@@ -23,8 +25,6 @@ import {
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
 
-// This opt-in format-boundary check writes one temporary file larger than the
-// actual engine string limit. Shared leaves keep the analysis input small.
 const format = process.argv[2] ?? "json";
 assert.ok(format === "json" || format === "jsonl", "Use json or jsonl");
 const leaf = "x".repeat(64 * 1024);
@@ -50,8 +50,6 @@ const sampler = setInterval(sampleRss, 25);
 sampler.unref();
 let finalReport;
 
-// The output stream writes under the root: it closes before the root is
-// removed.
 fixture.releaseAfter(async () => {
   clearInterval(sampler);
   if (destination !== undefined && !destination.closed) {
@@ -89,8 +87,6 @@ await withVerifierFixture(fixture, async () => {
     prefix = skeleton.slice(0, markerIndex);
     suffix = `${skeleton.slice(markerIndex + encodedMarker.length)}\n`;
   } else {
-    // Independent protocol golden: rows are lines; the final record retains
-    // every non-row fact and the caller's full-output envelope.
     prefix = "";
     suffix = `\n${JSON.stringify({
       $rea: "jsonl/v1",
@@ -139,6 +135,7 @@ await withVerifierFixture(fixture, async () => {
   registerCliCommand(cli, metadata.command, {
     run: async () => {
       assert.equal(await output.write(evidence, metadata), true);
+      return new CliOutcome(undefined);
     },
   });
   await cli.serve(argv, {
@@ -157,9 +154,7 @@ await withVerifierFixture(fixture, async () => {
   assert.equal(output.error, undefined);
   assert.equal(unexpectedOutputBytes, 0);
 
-  const actualHash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) actualHash.update(chunk);
-  const digest = actualHash.digest("hex");
+  const digest = await sha256File(path);
   assert.equal(digest, expectedHash.digest("hex"));
   assert.equal((await stat(path)).size, expectedBytes);
   let verifiedTokenCount;
@@ -173,7 +168,6 @@ await withVerifierFixture(fixture, async () => {
     let tokenText = "";
     const counterDestination = new Writable({
       write(chunk, _encoding, callback) {
-        // The numeric count is tiny; never retain a mistakenly emitted report.
         if (tokenText.length + chunk.length > 64) {
           callback(
             new Error("Token counter emitted more than a numeric count"),

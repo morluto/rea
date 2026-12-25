@@ -5,23 +5,29 @@ import {
   requireMcpLifecycleResult,
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { nativeDataTypeSchema } from "../dist/domain/native/nativeDataType.js";
 import { nativeLoadImageSchema } from "../dist/domain/native/nativeLoadImage.js";
 
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
+  assertVerifierCleanupComplete,
+  createVerifierRun,
+  completeVerifierRun,
+} from "./lib/verifier-run.mjs";
+import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 const run = createVerifierRun();
 const mode = process.argv[2] ?? "symbols";
 if (
@@ -109,10 +115,13 @@ const env = {
     : { JAVA_HOME: process.env.JAVA_HOME }),
 };
 if (mode === "default-native") delete env.REA_GHIDRA_NATIVEAOT_JAR;
-// Source-built linkage failure exercises the actual JVM loader boundary, not
-// a simulated producer report. Its class/JAR exist only in the owned workspace.
 if (mode === "loader-failure")
   env.REA_GHIDRA_NATIVEAOT_JAR = join(workspace, "bad-extension.jar");
+const commands = await createVerifierCommands();
+const commandInterruption = bindVerifierCommandInterruption(commands);
+const execOwned = commandInterruption.exec;
+const { untilInterrupted, throwIfInterrupted } = commandInterruption;
+const finishCommandInterruption = () => commandInterruption.finish();
 async function prepareLoaderFailure() {
   const source = join(workspace, "NativeAotExtension.java");
   const classes = join(workspace, "classes");
@@ -131,12 +140,12 @@ public final class NativeAotExtension {
     process.env.JAVA_HOME === undefined
       ? name
       : join(process.env.JAVA_HOME, "bin", name);
-  await promisify(execFile)(
+  await execOwned(
     command("javac"),
     ["-J-Xmx512m", "-J-XX:ActiveProcessorCount=1", "-d", classes, source],
     { timeout: 60000 },
   );
-  await promisify(execFile)(
+  await execOwned(
     command("jar"),
     ["--create", "--file", env.REA_GHIDRA_NATIVEAOT_JAR, "-C", classes, "."],
     { timeout: 60000 },
@@ -148,7 +157,9 @@ const transport = new StdioClientTransport({
   env,
   stderr: "pipe",
 });
-const client = new Client({ name: "rea-nativeaot-proof", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "rea-nativeaot-proof", version: "1" }),
+);
 let stderr = "";
 transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-65536);
@@ -171,31 +182,36 @@ workspaceFixture.releaseAfter(async () => {
     "Owned runtime/project/extension files leaked after close",
   );
   verifierRun = await completeVerifierRun(run);
-  assert.equal(verifierRun.process_lineage.status, "verified");
-  assert.deepEqual(verifierRun.process_lineage.descendants, []);
+  assertVerifierCleanupComplete(verifierRun.process_lineage);
 });
+commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
 await withVerifierFixture(workspaceFixture, async () => {
+  let primaryFailure;
   try {
     if (mode === "loader-failure") await prepareLoaderFailure();
-    await client.connect(transport);
+    await untilInterrupted(
+      client.connect(transport, { signal: commandInterruption.signal }),
+    );
     connected = true;
     const response = await client.callTool(
       {
         name: "open_binary",
         arguments: { path: target, provider_id: "ghidra" },
       },
-      { timeout: 360000 },
+      { timeout: 360000, signal: commandInterruption.signal },
     );
     if (
       ["unsupported", "malformed", "ambiguous", "loader-failure"].includes(mode)
     ) {
-      // MCP open binds a lazy session; the first inspection starts import.
       let failure = response;
       if (failure.isError !== true) {
         opened = true;
         failure = await client.callTool(
-          { name: "inspect_native_load_image", arguments: {} },
-          { timeout: 360000 },
+          {
+            name: "inspect_native_load_image",
+            arguments: { detail: "complete" },
+          },
+          { timeout: 360000, signal: commandInterruption.signal },
         );
       }
       assert.equal(failure.isError, true, JSON.stringify(failure));
@@ -254,8 +270,6 @@ await withVerifierFixture(workspaceFixture, async () => {
         );
         assert.equal(summary.derived_memory.file_offset, null);
         assert.ok(summary.coverage.frozen_objects_annotated > 0);
-        // Independent compiler/linker symbols identify fixture classes. Recovered
-        // Class_address names are never treated as the original source identities.
         const symbols = await readFile(
           join(fixtureRoot, "symbols.txt"),
           "utf8",
@@ -340,7 +354,12 @@ await withVerifierFixture(workspaceFixture, async () => {
         assert.ok(dispatch.pseudocode.trim());
         for (const literal of oracle.expected_strings)
           assert.ok(
-            (await call("search_strings", { pattern: literal })).length > 0,
+            (
+              await call("search_strings", {
+                detail: "complete",
+                pattern: literal,
+              })
+            ).length > 0,
             `Frozen string missing: ${literal}`,
           );
         const observed = await call("read_bytes", {
@@ -355,10 +374,8 @@ await withVerifierFixture(workspaceFixture, async () => {
         report = { mode, target, sha256, summary, derived, compute, dispatch };
         await call("close_binary");
         opened = false;
-        // One representative CLI boundary, selected explicitly to avoid repeated
-        // full NativeAOT auto-analysis during each focused iteration.
         if (process.env.REA_NATIVEAOT_PROOF_CLI === "1") {
-          const { stdout } = await promisify(execFile)(
+          const { stdout } = await execOwned(
             process.execPath,
             [
               entrypoint,
@@ -393,9 +410,18 @@ await withVerifierFixture(workspaceFixture, async () => {
     }
   } catch (error) {
     console.error(stderr);
-    throw error;
+    primaryFailure = error;
   }
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "NativeAOT",
+  });
 });
+const releaseInterrupted = finishCommandInterruption();
+if (releaseInterrupted !== undefined) throw releaseInterrupted;
 const capture = process.env.REA_NATIVEAOT_PROOF_CAPTURE_DIR;
 if (capture !== undefined) {
   assert.ok(isAbsolute(capture));
@@ -413,14 +439,11 @@ const outcome = report.typed_failure
 console.log(
   `PASS real Ghidra NativeAOT ${oracle.runtime}/${mode}: ${outcome}, source unchanged and runtime directory empty${report?.compute ? ", independent type/slot oracle and pseudocode" : ""}${report?.cli_metadata ? ", equivalent CLI" : ""}`,
 );
-
-function hash(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 async function call(name, args = {}) {
+  throwIfInterrupted();
   const response = await client.callTool(
     { name, arguments: args },
-    { timeout: 360000 },
+    { timeout: 360000, signal: commandInterruption.signal },
   );
   if (name === "close_binary") return requireMcpLifecycleResult(response, name);
   const evidence = parseEvidence(requireMcpOutput(response, name));

@@ -1,8 +1,10 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { Budget } from "../domain/budget.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
-import { Readable } from "node:stream";
+import type { Readable } from "node:stream";
 import {
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
@@ -15,51 +17,58 @@ import {
   assertArtifactReadActive,
   ArtifactFileSource,
 } from "../resources/index.js";
-import { ownAsyncArtifactStream } from "./OwnedAsyncArtifactStream.js";
+import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
-import type {
-  ArtifactFormatMetadata,
-  WxapkgMetadata,
-} from "../domain/artifactFormatMetadata.js";
+import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
+import type { WxapkgMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import {
+  DEFAULT_WXAPKG_READER_LIMITS,
+  type WxapkgReaderLimits,
+} from "../domain/artifactReaderLimits.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import {
   readWxapkgFileTable,
   readWxapkgHeader,
   wxapkgFormatFailure,
-  type WxapkgMember,
 } from "./WxapkgStructures.js";
 
 const CHUNK_BYTES = 64 * 1024;
-/** Bound active member streams; each owns a file-range generator. */
-const MAX_MEMBER_STREAMS = 4;
 
 type WxapkgEntry = ArtifactEntry & {
   readonly declaredSize: number;
+  readonly byteOffset: number;
   readonly formatMetadata: Extract<
     ArtifactFormatMetadata,
     { kind: "wxapkg-entry" }
   >;
 };
 
-interface WxapkgEntryState {
-  readonly entry: WxapkgEntry;
-  readonly member: WxapkgMember;
-}
-
-/** One descriptor, one admitted member table and bounded raw-range member reads. */
 export class WxapkgArtifactReader implements ArtifactReader {
   readonly format = "wxapkg" as const;
   readonly #scope = new ArtifactResourceScope();
-  #entries = new Map<string, WxapkgEntryState>();
-  readonly #streams = new Map<Readable, AbortController>();
+  #entries = new Map<string, WxapkgEntry>();
+  readonly #streams = new OwnedAsyncArtifactStreams(
+    this.#scope,
+    "wxapkg",
+    CHUNK_BYTES,
+  );
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #header: WxapkgMetadata | undefined;
-  #remainingReadOperations = 0;
-  #admittedReadOperations = 0;
+  #coverageLimitations: readonly string[] = [];
+  #readOperations = new Budget(0);
   #closing = false;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    private readonly limits: WxapkgReaderLimits = DEFAULT_WXAPKG_READER_LIMITS,
+    private readonly expandedBytes?: number,
+  ) {
     this.#source = new ArtifactFileSource(path, "wxapkg package", admitted);
   }
 
@@ -83,11 +92,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -102,63 +107,38 @@ export class WxapkgArtifactReader implements ArtifactReader {
       return;
     }
     let index = 0;
-    for (const { entry } of this.#entries.values()) {
+    for (const entry of this.#entries.values()) {
       if (index++ % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
       yield copyArtifactEntry(entry);
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.({ status: "complete", limitations: [] });
+    const limitations = [...this.#coverageLimitations];
+    options?.onCoverage?.(readerCoverageFromLimitations(limitations));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
     return this.#scope.run(async () => {
       this.#assertOpen(signal);
-      const state = this.#entries.get(entry.adapterKey);
+      const owned = this.#entries.get(entry.adapterKey);
       assertProducedEntry(
         entry,
-        state?.entry,
+        owned,
         "wxapkg entry does not match its owning inventory",
       );
-      // Every logical open spends the work budget, including empty members
-      // whose streams perform only the carrier checks below.
       this.#reserveMemberRead();
-      // Validate carrier freshness before handing out member bytes.
       const { handle } = await this.#source.read(signal);
       this.#assertOpen(signal);
-      if (this.#streams.size >= MAX_MEMBER_STREAMS)
-        throw new ArtifactReaderFailure(
-          "limit",
-          "wxapkg reader already owns four active member streams",
-          { boundary: "capacity" },
-        );
-      const controller = new AbortController();
-      const output = ownAsyncArtifactStream(
-        this.#memberChunks(handle, state, controller.signal),
-        controller,
-        {
-          scope: this.#scope,
-          streams: this.#streams,
-          signal,
-          label: "wxapkg",
-          highWaterMark: CHUNK_BYTES,
-        },
+      return this.#streams.open(signal, (active) =>
+        this.#memberChunks(handle, owned, active),
       );
-      return output;
     });
   }
 
   async close(): Promise<void> {
     this.#closing = true;
-    for (const [stream, controller] of this.#streams) {
-      const cause = new ArtifactReaderFailure(
-        "unavailable",
-        "wxapkg reader closed",
-      );
-      controller.abort(cause);
-      stream.destroy(cause);
-    }
+    this.#streams.close();
     await this.#scope.close();
     await this.#source.close();
     this.#entries.clear();
@@ -196,74 +176,66 @@ export class WxapkgArtifactReader implements ArtifactReader {
       this.#header = metadata;
       return;
     }
-    const { members } = await readWxapkgFileTable(
+    const { members, rowsEnd } = await readWxapkgFileTable(
       handle,
       header,
       initial.size,
+      this.limits,
       signal,
     );
-    const budget = artifactExpansionBudgetBytes(initial.size);
-    const entries = new Map<string, WxapkgEntryState>();
-    let declaredBytes = 0n;
+    const entries = new Map<string, WxapkgEntry>();
+    const expansion = new StoredArtifactExpansion();
     for (let index = 0; index < members.length; index++) {
       if (index % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
       const member = members[index]!;
-      // Overlapping member ranges are valid; each declared path causes a read.
-      declaredBytes += BigInt(member.size);
-      if (declaredBytes > BigInt(budget))
-        throw new ArtifactReaderFailure(
-          "limit",
-          `wxapkg members declare ${String(declaredBytes)} bytes, exceeding the ${String(budget)}-byte plaintext-work budget`,
-          { boundary: "memory" },
-        );
+      expansion.add(member.size);
       const adapterKey = `wxapkg-entry:${String(index)}`;
       entries.set(adapterKey, {
-        entry: {
-          path: member.path,
-          sourcePath: member.declaredPath,
-          kind: "file",
-          declaredSize: member.size,
-          compressedSize: null,
-          executable: false,
-          encrypted: false,
-          // Member offsets are absolute carrier positions.
-          byteOffset: member.offset,
-          declaredIntegrity: null,
-          unpacked: false,
-          limitations: [],
-          adapterKey,
-          formatMetadata: {
-            kind: "wxapkg-entry",
-            index,
-            source_path: member.declaredPath,
-            declared_offset: member.offset,
-          },
+        path: member.path,
+        sourcePath: member.declaredPath,
+        kind: "file",
+        declaredSize: member.size,
+        compressedSize: null,
+        executable: false,
+        encrypted: false,
+        byteOffset: member.offset,
+        declaredIntegrity: null,
+        unpacked: false,
+        limitations: [],
+        adapterKey,
+        formatMetadata: {
+          kind: "wxapkg-entry",
+          index,
+          source_path: member.declaredPath,
+          declared_offset: member.offset,
         },
-        member,
       });
     }
-    // Header, table and per-chunk member reads; a small-reader floor applies.
+    const declaredBytes = expansion.admit(initial.size, this.expandedBytes);
     const admittedReadOperations =
       4 *
-      Math.max(
-        1024,
-        members.length + Math.ceil(Number(declaredBytes) / CHUNK_BYTES),
-      );
+      Math.max(1024, members.length + Math.ceil(declaredBytes / CHUNK_BYTES));
+    const unaccounted = unaccountedBytes(rowsEnd, initial.size, members);
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = metadata;
     this.#entries = entries;
-    this.#admittedReadOperations = admittedReadOperations;
-    this.#remainingReadOperations = admittedReadOperations;
+    this.#coverageLimitations =
+      unaccounted.firstOffset === null
+        ? []
+        : [
+            `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside the member table and every member and were not exposed as entries.`,
+          ];
+    this.#readOperations = new Budget(admittedReadOperations);
   }
 
   async *#memberChunks(
     handle: FileHandle,
-    state: WxapkgEntryState,
+    entry: WxapkgEntry,
     signal: AbortSignal,
   ): AsyncGenerator<Buffer> {
-    const { offset, size } = state.member;
+    const { byteOffset: offset, declaredSize: size } = entry;
     let delivered = 0,
       chunks = 0;
     for (let position = offset; position < offset + size;) {
@@ -272,6 +244,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
       this.#reserveMemberRead();
       const length = Math.min(CHUNK_BYTES, offset + size - position);
       const chunk = await readArtifactFileBytes(
+        "wxapkg",
         handle,
         position,
         length,
@@ -288,16 +261,15 @@ export class WxapkgArtifactReader implements ArtifactReader {
   }
 
   #reserveMemberRead(): void {
-    if (this.#remainingReadOperations <= 0)
+    if (!this.#readOperations.tryCharge(1))
       throw artifactFixedLimitFailure(
         {
           name: "The wxapkg directory-and-chunk I/O work allowance",
           kind: "parser",
-          limit: this.#admittedReadOperations,
+          limit: this.#readOperations.maximum,
           unit: "operations",
         },
-        `The wxapkg members need more than ${String(this.#admittedReadOperations)} directory-and-chunk read operations.`,
+        `The wxapkg members need more than ${String(this.#readOperations.maximum)} directory-and-chunk read operations.`,
       );
-    this.#remainingReadOperations--;
   }
 }

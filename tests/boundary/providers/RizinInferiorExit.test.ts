@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -111,7 +112,6 @@ process.stdin.resume();`,
                 }
               } else if (line === "e dbg.exitkills") {
                 if (mode === "ambiguous-policy" && !descriptorOpen) {
-                  // End the identified process only during the final policy query.
                   launched.process.stdin!.write("exit\n");
                   expect(await supervisor.waitForExit(1_000)).toBe(true);
                   control.output("ambiguous\0");

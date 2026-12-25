@@ -59,7 +59,6 @@ const proofEvidenceAuthorities: Readonly<
   external: ["external-service"],
 };
 
-/** Return whether an actual reconstruction proof is comparable to a requirement. */
 export const proofAuthoritySatisfies = (
   actual: ProofAuthority,
   required: ProofAuthority,
@@ -94,7 +93,6 @@ export const proofAuthoritySatisfies = (
   return accepted[required].includes(actual);
 };
 
-/** Parse retained proof once; authenticity is checked by bundle admission. */
 export const parseReconstructionProofEvidence = (
   evidence: Evidence,
 ): ParsedProof => {
@@ -112,7 +110,6 @@ export const parseReconstructionProofEvidence = (
     : err("invalid-proof");
 };
 
-/** Qualify one exact claim, without joining unrelated identities or results. */
 export const qualifyReconstructionProof = (
   proof: ParsedProof,
   authority: ProofAuthority,
@@ -154,7 +151,6 @@ export const qualifyReconstructionProof = (
   return outcomes.every((passed) => passed) ? ok(null) : err("failed-proof");
 };
 
-/** Check that Evidence observes the original at the required boundary. */
 export const evidenceSupportsOriginalAuthority = (
   evidence: Evidence,
   authority: OriginalAuthority,

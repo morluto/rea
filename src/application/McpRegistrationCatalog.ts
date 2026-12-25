@@ -15,6 +15,7 @@ import {
   clientEvidencePaths,
   registrationWriteBlocker,
   supportedClientDefinition,
+  supportedClients,
   resolveSupportedClients,
   type ClientSystemPaths,
   type SetupClient,
@@ -28,27 +29,22 @@ import {
   present,
   fixedProjectLocation,
   type McpRegistrationLocationContext,
-  type McpRegistrationLocation,
+  type McpRegistrationLocationResult,
 } from "./McpRegistrationLocations.js";
 
-/** The facts registration needs, from the client's single owner. */
 interface ClientDescriptor {
   readonly displayName: string;
   readonly format: ClientConfigurationFormat;
   readonly aliases: readonly string[];
   readonly projectLocation?: (
     context: McpRegistrationLocationContext,
-  ) => Promise<McpRegistrationLocation>;
+  ) => Promise<McpRegistrationLocationResult>;
   readonly projectFormat?: ClientConfigurationFormat;
+  readonly verifyEffectiveProject: boolean;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly setupName: SupportedClientName;
 }
 
-/**
- * Reviewed add-mcp 2.6.1 agent ids plus Incur's separate Amp contract, in
- * add-mcp's order, each naming its client-table row. The row owns the
- * location, format, profile, aliases, project location and read scope.
- */
 export const MCP_REGISTRATION_CLIENTS = {
   antigravity: "antigravity",
   cline: "cline_vscode",
@@ -69,6 +65,7 @@ export const MCP_REGISTRATION_CLIENTS = {
   "kimi-code": "kimi",
   "kiro-cli": "kiro",
   mastracode: "mastracode",
+  "muse-code": "muse",
   mcporter: "mcporter",
   opencode: "opencode",
   pi: "pi",
@@ -83,7 +80,6 @@ export type McpRegistrationClientId = keyof typeof MCP_REGISTRATION_CLIENTS;
 const isClientId = (value: string): value is McpRegistrationClientId =>
   Object.hasOwn(MCP_REGISTRATION_CLIENTS, value);
 
-/** Project one agent's facts from its client-table row. */
 const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
   const name: SupportedClientName = MCP_REGISTRATION_CLIENTS[id];
   const row = supportedClientDefinition(name);
@@ -98,6 +94,7 @@ const clientDescriptor = (id: McpRegistrationClientId): ClientDescriptor => {
   return {
     displayName: row.displayName,
     format: row.format,
+    verifyEffectiveProject: row.mcpAdd?.verifyEffectiveProject === true,
     aliases: row.mcpAdd?.aliases ?? [],
     ...(projectLocation === undefined ? {} : { projectLocation }),
     ...(row.mcpAdd?.projectFormat === undefined
@@ -118,23 +115,31 @@ const resolveMcpRegistrationClientId = (
     .find((id) => clientDescriptor(id).aliases.includes(lower));
 };
 
-export interface McpRegistrationClient {
+interface McpRegistrationClientBase {
   readonly registrationProfile: ClientRegistrationProfile;
   readonly id: McpRegistrationClientId;
   readonly displayName: string;
   readonly configPath: string;
-  /** Complete known file layers in native precedence; configPath alone grants write authority. */
   readonly configPaths?: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
-  readonly scope: "global" | "project";
   readonly format: ClientConfigurationFormat;
   readonly privateProfile?: SetupClient["privateProfile"];
-  /**
-   * The table row resolved for this user-scope registration. Its read-scope
-   * facts (Gemini settings policy, MSIX package storage) govern the write.
-   */
   readonly setupClient?: SetupClient;
 }
+
+export type McpRegistrationClient = McpRegistrationClientBase &
+  (
+    | { readonly scope: "global" }
+    | {
+        readonly scope: "project";
+        readonly projectRoot: string;
+        readonly readOnlyConfigPaths: readonly string[];
+        readonly projectConfiguration?: {
+          readonly directory: string;
+          readonly userClient: SetupClient;
+        };
+      }
+  );
 
 export interface McpRegistrationSelection {
   readonly agents: readonly string[];
@@ -143,7 +148,6 @@ export interface McpRegistrationSelection {
   readonly home: string;
   readonly platform: NodeJS.Platform;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
-  /** System-wide client configuration paths; defaults to each client's own. */
   readonly systemPaths?: ClientSystemPaths;
   readonly signal?: AbortSignal;
 }
@@ -153,63 +157,111 @@ const checkCancellation = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted) throw cancelledBy("MCP registration selection", signal);
 };
 
-const selectedIds = (agents: readonly string[]): McpRegistrationClientId[] => {
+const selectedIds = (
+  agents: readonly string[],
+): Result<McpRegistrationClientId[], ConfigurationError> => {
   const ids: McpRegistrationClientId[] = [];
   for (const agent of agents) {
     const id = resolveMcpRegistrationClientId(agent);
     if (id === undefined)
-      throw new ConfigurationError(
-        `Unknown MCP client ${agent}. Select a supported --agent value.`,
+      return err(
+        new ConfigurationError(
+          `Unknown MCP client ${agent}. Select a supported --agent value.`,
+        ),
       );
     if (!ids.includes(id)) ids.push(id);
   }
-  return ids;
+  return ok(ids);
 };
 
-/** Each agent registers with its table row's exact profile. */
 export const mcpClientRegistrationProfile = (
   id: McpRegistrationClientId,
 ): ClientRegistrationProfile => clientDescriptor(id).registrationProfile;
 
 const projectTarget = async (
   id: McpRegistrationClientId,
-  context: McpRegistrationLocationContext,
-): Promise<McpRegistrationClient> => {
+  context: McpRegistrationLocationContext &
+    Pick<McpRegistrationSelection, "systemPaths">,
+): Promise<Result<McpRegistrationClient, CatalogFailure>> => {
   const descriptor = clientDescriptor(id);
   if (descriptor.projectLocation === undefined)
-    throw new ConfigurationError(
-      `${descriptor.displayName} has no project-scoped registration. Remove --no-global or select a project-capable client; no settings were written.`,
+    return err(
+      new ConfigurationError(
+        `${descriptor.displayName} has no project-scoped registration. Remove --no-global or select a project-capable client; no settings were written.`,
+      ),
     );
   const resolved = await descriptor.projectLocation(context);
-  return {
+  if (!resolved.ok) return resolved;
+  const needsUserClient =
+    resolved.value.readOnlyConfigPaths === undefined ||
+    descriptor.verifyEffectiveProject;
+  const userClient =
+    id === "opencode"
+      ? context.setup.find(({ name }) => name === descriptor.setupName)
+      : needsUserClient
+        ? supportedClients(
+            context.home,
+            context.platform,
+            context.environment,
+            context.systemPaths,
+            descriptor.setupName,
+          )[0]
+        : undefined;
+  if (needsUserClient && userClient === undefined)
+    return err(
+      new ConfigurationError(
+        `${descriptor.displayName}'s user configuration could not be located for project registration.`,
+      ),
+    );
+  if (userClient?.configPathError !== undefined)
+    return err(new ConfigurationError(userClient.configPathError));
+  const readOnlyConfigPaths =
+    resolved.value.readOnlyConfigPaths ??
+    (userClient === undefined
+      ? []
+      : (userClient.configPaths ?? [userClient.configPath]).map((path) =>
+          selectedPath(path, context),
+        ));
+  return ok({
     id,
     displayName: descriptor.displayName,
     registrationProfile: mcpClientRegistrationProfile(id),
-    ...resolved,
+    ...resolved.value,
     scope: "project",
+    readOnlyConfigPaths,
+    ...(userClient === undefined || !descriptor.verifyEffectiveProject
+      ? {}
+      : { projectConfiguration: { directory: context.cwd, userClient } }),
+    ...(id === "claude-code" && userClient !== undefined
+      ? { setupClient: userClient }
+      : {}),
     format: descriptor.projectFormat ?? descriptor.format,
-  };
+  });
 };
 
-/** The user-scope target is the client's resolved table row. */
 const globalTarget = (
   id: McpRegistrationClientId,
   context: McpRegistrationLocationContext,
-): { client: McpRegistrationClient; markers: readonly string[] } => {
+): Result<
+  { client: McpRegistrationClient; markers: readonly string[] },
+  ConfigurationError
+> => {
   const descriptor = clientDescriptor(id);
   const setupClient = context.setup.find(
     ({ name }) => name === descriptor.setupName,
   );
   if (setupClient === undefined)
-    throw new ConfigurationError(
-      `The registration catalog has no path owner for ${descriptor.setupName}.`,
+    return err(
+      new ConfigurationError(
+        `The registration catalog has no path owner for ${descriptor.setupName}.`,
+      ),
     );
   if (setupClient.configPathError !== undefined)
-    throw (
+    return err(
       setupClient.configPathFailure ??
-      new ConfigurationError(setupClient.configPathError)
+        new ConfigurationError(setupClient.configPathError),
     );
-  return {
+  return ok({
     client: {
       id,
       displayName: descriptor.displayName,
@@ -232,17 +284,12 @@ const globalTarget = (
         : { privateProfile: setupClient.privateProfile }),
       setupClient,
     },
-    // Setup's detection evidence, so both commands find the same clients.
     markers: clientEvidencePaths(setupClient).map((path) =>
       selectedPath(path, context),
     ),
-  };
+  });
 };
 
-/**
- * Refuse writes a running MSIX client would overwrite, or that this process's
- * MSIX AppData redirection would divert, exactly as setup does.
- */
 const msixWriteBlocker = (
   clients: readonly McpRegistrationClient[],
   context: McpRegistrationLocationContext,
@@ -261,87 +308,101 @@ const msixWriteBlocker = (
   );
 };
 
-/** User-scope read-scope rules that must hold before any target is written. */
-const admitGlobalTargets = async (
-  clients: readonly McpRegistrationClient[],
-  context: McpRegistrationLocationContext,
-): Promise<void> => {
-  const blocker = msixWriteBlocker(clients, context);
-  if (blocker !== undefined)
-    throw new ConfigurationError(`${blocker} No settings were written.`);
-};
-
-/** Resolve all selected paths before any registration writer receives authority. */
-export const resolveMcpRegistrationClients = async (
+const selectRegistrationClients = async (
   selection: McpRegistrationSelection,
   resources: ArtifactResourceScope,
 ): Promise<Result<readonly McpRegistrationClient[], CatalogFailure>> => {
-  try {
-    checkCancellation(selection.signal);
-    const ids = selectedIds(selection.agents);
-    const context: McpRegistrationLocationContext = {
-      ...selection,
-      resources,
-      setup: selection.global
+  checkCancellation(selection.signal);
+  const selectedIdsResult = selectedIds(selection.agents);
+  if (!selectedIdsResult.ok) return selectedIdsResult;
+  const ids = selectedIdsResult.value;
+  const context: McpRegistrationLocationContext = {
+    ...selection,
+    resources,
+    setup:
+      selection.global || ids.includes("opencode")
         ? await resolveSupportedClients(
             selection.home,
             selection.platform,
             selection.environment,
             selection.systemPaths,
+            resources,
           )
         : [],
-    };
-    // Default selection includes global-only Amp and cannot become project writes.
-    if (!selection.global && ids.length === 0)
-      throw new ConfigurationError(
-        "Default MCP registration includes global-only Amp. Select project-capable --agent values or remove --no-global; no settings were written.",
+  };
+  const clients: McpRegistrationClient[] = [];
+  if (!selection.global) {
+    if (ids.length === 0)
+      return err(
+        new ConfigurationError(
+          "Default MCP registration includes global-only Amp. Select project-capable --agent values or remove --no-global; no settings were written.",
+        ),
       );
-    if (ids.length > 0) {
-      const clients: McpRegistrationClient[] = [];
-      for (const id of ids) {
-        // A user-scope target is already resolved with the table, so its
-        // failure is reported before a cancellation that followed it.
-        if (selection.global) clients.push(globalTarget(id, context).client);
-        checkCancellation(selection.signal);
-        if (!selection.global) clients.push(await projectTarget(id, context));
-      }
-      if (selection.global) await admitGlobalTargets(clients, context);
+    for (const id of ids) {
       checkCancellation(selection.signal);
-      return ok(clients);
+      const target = await projectTarget(id, context);
+      if (!target.ok) return target;
+      clients.push(target.value);
     }
+    checkCancellation(selection.signal);
+    return ok(clients);
+  }
+  if (ids.length > 0) {
+    for (const id of ids) {
+      const target = globalTarget(id, context);
+      if (!target.ok) return target;
+      checkCancellation(selection.signal);
+      clients.push(target.value.client);
+    }
+  } else {
     const all: McpRegistrationClient[] = [];
-    const detected: McpRegistrationClient[] = [];
     for (const id of Object.keys(MCP_REGISTRATION_CLIENTS).filter(isClientId)) {
       checkCancellation(selection.signal);
       if (id === "amp") continue;
-      const { client, markers } = globalTarget(id, context);
+      const target = globalTarget(id, context);
+      if (!target.ok) return target;
+      const { client, markers } = target.value;
       all.push(client);
-      // Examine every marker: unreadability cannot turn a partial observation into absence.
-      const statuses: boolean[] = [];
-      for (const marker of markers) statuses.push(await present(marker));
-      if (statuses.some(Boolean)) detected.push(client);
+      let detected = false;
+      for (const marker of markers) {
+        const exists = await present(marker);
+        if (!exists.ok) return exists;
+        detected ||= exists.value;
+      }
+      if (detected) clients.push(client);
     }
-    const amp = globalTarget("amp", context).client;
+    const amp = globalTarget("amp", context);
+    if (!amp.ok) return amp;
     checkCancellation(selection.signal);
-    const selected = [...(detected.length === 0 ? all : detected), amp];
-    await admitGlobalTargets(selected, context);
-    return ok(selected);
-  } catch (cause: unknown) {
-    const failure =
-      cause instanceof ConfigurationError ||
-      cause instanceof AnalysisCancelledError
-        ? cause
-        : new ConfigurationError(
-            "Could not resolve MCP registration locations.",
-            {
-              cause,
-            },
-          );
-    if (selection.signal?.aborted === true)
-      analysisErrorWithCancellation(
-        failure,
-        cancelledBy("MCP registration selection", selection.signal),
-      );
-    return err(failure);
+    if (clients.length === 0) clients.push(...all);
+    clients.push(amp.value.client);
   }
+  const blocker = msixWriteBlocker(clients, context);
+  if (blocker !== undefined)
+    return err(new ConfigurationError(`${blocker} No settings were written.`));
+  checkCancellation(selection.signal);
+  return ok(clients);
+};
+
+export const resolveMcpRegistrationClients = async (
+  selection: McpRegistrationSelection,
+  resources: ArtifactResourceScope,
+): Promise<Result<readonly McpRegistrationClient[], CatalogFailure>> => {
+  const result = await selectRegistrationClients(selection, resources).catch(
+    (cause: unknown) =>
+      err(
+        cause instanceof AnalysisCancelledError
+          ? cause
+          : new ConfigurationError(
+              "Could not resolve MCP registration locations.",
+              { cause },
+            ),
+      ),
+  );
+  if (!result.ok && selection.signal?.aborted === true)
+    analysisErrorWithCancellation(
+      result.error,
+      cancelledBy("MCP registration selection", selection.signal),
+    );
+  return result;
 };

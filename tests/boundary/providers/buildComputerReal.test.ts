@@ -4,21 +4,16 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import { DesktopBuildComputers } from "../../../src/application/desktop/DesktopBuildComputers.js";
+import { readHostFile } from "../../../src/desktop/HostFileRead.js";
 
 const execute = promisify(execFile);
 const docker = process.env.REA_DOCKER_COMMAND ?? "";
 
-/**
- * Opt-in: starts a real computer with agentenv and Docker. Set
- * REA_BUILD_COMPUTER_REAL=1 with absolute REA_AGENT_ENV_COMMAND and
- * REA_DOCKER_COMMAND, and REA_BUILD_COMPUTER_REA_ARCHIVE naming a packed REA
- * build; run on a native amd64 or arm64 Linux host.
- */
 describe.skipIf(process.env.REA_BUILD_COMPUTER_REAL !== "1")(
   "real agentenv build computer",
   () => {
     it("builds Mousepad with REA inside, drives it, records it and leaves no container", async () => {
-      const computers = new DesktopBuildComputers(process.env);
+      const computers = new DesktopBuildComputers(process.env, readHostFile);
       const signal = new AbortController().signal;
       const started = await computers.start(
         {
@@ -37,7 +32,6 @@ describe.skipIf(process.env.REA_BUILD_COMPUTER_REAL !== "1")(
       );
       if (!started.ok) throw started.error;
       const { computer_id: id, sandbox_id: sandbox } = started.value.value;
-      // agentenv runs a computer as agent-<sandbox id> without a label; its other modes label their containers.
       const containers = async () =>
         (
           await Promise.all(
@@ -69,7 +63,6 @@ describe.skipIf(process.env.REA_BUILD_COMPUTER_REAL !== "1")(
           signal,
         );
         expect(typed.ok, JSON.stringify(typed)).toBe(true);
-        // The driver's stream delivers its first frame a moment after the recording starts.
         const waited = await computers.act(
           { computer_id: id, action: "wait", ms: 2000 },
           signal,

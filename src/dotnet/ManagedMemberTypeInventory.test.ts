@@ -128,8 +128,6 @@ it("decodes a single selected type to completion on a game-scale assembly", () =
   expect(result.methods[0]?.body.status).toBe("present");
   expect(result.methods[0]?.body.instruction_count).toBe(4);
   expect(result.methods[0]?.body.decoded_instruction_count).toBe(4);
-  // The selected body references the selected field and a member reference;
-  // both resolve to their tokens instead of staying anonymous.
   expect(result.methods[0]?.body.anchors).toContainEqual(
     expect.objectContaining({
       opcode: "ldfld",
@@ -144,12 +142,9 @@ it("decodes a single selected type to completion on a game-scale assembly", () =
       operand: "0x0a000001",
     }),
   );
-  // Member references stay assembly-wide: the selection narrows declaring
-  // types, not the reference inventory behind call edges.
-  expect(result.member_refs).toHaveLength(11442);
-  expect(
-    result.member_refs.find((ref) => ref.token === "0x0a000001"),
-  ).toMatchObject({ name: "Member0" });
+  expect(result.member_refs).toEqual([
+    expect.objectContaining({ token: "0x0a000001", name: "Member0" }),
+  ]);
 });
 
 it("preserves explicit type selection when its selected body exhausts capacity", () => {
@@ -192,8 +187,19 @@ it("explains capacity exhaustion after a single-type selection", () => {
 
 it("retains types when a field signature exceeds the decoding bound", () => {
   const bytes = buildManagedPeFixture({
+    additionalEmptyTypes: 1,
     fieldSignature: Buffer.alloc(270_001, 0x06),
   });
+  const pe = readManagedPeLayout(bytes);
+  if (pe.cli === null) throw new Error("Fixture omitted CLI metadata");
+  const { rva, size } = pe.cli.metadata;
+  const layout = readManagedMetadataLayout(
+    bytes,
+    pe.rvaToOffset(rva, size, "fixture"),
+    size,
+  );
+  const rowOffset = metadataRowOffset(layout, 2, 1);
+  bytes.writeUInt16LE(0, rowOffset + 4);
   const result = inspectManagedMembersBytes(
     bytes,
     managedPeFixtureTarget(bytes),
@@ -204,6 +210,24 @@ it("retains types when a field signature exceeds the decoding bound", () => {
     expect.objectContaining({ code: "resource-limit" }),
   );
   expect(result.fields).toEqual([]);
+  expect(result.unresolved_definitions).toEqual({
+    rows: [
+      {
+        kind: "TypeDef",
+        token: "0x02000001",
+        row_offset: rowOffset,
+        failed_fields: [
+          {
+            field: "Name",
+            field_offset: rowOffset + 4,
+            heap_index: 0,
+            reason: "empty-required-name",
+          },
+        ],
+      },
+    ],
+    method_names_examined: false,
+  });
 });
 
 it("keeps metadata admission failures unavailable rather than inventing an inventory", () => {
@@ -337,8 +361,6 @@ it("keeps later type identity, member ownership and constructor names at their o
     pe.cli.metadata.size,
   );
   expect(layout.stringIndexSize).toBe(2);
-  // Only the preceding empty type's name is unreadable; row 2 still owns
-  // FieldDef 1 and MethodDef 1, including the local attribute constructor.
   bytes.writeUInt16LE(0xffff, metadataRowOffset(layout, 2, 1) + 4);
   const target = managedPeFixtureTarget(bytes);
   const result = inspectManagedMembersBytes(bytes, target, {
@@ -364,8 +386,6 @@ it("keeps later type identity, member ownership and constructor names at their o
   expect(result.coverage.state).toBe("partial");
   expect(result.selection?.unmatched_type_names).toEqual(["Fixture.Empty0"]);
 
-  // Member inspection uses the parsed-type name owner for its metadata
-  // inventory, whose attribute names are not included in the member report.
   const issues: ManagedParseIssue[] = [];
   const memberLists = readTypeMemberListFacts(bytes, layout);
   const definitions = readTypeDefinitions(bytes, layout, issues, memberLists);

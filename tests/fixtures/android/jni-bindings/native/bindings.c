@@ -52,8 +52,6 @@ static jint ambiguous_impl(JNIEnv *env, jclass cls, jint value) {
   return value + 24;
 }
 
-/* Explicit Modified UTF-8: U+10400 is encoded as UTF-16 D801 DC00, not UTF-8's
- * four-byte scalar encoding. The bytes are independently checked by oracle.py. */
 static JNINativeMethod data_methods[] __attribute__((used, section(".data"))) = {
   {"registeredData", "(I)I", (void *)data_impl},
   {"ambiguous", "(I)I", (void *)ambiguous_impl},
@@ -64,8 +62,6 @@ static const JNINativeMethod relro_methods[] __attribute__((used, section(".data
   {"registeredRelro", "([B)J", (void *)relro_impl},
 };
 
-/* This is genuine JNI registration code, never invoked by verification. The
- * FindClass string is not a proof of runtime attribution for a table scanner. */
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   (void)reserved;
   JNIEnv *env = 0;

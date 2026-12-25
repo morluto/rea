@@ -26,15 +26,14 @@ import {
 export interface SemanticCapturedSelection {
   readonly at: t.Node;
   readonly depth: number;
-  /** Object spread/rest reads only an own enumerable slot at this depth. */
   readonly ownEnumerable?: true;
 }
 
-/** The next origin crossed owns a repeated copy boundary at the same depth. */
 export const semanticNormalizeCapturedSelections = (
   selections: readonly SemanticCapturedSelection[] | undefined,
   pathLength?: number,
 ): readonly SemanticCapturedSelection[] | undefined => {
+  if (selections === undefined || selections.length === 0) return undefined;
   const byDepth = new Map<number, SemanticCapturedSelection>();
   for (const capture of selections ?? [])
     if (
@@ -48,12 +47,12 @@ export const semanticNormalizeCapturedSelections = (
   return normalized.length ? normalized : undefined;
 };
 
-/** Keep capture boundaries aligned as a selected prefix is added or consumed. */
 export const semanticShiftCapturedSelections = (
   selections: readonly SemanticCapturedSelection[] | undefined,
   delta: number,
 ): readonly SemanticCapturedSelection[] | undefined => {
-  const shifted = selections?.flatMap((selection) =>
+  if (selections === undefined || selections.length === 0) return undefined;
+  const shifted = selections.flatMap((selection) =>
     selection.depth + delta > 0
       ? [{ ...selection, depth: selection.depth + delta }]
       : [],
@@ -61,7 +60,6 @@ export const semanticShiftCapturedSelections = (
   return semanticNormalizeCapturedSelections(shifted);
 };
 
-/** Record an object/array property selected when a shallow copy was made. */
 export const semanticCapturedSelectionsAfterPropertyRead = (
   selections: readonly SemanticCapturedSelection[] | undefined,
   source: Pick<
@@ -88,7 +86,6 @@ interface ProjectedSource {
   readonly capturedSelections?: readonly SemanticCapturedSelection[];
 }
 
-/** A fresh parent does not prove a descendant receiver is a fresh allocation. */
 export const hasFreshProjectedReceiver = (
   root: t.Node,
   path: JavaScriptSemanticPropertyPath,
@@ -106,7 +103,7 @@ export const hasFreshProjectedReceiver = (
     paths.add(key);
     examined.set(node, paths);
     if (++selections > state.precision.alias_selections) {
-      state.valueResourceLimits.add("alias-selections");
+      state.observations.valueResourceLimits.add("alias-selections");
       return false;
     }
     if (current.path.length === 0) {
@@ -123,14 +120,14 @@ export const hasFreshProjectedReceiver = (
     const sources = t.isObjectExpression(node)
       ? semanticObjectPropertyReferences(node, [selected!], state)
       : t.isArrayExpression(node)
-        ? semanticArrayPropertyReferences(node, [selected!])
+        ? semanticArrayPropertyReferences(node, [selected!], state)
         : [];
     if (sources.length === 0) return false;
     if (
       selections + pending.length + sources.length >
       state.precision.alias_selections
     ) {
-      state.valueResourceLimits.add("alias-selections");
+      state.observations.valueResourceLimits.add("alias-selections");
       return false;
     }
     pending.push(
@@ -143,13 +140,11 @@ export const hasFreshProjectedReceiver = (
   return true;
 };
 
-/** Select retained assignment and copy sources at one projected member read. */
 export const semanticProjectedSourcesAtRead = (
   ...arguments_: Parameters<typeof semanticProjectedSourceFactsAtRead>
 ): readonly ProjectedSource[] | undefined =>
   semanticProjectedSourceFactsAtRead(...arguments_)?.sources;
 
-/** Retain the selected receiver's possible owners after its current value becomes opaque. */
 export const semanticProjectedSourceEligibilityAtRead = (
   binding: JavaScriptSemanticBindingState,
   reference: t.Node,
@@ -169,9 +164,6 @@ export const semanticProjectedSourceEligibilityAtRead = (
     true,
   )?.sources;
 
-/** Keep imported origins subject to the same selected writes as other values. */
-// Projection alternatives are introduced by callers. An ordinary property path
-// remains ordinary while the owner selects stored and copied source prefixes.
 export function semanticProjectedSourceFactsAtRead(
   binding: JavaScriptSemanticBindingState,
   reference: t.Node,
@@ -211,8 +203,6 @@ const projectedSourceFactsAtRead = (
   memberReadAt: t.Node = reference,
   capturedSelections: readonly SemanticCapturedSelection[] = [],
   retainEligibility = false,
-  // Accessor lookup reads source syntax. A prior value escape does not hide
-  // that syntax; unknown writes and invocations still fail closed.
   valueEscapesHideSources = true,
 ):
   | {

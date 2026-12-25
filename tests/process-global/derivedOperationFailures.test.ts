@@ -1,10 +1,14 @@
+import pino from "pino";
+import { registerProcessCommands } from "../../src/cli/processCommands.js";
+import { createCommandCli } from "../support/cli/commandCli.js";
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { fileSubjectTarget } from "../fixtures/evidenceSubject.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
-import { stat, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { InMemoryTransport, Client } from "@modelcontextprotocol/client";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Client } from "@modelcontextprotocol/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../src/contracts/artifactComparisonExample.js";
@@ -15,9 +19,6 @@ import {
   createEvidence,
   evidenceSubjectInput,
 } from "../../src/domain/evidence.js";
-import { RetainedRegularFileCleanupFailure } from "../../src/process/RegularFileRead.js";
-import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
-import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { functionComparisonResultSchema } from "../../src/domain/functionComparisonSchemas.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
@@ -75,9 +76,8 @@ import {
   nativeMatchingInventory,
   nativeMatchingDetails,
 } from "../fixtures/nativeFunctionMatching.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
-/** Unexpected implementation failures retain the SDK text surface, without a typed caller error. */
 const expectUnexpectedToolFailure = (
   response: Awaited<ReturnType<Client["callTool"]>>,
   failure: Error,
@@ -202,18 +202,11 @@ const withSdk = async <Value>(
     );
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "derived-operation-failures",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "derived-operation-failures",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return await run({ client, session });
   } finally {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
@@ -756,9 +749,19 @@ describe("process capture CLI cleanup failure projection", () => {
       error: failure,
     });
 
-    const projected = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected a capture failure");
+    expect(result.error).toBe(failure);
 
-    expect(projected).toMatchObject({
+    const cli = createCommandCli();
+    registerProcessCommands(cli, pino({ level: "silent" }), {});
+    const { stdout, exitCode } = await serveInProcessCli(cli, [
+      "capture-process",
+      scenario,
+      "--json",
+    ]);
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(stdout)).toMatchObject({
       error: "Process command failed",
       code: "cleanup_incomplete",
       details: {
@@ -928,15 +931,8 @@ describe("compare_wasm_interfaces Evidence attribution", () => {
         });
 
         expect(parseMcpToolError(response).error).toMatchObject({
-          code: "invalid_request",
-          details: {
-            issues: [
-              expect.objectContaining({
-                path: [side],
-                reason: "invalid_value",
-              }),
-            ],
-          },
+          code: "evidence_integrity_mismatch",
+          details: { side },
         });
         expect(session.exportEvidenceBundle().records).toEqual([]);
       });

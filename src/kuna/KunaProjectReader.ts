@@ -14,6 +14,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisCancelledError,
+  AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
@@ -31,8 +32,9 @@ import {
   withOwnedFileHandle,
 } from "../filesystem/OwnedRegularFile.js";
 import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
-import type { KunaProject } from "./KunaProjectCache.js";
+import type { KunaProject } from "./KunaCacheManifest.js";
 import {
+  decodeKunaProjectText,
   scanKunaAssembly,
   type KunaAssemblyIndex,
   type KunaProjectFunction,
@@ -43,7 +45,6 @@ import { KUNA_FUNCTION_TEXT_BYTES } from "./KunaLimits.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** The exact producing range for one facet, including a failed C block. */
 export interface KunaProjectFileSpan {
   readonly facet: "pseudocode" | "assembly";
   readonly path: string;
@@ -59,25 +60,41 @@ export interface KunaProjectText {
   readonly limitations: readonly string[];
 }
 
-/** Session scope that adopts a span descriptor before the read opens it. */
 interface KunaSpanOwnership {
   readonly retainFailedClose: (path: string, owner: OwnedFileHandle) => void;
   readonly bindSpanCleanup: (
     owner: OwnedFileHandle,
     marker: ProviderCleanupError,
   ) => void;
-  /**
-   * Check retained cleanup and open one descriptor. The session holds this
-   * together with finishSpan so a failed close is retained before the next open.
-   */
   readonly admitSpan: <T>(
     operation: string,
     signal: AbortSignal | undefined,
     open: () => Promise<T>,
   ) => Promise<Result<T, AnalysisError>>;
-  /** Close one admitted descriptor before another span may open. */
   readonly finishSpan: <T>(finish: () => Promise<T>) => Promise<T>;
 }
+
+const invalidSpanText = (
+  cause: unknown,
+  operation: string,
+  path: string,
+  offset: number,
+  length: number,
+): AnalysisOutputError | undefined =>
+  cause instanceof KunaDocumentError && cause.code === "invalid_utf8"
+    ? new AnalysisOutputError(
+        operation,
+        "Kuna's cached project text is not valid UTF-8",
+        {
+          cause,
+          diagnostics: {
+            file: path,
+            byte_offset: offset,
+            byte_length: length,
+          },
+        },
+      )
+    : undefined;
 
 const readSpan = async (
   operation: string,
@@ -131,8 +148,6 @@ const readSpan = async (
       offset,
       length,
       (bytesRead) => {
-        // Preserve a fully acquired span for owned finalization, which records
-        // cancellation alongside its text if descriptor cleanup fails.
         if (bytesRead < length && signal?.aborted)
           throw (spanCancellation = cancelledBy(operation, signal));
       },
@@ -142,7 +157,7 @@ const readSpan = async (
     if (!sameRegularFileState(expected, await owner.handle.stat()))
       throw new RegularFileChangedError(path);
     await assertKunaFileState(path, expected);
-    read = ok(buffer.toString("utf8"));
+    read = decodeKunaProjectText(buffer, offset);
   } catch (cause: unknown) {
     read = err(cause);
   }
@@ -151,8 +166,6 @@ const readSpan = async (
       path,
       owner,
       {
-        // A failed read keeps its own diagnostic. A completed read records
-        // cancellation when the caller aborts before the queued close settles.
         ...(read.ok && signal !== undefined ? { signal } : {}),
         retainFailedClose: (failed) =>
           ownership.retainFailedClose(path, failed),
@@ -178,9 +191,16 @@ const readSpan = async (
       if (cause.operationCause instanceof RegularFileChangedError)
         throw cause.operationCause;
       return err(
-        new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
-          cause: cause.operationCause,
-        }),
+        invalidSpanText(
+          cause.operationCause,
+          operation,
+          path,
+          offset,
+          length,
+        ) ??
+          new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
+            cause: cause.operationCause,
+          }),
       );
     }
     if (cause instanceof RegularFileCleanupFailure)
@@ -194,8 +214,6 @@ const readSpan = async (
           ownership,
         ),
       );
-    // Close succeeded. The caller's abort reason is the cancellation cause,
-    // not the wrapper thrown after that close.
     const aborted = callerAborted();
     if (
       aborted !== undefined &&
@@ -207,11 +225,6 @@ const readSpan = async (
   }
 };
 
-/**
- * Finalization checks the signal before replaying a read that already
- * finished. Put that text back on the close failure so cancellation stays
- * the primary error and the descriptor stays retained.
- */
 const spanCloseAfterRead = (
   failure: RegularFileCleanupFailure<string>,
   read: Result<string, unknown>,
@@ -233,7 +246,6 @@ const spanCloseAfterRead = (
   });
 };
 
-/** Keep the span text or the short-read diagnostic with the exact handle. */
 const spanCloseFailure = (
   operation: string,
   path: string,
@@ -273,14 +285,14 @@ const spanCloseFailure = (
     failure.operationFailure === undefined &&
     primaryCause instanceof AnalysisError
       ? primaryCause
-      : new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
+      : (invalidSpanText(primaryCause, operation, path, offset, length) ??
+        new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
           cause: primaryCause,
           userMessage: errorMessage(primaryCause),
-        });
+        }));
   return analysisErrorWithCleanupDependencies(primary, marker, operation);
 };
 
-/** One immutable export owns both its text ranges and its parsed label indexes. */
 export class KunaProjectReader {
   #blocks: ReadonlyMap<string, KunaProjectFunction> | undefined;
   #assembly: Promise<Result<KunaAssemblyIndex, string>> | undefined;

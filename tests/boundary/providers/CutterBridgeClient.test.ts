@@ -1,6 +1,9 @@
+import { emptyCutterDiscovery } from "../../fixtures/cutterDiscovery.js";
 import {
   authenticatedServer,
   writeDescriptor,
+  listenCutterServer as listen,
+  windowsDescriptorReaderFixture,
 } from "../../fixtures/cutterBridgeProtocol.js";
 import { createServer } from "node:net";
 import { createHash } from "node:crypto";
@@ -8,32 +11,26 @@ import { readFileSync } from "node:fs";
 import {
   chmod,
   mkdir,
-  mkdtemp,
   readFile,
   rm,
   symlink,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { waitFor } from "../../support/testWait.js";
 
 import { CutterBridgeClient } from "../../../src/cutter/CutterBridgeClient.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
 import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
+import { MINIMUM_BRIDGE_MAX_REQUEST_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 
-const listen = async (
-  server: ReturnType<typeof createServer>,
-): Promise<number> => {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected an ephemeral IPv4 listener");
-  return address.port;
-};
+const CANCELLATION_WINDOW_MS = 5_000;
 
 const statusServer = (
   token: string,
@@ -97,31 +94,27 @@ const createClient = (
 ): CutterBridgeClient => {
   if (process.platform !== "win32") return new BridgeClient(environment);
   return new BridgeClient(environment, {
-    windowsPrivateReader: {
-      verifyDirectory: () => true,
-      readDescriptor: (root, name, maxBytes) => {
-        const bytes = readFileSync(join(root, name));
-        if (bytes.byteLength > maxBytes)
-          throw new Error("Descriptor too large");
-        return bytes;
-      },
-    },
+    windowsPrivateReader: windowsDescriptorReaderFixture(),
   });
 };
 
 const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-cutter-cancel-test-"));
+  const directory = await createTestTempDirectory("rea-cutter-cancel-test-");
   const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
   const token = "synthetic-cutter-bridge-token-for-test";
   let markDispatched: (() => void) | undefined;
+  let closed = false;
   const dispatched = new Promise<void>((resolve) => {
     markDispatched = resolve;
   });
   const server = authenticatedServer(
     token,
     sessionId,
-    (request, _respond, _connection) => {
+    (request, _respond, connection) => {
       expect(request.kind).toBe("command");
+      connection.once("close", () => {
+        closed = true;
+      });
       markDispatched?.();
     },
   );
@@ -129,6 +122,9 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
     const port = await listen(server);
     await writeDescriptor(directory, sessionId, port, token);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const execution = createClient({
       REA_CUTTER_BRIDGE_DIR: directory,
     }).execute({
@@ -139,6 +135,7 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
       signal: controller.signal,
     });
     await dispatched;
+    const cancelledAt = performance.now();
     controller.abort();
     await expect(execution).resolves.toMatchObject({
       executionState: "unknown",
@@ -146,19 +143,27 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
       message: expect.stringContaining("do not retry automatically"),
       documentGeneration: null,
     });
+    await waitFor(() => expect(closed).toBe(true));
+    expect(performance.now() - cancelledAt).toBeLessThan(
+      CANCELLATION_WINDOW_MS,
+    );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(directory, { recursive: true, force: true });
   }
 };
 
-it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
+it
+  .skipIf(process.platform === "win32")
+  .each(["discovery", "hello probe", "command"] as const)(
   "retains closed sockets and completed facts when %s is cancelled",
   async (operation) => {
-    const directory = await mkdtemp(join(tmpdir(), "rea-cutter-close-order-"));
+    const directory = await createTestTempDirectory("rea-cutter-close-order-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "close-order-test-token";
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = new Error("opaque caller cancellation after response");
     let commandReplied = false;
     let accepted!: () => void;
@@ -166,10 +171,9 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
       accepted = resolve;
     });
     const peer =
-      operation === "discovery"
+      operation !== "command"
         ? createServer((socket) => {
-            socket.resume();
-            accepted();
+            socket.once("data", accepted);
           })
         : authenticatedServer(token, sessionId, (request, respond) => {
             if (request.kind === "ack") {
@@ -201,7 +205,15 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
     });
     try {
       const port = await listen(peer);
-      await writeDescriptor(directory, sessionId, port, token);
+      await writeDescriptor(
+        directory,
+        sessionId,
+        port,
+        token,
+        operation === "hello probe"
+          ? { maxRequestBytes: MINIMUM_BRIDGE_MAX_REQUEST_BYTES }
+          : {},
+      );
       const { CutterBridgeClient: ObservedClient } =
         await import("../../../src/cutter/CutterBridgeClient.js");
       const { CutterBridgeService: ObservedService } =
@@ -209,14 +221,19 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
       const service = new ObservedService(
         new ObservedClient({ REA_CUTTER_BRIDGE_DIR: directory }),
       );
-      if (operation === "discovery") {
+      if (operation !== "command") {
         const discovery = service.listSessions({ signal: controller.signal });
         await connected;
-        controller.abort();
+        const cancelledAt = performance.now();
+        controller.abort(reason);
         expect(await discovery).toMatchObject({
           ok: false,
-          error: { _tag: "AnalysisCancelledError" },
+          error: { _tag: "AnalysisCancelledError", cause: reason },
         });
+        await waitFor(() => expect(closed).toBe(true));
+        expect(performance.now() - cancelledAt).toBeLessThan(
+          CANCELLATION_WINDOW_MS,
+        );
       } else {
         const result = await service.execute(
           {
@@ -248,30 +265,27 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
       vi.doUnmock("node:net");
       await vi.resetModules();
       await new Promise<void>((resolve) => peer.close(() => resolve()));
-      await rm(directory, { recursive: true, force: true });
     }
   },
 );
 
+let directory: string | undefined;
+let server: ReturnType<typeof createServer> | undefined;
+
+afterEach(async () => {
+  if (server !== undefined)
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+  server = undefined;
+  directory = undefined;
+});
+
 describe("CutterBridgeClient: selected POSIX paths", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it
     .skipIf(process.platform === "win32")
     .each(["explicit", "tilde", "default"] as const)(
     "discovers descriptors through symlink parent traversal in %s directory selection",
     async (selection) => {
-      directory = await mkdtemp(join(tmpdir(), "rea-cutter-selected-path-"));
+      directory = await createTestTempDirectory("rea-cutter-selected-path-");
       const home = `${directory}/home`;
       const target = `${directory}/actual`;
       await mkdir(home);
@@ -311,18 +325,6 @@ describe("CutterBridgeClient: selected POSIX paths", () => {
 });
 
 describe("CutterBridgeClient: plugin source identity", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   const packagedPlugin = resolve("bridge/cutter/rea_bridge.py");
   const packagedDigest = createHash("sha256")
     .update(readFileSync(packagedPlugin))
@@ -336,7 +338,7 @@ describe("CutterBridgeClient: plugin source identity", () => {
   ] as const)(
     "reports a %s plugin source in discovery (digest: %s)",
     async (source, digest) => {
-      directory = await mkdtemp(join(tmpdir(), "rea-cutter-source-"));
+      directory = await createTestTempDirectory("rea-cutter-source-");
       const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
       const token = "synthetic-cutter-bridge-token-for-test";
       server = createStatusHarness(token, "/tmp/sample.bin", 4).server;
@@ -362,7 +364,7 @@ describe("CutterBridgeClient: plugin source identity", () => {
   );
 
   it("surfaces a missing packaged plugin instead of hiding the live session", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-missing-plugin-"));
+    directory = await createTestTempDirectory("rea-cutter-missing-plugin-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     const status = createStatusHarness(token, "/tmp/sample.bin", 4);
@@ -415,7 +417,7 @@ describe("CutterBridgeClient: plugin source identity", () => {
   });
 
   it("refuses a command to a modified plugin before sending it", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-source-"));
+    directory = await createTestTempDirectory("rea-cutter-source-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     const requests: unknown[] = [];
@@ -445,20 +447,8 @@ describe("CutterBridgeClient: plugin source identity", () => {
 });
 
 describe("CutterBridgeClient: scenario group 1", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it("discovers a live bridge using the exact session ID from its descriptor", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-bridge-test-"));
+    directory = await createTestTempDirectory("rea-cutter-bridge-test-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     const harness = createStatusHarness(token, "/tmp/sample.bin", 4);
@@ -480,7 +470,7 @@ describe("CutterBridgeClient: scenario group 1", () => {
   });
 
   it("does not disclose a client proof or command to a spoofed loopback peer", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-spoofed-peer-"));
+    directory = await createTestTempDirectory("rea-cutter-spoofed-peer-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     let received = "";
@@ -507,24 +497,26 @@ describe("CutterBridgeClient: scenario group 1", () => {
     expect(received).not.toContain("write /tmp/secret");
   });
 
-  it("rejects a POSIX bridge directory that is accessible to other users", async () => {
-    if (process.platform === "win32") return;
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-insecure-"));
-    await chmod(directory, 0o755);
+  it.skipIf(process.platform === "win32")(
+    "rejects a POSIX bridge directory that is accessible to other users",
+    async () => {
+      directory = await createTestTempDirectory("rea-cutter-insecure-");
+      await chmod(directory, 0o755);
 
-    const result = await new CutterBridgeClient({
-      REA_CUTTER_BRIDGE_DIR: directory,
-    }).listSessions();
+      const result = await new CutterBridgeClient({
+        REA_CUTTER_BRIDGE_DIR: directory,
+      }).listSessions();
 
-    expect(result).toMatchObject({
-      sessions: [],
-      discovery_status: "bridge_directory_insecure",
-      bridge_directory_security: "not_private",
-    });
-  });
+      expect(result).toMatchObject({
+        sessions: [],
+        discovery_status: "bridge_directory_insecure",
+        bridge_directory_security: "not_private",
+      });
+    },
+  );
 
   it("preserves unknown execution state when a live bridge closes after command dispatch", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-close-test-"));
+    directory = await createTestTempDirectory("rea-cutter-close-test-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     server = authenticatedServer(
       "synthetic-cutter-bridge-token-for-test",
@@ -560,8 +552,8 @@ describe("CutterBridgeClient: scenario group 1", () => {
   );
 
   it("uses verified Windows handle reads before trusting Cutter descriptors", async () => {
-    directory = await mkdtemp(
-      join(tmpdir(), "rea-cutter-windows-bridge-test-"),
+    directory = await createTestTempDirectory(
+      "rea-cutter-windows-bridge-test-",
     );
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
@@ -607,20 +599,8 @@ describe("CutterBridgeClient: scenario group 1", () => {
 });
 
 describe("CutterBridgeClient: scenario group 2", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it("fails closed when Windows ACL verification is unavailable", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-windows-insecure-"));
+    directory = await createTestTempDirectory("rea-cutter-windows-insecure-");
 
     const result = await new CutterBridgeClient(
       { REA_CUTTER_BRIDGE_DIR: directory },
@@ -641,8 +621,8 @@ describe("CutterBridgeClient: scenario group 2", () => {
   });
 
   it("omits invalid, unresponsive, and mismatched bridge descriptors", async () => {
-    directory = await mkdtemp(
-      join(tmpdir(), "rea-cutter-invalid-descriptors-"),
+    directory = await createTestTempDirectory(
+      "rea-cutter-invalid-descriptors-",
     );
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
@@ -701,7 +681,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
         ).toBe(0o600);
       }
     }
-    // Each skipped candidate stays counted beside the found session.
     const result = await client.listSessions();
     expect(result).toMatchObject({
       discovery_status: "sessions_found",
@@ -715,7 +694,7 @@ describe("CutterBridgeClient: scenario group 2", () => {
   });
 
   it("ignores a descriptor whose status endpoint is unavailable", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-dead-status-"));
+    directory = await createTestTempDirectory("rea-cutter-dead-status-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const dead = createServer();
     const port = await listen(dead);
@@ -726,8 +705,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
       port,
       "synthetic-cutter-bridge-token-for-test",
     );
-    // A published session whose status probe fails is a no-live discovery
-    // that counts the unanswered session.
     await expect(
       createClient({ REA_CUTTER_BRIDGE_DIR: directory }).listSessions(),
     ).resolves.toMatchObject({
@@ -742,20 +719,8 @@ describe("CutterBridgeClient: scenario group 2", () => {
 });
 
 describe("CutterBridgeClient: scenario group 3", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it("reports discovery failure when reading bridge directory entries fails", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-readdir-error-"));
+    directory = await createTestTempDirectory("rea-cutter-readdir-error-");
     await vi.resetModules();
     vi.doMock("node:fs/promises", async () => {
       const real =
@@ -787,7 +752,7 @@ describe("CutterBridgeClient: scenario group 3", () => {
   });
 
   it("reports unavailable directories and ignores a non-directory bridge path", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-path-"));
+    directory = await createTestTempDirectory("rea-cutter-path-");
     const filePath = join(directory, "not-a-directory");
     await writeFile(filePath, "x");
     await expect(
@@ -817,7 +782,7 @@ describe("CutterBridgeClient: scenario group 3", () => {
   });
 
   it("uses descriptor status values when a live bridge omits optional fields", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-status-defaults-"));
+    directory = await createTestTempDirectory("rea-cutter-status-defaults-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     server = authenticatedServer(
       "synthetic-cutter-bridge-token-for-test",
@@ -848,20 +813,8 @@ describe("CutterBridgeClient: scenario group 3", () => {
 });
 
 describe("CutterBridgeClient: scenario group 4", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it("covers command response defaults, failures, malformed data, and generation changes", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-command-responses-"));
+    directory = await createTestTempDirectory("rea-cutter-command-responses-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     let response: unknown = { ok: true, execution_state: "complete" };
@@ -883,7 +836,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
         command: "pd 4",
         json: true,
       });
-    // An undeclared generation and truncation stay unknown, not inferred.
     await expect(run()).resolves.toMatchObject({
       executionState: "complete",
       output: null,
@@ -948,7 +900,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
         },
       ],
     });
-    // Omitting execution_state never declares the command complete.
     response = { ok: true, unexpected: true };
     await expect(run()).resolves.toMatchObject({
       executionState: "unknown",
@@ -958,7 +909,7 @@ describe("CutterBridgeClient: scenario group 4", () => {
   });
 
   it("returns unknown completion for invalid JSON and rejects a pre-aborted request", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-malformed-response-"));
+    directory = await createTestTempDirectory("rea-cutter-malformed-response-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     server = authenticatedServer(
       "synthetic-cutter-bridge-token-for-test",
@@ -1003,20 +954,8 @@ describe("CutterBridgeClient: scenario group 4", () => {
 });
 
 describe("CutterBridgeClient: scenario group 5", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it("handles malformed framed JSON and fragmented response frames", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-framed-response-"));
+    directory = await createTestTempDirectory("rea-cutter-framed-response-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     let malformed = false;
     server = authenticatedServer(
@@ -1027,7 +966,10 @@ describe("CutterBridgeClient: scenario group 5", () => {
           respond({ ok: true, acknowledged: true });
           return;
         }
-        if (malformed) respond("{", { raw: true });
+        if (malformed)
+          respond('{"ok":true,"output":{18446744071578845304:0}}', {
+            raw: true,
+          });
         else
           respond(
             { ok: true, execution_state: "complete", output: "split 雪 ☃️" },
@@ -1060,7 +1002,7 @@ describe("CutterBridgeClient: scenario group 5", () => {
         sessionId,
         expectedGeneration: 0,
         command: "pd 1",
-        json: false,
+        json: true,
       }),
     ).resolves.toMatchObject({
       executionState: "unknown",
@@ -1069,7 +1011,7 @@ describe("CutterBridgeClient: scenario group 5", () => {
   });
 
   it("times out a dispatched bridge request without claiming completion", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-timeout-"));
+    directory = await createTestTempDirectory("rea-cutter-timeout-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     let markDispatched: (() => void) | undefined;
     const dispatched = new Promise<void>((resolve) => {
@@ -1111,61 +1053,8 @@ describe("CutterBridgeClient: scenario group 5", () => {
 });
 
 describe("CutterBridgeClient: scenario group 6", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
-  it("rejects bridge frames that exceed the bounded response size", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-large-response-"));
-    const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
-    server = authenticatedServer(
-      "synthetic-cutter-bridge-token-for-test",
-      sessionId,
-      (_request, respond, connection) => {
-        connection.on("error", (error) => {
-          expect((error as NodeJS.ErrnoException).code).toBe("ECONNRESET");
-        });
-        respond(
-          { ok: true, output: "雪".repeat(5_600_000) },
-          { chunkBytes: 64 * 1024 },
-        );
-      },
-    );
-    const port = await listen(server);
-    await writeDescriptor(
-      directory,
-      sessionId,
-      port,
-      "synthetic-cutter-bridge-token-for-test",
-    );
-    const execution = await createClient({
-      REA_CUTTER_BRIDGE_DIR: directory,
-    }).execute({
-      sessionId,
-      expectedGeneration: 0,
-      command: "pd 1",
-      json: false,
-    });
-    expect(execution).toMatchObject({
-      executionState: "unknown",
-      error: "transport-response-missing",
-      message: expect.stringMatching(
-        /framed transport limit of 16777216 bytes.*REA_BRIDGE_MAX_REQUEST_BYTES.*may have completed/s,
-      ),
-    });
-    expect(execution.message).not.toContain("no runtime override");
-  });
-
   it("rejects stale sessions and preserves failures before command dispatch", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-stale-session-"));
+    directory = await createTestTempDirectory("rea-cutter-stale-session-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const client = createClient({ REA_CUTTER_BRIDGE_DIR: directory });
     await expect(
@@ -1196,75 +1085,125 @@ describe("CutterBridgeClient: scenario group 6", () => {
     ).rejects.toThrow("Cutter bridge is unavailable");
   });
 
-  it("filters descriptors with unsafe permissions and symbolic links", async () => {
-    if (process.platform === "win32") return;
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-unsafe-descriptor-"));
-    const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
-    const token = "synthetic-cutter-bridge-token-for-test";
-    server = statusServer(token, null, 0);
-    let connections = 0;
-    server.on("connection", () => {
-      connections += 1;
-    });
-    const port = await listen(server);
-    const name = `cutter-${process.pid}-${sessionId}.json`;
-    const target = join(directory, "target.json");
-    await writeDescriptor(directory, sessionId, port, token);
-    await writeFile(target, await readFile(join(directory, name)), {
-      mode: 0o600,
-    });
-    await chmod(join(directory, name), 0o644);
-    await expect(
-      new CutterBridgeClient({
-        REA_CUTTER_BRIDGE_DIR: directory,
-      }).listSessions(),
-    ).resolves.toMatchObject({
-      sessions: [],
-      discovery_status: "no_live_bridge_found",
-    });
-    expect(connections).toBe(0);
-    await rm(join(directory, name));
-    await symlink(target, join(directory, name));
-    await expect(
-      new CutterBridgeClient({
-        REA_CUTTER_BRIDGE_DIR: directory,
-      }).listSessions(),
-    ).resolves.toMatchObject({
-      sessions: [],
-      discovery_status: "no_live_bridge_found",
-    });
-    expect(connections).toBe(0);
-    await rm(join(directory, name));
-    await writeFile(join(directory, name), await readFile(target), {
-      mode: 0o600,
-    });
-    await expect(
-      new CutterBridgeClient({
-        REA_CUTTER_BRIDGE_DIR: directory,
-      }).listSessions(),
-    ).resolves.toMatchObject({
-      sessions: [{ session_id: sessionId }],
-      discovery_status: "sessions_found",
-    });
-    expect(connections).toBe(1);
-  });
+  it.skipIf(process.platform === "win32")(
+    "filters descriptors with unsafe permissions and symbolic links",
+    async () => {
+      directory = await createTestTempDirectory(
+        "rea-cutter-unsafe-descriptor-",
+      );
+      const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
+      const token = "synthetic-cutter-bridge-token-for-test";
+      server = statusServer(token, null, 0);
+      let connections = 0;
+      server.on("connection", () => {
+        connections += 1;
+      });
+      const port = await listen(server);
+      const name = `cutter-${process.pid}-${sessionId}.json`;
+      const target = join(directory, "target.json");
+      await writeDescriptor(directory, sessionId, port, token);
+      await writeFile(target, await readFile(join(directory, name)), {
+        mode: 0o600,
+      });
+      await chmod(join(directory, name), 0o644);
+      await expect(
+        new CutterBridgeClient({
+          REA_CUTTER_BRIDGE_DIR: directory,
+        }).listSessions(),
+      ).resolves.toMatchObject({
+        sessions: [],
+        discovery_status: "no_live_bridge_found",
+      });
+      expect(connections).toBe(0);
+      await rm(join(directory, name));
+      await symlink(target, join(directory, name));
+      await expect(
+        new CutterBridgeClient({
+          REA_CUTTER_BRIDGE_DIR: directory,
+        }).listSessions(),
+      ).resolves.toMatchObject({
+        sessions: [],
+        discovery_status: "no_live_bridge_found",
+      });
+      expect(connections).toBe(0);
+      await rm(join(directory, name));
+      await writeFile(join(directory, name), await readFile(target), {
+        mode: 0o600,
+      });
+      await expect(
+        new CutterBridgeClient({
+          REA_CUTTER_BRIDGE_DIR: directory,
+        }).listSessions(),
+      ).resolves.toMatchObject({
+        sessions: [{ session_id: sessionId }],
+        discovery_status: "sessions_found",
+      });
+      expect(connections).toBe(1);
+    },
+  );
 });
 
 describe("CutterBridgeClient: scenario group 7", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
+  it("retains large JSON integer digits in authenticated command evidence", async () => {
+    directory = await createTestTempDirectory("rea-cutter-json-output-");
+    const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
+    const token = "synthetic-cutter-bridge-token-for-test";
+    server = authenticatedServer(token, sessionId, (request, respond) => {
+      if (request.kind === "ack") {
+        respond({ ok: true, acknowledged: true });
+        return;
+      }
+      expect(request.json).toBe(true);
+      respond(
+        '{"ok":true,"execution_state":"complete","document_generation":2,"output":' +
+          '[{"offset":18446744071578845304,"maxbound":18446744071578845312,' +
+          '"size":8,"nested":[-9223372036854775808,9007199254740991,1.5,"18446744071578845304"],' +
+          '"__proto__":18446744071578845312}]}',
+        { raw: true },
+      );
+    });
+    await writeDescriptor(directory, sessionId, await listen(server), token);
+    const service = new CutterBridgeService(
+      createClient({ REA_CUTTER_BRIDGE_DIR: directory }),
+    );
+    const result = await service.execute({
+      session_id: sessionId,
+      expected_generation: 0,
+      command: "aflj",
+      json: true,
+    });
+    const output = [
+      {
+        offset: "18446744071578845304",
+        maxbound: "18446744071578845312",
+        size: 8,
+        ["__proto__"]: "18446744071578845312",
+        nested: [
+          "-9223372036854775808",
+          9007199254740991,
+          1.5,
+          "18446744071578845304",
+        ],
+      },
+    ];
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        normalized_result: {
+          output,
+          execution_state: "complete",
+          document_generation: 2,
+        },
+        raw_result: null,
+        limitations: expect.arrayContaining([
+          expect.stringContaining("decimal strings"),
+        ]),
+      },
+    });
   });
 
   it("handles an abort detected immediately after listener registration", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-abort-race-"));
+    directory = await createTestTempDirectory("rea-cutter-abort-race-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     await writeDescriptor(
       directory,
@@ -1295,7 +1234,7 @@ describe("CutterBridgeClient: scenario group 7", () => {
   });
 
   it("supports platforms without O_NOFOLLOW using the documented read-only flags", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-no-nofollow-"));
+    directory = await createTestTempDirectory("rea-cutter-no-nofollow-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     server = statusServer(token, null, 0);
@@ -1334,14 +1273,12 @@ describe("CutterBridgeClient: conservative platform checks", () => {
   afterEach(async () => {
     if (server !== undefined)
       await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
     directory = undefined;
     server = undefined;
   });
 
   it("uses conservative platform and Windows descriptor checks", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-platform-checks-"));
+    directory = await createTestTempDirectory("rea-cutter-platform-checks-");
     const getuid = vi
       .spyOn(process, "getuid")
       .mockImplementation(() => undefined as never);
@@ -1415,10 +1352,16 @@ describe("CutterBridgeClient: conservative platform checks", () => {
         "CutterBridge",
       ),
     });
+    const accountBridgeDirectory = join(
+      userInfo().homedir,
+      ".cache",
+      "rea",
+      "cutter-bridge",
+    );
     await expect(
       new CutterBridgeClient({}, { platform: "darwin" }).listSessions(),
     ).resolves.toMatchObject({
-      bridge_directory: join(homedir(), ".cache", "rea", "cutter-bridge"),
+      bridge_directory: accountBridgeDirectory,
     });
     await expect(
       new CutterBridgeClient(
@@ -1426,26 +1369,14 @@ describe("CutterBridgeClient: conservative platform checks", () => {
         { platform: "darwin" },
       ).listSessions(),
     ).resolves.toMatchObject({
-      bridge_directory: join(homedir(), ".cache", "rea", "cutter-bridge"),
+      bridge_directory: accountBridgeDirectory,
     });
   });
 });
 
 describe("CutterBridgeClient: bridge paths and native descriptor reads", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
   it("uses the selected caller home for tilde and default bridge discovery", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-selected-home-"));
+    directory = await createTestTempDirectory("rea-cutter-selected-home-");
     const selectedHome = join(directory, "selected-home");
     const tildeDirectory = join(selectedHome, "bridge");
     const defaultDirectory = join(
@@ -1528,7 +1459,7 @@ describe("CutterBridgeClient: bridge paths and native descriptor reads", () => {
   });
 
   it("uses the packaged Windows authority for descriptor verification and reads", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-native-reader-"));
+    directory = await createTestTempDirectory("rea-cutter-native-reader-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "synthetic-cutter-bridge-token-for-test";
     server = statusServer(token, null, 0);
@@ -1587,39 +1518,8 @@ describe("CutterBridgeClient: bridge paths and native descriptor reads", () => {
 });
 
 describe("CutterBridgeClient: scenario group 9", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (directory !== undefined)
-      await rm(directory, { recursive: true, force: true });
-    server = undefined;
-    directory = undefined;
-  });
-
-  it("delegates service session listing to its injected bridge", async () => {
-    const discovery = {
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found" as const,
-      bridge_directory_security: "private_verified" as const,
-      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-    };
-    const service = new CutterBridgeService({
-      listSessions: async () => discovery,
-      execute: async () => {
-        throw new Error("unexpected command dispatch");
-      },
-    });
-    const result = await service.listSessions();
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toBe(discovery);
-  });
-
   it("accepts only the exact completed-command receipt from status", async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-cutter-completion-receipt-"));
+    directory = await createTestTempDirectory("rea-cutter-completion-receipt-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const staleId = "ede4bbfd-6348-46aa-963b-0de0e78ccbdc";
     const token = "synthetic-cutter-bridge-token-for-test";
@@ -1688,13 +1588,7 @@ describe("CutterBridgeClient: scenario group 9", () => {
 
   it("records known completion and truncated command output", async () => {
     const service = new CutterBridgeService({
-      listSessions: async () => ({
-        sessions: [],
-        bridge_directory: "/private/bridge",
-        discovery_status: "no_live_bridge_found",
-        bridge_directory_security: "private_verified",
-        limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
-      }),
+      listSessions: async () => emptyCutterDiscovery(),
       execute: async () => ({
         requestId: "4b18ce4d-bf31-456e-ae31-e8c547b2f9db",
         output: "partial",

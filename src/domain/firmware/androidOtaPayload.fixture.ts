@@ -30,7 +30,6 @@ export interface AndroidOtaPartitionFixture {
   readonly newHash?: Uint8Array;
   readonly oldSize?: number;
   readonly oldHash?: Uint8Array;
-  /** Exact occurrences of the singular message, for protobuf merge controls. */
   readonly oldInfoFragments?: readonly AndroidOtaPartitionInfoFixture[];
   readonly newInfoFragments?: readonly AndroidOtaPartitionInfoFixture[];
   readonly version?: string;
@@ -62,6 +61,7 @@ export interface AndroidOtaApexFixture {
 }
 
 export interface AndroidOtaPayloadFixture {
+  readonly rawBlob?: Uint8Array;
   readonly majorVersion?: number;
   readonly minorVersion?: number;
   readonly blockSize?: number;
@@ -76,8 +76,8 @@ export interface AndroidOtaPayloadFixture {
   readonly apex?: readonly AndroidOtaApexFixture[];
   readonly metadataSignature?: Uint8Array;
   readonly payloadSignature?: Uint8Array;
-  readonly signaturesOffset?: number;
-  readonly signaturesSize?: number;
+  readonly signaturesOffset?: number | null;
+  readonly signaturesSize?: number | null;
   readonly truncateTo?: number;
 }
 
@@ -126,8 +126,6 @@ const partitionImage = (
       const extents =
         operation.dstExtents ??
         (dataLength === 0 ? [] : [extentForData(dataLength, blockSize)]);
-      // Size the image so the operation data covers every destination byte;
-      // only the final block may be partial.
       let remaining = operation.type === 6 ? Infinity : dataLength;
       let end = 0;
       for (const extent of extents) {
@@ -294,14 +292,16 @@ const encodeApex = (
 const encodeManifest = (
   fixture: AndroidOtaPayloadFixture,
   blob: { offset: number; chunks: Uint8Array[] },
-  signaturesOffset: number,
-  signaturesSize: number,
+  signaturesOffset: number | null,
+  signaturesSize: number | null,
 ): Uint8Array => {
   const writer = new BinaryWriter();
   const blockSize = fixture.blockSize ?? ANDROID_OTA_DEFAULT_BLOCK_SIZE;
   writer.tag(3, WireType.Varint).uint32(blockSize);
-  writer.tag(4, WireType.Varint).uint64(signaturesOffset);
-  writer.tag(5, WireType.Varint).uint64(signaturesSize);
+  if (signaturesOffset !== null)
+    writer.tag(4, WireType.Varint).uint64(signaturesOffset);
+  if (signaturesSize !== null)
+    writer.tag(5, WireType.Varint).uint64(signaturesSize);
   if (fixture.minorVersion !== undefined)
     writer.tag(12, WireType.Varint).uint32(fixture.minorVersion);
   for (const partition of fixture.partitions) {
@@ -358,7 +358,6 @@ const encodeSignatures = (
   return writer.finish();
 };
 
-/** One Signatures protobuf with a single unsigned blob. */
 export const androidOtaSignatureBlob = (
   payload = Buffer.from("sig"),
 ): Uint8Array => encodeSignatures(1, payload);
@@ -374,9 +373,15 @@ export const buildAndroidOtaPayload = (
     fixture.payloadSignature ??
     androidOtaSignatureBlob(Buffer.from("payload-sig"));
   encodeManifest(fixture, layout, 0, payloadSignature.length);
-  const data = Buffer.concat(layout.chunks);
-  const signaturesOffset = fixture.signaturesOffset ?? data.length;
-  const signaturesSize = fixture.signaturesSize ?? payloadSignature.length;
+  const data = fixture.rawBlob ?? Buffer.concat(layout.chunks);
+  const signaturesOffset =
+    fixture.signaturesOffset === undefined
+      ? data.length
+      : fixture.signaturesOffset;
+  const signaturesSize =
+    fixture.signaturesSize === undefined
+      ? payloadSignature.length
+      : fixture.signaturesSize;
   const laidOut = { offset: 0, chunks: [] as Uint8Array[] };
   const manifest = encodeManifest(
     fixture,
@@ -403,7 +408,7 @@ export const buildAndroidOtaPayload = (
     header,
     Buffer.from(manifest),
     Buffer.from(metadataSignature),
-    Buffer.concat(laidOut.chunks),
+    Buffer.from(fixture.rawBlob ?? Buffer.concat(laidOut.chunks)),
     Buffer.from(payloadSignature),
   ]);
   return fixture.truncateTo === undefined

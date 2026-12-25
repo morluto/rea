@@ -37,16 +37,25 @@ recorded instead. It records `REA_AGENT_ENV_COMMAND`, `REA_DOCKER_COMMAND` and
 `REA_BUILD_COMPUTER_REA_ARCHIVE` as absolute paths in that client's REA
 registration, keeping a value the registration already has other than an
 archive setup packed for an earlier REA version, and refreshes the skill.
-`--install-agentenv` runs `uv tool install agentenv-framework==0.9.1485`
-when `uv` is on `PATH`, and otherwise prints the command. Setup never
-installs Docker or Node.js and never runs `sudo`. Restart the client
-afterwards.
+
+`--install-agentenv` also selects desktop build setup, even if you omit
+`--desktop-build`. Review the runtime archive and client settings in the
+plan before approving it. If the required agentenv version is already
+installed, setup skips installation. Otherwise it runs
+`uv tool install agentenv-framework==0.9.1485` when `uv` is on `PATH`, or
+prints the command. To manage agentenv yourself, use `--desktop-build` alone.
+Setup never installs Docker or Node.js and never runs `sudo`. Restart the
+client afterwards.
 
 Doctor is read-only and checks, in order: a Linux amd64 or arm64 host,
 Node.js, procps `ps`, the Docker CLI, a Docker daemon reachable without
 `sudo`, 20 GB free where Docker keeps images, agentenv-framework 0.9.1485,
 the runtime archive of this REA version, the build settings in the
 registration or the environment, and the skill. Each failure names its fix.
+Doctor reads the selected runtime archive without extracting it. The archive
+must supply one launcher at `scripts/rea.mjs` under a visible top folder.
+When doctor can identify the intended folder, it reports its declared package
+version even if the launcher is unusable.
 It also reports, without counting them against `healthy`, whether a model
 endpoint for solver runs is configured and which agentenv containers
 earlier builds left. Pass `--json` for the full report.
@@ -201,10 +210,13 @@ refused unless its SHA-256 is the one named, and unpacked by a root build
 step, `install-download.sh`, under `/opt/rea-apps/<desktop_entry>`; the
 export writes the same step. An AppImage is extracted with its own
 `--appimage-extract`, so no FUSE is needed, and the step installs the image's
-own `<desktop_entry>.desktop` under `/usr/local/share/applications` with
-each `Exec` program replaced by the image's `AppRun`, after any `env` prefix
-and its assignments, without `TryExec`, and its icon; an image without that entry fails the build, naming the entries it
-has. A tarball is read with Python's `tarfile`, since the computer has no
+own `<desktop_entry>.desktop` under `/usr/local/share/applications`. It replaces
+the effective `Exec` program in the main group and each desktop action with the
+image's `AppRun`, preserving any `env` prefix and its assignments. It removes
+main-group `TryExec` declarations and installs the main group's effective icon.
+Repeated declarations follow GLib's last-key rule. An image missing the
+requested desktop entry fails the build and lists the entries it has. A
+tarball is read with Python's `tarfile`, since the computer has no
 `xz` program, so gzip, bzip2 and xz archives work. Its `data` filter refuses
 links that point outside the folder, absolute ones included, and special
 files, so such an archive fails the build. Its `program` is a path
@@ -225,7 +237,7 @@ export installs them beside the app too, as it does a `.deb`'s
 [build and witness](desktop-build-witness.md).
 
 The bundle adds REA in a build-only layer: Node.js
-24.22.1, downloaded per architecture and checked against its release checksum,
+24.24.0, downloaded per architecture and checked against its release checksum,
 and REA from `REA_BUILD_COMPUTER_REA_ARCHIVE`, both unpacked into `/opt/rea` by
 a root build step, with `node` and `rea` on `PATH`. It also installs
 `libgtk-3-bin`, for `gtk-launch`, and `dconf-cli`, so the capture reads the
@@ -262,10 +274,10 @@ progress notifications continue meanwhile. Given `screenshot` with a
 `region`, `format` or `quality`, REA then takes one with them, a `region`
 cropping that frame rather than capturing the screen again. The result holds
 `computer_id`, agentenv's `sandbox_id`, the environment name or bundle folder,
-`extra_packages`, what the request named beside the app for the export to
-install too (an archive install's `extra_packages` or a `.deb`'s
-`dependencies`, empty otherwise), and the screenshot's frame as structured
-content beside its image.
+and `extra_packages`. The list comes from the request's `extra_packages` for
+an archive, AppImage, or tarball, or from `dependencies` for a local package
+file. It is empty for a repository or bundle source. The result includes
+the screenshot frame as structured content beside its image.
 
 A failed start returns the last 16 KiB of the helper's stderr, where a failing
 build prints its error, and its exit status; a cancelled one stops the helper,
@@ -298,10 +310,18 @@ that fails, the reset still counts as applied and its result has no `frame`
 but a `screenshot_error` with the computer's message. A computer started from
 a request has no data operations, so it refuses a reset.
 
+Use `type_secret` only in a focused, masked field. REA reads the file named by
+`secret` from `~/.config/rea/build-secrets` on the host running REA, or from
+`$XDG_CONFIG_HOME/rea/build-secrets` when `$XDG_CONFIG_HOME` is absolute. REA
+types the value with the driver's `computer_type` and logs only the handle.
+This action takes no screenshot. A later screenshot can expose a secret
+still visible on screen.
+
 Pointer actions also take `frame_id`, `space` and `norm_scale`, and every
-action but `screenshot` takes `screenshot: true` for an image afterwards. That
-image is taken at once, so after an action that opens a menu or a window, ask
-for it with a `wait` of a few hundred milliseconds instead.
+action but `screenshot` and `type_secret` takes `screenshot: true` for an
+image afterwards. That image is taken at once, so after an action that opens
+a menu or a window, ask for it with a `wait` of a few hundred milliseconds
+instead.
 Points are pixels of the latest frame, so take a screenshot first; with
 `space: "norm"` they are on a `0..norm_scale` grid over it. Keys are W3C names
 or one character; REA translates model spellings such as `ctrl+s`, `Return`,
@@ -372,6 +392,3 @@ the computer up so that reader can be retried.
 The control token that guards the computer's framework-only routes stays in
 REA: no result, error or log carries it. Code running in the computer as its
 user can still read it, which is acceptable for a local build.
-
-See the [specification](specs/desktop-app-environments/build-computer/spec.md)
-for scope and verification.

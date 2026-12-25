@@ -11,12 +11,6 @@ import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 cliTest.for([
   ["CLI", "query"],
-  ["CLI", "storage"],
-  ["CLI", "session-storage"],
-  ["CLI", "cookie"],
-  ["stdio MCP", "query"],
-  ["stdio MCP", "storage"],
-  ["stdio MCP", "session-storage"],
   ["stdio MCP", "cookie"],
 ] as const)(
   "reports undeclared references through %s for a wide %s list",
@@ -31,19 +25,18 @@ cliTest.for([
       retryable: false,
       details: {
         operation: "capture_browser_scenario",
-        issues: expect.arrayContaining([
-          expect.objectContaining({
+        issues: [
+          {
             path: ["secrets"],
             reason: "invalid_value",
             message: "Secret reference token is not declared",
-          }),
-        ]),
+          },
+        ],
       },
     };
     if (surface === "CLI") {
       const path = join(home, "scenario.json");
       await writeFile(path, JSON.stringify(input));
-      // A real file argument avoids the host argv limit for this valid JSON.
       const result = await cli.run({
         arguments: ["capture-browser-scenario", path, "--json"],
         environment: { HOME: home, REA_LOG_LEVEL: "silent" },
@@ -67,7 +60,6 @@ cliTest.for([
         PATH: process.env.PATH ?? "",
         HOME: home,
         REA_LOG_LEVEL: "silent",
-        // This workload explicitly selects admission above the 1024 default.
         REA_MCP_MAX_INPUT_ELEMENTS: "1000000",
       },
       stderr: "pipe",

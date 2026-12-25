@@ -25,8 +25,31 @@ import {
   javaScriptRuntimeContext,
   parseJavaScriptSource,
   parseRecoveredJavaScript,
-  parserPluginsForPath,
 } from "./javascriptSourceParser.js";
+
+it.each([
+  ["entry.cts", ["ReservedArrowTypeParam"]],
+  ["entry.mts", ["ReservedArrowTypeParam"]],
+  ["entry.ts", []],
+] as const)(
+  "applies the TypeScript suffix grammar for %s and preserves recovered declarations",
+  (path, errors) => {
+    const source = [
+      "const ambiguous = <T>(value: T) => value;",
+      "const explicit = <T,>(value: T) => value;",
+      "const constrained = <T extends unknown>(value: T) => value;",
+      'const angle = <string>"value";',
+      'const assertion = "value" as string;',
+    ].join("\n");
+    const application = parseJavaScriptSource(source, path);
+    const reference = parseRecoveredJavaScript(source, path, {}).file;
+    if (application === null) throw new Error("Expected recovered source");
+    for (const file of [application, reference]) {
+      expect(file.errors.map(({ reasonCode }) => reasonCode)).toEqual(errors);
+      expect(file.program.body).toHaveLength(5);
+    }
+  },
+);
 
 it.each([
   ["main.js", "commonjs", "void new.target; return;", false],
@@ -48,7 +71,6 @@ it.each([
       source,
       path,
       {
-        plugins: parserPluginsForPath(path),
         allowReturnOutsideFunction: true,
       },
       packageType,
@@ -70,7 +92,7 @@ it.each([
     const reference = parseRecoveredJavaScript(
       source,
       path,
-      { plugins: parserPluginsForPath(path) },
+      {},
       packageType,
     ).file;
 
@@ -106,7 +128,6 @@ it.each([
         source,
         "entry.js",
         {
-          plugins: parserPluginsForPath("entry.js"),
           allowReturnOutsideFunction: true,
         },
         context,
@@ -152,7 +173,7 @@ it.each([
     const reference = parseRecoveredJavaScript(
       source,
       "entry.js",
-      { plugins: parserPluginsForPath("entry.js") },
+      {},
       "unspecified",
     ).file;
     expect(application?.errors).toEqual([]);
@@ -215,14 +236,7 @@ it.each([
 ] as const)(
   "preserves parser-owned %s context over an observed %s package type",
   (path, observed, expected) => {
-    const parsed = parseRecoveredJavaScript(
-      "",
-      path,
-      {
-        plugins: parserPluginsForPath(path),
-      },
-      observed,
-    );
+    const parsed = parseRecoveredJavaScript("", path, {}, observed);
     expect(parsed.file.errors).toEqual([]);
     expect(parsed.moduleOnlyErrors).toEqual([]);
     expect(javaScriptRuntimeContext(parsed.file.program)).toBe(expected);
@@ -252,7 +266,7 @@ it.each([
   const { file } = parseRecoveredJavaScript(
     'import {join} from "node:path"; require("./dep.cjs");',
     path,
-    { plugins: parserPluginsForPath(path) },
+    {},
     "module",
   );
   expect(javaScriptRuntimeContext(file.program)).toBe("unknown");
@@ -407,10 +421,6 @@ it("detects JavaScript module syntax within an observed unspecified package", ()
   expect(javaScriptRuntimeContext(file.program)).toBe("module");
 });
 
-// The loader and the origin of one unbound require call answer one question,
-// with activation timing: may an assignment to `require` run before the call?
-// Each "after" row states why the call is proven to run before every
-// assignment; each "may precede" row states why that proof is missing.
 const unboundRequireCases = [
   {
     source: 'const fs = require("fs"); for (const x of [1]) require = custom;',
@@ -495,6 +505,82 @@ const unboundRequireCall = (
   if (required === undefined) throw new Error("Expected a require call");
   return { program: file.program, required, state: index.bindings };
 };
+
+it.each([
+  ["void box.value", "unknown"],
+  ["void box?.value", "unknown"],
+  ["const {value}=box", "unknown"],
+  ["const copy={...box}", "unknown"],
+  ["const {owner}=box", "commonjs-loader"],
+  ["void box.owner", "commonjs-loader"],
+  ["void box.returnOwner", "commonjs-loader"],
+  ["void other.value", "commonjs-loader"],
+])("tracks wrapper exposure at the getter read: %s", (use, loader) => {
+  const { required, state } = unboundRequireCall(
+    `const box={ owner:module,get value(){observe(this.owner)},get returnOwner(){return this.owner} };
+     const other={owner:{},get value(){observe(this.owner)}};
+     ${use};require('fs');`,
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
+  ["", "external.slot = this.owner", "unknown"],
+  ["", "external.slot = 0", "commonjs-loader"],
+  ["const local = {}", "local.slot = this.owner", "commonjs-loader"],
+  [
+    "const local = {set slot(value) { observe(value) }}",
+    "local.slot = this.owner",
+    "unknown",
+  ],
+])("tracks references stored by a getter: %s; %s", (setup, store, loader) => {
+  const { required, state } = unboundRequireCall(
+    `${setup}; const box={owner:module,get value(){${store}}}; void box.value; require('fs');`,
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
+  ["({x: external.slot = this.owner} = {x: 0})", "commonjs-loader"],
+  ["({x: external.slot = this.owner} = {})", "unknown"],
+  ["({x: external.slot = this.owner} = {x: undefined})", "unknown"],
+  ["({x: external.slot = this.owner} = {x: null})", "commonjs-loader"],
+  [
+    "({nested: {x: external.slot = this.owner} = {}} = {nested: {x: 0}})",
+    "commonjs-loader",
+  ],
+  ["({nested: {x: external.slot = this.owner} = {}} = {})", "unknown"],
+])("honors default guards for stores in a getter: %s", (store, loader) => {
+  const { required, state } = unboundRequireCall(
+    "const box={owner:module,get value(){" +
+      store +
+      "}}; void box.value; require('fs');",
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
+  ["this.owner.exports={}", "const copy={...box}", "commonjs-loader"],
+  ["this.owner.require=custom", "const {value}=box", "unknown"],
+  ["delete this.relay", "void box.value", "commonjs-loader"],
+  ["this.relay=0", "void box.value", "unknown"],
+])(
+  "projects a getter write to its selected member: %s",
+  (write, use, loader) => {
+    const { required, state } = unboundRequireCall(
+      `const box={owner:module,set relay(v){observe(this.owner)},get value(){${write}}}; ${use}; require('fs')`,
+      "fixture.cjs",
+      "commonjs",
+    );
+    expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+  },
+);
 
 it.each(unboundRequireCases)(
   "agrees on loader and origin for a CommonJS require in $source ($why)",

@@ -3,16 +3,13 @@ import { reconstructionProofApplicabilityCases } from "../../fixtures/reconstruc
 import { reconstructionObligationLedgerSchema } from "../../../src/domain/reconstructionObligationLedgerSchemas.js";
 import type { ReconstructionObligationManifest } from "../../../src/domain/reconstructionObligationLedgerSchemas.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import {
-  EVIDENCE_FORMAT_REVISION,
-  RECREATE_EVIDENCE_GUIDANCE,
-} from "../../../src/domain/evidenceFormat.js";
+import { RECREATE_EVIDENCE_GUIDANCE } from "../../../src/domain/evidenceFormat.js";
 import {
   createEvidence,
   evidenceSchema,
@@ -32,7 +29,7 @@ import {
   reviewedObligation,
 } from "../../../src/application/ReconstructionObligationLedger.fixture.js";
 import { observed } from "../../fixtures/analysisExecution.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 type LedgerRequest = (
   evidenceBundle: unknown,
@@ -48,15 +45,11 @@ const withLedgerClient = async (
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "obligation-ledger-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "obligation-ledger-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     await run(
       (
         evidenceBundle,
@@ -257,29 +250,28 @@ describe("reconstruction obligation ledger process provider admission", () => {
   );
 });
 
-describe("reconstruction obligation ledger Evidence format", () => {
-  it.each([
-    ["an unmarked", undefined],
-    ["a later", EVIDENCE_FORMAT_REVISION + 1],
-  ])(
-    "refuses %s Evidence format through the format owner, not the SDK",
-    async (_label, revision) => {
-      const { evidence_format: _current, ...unmarked } = createEvidenceBundle(
-        [],
-      );
-      const bundle =
-        revision === undefined
-          ? unmarked
-          : { ...unmarked, evidence_format: revision };
-      await withLedgerClient(async (request) => {
-        const result = await request(bundle);
-        expect(result.isError).toBe(true);
-        expect(parseMcpToolError(result)).toMatchObject(
-          integrityError(RECREATE_EVIDENCE_GUIDANCE),
-        );
-      });
-    },
-  );
+it("reports unmarked and later Evidence bundle formats on one MCP connection", async () => {
+  const { evidence_format: revision, ...unmarked } = createEvidenceBundle([]);
+  await withLedgerClient(async (request) => {
+    for (const [bundle, reason, recovery] of [
+      [
+        unmarked,
+        "This Evidence bundle predates format revision",
+        RECREATE_EVIDENCE_GUIDANCE,
+      ],
+      [
+        { ...unmarked, evidence_format: revision + 1 },
+        "is not format",
+        "supports this revision",
+      ],
+    ] as const) {
+      const result = await request(bundle);
+      expect(result.isError).toBe(true);
+      const projected = parseMcpToolError(result);
+      expect(projected).toMatchObject(integrityError(reason));
+      expect(projected).toMatchObject(integrityError(recovery));
+    }
+  });
 });
 
 describe("reconstruction obligation ledger MCP parity", () => {

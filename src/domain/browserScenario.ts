@@ -18,6 +18,7 @@ import {
   savedPlaceholderNames,
   validBasicCredentialUsername,
 } from "./browserScenarioValues.js";
+import { isTransportCredentialHeader } from "./explicitSensitiveValues.js";
 import type { JsonValue } from "./jsonValue.js";
 
 export const browserScenarioInputSchema = z.strictObject({
@@ -25,7 +26,7 @@ export const browserScenarioInputSchema = z.strictObject({
     "Required launch/connect selection. Launch uses the selected executable and an owned temporary profile; connect uses one loopback CDP endpoint and target.",
   ),
   start_url: browserScenarioUrlSchema.describe(
-    "Required initial HTTP(S) URL. Query values must be declared separately as public literals or secret references.",
+    "Required initial HTTP(S) URL. Ordinary query values and fragments may be inline. Use structured query entries to supply declared secrets.",
   ),
   environment: browserScenarioEnvironmentSchema,
   actions: z
@@ -38,6 +39,12 @@ export const browserScenarioInputSchema = z.strictObject({
     .default([])
     .describe(
       "Optional environment-variable references for values used in actions, URLs, storage, or replay, and for redacting matching observed text. Secret values are never supplied inline.",
+    ),
+  retain_literal_credentials: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Keep literal Authorization header values and cookie seeds in Evidence. By default they are redacted like declared secrets; set true only when the recorded value is meant to be kept.",
     ),
   capture: browserScenarioCaptureSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
@@ -65,7 +72,6 @@ const secretReferencesInValue = (
   value: BrowserScenarioValue | undefined,
 ): readonly string[] => (value?.source === "secret" ? [value.secret_id] : []);
 
-/** A request step's header values, with Basic credentials as their two parts. */
 const headerValues = (
   action: Extract<BrowserScenarioAction, { action: "request" }>,
 ) =>
@@ -73,7 +79,6 @@ const headerValues = (
     value.source === "basic_credentials" ? value.parts : [value],
   );
 
-/** Every string in a JSON value, at any depth. */
 const jsonStrings = (value: JsonValue | undefined): readonly string[] => {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value.flatMap(jsonStrings);
@@ -82,7 +87,6 @@ const jsonStrings = (value: JsonValue | undefined): readonly string[] => {
   return [];
 };
 
-/** The saved values a step sends: `{saved:name}` in a request path, JSON string or goto URL, and saved header values and credential parts. */
 const sentSavedNames = (action: BrowserScenarioAction): readonly string[] => {
   if (action.action === "goto")
     return savedPlaceholderNames(action.destination.url, SAVED_URL_PLACEHOLDER);
@@ -97,7 +101,6 @@ const sentSavedNames = (action: BrowserScenarioAction): readonly string[] => {
   ];
 };
 
-/** The names a step saves: a request's `save`, or a UI step's `save_response`. */
 const savedNames = (action: BrowserScenarioAction): readonly string[] =>
   action.action === "request"
     ? action.save.map(({ name }) => name)
@@ -128,7 +131,6 @@ const actionSecretReferences = (
   return [];
 };
 
-/** Each saved value a step sends was saved by an earlier step. */
 const validateSavedValues = (
   scenario: ScenarioShape,
   context: z.RefinementCtx,
@@ -146,7 +148,6 @@ const validateSavedValues = (
   });
 };
 
-/** Request steps stay on the start origin and send a body only with methods that carry one. */
 const validateRequestSteps = (
   scenario: ScenarioShape,
   context: z.RefinementCtx,
@@ -208,7 +209,6 @@ const validateRequestSteps = (
           ["actions", index, "headers", position, "value", "parts", 0, "value"],
           "A Basic username cannot contain a colon, which separates the username from the password",
         );
-      // Evidence records literals as written, so a password must come from a reference.
       const password =
         header.value.source === "basic_credentials"
           ? header.value.parts[1]
@@ -283,7 +283,6 @@ const validateBrowserScenario = (
 
   validateRequestSteps(scenario, context);
   validateSavedValues(scenario, context);
-  // Reference identity is global; source uses remain in the parsed scenario.
   const references = new Set(scenario.actions.flatMap(actionSecretReferences));
   for (const reference of destinationSecretReferences(scenario.start_url))
     references.add(reference);
@@ -292,8 +291,89 @@ const validateBrowserScenario = (
   validateSecretReferences(scenario, references, context);
 };
 
-/** Strict provider-neutral contract for one controlled browser scenario. */
 export const browserScenarioSchema = browserScenarioInputSchema.superRefine(
   validateBrowserScenario,
 );
 export type BrowserScenario = z.infer<typeof browserScenarioSchema>;
+
+export const admittedBrowserScenarioSchema = z
+  .custom<ScenarioShape>()
+  .superRefine(validateBrowserScenario);
+
+export interface ScenarioLiteralCredential {
+  readonly id: string;
+  readonly value: string;
+}
+
+const literalCredentialMarker = (id: string): string => `[REDACTED:${id}]`;
+const headerCredentialId = (stepId: string, name: string): string =>
+  `literal:${stepId}.${name.toLowerCase()}`;
+const cookieCredentialId = (index: number): string =>
+  `literal:storage.cookies.${String(index)}`;
+
+export const scenarioLiteralCredentials = (
+  scenario: BrowserScenario,
+): readonly ScenarioLiteralCredential[] => {
+  if (scenario.retain_literal_credentials) return [];
+  const credentials: ScenarioLiteralCredential[] = [];
+  for (const action of scenario.actions)
+    if (action.action === "request")
+      for (const header of action.headers) {
+        if (
+          header.value.source !== "literal" ||
+          !isTransportCredentialHeader(header.name)
+        )
+          continue;
+        const id = headerCredentialId(action.step_id, header.name);
+        const sent = `${header.prefix ?? ""}${header.value.value}`;
+        if (sent !== "") credentials.push({ id, value: sent });
+        if (header.value.value !== "" && header.value.value !== sent)
+          credentials.push({ id: `${id}.value`, value: header.value.value });
+      }
+  scenario.storage.cookies.forEach(({ value }, index) => {
+    if (value.source === "literal" && value.value !== "")
+      credentials.push({
+        id: cookieCredentialId(index),
+        value: value.value,
+      });
+  });
+  return credentials;
+};
+
+export const scenarioWithRedactedLiteralCredentials = (
+  scenario: BrowserScenario,
+): BrowserScenario => {
+  const ids = new Set(scenarioLiteralCredentials(scenario).map(({ id }) => id));
+  if (ids.size === 0) return scenario;
+  const marked = <Value extends BrowserScenarioValue>(
+    value: Value,
+    id: string,
+  ): Value =>
+    ids.has(id) && value.source === "literal"
+      ? { ...value, value: literalCredentialMarker(id) }
+      : value;
+  return {
+    ...scenario,
+    actions: scenario.actions.map((action) =>
+      action.action === "request"
+        ? {
+            ...action,
+            headers: action.headers.map((header) => {
+              const id = headerCredentialId(action.step_id, header.name);
+              if (header.value.source !== "literal" || !ids.has(id))
+                return header;
+              const { prefix: _sent, ...rest } = header;
+              return { ...rest, value: marked(header.value, id) };
+            }),
+          }
+        : action,
+    ),
+    storage: {
+      ...scenario.storage,
+      cookies: scenario.storage.cookies.map((cookie, index) => ({
+        ...cookie,
+        value: marked(cookie.value, cookieCredentialId(index)),
+      })),
+    },
+  };
+};

@@ -61,8 +61,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
-// Only host/tool admission and producer execution are simulated. File IO,
-// normalization, provider finalization and cleanup ownership remain production code.
 vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
   const original =
     await importOriginal<
@@ -84,6 +82,22 @@ vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
     runFirmwareCommand: async (
       context: Parameters<typeof original.runFirmwareCommand>[0],
     ) => {
+      if (context.limiterProbe === true) {
+        const { basename } = await import("node:path");
+        const text =
+          context.args[0] === "--version"
+            ? `${basename(context.command)} from util-linux 2.40\n`
+            : " --as\n --fsize\n --cpu\n --core\n";
+        return {
+          stdout: { text, bytes: Buffer.byteLength(text), truncated: false },
+          stderr: { text: "", bytes: 0, truncated: false },
+          exit_code: 0,
+          signal: null,
+          command: context.command,
+          args: context.args,
+          resource_limiter: context.limiter,
+        };
+      }
       const version = context.args[0] === "--version";
       if (!version) {
         const report = context.args[context.args.indexOf("--log") + 1];
@@ -136,7 +150,6 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 import { firmwareRequestSchema } from "../../src/domain/firmware/firmwareAnalysis.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -472,7 +485,7 @@ it.each(["descriptor-first", "workspace-first"])(
     const root = await createTestTempDirectory("rea-firmware-mixed-owner-");
     const path = join(root, "input.bin");
     await writeFile(path, "firmware bytes");
-    fault.selected = "report.json";
+    fault.selected = path;
     let workspaceBlocked = true;
     let workspacePath = "";
     const close = PrivateRuntimeRoot.prototype.close;
@@ -484,7 +497,9 @@ it.each(["descriptor-first", "workspace-first"])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
+    const provider = new FirmwareProvider({
+      REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+    });
     providers.push(provider);
     const result = await provider.execute({
       operation: "inspect_firmware_regions",
@@ -500,7 +515,27 @@ it.each(["descriptor-first", "workspace-first"])(
     });
     expect(blocked).toMatchObject({
       ok: false,
-      error: { cleanupIncomplete: true },
+      error: {
+        operation: "close_firmware",
+        cleanupIncomplete: true,
+        cause: expect.any(AggregateError),
+        diagnostics: {
+          failures: expect.arrayContaining([
+            {
+              engine: "firmware",
+              operation: "close_firmware",
+              resources: [path],
+              reason: "controlled firmware descriptor close failure",
+            },
+            {
+              engine: "binwalk",
+              operation: "inspect_firmware_regions",
+              resources: [workspacePath],
+              reason: "controlled workspace cleanup failure",
+            },
+          ]),
+        },
+      },
     });
     expect(fault.handles).toHaveLength(1);
     if (order === "descriptor-first") fault.blocked.clear();
@@ -508,6 +543,10 @@ it.each(["descriptor-first", "workspace-first"])(
     const retry = await provider.close().catch((cause: unknown) => cause);
     expect(retry).toBeInstanceOf(AnalysisError);
     expect(result.error.cleanupIncomplete).toBe(true);
+    if (!blocked.ok)
+      expect(blocked.error.cleanupResources).toEqual([
+        order === "descriptor-first" ? workspacePath : path,
+      ]);
     if (order === "workspace-first")
       await expect(access(workspacePath)).rejects.toMatchObject({
         code: "ENOENT",
@@ -535,7 +574,9 @@ it("retains completed firmware observation when cancellation arrives during work
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
   providers.push(provider);
   const result = await provider.execute(
     { operation: "inspect_firmware_regions", input: { path } },
@@ -604,7 +645,9 @@ it.each([false, true])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
+    const provider = new FirmwareProvider({
+      REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+    });
     providers.push(provider);
     const result = await provider.execute({
       operation: "inspect_firmware_regions",
@@ -768,7 +811,7 @@ it("preserves primitive cancellation before publication commit and rolls back th
   await fixture.context.files.close();
 });
 
-it.each(["caller", "deadline"])(
+it.skipIf(process.platform === "win32").each(["caller", "deadline"])(
   "preserves %s cancellation during directory sync plus failed close and rollback",
   async (kind) => {
     const controller = new AbortController();
@@ -921,6 +964,7 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
       length: 4,
       sha256: createHash("sha256").update("irmw").digest("hex"),
     });
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     sourceClose.release();
@@ -971,14 +1015,7 @@ it.each(["source-first", "tree-first"])(
     const path = join(fixture.context.workspacePath, "payload.bin");
     const bytes = Buffer.from("published bytes");
     await writeFile(path, bytes);
-    const hash = fixture.context.files.hash.bind(fixture.context.files);
-    vi.spyOn(fixture.context.files, "hash").mockImplementation(
-      async (...args) => {
-        const digest = await hash(...args);
-        fault.selected = "payload.bin";
-        return digest;
-      },
-    );
+    fault.selected = "payload.bin";
     const error = await publishFirmwareExtraction({
       ...fixture.context,
       entries: [
@@ -1003,6 +1040,7 @@ it.each(["source-first", "tree-first"])(
     await fixture.context.files.close();
     await Promise.all(fixture.retained.map((lease) => lease.release()));
     expect(error.cleanupIncomplete).toBe(false);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );
@@ -1023,7 +1061,9 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
   providers.push(provider);
   const result = await provider.execute({
     operation: "inspect_firmware_regions",

@@ -10,7 +10,6 @@ import {
 import { observeOwnedProcessLineage } from "../process/ProcessOwnershipObservation.js";
 import { ElectronCaptureCleanup } from "./ElectronCaptureCleanup.js";
 
-// An authored idle Node fixture exercises POSIX ownership; it is not Electron.
 it.skipIf(process.platform === "win32")(
   "retains transport recovery after real owned process-family cleanup",
   async () => {
@@ -49,7 +48,9 @@ it.skipIf(process.platform === "win32")(
         transport: { kind: "failed" },
         processes: { kind: "released" },
       });
-      expect(await supervisor.waitForExit(1000)).toBe(true);
+      await expect
+        .poll(() => spawned.process.exitCode ?? spawned.process.signalCode)
+        .not.toBeNull();
       const error = new ProviderCleanupError(
         "rea-playwright-electron-active",
         owner.pendingResources,

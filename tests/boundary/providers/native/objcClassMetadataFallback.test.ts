@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import type {
   AnalysisOperation,
@@ -15,6 +16,7 @@ import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.
 import { BinaryFormatFailure } from "../../../../src/domain/binaryContainer.js";
 import { NativeFixtureRunner } from "../../../fixtures/nativeCommands.js";
 import { ok } from "../../../../src/domain/result.js";
+import { objcRecordBudgetMacho } from "../../../fixtures/objcRecordBudgetMacho.js";
 
 const thin32MachOHeader = (cpuType: number): Buffer => {
   const bytes = Buffer.alloc(84);
@@ -27,20 +29,20 @@ const thin32MachOHeader = (cpuType: number): Buffer => {
   bytes.writeUInt32LE(1, 28); // LC_SEGMENT
   bytes.writeUInt32LE(56, 32);
   bytes.write("__TEXT", 36);
-  bytes.writeUInt32LE(0x1000, 52); // vmaddr
-  bytes.writeUInt32LE(0x1000, 56); // vmsize
-  bytes.writeUInt32LE(0, 60); // fileoff
-  bytes.writeUInt32LE(bytes.length, 64); // filesize
-  bytes.writeUInt32LE(7, 68); // maxprot
-  bytes.writeUInt32LE(5, 72); // initprot
+  bytes.writeUInt32LE(0x1000, 52);
+  bytes.writeUInt32LE(0x1000, 56);
+  bytes.writeUInt32LE(0, 60);
+  bytes.writeUInt32LE(bytes.length, 64);
+  bytes.writeUInt32LE(7, 68);
+  bytes.writeUInt32LE(5, 72);
   return bytes;
 };
 
 const inspect = async (
   bytes: Buffer,
-  architecture: "x86" | "arm" | "x86_64",
+  architecture: "x86" | "arm" | "x86_64" | "arm64",
 ) => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-objc-macho-fallback-"));
+  const directory = await createTestTempDirectory("rea-objc-macho-fallback-");
   const path = join(directory, "fixture");
   await writeFile(path, bytes);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -69,7 +71,14 @@ const inspect = async (
               { subject: target },
             ),
           );
-        return nativeClient.execute(operation, parameters, options);
+        const executed = await nativeClient.execute(
+          operation,
+          parameters,
+          options,
+        );
+        return executed.ok
+          ? ok({ ...executed.value, subject: target })
+          : executed;
       },
     };
     return await new EnhancedTools(analysis).executeValidated({
@@ -84,11 +93,31 @@ const inspect = async (
     } catch (cause: unknown) {
       closeError = cause;
     }
-    await rm(directory, { recursive: true, force: true });
     if (closeError !== undefined) throw closeError;
     expect(closeResult).toMatchObject({ ok: true });
   }
 };
+
+describe("native Objective-C image class list", () => {
+  it("lists a decoded class at its file-declared address and reports class-list coverage", async () => {
+    const result = await inspect(objcRecordBudgetMacho("class"), "arm64");
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        classes: [{ address: "0x1000", name: "OBJC_CLASS_$_Known" }],
+        file_declared_classes: [
+          { name: "FixtureClass", file_declared_address: "0x100000200" },
+        ],
+        class_list_coverage: {
+          status: "complete",
+          reason: null,
+          examined: 1,
+          decoded: 1,
+        },
+      },
+    });
+  });
+});
 
 describe("native Objective-C class metadata capability fallback", () => {
   it.each([

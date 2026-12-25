@@ -13,7 +13,10 @@ import {
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { compareProcessCaptures } from "../../../src/domain/process/processComparison.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { itWithCaptureCapability } from "./processCaptureCapability.js";
+import {
+  CAPTURE_SKIP_REASON,
+  itWithCaptureCapability,
+} from "./processCaptureCapability.js";
 
 const processFixture = fileURLToPath(
   new URL("../../fixtures/processIdentity.mjs", import.meta.url),
@@ -25,8 +28,8 @@ const identitySchema = z.object({
   session_id: z.number().int().positive(),
 });
 
-const itWithLinuxCaptureCapability =
-  process.platform === "linux" ? itWithCaptureCapability : it.skip;
+const linuxCaptureSkip =
+  process.platform !== "linux" || CAPTURE_SKIP_REASON !== false;
 
 itWithCaptureCapability(
   "captures a POSIX PATH executable with a literal backslash in its basename",
@@ -101,7 +104,7 @@ itWithCaptureCapability(
       ),
     ).toBe(true);
     expect(capture.manifest.comparison_contract).toMatchObject({
-      port_normalization_version: "contextual-endpoints-v3",
+      port_normalization_version: "contextual-endpoints-v4",
       rendered_line_format: "trailing-spaces-trimmed-v1",
     });
     expect(capture.manifest.comparison_contract).not.toHaveProperty(
@@ -180,8 +183,10 @@ itWithCaptureCapability.each([
   20_000,
 );
 
-itWithLinuxCaptureCapability.each([false, true])(
-  "honors pids=%s in owned Linux capture samples and committed Evidence",
+it.skipIf(linuxCaptureSkip).each([false, true])(
+  linuxCaptureSkip && CAPTURE_SKIP_REASON !== false
+    ? `honors pids=%s in owned Linux capture samples and committed Evidence — ${CAPTURE_SKIP_REASON}`
+    : "honors pids=%s in owned Linux capture samples and committed Evidence",
   async (pids) => {
     const root = await createTestTempDirectory("rea-process-identifiers-");
     const identityPath = join(root, "identity.json");

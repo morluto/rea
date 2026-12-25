@@ -1,17 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { AdbProvider } from "./AdbProvider.js";
 
 const startup =
   "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n";
 
-/**
- * A Node adb stand-in: it logs each argv and answers the push workflow's
- * commands, keeping a copy of the pushed host file for inspection.
- */
 const adbFixture = (
   root: string,
   digestOutput: string,
@@ -43,8 +39,7 @@ else out("", "Unexpected adb fixture command", 2);
 it.each([false, true])(
   "retains startup probe evidence alongside digest observations (recognized=%s)",
   async (recognized) => {
-    const root = await mkdtemp(join(tmpdir(), "rea-adb-probe-evidence-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const root = await createTestTempDirectory("rea-adb-probe-evidence-");
     const source = join(root, "input.bin");
     const bytes = Buffer.from("caller-owned bytes");
     await writeFile(source, bytes);
@@ -110,7 +105,6 @@ it.each([false, true])(
       ["-s", "device", "push", staged, "/sdcard/receiver"],
       ["-s", "device", "shell", "sha256sum", "/sdcard/receiver/input.bin"],
     ]);
-    // adb received a staged copy of the caller's bytes, not the caller's file.
     expect(staged).toBeDefined();
     expect(staged).not.toBe(source);
     expect((await readFile(join(root, "pushed.bin"))).equals(bytes)).toBe(true);

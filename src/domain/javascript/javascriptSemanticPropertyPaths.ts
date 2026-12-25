@@ -1,10 +1,8 @@
-/** Slots retained by a shallow copy after exclusions or an array prefix. */
 export interface JavaScriptSemanticPropertySelection {
   readonly excludedKeys: readonly string[];
   readonly startIndex?: number;
 }
 
-/** Internal mutation path, including selected children of a shallow copy. */
 export type JavaScriptSemanticPropertyPath = readonly (
   | string
   | number
@@ -12,7 +10,6 @@ export type JavaScriptSemanticPropertyPath = readonly (
   | JavaScriptSemanticPropertySelection
 )[];
 
-/** Join equal-depth may-effect projections without claiming an exact selector. */
 export function joinSemanticPropertyPaths(
   previous: readonly (string | null)[],
   incoming: readonly (string | null)[],
@@ -42,15 +39,15 @@ const joinPropertySelections = (
   if (keyCovers(incoming, previous)) return incoming;
   if (previous === null || incoming === null) return null;
   if (typeof previous !== "object" && typeof incoming !== "object") return null;
-  if (typeof previous === "object" && typeof incoming === "object")
+  if (typeof previous === "object" && typeof incoming === "object") {
+    const excluded = new Set(incoming.excludedKeys);
     return {
-      excludedKeys: previous.excludedKeys.filter((key) =>
-        incoming.excludedKeys.includes(key),
-      ),
+      excludedKeys: previous.excludedKeys.filter((key) => excluded.has(key)),
       ...(previous.startIndex === undefined || incoming.startIndex === undefined
         ? {}
         : { startIndex: Math.min(previous.startIndex, incoming.startIndex) }),
     };
+  }
   const selected = typeof previous === "object" ? previous : incoming;
   const scalar = typeof previous === "object" ? incoming : previous;
   if (typeof selected !== "object" || typeof scalar === "object") return null;
@@ -63,7 +60,6 @@ const joinPropertySelections = (
   };
 };
 
-/** Read only canonical JavaScript array indices, excluding named properties. */
 export const semanticArrayIndex = (key: string | number): number | null => {
   const index = Number(key);
   return Number.isInteger(index) &&
@@ -74,7 +70,6 @@ export const semanticArrayIndex = (key: string | number): number | null => {
     : null;
 };
 
-/** Test an exact key, wildcard, or copied-slot selection against an own key. */
 export const semanticPropertyPathKeyMatches = (
   key: JavaScriptSemanticPropertyPath[number],
   name: string,
@@ -106,11 +101,9 @@ const coverageNode = (): PropertyPathCoverageNode => ({
   selectors: new Map(),
 });
 
-/** Index exact effect prefixes without widening distinct member paths. */
 export class SemanticPropertyPathCoverage {
   readonly #root = coverageNode();
 
-  /** Match optional per-slot receiver identities along the covering prefix. */
   retain(
     path: JavaScriptSemanticPropertyPath,
     contexts?: readonly (string | undefined)[],
@@ -143,10 +136,24 @@ export class SemanticPropertyPathCoverage {
     return true;
   }
 
-  /** Query retained prefixes without changing the coverage index. */
   covers(
     path: JavaScriptSemanticPropertyPath,
     contexts?: readonly (string | undefined)[],
+  ): boolean {
+    return this.#reaches(path, contexts, false);
+  }
+
+  touches(
+    path: JavaScriptSemanticPropertyPath,
+    contexts?: readonly (string | undefined)[],
+  ): boolean {
+    return this.#reaches(path, contexts, true);
+  }
+
+  #reaches(
+    path: JavaScriptSemanticPropertyPath,
+    contexts: readonly (string | undefined)[] | undefined,
+    below: boolean,
   ): boolean {
     const pending = [{ node: this.#root, offset: 0 }];
     while (pending.length > 0) {
@@ -154,7 +161,14 @@ export class SemanticPropertyPathCoverage {
       if (current === undefined) break;
       if (current.node.terminal) return true;
       const key = path[current.offset];
-      if (key === undefined) continue;
+      if (key === undefined) {
+        if (
+          below &&
+          (current.node.exact.size > 0 || current.node.selectors.size > 0)
+        )
+          return true;
+        continue;
+      }
       const context = contexts?.[current.offset];
       if (key !== null && typeof key !== "object") {
         const exact = current.node.exact.get(
@@ -182,10 +196,13 @@ const keyCovers = (
     return typeof covering === "object"
       ? semanticPropertyPathKeyMatches(covering, String(key))
       : String(covering) === String(key);
-  return (
-    typeof covering === "object" &&
-    covering.excludedKeys.every((name) => key.excludedKeys.includes(name)) &&
-    (covering.startIndex === undefined ||
-      (key.startIndex !== undefined && covering.startIndex <= key.startIndex))
-  );
+  if (typeof covering !== "object") return false;
+  if (
+    covering.startIndex !== undefined &&
+    (key.startIndex === undefined || covering.startIndex > key.startIndex)
+  )
+    return false;
+  if (covering.excludedKeys.length === 0) return true;
+  const excluded = new Set(key.excludedKeys);
+  return covering.excludedKeys.every((name) => excluded.has(name));
 };

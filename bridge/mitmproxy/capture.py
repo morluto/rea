@@ -5,10 +5,12 @@ The containing mitmdump process and its configuration directory are REA-owned.
 """
 
 import base64
+import errno
 import hashlib
 import ipaddress
 import json
 import math
+import os
 import re
 import resource
 from pathlib import Path
@@ -17,7 +19,7 @@ from urllib.parse import unquote_to_bytes
 from mitmproxy import ctx, version
 from mitmproxy.io import tnetstring
 
-PROFILE = "12.2.3"
+PROFILE = "12.3.1"
 CREDENTIALS = {b"authorization", b"proxy-authorization", b"cookie", b"set-cookie"}
 
 
@@ -38,7 +40,7 @@ class BoundedReader:
 
     def read(self, count):
         if count < 0 or count > self.size - self.handle.tell():
-            raise CaptureFailure("format", "Native record declares bytes beyond the retained capture.")
+            raise CaptureFailure("malformed", "Native record declares bytes beyond the retained capture.")
         return self.handle.read(count)
 
 
@@ -65,8 +67,6 @@ def authority_start(text, base_scheme=None):
     if name == "file" or (name is None and base_scheme == "file"):
         return None
     if name is not None and name in SPECIAL_SCHEMES:
-        # A same-scheme Location without two slash-equivalent separators is
-        # relative to the recorded request, so its @ belongs to the path.
         following = text[scheme.end():scheme.end() + 2]
         if name == base_scheme and (len(following) < 2 or any(char not in "/\\" for char in following)):
             return None
@@ -76,8 +76,6 @@ def authority_start(text, base_scheme=None):
             if text[scheme.end():scheme.end() + 2] != "//":
                 return None
             return scheme.end() + 2, False
-        # A non-special base treats backslashes as authority data and only
-        # recognizes two forward slashes as a network reference.
         if base_scheme is not None and base_scheme not in SPECIAL_SCHEMES:
             prefix = re.match(r"^[\x00-\x20]*//", text)
             return None if prefix is None else (prefix.end(), False)
@@ -106,8 +104,6 @@ def ipv4_number(part):
         return 0
     if any(char not in IPV4_DIGITS[radix] for char in digits):
         return None
-    # Bound decimal text before int(): Python limits decimal conversions to
-    # 4300 digits, and anything past 10 significant digits exceeds IPv4.
     significant = digits.lstrip("0")
     if radix == 10 and len(significant) > 10:
         return 2**32
@@ -150,7 +146,6 @@ def special_host_parses(host_port):
         colon = host_port.find(":")
         host_end = len(host_port) if colon < 0 else colon
         host = unquote_to_bytes(host_port[:host_end]).decode("utf-8", errors="replace")
-        # Mapping never removes ASCII, so these rejections hold either way.
         if host == "" or any(char in FORBIDDEN_DOMAIN_CODE_POINTS for char in host):
             return False
         if host.isascii() and not domain_parses(host.lower()):
@@ -161,7 +156,6 @@ def special_host_parses(host_port):
     digits = port[1:]
     if port[0] != ":" or not (digits == "" or (digits.isascii() and digits.isdigit())):
         return False
-    # Bound the text first: int() refuses decimal strings over 4300 digits.
     significant = digits.lstrip("0")
     return len(significant) <= 5 and int(significant or "0") <= 65535
 
@@ -174,9 +168,6 @@ def without_userinfo(value, base_scheme=None):
     """
     binary = isinstance(value, bytes)
     text = value.decode("latin-1") if binary else value
-    # WHATWG removes these controls before interpreting scheme/separators.
-    # Keep that parse view separate from the exact source spelling and bytes.
-    # It also drops trailing C0 controls and spaces; offsets are unchanged.
     parsed_text = text.translate(URL_CONTROL_TRANSLATION).rstrip(C0_CONTROL_OR_SPACE)
     located = authority_start(parsed_text, base_scheme)
     if located is None:
@@ -210,8 +201,6 @@ def project_record(state, secrets, max_depth):
         try:
             byte_secrets.append(secret.encode("utf-8", errors="strict"))
         except UnicodeEncodeError:
-            # Non-scalar JSON strings have no UTF-8 byte representation.
-            # Keep them in secrets for the ordinary string projection.
             pass
 
     def redact(text, path, original):
@@ -230,9 +219,6 @@ def project_record(state, secrets, max_depth):
         elif path.endswith("/authority"):
             safe_url = value.rsplit(separator, 1)[-1]
         else:
-            # Native request.path is origin-form unless it explicitly carries
-            # a scheme (absolute-form). Leading separators are path evidence,
-            # not a header URL reference's network authority.
             text = value.decode("latin-1") if binary else value
             safe_url = without_userinfo(value) if re.match(
                 SCHEME_PREFIX, text.translate(URL_CONTROL_TRANSLATION), flags=re.I
@@ -293,7 +279,7 @@ def project_record(state, secrets, max_depth):
                 result = []
                 for index, field in enumerate(value):
                     if not isinstance(field, (list, tuple)) or len(field) != 2 or not isinstance(field[0], bytes):
-                        raise CaptureFailure("format", "Native header/trailer is not an ordered byte pair.", pointer(path, index))
+                        raise CaptureFailure("malformed", "Native header/trailer is not an ordered byte pair.", pointer(path, index))
                     result.append([visit(field[0], pointer(pointer(path, index), 0), depth + 2), visit(field[1], pointer(pointer(path, index), 1), depth + 2, field[0].lower() in CREDENTIALS, field[0].lower() in {b"location", b"referer", b"origin"}, base_scheme if field[0].lower() == b"location" else None)])
                 return result
             return [visit(item, pointer(path, index), depth + 1, base_scheme=base_scheme) for index, item in enumerate(value)]
@@ -307,10 +293,8 @@ def project_record(state, secrets, max_depth):
             result = {}
             for key, item in value.items():
                 if not isinstance(key, str):
-                    raise CaptureFailure("format", "Native record has a non-string dictionary key.", path)
+                    raise CaptureFailure("malformed", "Native record has a non-string dictionary key.", path)
                 if any(secret in key for secret in secrets):
-                    # Validate the omitted subtree too, then discard all of its
-                    # coordinates rather than inventing a replacement identity.
                     validate_omitted(item, pointer(path, key), depth + 1)
                     redactions.append({"pointer": path, "reason": "explicit-sensitive-value", "scope": "property-name"})
                     continue
@@ -338,22 +322,101 @@ def decode(request):
             except RecursionError:
                 raise CaptureFailure("unsupported", "Native parser reached Python's recursion limit at byte offset " + str(start) + ". max_nesting_depth does not raise that upstream limit.") from None
             except (ValueError, IndexError, UnicodeError, EOFError):
-                raise CaptureFailure("format", "Malformed native record at byte offset " + str(start) + ".") from None
+                raise CaptureFailure("malformed", "Malformed native record at byte offset " + str(start) + ".") from None
             if not isinstance(state, dict):
-                raise CaptureFailure("format", "Native flow record must be a dictionary at byte offset " + str(start) + ".")
+                raise CaptureFailure("malformed", "Native flow record must be a dictionary at byte offset " + str(start) + ".")
             records.append({"ordinal": len(records), "location": {"kind": "byte-range", "offset": start, "bytes": handle.tell() - start}, **project_record(state, request["sensitive_values"], request["budgets"]["depth"]), "limitations": ["Fields are original native states without FlowReader migration. Binary fields contain exact producer bytes; reported UTF-8 strings for those fields are derived display views. Unknown flow/version extensions are retained without interpretation."]})
     return {"decoder": {"id": "mitmproxy-native-tnetstring", "name": "REA offline native mitmproxy adapter", "version": PROFILE}, "container": {"reported": None, "numeric_literals": [], "redactions": [], "records_pointer": None}, "total_records": len(records), "records": records}
 
 
-def failure_reply(error):
+ADDRESS_BUDGET = 768 * 1024 * 1024
+CPU_BUDGET = 30
+EFFECTIVE_CPU_RECORD = "effective-cpu.json"
+
+
+def failure_reply(error, address_limit=None):
     """Keep producer constraints, resource exhaustion and adapter defects distinct."""
     if isinstance(error, CaptureFailure):
         return {"ok": False, "reason": error.reason, "message": str(error), "pointer": error.pointer}
     if isinstance(error, RecursionError):
         return {"ok": False, "reason": "unsupported", "message": "Native projection reached Python's recursion limit; max_nesting_depth does not raise that upstream limit.", "pointer": ""}
     if isinstance(error, MemoryError):
+        if address_limit is not None and address_limit < ADDRESS_BUDGET:
+            return _address_limit_reply(address_limit)
         return {"ok": False, "reason": "resource-limit", "message": "Native decoder exhausted its 768 MiB address-space budget.", "pointer": ""}
     return {"ok": False, "reason": "decoder", "message": "Offline native decoder failed unexpectedly: " + type(error).__name__ + ".", "pointer": ""}
+
+
+def _clamp_resource_limit(kind, requested):
+    """Lower one soft limit. Keep the inherited hard limit, including infinity."""
+    soft, hard = resource.getrlimit(kind)
+    finite = [requested] + [value for value in (soft, hard) if value != resource.RLIM_INFINITY]
+    effective = min(finite)
+    resource.setrlimit(kind, (effective, hard))
+    return effective
+
+
+def _record_cpu_limit(reply_path, effective, requested):
+    """Publish the installed CPU ceiling and the requested decoder budget.
+
+    SIGXCPU ends the process with no reply. The parent reads this sibling of
+    the reply when it observes that signal. Equality means the decoder budget
+    stopped the process; a lower installed value is an inherited ceiling.
+    """
+    target = Path(reply_path).with_name(EFFECTIVE_CPU_RECORD)
+    temporary = Path(reply_path).with_name(EFFECTIVE_CPU_RECORD + ".tmp")
+    payload = json.dumps(
+        {"requested_seconds": requested, "seconds": effective},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("ascii")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(descriptor, payload)
+    finally:
+        os.close(descriptor)
+    os.replace(temporary, target)
+
+
+def _address_limit_reply(effective):
+    """A memory refusal that names the inherited address-space ceiling."""
+    return {
+        "ok": False,
+        "reason": "fixed-limit",
+        "message": "The effective RLIMIT_AS of " + str(effective) + " bytes stopped the decoder. The requested 768 MiB address-space budget does not raise an inherited limit.",
+        "pointer": "",
+        "boundary": "memory",
+        "ceiling": {
+            "name": "The inherited address-space limit of " + str(effective) + " bytes",
+            "kind": "bytes",
+            "limit": effective,
+            "unit": "bytes",
+            "narrowing": "Raise the process RLIMIT_AS above this capture, or select a smaller capture.",
+        },
+    }
+
+
+def _file_limit_reply(effective):
+    """A reply that fits a tighter inherited file-size limit and names that limit."""
+    return json.dumps(
+        {
+            "ok": False,
+            "reason": "fixed-limit",
+            "message": "The effective RLIMIT_FSIZE of " + str(effective) + " bytes cannot hold the serialized reply. The requested output budget does not raise an inherited limit.",
+            "pointer": "",
+            "boundary": "file-size",
+            "ceiling": {
+                "name": "The inherited file-size limit of " + str(effective) + " bytes",
+                "kind": "bytes",
+                "limit": effective,
+                "unit": "bytes",
+                "narrowing": "Raise the process RLIMIT_FSIZE above the complete reply, or select a capture whose reply fits in the inherited limit.",
+            },
+        },
+        ensure_ascii=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("ascii")
 
 
 class OfflineCapture:
@@ -361,26 +424,33 @@ class OfflineCapture:
         loader.add_option("rea_request_path", str, "", "REA private offline capture request")
 
     def running(self):
-        resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024, 768 * 1024 * 1024))
-        resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        request = json.loads(Path(ctx.options.rea_request_path).read_text(encoding="utf-8"))
-        budgets = request["budgets"]
-        if any(type(budgets[key]) is not int or budgets[key] < 1 for key in ("inputBytes", "outputBytes", "depth")):
-            raise ValueError("Invalid admitted capture budgets")
-        output_bytes = budgets["outputBytes"]
-        resource.setrlimit(resource.RLIMIT_FSIZE, (output_bytes, output_bytes))
         try:
-            response = {"ok": True, "value": decode(request)}
-        except Exception as error:
-            response = failure_reply(error)
-        try:
+            address_limit = _clamp_resource_limit(resource.RLIMIT_AS, ADDRESS_BUDGET)
+            cpu_limit = _clamp_resource_limit(resource.RLIMIT_CPU, CPU_BUDGET)
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            request = json.loads(Path(ctx.options.rea_request_path).read_text(encoding="utf-8"))
+            budgets = request["budgets"]
+            if any(type(budgets[key]) is not int or budgets[key] < 1 for key in ("inputBytes", "outputBytes", "depth")):
+                raise ValueError("Invalid admitted capture budgets")
+            output_bytes = budgets["outputBytes"]
+            _record_cpu_limit(request["reply_path"], cpu_limit, CPU_BUDGET)
+            file_limit = _clamp_resource_limit(resource.RLIMIT_FSIZE, output_bytes)
+            try:
+                response = {"ok": True, "value": decode(request)}
+            except Exception as error:
+                response = failure_reply(error, address_limit)
             try:
                 output = json.dumps(response, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode("ascii")
             except Exception as error:
-                output = json.dumps(failure_reply(error), separators=(",", ":")).encode("ascii")
-            if len(output) > output_bytes:
-                output = b'{"ok":false,"reason":"limit","message":"Native reply exceeds the complete-evidence output budget.","pointer":""}'
+                output = json.dumps(failure_reply(error, address_limit), separators=(",", ":")).encode("ascii")
+            if len(output) > file_limit:
+                output = (
+                    _file_limit_reply(file_limit)
+                    if file_limit < output_bytes
+                    else b'{"ok":false,"reason":"limit","message":"Native reply exceeds the complete-evidence output budget.","pointer":""}'
+                )
+            if len(output) > file_limit:
+                raise OSError(errno.EFBIG, "file-size limit cannot hold a limit refusal")
             Path(request["reply_path"]).write_bytes(output)
         finally:
             ctx.master.shutdown()

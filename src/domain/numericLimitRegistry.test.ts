@@ -5,7 +5,7 @@ import { ANALYSIS_SETTINGS } from "./analysisSettingDefinitions.js";
 import { NUMERIC_LIMIT_REGISTRY } from "./numericLimitRegistry.js";
 
 const inventory = readFileSync(
-  join(import.meta.dirname, "../../docs/design/rea-limit-inventory.md"),
+  join(import.meta.dirname, "../../docs/reference/rea-limit-inventory.md"),
   "utf8",
 );
 
@@ -19,7 +19,6 @@ const cells = (line: string): string[] =>
     .slice(1, -1)
     .map((cell) => cell.trim());
 
-/** A markdown table row whose first cell is exactly this name. */
 const exceptionRow = (name: string): string[] => {
   const line = inventoryRows.find((row) => cells(row)[0] === `\`${name}\``);
   expect(line, name).toBeDefined();

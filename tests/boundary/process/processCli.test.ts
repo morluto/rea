@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 import { captureProcessScenarioFile } from "../../../src/application/process/ProcessCli.js";
@@ -37,8 +39,6 @@ const waiting = setInterval(() => {
 `;
 
 const writeUnavailableOwnershipCompiler = async (root: string) => {
-  // Controlled protocol facts force the refusal independently of native
-  // platform-binary visibility. No token ever authorizes a signal.
   const helper = `#!${process.execPath}
 const arguments_ = process.argv.slice(2);
 const identities = arguments_[0] === "--identities";
@@ -143,8 +143,6 @@ describe("process CLI cleanup errors", () => {
         }),
       );
       try {
-        // A retained PTY can keep its CLI process alive. Read the completed
-        // compiled command result before releasing the child and joining exit.
         const result = await cli.run({
           arguments: ["capture-process", scenario, "--json"],
           environment: {
@@ -156,9 +154,7 @@ describe("process CLI cleanup errors", () => {
         });
         const targetPid = Number(await readFile(marker, "utf8"));
         expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
-        expect(process.kill(targetPid, 0), "the target remains alive").toBe(
-          true,
-        );
+        await expectProcessRunning(targetPid);
         expect(result.exitCode, result.stdout || result.stderr).toBe(1);
         const retained = (await readdir(root)).filter((name) =>
           /^rea-process-(?!token-)/u.test(name),
@@ -180,8 +176,6 @@ describe("process CLI cleanup errors", () => {
           },
         });
       } finally {
-        // Release even when the CLI or an assertion fails. A target starting
-        // after this point also sees the release and exits without a signal.
         await writeFile(release, "release");
         const targetPid = await readFile(marker, "utf8").then(
           (value) => Number(value),
@@ -197,11 +191,23 @@ describe("process CLI cleanup errors", () => {
         );
         if (targetPid !== undefined) {
           expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
+          let lastObservation: Awaited<
+            ReturnType<typeof observeProcessStartIdentity>
+          >;
           await expect
-            .poll(() => observeProcessStartIdentity(targetPid), {
-              interval: 25,
-            })
-            .toBeUndefined();
+            .poll(
+              async () => {
+                lastObservation = await observeProcessStartIdentity(targetPid);
+                return lastObservation?.state === "readable"
+                  ? "running"
+                  : "settled";
+              },
+              {
+                interval: 25,
+              },
+            )
+            .toBe("settled");
+          expect(lastObservation).toBeUndefined();
         }
       }
     },
@@ -230,6 +236,7 @@ describe("process CLI errors", () => {
           analysisCliErrorEnvelopeSchema.safeParse(result.json).success,
         ).toBe(true);
         expect(result.json).toMatchObject({
+          error: "Process command failed",
           code: "invalid_request",
           category: "invalid_input",
           retryable: false,
@@ -245,7 +252,6 @@ describe("process CLI errors", () => {
         });
       }
 
-      // The comparison reads its captures as JSON inputs, naming the file.
       const missingLeft = join(root, "missing-left.json");
       const compared = await cli.run({
         arguments: [
@@ -309,8 +315,9 @@ describe("process CLI errors", () => {
       JSON.stringify({ executable: process.execPath, arguments: ["\0"] }),
     );
 
-    expect(await captureProcessScenarioFile(scenario)).toMatchObject({
-      error: "Process command failed",
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -342,8 +349,9 @@ describe("process CLI environment key diagnostics", () => {
       }),
     );
 
-    expect(await captureProcessScenarioFile(scenario)).toMatchObject({
-      error: "Process command failed",
+    const result = await captureProcessScenarioFile(scenario);
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       details: {
@@ -372,7 +380,9 @@ describe("process CLI evidence validation", () => {
         arguments: ["-e", "process.stdout.write('minimal-capture')"],
       }),
     );
-    const evidence = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (!result.ok) throw result.error;
+    const evidence = result.value;
     expect(evidence).toMatchObject({
       predicate_type: "rea.process-capture",
       operation: "capture_process_scenario",
@@ -402,7 +412,9 @@ describe("process CLI evidence validation", () => {
       }),
     );
 
-    const evidence = await captureProcessScenarioFile(scenario);
+    const result = await captureProcessScenarioFile(scenario);
+    if (!result.ok) throw result.error;
+    const evidence = result.value;
     expect(evidence).toMatchObject({
       predicate_type: "rea.process-scenario-plan",
       operation: "capture_process_scenario",

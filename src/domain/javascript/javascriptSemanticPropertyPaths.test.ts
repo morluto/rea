@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 
-import { SemanticPropertyPathCoverage } from "./javascriptSemanticPropertyPaths.js";
+import {
+  joinSemanticPropertyPaths,
+  SemanticPropertyPathCoverage,
+} from "./javascriptSemanticPropertyPaths.js";
 
 it("covers deeper capture history only below the same captured receiver", () => {
   const coverage = new SemanticPropertyPathCoverage();
@@ -51,8 +54,41 @@ it("preserves numeric key identity and absent capture identity", () => {
   expect(coverage.covers([1], ["captured"])).toBe(false);
 });
 
+it("touches a prefix through members retained below it", () => {
+  const coverage = new SemanticPropertyPathCoverage();
+  expect(coverage.retain(["global", "Object", "prototype", "load"])).toBe(true);
+  expect(coverage.covers(["global", "Object", "prototype"])).toBe(false);
+  expect(coverage.touches(["global", "Object", "prototype"])).toBe(true);
+  expect(coverage.touches(["global", "Object", "prototype", "load"])).toBe(
+    true,
+  );
+  expect(coverage.touches(["global", "Object", "prototype", "other"])).toBe(
+    false,
+  );
+  expect(coverage.touches(["global", "Array", "prototype"])).toBe(false);
+  expect(coverage.touches(["import-meta"])).toBe(false);
+  expect(coverage.retain(["import-meta", "url"], ["site", undefined])).toBe(
+    true,
+  );
+  expect(coverage.touches(["import-meta"], ["site"])).toBe(true);
+  expect(coverage.touches(["import-meta"], ["other"])).toBe(false);
+});
+
 it("lets an escaped root cover every deeper capture", () => {
   const coverage = new SemanticPropertyPathCoverage();
   expect(coverage.retain([])).toBe(true);
   expect(coverage.retain(["child"], ["captured"])).toBe(false);
+});
+
+it("preserves exclusion order and array bounds when joining wide rest selections", () => {
+  const keys = Array.from({ length: 4096 }, (_, i) => "attr" + String(i));
+  const left = [{ excludedKeys: [...keys, "left"], startIndex: 4 }];
+  const right = [
+    { excludedKeys: [...keys.toReversed(), "right"], startIndex: 2 },
+  ];
+  expect(joinSemanticPropertyPaths(left, right)).toEqual([
+    { excludedKeys: keys, startIndex: 2 },
+  ]);
+  const covering = [{ excludedKeys: keys, startIndex: 1 }];
+  expect(joinSemanticPropertyPaths(covering, left)).toBe(covering);
 });

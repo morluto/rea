@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   EDITED_NOTE,
@@ -13,7 +13,11 @@ import {
   seedEndCapture,
   writeCaptureFolder,
 } from "../../../src/application/desktop/desktopCapture.fixture.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, createEvidence } from "../../../src/domain/evidence.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
+import { hasReadableProcDescriptor } from "../../fixtures/desktopDconfHost.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { serveCli as serve } from "./cliServeHarness.js";
@@ -75,7 +79,6 @@ cliTest.skipIf(process.platform !== "linux")(
       join(bundle, "envs/notes/notes_app.py"),
       "utf8",
     );
-    // Read the emitted Launch literal without importing agentenv or executing app hooks.
     const raw: unknown = JSON.parse(
       execFileSync(
         "python3",
@@ -141,11 +144,12 @@ it("exports and drafts between the checkpoints the command names", async () => {
   expect(
     parseEvidence(JSON.parse(drafted.stdout)).normalized_result,
   ).toMatchObject({ checkpoints: { baseline: "seed", final: "end" } });
+  expect(refused.exitCode).toBe(1);
   expect(JSON.parse(refused.stdout)).toMatchObject({
     code: "invalid_request",
     details: {
       operation: "describe_desktop_application_task",
-      issues: [{ path: ["end_checkpoint"] }],
+      issues: [{ path: ["end_checkpoint"], reason: "invalid_value" }],
     },
   });
 });
@@ -192,7 +196,6 @@ it("installs the packages each --extra-package names beside the app, and refuses
 });
 
 it("names a dconf database that changed by the seed but could not be read, so the seed holds none of its settings", async () => {
-  // As GnuCash's "Show tips at startup", unticked before seed in a computer without dconf-cli.
   const database = `${HOME}/.config/dconf/user`;
   const tips = "GVariant show-tips=false";
   const recorded = seedEndCapture();
@@ -241,15 +244,77 @@ it("names a dconf database that changed by the seed but could not be read, so th
     ).limitations.filter((line) => line.includes("~/.config/dconf/user"));
 
   const unread = await exportAt("bundle", "seed");
-  // At baseline the database did not exist yet, so nothing was lost.
   const before = await exportAt("baseline", "baseline");
 
-  expect(unread).toHaveLength(1);
-  expect(unread[0]).toContain("dconf is not installed (dconf-cli)");
+  expect(unread).toEqual([
+    expect.stringContaining(
+      "changed by the seed checkpoint but could not be read",
+    ),
+  ]);
+  if (await hasReadableProcDescriptor())
+    expect(unread[0]).toContain("dconf is not installed (dconf-cli)");
+  else {
+    expect(unread[0]).toContain(
+      "Export on Linux with readable /proc file descriptors",
+    );
+    expect(unread[0]).not.toContain("where dconf-cli is installed");
+  }
   expect(
     await readFile(join(root, "bundle/envs/notes/notes_app.py"), "utf8"),
   ).toContain('DCONF = ""');
   expect(before).toEqual([]);
+});
+
+it("keeps a recorded error in a successful desktop export", async () => {
+  const exporter =
+    await import("../../../src/application/desktop/DesktopApplicationExport.js");
+  const error = projectAnalysisError(
+    new ConfigurationError("recorded setting"),
+  );
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Desktop export fixture", version: "1" },
+    {
+      operation: "export_desktop_application",
+      parameters: {},
+      result: {},
+      confidence: "observed",
+    },
+  );
+  const report = { ...evidence, error };
+  const exported = vi
+    .spyOn(exporter, "exportDesktopApplication")
+    .mockResolvedValueOnce(report);
+  try {
+    const result = await serve([
+      "export-desktop-application",
+      "fixture-capture",
+      "fixture-bundle",
+      "--json",
+    ]);
+    expect(exported).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      operation: evidence.operation,
+      error,
+    });
+    expect(result.exitCode).toBe(0);
+  } finally {
+    exported.mockRestore();
+  }
+});
+
+it("labels a desktop capture refusal at the CLI boundary", async () => {
+  const result = await serve([
+    "capture-desktop-application",
+    "--output",
+    "fixture-capture",
+    "--json",
+  ]);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    error: "Desktop capture failed",
+    code: expect.any(String),
+  });
 });
 
 it.each([

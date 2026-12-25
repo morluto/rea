@@ -3,6 +3,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { TerminalRenderer } from "./TerminalRenderer.js";
 import { ProcessCaptureResourceScope } from "./ProcessCaptureLifecycle.js";
@@ -52,7 +53,6 @@ it("omits trailing blank cells from visible lines without losing rows", async ()
   );
   const [frame] = frames;
   expect(frame?.lines).toEqual(["left  right", "", "  indented", ""]);
-  // Fixed-width rows remain recoverable from the recorded column count.
   expect(frame?.lines.map((line) => line.padEnd(frame.columns, " "))).toEqual([
     "left  right         ",
     " ".repeat(20),
@@ -102,7 +102,6 @@ it("trims only after normalization sees the full-width row", async () => {
 
 it.each([
   { data: "界", cells: 2 },
-  // The pinned xterm Unicode table treats this emoji as one cell.
   { data: "😀", cells: 1 },
   { data: "e\u0301", cells: 1 },
   { data: "ab", cells: 2 },
@@ -229,7 +228,7 @@ it("retains disposal failures for a later cleanup retry", async () => {
     normalize: boundedNormalize((value) => value),
   });
   const scope = new ProcessCaptureResourceScope();
-  const temporaryRoot = await mkdtemp(join(tmpdir(), "rea-terminal-retry-"));
+  const temporaryRoot = await createTestTempDirectory("rea-terminal-retry-");
   try {
     const cleanup = await scope.release({
       timers: new Set(),
@@ -251,7 +250,6 @@ it("retains disposal failures for a later cleanup retry", async () => {
       await scope.close();
     } finally {
       terminalDispose.mockRestore();
-      await rm(temporaryRoot, { recursive: true, force: true });
     }
   }
 });

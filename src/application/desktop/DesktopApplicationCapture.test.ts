@@ -1,5 +1,7 @@
+import * as linuxSampling from "../../process/capture/LinuxProcessSampling.js";
 import {
   samplingInspectionFailures,
+  samplingObservation,
   settleSamplingReads,
   SamplingReadBatchFailure,
 } from "../../process/capture/ProcessSamplingObservation.js";
@@ -11,6 +13,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
@@ -20,10 +23,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import {
-  AnalysisError,
-  primaryAnalysisError,
-} from "../../domain/analysisErrorBase.js";
+import { primaryAnalysisError } from "../../domain/analysisErrorBase.js";
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
 import {
   SessionObservations,
@@ -38,7 +38,11 @@ import { VENDOR_A } from "../../domain/desktop/aptKeys.fixture.js";
 import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { DesktopContentStore } from "../../desktop/DesktopContentStore.js";
-import * as captureFailures from "./DesktopCaptureFailure.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import {
+  expectResultValue,
+  expectResultError,
+} from "../../../tests/support/expectResultValue.js";
 import * as providerProcess from "../../process/ProviderProcess.js";
 import { systemProcessOwnershipHost } from "../../process/ProcessOwnershipObservation.js";
 import { ProcessOwnershipInspectionCancelled } from "../../process/ProcessInspectionCancellation.js";
@@ -57,6 +61,7 @@ import * as linuxInventory from "../../desktop/LinuxApplicationInventory.js";
 import { X11WindowObserver } from "../../desktop/X11WindowObserver.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { CaptureFile } from "./DesktopCaptureOutput.js";
+import { indexState, observedFileAt } from "./DesktopStateVersions.js";
 import {
   captureDesktopApplication,
   type DesktopCaptureRequest,
@@ -85,7 +90,6 @@ const executable = async (path: string, text: string) => {
   await chmod(path, 0o755);
 };
 
-/** A fake application and an `xprop` stub that reports its window while it runs. */
 const fixture = async () => {
   const root = await createTestTempDirectory("desktop-capture-");
   const home = join(root, "home");
@@ -131,10 +135,6 @@ const fixture = async () => {
   };
 };
 
-/**
- * Replace the fake application with one that also starts a child in its
- * process group and a child in a new session; each records SIGTERM.
- */
 const installProcessFamily = async (root: string, path: string) => {
   const windowFile = join(root, "window-open");
   const loop = "while :; do sleep 0.1; done";
@@ -144,11 +144,8 @@ const installProcessFamily = async (root: string, path: string) => {
       "#!/bin/sh",
       `trap 'rm -f "${windowFile}"; exit 0' TERM`,
       `touch "${windowFile}"`,
-      // Install each trap before reporting ready, so the caller can stop deterministically after readiness.
       `( trap 'touch "${join(root, "group-term")}"; exit 0' TERM; touch "${join(root, "group-ready")}"; ${loop} ) &`,
       `setsid sh -c 'trap "touch ${join(root, "setsid-term")}; exit 0" TERM; touch "${join(root, "setsid-ready")}"; ${loop}' &`,
-      // Wait for both children to install their traps before writing state.ini.
-      // Fail loudly rather than continue when a child never reports ready.
       `ready=; for i in $(seq 1 500); do if [ -f "${join(root, "group-ready")}" ] && [ -f "${join(root, "setsid-ready")}" ]; then ready=1; break; fi; sleep 0.01; done; [ -n "$ready" ] || { echo "synthetic children did not report ready" >&2; touch "${join(root, "children-not-ready")}"; exit 97; }`,
       'printf "count=1\\n" > "$HOME/.config/fakeapp/state.ini"',
       loop,
@@ -156,7 +153,6 @@ const installProcessFamily = async (root: string, path: string) => {
   );
 };
 
-/** Surface a fake application whose children never got ready, instead of waiting. */
 const failIfChildrenNotReady = (root: string): void => {
   if (fileExists(join(root, "children-not-ready")))
     throw new Error("synthetic children did not report ready");
@@ -175,21 +171,27 @@ const host = (
   report: async () => {},
 });
 
+const captureRefusal = async (
+  ...args: Parameters<typeof captureDesktopApplication>
+) =>
+  projectAnalysisError(
+    expectResultError(await captureDesktopApplication(...args)),
+  );
+
 describe("captureDesktopApplication refusals", () => {
   it("refuses hosts other than Linux and sessions without a display", async () => {
     const { root, environment } = await fixture();
     const output = join(root, "out");
     expect(
-      await captureDesktopApplication(
+      await captureRefusal(
         request(output),
         host(environment, undefined, "darwin"),
       ),
     ).toMatchObject({
-      error: "Desktop capture failed",
       details: { reason: "unsupported_host" },
     });
     expect(
-      await captureDesktopApplication(
+      await captureRefusal(
         request(output),
         host({ ...environment, DISPLAY: "" }),
       ),
@@ -200,28 +202,26 @@ describe("captureDesktopApplication refusals", () => {
     const { root, environment } = await fixture();
     const output = join(root, "out");
     expect(
-      await captureDesktopApplication(
+      await captureRefusal(
         request(output),
         host({ ...environment, REA_XPROP_COMMAND: "/missing/xprop" }),
       ),
     ).toMatchObject({ details: { reason: "executable_missing" } });
     expect(
-      await captureDesktopApplication(
+      await captureRefusal(
         { ...request(output), desktopEntry: "org.example.app" },
         host(environment),
       ),
-    ).toMatchObject({ error: "Desktop capture failed" });
+    ).toMatchObject({ code: "invalid_request" });
     await mkdir(output);
     await writeFile(join(output, "keep"), "");
     expect(
-      JSON.stringify(
-        await captureDesktopApplication(request(output), host(environment)),
-      ),
+      JSON.stringify(await captureRefusal(request(output), host(environment))),
     ).toContain("is not empty");
     const file = join(root, "existing-file");
     await writeFile(file, "keep");
     expect(
-      await captureDesktopApplication(request(file), host(environment)),
+      await captureRefusal(request(file), host(environment)),
     ).toMatchObject({
       code: "invalid_request",
       details: { issues: [{ path: ["output"], reason: "invalid_value" }] },
@@ -234,23 +234,20 @@ describe("captureDesktopApplication refusals", () => {
     await writeFile(join(root, "no-client-list"), "");
     const output = join(root, "out");
 
-    const refused = await captureDesktopApplication(
-      request(output),
-      host(environment),
-    );
+    const refused = await captureRefusal(request(output), host(environment));
 
     expect(refused).toMatchObject({
       details: { reason: "window_manager_unsupported" },
     });
     expect(JSON.stringify(refused)).toContain("_NET_CLIENT_LIST");
-    await expect(readdir(output)).rejects.toThrow();
+    await expect(readdir(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("removes the content it retained when it fails before writing the capture", async () => {
     const { root, environment } = await fixture();
     const output = join(root, "out");
 
-    const failed = await captureDesktopApplication(request(output), {
+    const failed = await captureRefusal(request(output), {
       ...host(environment),
       report: async (message) => {
         if (message.startsWith("Launching")) throw new Error("report failed");
@@ -266,7 +263,7 @@ describe("captureDesktopApplication refusals", () => {
     const output = join(root, "out");
     const controller = new AbortController();
 
-    const cancelled = await captureDesktopApplication(
+    const cancelled = await captureRefusal(
       request(output),
       {
         ...host(environment),
@@ -314,7 +311,7 @@ it.each([false, true])(
       new Error("publication denied"),
     );
     try {
-      const result = await captureDesktopApplication(request(output), {
+      const result = await captureRefusal(request(output), {
         ...host(environment),
         callerDirectory: home,
       });
@@ -329,6 +326,116 @@ it.each([false, true])(
     } finally {
       vi.restoreAllMocks();
       await lease.release();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "publishes omissions only from checkpoints completed before a later read is cancelled",
+  async () => {
+    const { root, home, environment } = await fixture();
+    const physicalHome = await realpath(home);
+    const output = join(root, "out");
+    const baseline = join(physicalHome, "baseline-too-large.txt");
+    const committed = join(physicalHome, "committed-too-large.txt");
+    const abandoned = join(physicalHome, "a-abandoned-too-large.txt");
+    const interrupted = join(physicalHome, "b-interrupted.txt");
+    const oversized = "x".repeat(17);
+    await writeFile(baseline, oversized);
+    const controller = new AbortController();
+    const reason = new Error("cancel at the next physical content read");
+    const original = DesktopContentStore.prototype.retain;
+    const observed: string[] = [];
+    const retain = vi
+      .spyOn(DesktopContentStore.prototype, "retain")
+      .mockImplementation(async function (
+        this: DesktopContentStore,
+        path,
+        version,
+        signal,
+      ) {
+        if (path === interrupted) controller.abort(reason);
+        const outcome = await original.call(this, path, version, signal);
+        if (outcome.kind === "omitted") observed.push(path);
+        return outcome;
+      });
+
+    try {
+      const desktopHost = host(environment);
+      const recorded = captureFixture();
+      const outcome = await captureDesktopApplication(
+        { ...request(output), statePaths: [home], maxFileBytes: 16 },
+        {
+          ...desktopHost,
+          desktop: {
+            ...desktopHost.desktop,
+            inspectApplication: async () => ({
+              ok: true,
+              value: {
+                inventory: { ...recorded.application, state_directories: [] },
+                limitations: [],
+                signingKeys: new Map(),
+              },
+            }),
+            runningApplicationWindows: async () => ({
+              state: "listed",
+              windows: [],
+            }),
+            runSession: async ({ checkpoint }) => {
+              const seen = { openedFiles: new Set<string>(), titles: [] };
+              await writeFile(committed, oversized);
+              await checkpoint("saved", "request", 500, seen);
+              await writeFile(abandoned, oversized);
+              await writeFile(interrupted, "small");
+              await expect(
+                checkpoint("interrupted", "request", 1000, seen),
+              ).rejects.toMatchObject({
+                reason: "cancelled",
+                cause: reason,
+              });
+              return {
+                session: { ...recorded.session, end_reason: "cancelled" },
+                unreleased: undefined,
+                unreadableWindowSamples: 0,
+              };
+            },
+          },
+        },
+        controller.signal,
+      );
+      const evidence = expectResultValue(outcome);
+      const capture = desktopApplicationCaptureSchema.parse(
+        evidence.normalized_result,
+      );
+      expect(observed).toEqual([baseline, committed, abandoned]);
+      expect(capture.state.checkpoints.map(({ name }) => name)).toEqual([
+        "baseline",
+        "saved",
+      ]);
+
+      const published = desktopApplicationCaptureSchema.parse(
+        JSON.parse(await readFile(join(output, "capture.json"), "utf8"))
+          .normalized_result,
+      );
+      const index = indexState(published);
+      expect(observedFileAt(baseline, 0, index)).toEqual({
+        present: true,
+        sha256: null,
+      });
+      expect(observedFileAt(committed, 1, index)).toEqual({
+        present: true,
+        sha256: null,
+      });
+      expect(observedFileAt(abandoned, 0, index)).toEqual({
+        present: false,
+        sha256: null,
+      });
+      expect(capture.state.omitted_content).toEqual([
+        { path: baseline, reason: "too_large" },
+        { path: committed, reason: "too_large" },
+      ]);
+    } finally {
+      retain.mockRestore();
     }
   },
 );
@@ -349,7 +456,7 @@ it.skipIf(process.platform !== "linux")(
         return path;
       });
     try {
-      const result = await captureDesktopApplication(
+      const result = await captureRefusal(
         request(output),
         host(environment, () =>
           readFileSyncSafe(statePath) === "count=1\n"
@@ -358,7 +465,6 @@ it.skipIf(process.platform !== "linux")(
         ),
         controller.signal,
       );
-      if (!("error" in result)) throw new Error("Expected cancellation");
       const published = JSON.parse(
         await readFile(join(output, "capture.json"), "utf8"),
       );
@@ -370,68 +476,62 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
+it.skipIf(process.platform !== "linux")(
+  "keeps ownership of a worker after its clean-env launcher exits",
+  async () => {
+    const { root, environment } = await fixture();
+    const app = join(root, "bin/fakeapp");
+    const worker = join(root, "worker");
+    const pidFile = join(root, "worker-pid");
+    const completed = join(root, "worker-completed");
+    await executable(app, `#!/bin/sh\n"${worker}" &\nexit 0\n`);
+    await executable(
+      worker,
+      [
+        "#!/bin/sh",
+        `printf '%s\\n' "$$" > "${pidFile}"`,
+        "/bin/sleep 2",
+        '[ "${INHERITED-unset}" = unset ] && [ "$SELECTED" = yes ] || exit 91',
+        `touch "${completed}"`,
+      ].join("\n"),
+    );
+    const entry = join(root, "clean.desktop");
+    const argv = ["/usr/bin/env", "-i", "SELECTED=yes", app];
+    await writeFile(
+      entry,
+      `[Desktop Entry]\nType=Application\nName=FakeApp\nExec=${argv.join(" ")}\n`,
+    );
+
+    const outcome = await captureDesktopApplication(
+      {
+        ...request(join(root, "out")),
+        desktopEntry: entry,
+        executable: undefined,
+        maxDurationSeconds: 8,
+      },
+      host({ ...environment, INHERITED: "host" }),
+    );
+    const evidence = expectResultValue(outcome);
+    const capture = desktopApplicationCaptureSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(capture.application.argv).toEqual(argv);
+    expect(capture.session).toMatchObject({
+      end_reason: "application_exited",
+      cleanup: { verified: true },
+    });
+    const workerPid = Number(await readFile(pidFile, "utf8"));
+    expect(workerPid).not.toBe(capture.session.launch_pid);
+    expect(capture.session.processes).toContainEqual(
+      expect.objectContaining({ pid: workerPid, started_by_capture: true }),
+    );
+    expect(fileExists(completed)).toBe(true);
+  },
+);
+
 describe.skipIf(process.platform !== "linux")(
   "captureDesktopApplication on Linux",
   () => {
-    it("records the window, a requested checkpoint and the state change with its content", async () => {
-      const { root, home, environment } = await fixture();
-      const output = join(root, "out");
-      const statePath = join(home, ".config/fakeapp/state.ini");
-      let checkpointAt: number | undefined;
-      const nextRequest = (): SessionRequest | undefined => {
-        if (checkpointAt === undefined) {
-          if (readFileSyncSafe(statePath) !== "count=1\n") return undefined;
-          checkpointAt = performance.now();
-          return { kind: "checkpoint", name: "written" };
-        }
-        // Leave time for window samples before stopping.
-        return performance.now() - checkpointAt > 1500
-          ? { kind: "stop" }
-          : undefined;
-      };
-
-      const evidence = await captureDesktopApplication(
-        request(output),
-        host(environment, nextRequest),
-      );
-
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
-      expect(evidence.operation).toBe("capture_desktop_application");
-      const capture = desktopApplicationCaptureSchema.parse(
-        evidence.normalized_result,
-      );
-      expect(capture.session).toMatchObject({
-        end_reason: "stop_requested",
-        window_match: { class: "FakeApp", instance: "fakeapp" },
-      });
-      expect(capture.session.first_window_ms).not.toBeNull();
-      expect(capture.host).toMatchObject({
-        hostname: hostname(),
-        user: userInfo().username,
-      });
-      expect(
-        capture.state.checkpoints.map((checkpoint) => checkpoint.name),
-      ).toEqual(["baseline", "written", "stop", "exit"]);
-      expect(capture.state.checkpoints[0]?.retained).toEqual([
-        { path: statePath, sha256: sha256("count=0\n"), size: 8 },
-      ]);
-      const change = capture.state.checkpoints[1]?.changes.find(
-        (candidate) => candidate.path === statePath,
-      );
-      expect(change).toMatchObject({
-        kind: "modified",
-        before: { sha256: sha256("count=0\n") },
-        after: { sha256: sha256("count=1\n") },
-        in_state_directory: true,
-      });
-      expect(
-        await readFile(join(output, "content", sha256("count=1\n")), "utf8"),
-      ).toBe("count=1\n");
-      expect(
-        JSON.parse(await readFile(join(output, "capture.json"), "utf8")),
-      ).toEqual(JSON.parse(JSON.stringify(evidence)));
-    });
-
     it("keeps a baseline-only capture when cancelled before any checkpoint", async () => {
       const { root, home, environment } = await fixture();
       const output = join(root, "out");
@@ -442,13 +542,13 @@ describe.skipIf(process.platform !== "linux")(
         return undefined;
       };
 
-      const evidence = await captureDesktopApplication(
+      const outcome = await captureDesktopApplication(
         request(output),
         host(environment, nextRequest),
         controller.signal,
       );
 
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
+      const evidence = expectResultValue(outcome);
       const capture = desktopApplicationCaptureSchema.parse(
         evidence.normalized_result,
       );
@@ -474,13 +574,13 @@ describe.skipIf(process.platform !== "linux")(
         return { kind: "checkpoint", name: "written" };
       };
 
-      const evidence = await captureDesktopApplication(
+      const outcome = await captureDesktopApplication(
         request(output),
         host(environment, nextRequest),
         controller.signal,
       );
 
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
+      const evidence = expectResultValue(outcome);
       const capture = desktopApplicationCaptureSchema.parse(
         evidence.normalized_result,
       );
@@ -490,7 +590,9 @@ describe.skipIf(process.platform !== "linux")(
         capture.state.checkpoints.map((checkpoint) => checkpoint.name),
       ).toEqual(["baseline", "written"]);
       expect(await readdir(output)).toContain("capture.json");
-      await expect(readFile(join(root, "window-open"))).rejects.toThrow();
+      await expect(readFile(join(root, "window-open"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     });
 
     it("ends when the application exits and records what it wrote on the way out", async () => {
@@ -507,12 +609,12 @@ describe.skipIf(process.platform !== "linux")(
       );
       const output = join(root, "out");
 
-      const evidence = await captureDesktopApplication(
+      const outcome = await captureDesktopApplication(
         request(output),
         host(environment),
       );
 
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
+      const evidence = expectResultValue(outcome);
       const capture = desktopApplicationCaptureSchema.parse(
         evidence.normalized_result,
       );
@@ -558,14 +660,14 @@ describe.skipIf(process.platform !== "linux")(
           ? requests.shift()
           : undefined;
 
-      const evidence = await captureDesktopApplication(request(output), {
+      const outcome = await captureDesktopApplication(request(output), {
         ...host(environment, nextRequest),
         report: async (_message, event) => {
           if (event !== undefined) events.push(event);
         },
       });
 
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
+      const evidence = expectResultValue(outcome);
       const parsed = events.map((event) =>
         desktopCaptureEventSchema.parse(event),
       );
@@ -580,15 +682,49 @@ describe.skipIf(process.platform !== "linux")(
       const capture = desktopApplicationCaptureSchema.parse(
         evidence.normalized_result,
       );
+      expect(evidence.operation).toBe("capture_desktop_application");
+      expect(capture.session).toMatchObject({
+        end_reason: "stop_requested",
+        window_match: { class: "FakeApp", instance: "fakeapp" },
+        first_window_ms: expect.any(Number),
+      });
+      expect(capture.host).toMatchObject({
+        hostname: hostname(),
+        user: userInfo().username,
+      });
+      expect(capture.state.checkpoints.map(({ name }) => name)).toEqual([
+        "baseline",
+        "seed",
+        "stop",
+        "exit",
+      ]);
+      expect(capture.state.checkpoints[0]?.retained).toEqual([
+        { path: statePath, sha256: sha256("count=0\n"), size: 8 },
+      ]);
       const seed = capture.state.checkpoints[1];
-      // The acknowledgement comes after the checkpoint is taken and carries its counts and the file the app wrote.
+      if (seed === undefined) throw new Error("Expected the recorded seed");
+      expect(seed.changes.find(({ path }) => path === statePath)).toMatchObject(
+        {
+          kind: "modified",
+          before: { sha256: sha256("count=0\n") },
+          after: { sha256: sha256("count=1\n") },
+          in_state_directory: true,
+        },
+      );
+      expect(
+        await readFile(join(output, "content", sha256("count=1\n")), "utf8"),
+      ).toBe("count=1\n");
+      expect(
+        JSON.parse(await readFile(join(output, "capture.json"), "utf8")),
+      ).toEqual(JSON.parse(JSON.stringify(evidence)));
+
       expect(parsed[2]).toEqual({
         kind: "checkpoint",
         name: "seed",
         trigger: "request",
-        at_ms: seed?.at_ms,
-        entries: seed?.entries,
-        changes: seed?.changes.length,
+        at_ms: seed.at_ms,
+        entries: seed.entries,
+        changes: seed.changes.length,
         retained_files: 1,
         retained_bytes: 8,
         changed_files: [".config/fakeapp/state.ini"],
@@ -617,7 +753,6 @@ describe.skipIf(process.platform !== "linux")(
         const output = join(root, "out");
         const statePath = join(home, ".config/fakeapp/state.ini");
         let failed: FileHandle | undefined;
-        // The first close after the baseline starts is the retained file's.
         const failBaselineClose = () =>
           vi
             .spyOn(OwnedFileHandle.prototype, "close")
@@ -650,10 +785,10 @@ describe.skipIf(process.platform !== "linux")(
         expect(failed).toBeDefined();
         expect(await readdir(output)).toContain("capture.json");
         if (closeFailures === 1) {
-          expect(result).not.toHaveProperty("error");
+          expect(result.ok).toBe(true);
           return;
         }
-        expect(result).toMatchObject({
+        expect(projectAnalysisError(expectResultError(result))).toMatchObject({
           code: "cleanup_incomplete",
           details: { cleanup: "incomplete", resources: [statePath] },
         });
@@ -672,7 +807,6 @@ describe.skipIf(process.platform !== "linux")(
       let writtenAt: number | undefined;
       const nextRequest = (): SessionRequest | undefined => {
         failIfChildrenNotReady(root);
-        // Wait for both children to install their traps before issuing the stop.
         if (readFileSyncSafe(statePath) !== "count=1\n") return undefined;
         if (
           !fileExists(join(root, "group-ready")) ||
@@ -685,12 +819,12 @@ describe.skipIf(process.platform !== "linux")(
           : undefined;
       };
 
-      const evidence = await captureDesktopApplication(
+      const outcome = await captureDesktopApplication(
         request(join(root, "out")),
         host(environment, nextRequest),
       );
 
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
+      const evidence = expectResultValue(outcome);
       expect(
         desktopApplicationCaptureSchema.parse(evidence.normalized_result)
           .session.cleanup,
@@ -712,7 +846,7 @@ describe.skipIf(process.platform !== "linux")(
           : undefined;
       };
 
-      const failed = await captureDesktopApplication(request(output), {
+      const failed = await captureRefusal(request(output), {
         ...host(environment, nextRequest),
         report: async (message) => {
           if (message.startsWith("Recording checkpoint"))
@@ -737,13 +871,10 @@ describe.skipIf(process.platform !== "linux")(
       await writeFile(join(root, "window-open"), "");
       const output = join(root, "out");
 
-      const refused = await captureDesktopApplication(
-        request(output),
-        host(environment),
-      );
+      const refused = await captureRefusal(request(output), host(environment));
 
       expect(JSON.stringify(refused)).toContain("already open");
-      await expect(readdir(output)).rejects.toThrow();
+      await expect(readdir(output)).rejects.toMatchObject({ code: "ENOENT" });
     });
 
     it("refuses when the window list cannot be read", async () => {
@@ -751,15 +882,12 @@ describe.skipIf(process.platform !== "linux")(
       await writeFile(join(root, "display-broken"), "");
       const output = join(root, "out");
 
-      const refused = await captureDesktopApplication(
-        request(output),
-        host(environment),
-      );
+      const refused = await captureRefusal(request(output), host(environment));
 
       expect(refused).toMatchObject({
         details: { reason: "display_unreadable" },
       });
-      await expect(readdir(output)).rejects.toThrow();
+      await expect(readdir(output)).rejects.toMatchObject({ code: "ENOENT" });
     });
   },
 );
@@ -774,7 +902,6 @@ describe.skipIf(process.platform !== "linux")(
         join(environment.PATH.split(":")[0] ?? "", "fakeapp"),
         ["#!/bin/sh", `touch "${broken}"`, "exit 0"].join("\n"),
       );
-      // The display recovers after the fourth sample that finds it broken.
       let unread = 0;
       const nextRequest = (): SessionRequest | undefined => {
         if (readFileSyncSafe(broken) !== undefined && (unread += 1) >= 4)
@@ -782,12 +909,12 @@ describe.skipIf(process.platform !== "linux")(
         return undefined;
       };
 
-      const evidence = await captureDesktopApplication(
+      const outcome = await captureDesktopApplication(
         request(join(root, "out")),
         host(environment, nextRequest),
       );
 
-      if ("error" in evidence) throw new Error(JSON.stringify(evidence));
+      const evidence = expectResultValue(outcome);
       const capture = desktopApplicationCaptureSchema.parse(
         evidence.normalized_result,
       );
@@ -835,7 +962,6 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0).for([
     const reason = new Error("cancel after actual failed capture cleanup");
     const captured = captureFixture();
     let physicalFailure: unknown;
-    let projectedFailure: AnalysisError | undefined;
     let baselineStarted = false;
     let stored = false;
     let discarded = false;
@@ -894,13 +1020,6 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0).for([
         }
       },
     );
-    const project = captureFailures.projectFailure;
-    vi.spyOn(captureFailures, "projectFailure").mockImplementation(
-      (...args) => {
-        projectedFailure = project(...args);
-        return projectedFailure;
-      },
-    );
     try {
       const result = await captureDesktopApplication(
         {
@@ -927,7 +1046,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0).for([
       if (!denied) {
         expect(physicalFailure).toBeUndefined();
         expect(session).toHaveBeenCalledTimes(1);
-        expect(result).toMatchObject({
+        expect(expectResultValue(result)).toMatchObject({
           operation: "capture_desktop_application",
           normalized_result: { state: { content_files: 1 } },
         });
@@ -948,24 +1067,24 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0).for([
       expect(discarded).toBe(true);
       expect(closed).toBe(true);
       expect(await readdir(output)).toEqual([]);
-      expect(result).toMatchObject({
-        error: "Desktop capture failed",
+      const failure = expectResultError(result);
+      expect(projectAnalysisError(failure)).toMatchObject({
         code: "execution_failure",
       });
-      expect(projectedFailure).toBeInstanceOf(ProviderAdapterError);
-      expect(projectedFailure?.cause).toBe(physicalFailure);
+      expect(failure).toBeInstanceOf(ProviderAdapterError);
+      expect(failure.cause).toBe(physicalFailure);
       if (lateCancellation) {
-        expect(projectedFailure?.secondaryFailures).toContainEqual(
+        expect(failure.secondaryFailures).toContainEqual(
           expect.objectContaining({
             _tag: "AnalysisCancelledError",
             cause: reason,
           }),
         );
-        const cancellation = projectedFailure?.secondaryFailures.find(
+        const cancellation = failure.secondaryFailures.find(
           (failure) => failure instanceof AnalysisCancelledError,
         );
         expect(cancellation?.cause).toBe(reason);
-      } else expect(projectedFailure?.secondaryFailures).toEqual([]);
+      } else expect(failure.secondaryFailures).toEqual([]);
     } finally {
       vi.restoreAllMocks();
       await chmod(content, 0o700).catch((cause: unknown) => {
@@ -984,7 +1103,6 @@ it.skipIf(process.platform === "win32")(
     const reason = { stop: "before desktop launch" };
     const captured = captureFixture();
     let sourceFailure: unknown;
-    let projectedFailure: AnalysisError | undefined;
     let baselineStored = false;
     vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
       ok: true,
@@ -1025,13 +1143,6 @@ it.skipIf(process.platform === "win32")(
           throw cause;
         }
       });
-    const project = captureFailures.projectFailure;
-    vi.spyOn(captureFailures, "projectFailure").mockImplementation(
-      (...args) => {
-        projectedFailure = project(...args);
-        return projectedFailure;
-      },
-    );
     try {
       const result = await captureDesktopApplication(
         {
@@ -1065,12 +1176,12 @@ it.skipIf(process.platform === "win32")(
         throw new Error("expected actual prelaunch checkpoint cancellation");
       expect(sourceFailure.reason).toBe(reason);
       expect(await readdir(output)).toEqual([]);
-      expect(result).toMatchObject({
-        error: "Desktop capture failed",
+      const failure = expectResultError(result);
+      expect(projectAnalysisError(failure)).toMatchObject({
         code: "cancelled",
       });
-      expect(projectedFailure).toBeInstanceOf(AnalysisCancelledError);
-      expect(projectedFailure?.cause).toBe(reason);
+      expect(failure).toBeInstanceOf(AnalysisCancelledError);
+      expect(failure.cause).toBe(reason);
     } finally {
       vi.restoreAllMocks();
     }
@@ -1124,6 +1235,16 @@ const sessionInspectionFailure = async (
   });
 };
 
+const fixtureProcessStat = samplingObservation({
+  pid: process.pid,
+  parent_pid: process.ppid,
+  process_group_id: process.pid,
+  session_id: process.pid,
+  command: "",
+  startTime: "1",
+  lifecycle: "non-zombie" as const,
+});
+
 it.for([
   { retrySucceeds: true, sessionOwns: false, neutralBatch: false },
   { retrySucceeds: false, sessionOwns: false, neutralBatch: false },
@@ -1144,7 +1265,6 @@ it.for([
     const captured = captureFixture();
     let sessionFailure: DesktopSessionCleanupError | undefined;
     const retainedStores = new Set<DesktopContentStore>();
-    let projectedFailure: AnalysisError | undefined;
     vi.spyOn(linuxInventory, "inspectLinuxApplication").mockResolvedValue({
       ok: true,
       value: {
@@ -1162,6 +1282,9 @@ it.for([
       state: "listed",
       windows: [],
     });
+    vi.spyOn(linuxSampling, "readLinuxProcessStat").mockResolvedValue(
+      fixtureProcessStat,
+    );
     const environmentRead = vi
       .spyOn(systemProcessOwnershipHost, "environment")
       .mockRejectedValue(descriptor.failure);
@@ -1209,13 +1332,6 @@ it.for([
         await close.call(this);
       },
     );
-    const project = captureFailures.projectFailure;
-    vi.spyOn(captureFailures, "projectFailure").mockImplementation(
-      (...args) => {
-        projectedFailure = project(...args);
-        return projectedFailure;
-      },
-    );
     try {
       const result = await captureDesktopApplication(
         { ...request(output), executable: process.execPath },
@@ -1223,14 +1339,15 @@ it.for([
       );
       expect(session).toHaveBeenCalledTimes(1);
       expect(environmentRead).toHaveBeenCalledTimes(neutralBatch ? 0 : 1);
-      expect(primaryAnalysisError(projectedFailure!).cause).toBe(sourceFailure);
+      const failure = expectResultError(result);
+      expect(primaryAnalysisError(failure).cause).toBe(sourceFailure);
       expect(descriptor.closes()).toBeGreaterThan(1);
       expect(await readdir(output)).toEqual([]);
-      expect(result).toMatchObject({
+      expect(projectAnalysisError(failure)).toMatchObject({
         code: retrySucceeds ? "execution_failure" : "cleanup_incomplete",
       });
       expect(descriptor.handle.fd === -1).toBe(retrySucceeds);
-      expect(projectedFailure?.cleanupIncomplete).toBe(!retrySucceeds);
+      expect(failure.cleanupIncomplete).toBe(!retrySucceeds);
       const [retainedStore] = retainedStores;
       expect(retainedStore).toBeDefined();
       if (sessionOwns) {
@@ -1241,7 +1358,7 @@ it.for([
         for (const entry of descriptors) entry.allow();
         await sessionFailure!.cleanup.leases[0]!.release();
         expect(descriptor.handle.fd).toBe(-1);
-        expect(projectedFailure?.cleanupIncomplete).toBe(false);
+        expect(failure.cleanupIncomplete).toBe(false);
         if (neutralBatch) {
           expect(sourceFailure).toBeInstanceOf(SamplingReadBatchFailure);
           expect(sourceFailure).toMatchObject({
@@ -1262,7 +1379,7 @@ it.for([
         await retainedStore!.close();
         expect(descriptor.handle.fd).toBe(-1);
         expect(retainedStore?.resourceScope.cleanupResources).toEqual([]);
-        expect(projectedFailure?.cleanupIncomplete).toBe(false);
+        expect(failure.cleanupIncomplete).toBe(false);
       }
     } finally {
       for (const entry of descriptors) entry.allow();
@@ -1319,7 +1436,6 @@ it.for([
     let keyringWritten = false;
     let keyringRemoved = false;
     let privateRoot: PrivateRuntimeRoot | undefined;
-    let projectedFailure: AnalysisError | undefined;
     const create = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
     vi.spyOn(PrivateRuntimeRoot, "create").mockImplementationOnce(
       async (options) => {
@@ -1389,13 +1505,6 @@ it.for([
         unreleased: undefined,
         unreadableWindowSamples: 0,
       });
-    const project = captureFailures.projectFailure;
-    vi.spyOn(captureFailures, "projectFailure").mockImplementation(
-      (...args) => {
-        projectedFailure = project(...args);
-        return projectedFailure;
-      },
-    );
     try {
       const result = await captureDesktopApplication(
         { ...request(output), executable: process.execPath },
@@ -1407,26 +1516,31 @@ it.for([
       expect(keyringRemoved).toBe(true);
       if (!cancel) {
         expect(session).toHaveBeenCalledTimes(1);
-        expect(result).toMatchObject({
+        expect(expectResultValue(result)).toMatchObject({
           operation: "capture_desktop_application",
         });
         return;
       }
       expect(controller.signal.reason).toBe(reason);
       expect(session).not.toHaveBeenCalled();
+      const failure = expectResultError(result);
       if (completion === "failed") {
-        expect(result).toMatchObject({ code: "execution_failure" });
-        expect(projectedFailure?.cause).toBe(physical);
-        expect(projectedFailure?.secondaryFailures).toContainEqual(
+        expect(projectAnalysisError(failure)).toMatchObject({
+          code: "execution_failure",
+        });
+        expect(failure.cause).toBe(physical);
+        expect(failure.secondaryFailures).toContainEqual(
           expect.objectContaining({
             _tag: "AnalysisCancelledError",
             cause: reason,
           }),
         );
       } else {
-        expect(result).toMatchObject({ code: "cancelled" });
-        expect(projectedFailure).toBeInstanceOf(AnalysisCancelledError);
-        expect(projectedFailure?.cause).toBe(reason);
+        expect(projectAnalysisError(failure)).toMatchObject({
+          code: "cancelled",
+        });
+        expect(failure).toBeInstanceOf(AnalysisCancelledError);
+        expect(failure.cause).toBe(reason);
       }
     } finally {
       await privateRoot?.close();

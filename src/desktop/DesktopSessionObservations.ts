@@ -1,5 +1,3 @@
-import { readdir, readFile, readlink } from "node:fs/promises";
-
 import type {
   DesktopProcess,
   DesktopSession,
@@ -9,9 +7,14 @@ import { isWithinAny } from "../domain/desktop/desktopStateDiff.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   readLinuxChildren,
+  readLinuxCommand,
+  readLinuxOpenFiles,
   readLinuxProcessStat,
+  readStableLinuxProcessDetails,
+  type LinuxProcessStatRow,
 } from "../process/capture/LinuxProcessSampling.js";
-import type { ProcessLifecycle } from "../process/ProcessLifecycle.js";
+import { samplingObservation } from "../process/capture/ProcessSamplingObservation.js";
+import { assertProcessOwnershipInspectionActive } from "../process/ProcessInspectionCancellation.js";
 import {
   processInspectionCleanupFailures,
   processInspectionCancellations,
@@ -25,46 +28,32 @@ import type {
 } from "../ports/DesktopApplicationSession.js";
 
 const COMMAND_TEXT_LIMIT = 512;
-/** Parent links followed when deciding whether the capture started a process. */
 const ANCESTOR_LIMIT = 64;
 
 type TrackedProcess = Omit<DesktopProcess, "started_by_capture"> & {
   alive: boolean;
   readonly started: boolean;
-  /** Kernel start time; the same pid with another start time is another process. */
   readonly startTime: string | undefined;
 };
 
-/** One process's stat facts, or undefined when the process is gone. */
-type ProcessStat =
-  | {
-      readonly parentPid: number;
-      readonly startTime: string;
-      readonly lifecycle: ProcessLifecycle | undefined;
-    }
-  | undefined;
-
-/** The procfs reads that follow the application's processes; replaceable in tests. */
 export interface SessionProcfs {
-  stat(pid: number, signal: AbortSignal): Promise<ProcessStat>;
+  stat: typeof readLinuxProcessStat;
   children(pid: number, signal: AbortSignal): Promise<readonly number[]>;
-  /** The run token in the environment, undefined when absent or unreadable. */
   runId(pid: number, signal: AbortSignal): Promise<string | undefined>;
-  command(pid: number): Promise<string>;
-  /** Live processes carrying the run token, undefined when the process table is unreadable. */
+  command: typeof readLinuxCommand;
   tokenCarriers(
     runId: string,
     signal: AbortSignal,
   ): Promise<readonly number[] | undefined>;
 }
 
-/** A zombie keeps its stat record until reaped, but it no longer runs. */
-const running = (stat: ProcessStat): stat is NonNullable<ProcessStat> =>
+const running = (
+  stat: LinuxProcessStatRow | undefined,
+): stat is LinuxProcessStatRow =>
   stat !== undefined &&
   stat.lifecycle !== "zombie" &&
   stat.lifecycle !== "dead";
 
-/** Optional observations stay unknown unless the producer transfers failure facts or cleanup. */
 const optionalInspectionFailure = (cause: unknown): undefined => {
   if (
     processInspectionCleanupFailures(cause).length > 0 ||
@@ -75,30 +64,13 @@ const optionalInspectionFailure = (cause: unknown): undefined => {
 };
 
 const systemProcfs: SessionProcfs = {
-  async stat(pid, signal) {
-    const stat = (await readLinuxProcessStat(pid, signal)).value;
-    return stat?.startTime === undefined
-      ? undefined
-      : {
-          parentPid: stat.parent_pid,
-          startTime: stat.startTime,
-          lifecycle: stat.lifecycle,
-        };
-  },
+  stat: (pid, signal) => readLinuxProcessStat(pid, signal),
   async children(pid, signal) {
     return (await readLinuxChildren(pid, signal)).value ?? [];
   },
   runId: (pid, signal) =>
     readProcessRunId(pid, undefined, signal).catch(optionalInspectionFailure),
-  async command(pid) {
-    const text = await readFile(`/proc/${String(pid)}/cmdline`, "utf8").catch(
-      () => "",
-    );
-    return ellipsisExcerpt(
-      text.replaceAll("\0", " ").trim(),
-      COMMAND_TEXT_LIMIT,
-    );
-  },
+  command: (pid, signal) => readLinuxCommand(pid, signal),
   tokenCarriers: (runId, signal) =>
     readRunTokenCarriers(systemProcessOwnershipHost, runId, signal).then(
       (carriers) => carriers.map(({ pid }) => pid),
@@ -106,7 +78,6 @@ const systemProcfs: SessionProcfs = {
     ),
 };
 
-/** Whether a window's class or instance names the application. */
 export const matchesWindowNames = (
   window: Pick<ObservedWindow, "class" | "instance">,
   names: ReadonlySet<string>,
@@ -114,17 +85,13 @@ export const matchesWindowNames = (
   (window.class !== null && names.has(window.class.toLowerCase())) ||
   (window.instance !== null && names.has(window.instance.toLowerCase()));
 
-/** Mutable observations folded into the session record at the end. */
 export class SessionObservations {
-  /** Every process generation seen, in discovery order. */
   readonly #processes: TrackedProcess[] = [];
-  /** The latest generation seen under each pid. */
   readonly #byPid = new Map<number, TrackedProcess>();
   readonly windows = new Map<string, DesktopWindow & { titles: string[] }>();
   readonly openedFiles = new Map<string, number>();
   firstWindowMs: number | null = null;
   announced = false;
-  /** Samples whose window list could not be read, so their windows are unknown. */
   unreadableWindowSamples = 0;
 
   constructor(
@@ -142,7 +109,6 @@ export class SessionObservations {
     return this.#processes;
   }
 
-  /** The latest generation recorded under a pid. */
   tracked(pid: number): TrackedProcess | undefined {
     return this.#byPid.get(pid);
   }
@@ -152,14 +118,12 @@ export class SessionObservations {
     this.#byPid.set(entry.pid, entry);
   }
 
-  /** Live processes; with `startedOnly`, only those the capture started. */
   liveProcessIds(startedOnly = false): readonly number[] {
     return [...this.#byPid.values()]
       .filter((entry) => entry.alive && (entry.started || !startedOnly))
       .map((entry) => entry.pid);
   }
 
-  /** A window is the application's by live owner pid or by class name. */
   belongs(window: Pick<ObservedWindow, "pid" | "class" | "instance">): boolean {
     return (
       (this.matching.byPid &&
@@ -170,10 +134,6 @@ export class SessionObservations {
   }
 }
 
-/**
- * Whether the parent chain reaches a live process the capture started. Each
- * link is read again, so a reused pid does not count as its earlier process.
- */
 const startedByAncestor = async (
   observations: SessionObservations,
   parentPid: number,
@@ -181,7 +141,7 @@ const startedByAncestor = async (
 ): Promise<boolean> => {
   let pid = parentPid;
   for (let depth = 0; depth < ANCESTOR_LIMIT && pid > 1; depth += 1) {
-    const stat = await observations.procfs.stat(pid, signal);
+    const { value: stat } = await observations.procfs.stat(pid, signal);
     if (stat === undefined) return false;
     const known = observations.tracked(pid);
     if (
@@ -190,53 +150,62 @@ const startedByAncestor = async (
       known.startTime === stat.startTime
     )
       return true;
-    pid = stat.parentPid;
+    pid = stat.parent_pid;
   }
   return false;
 };
 
-/**
- * Record a process generation once. It counts as started by the capture when
- * it is the launched process, carries the run token, or descends from a
- * process the capture started; a zombie or sandboxed process whose
- * environment cannot be read is still recognised by its parents. A zombie is
- * recorded as exited, so it cannot keep the session open.
- */
 export const trackProcess = async (
   observations: SessionObservations,
   pid: number,
   signal: AbortSignal,
 ): Promise<void> => {
   const { procfs } = observations;
-  const stat = await procfs.stat(pid, signal);
+  const initial = await procfs.stat(pid, signal);
+  assertProcessOwnershipInspectionActive(signal);
+  const stat = initial.value;
   const known = observations.tracked(pid);
   if (known !== undefined && stat?.startTime === known.startTime) {
     known.alive = running(stat);
     return;
   }
   if (known !== undefined) known.alive = false;
-  // Only the first generation under the launched pid is the launched process.
   const launched = pid === observations.run.launchPid && known === undefined;
   if (stat === undefined && !launched) return;
   const at = observations.now();
-  const parentPid = stat?.parentPid ?? (launched ? process.pid : 0);
-  const runId = await procfs.runId(pid, signal);
+  const { value: observed } = await readStableLinuxProcessDetails(
+    initial,
+    () => procfs.stat(pid, signal),
+    async (row) => {
+      const runId = await procfs.runId(pid, signal);
+      const command = await procfs.command(pid, signal);
+      const started =
+        launched ||
+        runId === observations.run.runId ||
+        (await startedByAncestor(observations, row.parent_pid, signal));
+      return samplingObservation(
+        { command: command.value, started },
+        command.diagnostics,
+      );
+    },
+  );
+  assertProcessOwnershipInspectionActive(signal);
+  if (observed === undefined && !launched) return;
   observations.record({
     pid,
-    parent_pid: parentPid,
-    command: await procfs.command(pid),
+    parent_pid: observed?.row.parent_pid ?? process.pid,
+    command: ellipsisExcerpt(
+      observed?.details.command ?? "",
+      COMMAND_TEXT_LIMIT,
+    ),
     first_seen_ms: at,
     last_seen_ms: at,
-    alive: running(stat),
-    started:
-      launched ||
-      runId === observations.run.runId ||
-      (await startedByAncestor(observations, parentPid, signal)),
-    startTime: stat?.startTime,
+    alive: running(observed?.row),
+    started: observed?.details.started ?? launched,
+    startTime: observed?.row.startTime,
   });
 };
 
-/** Refresh liveness and add children of every live process. */
 export const sampleProcesses = async (
   observations: SessionObservations,
   signal: AbortSignal,
@@ -244,7 +213,7 @@ export const sampleProcesses = async (
   for (const pid of observations.liveProcessIds()) {
     const entry = observations.tracked(pid);
     if (entry === undefined) continue;
-    const stat = await observations.procfs.stat(pid, signal);
+    const { value: stat } = await observations.procfs.stat(pid, signal);
     if (!running(stat) || stat.startTime !== entry.startTime) {
       entry.alive = false;
       continue;
@@ -255,11 +224,6 @@ export const sampleProcesses = async (
   }
 };
 
-/**
- * Track live run-token carriers that no parent link reached, such as a worker
- * whose launcher exited before a sample. False when the process table could
- * not be read, so whether any carrier remains is unknown.
- */
 export const sampleTokenCarriers = async (
   observations: SessionObservations,
   signal: AbortSignal,
@@ -273,32 +237,35 @@ export const sampleTokenCarriers = async (
   return true;
 };
 
-/** Record files under the walked roots that live processes hold open. */
 export const sampleOpenFiles = async (
   observations: SessionObservations,
   roots: readonly string[],
+  signal: AbortSignal,
 ): Promise<void> => {
+  if (roots.length === 0) return;
   for (const pid of observations.liveProcessIds()) {
-    const descriptors = await readdir(`/proc/${String(pid)}/fd`).catch(
-      () => [] as string[],
+    const readStat = () => observations.procfs.stat(pid, signal);
+    const initial = await readStat();
+    assertProcessOwnershipInspectionActive(signal);
+    if (
+      !running(initial.value) ||
+      initial.value.startTime !== observations.tracked(pid)?.startTime
+    )
+      continue;
+    const { value: observed } = await readStableLinuxProcessDetails(
+      initial,
+      readStat,
+      () => readLinuxOpenFiles(pid, signal),
     );
-    for (const descriptor of descriptors) {
-      const target = await readlink(
-        `/proc/${String(pid)}/fd/${descriptor}`,
-      ).catch(() => undefined);
-      if (target === undefined || !target.startsWith("/")) continue;
-      const path = target.replace(/ \(deleted\)$/u, "");
+    assertProcessOwnershipInspectionActive(signal);
+    if (observed === undefined) continue;
+    for (const path of observed.details) {
       if (isWithinAny(path, roots) && !observations.openedFiles.has(path))
         observations.openedFiles.set(path, observations.now());
     }
   }
 };
 
-/**
- * Fold one window sample into the record and return how many windows belong
- * to the application. Ownership is re-evaluated every sample, because a
- * window can appear before its owning process is discovered.
- */
 export const recordWindows = async (
   observations: SessionObservations,
   windows: readonly ObservedWindow[],
@@ -315,7 +282,10 @@ export const recordWindows = async (
       } else {
         const known = observations.tracked(window.pid);
         if (known?.alive === true) {
-          const stat = await observations.procfs.stat(window.pid, signal);
+          const { value: stat } = await observations.procfs.stat(
+            window.pid,
+            signal,
+          );
           known.alive = running(stat) && stat.startTime === known.startTime;
           belongs = known.alive;
         }
@@ -375,7 +345,6 @@ const windowMatch = (
   return { class: class_, instance };
 };
 
-/** The parts of the session record the observations own. */
 export const observedSession = (
   observations: SessionObservations,
 ): Pick<

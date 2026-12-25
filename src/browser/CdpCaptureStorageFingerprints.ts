@@ -1,4 +1,4 @@
-import canonicalize from "canonicalize";
+import { canonicalJsonSerializer } from "../domain/canonicalDigest.js";
 
 import type { InspectWebPageInput } from "../domain/browserObservation.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
@@ -63,7 +63,6 @@ type StorageFingerprintCapture = {
   readonly complete: boolean;
 };
 
-/** Capture stable hashes of approved storage content without returning values. */
 export const captureStorageFingerprints = async ({
   context,
   origin,
@@ -138,22 +137,29 @@ const addCookies = async (
       run.state.complete = false;
       continue;
     }
-    // CDP Cookie.partitionKeyOpaque means the partition exists but is not
-    // serializable. A missing partitionKey means unpartitioned, so hashing
-    // that absence would align an unresolved partition with a different cookie.
-    // https://chromedevtools.github.io/devtools-protocol/tot/Network/#type-Cookie
-    const partitionOpaque = cookie.partitionKeyOpaque === true;
+    const { partitionKey, partitionKeyOpaque } = cookie;
+    const partition = recordValue(partitionKey);
+    const partitionKnown =
+      (partitionKeyOpaque === undefined || partitionKeyOpaque === false) &&
+      (partitionKey === undefined ||
+        typeof partitionKey === "string" ||
+        (typeof partition?.topLevelSite === "string" &&
+          typeof partition.hasCrossSiteAncestor === "boolean"));
     addFingerprint(run.state, {
       scope: "cookie",
       identity: {
         domain,
         path,
         name,
-        partition_key: cookie.partitionKey ?? null,
-        ...(partitionOpaque ? { partition_opaque: true } : {}),
+        partition_key: partitionKey ?? null,
+        ...(partitionKeyOpaque === true
+          ? { partition_opaque: true }
+          : partitionKnown
+            ? {}
+            : { partition_unreadable: true }),
       },
       value,
-      complete: value !== undefined && !partitionOpaque,
+      complete: value !== undefined && partitionKnown,
     });
   }
 };
@@ -433,7 +439,6 @@ const addFingerprint = (
       stableValueComplete(input.identity) &&
       stableValueComplete(input.value),
   };
-  // The IndexedDB schema projection includes the database version.
   state.items.push(
     input.scope === "indexed_db_schema"
       ? { ...fingerprint, scope: input.scope, projection_version: 2 }
@@ -445,12 +450,11 @@ const STORAGE_ENTRY_PAGE_SIZE = 1_000;
 
 const digest = (value: unknown): string => sha256Hex(encodedValue(value));
 
-const encodedValue = (value: unknown): Uint8Array | string => {
-  if (value instanceof Uint8Array) return value;
-  const encoded = canonicalize(stableValue(value));
-  if (encoded === undefined) throw new TypeError("Expected canonical JSON");
-  return encoded;
-};
+const serializeStorageJson = canonicalJsonSerializer("Expected canonical JSON");
+const encodedValue = (value: unknown): Uint8Array | string =>
+  value instanceof Uint8Array
+    ? value
+    : serializeStorageJson(stableValue(value));
 
 const stableValue = (value: unknown): unknown => {
   if (
@@ -488,9 +492,6 @@ const stableValueComplete = (value: unknown): boolean => {
   return entries.every(([, item]) => stableValueComplete(item));
 };
 
-/** Decode CDP value evidence once; debugger labels/references are not content.
- * https://chromedevtools.github.io/devtools-protocol/tot/Runtime/#type-RemoteObject
- */
 const decodeRemoteObject = (value: unknown): unknown => {
   const record = recordValue(value);
   if (record === undefined) return undefined;

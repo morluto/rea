@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
+import { readFile, truncate, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -14,6 +15,8 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { aps2InitializerImage } from "../fixtures/nativeAps2Initializers.js";
+
+// distinct-adapter: CLI checks object-file options and packed relocations. MCP checks discovery, universal slice selection and initializer pages.
 
 const contract = toolContract("inspect_native_initializers");
 
@@ -160,7 +163,6 @@ cliTest(
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = contract.outputSchema.parse(result.json);
     expect(evidence.normalized_result.coverage).toMatchObject({
-      // Every slot read counts, including the two omitted .ctors sentinels.
       examined_entries: 4,
       total_entries: 2,
       returned_entries: 1,
@@ -175,22 +177,101 @@ cliTest(
   },
 );
 
-cliTest("reports a truncated image as invalid input", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-native-init-cli-bad-");
-  const path = join(root, "broken");
-  await writeFile(path, Buffer.from("\x7fELF"));
-  const result = await cli.run({
-    arguments: ["inspect-native-initializers", path, "--json"],
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.json).toMatchObject({
-    code: "invalid_request",
-    details: { operation: "inspect_native_initializers" },
-  });
-});
+const dynamicTableCeiling = 16 * 1024 * 1024;
+
+cliTest.for([
+  {
+    name: "short partial row",
+    size: 33,
+    backed: true,
+    code: "unsupported_target",
+  },
+  {
+    name: "oversized unbacked declaration",
+    size: dynamicTableCeiling + 16,
+    backed: false,
+    code: "unsupported_target",
+  },
+  {
+    name: "oversized backed partial row",
+    size: dynamicTableCeiling + 1,
+    backed: true,
+    code: "unsupported_target",
+  },
+  {
+    name: "oversized backed whole rows",
+    size: dynamicTableCeiling + 16,
+    backed: true,
+    code: "resource_constraint",
+  },
+])(
+  "adjudicates PT_DYNAMIC admission for $name",
+  async ({ size, backed, code }, { cli }) => {
+    const root = await createTestTempDirectory("rea-native-init-dynamic-cli-");
+    const path = join(root, "library.so");
+    const bytes = elf64PieInitializers();
+    bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
+    bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
+    await writeFile(path, bytes);
+    if (backed && 0x300 + size > bytes.length)
+      await truncate(path, 0x300 + size);
+    const result = await cli.run({
+      arguments: ["inspect-native-initializers", path, "--json"],
+    });
+    expect(result.json).toMatchObject({
+      code,
+      details: {
+        operation: "inspect_native_initializers",
+        ...(code === "unsupported_target"
+          ? { path, failure_kind: "malformed" }
+          : {
+              reported_limits: {
+                boundary: "max_structure_bytes",
+                maximum: dynamicTableCeiling,
+              },
+              limit: {
+                control_kind: "parameter",
+                parameter: "max_structure_bytes",
+                effective_value: dynamicTableCeiling,
+                default_value: dynamicTableCeiling,
+                applies_at: "next_call",
+              },
+            }),
+      },
+    });
+  },
+);
 
 cliTest(
-  "keeps unmapped ELF target locations null in public CLI Evidence",
+  "admits an oversized PT_DYNAMIC with a larger --max-structure-bytes",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-native-init-structure-cli-",
+    );
+    const path = join(root, "library.so");
+    const bytes = elf64PieInitializers();
+    const size = dynamicTableCeiling + 16;
+    bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
+    bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
+    await writeFile(path, bytes);
+    await truncate(path, 0x300 + size);
+    const result = await cli.run({
+      arguments: [
+        "inspect-native-initializers",
+        path,
+        "--max-structure-bytes",
+        String(dynamicTableCeiling * 2),
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = contract.outputSchema.parse(result.json);
+    expect(evidence.normalized_result.entries.length).toBeGreaterThan(0);
+  },
+);
+
+cliTest(
+  "keeps unmapped ELF target locations null across CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-native-init-unmapped-cli-");
     const path = join(root, "program");
@@ -200,6 +281,12 @@ cliTest(
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = contract.outputSchema.parse(result.json);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_native_initializers", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    contract.outputSchema.parse(response.structuredContent);
+    expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
     expect(
       evidence.normalized_result.entries.map((entry) => [
         entry.value_va,

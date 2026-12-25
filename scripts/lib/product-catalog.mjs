@@ -1,10 +1,9 @@
 import { formatGeneratedFile } from "./format-generated-file.mjs";
 
-import { assertSameNames, digest, loadSources } from "./catalog-core.mjs";
+import { assertSameNames, loadSources } from "./catalog-core.mjs";
 import { createCliInventory } from "./catalog-cli.mjs";
 import { providerCatalog, toolFamilyCatalog } from "./catalog-builders.mjs";
 
-/** Project current runtime contracts into deterministic, machine-readable facts. */
 export const createProductCatalog = async (root) => {
   const sources = await loadSources(root);
   const cli = createCliInventory(
@@ -47,14 +46,13 @@ export const createProductCatalog = async (root) => {
     runtime_catalog: {
       counts: sources.catalogIdentity.DEFAULT_CATALOG_IDENTITY.counts,
       digests: {
-        // Full runtime schema digests belong to server identity, not this facts projection.
-        providers_sha256: digest(providers),
+        providers_sha256:
+          sources.catalogIdentity.digestCatalogProjection(providers),
       },
     },
   };
 };
 
-/** Stable build-generated representation of the product catalog. */
 export const serializeProductCatalog = (catalog) =>
   formatGeneratedFile(
     "docs/public/product-catalog.json",

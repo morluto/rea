@@ -28,7 +28,11 @@ A path absent from the capture is an input error.
 `--view-policy` accepts positive safe-integer overrides for `file_bytes`,
 `sqlite_tables`, `sqlite_rows`, `sqlite_view_bytes`, `text_lines`, `xml_nodes`, `xml_depth`,
 `parsed_bytes`, `json_depth`, `zip_entries`, `zip_entry_bytes`, `zip_bytes`,
-and `zip_ratio`. Unspecified controls keep the defaults described below.
+and `zip_ratio`. Omitted controls use the
+[desktop view policy defaults](https://github.com/morluto/rea/blob/main/src/domain/desktop/desktopViewPolicy.ts).
+A request that raises `zip_entries` past the classic ZIP count range still uses
+the selected entry limit. The host and exported readers encode the retained
+directory's exact count with Zip64 fields when the classic fields are full.
 `xml_depth` admits at most 494 and `json_depth` at most 991: these bounds
 follow the fixed Evidence JSON nesting limit, including the captured-version
 and ZIP-member wrappers and XML's element/children representation. A request
@@ -135,23 +139,30 @@ the [export](desktop-application-export.md#the-seed-checkpoint) and the
 [task draft](desktop-application-tasks.md) read it at the seed and end
 checkpoints they are given; `capture.checkpoints` lists the names in order.
 Views hold the captured bytes as they are, the capture host's name and user
-included; the export removes those from the bundle. A version records
+included. Export can scrub supported occurrences, and it reports remaining
+matches. See [Host name and user](desktop-application-export.md#host-name-and-user). A version records
 whether the file was present, the SHA-256 of its retained bytes, and a view:
 
-| Format    | Detected by                                                            | View                                                                                   |
-| --------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `sqlite`  | The `SQLite format 3` header                                           | Every ordinary table's columns, primary key and up to 500 rows                         |
-| `dconf`   | The `GVariant` header                                                  | Groups whose path names the application, plus the names of the other groups            |
-| `zip`     | A zip local file header, `PK\x03\x04`, whatever the name               | Its file entries in archive order, each with its own format and view                   |
-| `json`    | A `.json` name or a leading `{` or `[` that parses                     | The parsed value, from files up to 4 MiB nested up to 500 levels                       |
-| `xml`     | An XML name, a declaration or a leading element that parses            | An element tree (`name`, `attributes`, `children`); text kept exactly, DTDs never read |
-| `keyfile` | Only `[group]`, `key=value` and comment lines, with at least one group | Groups of `key` → string value, from files up to 4 MiB                                 |
-| `text`    | Other decoded text                                                     | Lines, up to 5,000                                                                     |
-| `binary`  | Content that cannot be read as text                                    | None                                                                                   |
+| Format    | Detected by                                                              | View                                                                                   |
+| --------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `sqlite`  | The `SQLite format 3` header                                             | Every ordinary table's columns, primary key and a bounded row page                     |
+| `dconf`   | The `GVariant` header                                                    | Groups whose path names the application, plus the names of the other groups            |
+| `zip`     | A ZIP local file header or an empty archive signature, whatever the name | Its file entries in archive order, each with its own format and view                   |
+| `json`    | A `.json` name or a leading `{` or `[` that parses                       | The parsed value within the effective byte and depth limits                            |
+| `xml`     | An XML name, a declaration or a leading element that parses              | An element tree (`name`, `attributes`, `children`); text kept exactly, DTDs never read |
+| `keyfile` | Only `[group]`, `key=value` and comment lines, with at least one group   | Groups of `key` → string value within the parsed-byte limit                            |
+| `text`    | Other decoded text                                                       | Lines within the effective line limit                                                  |
+| `binary`  | Content that cannot be read as text                                      | None                                                                                   |
 
 Text views decode UTF-8 or strictly valid UTF-16 with a leading byte-order
 mark. UTF-16 containing a NUL character stays binary. These rules also apply
 to documents inside gzip and ZIP files and to the exported task verifier.
+
+Keyfile views trim keys and skip spaces or tabs immediately after the first
+`=`. The rest of the value is preserved, including trailing whitespace and
+any additional `=` characters. Entries before the first group use the empty
+group name. Repeated groups share one view, and the last value for a key in
+that group wins. Capture and the exported verifier apply the same rules.
 
 A gzip file is read as the document inside it; see
 [compressed documents](#compressed-documents).
@@ -177,9 +188,9 @@ text, unless `xml:space="preserve"` applies; in mixed content, an element with
 text of its own beside its children such as a paragraph split into runs, it is
 kept, so `<p>Meet on <s>Sunday</s> <s>evening</s></p>` keeps the space between
 the runs. Whitespace here is XML's: space, tab, carriage return and line feed;
-a no-break space is text. The view keeps up to 5,000 nodes, comments and
-processing instructions counted, nested up to 64 levels, and sets `truncated`
-when it leaves some out.
+a no-break space is text. The view counts comments and processing
+instructions toward `xml_nodes`. It applies `xml_depth` and sets
+`truncated` when a limit omits content.
 
 A document that begins with a DOCTYPE naming its DTD, as AbiWord's `.abw`
 does, reads as the same element tree, and the view records the declaration
@@ -229,11 +240,17 @@ that cannot be read keeps its `error` in place of its rows, and changes to that
 database are marked incomplete. dconf
 databases are read with `dconf dump /` against a private file profile, so the
 live database and the dconf service are not touched; this needs `dconf-cli`, or
-`REA_DCONF_COMMAND`.
+`REA_DCONF_COMMAND`. A failed dconf read also sets `view_failure`: its `kind`
+(`not-installed`, `launch-failed`, `exited`, `descriptor-unavailable`,
+`profile-write`, `read-failed`, `timeout`, `output-limit`, `memory-limit`,
+`protocol`, `runtime-exhausted`, or `resource-signal`), the host errno `code`
+when the operating system reported one, `exit_code` when a child exited, the
+selected `command`, and the child's `stderr` when it wrote any. `view_error`
+stays the short explanation.
 
-A version has a `view_error` when its bytes were not retained, are over the 64
-MiB read limit, are missing or no longer match their digest, exceed a format's
-limit above, or its reader failed.
+A version has a `view_error` when its bytes were not retained, exceed
+`file_bytes` or a format limit, are missing or fail their digest check,
+or when its reader fails.
 
 ## Archives
 
@@ -269,14 +286,15 @@ checked against its CRC-32 and declared size, and given a `format` and `view`
 by the rules and limits above, with the entry's name in place of a file name.
 Nothing is extracted to disk. An entry has a `view_error`, with `sha256`,
 `format` and `view` null, when it is encrypted, compressed other than stored or
-deflated, larger than 16 MiB, more than 100 times its compressed size, past the
-64 MiB read from one archive, or its data is damaged. A SQLite or dconf
+deflated, exceeds `zip_entry_bytes`, `zip_ratio`, or the archive's
+`zip_bytes` allowance, or its data is damaged. A SQLite or dconf
 database, or an archive, inside an archive keeps its format and `sha256` and
-has a `view_error` instead of a view: it is not read. The view lists at most
-1,000 entries; `entry_count` counts them all, and `truncated` is true when some
-are not listed. REA reads the central directory itself, a record at a time,
-through the Zip64 end record whenever a Zip64 locator precedes the end record,
-as Python's `zipfile` does, and hands the zip reader only the records it lists,
+has a `view_error` instead of a view: it is not read. The view lists up to
+`zip_entries` entries. `entry_count` counts them all, and `truncated` marks an
+incomplete list. REA reads the central directory itself, a record at a time,
+and follows a Zip64 locator to the complete end-record span, including any
+extension bytes. The fixed-record fallback supports prepended archives
+whose offsets omit the prefix. REA hands the zip reader only the records it lists,
 so an archive of hundreds of thousands of entries costs no more to read
 than one of a thousand. An archive whose central directory cannot be read has a
 `view_error` of its own.
@@ -303,10 +321,10 @@ the same. The version records the compression beside the format:
 }
 ```
 
-The document is read only when it is at most 16 MiB and at most 100 times the
-file's size, an archive entry's limits, so decompressing stops there; past
-them, or when the stream is damaged or cut short, the version has `format`
-null and a `view_error`, and a check into it is undecided. A SQLite or dconf
+The reader bounds decompression with the effective `zip_entry_bytes` and
+`zip_ratio` limits. When decompression exceeds either bound, or the stream
+is damaged or truncated, the version has a null `format` and a
+`view_error`. A check against that view is undecided. A SQLite or dconf
 database inside keeps its format and has a `view_error`, an archive inside is
 read as an archive, and another gzip stream inside is binary. A gzip file
 inside an archive reads as binary. Other compression, such as xz, Zstandard
@@ -336,3 +354,22 @@ each, with counts):
   the table has none.
 - `content` for binary files, and `unreadable` when either version has no
   view.
+
+`created`, `deleted`, `content`, `format` and `unreadable` changes do not
+enumerate added, removed or changed entries: their lists and counts are zero
+and `complete` is false, so the zero counts mean none were enumerated, not
+that nothing changed. Read the versions' views for what a created or deleted
+file held. An enumerated change is likewise incomplete when either view was
+truncated or held an unread table.
+
+For a `lines` change, all three counts can be zero even with
+`complete: true` and different file digests. For example, reversing the
+lines `milk` and `eggs` preserves the number of occurrences of each line.
+Check `versions[].sha256` for byte changes and `versions[].view.lines`
+for the retained order.
+
+With `--view-policy '{"text_lines":1}'`, the same reversal reports
+`milk` removed and `eggs` added, with `complete: false`. Only the first
+line of each version was compared. Raise `text_lines` to cover both
+versions before interpreting those counts as additions or removals
+from the file.

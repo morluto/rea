@@ -1,7 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { jadxBridgeIdentity } from "../../../src/android/JadxRelease.ts";
+import {
+  JADX_RELEASE,
+  jadxBridgeIdentity,
+} from "../../../src/android/JadxRelease.ts";
 
 const packagedBridgeVersion = () => {
   const identity = jadxBridgeIdentity();
@@ -9,11 +12,7 @@ const packagedBridgeVersion = () => {
   return identity.value.version;
 };
 
-// An actual child MCP server exercising the production stdio/process seam.
-// It is a protocol fixture, not evidence of JADX decompiler support.
 const mode = process.env.REA_FAKE_JADX_MODE ?? "normal";
-// A worker heap too small for the bridge stops the JVM before the handshake,
-// so the retained stderr is the only heap evidence.
 if (mode === "start-heap-exhausted") {
   process.stderr.write(
     'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n',
@@ -54,6 +53,7 @@ const methods = [
     signature: "onCreate(Bundle): void",
     dex_descriptor: "(Landroid/os/Bundle;)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
   {
@@ -62,6 +62,7 @@ const methods = [
     signature: "choose(String): void",
     dex_descriptor: "(Ljava/lang/String;)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
   {
@@ -70,6 +71,7 @@ const methods = [
     signature: "choose(int): void",
     dex_descriptor: "(I)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
 ];
@@ -79,7 +81,8 @@ const register = (name, handler) =>
   server.registerTool(name, { inputSchema: z.looseObject({}) }, handler);
 register("rea_jvm_status", () =>
   json({
-    engine_reported_version: mode === "engine-version" ? "0.7.0" : "0.7.1",
+    engine_reported_version:
+      mode === "engine-version" ? "0.7.0" : JADX_RELEASE.version,
     max_heap_bytes:
       mode === "heap-failure" || mode === "other-memory-failure"
         ? 67108864
@@ -307,6 +310,4 @@ for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
     }),
   );
 await server.connect(new StdioServerTransport());
-// A refused cleanup must leave a live process for verified fixture teardown.
-// Otherwise stdin EOF races the ownership scan with the server's natural exit.
 if (mode === "cleanup-failure") setInterval(() => {}, 1000);

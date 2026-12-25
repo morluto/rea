@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
@@ -26,10 +26,7 @@ cliTest(
       arguments: ["analyze-javascript-application", root, "--json"],
     });
     expect(output.exitCode).toBe(0);
-    const envelope = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
-    const result = envelope.normalized_result;
+    const result = parseApplicationResult(output.json);
     const shapeSchema = z.object({
       semantic_role: z.literal("export-return-shapes"),
       exported_name: z.string(),

@@ -11,22 +11,23 @@ import {
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { Logger } from "pino";
-import { nativeTarget } from "./options.js";
+import { nativeTarget } from "./nativeTargetOption.js";
 import type { CliInstance } from "./types.js";
 import {
   javaScriptApplicationCliProjection,
   runJavaScriptApplicationCommand,
+  type CliJavaScriptAnalysisHost,
 } from "./javascriptApplicationAnalysis.js";
 import { registerDecompileDirectoryCommand } from "./decompileDirectoryCommand.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../contracts/enhancedToolContracts.js";
-import { ELECTRON_TOOL_CONTRACTS } from "../contracts/javascript/electronToolContracts.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
+import { registerContractCommand } from "./contractCommand.js";
+import { runDirectOnTarget } from "./contractCommandRunners.js";
 import {
-  registerContractCommand,
-  registerRoutedCommand,
-  runDirectOnTarget,
   commandRoute,
-} from "./contractCommand.js";
+  registerRoutedCommand,
+} from "./routedContractCommand.js";
 
 const decompileSelectorGuidance = `${addressOrProcedureGuidance} Alternatively, use --file-offset alone.`;
 const namedAddressGuidance = requiredSelectorGuidance(
@@ -39,22 +40,28 @@ const patternSelectorGuidance = requiredSelectorGuidance(
   "the positional pattern or --pattern",
 );
 
-/** Register provider-neutral binary overview and procedure CLI commands. */
 export const registerCoreBinaryCommands = (
   cli: CliInstance,
   logger: Logger,
   runDirectAnalysis: DirectAnalysis["runDirectAnalysis"],
   environment: Readonly<Record<string, string | undefined>>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
 ): void => {
   const run = runDirectOnTarget(runDirectAnalysis, logger);
-  registerOverviewCommands(cli, logger, runDirectAnalysis, environment);
+  registerOverviewCommands(
+    cli,
+    logger,
+    runDirectAnalysis,
+    environment,
+    javascriptAnalysis,
+  );
   registerDecompileCommand(cli, logger, run);
   registerDecompileDirectoryCommand(cli, logger, run);
   registerSearchCommand(cli, logger, run);
+  registerProcedureInventoryCommand(cli, logger, run);
   registerContractBinaryCommands(cli, logger, run);
 };
 
-/** The CLI has no Hopper document selection; it opens one target per call. */
 const noDocument = {
   document:
     "The CLI opens one target per invocation and selects no Hopper document",
@@ -62,7 +69,6 @@ const noDocument = {
 
 const program = nativeTarget("App or program path", true);
 
-/** The positional procedure, or `--procedure` for a leading dash. */
 const procedureSelector = {
   positionals: ["procedure"],
   selectorOptions: {
@@ -80,7 +86,6 @@ const procedureSelector = {
   },
 } as const;
 
-/** Register the core binary commands derived from their contracts. */
 const registerContractBinaryCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -107,6 +112,7 @@ const registerContractBinaryCommands = (
     {
       description: `List bounded, untyped references to an analyzed address. For typed incoming references, use inspect-native-instruction at the target address where supported. ${namedAddressGuidance} ${equalSelectorGuidance}`,
       sessionTarget: program,
+      evidenceDelivery: true,
       positionals: ["address"],
       selectorOptions: {
         address: {
@@ -185,12 +191,13 @@ const registerOverviewCommands = (
   logger: Logger,
   runDirectAnalysis: DirectAnalysis["runDirectAnalysis"],
   environment: Readonly<Record<string, string | undefined>>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
 ): void => {
   const description = "Get an overview of an app";
   const target = "App, program, or analysis database path";
   registerRoutedCommand(cli, logger, { description }, [
     commandRoute(
-      contractNamed(ELECTRON_TOOL_CONTRACTS, "analyze_javascript_application"),
+      JAVASCRIPT_APPLICATION_CONTRACT,
       {
         command: CLI_COMMANDS.analyze,
         description,
@@ -198,8 +205,7 @@ const registerOverviewCommands = (
         evidenceDelivery: true,
         viewDelivery: { invalidJson: "view must be valid JSON" },
       },
-      // Route JavaScript targets exactly like analyze-javascript-application.
-      runJavaScriptApplicationCommand(environment),
+      runJavaScriptApplicationCommand(environment, javascriptAnalysis),
       {
         takes: async ({ path }) =>
           typeof path === "string" && isJavaScriptApplicationPath(path),
@@ -259,19 +265,39 @@ const registerDecompileCommand = (
   );
 };
 
-/** Select static JavaScript analysis only when no binary-analysis option applies. */
-const isJavaScriptApplicationPath = async (path: string): Promise<boolean> => {
+export const isJavaScriptApplicationPath = async (
+  path: string,
+): Promise<boolean> => {
   try {
     const canonical = await realpath(path);
     if (canonical.toLowerCase().endsWith(".asar")) return true;
     if (!(await stat(canonical)).isDirectory()) return false;
     const bundle = await findAppBundleResourceRoot(canonical);
-    // Unresolved native metadata must reach native admission's typed failure.
     return bundle.ok && bundle.value === undefined;
   } catch (cause: unknown) {
     void cause;
     return false;
   }
+};
+
+const registerProcedureInventoryCommand = (
+  cli: CliInstance,
+  logger: Logger,
+  run: ReturnType<typeof runDirectOnTarget>,
+): void => {
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(OFFICIAL_TOOL_CONTRACTS, "list_procedures"),
+    {
+      description:
+        "List every analyzed procedure as list_procedures Evidence, the inventory match-native-functions accepts. search --kind procedures returns a filtered search_procedures result instead.",
+      sessionTarget: program,
+      evidenceDelivery: true,
+      omit: noDocument,
+    },
+    run,
+  );
 };
 
 const registerSearchCommand = (

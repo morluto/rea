@@ -47,9 +47,6 @@ beforeEach(async () => {
   vi.stubEnv("npm_config_user_agent", "npm/test");
   vi.stubEnv("npm_config_prefix", join(root, "global"));
   vi.stubEnv("npm_config_cache", join(root, "cache"));
-  // Externalized dependencies bypass Vitest module factories for Node builtins.
-  // Patch the real builtin and synchronize named ESM exports; PATH/prefix above
-  // independently prevent any real installation if this guard stops working.
   vi.spyOn(childProcess, "execFile").mockImplementation(
     mocks.dependencyInstall,
   );

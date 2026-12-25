@@ -1,3 +1,4 @@
+import { ok, type Result } from "../domain/result.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { constants, type Stats } from "node:fs";
 import { link, lstat, mkdtemp, open, realpath, rename } from "node:fs/promises";
@@ -9,17 +10,21 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import {
+  assertStableRegularFileIdentity,
   RegularFileChangedError,
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import type { RegularFileOperationOutcome } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileTextSnapshot } from "../process/RegularFileRead.js";
+import { publicationPathMatchesSelection } from "../filesystem/PublicationFileSelection.js";
 import { ClientConfigurationPublicationFailure } from "./ClientConfigurationCleanup.js";
-import { resolveClientConfigTransactionPath } from "./ClientConfigPath.js";
+import {
+  isEnoentError,
+  resolveClientConfigTransactionPath,
+} from "./ClientConfigPath.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Facts captured where a configuration write operation failed. */
 export interface ClientConfigurationWriteProblem {
   readonly kind: "write";
   readonly operation:
@@ -34,7 +39,8 @@ export interface ClientConfigurationWriteProblem {
   readonly requestedOwnership?: { readonly uid: number; readonly gid: number };
 }
 
-/** Preserve the operation and original cause before publication cleanup runs. */
+export class ClientConfigurationPathError extends ConfigurationError {}
+
 export class ClientConfigurationWriteError extends Error {
   readonly _tag = "ClientConfigurationWriteError";
   readonly problem: ClientConfigurationWriteProblem;
@@ -62,15 +68,12 @@ export class ClientConfigurationWriteError extends Error {
   }
 }
 
-/** The original read owner's selection, before merging and preparing a backup. */
 export interface ClientConfigurationSelection {
   readonly requestedPath: string;
   readonly state: Stats | undefined;
-  /** Required by fx's trusted private profile. */
   readonly requiredMode?: 0o600;
 }
 
-/** The exact staged file retained through publication, verification and recovery. */
 export class ClientConfigurationPublication {
   private constructor(
     readonly path: string,
@@ -87,8 +90,6 @@ export class ClientConfigurationPublication {
     selection?: ClientConfigurationSelection,
   ): Promise<ClientConfigurationPublication> {
     const parent = await realpath(dirname(path));
-    // Retain the transaction owner's directory requirement through final-file
-    // publication rather than allowing basename/join to select a regular file.
     const destination =
       join(parent, basename(path)) + (path.endsWith(sep) ? sep : "");
     const input = await selectedConfiguration(destination, previous);
@@ -143,9 +144,9 @@ export class ClientConfigurationPublication {
       await staging.assertReadyForPublication(stagedPath);
       if (selection !== undefined)
         await assertRequestedConfigurationPath(path, selection.requestedPath);
-      await assertSelectedConfiguration(destination, input);
+      if (!(await publicationPathMatchesSelection(destination, input)))
+        throw new RegularFileChangedError(destination);
       if (input === undefined) {
-        // An exclusive link cannot overwrite a file created after absence was checked.
         try {
           await link(stagedPath, destination);
         } catch (cause: unknown) {
@@ -159,7 +160,6 @@ export class ClientConfigurationPublication {
           throw cause;
         }
       } else {
-        // The destination is explicit: rename never follows its final symlink.
         await rename(stagedPath, destination);
         staging.recordPublishedRename();
       }
@@ -176,17 +176,30 @@ export class ClientConfigurationPublication {
     }
   }
 
-  /** Keep all publication resources owned through the complete operation. */
   async verify<Value>(operation: () => Promise<Value>): Promise<Value> {
-    let outcome: RegularFileOperationOutcome<Value>;
+    const result = await this.verifyResult(async () => ok(await operation()));
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
+  async verifyResult<Value, Failure>(
+    operation: () => Promise<Result<Value, Failure>>,
+  ): Promise<Result<Value, Failure>> {
+    let result: Result<Value, Failure>;
     try {
-      outcome = { kind: "completed", value: await operation() };
+      result = await operation();
     } catch (cause: unknown) {
-      outcome = { kind: "failed", cause };
+      await releaseStaging(this.path, this.staging, this.cleanup, {
+        kind: "failed",
+        cause,
+      });
+      throw cause;
     }
+    const outcome: RegularFileOperationOutcome<Value> = result.ok
+      ? { kind: "completed", value: result.value }
+      : { kind: "failed", cause: result.error };
     await releaseStaging(this.path, this.staging, this.cleanup, outcome);
-    if (outcome.kind === "failed") throw outcome.cause;
-    return outcome.value;
+    return result;
   }
 
   async assertCurrent(readback: string): Promise<void> {
@@ -201,7 +214,6 @@ export class ClientConfigurationPublication {
       throw new RegularFileChangedError(this.path);
   }
 
-  /** State checks do not exclude a concurrent writer to the same inode. */
   async restore(original: string | undefined): Promise<void> {
     const handle = this.owner.handle;
     const before = await handle.stat();
@@ -236,8 +248,12 @@ export class ClientConfigurationPublication {
       position += bytesWritten;
     }
     await handle.truncate(bytes.length);
-    if (!sameRegularFileState(await handle.stat(), await lstat(this.path)))
+    const restored = await handle.stat();
+    if (!(await fileHandleMatchesBytes(handle, bytes)))
       throw new RegularFileChangedError(this.path);
+    await assertStableRegularFileIdentity(handle, this.path, restored, {
+      symlinks: "reject",
+    });
   }
 }
 
@@ -282,14 +298,10 @@ const assertRequestedConfigurationPath = async (
 ): Promise<void> => {
   const current = await resolveClientConfigTransactionPath(requestedPath);
   if (current === undefined)
-    throw new ConfigurationError(
+    throw new ClientConfigurationPathError(
       `Client configuration path could not be safely verified: ${requestedPath}`,
     );
   if (resolve(current) === resolve(path)) return;
-  // `path` is the canonical file selected for this transaction. A later
-  // retarget of a parent-directory alias keeps that file. A configuration
-  // symlink that now names another target, or a path whose parent is already
-  // canonical, still conflicts.
   if (await isParentAliasRetarget(requestedPath, path, current)) return;
   throw new RegularFileChangedError(path);
 };
@@ -304,8 +316,8 @@ const isParentAliasRetarget = async (
   try {
     requestedStats = await lstat(requestedPath);
   } catch (cause: unknown) {
-    if (isNodeErrorCode(cause, "ENOENT")) return false;
-    throw new ConfigurationError(
+    if (isEnoentError(cause)) return false;
+    throw new ClientConfigurationPathError(
       `Client configuration path could not be safely verified: ${requestedPath}`,
     );
   }
@@ -320,9 +332,6 @@ const isParentAliasRetarget = async (
   }
 };
 
-const isNodeErrorCode = (cause: unknown, code: string): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === code;
-
 const selectedConfiguration = async (
   path: string,
   previous: string | undefined,
@@ -333,33 +342,11 @@ const selectedConfiguration = async (
   try {
     selected = await readRegularFileTextSnapshot(path, { symlinks: "reject" });
   } catch (cause: unknown) {
-    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
-      throw cause;
+    if (!isEnoentError(cause)) throw cause;
   }
   if (selected?.text !== previous || selected?.state.ino === 0)
     throw new RegularFileChangedError(path);
   return selected?.state;
-};
-
-const assertSelectedConfiguration = async (
-  path: string,
-  selected: Stats | undefined,
-): Promise<void> => {
-  let current: Stats | undefined;
-  try {
-    current = await lstat(path);
-  } catch (cause: unknown) {
-    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
-      throw cause;
-  }
-  if (
-    selected === undefined
-      ? current !== undefined
-      : current === undefined ||
-        current.isSymbolicLink() ||
-        !sameRegularFileState(selected, current)
-  )
-    throw new RegularFileChangedError(path);
 };
 
 const releaseStaging = async <Value>(

@@ -2,7 +2,6 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -12,11 +11,9 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import {
-  assertRecoveryCleanup,
-  recoveryFixture,
-} from "../../fixtures/javascript-recovery/provider.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it
   .skipIf(process.platform !== "linux" || process.arch !== "x64")
@@ -33,19 +30,15 @@ it
         javascriptRecovery: fixture.provider,
       },
     );
-    const client = new Client(
-      { name: "recovery-contract", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "recovery-contract",
+      version: "1",
+    });
     onTestFinished(async () => {
       await client.close();
       await server.close();
       await session.close();
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const tools = await client.listTools();
     const advertised = tools.tools.find(
       (tool) => tool.name === "recover_javascript_sources",
@@ -90,7 +83,7 @@ it
       },
     });
     expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -115,19 +108,15 @@ it.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         javascriptRecovery: fixture.provider,
       },
     );
-    const client = new Client(
-      { name: "recovery-denied", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "recovery-denied",
+      version: "1",
+    });
     onTestFinished(async () => {
       await client.close();
       await server.close();
       await session.close();
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const result = await client.callTool({
       name: "recover_javascript_sources",
       arguments: { path: fixture.path, output_directory: fixture.output },

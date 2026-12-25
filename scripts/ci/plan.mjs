@@ -1,21 +1,73 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 
-import { gitRepository, planChanges } from "./change-plan.mjs";
-import { CI_FLAGS as flags } from "./scopes.mjs";
+import { planChanges } from "./change-plan.mjs";
+import { gitRepository } from "./git-repository.mjs";
+import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
+import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
 const plan = planChanges(
   {
     event: process.env.GITHUB_EVENT_NAME,
     full: process.env.CI_FULL === "true",
     skipFull: process.env.CI_SKIP_FULL === "true",
+    pushWarmOnly: process.env.CI_PUSH_WARM_ONLY === "true",
+    scheduleFast: process.env.CI_SCHEDULE_FAST === "true",
     base: process.env.BASE_SHA,
     head: process.env.HEAD_SHA,
+    commentMerge: process.env.CI_COMMENT_MERGE,
     baselineReason: process.env.BASELINE_REASON,
   },
   gitRepository(),
 );
-const { tier, matrix, reasons, testSelection, testShards } = plan;
+const {
+  tier,
+  matrix,
+  reasons,
+  testSelection,
+  testShards,
+  typedLintFiles,
+  windowsTestFiles,
+} = plan;
+// Candidate files are diagnostic only. Keep them out of the active selection
+// output shared by every test job and by the required gate.
+const { shadowFiles, ...activeSelection } = testSelection;
+let recordedShadow = false;
+if (
+  shadowFiles &&
+  process.env.CI_RECORD_TEST_SHADOW === "true" &&
+  process.env.GITHUB_SHA
+) {
+  try {
+    writeFileSync(
+      ".git/test-selection-shadow.json",
+      JSON.stringify({
+        version: 1,
+        sha: process.env.GITHUB_SHA,
+        files: shadowFiles,
+      }),
+      { flag: "wx" },
+    );
+    recordedShadow = true;
+  } catch (error) {
+    console.warn("Could not record the test selection prediction:", error);
+  }
+}
 const selected = Object.fromEntries(flags.map((flag) => [flag, plan[flag]]));
+const windowsCandidates =
+  windowsTestFiles.length > SELECTION_CAP
+    ? {
+        version: activeSelection.version,
+        mode: "full",
+        reason: "Windows test candidates exceed the selection cap",
+      }
+    : {
+        version: activeSelection.version,
+        mode: "selected",
+        reason: "Affected Windows test candidates",
+        files: windowsTestFiles,
+        shards: 1,
+      };
 if (process.env.GITHUB_OUTPUT)
   appendFileSync(
     process.env.GITHUB_OUTPUT,
@@ -23,9 +75,32 @@ if (process.env.GITHUB_OUTPUT)
       ...selected,
       tier,
       matrix: JSON.stringify(matrix),
-      test_selection: JSON.stringify(testSelection),
+      test_selection: JSON.stringify(activeSelection),
+      windows_test_candidates: windowsTestFiles.length
+        ? JSON.stringify(windowsCandidates)
+        : "",
+      confirm_apple_tests: plan.appleTestFiles.length > 0,
+      apple_test_selection: plan.appleTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Tests that may be gated to macOS",
+            files: plan.appleTestFiles,
+            shards: 1,
+          })
+        : "",
+      apple_suites: JSON.stringify(plan.appleSuites),
+      advertised_schema_checks: plan.advertisedSchemaChecks,
+      test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
+      test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
+      test_shard_job: testShardJob(
+        process.env.GITHUB_EVENT_NAME,
+        tier,
+        testSelection.mode,
+      ),
+      typed_lint_files: JSON.stringify(typedLintFiles),
     })
       .map(([key, value]) => `${key}=${value}\n`)
       .join(""),
@@ -33,6 +108,6 @@ if (process.env.GITHUB_OUTPUT)
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${testSelection.reason}\n`,
+    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.map(summaryTextLine).join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${summaryTextLine(testSelection.reason)}\n`,
   );
-console.log(JSON.stringify(plan));
+console.log(JSON.stringify({ ...plan, testSelection: activeSelection }));
