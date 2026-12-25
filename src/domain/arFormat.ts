@@ -125,6 +125,49 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   return name.includes(0) ? null : name;
 };
 
+const FIRST_MEMBER_DATA_OFFSET = AR_MAGIC.length + AR_HEADER_BYTES;
+
+const isDebianMarker = (
+  prefix: Uint8Array,
+  { name, size }: ArHeader,
+): boolean => {
+  if (name.kind === "short") return name.value === "debian-binary";
+  if (
+    name.kind !== "bsd-inline" ||
+    name.length > size ||
+    name.length > prefix.length - FIRST_MEMBER_DATA_OFFSET
+  )
+    return false;
+  const value = arInlineName(
+    Buffer.from(
+      prefix.buffer,
+      prefix.byteOffset + FIRST_MEMBER_DATA_OFFSET,
+      name.length,
+    ),
+  );
+  return value !== null && value.equals(Buffer.from("debian-binary"));
+};
+
+export const recognizeArPrefix = (
+  prefix: Uint8Array,
+):
+  | { readonly format: "ar" | "deb"; readonly hasMemberHeader: boolean }
+  | undefined => {
+  const kind = arArchiveKind(prefix);
+  if (kind === undefined) return undefined;
+  const parsed = readArHeader(
+    prefix.subarray(AR_MAGIC.length, FIRST_MEMBER_DATA_OFFSET),
+    kind,
+  );
+  return {
+    format:
+      kind === "regular" && parsed.ok && isDebianMarker(prefix, parsed.value)
+        ? "deb"
+        : "ar",
+    hasMemberHeader: parsed.ok,
+  };
+};
+
 export type ArMemberName = Result<
   string,
   "missing-table" | "reference" | "encoding"

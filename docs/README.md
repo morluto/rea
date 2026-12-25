@@ -165,6 +165,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
 - [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](guides/artifacts/anvil-regions.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)

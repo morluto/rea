@@ -53,6 +53,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasAnvilRegionHeader } from "./anvilRegion.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -71,10 +72,7 @@ import {
   UNITYFS_SIGNATURE,
 } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
-import {
-  hasMamSignature,
-  hasPrefetchSignature,
-} from "./windows/prefetchFormat.js";
+import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -89,12 +87,12 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
-import { arArchiveKind } from "./arFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import {
@@ -124,6 +122,7 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
   "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -334,10 +333,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasNsoMagic(prefix, fileSize)
       ? { state: "recognized", format: "nso" }
       : undefined,
-  ({ prefix, fileSize }) =>
-    hasNroMagic(prefix, fileSize)
-      ? { state: "recognized", format: "nro" }
-      : undefined,
+  ({ prefix, fileSize }) => {
+    if (!hasNroMagic(prefix, fileSize)) return undefined;
+    const ar = recognizeArPrefix(prefix);
+    return {
+      state: "recognized",
+      format: ar?.hasMemberHeader ? ar.format : "nro",
+    };
+  },
   ({ prefix, fileSize }) =>
     hasAndroidBootImageMagic(prefix) ||
     (fileSize < ANDROID_BOOT_MAGIC.length &&
@@ -417,10 +420,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
   when("fit", hasFitImagesNode),
-  when(
-    "windows-prefetch",
-    (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
-  ),
+  ({ prefix, fileSize }) =>
+    recognizesPrefetchCapture(prefix, fileSize)
+      ? { state: "recognized", format: "windows-prefetch" }
+      : undefined,
   ({ prefix, fileSize }) =>
     swfSignature(prefix) !== undefined ||
     truncatedSwfSignature(prefix, fileSize) !== undefined
@@ -453,6 +456,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "evtx" }
       : undefined,
   when("nettrace", hasNetTraceHeader),
+  when("windows-minidump", hasWindowsMinidumpSignature),
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
@@ -462,8 +466,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWindowsShortcutHeader(prefix, fileSize)
       ? { state: "recognized", format: "windows-shortcut" }
       : undefined,
-  when("deb", hasDebPackageHeader),
-  when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+  ({ prefix }) => {
+    const ar = recognizeArPrefix(prefix);
+    return ar === undefined
+      ? undefined
+      : { state: "recognized", format: ar.format };
+  },
   ({ prefix, fileSize }) =>
     hasDotnetResourcesHeader(prefix, fileSize)
       ? { state: "recognized", format: "dotnet-resources" }
@@ -526,6 +534,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) =>
     hasTarMarkerInShortFile(prefix, fileSize)
       ? { state: "recognized", format: "tar" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAnvilRegionHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "anvil-region" }
       : undefined,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 

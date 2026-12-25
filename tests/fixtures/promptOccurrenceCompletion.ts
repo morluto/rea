@@ -20,6 +20,7 @@ import { createServer } from "../../src/server/createServer.js";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
 
 const count = Number(process.argv[2]);
+const testCancellation = process.argv[3] === "cancel";
 const started = performance.now();
 const sha256 = "0".repeat(64);
 const root = artifactIdForContent(sha256);
@@ -126,6 +127,7 @@ const session = new BinarySession(
 const retained = session.recordEvidence(evidence);
 if (!retained.ok) throw retained.error;
 const server = createServer({ kind: "session", session }, { environment: {} });
+if (testCancellation) server.enableRequestTracking();
 const client = new Client(
   {
     name: "occurrence-completion-control",
@@ -137,12 +139,15 @@ const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 try {
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  const complete = async (value: string) =>
+  const complete = async (value: string, signal?: AbortSignal) =>
     (
-      await client.complete({
-        ref: { type: "ref/prompt", name: "compare_application_versions" },
-        argument: { name: "focus_occurrence_id", value },
-      })
+      await client.complete(
+        {
+          ref: { type: "ref/prompt", name: "compare_application_versions" },
+          argument: { name: "focus_occurrence_id", value },
+        },
+        signal === undefined ? {} : { signal },
+      )
     ).completion;
   const expected = occurrences
     .map(({ occurrence_id }) => occurrence_id)
@@ -153,6 +158,43 @@ try {
     total: expected.length,
     hasMore: expected.length > 100,
   });
+  let cancelledAfter = 0;
+  if (testCancellation) {
+    const controller = new AbortController();
+    const observedIds = new Set(expected);
+    const startsWith = String.prototype.startsWith;
+    String.prototype.startsWith = function (this: string, search, position) {
+      if (
+        typeof this === "string" &&
+        search === "occ_" &&
+        observedIds.has(this)
+      ) {
+        cancelledAfter += 1;
+        if (cancelledAfter === 1)
+          setImmediate(() =>
+            controller.abort(new Error("cancelled inventory completion")),
+          );
+      }
+      return startsWith.call(this, search, position);
+    };
+    try {
+      const outcome = await complete("OCC_", controller.signal).then(
+        () => "completed",
+        (cause: unknown) => cause,
+      );
+      await client.ping();
+      assert.equal(await server.drainRequests(), true);
+      assert.ok(
+        cancelledAfter > 0 && cancelledAfter < expected.length,
+        `cancelled scan visited ${cancelledAfter} of ${expected.length} candidates`,
+      );
+      assert.ok(outcome instanceof Error);
+      assert.match(outcome.message, /cancelled inventory completion/u);
+    } finally {
+      String.prototype.startsWith = startsWith;
+    }
+    assert.deepEqual(await complete("OCC_"), result);
+  }
   const last = expected.at(-1)!;
   assert.deepEqual(await complete(last), {
     values: [last],
@@ -169,6 +211,7 @@ try {
       values: result.values.length,
       total: result.total,
       hasMore: result.hasMore,
+      cancelled_after: cancelledAfter,
       elapsed_ms: performance.now() - started,
       cpu: process.cpuUsage(),
       process_peak_kib: process.resourceUsage().maxRSS,
