@@ -142,6 +142,10 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import {
+  anvilChunkMetadataSchema,
+  anvilRegionMetadataSchema,
+} from "./formatMetadata/anvilRegionMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
@@ -248,6 +252,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  anvilRegionMetadataSchema,
+  anvilChunkMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
   luaBytecodeMetadataSchema,
@@ -503,6 +509,10 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "anvil-region":
+    "Its table facts come from the region file's own bytes, which content comparison covers.",
+  "anvil-chunk":
+    "Coordinates and compression restate the entry's path, and its sector range is layout; the timestamp comes from the region file's table, which the file's content comparison covers.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",
