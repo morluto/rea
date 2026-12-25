@@ -16,10 +16,7 @@ import type {
   ExecutionOptions,
   RetainedResourceScope,
 } from "../../ports/AnalysisProvider.js";
-import {
-  type ArtifactResourceScope,
-  translateArtifactFailure,
-} from "../../resources/index.js";
+import { translateArtifactFailure } from "../../resources/index.js";
 import type { InspectArtifactDirectory } from "../../ports/artifacts/ArtifactDirectoryInspectionPort.js";
 import type { DirectAnalysisDependencies } from "../DirectAnalysisDependencies.js";
 import {
@@ -82,33 +79,17 @@ export const executeArtifactPathInspection = async (
         if (!opened.ok) return opened;
         return session.execute("inspect_artifact", parameters, options);
       },
-      (value, error) => {
-        retained?.retain(
-          {
-            close: async () => {
-              const closed = await session.close();
-              if (!closed.ok) throw closed.error;
-            },
-            cleanupResources: error.cleanupResources,
+      managedAnalysisCleanupFailure,
+      retained === undefined
+        ? undefined
+        : {
+            scope: retained,
+            resource: `artifact inspection session for ${path}`,
+            translateFailure: (cause) =>
+              translateArtifactFailure("inspect_artifact", path, cause),
           },
-          `artifact inspection session for ${path}`,
-        );
-        return managedAnalysisCleanupFailure(value, error);
-      },
     );
   });
-
-export const retainedInArtifactScope = (
-  scope: ArtifactResourceScope,
-): RetainedResourceScope => ({
-  retain: (owner, resource) =>
-    scope.retain({
-      kind: "lease",
-      resource,
-      lease: { release: () => owner.close() },
-    }),
-  run: (operation) => scope.run(operation),
-});
 
 export const inventoryArtifactPath = async (
   dependencies: ArtifactPathInspectionDependencies,
