@@ -78,6 +78,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "android-super-image",
   "ubi-image",
   "romfs",
+  "ext4",
   "intel-hex",
   "srec",
   "uf2",

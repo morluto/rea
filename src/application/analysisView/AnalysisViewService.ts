@@ -34,7 +34,7 @@ import { admitAnalysisViewParent } from "../../domain/analysisView/analysisViewP
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
 import {
   formatRecordPageSource,
-  prepareRankedArtifactOccurrencesProjector,
+  prepareArtifactOccurrencesProjector,
 } from "../../domain/analysisView/artifactInventoryView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
@@ -330,10 +330,12 @@ const projectInterruptibleAnalysisView = async (
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
-  const rankedInventory =
+  const scannedInventoryOccurrences =
     view.kind === "inventory" &&
     view.collection === "occurrences" &&
-    view.order_by !== undefined;
+    (view.order_by !== undefined ||
+      view.path_globs !== undefined ||
+      view.artifact_kinds !== undefined);
   if (
     signal === undefined ||
     (view.kind !== "evidence-json" &&
@@ -341,7 +343,7 @@ const projectInterruptibleAnalysisView = async (
       view.kind !== "javascript-fact-groups" &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
-      !rankedInventory)
+      !scannedInventoryOccurrences)
   )
     return projectReadyAnalysisView(input, lookup, budgetBytes);
   const projection = prepareAnalysisViewProjection(view);
@@ -360,7 +362,7 @@ const projectInterruptibleAnalysisView = async (
   if (signal.aborted) return cancelled();
   const steps =
     view.kind === "inventory"
-      ? prepareRankedArtifactOccurrencesProjector(viewParent, view)
+      ? prepareArtifactOccurrencesProjector(viewParent, view)
       : view.kind === "evidence-json"
         ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
         : view.kind === "javascript-facts" ||

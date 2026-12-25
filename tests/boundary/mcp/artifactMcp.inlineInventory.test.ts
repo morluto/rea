@@ -131,7 +131,7 @@ for (const rowBytes of [1_100_000, 6_000_000]) {
       const view = {
         kind: "inventory",
         collection: "occurrences",
-        logical_paths: paths,
+        path_globs: ["*.txt"],
         fields: ["logical_path", "source_path"],
         limit: 3,
       };
@@ -570,7 +570,7 @@ const assertOccurrencePages = async (
   });
 };
 
-const assertCancelledRankedOccurrencePage = async (
+const assertCancelledOccurrencePages = async (
   client: Client,
   session: ReturnType<typeof createTestBinarySession>,
   parent: Evidence,
@@ -578,7 +578,7 @@ const assertCancelledRankedOccurrencePage = async (
   largestSize: number,
   total: number,
 ) => {
-  const request = (filterByPath = true) => ({
+  const request = (filterByPath = true, ranked = true, offset = 0) => ({
     name: "inspect_analysis_view",
     arguments: {
       source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
@@ -586,7 +586,10 @@ const assertCancelledRankedOccurrencePage = async (
         kind: "inventory",
         collection: "occurrences",
         ...(filterByPath ? { path_globs: ["files/**"] } : {}),
-        order_by: { field: "declared_size", direction: "descending" },
+        ...(ranked
+          ? { order_by: { field: "declared_size", direction: "descending" } }
+          : {}),
+        offset,
         limit: 1,
       },
     },
@@ -595,6 +598,7 @@ const assertCancelledRankedOccurrencePage = async (
     session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
   for (const phase of [
     "filtered scan",
+    "unordered filter",
     "unfiltered admission",
     "rank",
   ] as const) {
@@ -613,23 +617,25 @@ const assertCancelledRankedOccurrencePage = async (
     const rank = vi.spyOn(canonicalOrdering, "sortedPrefix");
     const glob = vi.spyOn(inventoryPathGlob, "compileInventoryPathGlob");
     let visited = 0;
-    if (phase === "filtered scan") {
+    if (phase === "filtered scan" || phase === "unordered filter") {
       glob.mockImplementationOnce((pattern) => {
         const matches = compileGlob(pattern);
         return (path) => {
           visited += 1;
+          if (phase === "unordered filter" && visited === 1)
+            queueCancellation();
           return matches(path);
         };
       });
     }
-    if (phase !== "rank") {
+    if (phase === "filtered scan" || phase === "unfiltered admission") {
       resolve.mockImplementationOnce((...args) => {
         const result = originalResolve(...args);
         if (result.ok && result.value.evidence_id === parent.evidence_id)
           queueCancellation();
         return result;
       });
-    } else {
+    } else if (phase === "rank") {
       rank.mockImplementationOnce((...args) => {
         queueCancellation();
         return originalRank(...args);
@@ -642,9 +648,13 @@ const assertCancelledRankedOccurrencePage = async (
     const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
     try {
       const outcome = await client
-        .callTool(request(phase !== "unfiltered admission"), {
-          signal: controller.signal,
-        })
+        .callTool(
+          request(
+            phase !== "unfiltered admission",
+            phase !== "unordered filter",
+          ),
+          { signal: controller.signal },
+        )
         .then(
           () => "fulfilled",
           () => "rejected",
@@ -658,9 +668,9 @@ const assertCancelledRankedOccurrencePage = async (
       await reachedCancellation.promise;
       await observed.settled(
         new Promise<never>(() => undefined),
-        "cancelled ranked inventory page",
+        "cancelled inventory page",
       );
-      if (phase === "filtered scan") {
+      if (phase === "filtered scan" || phase === "unordered filter") {
         expect.soft(visited).toBeGreaterThan(0);
         expect.soft(visited).toBeLessThan(total);
       }
@@ -668,7 +678,7 @@ const assertCancelledRankedOccurrencePage = async (
         .soft(
           {
             rankings: rank.mock.calls.length,
-            pagesSelected: selectPage.mock.calls.length,
+            synchronousPages: selectPage.mock.calls.length,
             outcome,
             replyCount: observed.replies.length,
             records: recordIds(),
@@ -677,7 +687,7 @@ const assertCancelledRankedOccurrencePage = async (
         )
         .toEqual({
           rankings: phase === "rank" ? 1 : 0,
-          pagesSelected: 0,
+          synchronousPages: 0,
           outcome: "rejected",
           replyCount: 0,
           records: originalRecords,
@@ -695,6 +705,20 @@ const assertCancelledRankedOccurrencePage = async (
     }
   }
   await expect(client.ping()).resolves.toEqual({});
+  const unorderedControl = await client.callTool(request(true, false));
+  const unorderedPage = parseEvidence(unorderedControl.structuredContent);
+  expect(unorderedPage.normalized_result).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+    items: [{ logical_path: "files/0.txt", declared_size: 6 }],
+    coverage: { examined: 1, total, next_offset: 1 },
+  });
+  const nextUnordered = await client.callTool(request(true, false, 1));
+  expect(
+    parseEvidence(nextUnordered.structuredContent).normalized_result,
+  ).toMatchObject({
+    items: [{ logical_path: "files/1.txt", declared_size: 6 }],
+    coverage: { examined: 1, total, next_offset: 2 },
+  });
   const control = await client.callTool(request());
   const retainedPage = parseEvidence(control.structuredContent);
   expect(retainedPage.normalized_result).toMatchObject({
@@ -786,7 +810,7 @@ mcpTest(
     });
     expect(summary.evidence.evidence_links).toEqual([parent.evidence_id]);
     await assertOccurrencePages(readView, graph.occurrences);
-    await assertCancelledRankedOccurrencePage(
+    await assertCancelledOccurrencePages(
       client,
       session,
       parent,

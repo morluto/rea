@@ -1787,3 +1787,54 @@ it("does not let a guarded table leave its conditional or consume the next case"
   ])
     expect(infer(code).status).not.toBe("inferred");
 });
+
+const guardedTail = (last: number[], shift = 0) => {
+  const tail = condition(last);
+  return [
+    0xd1,
+    ...table(8, 14),
+    0x27,
+    0x48,
+    ...jump(tail.length + shift),
+    ...tail,
+  ];
+};
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+] as const)(
+  "closes the last case at the enclosing guard after an earlier return %#",
+  (last, statement) => {
+    const body = guardedTail([...last]);
+    expect(infer([...condition(body), 0xd1, 0x48])).toEqual({
+      status: "inferred",
+      source: [
+        "if (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      return false;",
+        "    case 0:",
+        "      if (arg1) {",
+        "        " + statement,
+        "      }",
+        "  }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("requires independent agreement on the end of a guarded final case", () => {
+  const last = [0x26, 0x48];
+  const body = guardedTail(last);
+  for (const code of [
+    condition(guardedTail(last, -1)),
+    condition(guardedTail(last, 1)),
+    condition([...body, 0xc2, 1]),
+    body,
+    condition(guardedTail([0xd1])),
+  ])
+    expect(infer([...code, 0xd1, 0x48]).status).not.toBe("inferred");
+});

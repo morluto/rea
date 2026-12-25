@@ -362,6 +362,13 @@ to slot 0 is local. A zero in the parameter table still means the argument
 has no assigned register. REA skips the listing if a generated name
 would hide a parameter. In SWF 6, this includes names that differ
 only by case, such as `Register2` and `register2`.
+
+If the active constant pool already contains `register2`, REA names
+the new function register `register2_`. This keeps a loop key called
+`register2` separate from a counter in slot 2. The name stays with the
+register if the pool changes. If a parameter or variable also uses the
+alternate name, reconstruction stops.
+
 A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
@@ -981,6 +988,9 @@ after a return can confirm that boundary but cannot set it.
 A condition inside a case can also guard a second switch. Its last
 label and exit must fit inside the condition. The outer case can then
 continue with statements that run whether the condition holds or not.
+When the last case ends in another condition, REA can close both
+conditions at one instruction if an earlier jump after a return points
+there too. A jump after a return alone does not establish the exit.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.

@@ -549,7 +549,11 @@ export class Avm2Branches {
         this.#switch = this.#switch.breakTo(input, target);
         return;
       }
-      this.#switch.checkBranch(input, target);
+      this.#switch.checkBranch(
+        input,
+        target,
+        parent || this.#guardJoin ? undefined : this.#arms.at(-1)?.end,
+      );
     }
     if (loop?.body !== undefined) {
       if (input.offset > loop.end) throw new ScriptStop("malformed", loop.end);

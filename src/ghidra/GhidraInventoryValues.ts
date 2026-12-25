@@ -5,6 +5,7 @@ import {
 import { GHIDRA_INVENTORY_OPERATIONS } from "./GhidraInventoryOperations.js";
 import { exportBodyMetadataSchema } from "../domain/native/nativeOperationFacts.js";
 import { nativeSearchFields } from "../domain/native/nativeSearch.js";
+import { nativeStringLayoutSchema } from "../domain/native/nativeString.js";
 import { nativeSymbolMetadataSchema } from "../domain/native/nativeSymbol.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
 import {
@@ -254,8 +255,10 @@ export const ghidraProcedureIdentitySchema =
 const stringFacts = z
   .object({
     encoding: z.string().min(1),
+    encoding_status: z.literal("inferred").exactOptional(),
     termination: z.enum(["missing", "present_or_not_required"]),
     byte_length: z.int().min(0),
+    layout: nativeStringLayoutSchema.exactOptional(),
   })
   .strict();
 const baseItem = {

@@ -15,7 +15,8 @@ import {
   parseIso9660DirectoryExtent,
   type Iso9660DirectoryStep,
 } from "./iso9660Structures.js";
-import { groupIso9660Members, iso9660PathSegment } from "./iso9660Members.js";
+import { imagePathSegment } from "../imagePathSegment.js";
+import { groupIso9660Members } from "./iso9660Members.js";
 
 const directoryLink = (block: number) => ({
   extentLocation: block,
@@ -690,7 +691,7 @@ it("renames unsafe identifiers deterministically and keeps names unique", () => 
   const used = new Set<string>();
   expect(
     ["a", "..", "a", "x/y", "", "nul\0", "a-2", "é"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "a", renamed: false },
@@ -708,7 +709,7 @@ it("keeps identifiers whose percent escapes are ordinary name characters", () =>
   const used = new Set<string>();
   expect(
     ["report%2F2024.txt", "v1%2e0.txt", "a%5Cb", "a\\b"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "report%2F2024.txt", renamed: false },
