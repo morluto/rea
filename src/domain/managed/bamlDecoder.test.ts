@@ -330,7 +330,7 @@ it.each(["inline", "deferred"])(
   },
 );
 
-it("does not report an element inside a key's property as a positional argument", () => {
+it("names the property of an element inside a dictionary key", () => {
   const document = decode(
     bamlDocument(
       baml.attributeInfo(
@@ -349,7 +349,9 @@ it("does not report an element inside a key's property as a positional argument"
       baml.elementEnd(),
     ),
   );
-  expect(document.elements[0]?.key).toBe("{ComponentResourceKey}");
+  expect(document.elements[0]?.key).toBe(
+    "{ComponentResourceKey TypeInTargetAssembly={x:Type}}",
+  );
 });
 
 const inConstructor = (...records: Buffer[]) => [
@@ -363,11 +365,31 @@ const COMPONENT_KEY = [
   baml.elementEnd(),
 ];
 const RESOURCE_KEY = 7;
+const TARGET_ASSEMBLY = 8;
+const targetAssemblyInfo = baml.attributeInfo(
+  TARGET_ASSEMBLY,
+  knownType("System.Windows.ComponentResourceKey"),
+  0,
+  "TypeInTargetAssembly",
+);
 const RESOURCE_KEY_FORMS = [
   {
     form: "a nested key",
     records: inConstructor(...COMPONENT_KEY),
     key: "{ComponentResourceKey local:Theme, Accent}",
+  },
+  {
+    form: "a nested key with a property element",
+    records: inConstructor(
+      baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+      baml.complexStart(TARGET_ASSEMBLY),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      ...inConstructor(baml.text("local:Theme")),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+    key: "{ComponentResourceKey TypeInTargetAssembly={x:Type local:Theme}}",
   },
   {
     form: "a ResourceKey property",
@@ -395,6 +417,7 @@ it.each(
   const document = decode(
     bamlDocument(
       baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+      targetAssemblyInfo,
       baml.elementStart(knownType("System.Windows.Controls.Button")),
       baml.complexStart(knownProperty("Control.Background")),
       baml.elementStart(extension),
@@ -419,6 +442,7 @@ it.each(RESOURCE_KEY_FORMS)(
       bamlDocument(
         baml.stringInfo(0, "First"),
         baml.attributeInfo(RESOURCE_KEY, extension, 0, "ResourceKey"),
+        targetAssemblyInfo,
         baml.elementStart(knownType("System.Windows.ResourceDictionary")),
         baml.deferable(
           baml.keyString(0, 0),
@@ -456,6 +480,56 @@ it.each(RESOURCE_KEY_FORMS)(
     expect(document.coverage.status).toBe("complete");
   },
 );
+
+it("resolves a static resource between two values from the key before it", () => {
+  const brush = knownType("System.Windows.Media.SolidColorBrush");
+  const value = Buffer.concat([baml.elementStart(brush), baml.elementEnd()]);
+  const alias = baml.staticResourceId(0);
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.stringInfo(1, "Second"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.optimizedStaticResource(0, 0),
+        baml.keyString(1, value.length + alias.length),
+        baml.optimizedStaticResource(0, 1),
+        value,
+        alias,
+        value,
+        alias,
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[0]?.content).toEqual([
+    "{StaticResource First}",
+    "{StaticResource Second}",
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it("explains a system resource key shown as content", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "First"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.optimizedStaticResource(2, -5),
+        baml.elementStart(knownType("System.Windows.Controls.Button")),
+        baml.staticResourceId(0),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements[1]?.content).toEqual([
+    "{StaticResource {x:Static SystemResourceKey#5}}",
+  ]);
+  expect(document.limitations.join(" ")).toContain("system resource keys");
+});
 
 it("reports a static resource index that no key declares", () => {
   const document = decode(

@@ -103,6 +103,7 @@ const knownTypeId = (fullName: string): number => {
 };
 const KNOWN = {
   binding: knownTypeId("System.Windows.Data.Binding"),
+  componentResourceKey: knownTypeId("System.Windows.ComponentResourceKey"),
   dynamicResource: knownTypeId("System.Windows.DynamicResourceExtension"),
   staticResource: knownTypeId("System.Windows.StaticResourceExtension"),
   templateBinding: knownTypeId("System.Windows.TemplateBindingExtension"),
@@ -207,6 +208,7 @@ type Frame =
       readonly element: BamlElement;
       readonly statics: readonly string[] | null;
       readonly arguments: string[];
+      readonly propertyElements: string[];
     }
   | { readonly kind: "property"; readonly name: string }
   | { readonly kind: "constructor" };
@@ -221,8 +223,10 @@ interface KeyEntry {
 interface DeferredSection {
   readonly end: number;
   readonly keys: KeyEntry[];
+  readonly parentDepth: number;
   keyDepth: number;
   values: Map<number, KeyEntry> | null;
+  current: KeyEntry | null;
 }
 
 export const decodeBaml = (
@@ -399,7 +403,12 @@ export const decodeBaml = (
     references.push({ element: element.index, property, kind, key });
   };
   const staticResource = (index: number): string => {
-    const key = currentElement()?.statics?.[index];
+    const section = deferred.at(-1);
+    const statics =
+      section?.parentDepth === elementFrames.length
+        ? section.current?.statics
+        : currentElement()?.statics;
+    const key = statics?.[index];
     if (key === undefined) unresolved.add(`static resource ${String(index)}`);
     return key ?? `#staticResource${String(index)}`;
   };
@@ -427,7 +436,8 @@ export const decodeBaml = (
         { offset: recordStart },
       );
     const parent = currentElement();
-    const value = deferred.at(-1)?.values?.get(recordStart);
+    const section = deferred.at(-1);
+    const value = section?.values?.get(recordStart);
     const element: BamlElement = {
       index: elements.length,
       parent: parent?.element.index ?? null,
@@ -442,7 +452,10 @@ export const decodeBaml = (
       properties: [],
       content: [],
     };
-    if (value !== undefined) value.attached = true;
+    if (section !== undefined && value !== undefined) {
+      value.attached = true;
+      section.current = value;
+    }
     bindingTargets.push(
       parent !== undefined && BINDING_CONTAINERS.has(parent.element.type)
         ? (bindingTargets[parent.element.index] ?? null)
@@ -455,6 +468,7 @@ export const decodeBaml = (
       element,
       statics: value?.statics ?? parent?.statics ?? null,
       arguments: [],
+      propertyElements: [],
     };
     frames.push(frame);
     elementFrames.push(frame);
@@ -466,6 +480,7 @@ export const decodeBaml = (
       ...element.properties.map(
         ({ property, value }) => `${shortName(property)}=${value ?? "?"}`,
       ),
+      ...frame.propertyElements,
     ];
     const type = shortName(element.type).replace(/Extension$/u, "");
     return `{${type === "Type" ? "x:Type" : type === "Static" ? "x:Static" : type}${args.length > 0 ? ` ${args.join(", ")}` : ""}}`;
@@ -494,13 +509,23 @@ export const decodeBaml = (
     const frame = frames.pop() as ElementFrame;
     elementFrames.pop();
     const { element } = frame;
+    const owner = currentElement();
+    const property = currentProperty();
     if (
       frames.at(-1)?.kind === "constructor" ||
-      RESOURCE_KEY_PROPERTIES.has(currentProperty() ?? "")
+      (property !== null && RESOURCE_KEY_PROPERTIES.has(property))
     ) {
       const argument = extensionText(frame);
       charge(argument);
-      currentElement()?.arguments.push(argument);
+      owner?.arguments.push(argument);
+    } else if (
+      property !== null &&
+      (owner?.element.role === "key" ||
+        owner?.element.type === typeName(-KNOWN.componentResourceKey))
+    ) {
+      const argument = `${shortName(property)}=${extensionText(frame)}`;
+      charge(argument);
+      owner.propertyElements.push(argument);
     }
     if (element.role === "key") {
       const section = keySection();
@@ -841,7 +866,14 @@ export const decodeBaml = (
             "Deferred content extends past its document or enclosing section",
             { offset: recordStart, field: recordName },
           );
-        deferred.push({ end: sectionEnd, keys: [], keyDepth: 0, values: null });
+        deferred.push({
+          end: sectionEnd,
+          keys: [],
+          parentDepth: elementFrames.length,
+          keyDepth: 0,
+          values: null,
+          current: null,
+        });
         break;
       }
       case RECORD.PropertyComplexStart:
@@ -1075,9 +1107,9 @@ export const decodeBaml = (
     limitations.push(
       `${String(undecodedCustomValues)} binary-serialized value(s), such as path geometry or point collections, are named by serializer and not decoded.`,
     );
-  const systemKeys = elements.some(({ properties }) =>
-    properties.some(
-      ({ value }) => value?.includes("SystemResourceKey#") === true,
+  const systemKeys = elements.some(({ properties, content }) =>
+    [...properties.map(({ value }) => value), ...content].some(
+      (value) => value?.includes("SystemResourceKey#") === true,
     ),
   );
   if (systemKeys)
