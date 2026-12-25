@@ -58,7 +58,8 @@ class PrivateDaclTrusteeVerifier {
               formatPrivateDaclTrusteeReadback(
                   "Private root DACL allows inheritance", readback_)};
     }
-    if (readback_.aceCount != 2) {
+    const bool coalescedSystem = readback_.tokenUserEqualsSystem && readback_.aceCount == 1;
+    if (readback_.aceCount != 2 && !coalescedSystem) {
       return {false, kPrivateDaclAccessDenied,
               formatPrivateDaclTrusteeReadback("Private DACL contains unexpected trustees",
                                                readback_)};

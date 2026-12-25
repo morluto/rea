@@ -93,3 +93,61 @@ it.each([
 ] as const)("declines unsafe enumerations %#", (code, status) =>
   expect(infer(code)).toMatchObject({ status }),
 );
+
+it.each([
+  [[0xd7, 0xd3], "item = AVM2.hasnext2(obj, pos);\nreturn item;"],
+  [
+    [0x76, 0xd7, 0xd3],
+    "item = Boolean(AVM2.hasnext2(obj, pos));\nreturn item;",
+  ],
+  [
+    [0x81, 0x63, 4, 0x62, 4],
+    "var local4 = Boolean(AVM2.hasnext2(obj, pos));\nreturn local4;",
+  ],
+  [
+    [0x76, 0x63, 5, 0xd2],
+    "var local5 = Boolean(AVM2.hasnext2(obj, pos));\nreturn pos;",
+  ],
+  [[0x63, 4, 0xd1], "var local4 = AVM2.hasnext2(obj, pos);\nreturn obj;"],
+] as const)(
+  "stores the enumeration result before the next local read %#",
+  (instructions, source) => {
+    const code = [0x32, 1, 2, ...instructions, 0x48];
+    expect(infer(code)).toEqual({ status: "inferred", source });
+    expect(infer(code, "obj", Buffer.byteLength(source) - 1)).toMatchObject({
+      status: "limited",
+    });
+  },
+);
+
+it.each([
+  [[0x32, 1, 2, 0x76, 0xd1, 0xa0, 0x48], "unsupported"],
+  [[0x32, 1, 2, 0x76, 0x63], "malformed"],
+  [[0x32, 1, 2, 0x63, 6, 0x47], "malformed"],
+  [[0x32, 1, 2, 0x63, 0, 0x47], "unsupported"],
+] as const)(
+  "checks the consumer of a stored enumeration result %#",
+  (code, status) => {
+    expect(infer(code)).toMatchObject({ status });
+  },
+);
+
+it("does not hide a shadowed Boolean conversion in the listing", () => {
+  expect(infer([0x32, 1, 2, 0x76, 0xd7, 0xd3, 0x48], "Boolean")).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it("keeps Boolean conversions in enumeration tests and returns", () => {
+  expect(infer([0x32, 1, 2, 0x76, 0x48])).toEqual({
+    status: "inferred",
+    source: "return Boolean(AVM2.hasnext2(obj, pos));",
+  });
+  expect(
+    infer([0x32, 1, 2, 0x81, 0x12, 2, 0, 0, 0xd3, 0x48, 0xd2, 0x48]),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "if (Boolean(AVM2.hasnext2(obj, pos))) {\n  return item;\n}\nreturn pos;",
+  });
+});

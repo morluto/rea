@@ -96,10 +96,12 @@ export const ownedCommandResources = (
   `process-group:${ownership.processGroupId}`,
 ];
 
+export type OwnedCommandStdin = "pipe" | "closed-pipe" | Buffer;
+
 interface OwnedCommandLimits {
   readonly diagnosticBytes: ProcessDiagnosticBudget;
   readonly runtime?: ManagedRuntime;
-  readonly stdin?: "pipe" | "closed-pipe";
+  readonly stdin?: OwnedCommandStdin;
   readonly acceptNonZeroExit?: boolean;
   readonly observeCompleted?: (snapshot: ProviderProcessSnapshot) => void;
   readonly stdout?: Writable;
@@ -374,8 +376,8 @@ const collectOwnedCommand = async (
   });
   let inputFailure: CommandProcessFailure | undefined;
   const inputCompleted =
-    limits.stdin === "closed-pipe"
-      ? finishCommandInput(launched.process.stdin, (cause) => {
+    limits.stdin === "closed-pipe" || Buffer.isBuffer(limits.stdin)
+      ? finishCommandInput(launched.process.stdin, limits.stdin, (cause) => {
           inputFailure ??= {
             cause,
             message: `stdin stream failed: ${errorMessage(cause)}`,
@@ -567,6 +569,7 @@ const collectOwnedCommand = async (
 
 const finishCommandInput = (
   input: Writable | null | undefined,
+  payload: "closed-pipe" | Buffer,
   failed: (cause: unknown) => void,
 ): Promise<void> => {
   if (input === null || input === undefined) {
@@ -586,7 +589,8 @@ const finishCommandInput = (
       else resolve();
     });
     try {
-      input.end();
+      if (payload === "closed-pipe") input.end();
+      else input.end(payload);
     } catch (cause: unknown) {
       failure(cause);
     }
