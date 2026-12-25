@@ -7,6 +7,11 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const { createCommands } = vi.hoisted(() => ({ createCommands: vi.fn() }));
 
+vi.mock("node:os", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:os")>()),
+  platform: () => "win32",
+}));
+
 vi.mock("../../scripts/lib/verify-commands.mjs", () => ({
   createVerifierCommands: createCommands,
 }));
@@ -35,9 +40,7 @@ async function runPortableVerifier() {
   const fixture = await VerifierFixture.open({ parent, private: false });
   const open = vi.spyOn(VerifierFixture, "open").mockResolvedValueOnce(fixture);
   const argv = process.argv;
-  const platform = process.platform;
   process.argv = [...argv.slice(0, 2), "--directory", directory];
-  Object.defineProperty(process, "platform", { value: "win32" });
   vi.stubEnv("SystemRoot", parent);
   try {
     const failure: unknown =
@@ -49,7 +52,6 @@ async function runPortableVerifier() {
   } finally {
     open.mockRestore();
     process.argv = argv;
-    Object.defineProperty(process, "platform", { value: platform });
     vi.unstubAllEnvs();
   }
 }

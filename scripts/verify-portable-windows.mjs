@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -28,7 +29,7 @@ const { values } = parseArgs({
     "localhost-directory": { type: "string" },
   },
 });
-if (process.platform !== "win32" || !values.directory)
+if (platform() !== "win32" || !values.directory)
   throw new Error("Use --directory <extracted portable directory> on Windows.");
 const directory = resolve(values.directory);
 const pinnedDeliveryBudgetBytes = 20_480;
