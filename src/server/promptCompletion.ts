@@ -6,7 +6,10 @@ import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { Evidence } from "../domain/evidence.js";
 import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
+import type {
+  AnalysisOperationPort,
+  AnalysisExecution,
+} from "../ports/AnalysisProvider.js";
 import {
   matchesProcessCaptureWorkflow,
   parseProcessCaptureEvidence,
@@ -46,44 +49,79 @@ export const createPromptCompletionSource = (
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
-      return session?.listUnresolvedUnknownIds(prefix) ?? [];
+      return (
+        session?.listUnresolvedUnknownIds(prefix, currentMcpRequestSignal()) ??
+        []
+      );
     if (kind === "manifest" || kind === "occurrence")
       return inventoryCandidates(kind, session, prefix);
     const prefixIsAscii = isAscii(prefix);
     const matchesPrefix = (candidate: string) =>
       candidate.length > 0 &&
       matchesCompletionPrefix(candidate, prefix, prefixIsAscii);
-    if (kind === "procedure")
-      return procedureMatches(
+    if (kind === "procedure" || kind === "document")
+      return inventoryMatches(
         analysis,
         session,
-        context?.arguments?.document,
+        { kind, document: context?.arguments?.document },
         matchesPrefix,
       );
-    if (kind === "document")
-      return documentMatches(analysis, session, matchesPrefix);
     const candidates = await providerCandidates(session);
     return uniqueSorted(candidates.filter(matchesPrefix));
   },
 });
 
-const documentMatches = async (
+const inventoryMatches = async (
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
+  {
+    kind,
+    document,
+  }: {
+    readonly kind: "document" | "procedure";
+    readonly document: string | undefined;
+  },
   matchesPrefix: (candidate: string) => boolean,
 ): Promise<readonly string[]> => {
   const signal = currentMcpRequestSignal();
-  const result = await completionInventoryLookup(
-    analysis,
-    session,
-    "list_documents",
-    {},
-  );
-  if (isAborted(signal) || !result?.ok || !Array.isArray(result.value.result))
-    return [];
+  if (isAborted(signal)) return [];
+  const [operation, match] =
+    kind === "document"
+      ? (["list_documents", documentMatches] as const)
+      : (["list_procedures", procedureMatches] as const);
+  const input: Readonly<Record<string, JsonValue>> =
+    kind === "procedure" && document !== undefined && document.length > 0
+      ? { document }
+      : {};
+  const options = signal === undefined ? {} : { signal };
+  const project = async (
+    execution: AnalysisExecution,
+    activeSignal: AbortSignal | undefined,
+  ) => {
+    const rows = execution.result;
+    if (isAborted(activeSignal) || !Array.isArray(rows)) return [];
+    return match(rows, matchesPrefix, activeSignal);
+  };
+  if (session !== undefined) {
+    const result = await session.withReadyProviderResult(
+      operation,
+      input,
+      project,
+      options,
+    );
+    return result?.ok ? result.value : [];
+  }
+  const result = await analysis.execute(operation, input, options);
+  return result.ok ? project(result.value, signal) : [];
+};
+const documentMatches = async (
+  rows: readonly unknown[],
+  matchesPrefix: (candidate: string) => boolean,
+  signal: AbortSignal | undefined,
+): Promise<readonly string[]> => {
   const matches: string[] = [];
   let scanned = 0;
-  for (const document of result.value.result) {
+  for (const document of rows) {
     if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
       await yieldToEventLoop();
       if (isAborted(signal)) return [];
@@ -95,27 +133,15 @@ const documentMatches = async (
 };
 
 const procedureMatches = async (
-  analysis: AnalysisOperationPort,
-  session: BinarySessionPort | undefined,
-  document: string | undefined,
+  rows: readonly unknown[],
   matchesPrefix: (candidate: string) => boolean,
+  signal: AbortSignal | undefined,
 ): Promise<readonly string[]> => {
-  const signal = currentMcpRequestSignal();
-  const input =
-    document === undefined || document.length === 0 ? {} : { document };
-  const result = await completionInventoryLookup(
-    analysis,
-    session,
-    "list_procedures",
-    input,
-  );
-  if (!result?.ok || !Array.isArray(result.value.result)) return [];
-
   const addresses = new Set<string>();
   const addressByName = new Map<string, string | null>();
   const matches: string[] = [];
   let scanned = 0;
-  for (const row of result.value.result) {
+  for (const row of rows) {
     if (signal !== undefined && ++scanned % COMPLETION_SCAN_BATCH_SIZE === 0) {
       await yieldToEventLoop();
       if (isAborted(signal)) return [];
@@ -141,21 +167,6 @@ const procedureMatches = async (
     if (address !== null && matchesPrefix(name)) matches.push(name);
   }
   return uniqueSorted(matches);
-};
-
-const completionInventoryLookup = async (
-  analysis: AnalysisOperationPort,
-  session: BinarySessionPort | undefined,
-  operation: "list_documents" | "list_procedures",
-  parameters: Readonly<Record<string, JsonValue>>,
-) => {
-  const signal = currentMcpRequestSignal();
-  const options = signal === undefined ? {} : { signal };
-  const result =
-    session === undefined
-      ? await analysis.execute(operation, parameters, options)
-      : await session.executeIfProviderReady(operation, parameters, options);
-  return isAborted(signal) ? undefined : result;
 };
 
 const providerCandidates = async (

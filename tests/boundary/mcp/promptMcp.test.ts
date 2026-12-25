@@ -799,30 +799,76 @@ it.each(["replacement", "shutdown"])(
   },
 );
 
+const completionInventory = (
+  kind: "procedure" | "document",
+  onScan?: () => void,
+) => {
+  const lastName = `last-${kind}`;
+  const readLastName = vi.fn(() => lastName);
+  const names = Array.from({ length: 6_000 }, (_, index) => `${kind}-${index}`);
+  if (onScan !== undefined)
+    Object.defineProperty(names, 0, {
+      get() {
+        onScan();
+        return `${kind}-0`;
+      },
+    });
+  Object.defineProperty(names, names.length - 1, { get: readLastName });
+  const inventory = ok({
+    ...createAnalysisExecution([], createFixtureProviderIdentity()),
+    result:
+      kind === "document"
+        ? names
+        : Array.from({ length: names.length }, (_, index) => ({
+            address: `0x${index.toString(16)}`,
+            get value() {
+              return names[index]!;
+            },
+          })),
+  });
+  return { inventory, lastName, readLastName };
+};
 describe("guided prompt completion lifecycle", () => {
+  it.each(["procedure", "document"] as const)(
+    "discards %s suggestions when the target closes during the inventory scan",
+    async (kind) => {
+      const directory = await createTestTempDirectory("rea-completion-close-");
+      const target = join(directory, "target.hop");
+      await writeFile(target, "fixture target");
+      let closing: ReturnType<Client["callTool"]> | undefined;
+      const { inventory, lastName, readLastName } = completionInventory(
+        kind,
+        () => {
+          closing ??= client.callTool({ name: "close_binary", arguments: {} });
+        },
+      );
+      const { client } = await createWarmCompletionFixture(inventory);
+      const opened = await client.callTool({
+        name: "open_binary",
+        arguments: { path: target },
+      });
+      expect(opened.isError).not.toBe(true);
+      const warmed = await client.callTool({
+        name: "list_documents",
+        arguments: {},
+      });
+      expect(warmed.isError).not.toBe(true);
+      await withVerifierCleanup(async () => {
+        const suggestions = await complete(client, kind, lastName);
+        expect(closing).toBeDefined();
+        expect((await closing)?.isError).not.toBe(true);
+        expect(suggestions).toEqual([]);
+        expect(readLastName).not.toHaveBeenCalled();
+        expect(await complete(client, kind, "")).toEqual([]);
+      }, [() => Promise.allSettled(closing === undefined ? [] : [closing])]);
+    },
+  );
+
   it.each(["procedure", "document"] as const)(
     "cancels a %s completion after the provider returns its inventory",
     async (kind) => {
       const controller = new AbortController();
-      const lastName = `last-${kind}`;
-      const readLastName = vi.fn(() => lastName);
-      const names = Array.from(
-        { length: 6_000 },
-        (_, index) => `${kind}-${index}`,
-      );
-      Object.defineProperty(names, names.length - 1, { get: readLastName });
-      const inventory = ok({
-        ...createAnalysisExecution([], createFixtureProviderIdentity()),
-        result:
-          kind === "document"
-            ? names
-            : Array.from({ length: names.length }, (_, index) => ({
-                address: `0x${index.toString(16)}`,
-                get value() {
-                  return names[index]!;
-                },
-              })),
-      });
+      const { lastName, readLastName, inventory } = completionInventory(kind);
       let cancellation: NodeJS.Immediate | undefined;
       const server = new EvidenceMcpServer(
         { name: `${kind}-completion-cancellation`, version: "1" },
@@ -1016,7 +1062,9 @@ describe("guided prompt completion lifecycle", () => {
   });
 });
 
-const createWarmCompletionFixture = async () => {
+const createWarmCompletionFixture = async (
+  inventory?: ReturnType<typeof completionInventory>["inventory"],
+) => {
   const identity = {
     id: "deep-fixture",
     name: "Deep fixture provider",
@@ -1061,6 +1109,7 @@ const createWarmCompletionFixture = async () => {
             (operation !== "list_documents" && operation !== "list_procedures")
           )
             return Promise.resolve(undefined);
+          if (inventory !== undefined) return Promise.resolve(inventory);
           const gate = completionGate;
           if (gate === undefined)
             return Promise.resolve(
