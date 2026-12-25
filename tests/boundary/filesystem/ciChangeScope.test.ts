@@ -1948,6 +1948,10 @@ it.each([
     { code: true, runtime: true, package: true },
   ],
   ["src/domain/native/functionBody.test.ts", { code: true, package: false }],
+  [
+    "src/domain/native/readBinaryContainer.ts",
+    { package: true, go_binary: true },
+  ],
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -2830,6 +2834,17 @@ it("runs the browser request journey in the real browser lane", async () => {
   expect(commands).toContain("dbus-run-session -- npm run verify:browser");
   expect(commands).toContain(
     "dbus-run-session -- node scripts/verify-browser-request.mjs",
+  );
+});
+
+it("runs JVM source verification when the retained MCP summary owner changes", async () => {
+  const workflow = z
+    .object({
+      on: z.object({ pull_request: z.object({ paths: z.array(z.string()) }) }),
+    })
+    .parse(await workflowFile("real-jvm-source.yml"));
+  expect(workflow.on.pull_request.paths).toContain(
+    "src/application/analysisView/AnalysisViewService.ts",
   );
 });
 

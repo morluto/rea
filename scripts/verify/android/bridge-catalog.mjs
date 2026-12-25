@@ -3,8 +3,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createVerifierCommands } from "../../lib/verify-commands.mjs";
 
 const STDERR_TAIL_BYTES = 64 * 1024;
+const EOF_EXIT_MS = 60_000;
 
 const expectedInputs = {
   list_classes: {
@@ -125,5 +127,30 @@ export const verifyAndroidBridgeCatalog = async ({
   } finally {
     await client.close();
     await transport.close();
+  }
+};
+
+export const verifyAndroidBridgeEarlyEof = async ({
+  java,
+  jar,
+  bridge,
+  repository,
+  jvmArguments = [],
+}) => {
+  const commands = await createVerifierCommands();
+  try {
+    await commands.exec(java, [...jvmArguments, "-classpath", jar, bridge], {
+      cwd: repository,
+      stdin: "closed-pipe",
+      timeout: EOF_EXIT_MS,
+    });
+    console.log("PASS real bridge exits on early client disconnect");
+  } catch (cause) {
+    throw new Error(
+      "The bridge must exit when its client disconnects before initialize",
+      { cause },
+    );
+  } finally {
+    await commands.close();
   }
 };
