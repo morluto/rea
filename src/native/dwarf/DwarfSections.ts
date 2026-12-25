@@ -42,6 +42,7 @@ import {
   type DwarfFieldRelocator,
 } from "./ElfDebugRelocations.js";
 
+const SHF_GROUP = 0x200n;
 const SHF_COMPRESSED = 0x800n;
 const ET_REL = 1;
 const ROLES = new Set<string>(DWARF_SECTION_ROLES);
@@ -52,7 +53,7 @@ const SPLIT_DEBUG_INFO = ".debug_info.dwo";
 const TYPE_UNIT_SECTIONS = new Set([".debug_types", ".debug_types.dwo"]);
 export const DWARF_RETAINED_SECTIONS_LIMIT = "retained-dwarf-section-bytes";
 const DUPLICATE_SECTION =
-  "Duplicate section; the first file-backed copy was read";
+  "Duplicate section; another file-backed copy was read";
 
 export class DwarfSectionAllowanceFailure extends ParseFailureError<"limit"> {
   constructor(
@@ -484,7 +485,12 @@ const locateElf = async (
   const chosen = new Map<DwarfSectionRole, number>();
   const satisfied = new Set<DwarfSectionRole>();
   const readStored = storedDwarfSections(source);
-  for (const section of directory.sections) {
+  const ungroupedFirst = directory.sections.toSorted(
+    (left, right) =>
+      Number((left.flags & SHF_GROUP) !== 0n) -
+      Number((right.flags & SHF_GROUP) !== 0n),
+  );
+  for (const section of ungroupedFirst) {
     if (section.name_state !== "known" || section.name === null)
       throw new BinaryFormatFailure(
         "unsupported",
