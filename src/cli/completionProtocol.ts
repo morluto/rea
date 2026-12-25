@@ -9,6 +9,8 @@ import {
 
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
+export const ZSH_FILE_FALLBACK_MARKER = ":rea-file-fallback";
+
 export interface CompletionCommand {
   readonly description?: string | undefined;
   readonly options?: z.ZodObject | undefined;
@@ -128,9 +130,12 @@ _incur_complete_${id}() {
     local completions=("\${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
+        export _COMPLETE_ZSH_FILE_FALLBACK=1
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
-    if [[ -n $completions ]]; then
+    if [[ \${completions[1]-} == '${ZSH_FILE_FALLBACK_MARKER}' ]]; then
+        _files
+    elif [[ -n $completions ]]; then
         _describe 'values' completions
     elif [[ \${words[CURRENT]} != -* ]]; then
         _files
