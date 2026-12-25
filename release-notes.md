@@ -113,6 +113,7 @@
 * **swf:** decode AMF3 values and preserve shared references ([#24229](https://github.com/morluto/rea/issues/24229)) ([2d51376](https://github.com/morluto/rea/commit/2d5137658e8651c5558aa0bec3e8b8872c59b9c5))
 * **swf:** decode AMF3 vectors and dictionary entries ([#24252](https://github.com/morluto/rea/issues/24252)) ([5496207](https://github.com/morluto/rea/commit/5496207f2af8b501859ce6da012d585b787b53c5))
 * **swf:** decode complete AMF0 envelopes in embedded data ([#24205](https://github.com/morluto/rea/issues/24205)) ([8220a76](https://github.com/morluto/rea/commit/8220a769ef0f4f4402b8c79b5e3aa4d18d3b98c5))
+* **swf:** decode Flash ADPCM event sounds to WAV ([#24272](https://github.com/morluto/rea/issues/24272)) ([f19f02d](https://github.com/morluto/rea/commit/f19f02da3553a68039ed46edbb902afc219f9dbf))
 * **swf:** distinguish ABC interfaces and class modifiers ([#23652](https://github.com/morluto/rea/issues/23652)) ([ac09883](https://github.com/morluto/rea/commit/ac0988371043606c012edfe15884e6aef277c1cc))
 * **swf:** distinguish AVM2 string conversion and nullable coercion ([#23626](https://github.com/morluto/rea/issues/23626)) ([16db0f0](https://github.com/morluto/rea/commit/16db0f08618f7ae6766519004ab8d7c8e6411abf))
 * **swf:** distinguish rest and arguments arrays in ABC methods ([#23749](https://github.com/morluto/rea/issues/23749)) ([9b4e510](https://github.com/morluto/rea/commit/9b4e510117226dfb03497553e16cfd5ac85e60c4))
@@ -245,6 +246,7 @@
 * **website:** search guide titles and section headings ([#19629](https://github.com/morluto/rea/issues/19629)) ([1873f15](https://github.com/morluto/rea/commit/1873f15f886436653c99fb5520ba0d2eb78258cc))
 * **website:** tease re: machines above the homepage headline ([81eba7f](https://github.com/morluto/rea/commit/81eba7f779c7cf3373cbbc33e766f2978ab8c5c9))
 * **website:** translate the re: machines teaser ([e590125](https://github.com/morluto/rea/commit/e5901250c53716e1c28d3f8a575ebd89267aae1c))
+* **windows:** compare a rebuilt addon with a reference manifest ([#24280](https://github.com/morluto/rea/issues/24280)) ([81cf064](https://github.com/morluto/rea/commit/81cf06441d7be872dc7193523f921d5cbff13cf6))
 * **windows:** inventory Windows Prefetch headers offline ([#9788](https://github.com/morluto/rea/issues/9788)) ([9d90a34](https://github.com/morluto/rea/commit/9d90a34529c76484cb1f504dc599365bea59dfce))
 * **yara:** drive YARA-X yr when it is the available command ([#19531](https://github.com/morluto/rea/issues/19531)) ([fd273d0](https://github.com/morluto/rea/commit/fd273d08e8005d98952777b8b43ce10e2bef51ab))
 
@@ -4465,6 +4467,7 @@
 * **testing:** link to test deadlines and explain wait budgets ([#19559](https://github.com/morluto/rea/issues/19559)) ([3e74913](https://github.com/morluto/rea/commit/3e74913bd6d627f36f69da1c1b0fb0f806f04a58))
 * **testing:** prepare the runtime before running the Python suite ([#20679](https://github.com/morluto/rea/issues/20679)) ([637af44](https://github.com/morluto/rea/commit/637af44f3ef56e4f06fade43e996510ab32e8465))
 * **testing:** put verification selection by developer commands ([#24253](https://github.com/morluto/rea/issues/24253)) ([cabff43](https://github.com/morluto/rea/commit/cabff432159ab0341787ba8311eb1d0c89da50e8))
+* **testing:** trim repeated verification guidance ([#24300](https://github.com/morluto/rea/issues/24300)) ([211f481](https://github.com/morluto/rea/commit/211f481a4052c3a4db346d924c3435883fd633e3))
 * **tool-design:** refuse commit with in-flight or failed writes ([#22709](https://github.com/morluto/rea/issues/22709)) ([1da2222](https://github.com/morluto/rea/commit/1da222209842c63c9176f997e2859535dba91872))
 * **ubi:** distinguish a repeated volume name from a sanitized collision ([#22210](https://github.com/morluto/rea/issues/22210)) ([97f20e4](https://github.com/morluto/rea/commit/97f20e4b65f5d93e057ed687b2f721e377809d0f))
 * **ubi:** extract an intact volume when a missing LEB blocks a full export ([#21910](https://github.com/morluto/rea/issues/21910)) ([f1fafd8](https://github.com/morluto/rea/commit/f1fafd8fb7c106485729b976732e77dc82fd6ed4))
