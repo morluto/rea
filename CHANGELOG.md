@@ -1047,6 +1047,8 @@
 
 - Run the Apple artifact, Go, EVM, APK signature, recorded crash, and SQLite checks when their shared offline MCP bindings change.
 
+- Run the hosted JavaScript recovery verifier when the recovery MCP binding changes.
+
 - Run the browser and source-map checks when browser observations or their CLI commands change.
 
 - Verify portable Windows file digests concurrently to reduce package verification time on local drives and UNC shares.
