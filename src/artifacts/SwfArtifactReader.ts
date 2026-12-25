@@ -1,3 +1,4 @@
+import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import {
   DEFAULT_SWF_READER_LIMITS,
   type SwfReaderLimits,
@@ -16,18 +17,15 @@ import {
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
 
+interface SwfPayload {
+  readonly metadata: Extract<ArtifactFormatMetadata, { kind: `swf-${string}` }>;
+  readonly bytes: Uint8Array;
+}
+
 const movieRegions = (movie: SwfMovie) => {
   const region = (
     path: string,
-    {
-      metadata,
-      bytes,
-    }: SwfMovie[
-      | "scripts"
-      | "binaryData"
-      | "sounds"
-      | "shapes"
-      | "images"][number],
+    { metadata, bytes }: SwfPayload,
     derived = false,
   ) => ({
     path,
