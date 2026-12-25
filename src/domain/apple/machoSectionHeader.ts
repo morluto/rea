@@ -19,18 +19,20 @@ export interface MachoSectionHeader {
 export const machoSectionHeaderSize = (wide: boolean): 68 | 80 =>
   wide ? 80 : 68;
 
+export type MachoSectionHeaderError =
+  | { readonly kind: "malformed"; readonly message: string }
+  | { readonly kind: "truncated"; readonly message: string };
+
 export const readMachoSectionHeader = (
   bytes: Uint8Array,
   wide: boolean,
   littleEndian: boolean,
-): Result<
-  MachoSectionHeader,
-  { readonly kind: "malformed"; readonly message: string }
-> => {
-  if (bytes.byteLength < machoSectionHeaderSize(wide))
+): Result<MachoSectionHeader, MachoSectionHeaderError> => {
+  const requiredBytes = machoSectionHeaderSize(wide);
+  if (bytes.byteLength < requiredBytes)
     return err({
-      kind: "malformed",
-      message: "Mach-O section header is truncated",
+      kind: "truncated",
+      message: `Mach-O section header is truncated: ${String(bytes.byteLength)} bytes available, ${String(requiredBytes)} required`,
     });
   const reader = BinaryReader.fromView(bytes, littleEndian, "macho");
   const bits = wide ? 64 : 32;
