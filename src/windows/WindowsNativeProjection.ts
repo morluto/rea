@@ -24,16 +24,14 @@ export type WindowsNativeProjectionCheck =
 export class WindowsNativeProjectionError extends Error {
   readonly check: WindowsNativeProjectionCheck;
   readonly root: string;
-
-  get retryable(): boolean {
-    return this.check === "powershell" || this.check === "write";
-  }
+  readonly detail: string;
+  readonly retryable: boolean;
 
   constructor(
     check: WindowsNativeProjectionCheck,
     root: string,
     detail: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { readonly cleanupPending?: boolean },
   ) {
     super(
       `REA could not prove its private native folder ${root} (failed check: ${check}): ${detail}`,
@@ -42,6 +40,11 @@ export class WindowsNativeProjectionError extends Error {
     this.name = "WindowsNativeProjectionError";
     this.check = check;
     this.root = root;
+    this.detail = detail;
+    this.retryable =
+      options?.cleanupPending === true ||
+      check === "powershell" ||
+      check === "write";
   }
 }
 
@@ -169,6 +172,7 @@ export interface WindowsNativeProjectionEnvironment {
   readonly fs: Pick<
     typeof nodeFs,
     | "closeSync"
+    | "fstatSync"
     | "lstatSync"
     | "openSync"
     | "readFileSync"
@@ -360,6 +364,58 @@ const readExisting = (
   }
 };
 
+interface TemporaryImage {
+  readonly target: string;
+  readonly path: string;
+  identity?: Pick<nodeFs.BigIntStats, "dev" | "ino" | "birthtimeNs">;
+}
+
+const pendingRemovals = new Map<string, TemporaryImage>();
+
+const removeTemporaryImage = (
+  fs: WindowsNativeProjectionEnvironment["fs"],
+  root: string,
+  image: TemporaryImage,
+  failure?: unknown,
+): void => {
+  const { target, path, identity } = image;
+  try {
+    const current = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (current !== undefined) {
+      if (identity === undefined && pendingRemovals.has(target))
+        throw new Error("The temporary image identity could not be confirmed.");
+      if (
+        identity === undefined ||
+        (current.isFile() &&
+          current.dev === identity.dev &&
+          current.ino === identity.ino &&
+          current.birthtimeNs === identity.birthtimeNs)
+      )
+        fs.rmSync(path, { force: true });
+    }
+    pendingRemovals.delete(target);
+  } catch (cause: unknown) {
+    pendingRemovals.set(target, image);
+    const prior =
+      failure instanceof WindowsNativeProjectionError ? failure : undefined;
+    const cleanup = `could not remove the leftover temporary file ${path}: ${errorMessage(cause)}`;
+    const detail =
+      failure === undefined
+        ? cleanup
+        : `${prior?.detail ?? errorMessage(failure)}. ${cleanup}`;
+    throw new WindowsNativeProjectionError(
+      prior?.check ?? "write",
+      root,
+      detail,
+      {
+        cleanupPending: true,
+        cause:
+          failure === undefined ? cause : new AggregateError([failure, cause]),
+      },
+    );
+  }
+};
+
 export const projectWindowsNativeArtifact = (
   artifact: Buffer,
   environment: WindowsNativeProjectionEnvironment = productionEnvironment(),
@@ -378,13 +434,17 @@ export const projectWindowsNativeArtifact = (
   const matches = (): boolean =>
     readExisting(target, environment)?.equals(artifact) === true;
   let failure: unknown;
-  let temporary: string | undefined;
+  let temporary: TemporaryImage | undefined;
   try {
-    if (verify(target) && matches()) return target;
+    const exists = verify(target);
+    const pending = pendingRemovals.get(target);
+    if (pending) removeTemporaryImage(environment.fs, root, pending);
+    if (exists && matches()) return target;
     const path = `${target}.${randomUUID()}.tmp`;
     const fd = environment.fs.openSync(path, "wx");
-    temporary = path;
+    temporary = { target, path };
     try {
+      temporary.identity = environment.fs.fstatSync(fd, { bigint: true });
       environment.fs.writeFileSync(fd, artifact);
     } finally {
       environment.fs.closeSync(fd);
@@ -410,15 +470,8 @@ export const projectWindowsNativeArtifact = (
   } catch (cause: unknown) {
     failure = cause;
   }
-  try {
-    if (temporary !== undefined)
-      environment.fs.rmSync(temporary, { force: true });
-  } catch (cause: unknown) {
-    failure ??= new Error(
-      `could not remove the leftover temporary file ${temporary}: ${errorMessage(cause)}`,
-      { cause },
-    );
-  }
+  if (temporary !== undefined)
+    removeTemporaryImage(environment.fs, root, temporary, failure);
   if (failure instanceof WindowsNativeProjectionError) throw failure;
   if (failure !== undefined)
     throw new WindowsNativeProjectionError(

@@ -460,47 +460,6 @@ describe("projection file ownership", () => {
     ]);
   });
 
-  it("keeps the original error when cleanup also fails", () => {
-    const env = environment(report(), {
-      fs: {
-        ...nodeFs,
-        renameSync: () => {
-          throw new Error("target is mapped");
-        },
-        rmSync: () => {
-          throw new Error("locked");
-        },
-      },
-    });
-    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
-      expect.objectContaining({
-        check: "write",
-        message: expect.stringContaining("target is mapped"),
-      }),
-    );
-  });
-
-  it("names the leftover temporary file when only cleanup fails", () => {
-    const env = environment(report(), {
-      fs: {
-        ...nodeFs,
-        renameSync: (_, to) => {
-          writeFileSync(to, artifact);
-          throw new Error("target is mapped");
-        },
-        rmSync: () => {
-          throw new Error("locked");
-        },
-      },
-    });
-    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
-      expect.objectContaining({
-        check: "write",
-        message: expect.stringContaining(".tmp"),
-      }),
-    );
-  });
-
   it("refuses when the readback differs", () => {
     const env = environment(report(), {
       fs: {
@@ -540,5 +499,115 @@ describe("projection file ownership", () => {
     expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
       expect.objectContaining({ check: "write" }),
     );
+  });
+});
+
+describe("projection cleanup retry", () => {
+  it("reports both failures and retries only the outstanding removal before writing again", () => {
+    const mapped = new Error("target is mapped");
+    const locked = new Error("locked");
+    const removals: string[] = [];
+    const target = targetOf(artifact);
+    const env = environment(report(), {
+      fs: {
+        ...nodeFs,
+        renameSync: () => {
+          throw mapped;
+        },
+        rmSync: (path) => {
+          removals.push(String(path));
+          throw locked;
+        },
+      },
+    });
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({
+        check: "write",
+        retryable: true,
+        message: expect.stringMatching(/target is mapped.*\.tmp.*locked/u),
+        cause: expect.objectContaining({ errors: [mapped, locked] }),
+      }),
+    );
+    const [temporary] = removals;
+    if (!temporary) throw new Error("Expected a temporary image");
+    expect(readFileSync(temporary).equals(artifact)).toBe(true);
+    const other = `${target}.other.tmp`;
+    writeFileSync(other, "other writer");
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({ message: expect.stringContaining(temporary) }),
+    );
+    expect(removals).toEqual([temporary, temporary]);
+    expect(projectWindowsNativeArtifact(artifact, environment(report()))).toBe(
+      target,
+    );
+    expect(readFileSync(target).equals(artifact)).toBe(true);
+    expect(nodeFs.existsSync(temporary)).toBe(false);
+    expect(readFileSync(other, "utf8")).toBe("other writer");
+  });
+
+  it.each(["unchanged", "replaced", "gone"] as const)(
+    "settles pending cleanup before accepting a concurrent winner when the temporary image is %s",
+    (state) => {
+      const target = targetOf(artifact);
+      const blocked = environment(report(), {
+        fs: {
+          ...nodeFs,
+          renameSync: (_, to) => {
+            writeFileSync(to, artifact);
+            throw new Error("target is mapped");
+          },
+          rmSync: () => {
+            throw new Error("locked");
+          },
+        },
+      });
+      expect(() => projectWindowsNativeArtifact(artifact, blocked)).toThrow(
+        expect.objectContaining({
+          check: "write",
+          message: expect.stringMatching(/\.tmp.*locked/u),
+        }),
+      );
+      const directory = join(target, "..");
+      const name = readdirSync(directory).find((file) => file.endsWith(".tmp"));
+      if (!name) throw new Error("Expected a temporary image");
+      const temporary = join(directory, name);
+      if (state === "replaced") {
+        nodeFs.renameSync(temporary, `${temporary}.moved`);
+        writeFileSync(temporary, "other writer");
+      }
+      if (state === "gone") nodeFs.unlinkSync(temporary);
+      const retry = environment(report());
+      expect(projectWindowsNativeArtifact(artifact, retry)).toBe(target);
+      if (state === "replaced")
+        expect(readFileSync(temporary, "utf8")).toBe("other writer");
+      else expect(nodeFs.existsSync(temporary)).toBe(false);
+      writeFileSync(temporary, "new owner");
+      expect(projectWindowsNativeArtifact(artifact, retry)).toBe(target);
+      expect(readFileSync(temporary, "utf8")).toBe("new owner");
+    },
+  );
+
+  it("preserves a failed owner check when cleanup also fails", () => {
+    const env = environment(report(exact, exact, image.replace(user, "SY")), {
+      fs: {
+        ...nodeFs,
+        rmSync: () => {
+          throw new Error("locked");
+        },
+      },
+    });
+    expect(() => projectWindowsNativeArtifact(artifact, env)).toThrow(
+      expect.objectContaining({
+        check: "owner",
+        retryable: true,
+        message: expect.stringMatching(/\.tmp.*locked/u),
+      }),
+    );
+    expect(projectWindowsNativeArtifact(artifact, environment(report()))).toBe(
+      targetOf(artifact),
+    );
+    expect(readdirSync(join(targetOf(artifact), ".."))).toEqual([
+      "rea-windows-x64.node",
+    ]);
   });
 });
