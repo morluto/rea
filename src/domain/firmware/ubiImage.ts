@@ -1218,7 +1218,12 @@ type UbiPebCandidateVerdict =
       readonly fallback?: UbiImage;
     }
   | { readonly state: "reject"; readonly error: UbiImageParseError }
-  | { readonly state: "limit"; readonly error: ParseFailureError<"limit"> };
+  | {
+      readonly state: "stop";
+      readonly error:
+        | ParseFailureError<"limit">
+        | ParseFailureError<"truncated">;
+    };
 
 interface UbiPebCandidateCheck {
   readonly geometry: UbiGeometry;
@@ -1272,7 +1277,7 @@ const judgeUbiPebCandidate = async (
       )
         continue;
       const matches = await verifyUbiPayload(ctx, offset, vid);
-      if (!matches.ok) return { state: "limit", error: matches.error };
+      if (!matches.ok) return { state: "stop", error: matches.error };
       if (matches.value) return { state: "retry", error: pebError };
     }
     return { state: "reject", error: pebError };
@@ -1283,12 +1288,14 @@ const judgeUbiPebCandidate = async (
       error: ubiSpacingConflict(geometry.pebSize, passedOverHeaderOffset),
     };
   const verifiedPebs = await verifyErasedPebBodies(ctx, geometry, pebs);
+  const trailingData = await findUbiTrailingData(ctx, geometry, verifiedPebs);
+  if (!trailingData.ok) return { state: "stop", error: trailingData.error };
   const image = assembleUbiImage(
     geometry,
     verifiedPebs,
     table.value,
     verifiedCopies,
-    await findUbiTrailingData(ctx, geometry, verifiedPebs),
+    trailingData.value,
   );
   if (undersized !== -1) {
     const peb = pebs[undersized];
@@ -1353,7 +1360,6 @@ interface UbiParseContext {
   readonly validEcHeaderOffsetSet: Set<number>;
   readonly pendingCandidateHeaders: Map<number, UbiEcHeader>;
   readonly smallerGridPositions: Map<number, boolean>;
-  readonly trailingDataOffsets: Map<string, number | null>;
   readonly first: UbiEcHeader;
   readonly read: UbiImageRead;
   readonly checkpoint:
@@ -1703,7 +1709,7 @@ const findUbiTrailingDataInPeb = async (
   geometry: UbiGeometry,
   index: number,
   vid: UbiVidHeader,
-): Promise<number | null> => {
+): Promise<Result<number | null, ParseFailureError<"truncated">>> => {
   const pebStart = index * geometry.pebSize;
   const usableEnd = pebStart + geometry.pebSize - vid.dataPad;
   const regions: readonly {
@@ -1733,41 +1739,53 @@ const findUbiTrailingDataInPeb = async (
       await ctx.checkpoint?.(chunks % 16 === 0);
       const length = Math.min(SCAN_CHUNK_BYTES, region.end - offset);
       const chunk = await ctx.read(offset, length);
-      if (chunk.length < length) return offset + chunk.length;
+      if (chunk.length < length)
+        return err(
+          truncatedInput(
+            UBI_FORMAT,
+            "UBI eraseblock trailing data ended before its admitted extent",
+            {
+              offset,
+              field: "eraseblock-trailing-data",
+              extent: { availableBytes: chunk.length, requiredBytes: length },
+            },
+          ),
+        );
       for (let i = 0; i < chunk.length; i += 1) {
         const byte = chunk[i]!;
         if (byte === 0xff) erasedSeen = true;
         else if (!(region.zeroPadding && byte === 0 && !erasedSeen))
-          return offset + i;
+          return ok(offset + i);
       }
     }
   }
-  return null;
+  return ok(null);
 };
 
 const findUbiTrailingData = async (
   ctx: UbiParseContext,
   geometry: UbiGeometry,
   pebs: readonly UbiPeb[],
-): Promise<UbiTrailingData> => {
+): Promise<Result<UbiTrailingData, ParseFailureError<"truncated">>> => {
   let pebCount = 0;
   let firstOffset: number | null = null;
   for (const [index, peb] of pebs.entries()) {
     if (peb.state !== "mapped") continue;
     if (peb.vid.volType !== VOLUME_TYPE_STATIC && peb.vid.dataPad === 0)
       continue;
-    const key = `${String(geometry.pebSize)}/${String(index)}`;
-    let offset = ctx.trailingDataOffsets.get(key);
-    if (offset === undefined) {
-      offset = await findUbiTrailingDataInPeb(ctx, geometry, index, peb.vid);
-      ctx.trailingDataOffsets.set(key, offset);
-    }
-    if (offset !== null) {
+    const observed = await findUbiTrailingDataInPeb(
+      ctx,
+      geometry,
+      index,
+      peb.vid,
+    );
+    if (!observed.ok) return observed;
+    if (observed.value !== null) {
       pebCount += 1;
-      firstOffset ??= offset;
+      firstOffset ??= observed.value;
     }
   }
-  return { pebCount, firstOffset };
+  return ok({ pebCount, firstOffset });
 };
 
 const verifyErasedPebBodies = async (
@@ -1954,7 +1972,7 @@ const evaluateUbiPebCandidate = async (
     else pebError = checked.error;
   }
   const copies = await readVerifiedUbiTableCopies(ctx, geometry, pebs);
-  if (!copies.ok) return { state: "limit", error: copies.error };
+  if (!copies.ok) return { state: "stop", error: copies.error };
   const { verifiedCopies, tableCopies } = copies.value;
   const smallerGrid = await findSmallerGridError(
     ctx,
@@ -1962,7 +1980,7 @@ const evaluateUbiPebCandidate = async (
     pebs,
     tableCopies,
   );
-  if (!smallerGrid.ok) return { state: "limit", error: smallerGrid.error };
+  if (!smallerGrid.ok) return { state: "stop", error: smallerGrid.error };
   const smallerGridError = smallerGrid.value;
   const passedOverHeaderOffset =
     smallerGridError === null &&
@@ -2049,7 +2067,6 @@ export const parseUbiImage = async (
     validEcHeaderOffsetSet: new Set(),
     pendingCandidateHeaders: new Map(),
     smallerGridPositions: new Map(),
-    trailingDataOffsets: new Map(),
     first: first.value,
     read,
     checkpoint: options?.checkpoint,
@@ -2081,7 +2098,7 @@ export const parseUbiImage = async (
           candidate,
           passedOver,
         );
-        if (verdict.state === "limit") return err(verdict.error);
+        if (verdict.state === "stop") return err(verdict.error);
         if (verdict.state === "accept") return ok(verdict.image);
         if (verdict.state === "reject")
           return fallback !== null

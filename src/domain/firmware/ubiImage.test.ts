@@ -179,6 +179,36 @@ it("reports bytes after a static payload that are not zero then erased padding",
   }
 });
 
+it("reports a short read of a static payload tail as truncated", async () => {
+  const payload = Buffer.from("static payload");
+  const bytes = ubiImage([
+    ...ubiLayoutPebs([
+      { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
+    ]),
+    {
+      kind: "leb",
+      volId: 0,
+      lnum: 0,
+      data: payload,
+      sqnum: 2n,
+      volType: "static",
+      usedEbs: 1,
+      dataSize: payload.length,
+    },
+  ]);
+  const tailStart = 2 * 2048 + 128 + payload.length;
+  const result = await parseUbiImage(bytes.length, (offset, length) =>
+    bytes.subarray(offset, offset + (offset === tailStart ? 1 : length)),
+  );
+  if (result.ok) throw new Error("Expected the short tail read to fail");
+  expect(result.error.failure).toMatchObject({
+    kind: "truncated",
+    offset: tailStart,
+    field: "eraseblock-trailing-data",
+    extent: { availableBytes: 1, requiredBytes: bytes.length - tailStart },
+  });
+});
+
 it("reports bytes in data_pad padding of an aligned volume", async () => {
   const records: UbiFixtureVolumeRecord[] = [
     {
