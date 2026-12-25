@@ -19,6 +19,7 @@ import type {
 import type { ToolContract } from "../contracts/toolContractTypes.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ok } from "../domain/result.js";
 import type { RecoveryAdmission } from "../application/investigation/InvestigationRetention.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -123,16 +124,20 @@ export const createProviderOperationToolHandler =
               ),
           );
           if (!execution.ok) {
-            const primary = primaryAnalysisError(execution.error);
+            const { error } = execution;
+            const primary = primaryAnalysisError(error);
             const retainPartialInventory =
               operation === "inspect_artifact" &&
-              primary instanceof ArtifactOperationError &&
-              primary.readerLimit?.parameter ===
-                "artifact_limits.android_super_image.record_count";
+              ((typeof parameters.path === "string" &&
+                error instanceof ProviderAdapterError &&
+                error.operation === "close_binary") ||
+                (primary instanceof ArtifactOperationError &&
+                  primary.readerLimit?.parameter ===
+                    "artifact_limits.android_super_image.record_count"));
             return progress.complete(
               await (retainPartialInventory
                 ? server.delivery.toPartialErrorToolResult(
-                    execution.error,
+                    error,
                     contract.returnsTargetContent,
                     dependencies.recordEvidence,
                   )
