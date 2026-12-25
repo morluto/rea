@@ -13,6 +13,7 @@ import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
+import { sortByStringKey } from "../../../src/domain/canonicalOrdering.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
@@ -241,6 +242,139 @@ it("stops a retained link closure on SDK cancellation and serves the same page o
     delivery.mockRestore();
     roster.mockRestore();
     follow.mockRestore();
+  }
+});
+
+it("stops a direct link inspection on SDK cancellation and serves the same page on retry", async () => {
+  const records = retainedChain();
+  const { client, session, reply, links } = await connect({ records });
+  const args = { link_status: "all", limit: 1 };
+  const expected = await links(args);
+  expect(expected).toMatchObject({
+    traversal: "direct",
+    examined_records: records.length,
+    links: {
+      total: records.length - 1,
+      retained: records.length - 1,
+      missing: 0,
+    },
+    next_offset: 1,
+  });
+
+  const controller = new AbortController();
+  const inspection = session.evidenceInspectionRecords.bind(session);
+  const ordered = inspection().records;
+  const first = ordered[0]!;
+  const last = ordered.at(-1)!;
+  const readFirstLinks = vi.fn(() => {
+    if (!controller.signal.aborted)
+      setImmediate(() => controller.abort(new Error("cancelled direct links")));
+    return first.evidence_links;
+  });
+  const readLastLinks = vi.fn(() => last.evidence_links);
+  const trackedLinks = new Map([
+    [first.evidence_id, readFirstLinks],
+    [last.evidence_id, readLastLinks],
+  ]);
+  const roster = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockImplementation((operation) => {
+      const snapshot = inspection(operation);
+      return {
+        ...snapshot,
+        records: snapshot.records.map((record) => {
+          const readLinks = trackedLinks.get(record.evidence_id);
+          return readLinks === undefined
+            ? record
+            : {
+                ...record,
+                get evidence_links() {
+                  return readLinks();
+                },
+              };
+        }),
+      };
+    });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  try {
+    const outcome = await reply(
+      { detail: "links", ...args },
+      controller.signal,
+    ).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await client.ping();
+    expect(readFirstLinks).toHaveBeenCalledOnce();
+    expect(readLastLinks).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      message: expect.stringContaining("cancelled direct links"),
+    });
+    await waitFor(() =>
+      expect(delivery.mock.calls[0]?.[0]).toBeInstanceOf(
+        AnalysisCancelledError,
+      ),
+    );
+    expect(await links(args)).toEqual(expected);
+    expect(readLastLinks).toHaveBeenCalledOnce();
+  } finally {
+    delivery.mockRestore();
+    roster.mockRestore();
+  }
+});
+
+it("keeps an exact direct page stable across checkpoints without listing the session", async () => {
+  const targets = sortByStringKey(retainedChain(), "evidence_id");
+  const late = targets.at(-1)!;
+  const root = record(
+    "many-links",
+    targets.map((target) => target.evidence_id),
+  );
+  const { session, links } = await connect({ records: [root, unrelated] });
+  const roster = vi.spyOn(session, "evidenceInspectionRecords");
+  const args = { ...exactly(root), link_status: "retained", limit: 1 };
+  const pending = createDeferred<ReturnType<typeof session.recordEvidence>>();
+  const has = session.hasEvidence.bind(session);
+  const membership = vi
+    .spyOn(session, "hasEvidence")
+    .mockImplementationOnce((id) => {
+      setImmediate(() =>
+        setImmediate(() => pending.resolve(session.recordEvidence(late))),
+      );
+      return has(id);
+    });
+  try {
+    const page = links(args);
+    await expect(
+      Promise.race([
+        page.then(() => "inspection"),
+        pending.promise.then(() => "recorded"),
+      ]),
+    ).resolves.toBe("recorded");
+    expect(await pending.promise).toMatchObject({ ok: true });
+    expect(await page).toMatchObject({
+      total_retained_records: 2,
+      examined_records: 1,
+      links: { total: targets.length, retained: 0, missing: targets.length },
+      rows: [],
+    });
+    expect(await links(args)).toMatchObject({
+      total_retained_records: 3,
+      examined_records: 1,
+      links: {
+        total: targets.length,
+        retained: 1,
+        missing: targets.length - 1,
+      },
+      rows: [{ linked_evidence_id: late.evidence_id, status: "retained" }],
+    });
+    expect(roster).not.toHaveBeenCalled();
+  } finally {
+    membership.mockRestore();
+    roster.mockRestore();
   }
 });
 

@@ -239,6 +239,8 @@ XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
 gRPC message bytes. Missing members remain null, distinct from empty bodies.
 A zero-byte `_c.txt` or `_s.txt` member, which Fiddler writes for a session
 without that message, is also null and adds a record limitation.
+Request URLs keep one character per stored byte. A URL sent with an unescaped
+`é` is reported with `Ã©`, one character for each of its two UTF-8 bytes.
 See Telerik's [SAZ format reference](https://www.telerik.com/fiddler/fiddler-everywhere/documentation/knowledge-base/fiddler-archives).
 
 ## Protobuf and gRPC bodies

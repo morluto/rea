@@ -1,6 +1,7 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
+import { retainAnalysisResultSources } from "../application/investigation/recordEvidenceSources.js";
 import { wasmArtifactModule } from "../composition/wasm.js";
 import { COMPARE_WASM_INTERFACES_CONTRACT } from "../contracts/wasm/wasmComparisonContracts.js";
 import type { Logger } from "pino";
@@ -33,10 +34,11 @@ export const registerWasmCommands = (
         document,
         { operation, signal, frame, cliOptions },
         async (lookup) => {
-          const result = await compareWasmInterfaces(
-            document,
-            { signal },
-            lookup,
+          const result = retainAnalysisResultSources(
+            operation,
+            undefined,
+            await compareWasmInterfaces(document, { signal }, lookup),
+            { sourceOwner: "caller" },
           );
           return result.ok
             ? { ok: true, value: result.value.evidence }
