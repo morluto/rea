@@ -5,6 +5,7 @@ import {
   projectAnalysisError,
   type AnalysisErrorProjection,
 } from "./domain/analysisErrorProjection.js";
+import type { JsonValue } from "./domain/jsonValue.js";
 import type { Result } from "./domain/result.js";
 import type { Logger } from "pino";
 import { isRecord } from "./kernel/isRecord.js";
@@ -13,6 +14,8 @@ export type CliFailureIdentity = Pick<
   AnalysisErrorProjection,
   "code" | "category" | "retryable"
 >;
+
+type CliCommandFailure = AnalysisError | JsonValue;
 
 type CliFailure =
   | {
@@ -94,12 +97,19 @@ export const projectedCliOutcome = (value: unknown): CliOutcome => {
 };
 
 export const cliOutcomeFromResult = (
-  result: Result<unknown, unknown>,
+  result: Result<unknown, CliCommandFailure>,
+  errorLabel?: string,
+): CliOutcome =>
+  result.ok
+    ? new CliOutcome(result.value)
+    : cliFailureOutcome(result.error, errorLabel);
+
+export const cliFailureOutcome = (
+  failure: CliCommandFailure,
   errorLabel?: string,
 ): CliOutcome => {
-  if (result.ok) return new CliOutcome(result.value);
-  if (result.error instanceof AnalysisError) {
-    const projection = projectAnalysisError(result.error);
+  if (failure instanceof AnalysisError) {
+    const projection = projectAnalysisError(failure);
     return new CliOutcome(
       errorLabel === undefined
         ? projection
@@ -107,9 +117,9 @@ export const cliOutcomeFromResult = (
       canonicalFailure(projection),
     );
   }
-  const projection = cliOperationFailurePayload(result.error);
+  const projection = cliOperationFailurePayload(failure);
   return new CliOutcome(
-    result.error,
+    failure,
     projection === undefined
       ? { kind: "command" }
       : canonicalFailure(projection),
@@ -139,8 +149,8 @@ export const logCliCommand = <Value>(
 export const logCliResult = (
   logger: Logger,
   command: string,
-  errorLabel: string,
-  execute: () => Promise<Result<unknown, unknown>>,
+  errorLabel: string | undefined,
+  execute: () => Promise<Result<unknown, CliCommandFailure>>,
 ): Promise<CliOutcome> =>
   logCliOutcome(logger, command, async () =>
     cliOutcomeFromResult(await execute(), errorLabel),
@@ -167,7 +177,7 @@ export const logCliOutcome = async (
     return outcome;
   } catch (cause: unknown) {
     if (!(cause instanceof AnalysisError)) throw cause;
-    return cliOutcomeFromResult({ ok: false, error: cause });
+    return cliFailureOutcome(cause);
   } finally {
     const failed = outcome === undefined || outcome.failure !== undefined;
     if (failed) process.exitCode ||= 1;

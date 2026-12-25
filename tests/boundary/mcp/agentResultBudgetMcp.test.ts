@@ -713,7 +713,7 @@ it("delivers the same over-budget summary through CLI publication, with complete
       signal: new AbortController().signal,
       detail,
       evidenceOutput,
-    });
+    }).then(({ value }) => value);
 
   const unretained = (await publish(undefined)) as {
     readonly summary: unknown;

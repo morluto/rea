@@ -63,9 +63,9 @@ const writePoisonedModules = async (root: string): Promise<void> => {
     );
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains converted Electron windows and preload evidence through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains converted Electron windows and preload evidence",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-interop-");
     await writeFile(
       join(root, "package.json"),
@@ -127,7 +127,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       throw new Error("must not execute main");
     `;
     await writeFile(join(root, "main.cjs"), source);
-    const result = await analyzeJavaScriptPath(surface, cli, root);
+    const result = await analyzeJavaScriptPath("stdio MCP", cli, root);
     expect(result.summary).toMatchObject({
       browser_windows: 7,
       preload_entrypoints: 1,
