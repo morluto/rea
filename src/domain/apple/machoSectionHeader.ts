@@ -19,15 +19,14 @@ export interface MachoSectionHeader {
 export const machoSectionHeaderSize = (wide: boolean): 68 | 80 =>
   wide ? 80 : 68;
 
-export type MachoSectionHeaderError =
-  | { readonly kind: "malformed"; readonly message: string }
-  | { readonly kind: "truncated"; readonly message: string };
-
 export const readMachoSectionHeader = (
   bytes: Uint8Array,
   wide: boolean,
   littleEndian: boolean,
-): Result<MachoSectionHeader, MachoSectionHeaderError> => {
+): Result<
+  MachoSectionHeader,
+  { readonly kind: "truncated"; readonly message: string }
+> => {
   const requiredBytes = machoSectionHeaderSize(wide);
   if (bytes.byteLength < requiredBytes)
     return err({
