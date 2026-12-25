@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
@@ -21,10 +20,10 @@ import {
 } from "../../fixtures/debuggerMcp.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
 
@@ -266,19 +265,15 @@ describe.each([RIZIN, GDB, CUTTER])(
       const server = debuggerTools.serve(operations, session, (evidence) =>
         session.recordEvidence(evidence),
       );
-      const client = new Client(
-        { name: "debugger-lifecycle", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
+      const client = await linkFixtureClient(server, {
+        name: "debugger-lifecycle",
+        version: "1",
+      });
       onTestFinished(async () => {
         await client.close();
         await server.close();
         await session.close();
       });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       return { client, session };
     };
 
