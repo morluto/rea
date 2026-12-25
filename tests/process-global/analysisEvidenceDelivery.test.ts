@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { publishCliAnalysisEvidence } from "../../src/cli/analysisEvidenceDelivery.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
-import { ok } from "../../src/domain/result.js";
+import { err, ok } from "../../src/domain/result.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 vi.mock("node:v8", () => ({
@@ -15,6 +15,18 @@ vi.mock("node:v8", () => ({
     heap_size_limit: 1,
   }),
 }));
+
+it("keeps an unstructured command failure through Evidence delivery", async () => {
+  const failure = { error: "The command did not complete" };
+  const output = await publishCliAnalysisEvidence(err(failure), {
+    operation: "fixture",
+    signal: new AbortController().signal,
+    detail: "complete",
+    evidenceOutput: undefined,
+  });
+  expect(output.failure).toEqual({ kind: "command" });
+  expect(output.value).toBe(failure);
+});
 
 it("publishes CLI Evidence without re-authenticating the complete graph", async () => {
   const root = await createTestTempDirectory("rea-cli-evidence-");
@@ -37,7 +49,8 @@ it("publishes CLI Evidence without re-authenticating the complete graph", async 
     evidenceOutput: destination,
   });
 
-  expect(output).toMatchObject({ evidence_id: evidence.evidence_id });
+  expect(output.failure).toBeUndefined();
+  expect(output.value).toMatchObject({ evidence_id: evidence.evidence_id });
   const bundle = parseEvidenceBundle(
     JSON.parse(await readFile(destination, "utf8")),
   );
@@ -78,7 +91,11 @@ it("keeps the writer heap check for mutable source Evidence", async () => {
     sourceEvidence: [mutableSource],
   });
 
-  expect(output).toMatchObject({
+  expect(output.failure).toMatchObject({
+    kind: "analysis",
+    identity: { code: "resource_constraint" },
+  });
+  expect(output.value).toMatchObject({
     code: "resource_constraint",
     details: { partial_observation: { evidence_id: evidence.evidence_id } },
   });

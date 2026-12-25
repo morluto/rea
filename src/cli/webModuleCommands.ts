@@ -5,7 +5,7 @@ import { WEB_SCRIPT_TOOL_CONTRACTS } from "../contracts/webScriptToolContracts.j
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import type { CliInstance } from "./types.js";
 
 export const registerWebModuleCommands = (
@@ -52,6 +52,6 @@ export const registerWebModuleCommands = (
         "web-module-trace",
         operation,
         signal,
-      ).then(projectCliAnalysisResult),
+      ).then(cliOutcomeFromProjection),
   );
 };

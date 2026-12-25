@@ -16,8 +16,10 @@ import {
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { inspectAbc } from "./swfAbc.js";
+import { readAmfPacket } from "./swfAmf.js";
 import { inferAvm1 } from "./swfActionSource.js";
 import { readClipActions } from "./swfClipActions.js";
+import { exportSwfSound, readSwfSound, type SwfSound } from "./swfSound.js";
 import { readButton } from "./swfButton.js";
 import { addHandlerHeader } from "./swfHandlerHeader.js";
 import { Budget } from "./budget.js";
@@ -34,6 +36,7 @@ const HEADER_BYTES = 8;
 const BINARY_DATA_HEADER_BYTES = 6;
 const END = 0;
 const SHOW_FRAME = 1;
+const DEFINE_SOUND = 14;
 const DEFINE_SPRITE = 39;
 const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
@@ -53,6 +56,7 @@ export interface SwfMovie {
   readonly metadata: SwfMetadata;
   readonly binaryData: readonly SwfBinaryData[];
   readonly scripts: readonly SwfScript[];
+  readonly sounds: readonly SwfSound[];
   readonly trailing: { readonly offset: number; readonly bytes: number };
 }
 
@@ -175,6 +179,7 @@ const readStage = (body: Buffer, width: number): SwfMetadata["stage_twips"] => {
 
 class SwfTags {
   readonly scripts: SwfScript[] = [];
+  readonly sounds = new Map<number, SwfSound>();
   readonly counts = new Uint32Array(1024);
   readonly binary = new Map<
     number,
@@ -252,6 +257,22 @@ class SwfTags {
         this.actionScript3 =
           (new BinaryReader(bytes, true, "swf").u32(0) & 0x08) !== 0;
         break;
+      case DEFINE_SOUND: {
+        const sound = readSwfSound(
+          bytes,
+          HEADER_BYTES + tagOffset,
+          HEADER_BYTES + payloadOffset,
+        );
+        if (!sound)
+          return malformed(
+            "SWF DefineSound has an incomplete header or reserved character ID.",
+          );
+        const id = sound.metadata.character_id;
+        if (this.sounds.has(id))
+          return malformed("SWF DefineSound repeats a character ID.");
+        this.sounds.set(id, sound);
+        break;
+      }
       case DEFINE_BINARY_DATA: {
         if (bytes.length < BINARY_DATA_HEADER_BYTES)
           return malformed("SWF DefineBinaryData has an incomplete header.");
@@ -383,6 +404,7 @@ class SwfTags {
   }
 
   binaryData(): SwfBinaryData[] {
+    const packetBytes = new Budget(this.limits.symbol_bytes);
     return Array.from(
       this.binary,
       ([id, { tagOffset, payloadOffset, bytes }]) => ({
@@ -393,6 +415,7 @@ class SwfTags {
           normalized_tag_offset: HEADER_BYTES + tagOffset,
           normalized_payload_offset: HEADER_BYTES + payloadOffset,
           nested_swf_signature: swfSignature(bytes) ?? null,
+          ...readAmfPacket(bytes, packetBytes),
         },
         bytes,
       }),
@@ -522,6 +545,7 @@ const parseMovie = (
       body,
       sourceEnd,
       limits,
+      expandedBytes,
     );
     return !movie.ok &&
       movie.error.kind === "truncated" &&
@@ -563,6 +587,7 @@ const readMovie = (
   body: Buffer,
   sourceEnd: number,
   limits: SwfReaderLimits,
+  expandedBytes: number,
 ): SwfResult<SwfMovie> => {
   if (body.length !== size - HEADER_BYTES)
     return malformed(
@@ -577,6 +602,12 @@ const readMovie = (
   const tags = readTags(reader, firstTag, version, limits);
   if (!tags.ok) return tags;
   const frameRate = reader.u16(stageBytes);
+  const media = new Budget(
+    Math.min(
+      limits.movie_bytes,
+      signature === "FWS" ? expandedBytes : expandedBytes - body.length,
+    ),
+  );
   const normalizedSha = createHash("sha256")
     .update("FWS")
     .update(source.subarray(3, HEADER_BYTES))
@@ -600,6 +631,9 @@ const readMovie = (
     },
     binaryData: tags.value.binaryData(),
     scripts: tags.value.scripts,
+    sounds: Array.from(tags.value.sounds.values(), (sound) =>
+      exportSwfSound(sound, media),
+    ),
     trailing: { offset: sourceEnd, bytes: source.length - sourceEnd },
   });
 };

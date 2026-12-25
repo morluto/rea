@@ -25,6 +25,9 @@ const reservedGlobals = new Set(["undefined", "NaN", "Infinity"]);
 const conversion = (input: AbcCursor) =>
   conversions.get(input.reader.bytes[input.offset]!);
 
+export const storesLocal = (opcode: number | undefined) =>
+  opcode === 0x63 || opcode === 0xd5 || opcode === 0xd6 || opcode === 0xd7;
+
 export class Avm2Locals {
   readonly #inlineWrites = new Set<string>();
   readonly #names = new Map<number, string>([[0, "this"]]);
@@ -248,7 +251,7 @@ export class Avm2Locals {
   emitPropertyWrite(
     statement: string,
     input: AbcCursor,
-    readIndex: () => void,
+    readSavedUse: () => void,
   ) {
     const index = this.#savedRegister;
     this.#savedRegister = undefined;
@@ -262,13 +265,13 @@ export class Avm2Locals {
     for (const item of pending) source.stack.push(item);
     source.push(this.read(index), "local");
     if (pending[0]!.literal !== undefined) {
-      if (pending.length % 2 === 0) return readIndex();
+      if (pending.length % 2 === 0) return readSavedUse();
       const next = input.reader.bytes[input.offset];
       if (next === 0x55 || next === 0x2c) return;
     }
     if (pending.length !== 1)
       throw new ScriptStop("unsupported", source.offset);
-    readIndex();
+    readSavedUse();
   }
 
   #captureFields(held: ScriptValue[]) {
@@ -478,16 +481,7 @@ export class Avm2Locals {
       ) {
         left = `left${this.#methodOffset}`;
         this.#declare(left, source.pop().text);
-      } else if (
-        source.stack.length ||
-        !(
-          next === 0x48 ||
-          next === 0x63 ||
-          next === 0xd5 ||
-          next === 0xd6 ||
-          next === 0xd7
-        )
-      )
+      } else if (source.stack.length || !(next === 0x48 || storesLocal(next)))
         throw new ScriptStop("unsupported", source.offset);
       saved = `saved${this.#methodOffset}`;
       this.#declare(saved, name);

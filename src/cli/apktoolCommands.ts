@@ -12,7 +12,7 @@ import {
   bindProviderInspection,
 } from "./contractCommandRunners.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromProjection } from "../cliLogging.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import type { CliInstance } from "./types.js";
 
@@ -76,7 +76,7 @@ export const registerApktoolCommands = (
           "apktool",
           operation,
           signal,
-        ).then(projectCliAnalysisResult);
+        ).then(cliOutcomeFromProjection);
       return deliverCliAnalysisEvidence({
         callerInputPath: input.path,
         run: analyze,

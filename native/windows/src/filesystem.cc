@@ -127,6 +127,8 @@ struct Security {
   std::vector<unsigned char> acl;
   SECURITY_DESCRIPTOR descriptor{};
   PSID userSid() const { return reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid; }
+  PSID systemSid() { return system.data(); }
+  PACL dacl() { return reinterpret_cast<PACL>(acl.data()); }
   Security() {
     Handle token;
     HANDLE raw;
@@ -139,9 +141,9 @@ struct Security {
     DWORD systemSize = system.size();
     require(CreateWellKnownSid(WinLocalSystemSid, nullptr, system.data(), &systemSize), "Create SYSTEM SID failed");
     acl.resize(sizeof(ACL) + 2 * (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD)) + GetLengthSid(userSid()) + systemSize);
-    auto access = reinterpret_cast<PACL>(acl.data());
+    auto access = dacl();
     require(InitializeAcl(access, acl.size(), ACL_REVISION), "Initialize private DACL failed");
-    for (PSID sid : {userSid(), static_cast<PSID>(system.data())})
+    for (PSID sid : {userSid(), systemSid()})
       require(AddAccessAllowedAceEx(access, ACL_REVISION, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
                                    FILE_ALL_ACCESS, sid), "Populate private DACL failed");
     require(InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) &&
@@ -149,6 +151,30 @@ struct Security {
             SetSecurityDescriptorDacl(&descriptor, TRUE, access, FALSE) &&
             SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
             "Create protected security descriptor failed");
+  }
+};
+
+class PrivateDaclSnapshot {
+  std::unique_ptr<void, decltype(&LocalFree)> descriptor_{nullptr, LocalFree};
+
+ public:
+  PSID owner = nullptr;
+  PACL acl = nullptr;
+  PrivateDaclReadback readback;
+
+  PrivateDaclSnapshot(HANDLE handle, const std::wstring& path, Security& expected) {
+    PSECURITY_DESCRIPTOR raw = nullptr;
+    const DWORD code = GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                       &owner, nullptr, &acl, nullptr, &raw);
+    if (code != ERROR_SUCCESS) throw Failure("Read private DACL by handle failed", path, code);
+    descriptor_.reset(raw);
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    require(GetSecurityDescriptorControl(raw, &control, &revision), "Read DACL control flags failed", path);
+    readback = {acl != nullptr && (control & SE_DACL_PRESENT) != 0,
+                acl == nullptr ? 0u : static_cast<std::uint32_t>(acl->AceCount),
+                (control & SE_DACL_PROTECTED) != 0,
+                EqualSid(expected.userSid(), expected.systemSid()) != FALSE};
   }
 };
 
@@ -164,7 +190,7 @@ static Handle createRelative(HANDLE parent, const std::wstring& name, DWORD acce
   InitializeObjectAttributes(&attributes, &coordinate, OBJ_CASE_INSENSITIVE, parent, &security.descriptor);
   IO_STATUS_BLOCK observation{};
   HANDLE raw = INVALID_HANDLE_VALUE;
-  const auto status = NtCreateFile(&raw, access | SYNCHRONIZE, &attributes, &observation, nullptr,
+  const auto status = NtCreateFile(&raw, access | SYNCHRONIZE | WRITE_DAC, &attributes, &observation, nullptr,
                                    FILE_ATTRIBUTE_NORMAL,
                                    directory ? FILE_SHARE_READ | FILE_SHARE_DELETE : FILE_SHARE_READ,
                                    FILE_CREATE,
@@ -224,28 +250,14 @@ static Handle openRelative(HANDLE parent, const std::wstring& name, DWORD access
   return result;
 }
 
-static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
-  Security expected;
-  PSID owner = nullptr;
-  PACL acl = nullptr;
-  PSECURITY_DESCRIPTOR raw = nullptr;
-  const DWORD code = GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                                     &owner, nullptr, &acl, nullptr, &raw);
-  if (code != ERROR_SUCCESS) throw Failure("Read private DACL by handle failed", path, code);
-  const auto descriptor = std::unique_ptr<void, decltype(&LocalFree)>(raw, LocalFree);
-  require(owner != nullptr && EqualSid(owner, expected.userSid()), "Private object owner is not the current user", path,
-          ERROR_ACCESS_DENIED);
-  SECURITY_DESCRIPTOR_CONTROL control;
-  DWORD revision;
-  require(GetSecurityDescriptorControl(raw, &control, &revision), "Read DACL control flags failed", path);
-  PrivateDaclTrusteeVerifier trustees({
-      acl != nullptr && (control & SE_DACL_PRESENT) != 0,
-      acl == nullptr ? 0u : static_cast<std::uint32_t>(acl->AceCount),
-      (control & SE_DACL_PROTECTED) != 0,
-      EqualSid(expected.userSid(), expected.system.data()) != FALSE,
-  });
+static void verifyPrivateDacl(const PrivateDaclSnapshot& observed, Security& expected,
+                              const std::wstring& path, bool root) {
+  require(observed.owner != nullptr && EqualSid(observed.owner, expected.userSid()),
+          "Private object owner is not the current user", path, ERROR_ACCESS_DENIED);
+  PrivateDaclTrusteeVerifier trustees(observed.readback);
   if (const auto admission = trustees.verifyAdmission(root); !admission.ok)
     throw Failure(admission.constraint, path, admission.win32Code);
+  const auto acl = observed.acl;
   for (DWORD index = 0; index < acl->AceCount; ++index) {
     void* rawAce;
     require(GetAce(acl, index, &rawAce), "Read private DACL entry failed", path);
@@ -257,12 +269,31 @@ static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
             "Private DACL contains unsupported rights or ACE type", path, ERROR_ACCESS_DENIED);
     PSID sid = const_cast<DWORD*>(&ace->SidStart);
     const bool isUser = EqualSid(sid, expected.userSid()) == TRUE;
-    const bool isSystem = EqualSid(sid, expected.system.data()) == TRUE;
+    const bool isSystem = EqualSid(sid, expected.systemSid()) == TRUE;
     if (const auto step = trustees.observeAce(isUser, isSystem); !step.ok)
       throw Failure(step.constraint, path, step.win32Code);
   }
   if (const auto done = trustees.finish(); !done.ok)
     throw Failure(done.constraint, path, done.win32Code);
+}
+
+static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
+  Security expected;
+  verifyPrivateDacl(PrivateDaclSnapshot(handle, path, expected), expected, path, root);
+}
+
+static void verifyCreatedPrivate(HANDLE handle, const std::wstring& path, Security& security, bool root) {
+  const auto observed = readCreatedPrivateDacl(
+      [&] { return PrivateDaclSnapshot(handle, path, security); },
+      [&] {
+        const DWORD applied = SetSecurityInfo(handle, SE_FILE_OBJECT,
+                                              DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                              nullptr, nullptr, security.dacl(), nullptr);
+        require(applied == ERROR_SUCCESS, "Re-apply the protected private DACL after creation failed", path, applied);
+      });
+  require(!observed.readback.needsProtectedRepair(),
+          "Created private DACL still allows inheritance after it was re-applied", path, ERROR_ACCESS_DENIED);
+  verifyPrivateDacl(observed, security, path, root);
 }
 
 static std::unique_ptr<File> openPrivateBridgeDirectory(const std::wstring& path) {
@@ -402,7 +433,7 @@ void createRuntime(const std::wstring& parentPath, const std::wstring& prefix,
                                       DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL,
                                       true, security, owner->path);
     owner->parents.back() = openComponent(parent->path, 0, true, FILE_SHARE_READ | FILE_SHARE_WRITE);
-    verifyPrivate(owner->directory.get(), owner->path, true);
+    verifyCreatedPrivate(owner->directory.get(), owner->path, security, true);
   } catch (Failure& primary) {
     cleanupFailedRuntime(owner, primary);
     throw;
@@ -455,7 +486,7 @@ static void directory(Runtime& root, const std::wstring& relative) {
     auto created = createRelative(parent->get(), path.substr(path.find_last_of(L'\\') + 1),
                                   FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL,
                                   true, security, path);
-    verifyPrivate(created.get(), path, false);
+    verifyCreatedPrivate(created.get(), path, security, false);
   } catch (const Failure& failure) {
     if (failure.win32 != ERROR_ALREADY_EXISTS && failure.win32 != ERROR_FILE_EXISTS) throw;
     auto existing = runtimeDirectory(root, path);
@@ -472,7 +503,7 @@ static Handle createPrivateFile(Runtime& root, const std::wstring& relative,
   Security security;
   auto file = createRelative(parent->get(), path.substr(path.find_last_of(L'\\') + 1),
                               access, false, security, path);
-  verifyPrivate(file.get(), path, false);
+  verifyCreatedPrivate(file.get(), path, security, false);
   return file;
 }
 
@@ -751,14 +782,48 @@ static napi_value snapshot(napi_env env, napi_value rootValue, Runtime& root,
   return promise;
 }
 
+static void loadedImageAnchor() {}
+
+static std::vector<std::unique_ptr<File>> retainedProjections;
+
+static napi_value verifyLoadedImage(napi_env env, const std::wstring& expectedPath) {
+  HMODULE module = nullptr;
+  require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCWSTR>(&loadedImageAnchor), &module),
+          "Read loaded native module failed", expectedPath);
+  std::array<wchar_t, 32768> loadedPath;
+  const auto length = GetModuleFileNameW(module, loadedPath.data(), static_cast<DWORD>(loadedPath.size()));
+  require(length > 0 && length < loadedPath.size(), "Read loaded native module path failed", expectedPath);
+  auto loaded = openFile(std::wstring(loadedPath.data(), length));
+  auto expected = openFile(expectedPath);
+  FILE_ID_INFO loadedId{};
+  FILE_ID_INFO expectedId{};
+  require(GetFileInformationByHandleEx(loaded->get(), FileIdInfo, &loadedId, sizeof(loadedId)) &&
+          GetFileInformationByHandleEx(expected->get(), FileIdInfo, &expectedId, sizeof(expectedId)),
+          "Stable 128-bit Windows file identity is unavailable", expectedPath);
+  require(loadedId.VolumeSerialNumber == expectedId.VolumeSerialNumber &&
+          std::equal(std::begin(loadedId.FileId.Identifier), std::end(loadedId.FileId.Identifier),
+                     std::begin(expectedId.FileId.Identifier)),
+          "Loaded native image is not the expected projection", expectedPath, ERROR_ACCESS_DENIED);
+  verifyPrivate(expected->get(), expectedPath, false);
+  const auto projection = expectedPath.substr(0, expectedPath.rfind(L'\\'));
+  verifyPrivate(openFile(projection, GENERIC_READ, true)->get(), projection, false);
+  const auto projectionRoot = projection.substr(0, projection.rfind(L'\\'));
+  verifyPrivate(openFile(projectionRoot, GENERIC_READ, true)->get(), projectionRoot, true);
+  auto result = identity(env, expected->get(), expectedPath, expected->filesystem);
+  retainedProjections.push_back(std::move(expected));
+  return result;
+}
+
 napi_value filesystemCall(napi_env env, const std::wstring& operation,
                           const std::vector<napi_value>& args, RuntimeContext& context) {
   if (operation == L"cutter_bridge_verify_directory") return verifyCutterBridgeDirectory(env, args);
   if (operation == L"config_path_owner_is_current_user") return configPathOwnerIsCurrentUser(env, args);
   if (operation == L"cutter_bridge_read_descriptor") return readCutterBridgeDescriptor(env, args);
-  const auto expected = operation == L"open" || operation == L"close" || operation == L"runtime_close" || operation == L"runtime_snapshot_cancel" ? 1
+  const auto expected = operation == L"open" || operation == L"close" || operation == L"runtime_close" || operation == L"runtime_snapshot_cancel" || operation == L"loaded_image_verify" ? 1
                       : operation == L"runtime_create" || operation == L"runtime_mkdir" || operation == L"runtime_open" ? 2 : 3;
   require(args.size() == static_cast<size_t>(expected), "Wrong native filesystem argument count", L"", ERROR_INVALID_PARAMETER);
+  if (operation == L"loaded_image_verify") return verifyLoadedImage(env, wide(env, args[0]));
   if (operation == L"open") {
     auto file = openFile(wide(env, args[0]));
     auto result = identity(env, file->get(), file->requestedPath, file->filesystem);

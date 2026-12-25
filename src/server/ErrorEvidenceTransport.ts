@@ -336,9 +336,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       owner?.tracksToolList === true
         ? { cursor: owner.toolListCursor }
         : undefined;
+    request?.beginPublication();
     try {
       const publish = async (): Promise<void> => {
-        const recovered = this.recoverProtocolError(message, tool, request);
+        const recovered = await this.recoverProtocolError(
+          message,
+          tool,
+          request,
+        );
         const advertised =
           toolList !== undefined && id !== undefined
             ? presentOutputSchemasForToolsList(
@@ -368,7 +373,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               ...message,
               result: replaceToolResultPayload(
                 message.result,
-                this.delivery.toErrorToolResult(
+                await this.delivery.toErrorToolResult(
                   admitted.error,
                   tool !== undefined && toolReturnsTargetContent(tool),
                 ),
@@ -413,7 +418,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     request: McpToolRequest | undefined,
     toolList: { readonly cursor: string | undefined } | undefined,
   ): Promise<void> {
-    request?.beginPublication();
+    if (request?.cancellation.signal.aborted === true) return;
     const paged =
       toolList !== undefined &&
       isJSONRPCResultResponse(message) &&
@@ -441,11 +446,11 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     await this.transport.send({ ...paged, result: marked }, options);
   }
 
-  private recoverError(
+  private async recoverError(
     message: JSONRPCMessage,
     tool: string | undefined,
     request: McpToolRequest | undefined,
-  ): JSONRPCMessage {
+  ): Promise<JSONRPCMessage> {
     if (
       !isJSONRPCResultResponse(message) ||
       !isCallToolResult(message.result) ||
@@ -509,7 +514,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           ? encodeToolResult(structured, budget, "error-text", targetContent)
           : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
     const normalized = encoded.ok
-      ? this.normalizeSdkInputError(
+      ? await this.normalizeSdkInputError(
           message,
           tool,
           targetContent,
@@ -566,7 +571,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       effectiveResponseBytes: this.delivery.maximumResponseBytes,
       nextStep,
     });
-    const replacement = this.transportConstraintResult(
+    const replacement = await this.transportConstraintResult(
       operation,
       projected.reason,
       encoded.constraint === "string-length"
@@ -613,16 +618,16 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     };
   }
 
-  private transportConstraintResult(
+  private async transportConstraintResult(
     operation: string,
     reason: string,
     options: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
     limits: Readonly<Record<string, JsonValue>>,
     targetContent: boolean,
-  ): CallToolResult {
+  ): Promise<CallToolResult> {
     const deliver = (
       reportedLimits: Readonly<Record<string, JsonValue>>,
-    ): CallToolResult =>
+    ): Promise<CallToolResult> =>
       this.delivery.toErrorToolResult(
         new AnalysisResourceConstraintError(
           operation,
@@ -633,7 +638,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         ),
         targetContent,
       );
-    const delivered = deliver(limits);
+    const delivered = await deliver(limits);
     const preview = limits.diagnostic_preview;
     if (delivered.content.length > 0 || typeof preview !== "string")
       return delivered;
@@ -643,7 +648,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     let fittedLength = -1;
     while (low <= high) {
       const length = Math.floor((low + high) / 2);
-      const candidate = deliver({
+      const candidate = await deliver({
         ...limits,
         diagnostic_preview: preview.slice(0, length),
         diagnostic_truncated: true,
@@ -656,7 +661,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
     if (fitted !== undefined && fittedLength > 0) return fitted;
     const { diagnostic_preview: _preview, ...withoutPreview } = limits;
-    const omitted = deliver({
+    const omitted = await deliver({
       ...withoutPreview,
       diagnostic_truncated: preview.length > 0,
     });
@@ -665,13 +670,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       : fitted;
   }
 
-  private normalizeSdkInputError(
+  private async normalizeSdkInputError(
     message: JSONRPCMessage,
     tool: string | undefined,
     targetContent: boolean,
     text: string | undefined,
     request: McpToolRequest | undefined,
-  ): JSONRPCMessage | undefined {
+  ): Promise<JSONRPCMessage | undefined> {
     if (
       request?.handlerStarted === true ||
       tool === undefined ||
@@ -699,7 +704,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           limit: mcpInputElementLimit(this.maximumInputElements),
         },
       );
-      const result = this.delivery.toErrorToolResult(error, targetContent);
+      const result = await this.delivery.toErrorToolResult(
+        error,
+        targetContent,
+      );
       return {
         ...message,
         result: replaceToolResultPayload(message.result, result),
@@ -713,19 +721,19 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       admission: this.currentToolAdmission(),
     });
     if (error === undefined) return undefined;
-    const result = this.delivery.toErrorToolResult(error, targetContent);
+    const result = await this.delivery.toErrorToolResult(error, targetContent);
     return {
       ...message,
       result: replaceToolResultPayload(message.result, result),
     };
   }
 
-  private recoverProtocolError(
+  private async recoverProtocolError(
     message: JSONRPCMessage,
     tool: string | undefined,
     request: McpToolRequest | undefined,
-  ): JSONRPCMessage {
-    const recovered = this.recoverError(message, tool, request);
+  ): Promise<JSONRPCMessage> {
+    const recovered = await this.recoverError(message, tool, request);
     if (!isJSONRPCErrorResponse(recovered) || tool === undefined)
       return recovered;
     const detail = mcpToolLookupRefusal(tool, recovered.error, this.toolLookup);

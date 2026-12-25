@@ -1,7 +1,7 @@
 # Flash SWF files
 
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
-list its top-level binary data and ActionScript blocks from the movie and
+list its event sounds, binary data and ActionScript blocks from the movie and
 its sprites. The reader inventories FWS (stored), CWS (zlib) and ZWS
 (LZMA, SWF 13 and later).
 If inspection fails, check `details.format` before interpreting
@@ -290,7 +290,9 @@ only changes the variable when the bytecode writes the result back.
 A `switch` can appear when each test duplicates one selector, compares a
 literal with strict equality and branches to a case that discards the saved
 selector. The default and all cases must reach the same exit. Several labels
-can share one body. The listing leaves fallthrough between bodies unsupported.
+can share one body. When an arm jumps just past the next case’s selector
+pop, it falls through to that case without a `break`. A jump to the pop
+itself would discard the selector twice and stays unsupported.
 
 For `DefineFunction2`, the reader follows parameter registers and preloaded
 `this`, `arguments`, `_root`, `_parent` and `_global` values. An unnamed
@@ -411,6 +413,8 @@ The same order matters with a counter stored on an object. In
 `items[other.pos++]`, the listing evaluates `items` first, updates
 `other.pos` once and uses the saved index for the read. The register
 that supplies the index must match the one saved by the update.
+A method call such as `text.charCodeAt(other.pos++)` uses the same order
+when the method name is static and the old value is its only argument.
 
 When a prefix update reloads the same register immediately, it can
 stay inside an argument list. For example, `sum(i, ++i, i)` can read
@@ -484,7 +488,10 @@ to `f` happens before the conversion of `a`.
 
 For property enumeration, `AVM2.hasnext(obj, pos)` returns the next index.
 `AVM2.hasnext2(obj, pos)` updates both local variables and returns a Boolean.
-The listing keeps this operation in a branch condition or a direct return.
+The listing shows this operation in a branch condition, a return or a
+local assignment. A Boolean conversion stays visible. For example,
+`var local4 = Boolean(AVM2.hasnext2(obj, pos));` advances the iterator
+before the next read of `obj` or `pos`.
 `AVM2.nextname(obj, pos)` reads the current key and `AVM2.nextvalue(obj, pos)`
 reads its value.
 
@@ -551,6 +558,12 @@ several possible namespaces, the listing can show
 multiname index and the string is the local name. The listing leaves the
 selected namespace, type names and direct `getlex` lookups unresolved.
 
+An explicit namespace can distinguish two methods with the same local
+name. For example, `AVM2.callproperty(map, AVM2.qname(1, "haxe:IMap", "get"), key)`
+calls the method named by ABC pool entry 1. The two strings retain the
+namespace URI and local name, even if either contains a dot. The URI
+does not identify a package or establish the type of `map`.
+
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
 `AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
@@ -578,8 +591,7 @@ name uses brackets, as in `(items)["each"](callback);` or
 explicit receiver and the empty package namespace. A dot inside a single
 name never creates a package path. Calls in the built-in AS3 namespace retain their
 qualifier, as in `(text).AS3::toUpperCase()`. A parameter that shadows the
-package or qualifier, or another explicit namespace on a receiver, can
-prevent reconstruction.
+package or qualifier can prevent reconstruction.
 
 A method can set the default XML namespace with a string from the constant
 pool (`dxns`) or a value from the stack (`dxnslate`). For example, the
@@ -644,7 +656,9 @@ scope stack alone.
 A `return` or `throw` at the end of an arm stays inside the condition.
 Inside a loop with a trailing test, the exit must end a condition in the
 body. The other path can continue through the body or reach the next
-test. Outside the loop, the reader can skip an unreachable
+test. A compiler may leave one unreachable jump after the exit. REA
+skips that jump only if it ends the arm and targets the start of this
+loop’s test. Outside the loop, the reader can skip an unreachable
 jump ending that arm when it leads to the end of an enclosing arm, a final
 void return or the method end. A jump can also reach the enclosing arm's
 own exit jump when that jump follows another return or throw.
@@ -818,10 +832,14 @@ that arm, before the next label or shared exit. A conditional
 return or throw stays inside its guard. Any jump skipped after that
 exit must lead to a verified join. If a skipped jump leads to a shared
 continuation, a reachable break must confirm the target, even in a later arm.
+In nested switches, a skipped jump can also land on the enclosing arm's
+own verified jump immediately before the next label.
 Labels that share a target share one body. A table with more than 4,096
 cases returns `limited`. An arm may end in another switch if every path
-through the inner table returns or throws. Labels must stay inside the
-enclosing arm. More than 32 nested switches returns `limited`.
+through the inner table returns or throws. An inner `break` resumes the
+enclosing arm at a shared continuation. Inner labels and that continuation
+must stay strictly inside the enclosing arm. More than 32 nested switches
+returns `limited`.
 
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
@@ -835,12 +853,62 @@ statement text. If it runs out, look for `limited`. Increase
 `artifact_limits.swf.symbol_bytes` within the documented range and retry.
 Reconstruction never executes a script.
 
+### Extract event sounds
+
+A `DefineSound` tag (14) has one occurrence named by its character ID.
+Use its `occurrence_id` with the extraction command above. For example,
+`audio/42.mp3` contains the stored MP3 frames. The two-byte signed
+`seek_samples` count belongs to the SWF header for that sound and appears
+in `format_metadata`.
+
+For 8-bit PCM or little-endian 16-bit PCM, `audio/42.wav` wraps the
+original samples in a WAV header. `wave_rate_hz` gives the rate in that
+header. The normalized payload offset still points to the samples in the
+movie. The generated file has no physical `source_location`.
+
+Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
+their original sound data in `audio/42.bin`. The same fallback applies
+when generating a WAV would exceed the movie's shared media allowance.
+That allowance is the smaller of `movie_bytes` and the `expanded_bytes`
+remaining after decompressing the movie.
+
+`sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
+describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
+Artifact comparison checks these fields and `seek_samples` at matching
+logical paths. A codec may ignore some of these fields. REA does not
+validate individual MP3 frames or apply playback effects. Only stored
+media in an uncompressed FWS movie gets a physical `source_location`.
+
 ### Extract binary data
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
 paths use the character ID. Artifact comparison compares SymbolClass names
 at matching logical paths.
+
+When the entire payload is an [AMF packet](https://ossrs.io/lts/en-us/assets/files/amf0_spec_121207-ac97fd4db9408706cd816b681ca3918c.pdf)
+with at least one message, `format_metadata.amf` lists its headers and messages.
+Each body has its own `values` array in wire order. A child points to its
+parent by zero-based index and has a property name or array position in
+`key`. A reference points to another entry in the same array. This keeps
+repeated keys and cycles intact. A typed object carries its class name and
+a date carries milliseconds since the Unix epoch. Negative zero and
+non-finite numbers use strings.
+
+Packet versions 0 and 3 use AMF0 framing. An AVM+ marker switches a
+value to [AMF3](https://ossrs.net/lts/en-us/assets/files/amf3_spec_121207-5ec039969edc9d9b7cd53607ec3253d9.pdf).
+These values have `encoding` 3. The reader handles signed 29-bit integers,
+dense and associative arrays, sealed and dynamic objects, dates, XML,
+and string, trait and object references. A `byte-array` value is hexadecimal.
+An externalizable class needs an application-specific decoder. The reader
+omits the preview when it encounters one.
+
+REA only reads packet data. It never visits a target URI or interprets XML.
+A packet can contain up to 4,096 values with up to 32 levels below the
+root. Packets and their combined JSON previews must fit a separate
+`symbol_bytes` allowance for the movie. If a packet is unsupported,
+incomplete or too large, the occurrence still contains the original bytes
+and omits `amf`.
 
 The `.swf` suffix requires all three signature bytes. A two-byte prefix
 can still identify a truncated SWF when inspected separately. For example,
@@ -910,6 +978,40 @@ rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id
 ```
 
 The payload is now at `./inner/binary-data/7.bin`.
+
+## Preview a trusted movie with Ruffle
+
+**This runs the movie's ActionScript.** Only use a local movie you trust and
+have permission to run. For an unfamiliar file, stay with the inspection
+and extraction steps above. The preview is a separate script in the REA
+checkout. Neither the installed CLI nor MCP starts it.
+
+Use a trusted local Chromium executable and an unpacked copy of
+[@ruffle-rs/ruffle 0.8.0](https://www.npmjs.com/package/@ruffle-rs/ruffle/v/0.8.0).
+Point `--ruffle` at the directory containing `ruffle.js` and both WASM files.
+The script verifies all three files before launching the browser.
+After installing the checkout's dependencies, run
+
+```sh
+npm run build:cached
+node scripts/preview-swf.mjs --trusted-movie ./sample.swf \
+  --ruffle ./package --chromium /usr/bin/chromium --output ./preview
+```
+
+Choose a new output directory. `frame.png` is a 640 × 400 screenshot taken
+after about half a second of playback. `trace.json` records input, normalized
+movie and frame hashes, runtime versions and the movie's own trace messages.
+`truncated` means the trace exceeded 128 messages or 8 KiB of UTF-8 text.
+Treat these messages as movie output. Keep both files private if they
+contain sensitive material.
+
+The script accepts one file up to 8 MiB and a normalized movie up to
+16 MiB. It rejects trailing data. It launches a fresh sandboxed headless
+browser and supplies the movie from memory. The page runs offline, with
+host scripting, network access and downloads disabled. The preview has a
+20-second timeout and closes the browser on exit. Ruffle may render
+differently from Flash Player. Movies that need external assets or user
+input may show a blank or incomplete frame.
 
 ## Limits
 

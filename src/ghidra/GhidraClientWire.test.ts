@@ -404,6 +404,7 @@ it("rejects an invalid timeout before transferring request or reply ownership", 
     expect(writes).toHaveLength(1);
     expect(wire.replyLimit()).toEqual(smallReply);
     const frame = JSON.parse(writes[0]!);
+    expect(onAdmitted).toHaveBeenCalledWith(frame.id);
     expect(pending.settle(frame.id, ok("done"))).toBe(true);
     await expect(accepted).resolves.toEqual(ok("done"));
     expect(pending.size).toBe(0);

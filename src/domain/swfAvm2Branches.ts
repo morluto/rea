@@ -156,7 +156,7 @@ export class Avm2Branches {
   }
 
   beforeInstruction() {
-    if (this.#switch?.beforeInstruction()) this.#switch = undefined;
+    if (this.#switch?.beforeInstruction()) this.#switch = this.#switch.parent;
     const source = this.source;
     if (this.#guardJoin && source.offset >= this.#guardJoin.target)
       throw new ScriptStop("unsupported", this.#guardJoin.jump);
@@ -246,16 +246,14 @@ export class Avm2Branches {
     }
     const arm = this.#arms.at(-1);
     const loop = this.#switch ? undefined : this.#loop;
-    if (loop) {
-      if (
-        loop.body !== undefined ||
+    if (
+      loop &&
+      (loop.body !== undefined ||
         this.#arms.length <= loop.depth ||
-        arm?.end !== input.offset ||
-        arm.depth
-      )
-        throw new ScriptStop("unsupported", this.source.offset);
-      return false;
-    }
+        !arm ||
+        arm.depth)
+    )
+      throw new ScriptStop("unsupported", this.source.offset);
     if (!arm) return false;
     const outer = this.#arms.at(-2);
     if (input.offset === arm.end) {
@@ -270,6 +268,11 @@ export class Avm2Branches {
     const end = input.reader.bytes.length;
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
+    if (loop) {
+      if (target !== loop.test)
+        throw new ScriptStop("unsupported", input.offset - 4);
+      return false;
+    }
     if (this.#switch && this.#loop && target > this.#loop.test)
       throw new ScriptStop("unsupported", input.offset - 4);
     const finalVoid = target === end - 1 && input.reader.u8(target) === 0x47;
@@ -355,7 +358,8 @@ export class Avm2Branches {
       if (op === 0x10 && !parent) {
         if (this.#guardJoin)
           throw new ScriptStop("unsupported", this.#guardJoin.jump);
-        if (this.#switch.breakTo(input, target)) this.#switch = undefined;
+        if (this.#switch.breakTo(input, target))
+          this.#switch = this.#switch.parent;
         return;
       }
       this.#switch.checkBranch(input, target);
