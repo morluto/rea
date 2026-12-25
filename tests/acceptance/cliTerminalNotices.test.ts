@@ -21,7 +21,9 @@ workspaceCliTest.skipIf(process.platform === "win32")(
     const environment = {
       ...workspace.environment,
       XDG_CACHE_HOME: workspace.path("cache"),
-      npm_config_registry: "http://127.0.0.1:9/",
+      NPM_CONFIG_REGISTRY: "http://127.0.0.1:9/",
+      NODE_USE_ENV_PROXY: "1",
+      HTTPS_PROXY: "http://127.0.0.1:9/",
     };
     const run = async (
       arguments_: readonly string[],

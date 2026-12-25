@@ -329,7 +329,8 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     ["fast", "true", files, true],
     ["fast", "true", "null", true],
     ["fast", "true", "[]", false],
-    ["fast", "false", files, false],
+    ["fast", "false", '["website/public/assets/guide-search.js"]', true],
+    ["fast", "false", "[]", false],
     ["full", "true", files, false],
     ["warm", "true", files, false],
   ] as const) {
@@ -337,6 +338,33 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     expect(
       evaluateCondition(condition, { needs: { changes: { outputs } } }),
       JSON.stringify(outputs),
+    ).toBe(expected);
+  }
+});
+
+it("uploads static diagnostics when website-only typed lint produces them", async () => {
+  const steps = (await workflow()).static?.steps;
+  expect(
+    steps?.find((step) => step.name === "Run typed lint on changed files")?.id,
+  ).toBe("typed_lint");
+  const upload = steps?.find(
+    (step) => step.name === "Upload complete static diagnostics",
+  );
+  const condition = z.string().parse(upload?.if);
+  for (const [code, outcome, expected] of [
+    ["false", "success", true],
+    ["false", "failure", true],
+    ["false", "skipped", false],
+    ["true", "skipped", true],
+  ] as const) {
+    const context = {
+      always: () => true,
+      needs: { changes: { outputs: { code } } },
+      steps: { typed_lint: { outcome } },
+    };
+    expect(
+      evaluateCondition(condition, context),
+      [code, outcome].join(" "),
     ).toBe(expected);
   }
 });
@@ -595,6 +623,22 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(evaluate(install.if, context), scenario).toBe(installs);
     expect(evaluate(report.if, context), scenario).toBe(reports);
     expect(evaluate(diagnostics.if, context), scenario).toBe(!cancelled);
+  }
+});
+
+it("limits job-local Node bytecode reuse to the complete fast suite", async () => {
+  const jobs = await workflow();
+  for (const [job, id] of [
+    ["test-source", "source"],
+    ["test-shard", "built"],
+    ["test-shard-broad", "built"],
+  ] as const) {
+    const cached = jobs[job]?.steps?.filter(
+      (step) => step.env?.NODE_COMPILE_CACHE !== undefined,
+    );
+    expect(cached, job).toMatchObject([
+      { id, env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" } },
+    ]);
   }
 });
 

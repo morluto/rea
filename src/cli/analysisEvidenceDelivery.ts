@@ -1,3 +1,5 @@
+import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
+import { directFailureOutcome } from "./directAnalysisFailure.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   explicitValuesOccurIn,
@@ -49,7 +51,12 @@ import {
 import { readCliErrorDocument } from "../contracts/errorSchemas.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import {
+  CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
+  cliOutcomeFromProjection,
+} from "../cliLogging.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 
@@ -97,7 +104,7 @@ export const deliverCliAnalysisEvidence = async (
       signal,
       undefined,
       { redactFailure },
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromProjection);
   const callerInputPath =
     input.callerInputPath === undefined ||
     revealsSensitiveValue(input.callerInputPath, input)
@@ -157,9 +164,11 @@ const withUndeliveredSourceClosure = async (
 };
 
 export const publishCliAnalysisEvidence = async (
-  result: AnalysisResultWithSources<Evidence, JsonValue>,
+  result:
+    | AnalysisResultWithSources<Evidence, JsonValue>
+    | DirectAnalysisResult<Evidence>,
   input: CliEvidencePublication,
-): Promise<JsonValue> => {
+): Promise<CliOutcome> => {
   const { evidenceOutput } = input;
   const capturedSources = [
     ...(input.sourceEvidence ?? []),
@@ -173,29 +182,34 @@ export const publishCliAnalysisEvidence = async (
     projectAnalysisError(
       redactExplicitFailure(error, input.sensitiveValues ?? []),
     );
-  if (!result.ok)
-    return evidenceOutput === undefined
-      ? retainOverBudgetFailure(
-          await budgetFailurePartialEvidence(result.error, closureInput),
-          closureInput,
-          result.error,
-        )
-      : publishFailurePartialEvidence(
-          result.error,
-          evidenceOutput,
-          closureInput,
-        );
+  if (!result.ok) {
+    const initial = directFailureOutcome(result);
+    const document = initial.value;
+    const failure =
+      evidenceOutput === undefined
+        ? await retainOverBudgetFailure(
+            await budgetFailurePartialEvidence(document, closureInput),
+            closureInput,
+            document,
+          )
+        : await publishFailurePartialEvidence(
+            document,
+            evidenceOutput,
+            closureInput,
+          );
+    return failure === document ? initial : cliFailureOutcome(failure);
+  }
   const complete = parseEvidence(result.value);
   recordCliDeliveredEvidence(complete);
   const inputError = cliEvidenceDeliveryInputError(input);
   if (inputError !== undefined) {
     inputError.retainPartialObservation(complete);
-    return projectFailure(inputError);
+    return cliAnalysisFailure(projectFailure(inputError));
   }
   const overBudget = budgetDelivery(complete, input);
   if (evidenceOutput === undefined)
     return overBudget === undefined
-      ? complete
+      ? new CliOutcome(complete)
       : deliverRetainedSummary(
           complete,
           closureInput,
@@ -212,44 +226,49 @@ export const publishCliAnalysisEvidence = async (
   if (!published.ok) {
     const failure = projectFailure(published.error.error);
     if (published.error.viewRefused === true)
-      return publishRefusedViewParent(
-        failure,
-        complete,
-        evidenceOutput,
-        closureInput,
+      return cliFailureOutcome(
+        await publishRefusedViewParent(
+          failure,
+          complete,
+          evidenceOutput,
+          closureInput,
+        ),
       );
-    return published.error.committed
-      ? failure
-      : withUndeliveredSourceClosure(failure, closureInput);
+    return cliFailureOutcome(
+      published.error.committed
+        ? failure
+        : await withUndeliveredSourceClosure(failure, closureInput),
+    );
   }
-  if (!published.value.summarized) return published.value.delivered;
+  if (!published.value.summarized)
+    return new CliOutcome(published.value.delivered);
   const answer = {
     summary: published.value.delivered,
     evidence_bundle: published.value.receipt,
   };
-  return published.value.budgeted && overBudget !== undefined
-    ? budgetedSummaryAnswer(answer, (withheld) =>
-        overBudget(
-          {
-            kind: "evidence-file",
-            path: revealsSensitiveValue(outputPath, input)
-              ? undefined
-              : outputPath,
-          },
-          withheld,
-        ),
-      )
-    : answer;
+  if (!published.value.budgeted || overBudget === undefined)
+    return new CliOutcome(answer);
+  return budgetedSummaryOutcome(answer, (withheld) =>
+    overBudget(
+      {
+        kind: "evidence-file",
+        path: revealsSensitiveValue(outputPath, input) ? undefined : outputPath,
+      },
+      withheld,
+    ),
+  );
 };
 
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
   overBudget: OverBudgetDelivery,
-  projectFailure: (error: AnalysisError) => JsonValue,
-): Promise<JsonValue> => {
+  projectFailure: (
+    error: AnalysisError,
+  ) => ReturnType<typeof projectAnalysisError>,
+): Promise<CliOutcome> => {
   const summary = await overBudgetSummary(complete);
-  if (summary === undefined) return complete;
+  if (summary === undefined) return new CliOutcome(complete);
   const retained = await retainOverBudgetEvidence(
     complete,
     input,
@@ -257,33 +276,33 @@ const deliverRetainedSummary = async (
     summary,
   );
   if (retained?.ok === false && retained.error.reportError !== undefined)
-    return projectFailure(retained.error.reportError);
+    return cliAnalysisFailure(projectFailure(retained.error.reportError));
   if (retained?.ok === true)
-    return budgetedSummaryAnswer(
+    return budgetedSummaryOutcome(
       { summary, evidence_bundle: retained.value.receipt },
       (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
     );
   const recovery = rerunRecovery(input, retained?.error.reason);
   return recovery === undefined
-    ? complete
-    : budgetedSummaryAnswer({ summary }, (withheld) =>
+    ? new CliOutcome(complete)
+    : budgetedSummaryOutcome({ summary }, (withheld) =>
         overBudget(recovery, withheld),
       );
 };
 
-const budgetedSummaryAnswer = (
+const budgetedSummaryOutcome = (
   answer: { readonly summary: Evidence; readonly evidence_bundle?: unknown },
   delivery: (withheld: boolean) => AgentBudgetDelivery,
-): JsonValue => {
+): CliOutcome => {
   const delivered = delivery(false);
   const complete = { ...answer, delivery: delivered } as unknown as JsonValue;
   if (
     jsonValueByteLength(complete, delivered.budget_bytes + 1) <=
     delivered.budget_bytes
   )
-    return complete;
+    return new CliOutcome(complete);
   const { summary: _withheld, ...rest } = answer;
-  return { ...rest, delivery: delivery(true) } as unknown as JsonValue;
+  return new CliOutcome({ ...rest, delivery: delivery(true) });
 };
 
 const cacheFileDelivery = (

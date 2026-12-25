@@ -6,7 +6,11 @@ import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { FridaScriptLoadCancelledError } from "../../ports/frida/FridaInstrumentationPort.js";
-import type { FridaInstrumentationPort } from "../../ports/frida/FridaInstrumentationPort.js";
+import type {
+  FridaInstrumentationPort,
+  FridaSessionStatus,
+} from "../../ports/frida/FridaInstrumentationPort.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { FridaInstrumentationService } from "./FridaInstrumentationService.js";
 import {
   AnalysisCancelledError,
@@ -71,6 +75,139 @@ const createProvider = (
   ...overrides,
 });
 
+const createStatus = (
+  overrides: Partial<FridaSessionStatus> = {},
+): FridaSessionStatus => ({
+  ...createSession(),
+  targetResumeObserved: false,
+  scripts: [],
+  messages: [],
+  messagesTruncated: false,
+  ...overrides,
+});
+
+const MISSING_SCRIPT = join(tmpdir(), "rea-missing-frida-script.js");
+
+const INSTRUMENT = {
+  mode: "spawn" as const,
+  deviceId: "local",
+  program: "/tmp/fixture",
+  source: { sourceKind: "inline" as const, source: "send('ready');" },
+  durationMs: 0,
+};
+const ATTACH = {
+  mode: "attach" as const,
+  deviceId: "local",
+  pid: 512,
+  source: INSTRUMENT.source,
+  durationMs: 0,
+};
+type Phase = "startSession" | "loadScript" | "resumeSession" | "closeSession";
+const THROUGH_LOAD = ["startSession", "loadScript", "closeSession"];
+const THROUGH_RESUME = [
+  "startSession",
+  "loadScript",
+  "resumeSession",
+  "closeSession",
+];
+
+const recordingService = (overrides: Partial<FridaInstrumentationPort>) => {
+  const provider = createProvider(overrides);
+  const calls: Phase[] = [];
+  const recorded =
+    <Arguments extends unknown[], Value>(
+      phase: Phase,
+      run: (...args: Arguments) => Value,
+    ) =>
+    (...args: Arguments) => {
+      calls.push(phase);
+      return run(...args);
+    };
+  const service = new FridaInstrumentationService({
+    ...provider,
+    startSession: recorded("startSession", provider.startSession),
+    loadScript: recorded("loadScript", provider.loadScript),
+    resumeSession: recorded("resumeSession", provider.resumeSession),
+    closeSession: recorded("closeSession", provider.closeSession),
+  });
+  return { calls, service };
+};
+
+const failedInstrument = async (
+  overrides: Partial<FridaInstrumentationPort>,
+  input: Parameters<FridaInstrumentationService["instrument"]>[0] = INSTRUMENT,
+  controller = new AbortController(),
+) => {
+  const { calls, service } = recordingService(overrides);
+  const result = await service.instrument(input, controller.signal);
+  if (result.ok) throw new Error("Expected instrumentation to fail");
+  return { calls, error: result.error };
+};
+
+const expectCancelled = (error: AnalysisError, reason: unknown) => {
+  expect(error).toBeInstanceOf(AnalysisCancelledError);
+  expect(error.cause).toBe(reason);
+};
+
+const closeUnavailable = (
+  reason: string,
+  options?: ConstructorParameters<typeof AnalysisCapabilityUnavailableError>[3],
+) => ({
+  ok: false as const,
+  error: new AnalysisCapabilityUnavailableError(
+    "frida",
+    "close_frida_session",
+    reason,
+    options,
+  ),
+});
+
+const closeOutcome = (fails: boolean) =>
+  fails
+    ? {
+        ok: false as const,
+        error: new ProviderAdapterError("frida", "close_frida_session", {
+          userMessage: "session cleanup failed",
+          cleanup: {
+            reason: "session cleanup failed",
+            resources: [createSession().sessionId],
+          },
+        }),
+      }
+    : { ok: true as const, value: { targetResumeObserved: false } };
+
+const expectPrimaryFailure = (
+  error: AnalysisError,
+  {
+    primary,
+    abortReason,
+    cleanupFails,
+  }: {
+    readonly primary: AnalysisCapabilityUnavailableError;
+    readonly abortReason: unknown;
+    readonly cleanupFails: boolean;
+  },
+) => {
+  expect(error).not.toBeInstanceOf(AnalysisCancelledError);
+  if (cleanupFails) {
+    expect(error).toBeInstanceOf(ProviderAdapterError);
+    expect(error.cleanupPrimary).toBe(primary);
+    expect(error.cause).toBeInstanceOf(AggregateError);
+    expect((error.cause as AggregateError).errors[0]).toBe(primary);
+    expect(error.diagnostics).toMatchObject({
+      primary_error: { details: { diagnostics: primary.diagnostics } },
+    });
+    expect(error.cleanup).toMatchObject({
+      reason: expect.stringContaining("session cleanup failed"),
+      resources: [createSession().sessionId],
+    });
+  } else {
+    expect(error).toBe(primary);
+  }
+  expect(primary.secondaryFailures).toHaveLength(1);
+  expect(primary.secondaryFailures[0]?.cause).toBe(abortReason);
+};
+
 it.each(["startSession", "instrument"] as const)(
   "retains cancellation beside a physical failed %s handshake",
   async (method) => {
@@ -81,36 +218,20 @@ it.each(["startSession", "instrument"] as const)(
       "start_frida_session",
       "native attach failed",
     );
-    let closes = 0;
-    const service = new FridaInstrumentationService(
-      createProvider({
-        async startSession() {
-          controller.abort(reason);
-          return { ok: false, error: primary };
-        },
-        async closeSession() {
-          closes++;
-          return { ok: true, value: { targetResumeObserved: false } };
-        },
-      }),
-    );
-    const input = { mode: "attach" as const, deviceId: "local", pid: 10 };
-    const result =
-      method === "startSession"
-        ? await service.startSession(input, controller.signal)
-        : await service.instrument(
-            {
-              ...input,
-              source: { sourceKind: "inline", source: "unused" },
-              durationMs: 0,
-            },
-            controller.signal,
-          );
+    const { calls, service } = recordingService({
+      async startSession() {
+        controller.abort(reason);
+        return { ok: false, error: primary };
+      },
+    });
+    const result = await service[method](INSTRUMENT, controller.signal);
     if (result.ok) throw new Error("Expected failed start");
-    expect(result.error).toBe(primary);
-    expect(primary.secondaryFailures).toHaveLength(1);
-    expect(primary.secondaryFailures[0]?.cause).toBe(reason);
-    expect(closes).toBe(0);
+    expectPrimaryFailure(result.error, {
+      primary,
+      abortReason: reason,
+      cleanupFails: false,
+    });
+    expect(calls).toEqual(["startSession"]);
   },
 );
 
@@ -119,14 +240,11 @@ it("keeps default Frida status identity and messages and refreshes every summary
   const provider = createProvider({
     status() {
       reads++;
-      return {
-        ...createSession(),
+      return createStatus({
         state: reads === 1 ? "paused" : "detached",
-        targetResumeObserved: false,
-        scripts: [],
         messages: [{ observed: reads }],
         messagesTruncated: reads > 1,
-      };
+      });
     },
   });
   const service = new FridaInstrumentationService(provider);
@@ -190,18 +308,14 @@ it("names the Frida field cap and ignores flags inside a caller payload", async 
   const service = new FridaInstrumentationService(
     createProvider({
       status() {
-        return {
-          ...createSession(),
-          targetResumeObserved: false,
-          scripts: [],
+        return createStatus({
           messages: [
             {
               description_truncated: true,
               payload: { messages_truncated: true, type_truncated: true },
             },
           ],
-          messagesTruncated: false,
-        };
+        });
       },
     }),
   );
@@ -264,213 +378,98 @@ it("rejects malformed Frida status selections and preserves unknown-session erro
 it.each(["startSession", "instrument"] as const)(
   "does not start Frida when %s receives an already-cancelled signal",
   async (method) => {
-    let starts = 0;
-    let loads = 0;
-    const provider = createProvider({
-      async startSession() {
-        starts += 1;
-        return { ok: true, value: createSession() };
+    const { calls, service } = recordingService({});
+    const result = await service[method](
+      {
+        ...INSTRUMENT,
+        source: { sourceKind: "file", path: MISSING_SCRIPT },
       },
-      async loadScript() {
-        loads += 1;
-        return { ok: true, value: createScriptObservation() };
-      },
+      AbortSignal.abort(new Error("cancelled before call")),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
     });
-    const service = new FridaInstrumentationService(provider);
-    const controller = new AbortController();
-    controller.abort(new Error("cancelled before call"));
-
-    const result =
-      method === "startSession"
-        ? await service.startSession(
-            { mode: "spawn", deviceId: "local", program: "/tmp/fixture" },
-            controller.signal,
-          )
-        : await service.instrument(
-            {
-              mode: "spawn",
-              deviceId: "local",
-              program: "/tmp/fixture",
-              source: { sourceKind: "inline", source: "send('ready');" },
-              durationMs: 1,
-            },
-            controller.signal,
-          );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(starts).toBe(0);
-    expect(loads).toBe(0);
+    expect(calls).toEqual([]);
   },
 );
 
 it.each([
-  [join(tmpdir(), "rea-missing-frida-script.js"), "no file exists there"],
+  [MISSING_SCRIPT, "no file exists there"],
   [tmpdir(), "it is not a regular file"],
 ])(
   "rejects the unreadable script file %s before starting Frida",
   async (path, reason) => {
-    let starts = 0;
-    const provider = createProvider({
-      async startSession() {
-        starts += 1;
-        return { ok: true, value: createSession() };
-      },
-    });
-    const service = new FridaInstrumentationService(provider);
-
-    const result = await service.instrument({
-      mode: "spawn",
-      deviceId: "local",
-      program: "/tmp/fixture",
-      source: { sourceKind: "file", path },
-      durationMs: 1,
-    });
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toBeInstanceOf(AnalysisInputError);
-    expect((result.error as AnalysisInputError).issues).toEqual([
+    const { calls, error } = await failedInstrument(
+      {},
+      { ...INSTRUMENT, source: { sourceKind: "file", path } },
+    );
+    expect(error).toBeInstanceOf(AnalysisInputError);
+    expect((error as AnalysisInputError).issues).toEqual([
       {
         path: ["path"],
         reason: "invalid_value",
         message: `Cannot read Frida script file ${path}: ${reason}.`,
       },
     ]);
-    expect(starts).toBe(0);
+    expect(calls).toEqual([]);
   },
 );
 
-it("reports cancellation before checking a file script source", async () => {
-  const service = new FridaInstrumentationService(createProvider());
-  const controller = new AbortController();
-  controller.abort(new Error("cancelled before call"));
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/tmp/fixture",
-      source: {
-        sourceKind: "file",
-        path: join(tmpdir(), "rea-missing-frida-script.js"),
-      },
-      durationMs: 1,
-    },
-    controller.signal,
-  );
-
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-});
-
 it("does not resume a spawned target when cancellation arrives during script loading", async () => {
   const controller = new AbortController();
-  let resumes = 0;
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
+  const { calls, error } = await failedInstrument(
+    {
       async loadScript() {
         controller.abort(new Error("cancelled while loading"));
         return { ok: true, value: createScriptObservation() };
       },
-      async resumeSession() {
-        resumes += 1;
-        return { ok: true, value: null };
-      },
       async closeSession() {
-        closes += 1;
         return { ok: true, value: { targetResumeObserved: true } };
       },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/tmp/fixture",
-      source: { sourceKind: "inline", source: "send('ready');" },
-      durationMs: 1,
     },
-    controller.signal,
+    INSTRUMENT,
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.partialObservation).toMatchObject({
-      normalized_result: {
-        cleanup_error: null,
-        target_state_before_cleanup: "paused",
-        target_resume_observed: true,
-        instrumentation_cleanup: "released",
-        target_liveness_after_cleanup: "unknown",
-      },
-      parameters: {
-        mode: "spawn",
-        program: "/tmp/fixture",
-      },
-    });
-  }
-  expect(resumes).toBe(0);
-  expect(closes).toBe(1);
+  expectCancelled(error, controller.signal.reason);
+  expect(error.partialObservation).toMatchObject({
+    normalized_result: {
+      cleanup_error: null,
+      target_state_before_cleanup: "paused",
+      target_resume_observed: true,
+      instrumentation_cleanup: "released",
+      target_liveness_after_cleanup: "unknown",
+    },
+    parameters: { mode: "spawn", program: "/tmp/fixture" },
+  });
+  expect(calls).toEqual(THROUGH_LOAD);
 });
 
 it("reports the spawned session when cancellation arrives during resume", async () => {
   const controller = new AbortController();
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
+  const { calls, error } = await failedInstrument(
+    {
       async resumeSession() {
         controller.abort(new Error("cancelled while resuming"));
         return { ok: true, value: null };
       },
-      status() {
-        return {
-          ...createSession(),
-          state: "running",
-          targetResumeObserved: true,
-          scripts: [],
-          messages: [],
-          messagesTruncated: false,
-        };
-      },
-      async closeSession() {
-        closes += 1;
-        return { ok: true, value: { targetResumeObserved: false } };
-      },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/tmp/fixture",
-      argv: ["--owned-fixture"],
-      source: { sourceKind: "inline", source: "send('ready');" },
-      durationMs: 60_000,
+      status: () =>
+        createStatus({ state: "running", targetResumeObserved: true }),
     },
-    controller.signal,
+    { ...INSTRUMENT, argv: ["--owned-fixture"], durationMs: 60_000 },
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.partialObservation).toMatchObject({
-      normalized_result: {
-        target_state_before_cleanup: "running",
-        target_resume_observed: true,
-        instrumentation_cleanup: "released",
-        target_liveness_after_cleanup: "unknown",
-      },
-      parameters: {
-        argv: ["--owned-fixture"],
-      },
-    });
-  }
-  expect(closes).toBe(1);
+  expectCancelled(error, controller.signal.reason);
+  expect(error.partialObservation).toMatchObject({
+    normalized_result: {
+      target_state_before_cleanup: "running",
+      target_resume_observed: true,
+      instrumentation_cleanup: "released",
+      target_liveness_after_cleanup: "unknown",
+    },
+    parameters: { argv: ["--owned-fixture"] },
+  });
+  expect(calls).toEqual(THROUGH_RESUME);
 });
 
 it.each([false, true])(
@@ -488,81 +487,28 @@ it.each([false, true])(
       void,
       { readonly ok: false; readonly error: AnalysisCapabilityUnavailableError }
     >();
-    let closes = 0;
-    const service = new FridaInstrumentationService(
-      createProvider({
-        resumeSession() {
-          return resume.hold();
-        },
-        async closeSession() {
-          closes += 1;
-          return cleanupFails
-            ? {
-                ok: false,
-                error: new ProviderAdapterError(
-                  "frida",
-                  "close_frida_session",
-                  {
-                    userMessage: "session cleanup failed",
-                    cleanup: {
-                      reason: "session cleanup failed",
-                      resources: [createSession().sessionId],
-                    },
-                  },
-                ),
-              }
-            : { ok: true, value: { targetResumeObserved: false } };
-        },
-      }),
-    );
-
-    const pending = service.instrument(
+    const pending = failedInstrument(
       {
-        mode: "spawn",
-        deviceId: "local",
-        program: "/fixture",
-        source: { sourceKind: "inline", source: "send('resume-failure')" },
-        durationMs: 0,
+        resumeSession: () => resume.hold(),
+        closeSession: async () => closeOutcome(cleanupFails),
       },
-      controller.signal,
+      INSTRUMENT,
+      controller,
     );
     await resume.reached(pending, "native resume");
     controller.abort(abortReason);
     resume.release({ ok: false, error: primary });
-    const result = await pending;
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).not.toBeInstanceOf(AnalysisCancelledError);
-    if (cleanupFails) {
-      expect(result.error).toBeInstanceOf(ProviderAdapterError);
-      expect(result.error.cleanupPrimary).toBe(primary);
-      expect(result.error.cause).toBeInstanceOf(AggregateError);
-      expect((result.error.cause as AggregateError).errors[0]).toBe(primary);
-      expect(result.error.diagnostics).toMatchObject({
-        primary_error: {
-          details: { diagnostics: { native_status: "resume_rejected" } },
-        },
-      });
-      expect(result.error.cleanup).toMatchObject({
-        reason: expect.stringContaining("session cleanup failed"),
-        resources: [createSession().sessionId],
-      });
-    } else {
-      expect(result.error).toBe(primary);
-    }
-    expect(primary.secondaryFailures).toHaveLength(1);
-    expect(primary.secondaryFailures[0]?.cause).toBe(abortReason);
-    expect(closes).toBe(1);
+    const { calls, error } = await pending;
+    expectPrimaryFailure(error, { primary, abortReason, cleanupFails });
+    expect(calls).toEqual(THROUGH_RESUME);
   },
 );
 
 it("keeps a typed resume cancellation as cancellation when its signal is aborted", async () => {
   const controller = new AbortController();
   const abortReason = new Error("native resume was cancelled");
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
+  const { calls, error } = await failedInstrument(
+    {
       async resumeSession() {
         controller.abort(abortReason);
         return {
@@ -572,121 +518,41 @@ it("keeps a typed resume cancellation as cancellation when its signal is aborted
           }),
         };
       },
-      async closeSession() {
-        closes += 1;
-        return { ok: true, value: { targetResumeObserved: false } };
-      },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/fixture",
-      source: { sourceKind: "inline", source: "send('resume-cancel')" },
-      durationMs: 0,
     },
-    controller.signal,
+    INSTRUMENT,
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(abortReason);
-  expect(closes).toBe(1);
+  expectCancelled(error, abortReason);
+  expect(calls).toEqual(THROUGH_RESUME);
 });
 
-it("does not infer a Frida resume for a running attached target on cancellation", async () => {
-  const controller = new AbortController();
-  const service = new FridaInstrumentationService(
-    createProvider({
-      async loadScript() {
-        controller.abort(new Error("cancelled while loading"));
-        return { ok: true, value: createScriptObservation() };
+it.each([
+  { mode: "attach" as const, state: "running" as const, resumed: false },
+  { mode: "spawn" as const, state: "detached" as const, resumed: true },
+])(
+  "reports only an observed resume for a $state $mode target on cancellation",
+  async ({ mode, state, resumed }) => {
+    const controller = new AbortController();
+    const { error } = await failedInstrument(
+      {
+        async loadScript() {
+          controller.abort(new Error("cancelled while loading"));
+          return { ok: true, value: createScriptObservation() };
+        },
+        status: () =>
+          createStatus({ mode, state, targetResumeObserved: resumed }),
       },
-      status() {
-        return {
-          ...createSession(),
-          mode: "attach",
-          state: "running",
-          targetResumeObserved: false,
-          scripts: [],
-          messages: [],
-          messagesTruncated: false,
-        };
-      },
-      async closeSession() {
-        return { ok: true, value: { targetResumeObserved: false } };
-      },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "attach",
-      deviceId: "local",
-      pid: 512,
-      source: { sourceKind: "inline", source: "send('ready');" },
-      durationMs: 0,
-    },
-    controller.signal,
-  );
-
-  expect(result.ok).toBe(false);
-  if (!result.ok)
-    expect(result.error.partialObservation).toMatchObject({
+      mode === "attach" ? ATTACH : INSTRUMENT,
+      controller,
+    );
+    expect(error.partialObservation).toMatchObject({
       normalized_result: {
-        target_state_before_cleanup: "running",
-        target_resume_observed: false,
+        target_state_before_cleanup: state,
+        target_resume_observed: resumed,
       },
     });
-});
-
-it("retains an observed spawn resume after the target detaches before cancellation", async () => {
-  const controller = new AbortController();
-  const service = new FridaInstrumentationService(
-    createProvider({
-      async loadScript() {
-        controller.abort(new Error("cancelled after target exit"));
-        return { ok: true, value: createScriptObservation() };
-      },
-      status() {
-        return {
-          ...createSession(),
-          state: "detached",
-          targetResumeObserved: true,
-          scripts: [],
-          messages: [],
-          messagesTruncated: false,
-        };
-      },
-      async closeSession() {
-        return { ok: true, value: { targetResumeObserved: false } };
-      },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/tmp/fixture",
-      source: { sourceKind: "inline", source: "send('ready');" },
-      durationMs: 0,
-    },
-    controller.signal,
-  );
-
-  expect(result.ok).toBe(false);
-  if (!result.ok)
-    expect(result.error.partialObservation).toMatchObject({
-      normalized_result: {
-        target_state_before_cleanup: "detached",
-        target_resume_observed: true,
-      },
-    });
-});
+  },
+);
 
 it("returns typed partial Evidence when cancellation arrives during successful final cleanup", async () => {
   const controller = new AbortController();
@@ -695,41 +561,22 @@ it("returns typed partial Evidence when cancellation arrives during successful f
     ...createScriptObservation(),
     messages: [{ type: "send", payload: "completed-before-detach" }],
   };
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
-      async loadScript() {
-        return { ok: true, value: script };
-      },
+  const { calls, error } = await failedInstrument(
+    {
+      loadScript: async () => ({ ok: true, value: script }),
       async closeSession() {
-        closes += 1;
         controller.abort(abortReason);
         return { ok: true, value: { targetResumeObserved: true } };
       },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/fixture",
-      source: {
-        sourceKind: "inline",
-        source: "send('completed-before-detach')",
-      },
-      durationMs: 0,
     },
-    controller.signal,
+    INSTRUMENT,
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(abortReason);
-  expect(result.error.partialObservation).toMatchObject({
+  expectCancelled(error, abortReason);
+  expect(error.partialObservation).toMatchObject({
     normalized_result: {
       messages: script.messages,
+      source_kind: "inline",
       source_sha256: script.sourceSha256,
       cleanup_error: null,
       target_state_before_cleanup: "paused",
@@ -738,118 +585,66 @@ it("returns typed partial Evidence when cancellation arrives during successful f
       target_liveness_after_cleanup: "unknown",
     },
   });
-  expect(closes).toBe(1);
+  expect(calls).toEqual(THROUGH_RESUME);
 });
 
 it("keeps cancellation primary and records failed final cleanup without retrying it", async () => {
   const controller = new AbortController();
   const abortReason = { source: "test", stage: "final-detach" };
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
-      async loadScript() {
-        return { ok: true, value: createScriptObservation() };
-      },
-      async closeSession() {
-        closes += 1;
-        controller.abort(abortReason);
-        return {
-          ok: false,
-          error: new AnalysisCapabilityUnavailableError(
-            "frida",
-            "close_frida_session",
-            "detach acknowledgement failed",
-            {
-              cleanup: {
-                reason: "session remains owned",
-                resources: [createSession().sessionId],
-              },
-            },
-          ),
-        };
-      },
-    }),
-  );
-
-  const result = await service.instrument(
+  const { calls, error } = await failedInstrument(
     {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/fixture",
-      source: { sourceKind: "inline", source: "send('ready')" },
-      durationMs: 0,
+      async closeSession() {
+        controller.abort(abortReason);
+        return closeUnavailable("detach acknowledgement failed", {
+          cleanup: {
+            reason: "session remains owned",
+            resources: [createSession().sessionId],
+          },
+        });
+      },
     },
-    controller.signal,
+    INSTRUMENT,
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(abortReason);
-  expect(result.error.cleanup).toEqual({
-    reason:
-      "Provider frida cannot execute close_frida_session: detach acknowledgement failed",
+  expectCancelled(error, abortReason);
+  const reason =
+    "Provider frida cannot execute close_frida_session: detach acknowledgement failed";
+  expect(error.cleanup).toEqual({
+    reason,
     resources: [createSession().sessionId],
   });
-  expect(result.error.partialObservation).toMatchObject({
+  expect(error.partialObservation).toMatchObject({
     normalized_result: {
-      cleanup_error:
-        "Provider frida cannot execute close_frida_session: detach acknowledgement failed",
+      cleanup_error: reason,
       instrumentation_cleanup: "incomplete_or_unknown",
     },
   });
-  expect(closes).toBe(1);
+  expect(calls).toEqual(THROUGH_RESUME);
 });
 
 it("retains a spawned resume reported after detach when remote cleanup fails", async () => {
   const controller = new AbortController();
   const abortReason = new Error("cancelled during remote cleanup");
   let statusReads = 0;
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
+  const { calls, error } = await failedInstrument(
+    {
       status() {
         statusReads += 1;
-        return {
-          ...createSession(),
+        return createStatus({
           state: statusReads === 1 ? "paused" : "detached",
           targetResumeObserved: statusReads > 1,
-          scripts: [],
-          messages: [],
-          messagesTruncated: false,
-        };
+        });
       },
       async closeSession() {
-        closes += 1;
         controller.abort(abortReason);
-        return {
-          ok: false,
-          error: new AnalysisCapabilityUnavailableError(
-            "frida",
-            "close_frida_session",
-            "remote removal failed after detach",
-          ),
-        };
+        return closeUnavailable("remote removal failed after detach");
       },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      deviceId: "local",
-      program: "/fixture",
-      source: { sourceKind: "inline", source: "send('ready')" },
-      durationMs: 0,
     },
-    controller.signal,
+    INSTRUMENT,
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(abortReason);
-  expect(result.error.partialObservation).toMatchObject({
+  expectCancelled(error, abortReason);
+  expect(error.partialObservation).toMatchObject({
     normalized_result: {
       target_state_before_cleanup: "paused",
       target_resume_observed: true,
@@ -859,7 +654,7 @@ it("retains a spawned resume reported after detach when remote cleanup fails", a
     },
   });
   expect(statusReads).toBe(2);
-  expect(closes).toBe(1);
+  expect(calls).toEqual(THROUGH_RESUME);
 });
 
 it.each([
@@ -870,57 +665,32 @@ it.each([
   "uses explicit resume evidence after failed cleanup ($cleanupState)",
   async ({ cleanupState, resumeObserved }) => {
     const controller = new AbortController();
-    let statusCalls = 0;
-    const service = new FridaInstrumentationService(
-      createProvider({
+    let statusReads = 0;
+    const { error } = await failedInstrument(
+      {
         async loadScript() {
           controller.abort(new Error("cancelled while loading"));
           return { ok: true, value: createScriptObservation() };
         },
         status() {
-          statusCalls += 1;
-          return {
-            ...createSession(),
-            state: statusCalls === 1 ? "paused" : cleanupState,
-            targetResumeObserved: statusCalls > 1 && resumeObserved,
-            scripts: [],
-            messages: [],
-            messagesTruncated: false,
-          };
+          statusReads += 1;
+          return createStatus({
+            state: statusReads === 1 ? "paused" : cleanupState,
+            targetResumeObserved: statusReads > 1 && resumeObserved,
+          });
         },
-        async closeSession() {
-          return {
-            ok: false,
-            error: new AnalysisCapabilityUnavailableError(
-              "frida",
-              "close_frida_session",
-              "session cleanup failed",
-            ),
-          };
-        },
-      }),
-    );
-
-    const result = await service.instrument(
-      {
-        mode: "spawn",
-        deviceId: "local",
-        program: "/tmp/fixture",
-        source: { sourceKind: "inline", source: "send('ready');" },
-        durationMs: 0,
+        closeSession: async () => closeUnavailable("session cleanup failed"),
       },
-      controller.signal,
+      INSTRUMENT,
+      controller,
     );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error.partialObservation).toMatchObject({
-        normalized_result: {
-          instrumentation_cleanup: "incomplete_or_unknown",
-          target_state_before_cleanup: "paused",
-          target_resume_observed: resumeObserved,
-        },
-      });
+    expect(error.partialObservation).toMatchObject({
+      normalized_result: {
+        instrumentation_cleanup: "incomplete_or_unknown",
+        target_state_before_cleanup: "paused",
+        target_resume_observed: resumeObserved,
+      },
+    });
   },
 );
 
@@ -978,89 +748,41 @@ it.each([false, true])(
       },
     );
     failure.bindCleanupResourceOwner(scriptOwner);
-    const service = new FridaInstrumentationService(
-      createProvider({
-        async loadScript() {
-          return { ok: false, error: failure };
-        },
-        async closeSession() {
-          if (released) {
-            scriptOwner.cleanupResources = [];
-            releaseOwnedCleanup(failure);
-          }
-          return { ok: true, value: { targetResumeObserved: false } };
-        },
-      }),
-    );
-
-    const result = await service.instrument({
-      mode: "spawn",
-      deviceId: "local",
-      program: "/tmp/fixture",
-      source: { sourceKind: "inline", source: "send('ready');" },
-      durationMs: 1,
+    const { error } = await failedInstrument({
+      loadScript: async () => ({ ok: false, error: failure }),
+      async closeSession() {
+        if (released) {
+          scriptOwner.cleanupResources = [];
+          releaseOwnedCleanup(failure);
+        }
+        return { ok: true, value: { targetResumeObserved: false } };
+      },
     });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toBe(failure);
-      expect(result.error.cleanupIncomplete).toBe(!released);
-      expect(result.error.cleanupResources).toEqual(
-        released ? [] : ["script-1"],
-      );
-    }
+    expect(error).toBe(failure);
+    expect(error.cleanupIncomplete).toBe(!released);
+    expect(error.cleanupResources).toEqual(released ? [] : ["script-1"]);
   },
 );
 
 it("cleans up a session and returns typed cancellation after a pending start", async () => {
   const start = phaseGate();
   const closed: string[] = [];
-  const provider: FridaInstrumentationPort = {
-    async listDevices() {
-      return { ok: true, value: { devices: [], cleanupError: null } };
-    },
-    async listProcesses() {
-      return {
-        ok: true,
-        value: { deviceId: "local", processes: [], cleanupError: null },
-      };
-    },
-    async startSession() {
-      await start.hold();
-      return {
-        ok: true,
-        value: {
-          sessionId: "00000000-0000-4000-8000-000000000001",
-          deviceId: "local",
-          target: "fixture",
-          pid: 10,
-          mode: "attach",
-          state: "running",
-        },
-      };
-    },
-    async loadScript() {
-      return {
-        ok: false,
-        error: new AnalysisInputError("load_frida_script"),
-      };
-    },
-    async resumeSession() {
-      return { ok: true, value: null };
-    },
-    async unloadScript() {
-      return { ok: true, value: null };
-    },
-    status() {
-      return undefined;
-    },
-    async closeSession(sessionId) {
-      closed.push(sessionId);
-      return { ok: true, value: { targetResumeObserved: false } };
-    },
-    async closeAll() {},
-  };
-  const service = new FridaInstrumentationService(provider);
+  const service = new FridaInstrumentationService(
+    createProvider({
+      async startSession() {
+        await start.hold();
+        return {
+          ok: true,
+          value: { ...createSession(), mode: "attach", state: "running" },
+        };
+      },
+      async closeSession(sessionId) {
+        closed.push(sessionId);
+        return { ok: true, value: { targetResumeObserved: false } };
+      },
+    }),
+  );
   const controller = new AbortController();
   const pending = service.startSession(
     { mode: "attach", deviceId: "local", pid: 10 },
@@ -1070,49 +792,11 @@ it("cleans up a session and returns typed cancellation after a pending start", a
   controller.abort(new Error("caller cancelled"));
   start.release();
 
-  const result = await pending;
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-  expect(closed).toEqual(["00000000-0000-4000-8000-000000000001"]);
-});
-
-it("retains a cancelled provider load's source and messages in one-shot Evidence", async () => {
-  const controller = new AbortController();
-  const script = {
-    ...createScriptObservation(),
-    messages: [{ type: "send", payload: "cancelled-load" }],
-  };
-  const service = new FridaInstrumentationService(
-    createProvider({
-      async loadScript() {
-        controller.abort(new Error("cancel during native load"));
-        return {
-          ok: false,
-          error: new FridaScriptLoadCancelledError(script, {
-            cause: controller.signal.reason,
-          }),
-        };
-      },
-    }),
-  );
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      program: "/fixture",
-      source: { sourceKind: "inline", source: "send('cancelled-load')" },
-      durationMs: 0,
-    },
-    controller.signal,
-  );
-  if (result.ok) throw new Error("Cancelled instrumentation succeeded");
-  expect(result.error.partialObservation).toMatchObject({
-    normalized_result: {
-      source_kind: "inline",
-      source_sha256: script.sourceSha256,
-      messages: script.messages,
-      instrumentation_cleanup: "released",
-    },
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
   });
+  expect(closed).toEqual([createSession().sessionId]);
 });
 
 it.each([
@@ -1131,70 +815,22 @@ it.each([
       "native script compilation failed",
       { diagnostics: { native_status: "compile_rejected" } },
     );
-    let closes = 0;
-    const service = new FridaInstrumentationService(
-      createProvider({
+    const { calls, error } = await failedInstrument(
+      {
         async loadScript() {
           if (abortTiming === "before cleanup") controller.abort(abortReason);
           return { ok: false, error: primary };
         },
         async closeSession() {
-          closes += 1;
           if (abortTiming === "during cleanup") controller.abort(abortReason);
-          return cleanupFails
-            ? {
-                ok: false,
-                error: new ProviderAdapterError(
-                  "frida",
-                  "close_frida_session",
-                  {
-                    userMessage: "session cleanup failed",
-                    cleanup: {
-                      reason: "session cleanup failed",
-                      resources: [createSession().sessionId],
-                    },
-                  },
-                ),
-              }
-            : { ok: true, value: { targetResumeObserved: false } };
+          return closeOutcome(cleanupFails);
         },
-      }),
-    );
-
-    const result = await service.instrument(
-      {
-        mode: "spawn",
-        program: "/fixture",
-        source: { sourceKind: "inline", source: "send('ready');" },
-        durationMs: 0,
       },
-      controller.signal,
+      INSTRUMENT,
+      controller,
     );
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).not.toBeInstanceOf(AnalysisCancelledError);
-    expect(controller.signal.reason).toBe(abortReason);
-    if (cleanupFails) {
-      expect(result.error).toBeInstanceOf(ProviderAdapterError);
-      expect(result.error.cleanupPrimary).toBe(primary);
-      expect(result.error.cause).toBeInstanceOf(AggregateError);
-      expect((result.error.cause as AggregateError).errors[0]).toBe(primary);
-      expect(result.error.diagnostics).toMatchObject({
-        primary_error: {
-          details: { diagnostics: { native_status: "compile_rejected" } },
-        },
-      });
-      expect(result.error.cleanup).toMatchObject({
-        reason: expect.stringContaining("session cleanup failed"),
-        resources: [createSession().sessionId],
-      });
-    } else {
-      expect(result.error).toBe(primary);
-    }
-    expect(primary.secondaryFailures).toHaveLength(1);
-    expect(primary.secondaryFailures[0]?.cause).toBe(abortReason);
-    expect(closes).toBe(1);
+    expectPrimaryFailure(error, { primary, abortReason, cleanupFails });
+    expect(calls).toEqual(THROUGH_LOAD);
   },
 );
 
@@ -1221,9 +857,8 @@ it("preserves typed load cancellation cause, safe diagnostics, and decoded sourc
     },
     messages: [{ type: "send", payload: "retained-before-cancel" }],
   };
-  let closes = 0;
-  const service = new FridaInstrumentationService(
-    createProvider({
+  const { calls, error } = await failedInstrument(
+    {
       async loadScript() {
         controller.abort(abortReason);
         return {
@@ -1234,29 +869,13 @@ it("preserves typed load cancellation cause, safe diagnostics, and decoded sourc
           }),
         };
       },
-      async closeSession() {
-        closes += 1;
-        return { ok: true, value: { targetResumeObserved: false } };
-      },
-    }),
-  );
-
-  const result = await service.instrument(
-    {
-      mode: "spawn",
-      program: "/fixture",
-      source: { sourceKind: "file", path },
-      durationMs: 0,
     },
-    controller.signal,
+    { ...INSTRUMENT, source: { sourceKind: "file", path } },
+    controller,
   );
-
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(abortReason);
-  expect(result.error.diagnostics).toEqual(diagnostics);
-  expect(result.error.partialObservation).toMatchObject({
+  expectCancelled(error, abortReason);
+  expect(error.diagnostics).toEqual(diagnostics);
+  expect(error.partialObservation).toMatchObject({
     normalized_result: {
       source_kind: "file",
       source_path: path,
@@ -1275,7 +894,7 @@ it("preserves typed load cancellation cause, safe diagnostics, and decoded sourc
       expect.stringContaining("Invalid UTF-8"),
     ]),
   });
-  expect(closes).toBe(1);
+  expect(calls).toEqual(THROUGH_LOAD);
 });
 
 it("preserves a provider-committed load when cancellation arrives during result delivery", async () => {

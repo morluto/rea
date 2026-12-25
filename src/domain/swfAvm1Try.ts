@@ -24,8 +24,13 @@ export const readAvm1Try = (
   if (flags & 0xf8 || (!hasCatch && !hasFinally)) return fail("unsupported");
   if (flags & 4) {
     if (header.length !== 8) return fail("malformed");
-    if (!hasCatch) return fail("unsupported");
-    return { tryEnd, catchEnd, next, binding: reader.u8(7), hasFinally };
+    return {
+      tryEnd,
+      catchEnd,
+      next,
+      binding: hasCatch ? reader.u8(7) : undefined,
+      hasFinally,
+    };
   }
   if (header.indexOf(0, 7) !== header.length - 1) return fail("malformed");
   const name = decodeUtf8PreservingBomOrNull(header.subarray(7, -1));

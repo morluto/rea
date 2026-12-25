@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -292,6 +292,90 @@ describe("Selected JavaScript source failure diagnostics", () => {
       expect.stringContaining("main.mjs"),
     ]);
   });
+
+  const ELECTRON_MAIN = `const { BrowserWindow, ipcMain } = require("electron");
+new BrowserWindow({ webPreferences: { contextIsolation: true } });
+ipcMain.handle("read", async () => []);
+`;
+  const COMMONJS_LIBRARY = JSON.stringify({ name: "library" });
+  const MODULE_LIBRARY = JSON.stringify({ type: "module" });
+
+  it.each([
+    {
+      name: "beside the source",
+      files: { "package.json": COMMONJS_LIBRARY },
+      read: "package.json",
+      authority: undefined,
+    },
+    {
+      name: "in a parent directory",
+      files: { "../package.json": COMMONJS_LIBRARY },
+      read: "../package.json",
+      authority: undefined,
+    },
+    {
+      name: "nearest to the source",
+      files: {
+        "package.json": COMMONJS_LIBRARY,
+        "../package.json": MODULE_LIBRARY,
+      },
+      read: "package.json",
+      authority: undefined,
+    },
+    {
+      name: "that cannot be parsed",
+      files: { "package.json": "{", "../package.json": COMMONJS_LIBRARY },
+      read: "package.json",
+      authority: "candidate",
+    },
+    {
+      name: "that is missing",
+      files: {},
+      read: undefined,
+      authority: "candidate",
+    },
+  ])(
+    "reads the module type of a selected source from a package.json $name",
+    async ({ files, read, authority }) => {
+      const root = await createTestTempDirectory("rea-js-selected-type-");
+      await mkdir(join(root, "app"));
+      await writeFile(join(root, "app", "main.js"), ELECTRON_MAIN);
+      for (const [path, text] of Object.entries(files))
+        await writeFile(join(root, "app", path), text);
+      const result = await analyzeJavaScriptApplication({
+        input_path: root,
+        source_paths: ["app/main.js"],
+      });
+      if (!result.ok) throw result.error;
+      const analysis = javascriptApplicationAnalysisResultSchema.parse(
+        result.value.normalized_result,
+      );
+      const windows = analysis.graph.nodes
+        .filter(({ kind }) => kind === "browser-window")
+        .flatMap(({ observations }) => observations);
+      expect(windows).toHaveLength(1);
+      expect(windows[0]?.properties.loader_authority).toBe(authority);
+      expect(
+        analysis.limitations.filter((limitation) =>
+          limitation.includes("read only to tell"),
+        ),
+      ).toEqual(
+        read === undefined
+          ? []
+          : [
+              expect.stringMatching(
+                new RegExp(`^${join("app", read)} is`, "u"),
+              ),
+            ],
+      );
+      expect(analysis.source_selection?.unselected_files).toBe(
+        Object.keys(files).length,
+      );
+      expect(analysis.graph.nodes.some(({ kind }) => kind === "package")).toBe(
+        false,
+      );
+    },
+  );
 
   it("verifies unselected bytes against the inventoried identity without decoding them", async () => {
     const root = await createTestTempDirectory("rea-js-unselected-integrity-");

@@ -93,6 +93,7 @@ const sharedResultParents = {
   },
   procedure_references: ANALYSIS_AGENT_BUDGET,
   inspect_evtx_archive: AGENT_BUDGET,
+  inspect_nettrace: AGENT_BUDGET,
   inspect_file_strings: AGENT_BUDGET,
 } as const satisfies Record<string, RetainedViewOperation>;
 

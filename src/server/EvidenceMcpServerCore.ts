@@ -9,6 +9,7 @@ import {
   type McpToolsListPageBudget,
 } from "../config/mcpToolsListPageBudget.js";
 import type {
+  CallToolResult,
   Implementation,
   Icon,
   McpServerOptions,
@@ -27,28 +28,39 @@ import {
   advertiseToolInput,
   type AdvertisedToolPresentation,
 } from "../contracts/advertisedTool.js";
-import type { createCatalogIdentity } from "../contracts/catalog/catalogIdentity.js";
 import {
   hasGuaranteedObjectOutputRoot,
   omitAdvertisedOutputJsonSchema,
   transformAdvertisedInputJsonSchema,
 } from "../contracts/toolSchemaMetadata.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
-import type { z } from "zod";
+import { toolReturnsTargetContent } from "../contracts/toolEffects.js";
+import {
+  mcpInputRefusal,
+  inputIssueDiagnostic,
+  type InputValidation,
+} from "./mcpInputRefusal.js";
 import {
   projectedErrorEncoding,
   type ToolResultDelivery,
 } from "./ToolResultDelivery.js";
 import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
-import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
+import {
+  DISCOVER_TOOLS,
+  progressiveCatalogIdentity,
+  type CatalogIdentity,
+} from "../contracts/catalog/catalogDiscovery.js";
 import { ProgressiveToolCatalog } from "./ProgressiveToolCatalog.js";
 import type {
   ToolAdmission,
   WithAdmittedAnalysis,
 } from "./analysisAdmission.js";
-import { canReferenceInlineEvidence } from "./evidenceInputRegistration.js";
-import { currentMcpToolRequest } from "./McpToolRequest.js";
+import { toolInputRegistration } from "./evidenceInputRegistration.js";
+import {
+  currentMcpToolRequest,
+  type McpToolRequest,
+} from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
 import {
   advertisedToolPresentation,
@@ -57,6 +69,7 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
+import type { DisabledToolReason } from "./mcpToolLookupRefusal.js";
 import type {
   AdvertisedToolCatalog,
   AdvertisedToolDescriptor,
@@ -66,48 +79,16 @@ import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysis
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
-const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
-  tool: string,
-  schema: Schema,
-  pageable: boolean,
-  isViewReaderEnabled: () => boolean,
-  record: () => EvidenceWriter["recordEvidence"] | undefined,
-): Schema => {
-  const standard = schema["~standard"];
-  const zod = standard.vendor === "zod";
-  return {
-    ...schema,
-    "~standard": {
-      ...standard,
-      validate: (value: unknown) => {
-        const context = currentMcpToolRequest();
-        const capture = (
-          result: Awaited<ReturnType<typeof standard.validate>>,
-        ) => {
-          if (zod && context?.tool === tool && result.issues !== undefined)
-            context.validation = {
-              issues: result.issues as readonly z.core.$ZodIssue[],
-              input: value,
-            };
-          if (zod && result.issues === undefined)
-            context?.captureCallerParameters(tool, value, result.value);
-          if (context?.tool === tool)
-            context.deliverySelection = {
-              detail: isRecord(value) ? value.detail : undefined,
-              pageable,
-              isViewReaderEnabled,
-              record: record(),
-            };
-          return result;
-        };
-        const result = standard.validate(value);
-        return result instanceof Promise
-          ? result.then(capture)
-          : capture(result);
-      },
-    },
-  } as Schema;
-};
+export const advertisedArguments = (
+  jsonSchema: StandardSchemaWithJSON["~standard"]["jsonSchema"],
+): StandardSchemaWithJSON => ({
+  "~standard": {
+    version: 1,
+    vendor: "rea",
+    jsonSchema,
+    validate: (value) => ({ value }),
+  },
+});
 
 const hasAdvertisedInputJsonSchema = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) return false;
@@ -155,7 +136,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   analysisSettings: AnalysisSettings | undefined;
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
   toolAdmission: ToolAdmission | undefined;
-  private identity: ReturnType<typeof createCatalogIdentity> | undefined;
+  private identity: CatalogIdentity | undefined;
+  private progressiveIdentity: CatalogIdentity | undefined;
 
   registerCloseHook(
     close: () => Promise<void>,
@@ -229,40 +211,51 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     throw new AggregateError(failures, message);
   }
 
-  get catalogIdentity(): ReturnType<typeof createCatalogIdentity> {
+  get catalogIdentity(): CatalogIdentity {
     if (this.identity === undefined)
       throw new Error("MCP catalog identity has not been configured");
-    return this.progressiveCatalog?.identity ?? this.identity;
+    if (this.progressiveCatalog === undefined) return this.identity;
+    return (this.progressiveIdentity ??= progressiveCatalogIdentity(
+      this.identity,
+    ));
   }
 
   enableProgressiveCatalog(): void {
     if (this.progressiveCatalog !== undefined) return;
     const { name, ...config } = DISCOVER_TOOLS;
+    const presented = this.presentInput(name, config);
     const adapter = super.registerTool(
       name,
-      { ...config, ...this.presentInput(name, config) },
-      (input, context) => {
-        context.mcpReq.signal.throwIfAborted();
-        return catalog.discover(input);
+      {
+        ...config,
+        ...presented,
+        inputSchema: advertisedArguments(
+          (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
+        ),
       },
+      this.scopedTool(name, config.inputSchema, (input) =>
+        catalog.discover(input),
+      ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
       this.registrations,
       adapter,
-      this.catalogIdentity,
-      (change) => {
-        this.catalogChangeDepth++;
-        try {
-          change();
-        } finally {
-          this.catalogChangeDepth--;
-          if (this.catalogChangeDepth === 0 && this.catalogChanged) {
-            this.catalogChanged = false;
-            super.sendToolListChanged();
+      {
+        batchChanges: (change) => {
+          this.catalogChangeDepth++;
+          try {
+            change();
+          } finally {
+            this.catalogChangeDepth--;
+            if (this.catalogChangeDepth === 0 && this.catalogChanged) {
+              this.catalogChanged = false;
+              super.sendToolListChanged();
+            }
           }
-        }
+        },
+        delivery: () => this.delivery,
+        disabledReason: (name) => this.disabledToolReason(name),
       },
-      () => this.delivery,
     );
     this.discoveryTool = adapter;
     this.progressiveCatalog = catalog;
@@ -289,7 +282,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   attachRuntime(
     recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
     delivery: ToolResultDelivery,
-    identity: ReturnType<typeof createCatalogIdentity>,
+    identity: CatalogIdentity,
   ): void {
     if (
       this.identity !== undefined &&
@@ -299,6 +292,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     this.recordEvidence = recordEvidence;
     this.delivery = delivery;
     this.identity = identity;
+    this.progressiveIdentity = undefined;
   }
 
   protected promptCompletion: PromptCompletionSource | undefined;
@@ -333,7 +327,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     outputSchemaProfile:
       | McpOutputSchemaProfile
       | "recorded" = resolveMcpOutputSchemaProfile(undefined),
-    identity?: ReturnType<typeof createCatalogIdentity>,
+    identity?: CatalogIdentity,
     private readonly toolScope?: {
       readonly families: ReadonlySet<string> | undefined;
       readonly familyForTool: (name: string) => ToolFamilyId | undefined;
@@ -370,8 +364,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     },
     callback: ToolCallback<InputArgs>,
   ): RegisteredTool {
-    if (canReferenceInlineEvidence(config.inputSchema))
-      this.registerEvidenceReferenceAlternative(name);
     const advertised = this.advertisesTool(name);
     const presented = advertised ? this.presentInput(name, config) : config;
     const outputSchema =
@@ -380,55 +372,94 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       hasGuaranteedObjectOutputRoot(config.outputSchema)
         ? omitAdvertisedOutputJsonSchema(config.outputSchema)
         : config.outputSchema;
-    const registeredConfig = advertised
-      ? {
-          ...config,
-          ...(presented.description === undefined
-            ? {}
-            : { description: presented.description }),
-          ...(presented.inputSchema === undefined
-            ? {}
-            : {
-                inputSchema: captureInputValidation(
-                  name,
-                  presented.inputSchema as StandardSchemaWithJSON,
-                  this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
-                  () =>
-                    this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
-                      ?.enabled === true,
-                  () => this.recordEvidence,
-                ),
-              }),
-          ...(outputSchema === undefined ? {} : { outputSchema }),
-        }
-      : outputSchema === undefined
-        ? config
-        : { ...config, outputSchema };
-    const scoped = async (input: never, context: never) => {
+    const registeredConfig = {
+      ...config,
+      ...presented,
+      ...(presented.inputSchema === undefined
+        ? {}
+        : {
+            inputSchema: advertisedArguments(
+              presented.inputSchema["~standard"].jsonSchema,
+            ),
+          }),
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+    };
+    const scoped = this.scopedTool(name, config.inputSchema, callback);
+    const registered = this.bindTool(
+      name,
+      registeredConfig,
+      config.inputSchema === undefined
+        ? (context: ServerContext) => scoped(undefined, context)
+        : scoped,
+    );
+    if (!advertised) registered.disable();
+    return registered;
+  }
+
+  private scopedTool<Args extends StandardSchemaWithJSON | undefined>(
+    name: string,
+    schema: Args,
+    callback: ToolCallback<Args>,
+  ): ToolCallback<StandardSchemaWithJSON> {
+    const registration = toolInputRegistration(schema);
+    if (registration?.canReferenceEvidence === true)
+      this.registerEvidenceReferenceAlternative(name);
+    const pageable = this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION);
+    const isViewReaderEnabled = () =>
+      this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)?.enabled === true;
+    return async (input, original) => {
       const request = currentMcpToolRequest();
       request?.beginHandler();
       try {
-        const normalized = (original: ServerContext): ServerContext =>
+        const context =
           request === undefined
             ? original
             : {
                 ...original,
                 mcpReq: {
                   ...original.mcpReq,
-                  signal: AbortSignal.any([
-                    request.cancellation.signal,
-                    original.mcpReq.signal,
-                  ]),
+                  signal: request.withCancellation(original.mcpReq.signal),
                 },
               };
+        let parsed: unknown;
+        if (schema !== undefined) {
+          const validated = await schema["~standard"].validate(input);
+          context.mcpReq.signal.throwIfAborted();
+          const selection = {
+            detail: isRecord(input) ? input.detail : undefined,
+            pageable,
+            isViewReaderEnabled,
+            record: this.recordEvidence,
+          };
+          if (validated.issues !== undefined) {
+            const validation = {
+              input,
+              issues: validated.issues,
+              schema: registration?.schema,
+            };
+            const refuse = () => this.inputRefusal(name, validation, request);
+            if (request?.tool !== name) return await refuse();
+            request.deliverInputRefusal = () => {
+              request.deliverySelection = selection;
+              return this.analysisSettings === undefined
+                ? refuse()
+                : this.analysisSettings.run(refuse);
+            };
+            return { isError: true, content: [] };
+          }
+          parsed = validated.value;
+          if (request?.tool === name) {
+            if (registration !== undefined)
+              request.captureCallerParameters(name, input, parsed);
+            request.deliverySelection = selection;
+          }
+        }
         const invoke = () =>
-          config.inputSchema === undefined
-            ? (callback as ToolCallback<undefined>)(
-                normalized(input as ServerContext),
-              )
+          schema === undefined
+            ? (callback as ToolCallback<undefined>)(context)
             : (callback as ToolCallback<StandardSchemaWithJSON>)(
-                input,
-                normalized(context as ServerContext),
+                parsed,
+                context,
               );
         let result: Awaited<ReturnType<typeof invoke>>;
         try {
@@ -437,7 +468,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             : this.analysisSettings.run(invoke));
         } catch (cause: unknown) {
           if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
-          result = this.delivery.toErrorToolResult(cause, true);
+          result = await this.delivery.toErrorToolResult(cause, true);
         }
         if (request !== undefined)
           request.projectedErrorEncoding = projectedErrorEncoding(result);
@@ -446,13 +477,34 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         request?.finishHandler();
       }
     };
-    const registered = this.bindTool(
-      name,
-      registeredConfig as never,
-      scoped as never,
+  }
+
+  private async inputRefusal(
+    tool: string,
+    validation: InputValidation,
+    request: McpToolRequest | undefined,
+  ): Promise<CallToolResult> {
+    const error = mcpInputRefusal({
+      tool,
+      validation,
+      budget: this.delivery.resultBudgetBytes,
+      admission: this.toolAdmission,
+    });
+    const result = await this.delivery.toErrorToolResult(
+      error,
+      toolReturnsTargetContent(tool),
     );
-    if (!advertised) registered.disable();
-    return registered;
+    if (request !== undefined) {
+      const encoded = projectedErrorEncoding(result);
+      request.projectedErrorEncoding =
+        encoded?.ok === false
+          ? {
+              ...encoded,
+              inputDiagnostic: inputIssueDiagnostic(validation.issues),
+            }
+          : encoded;
+    }
+    return result;
   }
 
   private presentInput<Schema>(
@@ -533,37 +585,37 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return registered;
   }
 
-  private advertisedToolCatalog(
-    requested: string | undefined,
-  ): AdvertisedToolCatalog {
+  private discoveryAvailable(): boolean {
+    return (
+      this.progressiveCatalog !== undefined &&
+      this.discoveryTool?.enabled === true
+    );
+  }
+
+  private disabledToolReason(name: string): DisabledToolReason | undefined {
+    if (this.discoveryAvailable() && this.progressiveCatalog?.isUnloaded(name))
+      return { kind: "unloaded" };
+    if (!this.registrations.has(name)) return undefined;
+    const family = this.toolScope?.familyForTool(name);
+    return family !== undefined && !this.advertisesFamily(family)
+      ? { kind: "excluded", family }
+      : undefined;
+  }
+
+  private advertisedToolCatalog(): AdvertisedToolCatalog {
     const tools: AdvertisedToolDescriptor[] = [];
     for (const [name, registered] of this.registrations) {
       if (registered.enabled)
         tools.push({ name, description: registered.description });
     }
-    const discoveryAvailable =
-      this.progressiveCatalog !== undefined &&
-      this.discoveryTool?.enabled === true;
+    const discoveryAvailable = this.discoveryAvailable();
     if (discoveryAvailable)
       tools.push({
         name: DISCOVER_TOOLS.name,
         description:
           this.discoveryTool?.description ?? DISCOVER_TOOLS.description,
       });
-    const family =
-      requested !== undefined && this.registrations.has(requested)
-        ? this.toolScope?.familyForTool(requested)
-        : undefined;
-    return {
-      tools,
-      discoveryAvailable,
-      ...(family !== undefined && !this.advertisesFamily(family)
-        ? { excludedFamily: family }
-        : {}),
-      ...(discoveryAvailable && this.progressiveCatalog !== undefined
-        ? { unloadedTools: this.progressiveCatalog.unloadedTools() }
-        : {}),
-    };
+    return { tools, discoveryAvailable };
   }
 
   override connect(transport: Transport): Promise<void> {
@@ -574,12 +626,14 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.recordEvidence,
         () => this.delivery,
         () => this.withAdmittedAnalysis,
-        () => this.toolAdmission,
         this.presentation.output,
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
-        (requested) => this.advertisedToolCatalog(requested),
+        {
+          advertised: () => this.advertisedToolCatalog(),
+          disabledReason: (name) => this.disabledToolReason(name),
+        },
       ),
     );
   }

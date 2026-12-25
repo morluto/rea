@@ -8,7 +8,6 @@ import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
 import { NativeModuleResolver } from "../../../src/browser/modules/NativeModuleResolver.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { WebModuleTraceService } from "../../../src/application/WebModuleTraceService.js";
@@ -23,7 +22,7 @@ import {
   webModuleResolverFixture,
 } from "../../fixtures/webModuleTrace.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("publishes valid SDK schemas and records the named module trace without a binary target", async () => {
   const artifacts = webModuleArtifactsFixture();
@@ -38,19 +37,15 @@ it("publishes valid SDK schemas and records the named module trace without a bin
     { kind: "session", session },
     { webModuleTrace: service },
   );
-  const client = new Client(
-    { name: "module-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "module-contract",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "trace_web_module_imports",
   );
@@ -407,10 +402,10 @@ const createModuleFinalizationHarness = async (
     { kind: "session", session },
     { webModuleTrace: service },
   );
-  const client = new Client(
-    { name: "module-finalization", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "module-finalization",
+    version: "1",
+  });
   onTestFinished(async () => {
     allowClose = true;
     allowArtifactClose = true;
@@ -418,10 +413,6 @@ const createModuleFinalizationHarness = async (
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return {
     artifacts,
     reason,

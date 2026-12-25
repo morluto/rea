@@ -3,6 +3,8 @@ import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import {
+  AR_MAGIC,
+  arArchiveKind,
   ArNameTable,
   readArMember,
   type ArHeader,
@@ -33,8 +35,6 @@ import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import {
   countDebianRelationshipItems,
-  DEB_AR_HEADER_BYTES,
-  DEB_AR_MAGIC,
   DEB_CONTROL_RELATIONSHIP_NAMES,
   DEB_MAINTAINER_SCRIPTS,
   DEB_RELATIONSHIP_FIELDS,
@@ -62,8 +62,6 @@ type DebPackageReadFailure =
   | DebPackageCapacityFailure
   | DebPackageAllowanceFailure;
 
-const AR_MAGIC = DEB_AR_MAGIC;
-const AR_HEADER = DEB_AR_HEADER_BYTES;
 const MAX_AR_MEMBER_NAME_BYTES = 4096;
 const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
   new DebPackageAllowanceFailure(
@@ -226,10 +224,7 @@ const parseArMembers = async (
       "truncated",
       `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
     );
-  if (
-    bytes.length < AR_MAGIC.length ||
-    !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
-  )
+  if (arArchiveKind(bytes) !== "regular")
     throw new DebPackageFormatFailure(
       "malformed",
       "File does not begin with Debian ar magic !<arch>\\n.",
@@ -287,12 +282,12 @@ const parseArMembers = async (
         );
       stringTable = new ArNameTable(read(dataStart, size));
     }
-    if (dataStart + dataSize > bytes.length)
+    const memberEnd = dataStart + dataSize;
+    if (memberEnd > bytes.length)
       return formatFailure(
         "truncated",
         `ar member ${name} declares ${String(dataSize)} bytes past the end of the file.`,
       );
-    const memberEnd = offset + AR_HEADER + size;
     const nextOffset = memberEnd + (size % 2);
     if (nextOffset > bytes.length)
       return formatFailure(
@@ -308,7 +303,7 @@ const parseArMembers = async (
           `ar member count exceeds the selected max_ar_members budget of ${String(maxMembers)}.`,
         ),
       };
-    const payload = bytes.subarray(dataStart, dataStart + dataSize);
+    const payload = bytes.subarray(dataStart, memberEnd);
     const role = debArMemberRole(name);
     members.push({
       name,
@@ -808,10 +803,28 @@ const interpreterLine = (bytes: Uint8Array): string | null => {
   return interpreter.length === 0 ? null : interpreter;
 };
 
+const countDeclaredConffiles = (text: string, missing: Set<string>): number => {
+  let count = 0;
+  let start = 0;
+  while (start < text.length) {
+    const end = text.indexOf("\n", start);
+    const line = text
+      .slice(start, end === -1 ? text.length : end)
+      .trim()
+      .replace(/^remove-on-upgrade\s+/u, "");
+    if (line.startsWith("/") && missing.delete(logicalTarPath(line.slice(1))))
+      count += 1;
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return count;
+};
+
 interface ParsedControl {
   readonly control: DebControl;
   readonly controlFilePresent: boolean;
   readonly md5sumsText: string | null;
+  readonly conffilesText: string | null;
 }
 
 const parseControl = (
@@ -946,6 +959,7 @@ const parseControl = (
     },
     controlFilePresent: bytes !== undefined,
     md5sumsText: md5sums.text,
+    conffilesText: conffiles.present ? conffiles.text : "",
   };
 };
 
@@ -1077,6 +1091,7 @@ export const parseDebPackage = async (
   let control: DebControl | null = null;
   let controlFilePresent = false;
   let md5sumsText: string | null = null;
+  let conffilesText: string | null = null;
   let controlTar: TarParse | null = null;
   let dataTar: TarParse | null = null;
   let examined_control_bytes = 0;
@@ -1143,6 +1158,7 @@ export const parseDebPackage = async (
         control = parsedControl.control;
         controlFilePresent = parsedControl.controlFilePresent;
         md5sumsText = parsedControl.md5sumsText;
+        conffilesText = parsedControl.conffilesText;
       }
       if (controlTar.error !== undefined)
         attachPartial(controlTar.error, report());
@@ -1190,15 +1206,24 @@ export const parseDebPackage = async (
       if (inventory.has(path)) present += 1;
       else missing_from_inventory += 1;
     }
-    let missing_from_md5sums = 0;
     const listedSet = new Set(listed);
-    for (const path of inventory)
-      if (!listedSet.has(path)) missing_from_md5sums += 1;
+    const unlisted = new Set(
+      [...inventory].filter((path) => !listedSet.has(path)),
+    );
+    const missing_from_md5sums = unlisted.size;
     md5sums_cross_check = {
       listed: listed.length,
       present,
       missing_from_inventory,
       missing_from_md5sums,
+      ...(conffilesText === null
+        ? {}
+        : {
+            conffiles_missing_from_md5sums: countDeclaredConffiles(
+              conffilesText,
+              unlisted,
+            ),
+          }),
     };
   }
   for (const tar of [controlTar, dataTar])

@@ -1,0 +1,48 @@
+import { ProtocolErrorCode } from "@modelcontextprotocol/server";
+import { toolPackForFamily } from "../contracts/mcpToolPacks.js";
+import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
+import {
+  type AdvertisedToolCatalog,
+  formatUnknownMcpToolMessage,
+} from "./toolCatalogSearch.js";
+
+export type DisabledToolReason =
+  | { readonly kind: "unloaded" }
+  | { readonly kind: "excluded"; readonly family: ToolFamilyId };
+
+export interface McpToolLookup {
+  readonly advertised: () => AdvertisedToolCatalog;
+  readonly disabledReason: (name: string) => DisabledToolReason | undefined;
+}
+
+export const excludedFamilyRecovery = (
+  family: ToolFamilyId,
+  others: readonly ToolFamilyId[] = [],
+): string => {
+  const families = [family, ...others];
+  const scope =
+    others.length === 0
+      ? `the ${family} family`
+      : `the ${families.join(" and ")} families`;
+  const alternative =
+    others.length === 0
+      ? `, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${toolPackForFamily(family)}`
+      : "";
+  return `This connection excludes ${scope}. Ask the user before changing the tool selection. Add ${families.join(",")} to their existing --tool-families list${alternative}. Save needed Evidence and restart the client.`;
+};
+
+export const mcpToolLookupRefusal = (
+  requested: string,
+  error: { readonly code: number; readonly message: string },
+  lookup: McpToolLookup,
+): string | undefined => {
+  if (error.code !== ProtocolErrorCode.InvalidParams) return undefined;
+  if (error.message === `Tool ${requested} not found`)
+    return formatUnknownMcpToolMessage(requested, lookup.advertised());
+  if (error.message !== `Tool ${requested} disabled`) return undefined;
+  const reason = lookup.disabledReason(requested);
+  if (reason === undefined) return undefined;
+  if (reason.kind === "unloaded")
+    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
+  return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason.family)}`;
+};

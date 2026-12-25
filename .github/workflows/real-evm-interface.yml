@@ -61,3 +61,5 @@ jobs:
         run: npm run verify:evm:interface
       - name: Verify content-hash-free and CBOR-free owned compiler artifacts
         run: npm run verify:solidity:metadata
+      - name: Map every PC of owned compiler artifacts to source
+        run: npm run verify:solidity:source-map

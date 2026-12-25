@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   EDITED_NOTE,
@@ -13,7 +13,10 @@ import {
   seedEndCapture,
   writeCaptureFolder,
 } from "../../../src/application/desktop/desktopCapture.fixture.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, createEvidence } from "../../../src/domain/evidence.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import { hasReadableProcDescriptor } from "../../fixtures/desktopDconfHost.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -260,6 +263,58 @@ it("names a dconf database that changed by the seed but could not be read, so th
     await readFile(join(root, "bundle/envs/notes/notes_app.py"), "utf8"),
   ).toContain('DCONF = ""');
   expect(before).toEqual([]);
+});
+
+it("keeps a recorded error in a successful desktop export", async () => {
+  const exporter =
+    await import("../../../src/application/desktop/DesktopApplicationExport.js");
+  const error = projectAnalysisError(
+    new ConfigurationError("recorded setting"),
+  );
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Desktop export fixture", version: "1" },
+    {
+      operation: "export_desktop_application",
+      parameters: {},
+      result: {},
+      confidence: "observed",
+    },
+  );
+  const report = { ...evidence, error };
+  const exported = vi
+    .spyOn(exporter, "exportDesktopApplication")
+    .mockResolvedValueOnce(report);
+  try {
+    const result = await serve([
+      "export-desktop-application",
+      "fixture-capture",
+      "fixture-bundle",
+      "--json",
+    ]);
+    expect(exported).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      operation: evidence.operation,
+      error,
+    });
+    expect(result.exitCode).toBe(0);
+  } finally {
+    exported.mockRestore();
+  }
+});
+
+it("labels a desktop capture refusal at the CLI boundary", async () => {
+  const result = await serve([
+    "capture-desktop-application",
+    "--output",
+    "fixture-capture",
+    "--json",
+  ]);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    error: "Desktop capture failed",
+    code: expect.any(String),
+  });
 });
 
 it.each([

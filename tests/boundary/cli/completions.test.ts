@@ -1,5 +1,5 @@
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { resolve } from "node:path";
+import { delimiter, resolve } from "node:path";
 import { z } from "zod";
 import { expect, it } from "vitest";
 
@@ -7,6 +7,7 @@ import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import { createCliCompletions } from "../../../src/cli/completions.js";
 import type { CompletionShell } from "../../../src/cli/completionProtocol.js";
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
@@ -441,6 +442,50 @@ it("refuses a second shell", async () => {
 });
 
 workspaceCliTest(
+  "honors structured output for completion argument errors",
+  async ({ processes, workspace }) => {
+    const run = (args: string[]) =>
+      processes.run(process.execPath, [resolve("scripts/rea.mjs"), ...args], {
+        env: { ...process.env, ...workspace.environment },
+      });
+
+    for (const args of [
+      ["--json", "completions", "bogus"],
+      ["completions", "bogus", "--json"],
+    ]) {
+      const reply = await run(args);
+      expect(reply.exitCode).toBe(1);
+      expect(reply.stderr).toBe("");
+      expect(JSON.parse(reply.stdout)).toEqual({
+        code: "INVALID_SHELL",
+        message: "Unknown shell 'bogus'. Supported: bash, fish, nushell, zsh",
+      });
+    }
+
+    const extraShell = await run(["completions", "bash", "fish", "--json"]);
+    expect(extraShell.exitCode).toBe(1);
+    expect(extraShell.stderr).toBe("");
+    expect(JSON.parse(extraShell.stdout)).toMatchObject({
+      code: "PARSE_ERROR",
+    });
+
+    const lines = await run(["completions", "bogus", "--format", "jsonl"]);
+    expect(lines.exitCode).toBe(1);
+    expect(lines.stderr).toBe("");
+    expect(JSON.parse(lines.stdout)).toMatchObject({
+      type: "error",
+      ok: false,
+      result: { code: "INVALID_SHELL" },
+    });
+
+    const script = await run(["completions", "bash"]);
+    expect(script.exitCode).toBe(0);
+    expect(script.stderr).toBe("");
+    expect(script.stdout).toContain('export COMPLETE="bash"');
+  },
+);
+
+workspaceCliTest(
   "explains zsh completion initialization in public help",
   async ({ processes, workspace }) => {
     const environment = {
@@ -492,6 +537,92 @@ print -r -- "association=\${+_comps[rea]}"
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("association=1\n");
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "uses native Zsh filename completion only when no REA suggestion matches",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("zsh", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Zsh is not installed");
+      throw cause;
+    }
+
+    await Promise.all([
+      workspace.write("sample file.txt", ""),
+      workspace.write("yarrow.txt", ""),
+      workspace.write("inspect-byte-entry.txt", ""),
+      workspace.write("--nonexistent-file.txt", ""),
+      workspace.write(
+        "completion.zsh",
+        `
+rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
+autoload -Uz compinit
+compinit -i -D
+hook=$(rea completions zsh) && eval "$hook" || exit 1
+report_completion() {
+  local -a tokens=( "\${(@Q)\${(z)BUFFER}}" )
+  print -r -- "REA_TAB:\${(j:|:)tokens}:END"
+  BUFFER=''
+  zle accept-line
+}
+zle -N report_completion
+bindkey -e
+bindkey '^X' report_completion
+PS1='rea-test-ready> '
+RPS1=''
+`,
+      ),
+    ]);
+
+    const result = await processes.run(
+      "zsh",
+      [
+        "-f",
+        "-c",
+        `
+zmodload zsh/zpty || exit 1
+zpty rea_session zsh -f || exit 1
+trap 'zpty -d rea_session' EXIT
+zpty -w rea_session 'source ./completion.zsh'
+zpty -r rea_session output '*rea-test-ready> ' || exit 1
+for input in "$@"; do
+  # Tab completes, then Ctrl-X reports the parsed line without running it.
+  zpty -w -n rea_session "$input"$'\\t\\x18'
+  zpty -r rea_session output '*REA_TAB:*:END' || exit 1
+  print -r -- "\${\${output##*REA_TAB:}%:END}"
+done
+`,
+        "zsh",
+        "rea inspect-byte-entropy sam",
+        "rea inspect-byte-entropy --format y",
+        "rea inspect-byte-ent",
+        "rea inspect-byte-entropy --nonexistent",
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          TERM: "xterm",
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trimEnd().split("\n")).toEqual([
+      "rea|inspect-byte-entropy|sample file.txt",
+      "rea|inspect-byte-entropy|--format|yaml",
+      "rea|inspect-byte-entropy",
+      "rea|inspect-byte-entropy|--nonexistent",
+    ]);
   },
 );
 
@@ -563,6 +694,132 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
     );
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to filenames in Fish without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("fish", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Fish is not installed");
+      throw cause;
+    }
+
+    for (const path of [
+      "sample file.txt",
+      "yaml-backup",
+      "inspect-byte-entropy-draft",
+    ])
+      await workspace.write(path, "fixture");
+    const result = await processes.run(
+      "fish",
+      [
+        "--no-config",
+        "-c",
+        `
+function rea
+    "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" $argv
+end
+rea completions fish | source; or exit 1
+printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
+printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+complete -C 'rea inspect-byte-ent'
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("path=sample file.txt\n");
+    expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("inspect-byte-entropy\t");
+    expect(result.stdout).not.toContain("yaml-backup");
+    expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
+  },
+);
+
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to native filenames in Nushell without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("nu", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+      const [major, minor = 0] = version.stdout.trim().split(".").map(Number);
+      if (major === 0 && minor < 118)
+        skip("This test uses the Nushell 0.118 commandline completion API");
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Nushell is not installed");
+      throw cause;
+    }
+
+    const launcher = resolve("scripts/rea.mjs");
+    const hook = await processes.run(process.execPath, [
+      launcher,
+      "completions",
+      "nushell",
+    ]);
+    expect(hook.exitCode, hook.stderr).toBe(0);
+    await writeCommandStub(
+      workspace.path("rea"),
+      '#!/bin/sh\nexec "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"\n',
+    );
+    for (const path of [
+      "sample file.txt",
+      "inspect-byte-entropy-draft",
+      "--format=yaml-backup",
+      "--nonexistent-fixture",
+    ])
+      await workspace.write(path, "fixture");
+
+    const result = await processes.run(
+      "nu",
+      [
+        "--no-config-file",
+        "-c",
+        `${hook.stdout}
+$env.config.completions.external.enable = true
+$env.config.completions.external.completer = $_incur_complete_rea
+{
+  path: ('rea inspect-byte-entropy sam' | commandline complete),
+  command: ('rea inspect-byte-ent' | commandline complete),
+  format: ('rea inspect-byte-entropy --format=y' | commandline complete),
+  flag: ('rea inspect-byte-entropy --nonexistent' | commandline complete)
+} | to json --raw
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          PATH: [workspace.root, process.env.PATH].join(delimiter),
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: launcher,
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      path: ["`sample file.txt`"],
+      command: ["inspect-byte-entropy"],
+      format: ["--format=yaml"],
+      flag: [],
+    });
   },
 );
 

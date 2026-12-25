@@ -18,15 +18,19 @@ export interface AmbiguousSelector {
   readonly candidates: readonly JsonValue[];
 }
 
-export interface HostCapacityAdmission {
+export interface HostCapacityBudget {
   readonly effectiveBytes: number;
-  readonly requiredBytes: number;
   readonly derivation: {
     readonly source: string;
     readonly observedBytes: number;
     readonly simultaneousCopies: number;
   };
   readonly recovery: "node-heap-startup";
+}
+
+export interface HostCapacityAdmission extends HostCapacityBudget {
+  readonly requiredBytes: number | `${bigint}`;
+  readonly representation: "wire" | "file";
 }
 
 export type AnalysisRefusal =
@@ -151,6 +155,8 @@ const adjustableBudgetRemediation = (
     value === null
       ? `The effective ${control} value is unknown`
       : `${operation} reached its ${control} budget of ${quantity(value, unit)}${source === undefined ? "" : ` (source ${source})`}`;
+  if (setting === undefined && value !== null && value > maximum)
+    return `${operation} used a ${control} of ${quantity(value, unit)}, above the largest value that fits. Pass a smaller ${spelledControl} on ${spelling.call(operation)} (range ${range}), then retry.`;
   if (value !== null && value >= maximum)
     return `${effective}. ${spelledControl} is already at its maximum (${range}); narrow the request or select a smaller input. ${UNCHANGED}`;
   if (required !== undefined && required > maximum)
@@ -199,7 +205,13 @@ export const analysisRefusalRemediation = (
         lifetime === "invocation"
           ? "Start the next REA invocation"
           : "Restart REA";
-      return `${refusal.operation} needs ${String(capacity.requiredBytes)} wire bytes, above the host allowance of ${String(capacity.effectiveBytes)} bytes (source ${capacity.derivation.source}: ${String(capacity.derivation.observedBytes)} bytes divided among ${String(capacity.derivation.simultaneousCopies)} simultaneous copies). ${route} with a larger Node --max-old-space-size and retry when the resulting allowance covers the answer. ${UNCHANGED}`;
+      const allowance = `${refusal.operation} needs ${String(capacity.requiredBytes)} ${capacity.representation} bytes, above the host allowance of ${String(capacity.effectiveBytes)} bytes (source ${capacity.derivation.source}: ${String(capacity.derivation.observedBytes)} bytes divided among ${String(capacity.derivation.simultaneousCopies)} simultaneous copies).`;
+      const restart = `${route} with a larger Node --max-old-space-size`;
+      const next =
+        capacity.representation === "file"
+          ? `${restart} if the host can accommodate the file, or choose a smaller input.`
+          : `${restart} and retry when the resulting allowance covers the answer.`;
+      return `${allowance} ${next} ${UNCHANGED}`;
     }
     case "ambiguous_selector": {
       const { field, candidates } = refusal.selector;
@@ -239,6 +251,7 @@ export const analysisRefusalDetails = (
       return {
         kind: refusal.kind,
         operation: refusal.operation,
+        representation: refusal.capacity.representation,
         effective_value: refusal.capacity.effectiveBytes,
         required_value: refusal.capacity.requiredBytes,
         unit: "bytes",

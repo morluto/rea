@@ -1,9 +1,13 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { logProjected } from "../cliLogging.js";
+import {
+  type CliOutcome,
+  cliOutcomeFromResult,
+  logCliOutcome,
+} from "../cliLogging.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { err } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { describeContractCommand } from "./contractCliDescription.js";
 import { withoutDefault } from "./contractCliSchemaProjection.js";
@@ -15,7 +19,6 @@ import type {
   ContractField,
   ProjectedContract,
 } from "./contractCliDescriptionTypes.js";
-import { projectCliInputFields } from "./projectCliAnalysisResult.js";
 import {
   contractDescriptionOperations,
   distinctOperations,
@@ -24,7 +27,7 @@ import {
 import type { CliInstance } from "./types.js";
 import { optionFlagName } from "./optionFields.js";
 import {
-  admitOpening,
+  admitContractInputs,
   commandOptions,
   commandPositionals,
   jsonInputKeys,
@@ -40,7 +43,7 @@ export interface CliCommandRoute {
   readonly run: (
     input: unknown,
     context: ContractCommandContext,
-  ) => Promise<unknown>;
+  ) => Promise<CliOutcome>;
 }
 
 export type RouteValues = Readonly<Record<string, unknown>>;
@@ -57,7 +60,7 @@ export const commandRoute = <
       CliOptionValues<CliOptions>,
       z.output<Contract["inputSchema"]>
     >,
-  ) => Promise<unknown>,
+  ) => Promise<CliOutcome>,
   route: {
     readonly takes?: (values: RouteValues) => Promise<boolean>;
     readonly requirement: string;
@@ -307,14 +310,14 @@ export const registerRoutedCommand = (
           (key) => values[key] !== undefined,
         );
         return withCommandCancellation((signal) =>
-          logProjected(logger, name, async () => {
+          logCliOutcome(logger, name, async () => {
             const shared = await readJsonInputs(
               routes[0]!.description,
               values,
               signal,
               sharedJson,
             );
-            if (!shared.ok) return shared.error;
+            if (!shared.ok) return cliOutcomeFromResult(shared);
             let route = routes.at(-1)!;
             for (const candidate of routes)
               if (
@@ -328,34 +331,29 @@ export const registerRoutedCommand = (
             const { description } = route;
             const refused = supplied.filter((key) => !owns(route, key));
             if (refused.length > 0)
-              return projectAnalysisError(
-                new AnalysisInputError(
-                  description.contract.name,
-                  undefined,
-                  refused.map((key) => ({
-                    path: [key],
-                    reason: "invalid_value" as const,
-                    message: `--${optionFlagName(key)} requires ${owners.get(key)!.requirement}; the given input selects ${route.requirement}, which does not take it.`,
-                  })),
+              return cliOutcomeFromResult(
+                err(
+                  new AnalysisInputError(
+                    description.contract.name,
+                    undefined,
+                    refused.map((key) => ({
+                      path: [key],
+                      reason: "invalid_value" as const,
+                      message: `--${optionFlagName(key)} requires ${owners.get(key)!.requirement}; the given input selects ${route.requirement}, which does not take it.`,
+                    })),
+                  ),
                 ),
               );
-            const options = description.admitDeliveryOptions(shared.value);
-            if (!options.ok) return projectAnalysisError(options.error);
-            const read = await readJsonInputs(
+            const admitted = await admitContractInputs(
               description,
-              options.value,
+              values,
               signal,
-              ownJsonInputs(description, sharedJson),
+              {
+                decoded: shared.value,
+                remainingJson: ownJsonInputs(description, sharedJson),
+              },
             );
-            if (!read.ok) return read.error;
-            const admitted = description.admit(read.value);
-            if (!admitted.ok)
-              return projectCliInputFields(
-                projectAnalysisError(admitted.error),
-                description.inputBinding,
-              );
-            const opening = admitOpening(description, values);
-            if (!opening.ok) return projectAnalysisError(opening.error);
+            if (!admitted.ok) return admitted.error;
             return projectCliResult(
               await route.run(admitted.value.input, {
                 signal,
@@ -366,20 +364,20 @@ export const registerRoutedCommand = (
                     ? undefined
                     : (values[description.sessionTarget.key] as string),
                 evidenceTargets: undefined,
-                opening: opening.value,
+                opening: admitted.value.opening,
                 delivery: admitted.value.delivery,
                 parsed: admitted.value.parsed,
                 parseWholeInput: admitted.value.parseWholeInput,
-                checked: { ...shared.checked, ...read.checked },
+                checked: { ...shared.checked, ...admitted.value.checked },
                 cliOptions: description.cliOptionValues(
                   withCliOnlyDefaults(description, values),
                 ),
               }),
-              description.contract.outputSchema,
               {
                 ...description.inputBinding,
                 operations: contractDescriptionOperations(description),
               },
+              description.contract.outputSchema,
             );
           }),
         );

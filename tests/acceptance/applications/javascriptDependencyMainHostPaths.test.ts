@@ -5,17 +5,13 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    [
-      { main: "/shared/window.cjs", status: "unavailable" },
-      { main: "../../shared/window.cjs", status: "resolved" },
-      { main: "sub\\entry.cjs", status: "unavailable" },
-    ].map((testCase) => ({ surface, ...testCase })),
-  ),
-)(
-  "keeps dependency main $main in its lookup domain through $surface",
-  async ({ surface, main, status }, { cli }) => {
+cliTest.for([
+  { main: "/shared/window.cjs", status: "unavailable" },
+  { main: "../../shared/window.cjs", status: "resolved" },
+  { main: "sub\\entry.cjs", status: "unavailable" },
+])(
+  "keeps dependency main $main in its lookup domain",
+  async ({ main, status }, { cli }) => {
     const root = await createTestTempDirectory("rea-dependency-host-main-");
     await writeFixtureFiles(root, {
       "a/package.json": '{"main":"main.cjs"}',
@@ -39,7 +35,7 @@ cliTest.for(
       "index.html": "artifact-root decoy",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );

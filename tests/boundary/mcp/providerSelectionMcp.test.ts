@@ -6,6 +6,7 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { realpath, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -17,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -43,7 +45,6 @@ import {
   existingProjectCapabilities,
   windowsP0Capabilities,
 } from "../../../src/ghidra/GhidraProviderCapabilities.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "../../../src/contracts/sessionStatusContract.js";
@@ -59,12 +60,43 @@ import {
   toolAvailabilitySummaryInventory,
 } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 afterEach(async () => {
   await Promise.all(resources.splice(0).map((resource) => resource.close()));
 });
+
+const connectProviders = async (...providers: AnalysisProviderCandidate[]) => {
+  const session = composeBinarySession(new AnalysisProviderRegistry(providers));
+  const server = createServer(
+    { kind: "session", session },
+    { logger: silentLogger },
+  );
+  const mcp = await connectFixtureClient(
+    server,
+    { name: "provider-selection", version: "1" },
+    resources,
+  );
+  resources.push({ close: () => session.close() });
+  return { session, mcp };
+};
+
+const reply = async (
+  mcp: Client,
+  name: string,
+  args: Record<string, unknown> = {},
+) => structured(await mcp.callTool({ name, arguments: args }));
+
+const succeed = async (
+  mcp: Client,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<CallToolResult> => {
+  const result = await mcp.callTool({ name, arguments: args });
+  expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+  return result;
+};
 
 it("delivers provider-owned diagnostic keys without narrowing their JSON facts", async () => {
   const diagnostics = jsonObjectSchema.parse(
@@ -73,32 +105,15 @@ it("delivers provider-owned diagnostic keys without narrowing their JSON facts",
     ),
   );
   const provider = candidate("alpha", []);
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...provider,
-        inspectAvailability: () => ({
-          status: "available",
-          code: null,
-          reason: null,
-          diagnostics,
-        }),
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "provider-diagnostics", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  const { mcp } = await connectProviders({
+    ...provider,
+    inspectAvailability: () => ({
+      status: "available",
+      code: null,
+      reason: null,
+      diagnostics,
+    }),
+  });
   const response = await mcp.callTool({
     name: "binary_session",
     arguments: { detail: "complete" },
@@ -135,36 +150,19 @@ const createAliasedTargetMcp = async (beforeLookup?: () => Promise<void>) => {
   ]);
   const starts: string[] = [];
   const provider = candidate("alpha", starts);
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...provider,
-        createClient: (...args) => {
-          const child = provider.createClient(...args);
-          return {
-            ...child,
-            execute: async (operation, ...parameters) => {
-              if (operation === "address_name") await beforeLookup?.();
-              return child.execute(operation, ...parameters);
-            },
-          };
+  const { session, mcp: client } = await connectProviders({
+    ...provider,
+    createClient: (...args) => {
+      const child = provider.createClient(...args);
+      return {
+        ...child,
+        execute: async (operation, ...parameters) => {
+          if (operation === "address_name") await beforeLookup?.();
+          return child.execute(operation, ...parameters);
         },
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const client = new Client(
-    { name: "target-aliases", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+      };
+    },
+  });
   const tools = new Map(
     (await client.listTools()).tools.map((tool) => [tool.name, tool]),
   );
@@ -366,14 +364,7 @@ const expectUnknownProviderKeepsBinding = async (
       },
     },
   });
-  expect(
-    structured(
-      await mcp.callTool({
-        name: "binary_session",
-        arguments: {},
-      }),
-    ).result,
-  ).toMatchObject({
+  expect((await reply(mcp, "binary_session")).result).toMatchObject({
     analysis_provider_binding: { provider: { id: "beta" } },
   });
   await checkQueuedSwitchReceipt(mcp, session, target, opened, refusal);
@@ -381,12 +372,10 @@ const expectUnknownProviderKeepsBinding = async (
 
 const expectRefreshedExplicitBinding = async (mcp: Client): Promise<void> => {
   for (const detail of ["summary", "complete"] as const) {
-    const refreshed = structured(
-      await mcp.callTool({
-        name: "binary_session",
-        arguments: { detail, refresh_candidates: true },
-      }),
-    );
+    const refreshed = await reply(mcp, "binary_session", {
+      detail,
+      refresh_candidates: true,
+    });
     expect(refreshed.result).toMatchObject({
       analysis_provider_binding: { selection_source: "request" },
       analysis_provider_candidates: [
@@ -409,32 +398,12 @@ describe("provider selection over MCP", () => {
   it("keeps open_binary and binary_session binding semantics exact", async () => {
     const target = await createStubHopperProject("rea-provider-mcp-");
     const starts: string[] = [];
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([
-        candidate("beta", starts),
-        candidate("alpha", starts),
-      ]),
+    const { session, mcp } = await connectProviders(
+      candidate("beta", starts),
+      candidate("alpha", starts),
     );
-    const server = createServer(
-      { kind: "session", session },
-      { logger: silentLogger },
-    );
-    const mcp = new Client(
-      { name: "provider-selection", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
-    const before = structured(
-      await mcp.callTool({
-        name: "binary_session",
-        arguments: {},
-      }),
-    );
+    const before = await reply(mcp, "binary_session");
     expect(before.result).toMatchObject({
       open: false,
       analysis_run: null,
@@ -521,12 +490,7 @@ describe("provider selection over MCP", () => {
     );
     expect(starts).toEqual(["beta"]);
 
-    const status = structured(
-      await mcp.callTool({
-        name: "binary_session",
-        arguments: {},
-      }),
-    );
+    const status = await reply(mcp, "binary_session");
     expect(status.result).toMatchObject({
       open: true,
       analysis_run: {
@@ -555,27 +519,12 @@ describe("provider selection over MCP", () => {
 it("offers admitted providers and retains unconfigured rejections", async () => {
   const target = await createStubHopperProject("rea-provider-mcp-mixed-");
   const starts: string[] = [];
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      candidate("beta", starts),
-      candidate("ghidra", starts, false),
-      candidate("alpha", starts),
-      candidate("kuna", starts, false),
-    ]),
+  const { mcp } = await connectProviders(
+    candidate("beta", starts),
+    candidate("ghidra", starts, false),
+    candidate("alpha", starts),
+    candidate("kuna", starts, false),
   );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "provider-selection", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server);
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
 
   const ambiguous = await mcp.callTool({
     name: "open_binary",
@@ -602,14 +551,7 @@ it("offers admitted providers and retains unconfigured rejections", async () => 
     arguments: { path: target, provider_id: "alpha" },
   });
   expect(retried.isError).not.toBe(true);
-  expect(
-    structured(
-      await mcp.callTool({
-        name: "binary_session",
-        arguments: {},
-      }),
-    ).result,
-  ).toMatchObject({
+  expect((await reply(mcp, "binary_session")).result).toMatchObject({
     analysis_provider_binding: {
       provider: { id: "alpha", version: "1" },
       selection_source: "request",
@@ -800,25 +742,10 @@ describe("binary_session detail over MCP", () => {
     const starts: string[] = [];
     const alpha = candidate("alpha", starts);
     const inspectAvailability = vi.fn(alpha.inspectAvailability);
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([
-        { ...alpha, inspectAvailability },
-        candidate("beta", starts, false),
-      ]),
+    const { mcp } = await connectProviders(
+      { ...alpha, inspectAvailability },
+      candidate("beta", starts, false),
     );
-    const server = createServer(
-      { kind: "session", session },
-      { logger: silentLogger },
-    );
-    const mcp = new Client(
-      { name: "session-detail", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const probesBeforeInvalidRequest = inspectAvailability.mock.calls.length;
     expect(
@@ -1000,33 +927,21 @@ it("reports confirmed snapshot binding differences and keeps the active session"
     { fixture: "beta" },
   );
   const alpha = candidate("alpha", []);
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...alpha,
-        resolveAnalysisProfile: () =>
-          Promise.resolve(
-            ok({
-              profile: createAnalysisProfile(
-                { id: "alpha", name: "alpha provider", version: "1" },
-                { revision },
-              ),
-            }),
-          ),
-      },
-      candidate("beta", []),
-    ]),
+  const { session, mcp } = await connectProviders(
+    {
+      ...alpha,
+      resolveAnalysisProfile: () =>
+        Promise.resolve(
+          ok({
+            profile: createAnalysisProfile(
+              { id: "alpha", name: "alpha provider", version: "1" },
+              { revision },
+            ),
+          }),
+        ),
+    },
+    candidate("beta", []),
   );
-  const server = createServer({ kind: "session", session });
-  const mcp = new Client(
-    { name: "snapshot-mismatch", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
   const call = (name: string, args: Record<string, unknown>) =>
     mcp.callTool({ name, arguments: args });
   expect(
@@ -1123,46 +1038,22 @@ it.each([true, false])(
     const selected = candidate("beta", starts);
     const identity = selected.identity();
     const annotation = capability(identity);
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([
-        {
-          ...selected,
-          capabilities: () => [
-            capability(identity),
-            entryCommentAvailable
-              ? { ...annotation, operation: "annotate_native_function" }
-              : {
-                  ...annotation,
-                  operation: "annotate_native_function",
-                  available: false,
-                  reason: "Selected analysis is read-only.",
-                  availabilityCode: "open_options_invalid",
-                },
-          ],
-        },
-      ]),
-    );
-    const server = createServer(
-      { kind: "session", session },
-      { logger: silentLogger },
-    );
-    const mcp = new Client(
-      { name: "comment-recovery", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
-    expect(
-      (
-        await mcp.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "beta" },
-        })
-      ).isError,
-    ).not.toBe(true);
+    const { mcp } = await connectProviders({
+      ...selected,
+      capabilities: () => [
+        capability(identity),
+        entryCommentAvailable
+          ? { ...annotation, operation: "annotate_native_function" }
+          : {
+              ...annotation,
+              operation: "annotate_native_function",
+              available: false,
+              reason: "Selected analysis is read-only.",
+              availabilityCode: "open_options_invalid",
+            },
+      ],
+    });
+    await succeed(mcp, "open_binary", { path: target, provider_id: "beta" });
     for (const [operation, field, flag] of [
       ["set_comment", "comment", "--comment"],
       ["set_inline_comment", "inline_comment", "--inline-comment"],
@@ -1187,9 +1078,7 @@ it.each([true, false])(
         );
     }
     expect(starts).toEqual([]);
-    const after = structured(
-      await mcp.callTool({ name: "binary_session", arguments: {} }),
-    );
+    const after = await reply(mcp, "binary_session");
     expect(after.result).toMatchObject({
       analysis_provider_binding: { provider: { id: "beta" } },
     });
@@ -1201,62 +1090,38 @@ it("keeps containing-function recovery for undeclared comment facets", async () 
   const starts: string[] = [];
   const selected = candidate("beta", starts);
   const identity = selected.identity();
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
+  const { mcp } = await connectProviders({
+    ...selected,
+    capabilities: () => [
+      capability(identity),
       {
-        ...selected,
-        capabilities: () => [
-          capability(identity),
-          {
-            ...capability(identity),
-            operation: "resolve_containing_procedure",
-          },
-        ],
-        createClient: (_target, profile) => ({
-          execute: async (operation) =>
-            ok(
-              createAnalysisExecution(
-                operation === "resolve_containing_procedure"
-                  ? {
-                      query_address: "0x1001",
-                      found: true,
-                      procedure: {
-                        address: "0x1000",
-                        name: "entry",
-                        classification: null,
-                        body: { available: false, reason: "not recorded" },
-                      },
-                    }
-                  : "entry",
-                profile?.provider ?? identity,
-              ),
-            ),
-          close: async () => ok(null),
-        }),
+        ...capability(identity),
+        operation: "resolve_containing_procedure",
       },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "undeclared-comment-facet", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
-  expect(
-    (
-      await mcp.callTool({
-        name: "open_binary",
-        arguments: { path: target, provider_id: "beta" },
-      })
-    ).isError,
-  ).not.toBe(true);
+    ],
+    createClient: (_target, profile) => ({
+      execute: async (operation) =>
+        ok(
+          createAnalysisExecution(
+            operation === "resolve_containing_procedure"
+              ? {
+                  query_address: "0x1001",
+                  found: true,
+                  procedure: {
+                    address: "0x1000",
+                    name: "entry",
+                    classification: null,
+                    body: { available: false, reason: "not recorded" },
+                  },
+                }
+              : "entry",
+            profile?.provider ?? identity,
+          ),
+        ),
+      close: async () => ok(null),
+    }),
+  });
+  await succeed(mcp, "open_binary", { path: target, provider_id: "beta" });
   const reply = await mcp.callTool({
     name: "inspect_address_context",
     arguments: { address: "0x1001", document: "fixture" },
@@ -1340,6 +1205,112 @@ const structured = (result: CallToolResult): Record<string, unknown> =>
   result.isError === true
     ? parseMcpToolError(result)
     : z.record(z.string(), z.unknown()).parse(result.structuredContent);
+
+it.each(["off", "compact"])(
+  "references only acknowledged metadata and retains complete Evidence with output schemas %s",
+  async (profile) => {
+    const target = await createStubHopperProject("rea-known-metadata-");
+    const provider = candidate("hopper", []);
+    let limitation = "Defined strings only";
+    const session = composeBinarySession(
+      new AnalysisProviderRegistry([
+        {
+          ...provider,
+          capabilities: () => [
+            { ...capability(provider.identity()), operation: "search_strings" },
+          ],
+          createClient: (_target, profile) => ({
+            execute: async () =>
+              ok(
+                createAnalysisExecution(
+                  [],
+                  profile?.provider ?? provider.identity(),
+                  { limitations: [limitation] },
+                ),
+              ),
+            close: async () => ok(null),
+          }),
+        },
+      ]),
+    );
+    const { client } = await createApplicationMcpHarness({
+      session,
+      testDelivery: "budgeted",
+      serverOptions: {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+      },
+    });
+    await client.callTool({ name: "open_binary", arguments: { path: target } });
+    const query = { name: "search_strings", arguments: { pattern: "first" } };
+    const first = await client.callTool(query);
+    const { analysis_profile, provider_selection, limitations } = parseEvidence(
+      first.structuredContent,
+    );
+    expect(analysis_profile).not.toBeNull();
+    expect(provider_selection).toBeDefined();
+    const metadata = { analysis_profile, provider_selection, limitations };
+    const digest = digestCanonicalValue(metadata);
+    const next = { ...query, arguments: { pattern: "next" } };
+    const lookup = (known: string) =>
+      client.callTool({
+        ...next,
+        _meta: { "rea.tools/known-metadata": known },
+      });
+    const reply = await lookup(digest);
+    const read = await client.readResource({
+      uri: `rea://evidence/${String(structured(reply).evidence_id)}`,
+    });
+    const full = await client.callTool(next);
+    const evidence = parseEvidence(full.structuredContent);
+    expect(read.contents[0]).toMatchObject({
+      text: JSON.stringify(full.structuredContent),
+    });
+    expect(reply._meta).toEqual(full._meta);
+    expect(await lookup("invalid digest")).toEqual(full);
+    if (profile === "compact") {
+      expect(reply).toEqual(full);
+      return;
+    }
+    const { session_metadata_ref, ...observed } = structured(reply);
+    expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(full)),
+    );
+    expect(session_metadata_ref).toBe(digest);
+    expect(Object.keys(observed)).not.toContain("analysis_profile");
+    expect(Object.keys(observed)).not.toContain("provider_selection");
+    expect(Object.keys(observed)).not.toContain("limitations");
+    expect({ ...observed, ...metadata }).toEqual(evidence);
+    expect(reply.content[0]).toEqual({
+      type: "text",
+      text: JSON.stringify(reply.structuredContent),
+    });
+    expect(
+      await client.callTool({
+        ...next,
+        arguments: { ...next.arguments, detail: "complete" },
+        _meta: { "rea.tools/known-metadata": digest },
+      }),
+    ).toEqual(full);
+    for (const changed of [
+      { ...metadata, provider_selection: undefined },
+      { ...metadata, limitations: ["different"] },
+      { ...metadata, analysis_profile: null },
+    ])
+      expect(await lookup(digestCanonicalValue(changed))).toEqual(full);
+    limitation = "Defined strings in selected sections only";
+    const revised = await client.callTool({
+      name: query.name,
+      arguments: { pattern: "revised" },
+      _meta: { "rea.tools/known-metadata": digest },
+    });
+    expect(parseEvidence(revised.structuredContent).limitations).toContain(
+      limitation,
+    );
+    expect(revised.structuredContent).not.toHaveProperty(
+      "session_metadata_ref",
+    );
+  },
+);
 
 it.each(["compact"] as const)(
   "keeps provider-owned release verification bound to the selected session (%s)",
@@ -1481,104 +1452,81 @@ const checkQueuedSwitchReceipt = async (
   }
 };
 
-it("preserves a selected Ghidra project's read-only guidance when an edit is requested", async () => {
-  const target = await createStubHopperProject("rea-project-refusal-mcp-");
-  const starts: string[] = [];
-  const base = candidate("ghidra", starts);
-  const projectCapabilities = existingProjectCapabilities("linux");
-  const annotation = projectCapabilities.find(
-    (entry) => entry.operation === "annotate_native_function",
-  );
-  if (annotation === undefined || annotation.available)
-    throw new Error("Expected read-only annotation capability");
-  expect(annotation.userMessage).toBeDefined();
-  expect(annotation.remediation).toBeDefined();
-  const provider = {
-    ...base,
-    capabilities: () =>
-      projectCapabilities.map((entry) => ({
-        ...entry,
-        provider: base.identity(),
-      })),
-  };
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([provider]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "project-refusal", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
-  expect(
-    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
-      .isError,
-  ).not.toBe(true);
-
-  const refused = await mcp.callTool({
-    name: "annotate_native_function",
-    arguments: { procedure: "fixture", comment: "must not be applied" },
-  });
-  expect(refused.isError).toBe(true);
-  expect(parseMcpToolError(refused)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      message: annotation.userMessage,
-      details: { reason: "Existing Ghidra project sessions are read-only." },
-      remediation: { action: annotation.remediation },
-    },
-  });
-  const status = await sessionStatusOf(mcp, { detail: "complete" });
-  const availability = status.parsed.tool_availability.groups.find((group) =>
-    group.names.includes("annotate_native_function"),
-  );
-  expect(availability).toMatchObject({
-    available: false,
-    remediation: annotation.remediation,
-  });
-  expect(starts).toEqual([]);
-});
+it.each([
+  [
+    "a selected Ghidra project",
+    existingProjectCapabilities("linux"),
+    "Existing Ghidra project sessions are read-only.",
+    true,
+    [],
+  ],
+  [
+    "Windows P0",
+    windowsP0Capabilities({ available: true }),
+    "Windows Ghidra P0 does not admit database mutation.",
+    false,
+    ["No configuration flag enables database edits", "WSL2/Linux"],
+  ],
+])(
+  "preserves the read-only guidance of %s while keeping reads available",
+  async (_name, capabilities, reason, ownMessage, guidance) => {
+    const target = await createStubHopperProject("rea-edit-refusal-");
+    const starts: string[] = [];
+    const base = candidate("ghidra", starts);
+    const annotation = capabilities.find(
+      (entry) => entry.operation === "annotate_native_function",
+    );
+    if (annotation === undefined || annotation.available)
+      throw new Error("Expected read-only annotation capability");
+    expect(annotation.userMessage !== undefined).toBe(ownMessage);
+    expect(annotation.remediation).toBeDefined();
+    for (const text of guidance) expect(annotation.remediation).toContain(text);
+    const { session, mcp } = await connectProviders({
+      ...base,
+      capabilities: () =>
+        capabilities.map((entry) => ({ ...entry, provider: base.identity() })),
+    });
+    await succeed(mcp, "open_binary", { path: target });
+    const refused = await mcp.callTool({
+      name: "annotate_native_function",
+      arguments: { procedure: "fixture", comment: "must not be applied" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(parseMcpToolError(refused)).toMatchObject({
+      error: {
+        code: "capability_unavailable",
+        message: annotation.userMessage ?? expect.any(String),
+        details: { reason },
+        remediation: { action: annotation.remediation },
+      },
+    });
+    const status = await sessionStatusOf(mcp, { detail: "complete" });
+    expect(
+      status.parsed.tool_availability.groups.find((group) =>
+        group.names.includes("annotate_native_function"),
+      ),
+    ).toMatchObject({ available: false, remediation: annotation.remediation });
+    expect(starts).toEqual([]);
+    expect(
+      (await session.execute("address_name", { address: "0x1000" })).ok,
+    ).toBe(true);
+    expect(starts).toEqual(["ghidra"]);
+  },
+);
 
 it("points unavailable tools to recorded candidate reasons for an unbound target", async () => {
   const target = await createStubHopperProject("rea-unbound-recovery-");
   const starts: string[] = [];
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...candidate("alpha", starts),
-        inspectTargetSupport: () => ({
-          status: "unsupported",
-          code: "target_format_unsupported",
-          reason: "The fixture provider cannot open this format.",
-          diagnostics: {},
-        }),
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "unbound-recovery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
-  expect(
-    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
-      .isError,
-  ).not.toBe(true);
+  const { mcp } = await connectProviders({
+    ...candidate("alpha", starts),
+    inspectTargetSupport: () => ({
+      status: "unsupported",
+      code: "target_format_unsupported",
+      reason: "The fixture provider cannot open this format.",
+      diagnostics: {},
+    }),
+  });
+  await succeed(mcp, "open_binary", { path: target });
 
   const candidateRecovery = expect.stringMatching(
     /analysis_provider_candidates.*refresh_candidates/,
@@ -1627,50 +1575,21 @@ it("labels unbound provider observations as selection-time after a repair", asyn
   const target = await createStubHopperProject("rea-candidate-observation-");
   let available = false;
   const base = candidate("alpha", []);
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...base,
-        inspectAvailability: () =>
-          candidate("alpha", [], available).inspectAvailability(),
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "candidate-scope", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
-  expect(
-    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
-      .isError,
-  ).toBeFalsy();
+  const { mcp } = await connectProviders({
+    ...base,
+    inspectAvailability: () =>
+      candidate("alpha", [], available).inspectAvailability(),
+  });
+  await succeed(mcp, "open_binary", { path: target });
   available = true;
-  const stale = toolContract("binary_session").outputSchema.parse(
-    (await mcp.callTool({ name: "binary_session", arguments: {} }))
-      .structuredContent,
-  ).result;
+  const stale = (await sessionStatusOf(mcp, {})).parsed;
   expect(stale.analysis_provider_binding).toBeNull();
   expect(stale.analysis_provider_candidates_observed).toBe("target_selection");
   expect(stale.analysis_provider_candidates[0]?.availability.status).toBe(
     "unavailable",
   );
-  const inspected = toolContract("binary_session").outputSchema.parse(
-    (
-      await mcp.callTool({
-        name: "binary_session",
-        arguments: { refresh_candidates: true },
-      })
-    ).structuredContent,
-  ).result;
+  const inspected = (await sessionStatusOf(mcp, { refresh_candidates: true }))
+    .parsed;
   expect(inspected.analysis_provider_binding).toBeNull();
   expect(inspected.analysis_provider_candidates_observed).toBe(
     "status_request",
@@ -1678,37 +1597,18 @@ it("labels unbound provider observations as selection-time after a repair", asyn
   expect(inspected.analysis_provider_candidates[0]?.availability.status).toBe(
     "available",
   );
-  const retained = toolContract("binary_session").outputSchema.parse(
-    (await mcp.callTool({ name: "binary_session", arguments: {} }))
-      .structuredContent,
-  ).result;
+  const retained = (await sessionStatusOf(mcp, {})).parsed;
   expect(retained.analysis_provider_candidates[0]?.availability.status).toBe(
     "unavailable",
   );
-  expect(
-    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
-      .isError,
-  ).toBeFalsy();
-  const reused = toolContract("binary_session").outputSchema.parse(
-    (await mcp.callTool({ name: "binary_session", arguments: {} }))
-      .structuredContent,
-  ).result;
+  await succeed(mcp, "open_binary", { path: target });
+  const reused = (await sessionStatusOf(mcp, {})).parsed;
   expect(reused.analysis_provider_binding).toBeNull();
   expect(reused.analysis_provider_candidates[0]?.availability.status).toBe(
     "unavailable",
   );
-  expect(
-    (
-      await mcp.callTool({
-        name: "open_binary",
-        arguments: { path: target, provider_id: "alpha" },
-      })
-    ).isError,
-  ).toBeFalsy();
-  const refreshed = toolContract("binary_session").outputSchema.parse(
-    (await mcp.callTool({ name: "binary_session", arguments: {} }))
-      .structuredContent,
-  ).result;
+  await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
+  const refreshed = (await sessionStatusOf(mcp, {})).parsed;
   expect(refreshed.analysis_provider_candidates_observed).toBe(
     "target_selection",
   );
@@ -1725,52 +1625,26 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
   const done = new Promise<void>((resolve) => {
     finalized = resolve;
   });
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...base,
-        inspectAvailability: async ({
-          signal,
-        }: AnalysisProviderInspectionOptions = {}) => {
-          const result = await base.inspectAvailability();
-          if (!hold) return result;
-          await candidateRefresh.hold();
-          finalized();
-          if (signal?.aborted)
-            throw new AnalysisCancelledError("binary_session", {
-              cause: signal.reason,
-            });
-          return result;
-        },
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "candidate-refresh-cancel", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  const { mcp } = await connectProviders({
+    ...base,
+    inspectAvailability: async ({
+      signal,
+    }: AnalysisProviderInspectionOptions = {}) => {
+      const result = await base.inspectAvailability();
+      if (!hold) return result;
+      await candidateRefresh.hold();
+      finalized();
+      if (signal?.aborted)
+        throw new AnalysisCancelledError("binary_session", {
+          cause: signal.reason,
+        });
+      return result;
+    },
+  });
   let refreshing: ReturnType<typeof mcp.callTool> | undefined;
   try {
-    expect(
-      (
-        await mcp.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "alpha" },
-        })
-      ).isError,
-    ).toBeFalsy();
-    expect(
-      (await mcp.callTool({ name: "address_name", arguments: {} })).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
+    await succeed(mcp, "address_name");
     expect(starts).toEqual(["alpha"]);
     hold = true;
     const controller = new AbortController();
@@ -1787,16 +1661,11 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
     candidateRefresh.release();
     await done;
     hold = false;
-    expect(
-      structured(await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .result,
-    ).toMatchObject({
+    expect((await reply(mcp, "binary_session")).result).toMatchObject({
       analysis_provider_binding: { provider: { id: "alpha" } },
       analysis_provider_candidates_observed: "target_selection",
     });
-    expect(
-      (await mcp.callTool({ name: "address_name", arguments: {} })).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "address_name");
     expect(starts).toEqual(["alpha"]);
   } finally {
     hold = false;
@@ -1811,45 +1680,23 @@ it("orders a provider switch after an in-flight candidate refresh", async () => 
   const alpha = candidate("alpha", starts);
   let hold = false;
   const candidateRefresh = phaseGate();
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...alpha,
-        inspectAvailability: async () => {
-          if (hold) {
-            hold = false;
-            await candidateRefresh.hold();
-          }
-          return alpha.inspectAvailability();
-        },
+  const { mcp } = await connectProviders(
+    {
+      ...alpha,
+      inspectAvailability: async () => {
+        if (hold) {
+          hold = false;
+          await candidateRefresh.hold();
+        }
+        return alpha.inspectAvailability();
       },
-      candidate("beta", starts),
-    ]),
+    },
+    candidate("beta", starts),
   );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "refresh-switch-race", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
   let refreshing: ReturnType<typeof mcp.callTool> | undefined;
   let switching: ReturnType<typeof mcp.callTool> | undefined;
   try {
-    expect(
-      (
-        await mcp.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "alpha" },
-        })
-      ).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
     hold = true;
     refreshing = mcp.callTool({
       name: "binary_session",
@@ -1875,10 +1722,7 @@ it("orders a provider switch after an in-flight candidate refresh", async () => 
       analysis_provider_binding: { provider: { id: "alpha" } },
     });
     expect((await switching).isError).toBeFalsy();
-    expect(
-      structured(await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .result,
-    ).toMatchObject({
+    expect((await reply(mcp, "binary_session")).result).toMatchObject({
       analysis_provider_binding: { provider: { id: "beta" } },
     });
   } finally {
@@ -1893,61 +1737,28 @@ it("does not cancel an already admitted prompt lookup for a candidate refresh", 
   const target = await createStubHopperProject("rea-refresh-prompt-");
   const base = candidate("alpha", []);
   const promptLookup = phaseGate();
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      {
-        ...base,
-        createClient: (selected, profile, context) => {
-          const client = base.createClient(selected, profile, context);
-          return {
-            ...client,
-            executeIfReady: async (operation, args, options) => {
-              await promptLookup.hold();
-              if (options?.signal?.aborted)
-                throw new Error("Prompt lookup was cancelled");
-              return client.execute(operation, args, options);
-            },
-          };
+  const { session, mcp } = await connectProviders({
+    ...base,
+    createClient: (selected, profile, context) => {
+      const client = base.createClient(selected, profile, context);
+      return {
+        ...client,
+        executeIfReady: async (operation, args, options) => {
+          await promptLookup.hold();
+          if (options?.signal?.aborted)
+            throw new Error("Prompt lookup was cancelled");
+          return client.execute(operation, args, options);
         },
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "refresh-prompt", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+      };
+    },
+  });
   let lookup: ReturnType<typeof session.executeIfProviderReady> | undefined;
   try {
-    expect(
-      (
-        await mcp.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "alpha" },
-        })
-      ).isError,
-    ).toBeFalsy();
-    expect(
-      (await mcp.callTool({ name: "address_name", arguments: {} })).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
+    await succeed(mcp, "address_name");
     lookup = session.executeIfProviderReady("address_name", {});
     await promptLookup.reached(lookup, "prompt lookup");
-    expect(
-      (
-        await mcp.callTool({
-          name: "binary_session",
-          arguments: { refresh_candidates: true },
-        })
-      ).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "binary_session", { refresh_candidates: true });
     promptLookup.release();
     expect((await lookup)?.ok).toBe(true);
   } finally {
@@ -1967,46 +1778,21 @@ it("retains failed candidate-refresh cleanup while preserving the selected bindi
   const failure = new ProviderCleanupError("beta", ["beta-refresh-owner"], {
     reason: "controlled cleanup failure",
   });
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([
-      candidate("alpha", starts),
-      {
-        ...beta,
-        inspectAvailability: () => {
-          if (fail) throw failure;
-          return beta.inspectAvailability();
-        },
-        closeOwnedResources: async () => {
-          if (!fail) return ok(null);
-          if (!release) return err(failure);
-          releaseOwnedCleanup(failure);
-          return ok(null);
-        },
-      },
-    ]),
-  );
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "candidate-refresh-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  const { session, mcp } = await connectProviders(candidate("alpha", starts), {
+    ...beta,
+    inspectAvailability: () => {
+      if (fail) throw failure;
+      return beta.inspectAvailability();
+    },
+    closeOwnedResources: async () => {
+      if (!fail) return ok(null);
+      if (!release) return err(failure);
+      releaseOwnedCleanup(failure);
+      return ok(null);
+    },
+  });
   try {
-    expect(
-      (
-        await mcp.callTool({
-          name: "open_binary",
-          arguments: { path: target, provider_id: "alpha" },
-        })
-      ).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
     fail = true;
     const failed = parseMcpToolError(
       await mcp.callTool({
@@ -2018,17 +1804,13 @@ it("retains failed candidate-refresh cleanup while preserving the selected bindi
       code: "cleanup_incomplete",
       details: { resources: ["beta-refresh-owner"] },
     });
-    const status = structured(
-      await mcp.callTool({ name: "binary_session", arguments: {} }),
-    );
+    const status = await reply(mcp, "binary_session");
     expect(status.result).toMatchObject({
       cleanup_pending: true,
       analysis_provider_binding: { provider: { id: "alpha" } },
     });
     release = true;
-    expect(
-      (await mcp.callTool({ name: "close_binary", arguments: {} })).isError,
-    ).toBeFalsy();
+    await succeed(mcp, "close_binary");
     expect(failure.cleanupIncomplete).toBe(false);
   } finally {
     release = true;
@@ -2058,21 +1840,8 @@ it("retains attributed mixed profile cleanup through registered MCP calls and pa
       return ok(null);
     },
   }));
-  const session = composeBinarySession(new AnalysisProviderRegistry(providers));
-  const server = createServer(
-    { kind: "session", session },
-    { logger: silentLogger },
-  );
-  const mcp = new Client(
-    { name: "profile-completion", version: "1.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
+  const { session, mcp } = await connectProviders(...providers);
   try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
     const opening = parseMcpToolError(
       await mcp.callTool({
         name: "open_binary",
@@ -2104,9 +1873,7 @@ it("retains attributed mixed profile cleanup through registered MCP calls and pa
     });
     expect(await session.status()).toMatchObject({ cleanup_pending: true });
     released.add("beta");
-    expect(
-      (await mcp.callTool({ name: "close_binary", arguments: {} })).isError,
-    ).not.toBe(true);
+    await succeed(mcp, "close_binary");
     expect(await session.status()).toMatchObject({ cleanup_pending: false });
     expect(failures.alpha.cleanupIncomplete).toBe(false);
     expect(failures.beta.cleanupIncomplete).toBe(false);
@@ -2123,42 +1890,25 @@ it.each(["ready", "cancelled", "physical"] as const)(
     const starts: string[] = [];
     const base = candidate("alpha", starts);
     const providerReadiness = phaseGate();
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([
-        {
-          ...base,
-          inspectAvailability: async ({
-            signal,
-          }: AnalysisProviderInspectionOptions = {}) => {
-            await providerReadiness.hold();
-            if (mode === "physical")
-              throw new ProviderAdapterError("alpha", "binary_session", {
-                diagnostics: {
-                  reason: "controlled physical readiness failure",
-                },
-              });
-            if (signal?.aborted)
-              throw new AnalysisCancelledError("binary_session", {
-                cause: signal.reason,
-              });
-            return base.inspectAvailability();
-          },
-        },
-      ]),
-    );
-    const server = createServer(
-      { kind: "session", session },
-      { logger: silentLogger },
-    );
-    const mcp = new Client(
-      { name: "async-readiness", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server, { close: () => session.close() });
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
+    const { session, mcp } = await connectProviders({
+      ...base,
+      inspectAvailability: async ({
+        signal,
+      }: AnalysisProviderInspectionOptions = {}) => {
+        await providerReadiness.hold();
+        if (mode === "physical")
+          throw new ProviderAdapterError("alpha", "binary_session", {
+            diagnostics: {
+              reason: "controlled physical readiness failure",
+            },
+          });
+        if (signal?.aborted)
+          throw new AnalysisCancelledError("binary_session", {
+            cause: signal.reason,
+          });
+        return base.inspectAvailability();
+      },
+    });
     let settled = false;
     const observing = mcp
       .callTool({ name: "binary_session", arguments: {} })
@@ -2171,12 +1921,9 @@ it.each(["ready", "cancelled", "physical"] as const)(
       await providerReadiness.reached(observing, "provider readiness");
       if (mode !== "ready") {
         closing = session.close();
-        const during = structured(
-          await mcp.callTool({
-            name: "binary_session",
-            arguments: { detail: "complete" },
-          }),
-        );
+        const during = await reply(mcp, "binary_session", {
+          detail: "complete",
+        });
         expect(during.result).toMatchObject({
           cleanup_pending: true,
           analysis_provider_candidates: [
@@ -2189,9 +1936,7 @@ it.each(["ready", "cancelled", "physical"] as const)(
             },
           ],
         });
-        const summary = structured(
-          await mcp.callTool({ name: "binary_session", arguments: {} }),
-        );
+        const summary = await reply(mcp, "binary_session");
         expect(summary.result).toMatchObject({
           cleanup_pending: true,
           analysis_provider_candidates: [
@@ -2247,64 +1992,3 @@ it.each(["ready", "cancelled", "physical"] as const)(
     }
   },
 );
-
-it("preserves Windows P0 edit recovery through MCP while keeping reads available", async () => {
-  const target = await createStubHopperProject("rea-windows-edit-refusal-");
-  const starts: string[] = [];
-  const base = candidate("ghidra", starts);
-  const capabilities = windowsP0Capabilities({ available: true });
-  const annotation = capabilities.find(
-    (entry) => entry.operation === "annotate_native_function",
-  );
-  if (annotation === undefined || annotation.available)
-    throw new Error("Expected Windows P0 annotation refusal");
-  expect(annotation.remediation).toContain(
-    "No configuration flag enables database edits",
-  );
-  expect(annotation.remediation).toContain("WSL2/Linux");
-  const provider = {
-    ...base,
-    capabilities: () =>
-      capabilities.map((entry) => ({ ...entry, provider: base.identity() })),
-  };
-  const session = composeBinarySession(
-    new AnalysisProviderRegistry([provider]),
-  );
-  const { client } = await createApplicationMcpHarness({ session });
-  expect(
-    (
-      await client.callTool({
-        name: "open_binary",
-        arguments: { path: target },
-      })
-    ).isError,
-  ).not.toBe(true);
-  const refused = await client.callTool({
-    name: "annotate_native_function",
-    arguments: { procedure: "fixture", comment: "must not be applied" },
-  });
-  expect(refused.isError).toBe(true);
-  expect(parseMcpToolError(refused)).toMatchObject({
-    error: {
-      code: "capability_unavailable",
-      details: {
-        reason: "Windows Ghidra P0 does not admit database mutation.",
-      },
-      remediation: { action: annotation.remediation },
-    },
-  });
-  const status = await sessionStatusOf(client, { detail: "complete" });
-  expect(
-    status.parsed.tool_availability.groups.find((group) =>
-      group.names.includes("annotate_native_function"),
-    ),
-  ).toMatchObject({
-    available: false,
-    remediation: annotation.remediation,
-  });
-  expect(starts).toEqual([]);
-  expect(
-    (await session.execute("address_name", { address: "0x1000" })).ok,
-  ).toBe(true);
-  expect(starts).toEqual(["ghidra"]);
-});
