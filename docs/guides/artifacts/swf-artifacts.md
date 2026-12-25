@@ -662,6 +662,11 @@ after updating it, the listing keeps the assignment inside the condition.
 A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
+For sparse case values, Haxe can emit a chain of comparisons instead
+of a switch table. A matching arm can leave the loop or continue to
+its test. If a second jump follows that exit, it must reach the same
+join as the preceding arm.
+
 Some compilers turn a group of string case labels into equality tests
 that jump to one body. If the last comparison skips that body on a
 mismatch, the listing joins the tests with `||` in their original order.
