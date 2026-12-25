@@ -3035,6 +3035,8 @@
 
 - Preserve provider-reported pseudocode language and representation in bulk decompile exports, and resume matching files written by older versions. [#19365](https://github.com/morluto/rea/pull/19365). Thanks @imawais004.
 
+- Keep provider metadata on comment lines in decompiled function files and bound header formatting while preserving pseudocode bytes. [#10360](https://github.com/morluto/rea/pull/10360). Thanks @qiyuhuating.
+
 - Improve Bengali website translations while preserving current source messages, links, commands and Evidence placeholders. [#2142](https://github.com/morluto/rea/pull/2142). Thanks @SahinurDEV.
 
 - Try the next browser language preference when a website edition is unavailable in the requested script. [#19645](https://github.com/morluto/rea/pull/19645). Thanks @Zarl-prog.
