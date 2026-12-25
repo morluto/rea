@@ -886,6 +886,13 @@ original samples in a WAV header. `wave_rate_hz` gives the rate in that
 header. The normalized payload offset still points to the samples in the
 movie. The generated file has no physical `source_location`.
 
+For [Flash ADPCM](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=187),
+REA decodes 2- to 5-bit codes into signed 16-bit WAV samples. Stereo
+channels have independent predictors. Each packet starts with a fresh
+sample and step index. If the packet size does not match the declared
+sample count or the sound does not declare 16-bit samples, the original
+encoded data stays available as a `.bin` file.
+
 Native-endian 16-bit PCM, a mismatched sample count and other codecs keep
 their original sound data in `audio/42.bin`. The same fallback applies
 when generating a WAV would exceed the movie's shared media allowance.

@@ -357,6 +357,74 @@ it.each([
   },
 );
 
+const adpcm = (frames: number, data: string, stereo = false) =>
+  swfMovie([pcm(stereo ? 0x1f : 0x1e, frames, [...Buffer.from(data, "hex")])]);
+
+it.each([
+  ["0000001e", [0, 3, 13, 0, -5]],
+  ["4000000fc0", [0, 1, 12, -6, -10]],
+  ["80000007f8", [0, 0, 11, -19, -23]],
+  ["c0000003ff00", [0, 0, 11, -54, -63]],
+] as const)(
+  "decodes signed ADPCM codes of width %# plus two",
+  (data, samples) => {
+    const parsed = decode(adpcm(5, data));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const sound = parsed.value.sounds[0]!;
+    expect(sound.metadata).toMatchObject({
+      wave_rate_hz: 44100,
+      sound_format: 1,
+    });
+    const reader = new BinaryReader(sound.bytes, true, "wav");
+    expect(samples.map((_, i) => reader.i16(44 + 2 * i))).toEqual(samples);
+  },
+);
+
+it("saturates independent left and right predictors", () => {
+  const parsed = decode(adpcm(2, "9fffbf8001fdfc", true));
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const reader = new BinaryReader(parsed.value.sounds[0]!.bytes, true, "wav");
+  expect([44, 46, 48, 50].map((i) => reader.i16(i))).toEqual([
+    32766, -32767, 32767, -32768,
+  ]);
+});
+
+it("resets the predictor and step index at a 4096-sample packet boundary", () => {
+  const payload = Buffer.alloc(2054);
+  payload[0] = 0x80;
+  payload[2050] = 0x70;
+  payload[2051] = 0x04;
+  payload[2052] = 0x04;
+  const parsed = decode(
+    swfMovie([
+      swfTag(14, Buffer.concat([Buffer.of(1, 0, 0x1e, 2, 16, 0, 0), payload])),
+    ]),
+  );
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const reader = new BinaryReader(parsed.value.sounds[0]!.bytes, true, "wav");
+  expect(reader.i16(44 + 2 * 4095)).toBe(11);
+  expect(reader.i16(44 + 2 * 4096)).toBe(64);
+  expect(reader.i16(44 + 2 * 4097)).toBe(68);
+});
+
+it.each(["", "8000", "80000007", "80000007f800"])(
+  "preserves a non-matching ADPCM record %#",
+  (data) => {
+    const parsed = decode(adpcm(5, data));
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const sound = parsed.value.sounds[0]!;
+    expect(sound.metadata).not.toHaveProperty("wave_rate_hz");
+    expect(sound.bytes.toString("hex")).toBe(data);
+  },
+);
+
+it("checks the decoded buffer length before allocating the WAV", () => {
+  const movie = adpcm(5, "0000001e");
+  const parsed = decode(movie, movie.length, 53);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.sounds[0]?.bytes.toString("hex")).toBe("0000001e");
+});
+
 it("keeps platform-dependent, incomplete and excess PCM as raw data", () => {
   const parsed = decode(
     swfMovie([
