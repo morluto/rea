@@ -203,6 +203,10 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
+`inspect_windows_minidump` reports `details.limit` for `max_file_bytes`,
+`max_entries` and `max_name_bytes`. The name budget counts cumulative UTF-16LE
+source bytes decoded for recorded module names.
+
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).

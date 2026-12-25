@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import {
   artifactFileByteSource,
   readArtifactFileBytes,
@@ -398,13 +399,16 @@ const readGodotPckHeader = async (
   };
   const headerEnd = godotPckHeaderEnd(0, version);
   const reservedStart = headerEnd - GODOT_PCK_RESERVED_BYTES;
-  const reserved = prefix.subarray(reservedStart, headerEnd);
-  const first = reserved.findIndex((byte) => byte !== 0);
+  const reserved = new NonzeroByteCounts();
+  reserved.observe(
+    prefix.subarray(reservedStart, headerEnd),
+    start + reservedStart,
+  );
   const limitations =
-    first === -1
+    reserved.firstNonzero === undefined
       ? []
       : [
-          `${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(start + reservedStart + first)}, were not interpreted or exposed as entries.`,
+          `${String(reserved.nonzeroBytes)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(reserved.firstNonzero)}, were not interpreted or exposed as entries.`,
         ];
   return { metadata, limitations };
 };

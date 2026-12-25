@@ -116,6 +116,7 @@ describe("Windows minidump stable filesystem boundary", () => {
     for (const [input, resource, setting] of [
       [{ path, max_file_bytes: 64 }, "file-size", "max_file_bytes"],
       [{ path, max_entries: 2 }, "capacity", "max_entries"],
+      [{ path, max_name_bytes: 2 }, "memory", "max_name_bytes"],
     ] as const) {
       const result = await service.inspect(input);
       if (result.ok) throw new Error("Expected budget failure");

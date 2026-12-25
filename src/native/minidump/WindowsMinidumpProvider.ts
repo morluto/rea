@@ -11,10 +11,8 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import { fixedNativeAllowance } from "../../domain/native/nativeDeadlines.js";
+import { WINDOWS_MINIDUMP_FORMAT as FORMAT } from "../../domain/native/windowsMinidumpFormat.js";
 import {
-  WINDOWS_MINIDUMP_FORMAT as FORMAT,
-  WINDOWS_MINIDUMP_NAME_BYTES_LIMIT,
   windowsMinidumpBudgetLimit,
   type InspectWindowsMinidumpInput,
 } from "../../domain/native/windowsMinidump.js";
@@ -98,18 +96,11 @@ const minidumpFailure = (
             retryable: false,
             limit: windowsMinidumpBudgetLimit("max_entries", maximum),
           });
-        if (name === WINDOWS_MINIDUMP_NAME_BYTES_LIMIT)
-          return parseLimitConstraint(
-            OPERATION,
-            "memory",
-            failure,
-            fixedNativeAllowance(
-              "The recorded module-name decoding allowance",
-              "parser",
-              maximum,
-              "bytes",
-            ),
-          );
+        if (name === "max_name_bytes")
+          return parseLimitConstraint(OPERATION, "memory", failure, {
+            retryable: false,
+            limit: windowsMinidumpBudgetLimit("max_name_bytes", maximum),
+          });
         return undefined;
       },
     },

@@ -3210,6 +3210,11 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
     plain.subarray(headerSize + tocCompressedLength),
   ]);
   tocTrailing.writeBigUInt64BE(BigInt(tocCompressedLength + 64), 8);
+  const trailingHeap = headerSize + tocCompressedLength + 64;
+  createHash("sha1")
+    .update(tocTrailing.subarray(headerSize, trailingHeap))
+    .digest()
+    .copy(tocTrailing, trailingHeap);
   const uncompressedMismatch = Buffer.from(plain);
   uncompressedMismatch.writeBigUInt64BE(
     BigInt(tocUncompressedLength + 999),

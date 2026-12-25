@@ -174,6 +174,21 @@ describe("offline Windows minidump parsing", () => {
     await rejection(duplicate.bytes, /Duplicate ThreadListStream/);
   });
 
+  it("validates count and range agreement before charging the entry budget", async () => {
+    const directory = windowsMinidumpFixture();
+    directory.bytes.writeUInt32LE(directory.bytes.length, 12);
+    await expect(parse(directory.bytes, 7)).rejects.toMatchObject({
+      kind: "truncated",
+    });
+
+    const thread = windowsMinidumpFixture();
+    thread.bytes.writeUInt32LE(2, thread.streams.get(3)!.offset);
+    await expect(parse(thread.bytes, 9)).rejects.toMatchObject({
+      kind: "malformed",
+      message: expect.stringMatching(/ThreadListStream/),
+    });
+  });
+
   it("enforces the entry budget and cancellation", async () => {
     const { bytes } = windowsMinidumpFixture();
     await expect(parse(bytes, 4)).rejects.toMatchObject({ kind: "limit" });

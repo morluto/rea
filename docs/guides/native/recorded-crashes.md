@@ -166,7 +166,8 @@ container lanes. Original inputs and host configuration remain unchanged.
 ## Windows minidumps
 
 Run the minidump inspection on a supported Node.js host. Supply one saved
-Windows minidump file.
+Windows minidump file. `inspect_artifact` recognizes the signature and suggests
+`inspect_windows_minidump` as the next step.
 
 ```sh
 rea inspect-windows-minidump ./crash.dmp --json
@@ -191,8 +192,9 @@ unknown.
 
 For a large file, set `max_file_bytes` (default 256 MiB). Set `max_entries` to
 adjust the inventory budget (default 65,536). It counts directory, thread,
-module and memory descriptors plus decoded context registers. The parser also
-limits cumulative recorded module names to 16 MiB. Malformed or truncated
+module and memory descriptors plus decoded context registers. Use
+`max_name_bytes` to cap the cumulative source bytes of decoded module names
+(default and maximum 16 MiB). Malformed or truncated
 structures and exhausted budgets return a typed failure. If the stable read
 finished first, the failure retains the observed file identity.
 

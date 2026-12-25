@@ -7,6 +7,10 @@ import {
 
 import type { BinaryArchitecture } from "../binaryTargetTypes.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  WINDOWS_MINIDUMP_FORMAT,
+  WINDOWS_MINIDUMP_HEADER_BYTES,
+} from "./windowsMinidumpFormat.js";
 
 const uint32 = z.number().int().min(0).max(0xffffffff);
 const count = z.number().int().nonnegative();
@@ -68,15 +72,13 @@ export const WINDOWS_MINIDUMP_AMD64_CONTEXT = [
 
 export const WINDOWS_MINIDUMP_AMD64_CONTEXT_MIN_BYTES = 0x100;
 
-export const WINDOWS_MINIDUMP_FORMAT = "windows-minidump";
-export const WINDOWS_MINIDUMP_NAME_BYTES_LIMIT = "recorded-module-name-bytes";
-
 export const MAX_INSPECT_MINIDUMP_FILE_BYTES = 1073741824;
 export const MAX_INSPECT_MINIDUMP_ENTRIES = 1048576;
+const MAX_INSPECT_MINIDUMP_NAME_BYTES = 16 * 1024 * 1024;
 
 const WINDOWS_MINIDUMP_BUDGETS = {
   max_file_bytes: {
-    minimum: 32,
+    minimum: WINDOWS_MINIDUMP_HEADER_BYTES,
     maximum: MAX_INSPECT_MINIDUMP_FILE_BYTES,
     default_value: 268435456,
     unit: "bytes",
@@ -86,6 +88,12 @@ const WINDOWS_MINIDUMP_BUDGETS = {
     maximum: MAX_INSPECT_MINIDUMP_ENTRIES,
     default_value: 65536,
     unit: "count",
+  },
+  max_name_bytes: {
+    minimum: 1,
+    maximum: MAX_INSPECT_MINIDUMP_NAME_BYTES,
+    default_value: MAX_INSPECT_MINIDUMP_NAME_BYTES,
+    unit: "bytes",
   },
 } as const satisfies Record<string, ParameterBudget>;
 
@@ -104,6 +112,11 @@ export const inspectWindowsMinidumpInputSchema = z.strictObject({
     WINDOWS_MINIDUMP_BUDGETS.max_entries,
   ).describe(
     "Maximum directory, thread, module and memory descriptors and decoded context registers to examine. Exceeding the limit fails the inventory.",
+  ),
+  max_name_bytes: parameterBudgetSchema(
+    WINDOWS_MINIDUMP_BUDGETS.max_name_bytes,
+  ).describe(
+    "Maximum cumulative UTF-16LE bytes to decode from recorded module names (default 16 MiB). Exceeding the limit fails the inventory.",
   ),
 });
 

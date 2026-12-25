@@ -2068,6 +2068,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "rea-windows-minidump": inProcess(
+    covered(
+      test(
+        "tests/acceptance/windowsMinidumpCli.test.ts",
+        "agrees on recorded minidump evidence across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/boundary/filesystem/windowsMinidump.test.ts",
+        "classifies cancellation after the file read and retains the observed identity",
+      ),
+    ),
+  ),
   "rea-windows-shortcut": inProcess(
     covered(
       test(

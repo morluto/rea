@@ -16,6 +16,7 @@ import {
   type WindowsMinidump,
 } from "../../domain/native/windowsMinidump.js";
 import type { Result } from "../../domain/result.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
 import {
   executeArtifactInspection,
   reportAtPath,
@@ -28,6 +29,7 @@ export class WindowsMinidumpService extends BinaryDiagnosticService<WindowsMinid
     input: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
+    const selectedParameters = callerAnalysisParameters(input);
     return executeArtifactInspection(
       {
         operation: OPERATION,
@@ -37,7 +39,12 @@ export class WindowsMinidumpService extends BinaryDiagnosticService<WindowsMinid
         invalidOutputMessage:
           "Windows minidump provider returned malformed output or changed artifact identity.",
         validateReport: reportAtPath(validReport),
-        buildEvidence: observedMinidumpEvidence,
+        buildEvidence: (report, identity, parameters) =>
+          observedMinidumpEvidence(
+            report,
+            identity,
+            selectedParameters(parameters),
+          ),
       },
       input,
       options,
@@ -48,7 +55,7 @@ export class WindowsMinidumpService extends BinaryDiagnosticService<WindowsMinid
 const observedMinidumpEvidence = (
   report: WindowsMinidump,
   identity: ProviderIdentity,
-  input: InspectWindowsMinidumpInput,
+  parameters: Partial<InspectWindowsMinidumpInput>,
 ): Evidence => {
   const architectures: Readonly<
     Record<number, { evidence: BinaryArchitecture }>
@@ -68,7 +75,7 @@ const observedMinidumpEvidence = (
     identity,
     {
       operation: OPERATION,
-      parameters: input,
+      parameters,
       result: report,
       rawResult: null,
       confidence: "observed",
@@ -106,6 +113,8 @@ const validReport = (
     ) + (exception?.context.registers?.length ?? 0);
   return (
     artifact.bytes <= input.max_file_bytes &&
+    modules.reduce((sum, module) => sum + module.name_location.bytes, 0) <=
+      input.max_name_bytes &&
     coverage.examined_entries <= input.max_entries &&
     coverage.examined_entries ===
       streams.length +

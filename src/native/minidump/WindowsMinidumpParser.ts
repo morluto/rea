@@ -15,25 +15,24 @@ import {
   WINDOWS_MINIDUMP_CONTEXT_ARCHITECTURE_MASK,
   WINDOWS_MINIDUMP_ARCHITECTURES,
   WINDOWS_MINIDUMP_INTERPRETED_STREAMS,
-  WINDOWS_MINIDUMP_FORMAT as FORMAT,
-  WINDOWS_MINIDUMP_NAME_BYTES_LIMIT,
   type InspectWindowsMinidumpInput,
   type WindowsMinidump,
   type WindowsMinidumpRange,
 } from "../../domain/native/windowsMinidump.js";
+import {
+  hasWindowsMinidumpSignature,
+  WINDOWS_MINIDUMP_FORMAT as FORMAT,
+  WINDOWS_MINIDUMP_HEADER_BYTES as HEADER_BYTES,
+} from "../../domain/native/windowsMinidumpFormat.js";
 
-const SIGNATURE = 0x504d444d;
 const VERSION = 0xa793;
-const HEADER_BYTES = 32;
 const DIRECTORY_ENTRY_BYTES = 12;
 const THREAD_BYTES = 48;
 const MODULE_BYTES = 108;
 const MEMORY_BYTES = 16;
 const EXCEPTION_BYTES = 168;
 const SYSTEM_INFO_BYTES = 56;
-const MAX_NAME_BYTES = 65536;
 const YIELD_EVERY = 1024;
-export const MAX_TOTAL_NAME_BYTES = 16 * 1024 * 1024;
 const EXCEPTION_PARAMETER_SLOTS = 15;
 
 const failure = (message: string): never => {
@@ -49,7 +48,7 @@ export const parseWindowsMinidump = async (
 ): Promise<WindowsMinidump> => {
   signal?.throwIfAborted();
   const reader = new BinaryReader(bytes, true, FORMAT);
-  const entryLimit = (required: number | bigint) =>
+  const entryLimit = (required: number) =>
     decodeLimit(
       FORMAT,
       `Minidump inventory exceeds the ${String(input.max_entries)} entry budget.`,
@@ -104,7 +103,7 @@ export const parseWindowsMinidump = async (
   };
 
   require(0, HEADER_BYTES, "Minidump header");
-  if (reader.u32(0) !== SIGNATURE)
+  if (!hasWindowsMinidumpSignature(bytes))
     throw unrecognizedInput(FORMAT, "Missing MDMP minidump signature.", {
       offset: 0,
     });
@@ -116,9 +115,9 @@ export const parseWindowsMinidump = async (
     });
   const streamCount = reader.u32(8);
   const directoryRva = reader.u32(12);
-  await examine(streamCount);
   const directory = require(directoryRva, streamCount *
     DIRECTORY_ENTRY_BYTES, "Stream directory");
+  await examine(streamCount);
   const occupied: { range: WindowsMinidumpRange; what: string }[] = [
     { range: { offset: 0, bytes: HEADER_BYTES }, what: "header" },
     { range: directory, what: "stream directory" },
@@ -200,7 +199,6 @@ export const parseWindowsMinidump = async (
       ];
     if (stream.bytes < 4) failure(`${name} is shorter than its count.`);
     const entries = reader.u32(stream.offset);
-    await examine(entries);
     const body = entries * entryBytes;
     const padding =
       stream.bytes === 4 + body ? 4 : stream.bytes === 8 + body ? 8 : null;
@@ -208,6 +206,7 @@ export const parseWindowsMinidump = async (
       failure(
         `${name} declares ${String(entries)} entries but its ${String(stream.bytes)}-byte range is incomplete or carries unaccounted bytes.`,
       );
+    await examine(entries);
     return Array.from(
       { length: entries },
       (_unused, index) => stream.offset + padding! + index * entryBytes,
@@ -245,21 +244,21 @@ export const parseWindowsMinidump = async (
     const nameRva = reader.u32(at + 20);
     require(nameRva, 4, `Module ${String(index)} name length`);
     const nameBytes = reader.u32(nameRva);
-    if (nameBytes % 2 !== 0 || nameBytes > MAX_NAME_BYTES)
+    if (nameBytes % 2 !== 0)
       failure(`Module ${String(index)} name has an invalid UTF-16 length.`);
+    const name = require(nameRva +
+      4, nameBytes, `Module ${String(index)} name`);
     nameBytesTotal += nameBytes;
-    if (nameBytesTotal > MAX_TOTAL_NAME_BYTES)
+    if (nameBytesTotal > input.max_name_bytes)
       throw decodeLimit(
         FORMAT,
-        `Recorded module names exceed the ${String(MAX_TOTAL_NAME_BYTES)}-byte decoding budget.`,
+        `Recorded module names exceed the ${String(input.max_name_bytes)}-byte decoding budget.`,
         {
-          name: WINDOWS_MINIDUMP_NAME_BYTES_LIMIT,
-          maximum: MAX_TOTAL_NAME_BYTES,
+          name: "max_name_bytes",
+          maximum: input.max_name_bytes,
           required: nameBytesTotal,
         },
       );
-    const name = require(nameRva +
-      4, nameBytes, `Module ${String(index)} name`);
     const raw = bytes.subarray(name.offset, name.offset + name.bytes);
     modules.push({
       index,
@@ -300,12 +299,12 @@ export const parseWindowsMinidump = async (
     if (memory64.bytes < 16)
       failure("Memory64ListStream is shorter than its header.");
     const entries = reader.word(memory64.offset, 64);
-    if (entries > BigInt(input.max_entries)) throw entryLimit(entries);
-    await examine(Number(entries));
     if (BigInt(memory64.bytes) !== 16n + entries * 16n)
       failure("Memory64ListStream descriptor count does not match its range.");
+    const entryCount = Number(entries);
+    await examine(entryCount);
     let rva = reader.word(memory64.offset + 8, 64);
-    for (let index = 0; index < Number(entries); index++) {
+    for (let index = 0; index < entryCount; index++) {
       await tick(index);
       const at = memory64.offset + 16 + index * MEMORY_BYTES;
       const size = reader.word(at + 8, 64);

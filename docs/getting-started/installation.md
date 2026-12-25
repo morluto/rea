@@ -165,6 +165,9 @@ it and runs `nix profile upgrade rea` against a local test flake. The
 saved commands must still work after the upgrade and rollback. The
 guest uses `--impure` to select prebuilt packages from its offline store.
 A normal installation does not need that flag.
+A fourth user removes an XDG profile entry before uninstalling REA.
+The guest checks that rolling back the profile lets `rea uninstall` remove
+the three client registrations while preserving an unrelated server.
 The first run can download the NixOS system and QEMU. Software
 emulation works when KVM is unavailable.
 
@@ -222,6 +225,11 @@ To switch profiles, run setup from the new profile. To remove REA from
 your agents, run `rea uninstall` while the saved launcher still works.
 This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
 across clients. It leaves the Nix package installed.
+
+If you enabled Nix's `use-xdg-base-directories` setting, the profile
+launcher is under `$XDG_STATE_HOME/nix/profile/bin`. With no custom state
+directory, use `~/.local/state/nix/profile/bin`. Run uninstall from the
+same profile you used for setup.
 
 For a personal installation, check the entry name with `nix profile list`
 and run `nix profile remove rea` if the name is `rea`. For a declarative
@@ -771,7 +779,9 @@ settings file `rea.json` in place and can run when it is malformed. Purging
 removes REA's legacy cache and state under
 `~/.rea`, the default Kuna cache (`~/Library/Caches/rea/kuna` on macOS or
 `${XDG_CACHE_HOME:-~/.cache}/rea/kuna` on Linux), the macOS process-inspection
-helper cache (`~/Library/Caches/rea/process-helper`), and Linux Hopper release
+helper cache (`~/Library/Caches/rea/process-helper`), the compiled Ghidra bridge
+(`~/Library/Caches/rea/ghidra-bridge` on macOS or
+`${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge` on Linux), and Linux Hopper release
 archives under `${XDG_CACHE_HOME:-~/.cache}/rea/hopper-releases`. Other cache
 namespaces remain intact. A caller-selected `REA_KUNA_CACHE_DIR` is retained
 and reported because REA cannot establish ownership of its entire contents.
