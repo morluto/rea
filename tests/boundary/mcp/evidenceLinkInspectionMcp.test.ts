@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
@@ -19,12 +20,17 @@ import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
 } from "../../../src/domain/evidenceRecordSummary.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { waitFor } from "../../support/testWait.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -92,10 +98,13 @@ const connect = async (
   const advertised = tools.find(({ name }) => name === "get_evidence_bundle");
   if (advertised === undefined)
     throw new Error("get_evidence_bundle advertises no output schema");
-  const reply = (args: Record<string, unknown>) =>
+  const reply = (args: Record<string, unknown>, signal?: AbortSignal) =>
     client.callTool(
       { name: "get_evidence_bundle", arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(advertised) },
+      {
+        toolDefinition: withCanonicalOutputSchema(advertised),
+        ...(signal === undefined ? {} : { signal }),
+      },
     );
   const inputSchema: Record<string, unknown> = advertised.inputSchema;
   const outputSchema: Record<string, unknown> = canonicalOutputSchema(
@@ -140,6 +149,145 @@ const connect = async (
 
 const exactly = (record_: { readonly evidence_id: string }) => ({
   filters: { evidence_id: record_.evidence_id },
+});
+
+const retainedChain = () => {
+  const records = [record("link-closure-leaf")];
+  for (let index = 1; index < 768; index += 1)
+    records.push(
+      record(`link-closure-${index}`, [records.at(-1)!.evidence_id]),
+    );
+  return records;
+};
+
+it("stops a retained link closure on SDK cancellation and serves the same page on retry", async () => {
+  const records = retainedChain();
+  const { client, session, reply, links } = await connect({ records });
+  const args = {
+    ...exactly(records.at(-1)!),
+    traversal: "retained-closure",
+    link_status: "all",
+    limit: 1,
+  };
+  const expected = await links(args);
+  expect(expected).toMatchObject({
+    examined_records: records.length,
+    links: {
+      total: records.length - 1,
+      retained: records.length - 1,
+      missing: 0,
+    },
+    next_offset: 1,
+  });
+
+  const controller = new AbortController();
+  const lookup = session.evidenceForAnalysis.bind(session);
+  const leafRecord = records[0]!;
+  const firstLink = records.at(-2)!.evidence_id;
+  const follow = vi
+    .spyOn(session, "evidenceForAnalysis")
+    .mockImplementation((id) => {
+      if (id === firstLink && !controller.signal.aborted)
+        setImmediate(() =>
+          controller.abort(new Error("cancelled link closure")),
+        );
+      return lookup(id);
+    });
+  const readLeafLinks = vi.fn(() => leafRecord.evidence_links);
+  const trackedLeaf = {
+    ...leafRecord,
+    get evidence_links() {
+      return readLeafLinks();
+    },
+  };
+  const inspection = session.evidenceInspectionRecords.bind(session);
+  const roster = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockImplementation((operation) => {
+      const snapshot = inspection(operation);
+      return {
+        ...snapshot,
+        records: snapshot.records.map((record) =>
+          record.evidence_id === leafRecord.evidence_id ? trackedLeaf : record,
+        ),
+      };
+    });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  try {
+    const outcome = await reply(
+      { detail: "links", ...args },
+      controller.signal,
+    ).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await client.ping();
+    expect(follow).not.toHaveBeenCalledWith(leafRecord.evidence_id);
+    expect(outcome).toMatchObject({
+      message: expect.stringContaining("cancelled link closure"),
+    });
+    await waitFor(() =>
+      expect(delivery.mock.calls[0]?.[0]).toBeInstanceOf(
+        AnalysisCancelledError,
+      ),
+    );
+    expect(readLeafLinks).not.toHaveBeenCalled();
+    expect(await links(args)).toEqual(expected);
+    expect(readLeafLinks).toHaveBeenCalled();
+  } finally {
+    delivery.mockRestore();
+    roster.mockRestore();
+    follow.mockRestore();
+  }
+});
+
+it("reads a consistent retained link closure while another request adds Evidence", async () => {
+  const [late, ...records] = retainedChain();
+  const { session, links } = await connect({ records });
+  const args = {
+    ...exactly(records.at(-1)!),
+    traversal: "retained-closure",
+    limit: 1,
+  };
+  const pending = createDeferred<ReturnType<typeof session.recordEvidence>>();
+  const lookup = session.evidenceForAnalysis.bind(session);
+  const firstLink = records.at(-2)!.evidence_id;
+  const follow = vi
+    .spyOn(session, "evidenceForAnalysis")
+    .mockImplementation((id) => {
+      if (id === firstLink)
+        setImmediate(() => pending.resolve(session.recordEvidence(late!)));
+      return lookup(id);
+    });
+  try {
+    const inFlight = links(args);
+    await expect(
+      Promise.race([
+        inFlight.then(() => "inspection"),
+        pending.promise.then(() => "recorded"),
+      ]),
+    ).resolves.toBe("recorded");
+    expect(await pending.promise).toMatchObject({ ok: true });
+    expect(await inFlight).toMatchObject({
+      total_retained_records: records.length,
+      examined_records: records.length,
+      links: { missing: 1 },
+      retained_closure: "incomplete",
+      rows: [{ linked_evidence_id: late!.evidence_id, status: "missing" }],
+    });
+  } finally {
+    follow.mockRestore();
+  }
+  expect(await links(args)).toMatchObject({
+    total_retained_records: records.length + 1,
+    examined_records: records.length + 1,
+    links: { missing: 0 },
+    retained_closure: "complete",
+    rows: [],
+  });
 });
 
 it.each(["compact"] as const)(
