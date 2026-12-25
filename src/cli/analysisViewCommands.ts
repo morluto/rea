@@ -1,4 +1,4 @@
-import { logCliResult, cliOutcomeFromProjection } from "../cliLogging.js";
+import { logCliResult, cliOutcomeFromResult } from "../cliLogging.js";
 import { z } from "zod";
 
 import { ArtifactResourceScope } from "../resources/index.js";
@@ -134,7 +134,7 @@ export const registerAnalysisViewCommands = (
         signal,
       );
       if (result.ok) await renewReadRetainedEvidence(document, bundlePath);
-      return cliOutcomeFromProjection(
+      return cliOutcomeFromResult(
         result,
         bundlePath === undefined ? "Application workflow failed" : undefined,
       );
