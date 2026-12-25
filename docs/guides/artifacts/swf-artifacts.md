@@ -386,6 +386,9 @@ A script initializer that exports one public class or interface can
 produce a declaration such as
 `final class Catalog extends Base implements NumericLabels`. The reader
 checks the export, the class record and the entire instruction sequence.
+It also recognizes Apache Royale ASC exports that read the script global
+from scope zero and reuse a single lookup of the base class. The script
+must start with an empty scope stack for that scope lookup.
 Source file, line and local debug records can appear before the global
 scope lookup and after the export. Byte offsets still include those
 records. A file record must refer to an existing string.
