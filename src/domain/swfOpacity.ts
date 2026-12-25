@@ -4,6 +4,7 @@ import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { encodePng } from "./pngEncoder.js";
 import type { SwfImage } from "./swfImage.js";
 import {
+  conversionLimit,
   mediaLimit,
   reserve,
   stoppedBy,
@@ -55,7 +56,10 @@ export const exportSwfOpacity = (
     const rows = Buffer.alloc(stride * height);
     for (let row = 0; row < height; row++)
       pixels.copy(rows, row * stride + 1, row * width, (row + 1) * width);
-    const png = encodePng(width, height, 0, rows, charge);
+    const png = encodePng(width, height, 0, rows, {
+      budget: budgets.output,
+      exhausted: (size) => conversionLimit(budgets.output, size),
+    });
     const source = { ...metadata, conversion: "png" } as const;
     return {
       ...image,

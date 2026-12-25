@@ -939,7 +939,9 @@ incomplete, has trailing data or produces the wrong pixel count, the
 original reports `conversion: "malformed"`. The inflated plane, unfiltered
 PNG rows and encoded file count against the movie's shared media
 allowance. If the next step would exceed it, `conversion: "limited"` and
-`conversion_limits` explain which limits to raise.
+`conversion_limits` explain which limits to raise. Compression stops at
+the remaining allowance. In that case, `required_at_least` is a lower
+bound because the complete PNG size is still unknown.
 
 The image's `deblock_raw` preserves the JPEG4 filter setting. Divide it by
 256 for the fixed-point value. REA does not apply this filter. A split

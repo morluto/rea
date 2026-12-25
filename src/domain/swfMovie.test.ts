@@ -628,6 +628,46 @@ it.each(["FWS", "CWS"] as const)(
   },
 );
 
+it.each([0, 56, 57, 58, 61])(
+  "bounds mask compression with %i bytes left for the PNG",
+  (available) => {
+    const data = swfMovie([opacityImage(sixCompressed)]);
+    const effective = 6 + 8 + available;
+    const image = maskOf(data, effective);
+    expect(image.alphaPng).toBeUndefined();
+    expect(image.alpha?.bytes).toEqual(sixCompressed);
+    expect(image.alpha?.metadata).toMatchObject({
+      conversion: "limited",
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective,
+          required_at_least: 6 + 8 + Math.max(58, available + 1),
+        },
+      ],
+    });
+  },
+);
+
+it("returns the unused PNG allowance to the next image", () => {
+  const first = opacityImage(sixCompressed);
+  const png = maskOf(swfMovie([first])).alphaPng!;
+  const data = swfMovie([first, opacityImage(sixCompressed, 90)]);
+  const minimum = 2 * (6 + 8 + png.bytes.length);
+  const parsed = decode(data, data.length, minimum);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  expect(parsed.value.images.map((i) => i.alphaPng?.bytes)).toEqual([
+    png.bytes,
+    png.bytes,
+  ]);
+  const limited = decode(data, data.length, minimum - 1);
+  if (!limited.ok) throw new Error(limited.error.message);
+  expect(limited.value.images[0]?.alphaPng?.bytes).toEqual(png.bytes);
+  expect(
+    limited.value.images[1]?.alpha?.metadata.conversion_limits?.[0],
+  ).toMatchObject({ effective: minimum - 1, required_at_least: minimum });
+});
+
 it("bounds the decoded mask using the declared dimensions before inflation", () => {
   const jpeg = Buffer.from(embeddedImages().jpeg);
   const frame = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
