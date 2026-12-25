@@ -72,6 +72,7 @@ import {
 } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import {
+  endsInsidePrefetchSignature,
   hasMamSignature,
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
@@ -417,10 +418,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
   when("fit", hasFitImagesNode),
-  when(
-    "windows-prefetch",
-    (prefix) => hasPrefetchSignature(prefix) || hasMamSignature(prefix),
-  ),
+  ({ prefix, fileSize }) =>
+    hasPrefetchSignature(prefix) ||
+    hasMamSignature(prefix) ||
+    endsInsidePrefetchSignature(prefix, fileSize)
+      ? { state: "recognized", format: "windows-prefetch" }
+      : undefined,
   ({ prefix, fileSize }) =>
     swfSignature(prefix) !== undefined ||
     truncatedSwfSignature(prefix, fileSize) !== undefined

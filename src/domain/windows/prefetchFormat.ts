@@ -91,6 +91,18 @@ const hasScca = (bytes: Buffer): boolean =>
     .subarray(SIGNATURE_OFFSET, SIGNATURE_OFFSET + SIGNATURE.length)
     .equals(SIGNATURE);
 
+export const endsInsidePrefetchSignature = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length === fileSize &&
+  bytes.length >= VERSION_BYTES &&
+  bytes.length < VERSION_BYTES + SIGNATURE.length &&
+  readVersionTag(readerFor(bytes)) !== null &&
+  SIGNATURE.subarray(0, bytes.length - VERSION_BYTES).equals(
+    bytes.subarray(VERSION_BYTES),
+  );
+
 const MAM_VERSION_OFFSET = MAM_MAGIC.length;
 const MAM_ALGORITHM_MASK = 0x7f;
 const MAM_VERSION = 4;
@@ -181,11 +193,25 @@ const decodePrefetchHeader = (
       field: "version",
       offset: 0,
     });
-  if (!hasScca(bytes))
+  if (!hasScca(bytes)) {
+    if (endsInsidePrefetchSignature(bytes, fileBytes))
+      throw truncatedInput(
+        FORMAT,
+        "The file ends inside the Prefetch signature.",
+        {
+          field: "signature",
+          offset: SIGNATURE_OFFSET,
+          extent: {
+            availableBytes: bytes.length - SIGNATURE_OFFSET,
+            requiredBytes: SIGNATURE.length,
+          },
+        },
+      );
     throw malformedInput(FORMAT, 'The Prefetch signature is not "SCCA".', {
       field: "signature",
       offset: SIGNATURE_OFFSET,
     });
+  }
   if (bytes.length < COMMON_HEADER_BYTES)
     throw truncatedInput(FORMAT, "The file ends inside the Prefetch header.", {
       field: "common_header",
