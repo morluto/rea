@@ -43,7 +43,7 @@ import {
   SQLITE_DATABASE_LIMITS,
   SQLITE_INSPECTION_REASONS,
   SQLITE_STRUCTURED_INSPECTION_REASONS,
-  SQLITE_WORKER_HEAP_BYTES,
+  SQLITE_NOMEM,
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -147,15 +147,23 @@ const rejectedReply = (
           "SQLite read the selected schema but could not prepare or evaluate the requested rows. REA's private connection loads no extensions, application functions or application collations. The SQLite reason may identify a missing dependency; an unidentified query failure does not establish database corruption. Omit table and use schema_scope: database to inspect stored declarations. Obtaining the requested values may require the application's supported consistent export. Do not repeat the unchanged row request.",
       },
     );
-  if (reply.reason === "memory")
+  if (reply.reason === "sqlite-nomem")
     return new AnalysisResourceConstraintError(
       operation,
       "memory",
       reply.message,
+      null,
       {
-        javascript_heap_bytes: SQLITE_WORKER_HEAP_BYTES,
+        capturedOutput,
+        diagnostics: {
+          selected_path: selectedPath,
+          sqlite_primary_code: SQLITE_NOMEM,
+        },
+        measuredExhaustion: true,
+        retryable: false,
+        remediationAction:
+          "SQLite could not allocate native memory. Check available memory before retrying. Increasing worker_timeout_ms does not add memory. Narrow the table, columns or row_limit only if the result would still answer the question.",
       },
-      { capturedOutput, diagnostics: { selected_path: selectedPath } },
     );
   if (reply.reason === "output-limit")
     return new AnalysisResourceConstraintError(

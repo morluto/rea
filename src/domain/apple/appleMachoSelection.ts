@@ -7,6 +7,7 @@ import {
 import { LC } from "./machoLoadCommandCodes.js";
 import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import {
+  MACHO_DYLIB_NAME_MIN,
   machoDependencyCommand,
   readMachoDylibCommandFacts,
 } from "./machoDylibCommand.js";
@@ -20,6 +21,7 @@ import {
   readMachoSegmentHeader,
 } from "./machoSegmentHeader.js";
 import {
+  machoFixedWordFieldNames,
   MachoLoadCommandCursor,
   readMachoDyldInfoCommand,
   readMachoLinkeditDataCommand,
@@ -334,6 +336,16 @@ const collectFixupCommand = (
   { cursor, kind, size }: LoadCommand,
   state: LayoutState,
 ): void => {
+  const shortCommand = (detail: string) => {
+    const fields = machoFixedWordFieldNames(kind);
+    const requiredBytes =
+      fields === undefined ? MACHO_DYLIB_NAME_MIN : 8 + fields.length * 4;
+    return truncatedInput("macho", detail, {
+      offset: cursor,
+      field: "load_command",
+      extent: { availableBytes: size, requiredBytes },
+    });
+  };
   const range = (relativeOffset: number, length: number) => {
     const offset = state.slice + relativeOffset;
     if (offset + length > state.sliceEnd)
@@ -346,8 +358,7 @@ const collectFixupCommand = (
       bytes.subarray(cursor, cursor + size),
       true,
     );
-    if (data === null)
-      throw truncatedInput("macho", "Truncated chained-fixups command");
+    if (data === null) throw shortCommand("Truncated chained-fixups command");
     if (state.chained !== null)
       throw malformedInput(
         "macho",
@@ -359,8 +370,7 @@ const collectFixupCommand = (
       bytes.subarray(cursor, cursor + size),
       true,
     );
-    if (fields === null)
-      throw truncatedInput("macho", "Truncated dyld-info command");
+    if (fields === null) throw shortCommand("Truncated dyld-info command");
     if (state.dyldInfo)
       throw malformedInput(
         "macho",
@@ -385,7 +395,7 @@ const collectFixupCommand = (
     );
     if (!parsed.ok) {
       if (parsed.error._tag === "InvalidMachoDylibCommand")
-        throw truncatedInput("macho", "Truncated dylib command");
+        throw shortCommand("Truncated dylib command");
       if (parsed.error.reason === "unterminated")
         throw truncatedInput("macho", "Unterminated dylib install name");
       throw malformedInput(

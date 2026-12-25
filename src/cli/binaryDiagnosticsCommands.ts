@@ -408,6 +408,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_windows_minidump"),
+    callerPathHelp(
+      "Inspect streams, threads and modules in a recorded Windows minidump",
+      "Local Windows minidump (.dmp) file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/windowsMinidump.js")
+        ).createWindowsMinidumpService(),
+      "rea-windows-minidump",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_windows_shortcut"),
     callerPathHelp(
       "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",

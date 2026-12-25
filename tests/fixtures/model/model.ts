@@ -103,9 +103,12 @@ export const ggufFixture = (
     dataOffset,
     ...tensors.map((t) => dataOffset + Number(t.offset) + t.bytes),
   );
-  const bytes = Buffer.alloc(length, 0xa5);
+  const bytes = Buffer.alloc(length);
   header.copy(bytes);
-  bytes.fill(0, header.length, dataOffset);
+  for (const { offset, bytes: extent } of tensors) {
+    const start = dataOffset + Number(offset);
+    bytes.fill(0xa5, start, start + extent);
+  }
   return { bytes, header, dataOffset, u32, u64, text };
 };
 

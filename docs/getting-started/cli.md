@@ -43,10 +43,11 @@ the working directory where supported.
 
 Use the kebab-case flags in command help, such as `--max-rows`. Older
 underscore spellings remain accepted where documented. For an option whose
-help shows `<array>`, repeat the flag for each value. A flag that takes a value
-consumes the next argument even if it looks like another flag. For numeric
-options whose schema also accepts decimal strings, both forms use the same
-range. Leading zeros are decimal.
+help shows `<array>`, repeat the flag for each value. Most commands take the
+next argument as the value even if it looks like a flag.
+[`rea mcp add`](#output-and-exit-status) treats a following flag as a missing
+value. For numeric options whose schema also accepts decimal strings, both
+forms use the same range. Leading zeros are decimal.
 
 Add `--timings` to emit one JSON timing record to stderr while keeping
 stdout parseable. A command such as `analyze-javascript-application` can
@@ -1291,7 +1292,8 @@ that accept no positionals. Use `rea <command> --help` for the declared argument
 shape; a final variadic argument continues to accept multiple values.
 `rea mcp add` accepts options only and rejects unknown options before reading or
 backing up client settings or starting registration. Its `--agent` and
-`--command`/`-c` options accept spaced and equals forms. Values must be nonempty; a following flag does not satisfy a spaced option's
+`--command`/`-c` options accept spaced and equals forms. Values must be nonempty.
+If another flag follows a spaced option, registration stops and reports the
 missing value.
 
 For the registration schema, run `rea mcp add --schema --format json`.
@@ -1388,9 +1390,12 @@ Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
 missing value fails with `MISSING_OUTPUT_VALUE` before the command runs.
-Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE`
-before command execution. These errors use YAML or JSONL when selected and
-JSON otherwise.
+Commands using the shared output parser report `INVALID_OUTPUT_VALUE` for
+malformed format values and invalid token bounds before execution. These errors
+use YAML or JSONL when selected and JSON otherwise.
+
+`mcp doctor` reports `VALIDATION_ERROR` for an invalid `--format` value. A
+missing format value reports `MISSING_OUTPUT_VALUE`.
 
 Use `--format json` for a complete report from `mcp add`, `config --set`,
 `config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines

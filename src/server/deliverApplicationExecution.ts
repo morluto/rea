@@ -97,7 +97,11 @@ export const deliverApplicationExecution = async (
     return delivery.toCallToolResult(saved, contract);
   return delivery.toSelectedViewToolResult(
     selected.value,
-    { parent, request: ownedJsonValueSchema.parse(view) },
+    {
+      parent,
+      parentRetained: retained || saved?.ok === true,
+      request: ownedJsonValueSchema.parse(view),
+    },
     contract,
     records.recordEvidence?.(selected.value),
   );

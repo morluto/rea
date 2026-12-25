@@ -290,9 +290,28 @@ it("keeps the saved value available after a register write", () => {
   ).toEqual({
     status: "inferred",
     source:
-      "var f = function(x) {\n  var register2 = (+(x) + 1);\n  trace(register2);\n  x = register2;\n  return x;\n};",
+      "var f = function(x) {\n  var register2 = (x - (-1));\n  trace(register2);\n  x = register2;\n  return x;\n};",
   });
 });
+it("keeps a parameter named Number out of numeric coercion", () => {
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [
+          [1, "x"],
+          [2, "Number"],
+        ],
+        [...read(1), 0x50, 0x3e],
+      ),
+    ),
+  ).toEqual({
+    status: "inferred",
+    source: "var f = function(x, Number) {\n  return (x - (-1));\n};",
+  });
+});
+
 it("evaluates the expression just once and updates the existing register", () => {
   expect(
     infer(
