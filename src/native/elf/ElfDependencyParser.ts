@@ -1,3 +1,4 @@
+import { ArtifactReaderFailure } from "../../resources/index.js";
 import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
@@ -1381,6 +1382,12 @@ export const parseElfDependenciesFromHandle = async (
         step.offset + step.length <= source.prefix.length
           ? source.prefix.subarray(step.offset, step.offset + step.length)
           : await source.readRange(step.offset, step.length);
+      if (slice.length !== step.length)
+        throw new ArtifactReaderFailure(
+          "integrity",
+          "ELF dependency scan did not receive the admitted file range.",
+          { integrityCheck: "read-coverage" },
+        );
       next = steps.next(slice);
     }
   }

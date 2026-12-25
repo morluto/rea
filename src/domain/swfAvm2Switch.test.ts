@@ -899,3 +899,132 @@ it.each([
     expect(infer(code)).toMatchObject({ status: "unsupported" });
   },
 );
+
+const caseLoop = (body: number[]) => whileBody(body).slice(0, -2);
+
+it("keeps an iterator loop and its successor inside one switch arm", () => {
+  const code = cases([...caseLoop([0xc2, 1]), ...traceCall, 0x27, 0x48]);
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    while (arg1) {",
+      "      arg1 = int(int(arg1) + 1);",
+      "    }",
+      '    trace("hello");',
+      "    return false;",
+      "  case 0:",
+      "    return true;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("returns control to the last arm before its shared switch exit", () => {
+  const last = condition(caseLoop([0xc3, 1]));
+  expect(infer(continued(last))).toEqual({
+    status: "inferred",
+    source: [
+      "switch (arg1) {",
+      "  default:",
+      "    break;",
+      "  case 0:",
+      "    if (arg1) {",
+      "      while (arg1) {",
+      "        arg1 = int(int(arg1) - 1);",
+      "      }",
+      "    }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps each break in the correct switch when a case has its own loop", () => {
+  const inner = caseLoop(atTest([0xc2, 1]));
+  const code = whileBody(atTest(inner));
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      while (arg1) {",
+      "        switch (arg1) {",
+      "          default:",
+      "            break;",
+      "          case 0:",
+      "            arg1 = int(int(arg1) + 1);",
+      "        }",
+      "      }",
+      "  }",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  cases([...jump(3), 0x09, 0xc2, 1]),
+  cases([...jump(2), 0x09, 0x26, 0xd1, 0x11, ...signed(-7)]),
+  cases([...jump(1), 0x09, 0xd1, 0x11, ...signed(-5)]),
+  cases([0x26, ...caseLoop([0xc2, 1])]),
+])(
+  "declines case loops with unmatched boundaries or unbalanced operands %#",
+  (...code) => {
+    expect(infer(code).status).not.toBe("inferred");
+  },
+);
+
+it("counts an enclosing case toward switch depth across an inner loop", () => {
+  const body = [
+    ...Array<number[]>(32)
+      .fill([0xd0, ...table(8, 8)])
+      .flat(),
+    0x27,
+    0x48,
+  ];
+  const loop = [
+    ...jump(body.length + 1),
+    0x09,
+    ...body,
+    0xd0,
+    0x11,
+    ...signed(-body.length - 6),
+  ];
+  const code = [
+    0xd0,
+    ...table(8, 12),
+    ...jump(loop.length),
+    ...loop,
+    0xd0,
+    0x48,
+  ];
+  expect(direct(code, 1_000_000)).toMatchObject({
+    status: "limited",
+    offset: 13 + 5 + 31 * 9 + 1,
+  });
+});
+
+it("keeps a loop between guarded returns outside a switch", () => {
+  const second = condition([...caseLoop([0xc2, 1]), 0x27, 0x48]);
+  const first = condition([0x26, 0x48, ...jump(second.length)]);
+  expect(infer([...first, ...second, 0xd1, 0x48])).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  return true;",
+      "}",
+      "if (arg1) {",
+      "  while (arg1) {",
+      "    arg1 = int(int(arg1) + 1);",
+      "  }",
+      "  return false;",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
