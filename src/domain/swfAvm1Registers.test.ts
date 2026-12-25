@@ -290,7 +290,7 @@ it("keeps the saved value available after a register write", () => {
   ).toEqual({
     status: "inferred",
     source:
-      "var f = function(x) {\n  var register2 = (_global.Number(x) + 1);\n  trace(register2);\n  x = register2;\n  return x;\n};",
+      "var f = function(x) {\n  var register2 = (x - (-1));\n  trace(register2);\n  x = register2;\n  return x;\n};",
   });
 });
 it("keeps a parameter named Number out of numeric coercion", () => {
@@ -308,8 +308,7 @@ it("keeps a parameter named Number out of numeric coercion", () => {
     ),
   ).toEqual({
     status: "inferred",
-    source:
-      "var f = function(x, Number) {\n  return (_global.Number(x) + 1);\n};",
+    source: "var f = function(x, Number) {\n  return (x - (-1));\n};",
   });
 });
 

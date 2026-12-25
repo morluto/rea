@@ -343,17 +343,10 @@ interface VariableWrite {
   update: boolean;
 }
 
-const numericStep = (
-  source: ScriptExpressions,
-  op: number,
-  version: number,
-) => {
+const numericStep = (source: ScriptExpressions, op: number) => {
   const value = source.pop();
   const operator = op === 0x50 ? "++" : "--";
-  const text =
-    version >= 6
-      ? `(_global.Number(${value.text}) ${operator[0]} 1)`
-      : `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
+  const text = `(${value.text} - ${op === 0x50 ? "(-1)" : "1"})`;
   source.charge(text);
   source.stack.push(
     value.operand === "reference"
@@ -366,7 +359,6 @@ const readAction = (
   code: number,
   source: ScriptExpressions,
   bindings: ActionBindings,
-  version: number,
 ): VariableWrite | undefined => {
   const offset = source.offset;
   const action = timeline.get(code);
@@ -379,7 +371,7 @@ const readAction = (
     const text = `!(${negated})`;
     source.charge(text);
     source.stack.push({ text, negated });
-  } else if (code === 0x50 || code === 0x51) numericStep(source, code, version);
+  } else if (code === 0x50 || code === 0x51) numericStep(source, code);
   else if (code === 0x3d || code === 0x40 || code === 0x52 || code === 0x53)
     readCall(code, source, bindings);
   else if (code === 0x3a || code === 0x3b) {
@@ -772,7 +764,7 @@ export const inferAvm1 = (
           const requiredVersion = operatorVersions.get(code);
           if (requiredVersion !== undefined && version < requiredVersion)
             throw new ScriptStop("unsupported", offset);
-          const assignment = readAction(code, source, bindings, version);
+          const assignment = readAction(code, source, bindings);
           if (assignment) write = assignment;
           continue;
         }

@@ -49,16 +49,41 @@ it.each([
     });
     expect(infer(step("other", op, "i"))).toEqual({
       status: "inferred",
-      source: `other = (_global.Number(i) ${sign[0]} 1);`,
+      source: `other = (i - ${op === 0x50 ? "(-1)" : "1"});`,
     });
   },
 );
 it("coerces a string before an increment and leaves the original value alone", () => {
   expect(infer([...push(...variable("2")), 0x50, 0x26])).toEqual({
     status: "inferred",
-    source: 'trace((_global.Number("2") + 1));',
+    source: 'trace(("2" - (-1)));',
   });
 });
+it.each([6, 7, 8])(
+  "keeps SWF %i steps independent of a replacement Number function",
+  (version) => {
+    const body = [...push(...integer(99)), 0x3e];
+    const header = [0, 1, 0, 120, 0, body.length, 0];
+    const replace = [
+      ...read("_global"),
+      ...push(...variable("Number")),
+      0x9b,
+      header.length,
+      0,
+      ...header,
+      ...body,
+      0x4f,
+    ];
+    const input = push(...variable("2"));
+    expect(
+      infer([...replace, ...input, 0x50, 0x26, ...input, 0x51, 0x26], version),
+    ).toEqual({
+      status: "inferred",
+      source:
+        '(_global)["Number"] = function(x) {\n  return 99;\n};\ntrace(("2" - (-1)));\ntrace(("2" - 1));',
+    });
+  },
+);
 it.each([6, 7, 8])(
   "evaluates only one call for a SWF %i decrement",
   (version) => {
@@ -69,17 +94,17 @@ it.each([6, 7, 8])(
       ),
     ).toEqual({
       status: "inferred",
-      source: "trace((_global.Number(next()) - 1));",
+      source: "trace((next() - 1));",
     });
   },
 );
 
-it("rejects a case-insensitive write that would shadow the global qualifier", () => {
+it("rejects a case-insensitive write that would shadow the global preload", () => {
   const code = [...assign("_GLOBAL", true), ...step("next", 0x50, "n")];
   expect(infer(code, 6)).toMatchObject({ status: "unsupported" });
   expect(infer(code, 7)).toMatchObject({ status: "inferred" });
 });
-it("checks the global qualifier against the function parameters", () => {
+it("checks the global preload against the function parameters", () => {
   const body = [...read("x"), 0x50, 0x3e];
   const header = [102, 0, 1, 0, ...Buffer.from("_glObal"), 0, body.length, 0];
   const code = [0x9b, header.length, 0, ...header, ...body];
