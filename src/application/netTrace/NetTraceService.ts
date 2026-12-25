@@ -1,10 +1,14 @@
+import { setImmediate } from "node:timers/promises";
 import {
   projectStableArtifactFailure,
   readStableArtifact,
   type ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  parameterFileSizeConstraint,
+} from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
@@ -17,7 +21,7 @@ import {
   inspectNetTraceInputSchema,
   type InspectNetTraceInput,
 } from "../../domain/netTrace/netTraceQuery.js";
-import { parseNetTrace } from "../../domain/netTrace/parseNetTrace.js";
+import { parseNetTraceSteps } from "../../domain/netTrace/parseNetTrace.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
@@ -103,10 +107,22 @@ export const inspectNetTraceEvidence = async (
     sha256,
     bytes: bytes.length,
   };
-  const trace = parseNetTrace(bytes, artifact, {
+  const { signal } = options;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
+  const steps = parseNetTraceSteps(bytes, artifact, {
     offset: input.offset,
     maxEvents: input.max_events,
   });
+  let step = steps.next();
+  while (!step.done) {
+    await setImmediate();
+    if (signal?.aborted) {
+      steps.return(undefined as never);
+      return err(cancelledBy(operation, signal));
+    }
+    step = steps.next();
+  }
+  const trace = step.value;
   const evidence = createEvidence(
     { path: input.path, format: "file", sha256 },
     NETTRACE_PROVIDER,
@@ -120,5 +136,5 @@ export const inspectNetTraceEvidence = async (
       locations: [{ kind: "artifact-path", path: input.path }],
     },
   );
-  return completeProviderEvidence(evidence, options.signal);
+  return completeProviderEvidence(evidence, signal);
 };

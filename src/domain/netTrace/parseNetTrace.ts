@@ -16,6 +16,7 @@ import { hasNetTraceHeader } from "./netTraceFormat.js";
 import {
   malformedTrace,
   NetTraceCursor,
+  netTraceDecodeCheckpoint,
   readEventBlobs,
   readEventType,
   readOpcode,
@@ -62,7 +63,12 @@ const LIMITATIONS = [
 type Diagnostic = NetTrace["diagnostics"][number];
 type Recording = NonNullable<NetTrace["recording"]>;
 
-interface EventTypeState extends NetTraceEventType {
+interface EventTypeState extends Omit<
+  NetTraceEventType,
+  "providerName" | "eventName"
+> {
+  readonly providerName: string;
+  readonly eventName: string;
   readonly opcode: number | null;
   events: number;
 }
@@ -115,6 +121,7 @@ const eventTime = (timestamp: bigint, recording: Recording) => {
 };
 
 class NetTraceDecoder {
+  readonly #checkpoint = netTraceDecodeCheckpoint();
   readonly #types = new Map<number, EventTypeState>();
   readonly #unknown = new Set<number>();
   readonly #threads = new Map<bigint, ThreadState>();
@@ -171,7 +178,7 @@ class NetTraceDecoder {
     );
   }
 
-  decode(): NetTrace {
+  *decode(): Generator<void, NetTrace> {
     const { bytes } = this;
     if (!hasNetTraceHeader(bytes))
       this.#diagnose(
@@ -180,15 +187,20 @@ class NetTraceDecoder {
         "The file does not start with a complete NetTrace header.",
       );
     else {
-      const cursor = new NetTraceCursor(bytes, 8, bytes.length);
+      const cursor = new NetTraceCursor(
+        bytes,
+        8,
+        bytes.length,
+        this.#checkpoint,
+      );
       try {
-        this.#readStream(cursor);
+        yield* this.#readStream(cursor);
       } catch (failure: unknown) {
         this.#streamFailure(failure, cursor.at);
       }
       this.#examined = Math.max(this.#examined, cursor.at);
     }
-    return this.#report();
+    return yield* this.#report();
   }
 
   #streamFailure(failure: unknown, offset: number): void {
@@ -202,7 +214,7 @@ class NetTraceDecoder {
     );
   }
 
-  #readStream(cursor: NetTraceCursor): void {
+  *#readStream(cursor: NetTraceCursor): Generator<void> {
     if (cursor.u32() === 0) {
       cursor.at = 0;
       cursor.skip(VERSIONED_HEADER_BYTES, "stream header");
@@ -231,7 +243,8 @@ class NetTraceDecoder {
           );
         return;
       }
-      if (!this.#readBlock(cursor, objectAt, tag)) return;
+      if (!(yield* this.#readBlock(cursor, objectAt, tag))) return;
+      if (cursor.checkpoint()) yield;
     }
   }
 
@@ -288,7 +301,11 @@ class NetTraceDecoder {
     return true;
   }
 
-  #readBlock(cursor: NetTraceCursor, objectAt: number, tag: number): boolean {
+  *#readBlock(
+    cursor: NetTraceCursor,
+    objectAt: number,
+    tag: number,
+  ): Generator<void, boolean> {
     const type = this.#readObjectType(cursor, tag, objectAt);
     if (!isBlockName(type.name))
       throw malformedTrace(
@@ -309,9 +326,14 @@ class NetTraceDecoder {
         `${type.name} needs reader version ${type.readerVersion}; its ${size} bytes were skipped.`,
       );
     } else {
-      const block = new NetTraceCursor(this.bytes, blockAt, end);
+      const block = new NetTraceCursor(
+        this.bytes,
+        blockAt,
+        end,
+        this.#checkpoint,
+      );
       try {
-        this.#readBlockContent(type.name, block);
+        yield* this.#readBlockContent(type.name, block);
       } catch (failure: unknown) {
         if (!(failure instanceof BinaryFormatFailure)) throw failure;
         if (type.name === "EventBlock") this.#skippedEventBlocks += 1;
@@ -336,38 +358,44 @@ class NetTraceDecoder {
     return true;
   }
 
-  #readBlockContent(name: BlockName, block: NetTraceCursor): void {
+  *#readBlockContent(name: BlockName, block: NetTraceCursor): Generator<void> {
     if (name === "EventBlock")
-      readEventBlobs(block, (header, payloadAt) =>
+      yield* readEventBlobs(block, (header, payloadAt) =>
         this.#visitEvent(header, payloadAt),
       );
     else if (name === "MetadataBlock")
-      readEventBlobs(block, (header, payloadAt) =>
+      yield* readEventBlobs(block, (header, payloadAt) =>
         this.#visitMetadata(payloadAt, header.payloadBytes),
       );
-    else if (name === "SPBlock") this.#readSequencePoint(block);
+    else if (name === "SPBlock") yield* this.#readSequencePoint(block);
   }
 
-  #visitMetadata(payloadAt: number, payloadBytes: number): void {
+  *#visitMetadata(payloadAt: number, payloadBytes: number): Generator<void> {
     const payload = new NetTraceCursor(
       this.bytes,
       payloadAt,
       payloadAt + payloadBytes,
+      this.#checkpoint,
     );
-    const type = readEventType(payload);
+    const type = yield* readEventType(payload);
+    const { providerName, eventName } = type;
+    const nameCharacters =
+      (providerName.end -
+        providerName.start +
+        eventName.end -
+        eventName.start) /
+      2;
     if (
       (this.#types.size >= NETTRACE_MAX_TRACKED &&
         !this.#types.has(type.metadataId)) ||
-      !this.#nameCharacters.tryCharge(
-        type.providerName.length + type.eventName.length,
-      )
+      !this.#nameCharacters.tryCharge(nameCharacters)
     ) {
       this.#untracked.add("types");
       return;
     }
     let opcode: number | null = null;
     try {
-      opcode = readOpcode(payload);
+      opcode = yield* readOpcode(payload);
     } catch (failure: unknown) {
       if (!(failure instanceof BinaryFormatFailure)) throw failure;
       this.#diagnose(
@@ -378,6 +406,12 @@ class NetTraceDecoder {
     }
     this.#types.set(type.metadataId, {
       ...type,
+      providerName: this.bytes.toString(
+        "utf16le",
+        providerName.start,
+        providerName.end,
+      ),
+      eventName: this.bytes.toString("utf16le", eventName.start, eventName.end),
       opcode,
       events: this.#types.get(type.metadataId)?.events ?? 0,
     });
@@ -429,17 +463,23 @@ class NetTraceDecoder {
     )
       return null;
     return formatBinaryGuid(
-      new NetTraceCursor(this.bytes, at, at + BINARY_GUID_BYTES).reading,
+      new NetTraceCursor(
+        this.bytes,
+        at,
+        at + BINARY_GUID_BYTES,
+        this.#checkpoint,
+      ).reading,
       at,
     );
   }
 
-  #readSequencePoint(block: NetTraceCursor): void {
+  *#readSequencePoint(block: NetTraceCursor): Generator<void> {
     block.i64();
     const threads = block.u32();
     for (let index = 0; index < threads; index += 1) {
       const at = block.at;
       this.#observeSequence(block.u64(), block.u32(), at, false);
+      if (block.checkpoint()) yield;
     }
   }
 
@@ -498,7 +538,7 @@ class NetTraceDecoder {
     thread.last = sequence;
   }
 
-  #providers(): NetTrace["providers"] {
+  *#providers(): Generator<void, NetTrace["providers"]> {
     const providers = new Map<string, NetTrace["providers"][number]>();
     for (const type of this.#types.values()) {
       const provider = providers.get(type.providerName) ?? {
@@ -510,6 +550,7 @@ class NetTraceDecoder {
       provider.event_types += 1;
       provider.events += type.events;
       providers.set(type.providerName, provider);
+      if (this.#checkpoint()) yield;
     }
     return [...providers.values()].sort(
       (left, right) => right.events - left.events,
@@ -526,18 +567,21 @@ class NetTraceDecoder {
     return items.slice(0, limit);
   }
 
-  #loss(): NetTrace["loss"] {
-    const threads = [...this.#threads]
-      .filter(([, thread]) => thread.lost > 0)
-      .map(([id, thread]) => ({
-        capture_thread_id: id.toString(),
-        lost_events: thread.lost,
-      }));
+  *#loss(): Generator<void, NetTrace["loss"]> {
+    const threads: NetTrace["loss"]["threads"] = [];
+    let lostEvents = 0;
+    for (const [id, thread] of this.#threads) {
+      if (thread.lost > 0) {
+        lostEvents += thread.lost;
+        threads.push({
+          capture_thread_id: id.toString(),
+          lost_events: thread.lost,
+        });
+      }
+      if (this.#checkpoint()) yield;
+    }
     return {
-      lost_events: threads.reduce(
-        (sum, { lost_events }) => sum + lost_events,
-        0,
-      ),
+      lost_events: lostEvents,
       threads_with_loss: threads.length,
       threads: this.#limited(
         threads,
@@ -558,8 +602,8 @@ class NetTraceDecoder {
         };
   }
 
-  #report(): NetTrace {
-    const providers = this.#providers();
+  *#report(): Generator<void, NetTrace> {
+    const providers = yield* this.#providers();
     const types = [...this.#types.values()];
     const listedProviders = this.#limited(
       providers,
@@ -571,7 +615,7 @@ class NetTraceDecoder {
       NETTRACE_MAX_EVENT_TYPES,
       "event types",
     );
-    const loss = this.#loss();
+    const loss = yield* this.#loss();
     for (const limit of this.#untracked)
       this.#diagnostics.push({
         offset: null,
@@ -650,8 +694,9 @@ class NetTraceDecoder {
   }
 }
 
-export const parseNetTrace = (
+export const parseNetTraceSteps = (
   bytes: Buffer,
   artifact: NetTraceArtifact,
   page: { readonly offset: number; readonly maxEvents: number },
-): NetTrace => new NetTraceDecoder(bytes, artifact, page).decode();
+): Generator<void, NetTrace> =>
+  new NetTraceDecoder(bytes, artifact, page).decode();

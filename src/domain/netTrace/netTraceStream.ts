@@ -8,6 +8,16 @@ const OPCODE_TAG = 1;
 const HEADER_COMPRESSION = 1;
 const EVENT_BLOCK_HEADER_BYTES = 20;
 const UINT32_MAX = 0xffffffff;
+const NETTRACE_DECODE_BATCH = 2048;
+
+export const netTraceDecodeCheckpoint = (): (() => boolean) => {
+  let remaining = NETTRACE_DECODE_BATCH;
+  return () => {
+    if (--remaining > 0) return false;
+    remaining = NETTRACE_DECODE_BATCH;
+    return true;
+  };
+};
 
 export const malformedTrace = (message: string, offset: number) =>
   new BinaryFormatFailure("malformed", message, { format: FORMAT, offset });
@@ -19,6 +29,7 @@ export class NetTraceCursor {
     bytes: Buffer,
     public at: number,
     readonly end: number,
+    readonly checkpoint: () => boolean,
   ) {
     this.reading = new BinaryReader(bytes.subarray(0, end), true, FORMAT);
   }
@@ -79,10 +90,16 @@ export class NetTraceCursor {
     return this.#variable(ULEB64);
   }
 
-  utf16(): string {
+  *skipUtf16(): Generator<void> {
+    while (this.u16() !== 0) {
+      if (this.checkpoint()) yield;
+    }
+  }
+
+  *utf16Span(): Generator<void, NetTraceTextSpan> {
     const start = this.at;
-    while (this.u16() !== 0);
-    return this.reading.bytes.toString("utf16le", start, this.at - 2);
+    yield* this.skipUtf16();
+    return { start, end: this.at - 2 };
   }
 
   align(): void {
@@ -151,10 +168,13 @@ const readPlainHeader = (
   return eventEnd;
 };
 
-export const readEventBlobs = (
+export function* readEventBlobs(
   cursor: NetTraceCursor,
-  visit: (header: Readonly<NetTraceEventHeader>, payloadAt: number) => void,
-): void => {
+  visit: (
+    header: Readonly<NetTraceEventHeader>,
+    payloadAt: number,
+  ) => Generator<void> | void,
+): Generator<void> {
   const start = cursor.at;
   const headerBytes = cursor.u16();
   const compressed = (cursor.u16() & HEADER_COMPRESSION) !== 0;
@@ -191,53 +211,68 @@ export const readEventBlobs = (
       cursor.skip(padding, "event padding");
       if (cursor.at < cursor.end) cursor.align();
     }
-    visit(header, payloadAt);
+    const steps = visit(header, payloadAt);
+    if (steps !== undefined) yield* steps;
+    if (cursor.checkpoint()) yield;
   }
-};
+}
+
+interface NetTraceTextSpan {
+  readonly start: number;
+  readonly end: number;
+}
 
 export interface NetTraceEventType {
   readonly metadataId: number;
-  readonly providerName: string;
+  readonly providerName: NetTraceTextSpan;
   readonly eventId: number;
-  readonly eventName: string;
+  readonly eventName: NetTraceTextSpan;
   readonly keywords: bigint;
   readonly version: number;
   readonly level: number;
 }
 
-export const readEventType = (cursor: NetTraceCursor): NetTraceEventType => ({
-  metadataId: cursor.u32(),
-  providerName: cursor.utf16(),
-  eventId: cursor.i32(),
-  eventName: cursor.utf16(),
-  keywords: cursor.u64(),
-  version: cursor.i32(),
-  level: cursor.i32(),
-});
+export function* readEventType(
+  cursor: NetTraceCursor,
+): Generator<void, NetTraceEventType> {
+  return {
+    metadataId: cursor.u32(),
+    providerName: yield* cursor.utf16Span(),
+    eventId: cursor.i32(),
+    eventName: yield* cursor.utf16Span(),
+    keywords: cursor.u64(),
+    version: cursor.i32(),
+    level: cursor.i32(),
+  };
+}
 
-const skipFieldDefinitions = (cursor: NetTraceCursor): void => {
+function* skipFieldDefinitions(cursor: NetTraceCursor): Generator<void> {
   const remaining = [cursor.u32()];
   while (remaining.length > 0) {
+    if (cursor.checkpoint()) yield;
     const depth = remaining.length - 1;
     if (remaining[depth] === 0) {
       remaining.pop();
-      if (remaining.length > 0) cursor.utf16();
+      if (remaining.length > 0) yield* cursor.skipUtf16();
       continue;
     }
     remaining[depth]! -= 1;
     if (cursor.u32() === NESTED_OBJECT_TYPE_CODE) remaining.push(cursor.u32());
-    else cursor.utf16();
+    else yield* cursor.skipUtf16();
   }
-};
+}
 
-export const readOpcode = (cursor: NetTraceCursor): number | null => {
-  skipFieldDefinitions(cursor);
+export function* readOpcode(
+  cursor: NetTraceCursor,
+): Generator<void, number | null> {
+  yield* skipFieldDefinitions(cursor);
   let opcode: number | null = null;
   while (cursor.at < cursor.end) {
     const bytes = cursor.u32();
     const kind = cursor.u8();
     const at = cursor.skip(bytes, "metadata tag");
     if (kind === OPCODE_TAG && bytes >= 1) opcode = cursor.reading.u8(at);
+    if (cursor.checkpoint()) yield;
   }
   return opcode;
-};
+}

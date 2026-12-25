@@ -18,16 +18,18 @@ import {
   NETTRACE_MAX_TRACKED,
   netTraceSchema,
 } from "./netTrace.js";
-import { parseNetTrace } from "./parseNetTrace.js";
+import { parseNetTraceSteps } from "./parseNetTrace.js";
 
-const parse = (bytes: Buffer, offset = 0, maxEvents = 100) =>
-  netTraceSchema.parse(
-    parseNetTrace(
-      bytes,
-      { path: "/t.nettrace", sha256: "a".repeat(64), bytes: bytes.length },
-      { offset, maxEvents },
-    ),
+const parse = (bytes: Buffer, offset = 0, maxEvents = 100) => {
+  const steps = parseNetTraceSteps(
+    bytes,
+    { path: "/t.nettrace", sha256: "a".repeat(64), bytes: bytes.length },
+    { offset, maxEvents },
   );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return netTraceSchema.parse(step.value);
+};
 const codes = (bytes: Buffer) =>
   parse(bytes).diagnostics.map(({ code }) => code);
 

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { inspectNetTraceEvidence } from "../../../src/application/netTrace/NetTraceService.js";
 import {
@@ -12,8 +13,14 @@ import {
 import { analysisErrorRefusal } from "../../../src/domain/analysisErrorRefusal.js";
 import { netTraceSchema } from "../../../src/domain/netTrace/netTrace.js";
 import { NETTRACE_BUDGETS } from "../../../src/domain/netTrace/netTraceQuery.js";
+import { NetTraceCursor } from "../../../src/domain/netTrace/netTraceStream.js";
 import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
-import { netTrace } from "../../fixtures/netTrace.js";
+import {
+  eventBlock,
+  metadataBlock,
+  netTrace,
+  traceStream,
+} from "../../fixtures/netTrace.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const saved = async (bytes: Buffer) => {
@@ -112,5 +119,95 @@ it("returns no Evidence when cancelled before or during the read", async () => {
   ]) {
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error._tag).toBe("AnalysisCancelledError");
+  }
+});
+
+it.each([1, 8])(
+  "stops decoding a trace with %i event blocks after the caller cancels",
+  async (blocks) => {
+    const count = 8192;
+    const blockSize = count / blocks;
+    const path = await saved(
+      traceStream(
+        Array.from({ length: blocks }, (_, block) =>
+          eventBlock(
+            Array.from({ length: blockSize }, (_, index) => ({
+              sequence: block * blockSize + index + 1,
+            })),
+          ),
+        ),
+      ),
+    );
+    const controller = new AbortController();
+    const original = NetTraceCursor.prototype.variable64;
+    let reads = 0;
+    let cancelDuringRead = false;
+    const cursor = vi
+      .spyOn(NetTraceCursor.prototype, "variable64")
+      .mockImplementation(function (this: NetTraceCursor) {
+        reads += 1;
+        if (cancelDuringRead && reads === 1)
+          setImmediate(() => controller.abort());
+        return original.call(this);
+      });
+    try {
+      const control = await inspectNetTraceEvidence(
+        { path },
+        createTestArtifactResourceScope(),
+      );
+      if (!control.ok) throw control.error;
+      expect(
+        netTraceSchema.parse(control.value.normalized_result).summary.events,
+      ).toBe(count);
+      const completeReads = reads;
+      reads = 0;
+      cancelDuringRead = true;
+      const result = await inspectNetTraceEvidence(
+        { path },
+        createTestArtifactResourceScope(),
+        { signal: controller.signal },
+      );
+      await nextTurn();
+      expect(reads).toBeGreaterThan(0);
+      expect(reads).toBeLessThan(completeReads);
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+    } finally {
+      cursor.mockRestore();
+    }
+  },
+);
+
+it("stops scanning a single long metadata name after the caller cancels", async () => {
+  const prefix = "owned-provider-";
+  const provider = prefix + "x".repeat(16_384);
+  const bytes = traceStream([metadataBlock([{ id: 1, provider, eventId: 1 }])]);
+  const nameAt = bytes.indexOf(Buffer.from(prefix, "utf16le"));
+  expect(nameAt).toBeGreaterThan(0);
+  const path = await saved(bytes);
+  const controller = new AbortController();
+  const original = NetTraceCursor.prototype.u16;
+  let nameReads = 0;
+  const cursor = vi
+    .spyOn(NetTraceCursor.prototype, "u16")
+    .mockImplementation(function (this: NetTraceCursor) {
+      if (this.at >= nameAt && this.at < nameAt + provider.length * 2) {
+        if (++nameReads === 1) setImmediate(() => controller.abort());
+      }
+      return original.call(this);
+    });
+  try {
+    const result = await inspectNetTraceEvidence(
+      { path },
+      createTestArtifactResourceScope(),
+      { signal: controller.signal },
+    );
+    await nextTurn();
+    expect(nameReads).toBeGreaterThan(0);
+    expect(nameReads).toBeLessThan(provider.length);
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+  } finally {
+    cursor.mockRestore();
   }
 });
