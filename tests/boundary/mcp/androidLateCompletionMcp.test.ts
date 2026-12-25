@@ -78,8 +78,8 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
-  ).mockImplementation((...args) => {
-    const result = deliver(...args);
+  ).mockImplementation(async (...args) => {
+    const result = await deliver(...args);
     delivered.resolve(result);
     return result;
   });
