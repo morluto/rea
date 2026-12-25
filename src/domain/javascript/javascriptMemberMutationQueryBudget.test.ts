@@ -91,6 +91,57 @@ describe("a member-mutation query that outgrows its state budget", () => {
     );
   });
 
+  it("expands the assignments of a dense cluster once for all escaping calls", () => {
+    const variables = 40;
+    const names = Array.from(
+      { length: variables },
+      (_, index) => `a${String(index)}`,
+    );
+    const source = `export function result(unknown, n) {
+      const shared = { x: 1 };
+      const root = { v: shared };
+      ${names.map((name) => `let ${name} = root;`).join(" ")}
+      while (n--) { ${names
+        .map(
+          (name, index) =>
+            `${name} = n ? ${names[(index + 1) % variables]!} : (n, ${names[(index + 7) % variables]!});
+             ${name} = n || ${names[(index + 3) % variables]!};`,
+        )
+        .join(" ")} }
+      ${Array.from(
+        { length: 200 },
+        (_, index) => `unknown(${names[index % variables]!});`,
+      ).join(" ")}
+      return shared.x;
+    }`;
+    const ir = analyzeJavaScriptSemantics(source, tightPrecision, {
+      aliasStates: 8_000,
+      source: "request",
+    });
+    expect(ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(onlyCallable(ir, "result").returnSites[0]?.value?.status).not.toBe(
+      "literal",
+    );
+  });
+
+  it.each([
+    ["an array rest copy", "const [...copy] = [y, y];"],
+    ["an object rest copy", "const { ...copy } = { a: y };"],
+    ["an iterated value", "let copy; for (const item of [y]) copy = item;"],
+    ["a spread copy", "const copy = [...[y]];"],
+  ])("escapes a value reached through %s", (_name, declaration) => {
+    const { ir, value } = analyze(
+      `const y = { v: 1 };
+       ${declaration}
+       ${aliasChain("copy", 12)}
+       unknown(copy12);
+       return y.v;`,
+      tightPrecision,
+    );
+    expect(ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(value?.status).not.toBe("literal");
+  });
+
   it("follows a long chain of projected aliases without nesting a walk per link", () => {
     const links = 1_500;
     const { ir, value } = analyze(

@@ -1,4 +1,3 @@
-import { projectedCliOutcome } from "../../../src/cliLogging.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -61,10 +60,7 @@ const publish = (
         },
       ),
     retention === undefined ? {} : { retention },
-  ) as Promise<unknown> as Promise<{
-    readonly details: Record<string, unknown>;
-    readonly [key: string]: unknown;
-  }>;
+  );
 
 it.for([
   ["unlabelled", failure, undefined],
@@ -76,21 +72,20 @@ it.for([
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
     const root = await createTestTempDirectory("rea-cli-failure-budget-");
-    const output = await publish(printed, {
+    const { value: output, failure: outcome } = await publish(printed, {
       directory: join(root, "evidence"),
       capBytes: 1024 * 1024 * 1024,
     });
     expect(Buffer.byteLength(JSON.stringify(output))).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
-    const { error, ...canonical } = output;
+    expect(outcome?.kind).toBe("analysis");
+    const { error, ...canonical } = output as Record<string, unknown>;
     expect(error).toBe(label);
-    expect(analysisErrorProjectionSchema.parse(canonical)).toBeDefined();
+    const { details } = analysisErrorProjectionSchema.parse(canonical);
     expect(output).toMatchObject({ code: "resource_constraint" });
-    expect(output.details[OMITTED_FAILURE_DETAILS]).toEqual([
-      "partial_observation",
-    ]);
-    const delivery = output.details[FAILURE_DELIVERY] as {
+    expect(details?.[OMITTED_FAILURE_DETAILS]).toEqual(["partial_observation"]);
+    const delivery = details?.[FAILURE_DELIVERY] as {
       readonly retained: string;
       readonly evidence_id: string;
       readonly next: {
@@ -134,8 +129,8 @@ it.for([
 );
 
 it("prints the complete failure when the cache keeps nothing", async () => {
-  expect(await publish(failure)).toEqual(failure);
-  expect(await publish(labelled)).toEqual(labelled);
+  expect((await publish(failure)).value).toEqual(failure);
+  expect((await publish(labelled)).value).toEqual(labelled);
 });
 
 it("prints a bounded failure's retrieval facts on an interactive terminal", async () => {
@@ -144,7 +139,8 @@ it("prints a bounded failure's retrieval facts on an interactive terminal", asyn
     directory: join(root, "evidence"),
     capBytes: 1024 * 1024 * 1024,
   });
-  const delivery = bounded.details[FAILURE_DELIVERY] as {
+  const { details } = analysisErrorProjectionSchema.parse(bounded.value);
+  const delivery = details?.[FAILURE_DELIVERY] as {
     readonly next: {
       readonly arguments: { readonly source: { readonly path: string } };
     };
@@ -152,7 +148,7 @@ it("prints a bounded failure's retrieval facts on an interactive terminal", asyn
   const { output, text } = captureResultOutput(["extract-artifact"], true);
   if (output === undefined) throw new Error("Missing CLI result output");
   expect(
-    await output.write(projectedCliOutcome(bounded), {
+    await output.write(bounded, {
       command: "extract-artifact",
       duration: "1ms",
     }),

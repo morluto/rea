@@ -3,7 +3,6 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { absoluteCallerPath } from "../dist/filesystem/callerPath.js";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { il2cppMetadataViewRequestSchema } from "../dist/domain/analysisView/il2cppMetadataView.js";
@@ -13,6 +12,7 @@ import {
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { hashVerifierFile } from "./lib/verifier-file-resources.mjs";
 import {
   completeEvidenceCliArguments,
@@ -36,17 +36,17 @@ const execute = promisify(execFile);
 const client = completeEvidenceClient(
   new Client({ name: "il2cpp-metadata-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: Object.fromEntries(
+  arguments: [entrypoint, "mcp"],
+  hostEnvironment: Object.fromEntries(
     Object.entries(process.env).filter(
       ([, value]) => typeof value === "string",
     ),
   ),
-  stderr: "pipe",
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
-transport.stderr?.resume();
 const call = async (name, input) => {
   const response = await client.callTool(
     { name, arguments: input },

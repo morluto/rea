@@ -1,6 +1,8 @@
 import {
   createGdbFixtureOwner,
+  expectGdbSessionStarted,
   expectNoUnmodeledGdbCommands,
+  fakeGdbLineScript,
   fakeGdbModeledReplies,
   fakeGdbStartupPreamble,
 } from "./gdbTestHelpers.js";
@@ -39,6 +41,47 @@ const unmodeledPath = (): string => {
   return join(directory, "unmodeled");
 };
 
+const posixIt = it.skipIf(process.platform === "win32");
+const ACCEPT_STARTUP =
+  'if (command === "-gdb-set auto-load off") answer(token, "^done");';
+
+const writeFakeGdb = async (
+  reply: string,
+  setup: (root: string) => string = () => "",
+) => {
+  const root = await mkdtemp(join(tmpdir(), "rea-gdb-review-"));
+  directory = root;
+  const provider = join(root, "gdb");
+  await writeFile(provider, fakeGdbLineScript(reply, setup(root)));
+  await chmod(provider, 0o700);
+  return { provider, root };
+};
+const writeModeledGdb = (setup: (root: string) => string = () => "") =>
+  writeFakeGdb(
+    "answerModeled(token, command);",
+    (root) => `${fakeGdbModeledReplies(unmodeledPath())}\n${setup(root)}`,
+  );
+const managedGdb = (
+  provider: string,
+  options: ConstructorParameters<typeof GdbSessionManager>[0] = {},
+): GdbSessionManager => {
+  const manager = createGdbManagerForInjectedPlatform({
+    ...options,
+    environment: { REA_GDB_COMMAND: provider, ...options.environment },
+  });
+  managers.push(manager);
+  return manager;
+};
+const incompleteStop = (reason: string) => async () =>
+  ({ status: "incomplete", code: "stop-failed", reason }) as const;
+const unstoppableAbort = (): AbortController => {
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  return controller;
+};
+
 it.each([
   ["win32", "Job Object"],
   ["darwin", "available only on Linux"],
@@ -66,97 +109,40 @@ it.each([
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "spawns GDB from the provider environment snapshot",
-  async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-environment-snapshot-"));
-    const selectedDirectory = join(directory, "selected-bin");
-    await import("node:fs/promises").then(({ mkdir }) =>
-      mkdir(selectedDirectory),
-    );
-    const selectedPath = [selectedDirectory, process.env.PATH ?? ""].join(
-      delimiter,
-    );
-    const provider = join(selectedDirectory, "gdb");
-    const markerPath = join(directory, "selected-provider-started");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(unmodeledPath())}
-await import("node:fs/promises").then(({ writeFile }) => writeFile(${JSON.stringify(markerPath)}, "started"));
-process.stdout.write("(gdb)\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line);
-    if (match) answerModeled(match[1], line.slice(match[1].length));
-  }
+posixIt("spawns GDB from the provider environment snapshot", async () => {
+  const { root } = await writeModeledGdb(
+    (path) =>
+      `fs.writeFileSync(${JSON.stringify(join(path, "started"))}, "started");`,
+  );
+  const environment: NodeJS.ProcessEnv = {
+    PATH: [root, process.env.PATH ?? ""].join(delimiter),
+  };
+  const manager = createGdbManagerForInjectedPlatform({ environment });
+  managers.push(manager);
+  environment.PATH = join(root, "mutated-bin");
+  const started = await expectGdbSessionStarted(manager);
+  await expect(readFile(join(root, "started"), "utf8")).resolves.toBe(
+    "started",
+  );
+  expect((await manager.close(started.value.session_id)).ok).toBe(true);
 });
-`,
-    );
-    await chmod(provider, 0o700);
-    const suppliedEnvironment: NodeJS.ProcessEnv = { PATH: selectedPath };
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: suppliedEnvironment,
-    });
-    managers.push(manager);
-    suppliedEnvironment.PATH = join(directory, "mutated-bin");
 
-    const started = await manager.start();
-    expect(started.ok, started.ok ? undefined : started.error.message).toBe(
-      true,
-    );
-    await expect(readFile(markerPath, "utf8")).resolves.toBe("started");
-    if (started.ok) {
-      const closed = await manager.close(started.value.session_id);
-      expect(closed.ok).toBe(true);
-    }
-  },
-);
-
-it.skipIf(process.platform === "win32")(
+posixIt(
   "classifies an early GDB startup exit as a process failure with diagnostics",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-startup-early-exit-"));
-    const provider = join(directory, "fake-gdb-exits-during-config.mjs");
     const diagnostic = String.raw`~"GDB startup diagnostic\n"`;
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-process.stderr.write("GDB startup stderr diagnostic\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line);
-    if (match && line.includes("auto-load off")) {
-      process.stdout.write(${JSON.stringify(diagnostic + "\n")}, () => process.exit(7));
-    }
-  }
-});
-`,
+    const { provider } = await writeFakeGdb(
+      `if (command === "-gdb-set auto-load off") answer("", ${JSON.stringify(diagnostic)}, () => process.exit(7));`,
+      () => 'process.stderr.write("GDB startup stderr diagnostic\\n");',
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-    });
-    managers.push(manager);
-
-    const started = await manager.start();
-
-    expect(started.ok).toBe(false);
-    if (!started.ok) {
-      expect(started.error).toMatchObject({
-        _tag: "AnalysisCapabilityUnavailableError",
-        operation: "start_gdb_session",
-      });
-      expect(started.error.message).toContain("exit code 7, signal null");
-      expect(started.error.partialObservation).toMatchObject({
-        parameters: {
-          command: "-gdb-set auto-load off",
-        },
+    const started = await managedGdb(provider).start();
+    if (started.ok) throw new Error("GDB unexpectedly started");
+    expect(started.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      operation: "start_gdb_session",
+      message: expect.stringContaining("exit code 7, signal null"),
+      partialObservation: {
+        parameters: { command: "-gdb-set auto-load off" },
         normalized_result: {
           process_exit_code: 7,
           process_exit_observed: true,
@@ -164,219 +150,123 @@ process.stdin.on("data", (chunk) => {
           completion_status: "unknown",
         },
         raw_result: null,
-      });
-      expect(started.error.capturedOutput).toMatchObject({
+      },
+      capturedOutput: {
         stderr: "GDB startup stderr diagnostic\n",
         exit_code: 7,
-      });
-    }
+      },
+    });
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "verifies inferior state after an automatic-loading rejection before cleanup",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-autoload-reject-"));
-    const provider = join(directory, "fake-gdb-autoload-reject.mjs");
+    const { provider } = await writeFakeGdb(`
+      if (command === "-gdb-set auto-load off") {
+        process.stdout.write('~"automatic loading rejected\\n"\\n');
+        answer(token, '^error,msg="unsupported"');
+      } else if (command.startsWith("-list-thread-groups")) answer(token, "^done,groups=[]");
+    `);
     let detachChecked = false;
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line); if (!match) continue;
-    if (line.includes("auto-load off")) process.stdout.write("~\\"automatic loading rejected\\n\\"\\n" + match[1] + "^error,msg=\\"unsupported\\"\\n");
-    else if (line.includes("list-thread-groups")) process.stdout.write(match[1] + "^done,groups=[]\\n");
-  }
-});
-`,
-    );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
+    const manager = managedGdb(provider, {
       stopProcess: async (session) => {
         detachChecked = true;
         await session.detachInferior?.();
         return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
-    managers.push(manager);
-
-    const started = await manager.start();
-
-    expect(started).toMatchObject({
+    expect(await manager.start()).toMatchObject({
       ok: false,
       error: {
         _tag: "AnalysisCapabilityUnavailableError",
         operation: "start_gdb_session",
+        partialObservation: {
+          predicate_type: "rea.debugger.startup-observation",
+          normalized_result: {
+            records: expect.arrayContaining([
+              '~"automatic loading rejected',
+              '"',
+              '2^error,msg="unsupported"',
+            ]),
+            completion_status: "unknown",
+          },
+          raw_result: null,
+        },
       },
     });
-    if (!started.ok)
-      expect(started.error.partialObservation).toMatchObject({
-        predicate_type: "rea.debugger.startup-observation",
-        normalized_result: {
-          records: expect.arrayContaining([
-            '~"automatic loading rejected',
-            '"',
-            '2^error,msg="unsupported"',
-          ]),
-          completion_status: "unknown",
-        },
-        raw_result: null,
-      });
     expect(detachChecked).toBe(true);
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "preserves invalid UTF-8 in startup Evidence when cleanup remains incomplete",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-startup-invalid-utf8-"));
-    const provider = join(directory, "fake-gdb-startup-invalid-utf8.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line);
-    if (match && line.includes("auto-load off")) {
-      const output = Buffer.concat([
-        Buffer.from("~startup invalid byte "),
-        Buffer.from([0xff]),
-        Buffer.from("\\n"),
-      ]);
-      process.stdout.write(output, () => process.exit(7));
-    }
-  }
-});
-`,
+    const { provider } = await writeFakeGdb(
+      `if (command === "-gdb-set auto-load off")
+        process.stdout.write(
+          Buffer.concat([Buffer.from("~startup invalid byte "), Buffer.from([0xff, 10])]),
+          () => process.exit(7),
+        );`,
     );
-    await chmod(provider, 0o700);
-    let retainedSessionId: string | undefined;
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
+    let retainedSessionId = "";
+    const manager = managedGdb(provider, {
       stopProcess: async (session) => {
         retainedSessionId = session.id;
-        return {
-          status: "incomplete",
-          code: "stop-failed",
-          reason: "startup cleanup is retained",
-        };
+        return incompleteStop("startup cleanup is retained")();
       },
     });
-    managers.push(manager);
-
-    const started = await manager.start();
-
-    expect(started.ok).toBe(false);
-    if (!started.ok) {
-      expect(started.error.cleanupIncomplete).toBe(true);
-      expect(started.error.partialObservation).toMatchObject({
-        normalized_result: {
-          output_invalid_utf8: true,
-          process_exit_observed: true,
+    expect(await manager.start()).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        partialObservation: {
+          normalized_result: {
+            output_invalid_utf8: true,
+            process_exit_observed: true,
+          },
+          raw_result: null,
+          limitations: expect.arrayContaining([
+            expect.stringContaining("invalid UTF-8 bytes"),
+          ]),
         },
-        raw_result: null,
-        limitations: expect.arrayContaining([
-          expect.stringContaining("invalid UTF-8 bytes"),
-        ]),
-      });
-    }
-    expect(manager.status(retainedSessionId ?? "")?.mi_invalid_utf8).toBe(true);
+      },
+    });
+    expect(manager.status(retainedSessionId)?.mi_invalid_utf8).toBe(true);
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "bounds persistent GDB sessions before spawning another process",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-session-limit-"));
-    const provider = join(directory, "fake-gdb.mjs");
-    const countPath = join(directory, "spawn-count");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(unmodeledPath())}
-import { appendFile } from "node:fs/promises";
-await appendFile(${JSON.stringify(countPath)}, "spawn\\n");
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line);
-    if (match) answerModeled(match[1], line.slice(match[1].length));
-  }
-});
-`,
+    const { provider, root } = await writeModeledGdb(
+      (path) =>
+        `fs.appendFileSync(${JSON.stringify(join(path, "spawns"))}, "spawn ");`,
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: {
-        REA_GDB_COMMAND: provider,
-        REA_DEBUGGER_MAX_SESSIONS: "1",
-      },
+    const manager = managedGdb(provider, {
+      environment: { REA_DEBUGGER_MAX_SESSIONS: "1" },
     });
-    managers.push(manager);
-
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    const overflow = await manager.start();
-    expect(overflow).toMatchObject({
+    await expectGdbSessionStarted(manager);
+    expect(await manager.start()).toMatchObject({
       ok: false,
       error: {
         _tag: "AnalysisResourceConstraintError",
         resource: "memory",
-        reportedLimits: {
-          max_sessions: 1,
-          active_or_reserved_sessions: 1,
-        },
+        reportedLimits: { max_sessions: 1, active_or_reserved_sessions: 1 },
       },
     });
-    expect(
-      (await readFile(countPath, "utf8")).trim().split("\\n"),
-    ).toHaveLength(1);
-    const cancelled = new AbortController();
-    cancelled.abort();
-    const cancelledAtCapacity = await manager.start(cancelled.signal);
-    expect(cancelledAtCapacity).toMatchObject({
+    expect(await manager.start(AbortSignal.abort())).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
+    expect(await readFile(join(root, "spawns"), "utf8")).toBe("spawn ");
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "counts established GDB sessions and in-flight reservations together",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-reservations-"));
-    const provider = join(directory, "fake-gdb.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(unmodeledPath())}
-process.stdout.write("(gdb)\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line);
-    if (match) answerModeled(match[1], line.slice(match[1].length));
-  }
-});
-`,
-    );
-    await chmod(provider, 0o700);
+    const { provider } = await writeModeledGdb();
     let spawnCalls = 0;
     let enterSecondSpawn: (() => void) | undefined;
     let releaseSecondSpawn: (() => void) | undefined;
@@ -386,11 +276,8 @@ process.stdin.on("data", (chunk) => {
     const secondSpawnGate = new Promise<void>((resolve) => {
       releaseSecondSpawn = resolve;
     });
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: {
-        REA_GDB_COMMAND: provider,
-        REA_DEBUGGER_MAX_SESSIONS: "2",
-      },
+    const manager = managedGdb(provider, {
+      environment: { REA_DEBUGGER_MAX_SESSIONS: "2" },
       spawnProcess: async (options) => {
         spawnCalls += 1;
         if (spawnCalls === 2) {
@@ -400,7 +287,6 @@ process.stdin.on("data", (chunk) => {
         return fixtureOwner.spawnProcess(options);
       },
     });
-    managers.push(manager);
 
     const first = await manager.start();
     expect(first.ok).toBe(true);
@@ -428,17 +314,15 @@ process.stdin.on("data", (chunk) => {
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "cancels and drains GDB starts before closeAll resolves",
-  async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-start-shutdown-"));
-    const provider = join(directory, "fake-gdb-blocked.mjs");
-    const pidPath = join(directory, "pid");
-    const signalPath = join(directory, "signal");
-    const releasePath = join(directory, "release");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
+posixIt("cancels and drains GDB starts before closeAll resolves", async () => {
+  directory = await mkdtemp(join(tmpdir(), "rea-gdb-start-shutdown-"));
+  const provider = join(directory, "fake-gdb-blocked.mjs");
+  const pidPath = join(directory, "pid");
+  const signalPath = join(directory, "signal");
+  const releasePath = join(directory, "release");
+  await writeFile(
+    provider,
+    `#!${process.execPath}
 ${fakeGdbStartupPreamble}
 import { readFile, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
@@ -459,56 +343,55 @@ process.on("SIGTERM", async () => {
 await writeFile(${JSON.stringify(pidPath)}, String(process.pid));
 process.stdin.resume();
 `,
-    );
-    await chmod(provider, 0o700);
-    let enterStop!: () => void;
-    const stopEntered = new Promise<void>((resolve) => {
-      enterStop = resolve;
-    });
-    let releaseStop!: () => void;
-    const stopGate = new Promise<void>((resolve) => {
-      releaseStop = resolve;
-    });
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-      startupTimeoutMs: 30_000,
-      stopProcess: async (session, name, options) => {
-        enterStop();
-        await stopGate;
-        return stopOwnedDebuggerProcess(session, name, options);
-      },
-    });
-    managers.push(manager);
+  );
+  await chmod(provider, 0o700);
+  let enterStop!: () => void;
+  const stopEntered = new Promise<void>((resolve) => {
+    enterStop = resolve;
+  });
+  let releaseStop!: () => void;
+  const stopGate = new Promise<void>((resolve) => {
+    releaseStop = resolve;
+  });
+  const manager = createGdbManagerForInjectedPlatform({
+    environment: { REA_GDB_COMMAND: provider },
+    startupTimeoutMs: 30_000,
+    stopProcess: async (session, name, options) => {
+      enterStop();
+      await stopGate;
+      return stopOwnedDebuggerProcess(session, name, options);
+    },
+  });
+  managers.push(manager);
 
-    const starting = manager.start();
-    const pid = await waitForTestPidFile(pidPath, testWaitDeadline());
+  const starting = manager.start();
+  const pid = await waitForTestPidFile(pidPath, testWaitDeadline());
 
-    let closeSettled = false;
-    const closing = manager.closeAll().then(() => {
-      closeSettled = true;
-    });
-    try {
-      await stopEntered;
-      expect(closeSettled).toBe(false);
-      await writeFile(releasePath, "release");
-      releaseStop();
-    } finally {
-      await writeFile(releasePath, "release");
-      releaseStop();
-    }
-    const started = await starting;
-    await closing;
-    if (started.ok) throw new Error("GDB unexpectedly started");
-    expect(started.error._tag).toBe("AnalysisCancelledError");
-    expect(await readFile(signalPath, "utf8")).toBe("SIGTERM");
-    await waitForPosixProcessStopped(pid);
-    expect(manager.status("unknown-session")).toBeUndefined();
-    await expect(manager.start()).resolves.toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-  },
-);
+  let closeSettled = false;
+  const closing = manager.closeAll().then(() => {
+    closeSettled = true;
+  });
+  try {
+    await stopEntered;
+    expect(closeSettled).toBe(false);
+    await writeFile(releasePath, "release");
+    releaseStop();
+  } finally {
+    await writeFile(releasePath, "release");
+    releaseStop();
+  }
+  const started = await starting;
+  await closing;
+  if (started.ok) throw new Error("GDB unexpectedly started");
+  expect(started.error._tag).toBe("AnalysisCancelledError");
+  expect(await readFile(signalPath, "utf8")).toBe("SIGTERM");
+  await waitForPosixProcessStopped(pid);
+  expect(manager.status("unknown-session")).toBeUndefined();
+  await expect(manager.start()).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
+  });
+});
 
 afterEach(async () => {
   await fixtureOwner.cleanup(managers, async () => {
@@ -522,76 +405,30 @@ afterEach(async () => {
   });
 });
 
-it.skipIf(process.platform === "win32")(
-  "marks GDB status history truncated when old MI records are discarded",
-  async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-history-truncated-"));
-    const provider = join(directory, "fake-gdb-history-truncated.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(unmodeledPath())}
-process.stdout.write("(gdb)\\n" + Array.from({ length: 300 }, (_, index) =>
-  "=thread-group-added,id=\\"i" + index + "\\"\\n").join(""));
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line);
-    if (match) answerModeled(match[1], line.slice(match[1].length));
-  }
+posixIt.each([
+  [
+    "recent_mi_records_truncated",
+    `process.stdout.write(Array.from({ length: 300 }, (_, index) => '=thread-group-added,id="i' + index + '"\\n').join(""));`,
+  ],
+  ["diagnostics_truncated", 'process.stderr.write("x".repeat(100000));'],
+] as const)("reports bounded GDB retention as %s", async (flag, setup) => {
+  const { provider } = await writeModeledGdb(() => setup);
+  const manager = managedGdb(provider);
+  const started = await expectGdbSessionStarted(manager);
+  expect(manager.status(started.value.session_id)?.[flag]).toBe(true);
 });
-`,
-    );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-    });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
 
-    expect(
-      manager.status(started.value.session_id)?.recent_mi_records_truncated,
-    ).toBe(true);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
+posixIt(
   "returns partial GDB observations with unknown completion on command timeout",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-command-timeout-"));
-    const provider = join(directory, "fake-gdb-command-timeout.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-await import("node:fs/promises").then((fs) => fs.writeFile(${JSON.stringify(join(directory ?? "", "pid"))}, String(process.pid)));
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line);
-    if (match && line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-    else if (match) process.stdout.write("~\\"partial output\\n\\"\\n");
-  }
-});
-`,
+    const { provider, root } = await writeFakeGdb(
+      `${ACCEPT_STARTUP} else process.stdout.write('~"partial output\\n"\\n');`,
+      (path) =>
+        `fs.writeFileSync(${JSON.stringify(join(path, "pid"))}, String(process.pid));`,
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: {
-        REA_GDB_COMMAND: provider,
-        REA_DEBUGGER_COMMAND_DEADLINE_MS: "40",
-      },
+    const manager = managedGdb(provider, {
+      environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "40" },
     });
-    managers.push(manager);
     const startup = new AnalysisSettings({});
     expect(
       startup.update({
@@ -604,85 +441,48 @@ process.stdin.on("data", (chunk) => {
         ],
       }).ok,
     ).toBe(true);
-    const started = await startup.run(() => manager.start());
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    const result = await manager.execute(
-      started.value.session_id,
-      "shell sleep 5",
-    );
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-      expect(result.error.partialObservation).toMatchObject({
-        operation: "gdb_console",
-        normalized_result: {
-          completion_status: "unknown",
-          records: ['~"partial output', '"'],
+    const started = await startup.run(() => expectGdbSessionStarted(manager));
+    expect(
+      await manager.execute(started.value.session_id, "shell sleep 5"),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        partialObservation: {
+          operation: "gdb_console",
+          normalized_result: {
+            completion_status: "unknown",
+            records: ['~"partial output', '"'],
+          },
         },
-      });
-      expect(result.error.cleanupIncomplete).toBe(true);
-    }
+        cleanupIncomplete: true,
+      },
+    });
     await fixtureOwner.cleanup(managers, async () => {});
-    const pid = await waitForTestPidFile(
-      join(directory, "pid"),
-      testWaitDeadline(),
+    await waitForPosixProcessStopped(
+      await waitForTestPidFile(join(root, "pid"), testWaitDeadline()),
     );
-    await waitForPosixProcessStopped(pid);
     expect(manager.status(started.value.session_id)?.state).toBe("closed");
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "retains timed-out GDB records and cleanup uncertainty when stopping is incomplete",
   async () => {
-    directory = await mkdtemp(
-      join(tmpdir(), "rea-gdb-timeout-cleanup-incomplete-"),
+    const { provider } = await writeFakeGdb(
+      `${ACCEPT_STARTUP} else process.stdout.write('~"partial console record\\n"\\n@target partial\\n&log partial\\n');`,
+      () => "setTimeout(() => process.exit(0), 250);",
     );
-    const provider = join(directory, "fake-gdb-timeout-cleanup.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line);
-    if (!match) continue;
-    if (line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-    else process.stdout.write("~\\"partial console record\\n\\"\\n@target partial\\n&log partial\\n");
-  }
-});
-setTimeout(() => process.exit(0), 250);
-`,
-    );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: {
-        REA_GDB_COMMAND: provider,
-        REA_DEBUGGER_COMMAND_DEADLINE_MS: "40",
-      },
-      stopProcess: async () => ({
-        status: "incomplete",
-        code: "stop-failed",
-        reason: "simulated incomplete stop",
-      }),
+    const manager = managedGdb(provider, {
+      environment: { REA_DEBUGGER_COMMAND_DEADLINE_MS: "40" },
+      stopProcess: incompleteStop("simulated incomplete stop"),
     });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    const result = await manager.execute(
-      started.value.session_id,
-      "shell sleep 5",
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toMatchObject({
+    const started = await expectGdbSessionStarted(manager);
+    expect(
+      await manager.execute(started.value.session_id, "shell sleep 5"),
+    ).toMatchObject({
+      ok: false,
+      error: {
         _tag: "AnalysisCapabilityUnavailableError",
         cleanup: {
           reason: "simulated incomplete stop",
@@ -701,53 +501,27 @@ setTimeout(() => process.exit(0), 250);
           },
           raw_result: null,
         },
-      });
-    }
+      },
+    });
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "preserves active GDB exit Evidence beyond the recent MI history cap",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-exit-truncated-"));
-    const provider = join(directory, "fake-gdb-exit-truncated.mjs");
     const records = Array.from(
       { length: 300 },
       (_, index) => `=thread-created,id="${index}"`,
     );
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line); if (!match) continue;
-    if (line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-    else process.stdout.write(${JSON.stringify(records.join("\n") + "\n")}, () => process.exit(0));
-  }
-});
-`,
+    const { provider } = await writeFakeGdb(
+      `${ACCEPT_STARTUP} else answer("", ${JSON.stringify(records.join("\n"))}, () => process.exit(0));`,
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-    });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
+    const manager = managedGdb(provider);
+    const started = await expectGdbSessionStarted(manager);
     const result = await manager.execute(
       started.value.session_id,
       "info threads",
     );
-
     if (result.ok) throw new Error("expected GDB to exit with partial output");
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(evidenceSchema.parse(result.error.partialObservation)).toMatchObject(
@@ -768,43 +542,15 @@ process.stdin.on("data", (chunk) => {
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "cancels a running GDB command and retains its closed status",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-command-cancel-"));
-    const provider = join(directory, "fake-gdb-command-cancel.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line);
-    if (match && line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-    else if (match) process.stdout.write("~\\"partial before cancellation\\n\\"\\n@target before cancellation\\n");
-  }
-});
-`,
+    const { provider } = await writeFakeGdb(
+      `${ACCEPT_STARTUP} else process.stdout.write('~"partial before cancellation\\n"\\n@target before cancellation\\n');`,
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-    });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    const controller = new AbortController();
-    controller.signal.addEventListener("abort", (event) => {
-      event.stopImmediatePropagation();
-    });
+    const manager = managedGdb(provider);
+    const started = await expectGdbSessionStarted(manager);
+    const controller = unstoppableAbort();
     const pending = manager.execute(
       started.value.session_id,
       "shell sleep 600",
@@ -814,165 +560,85 @@ process.stdin.on("data", (chunk) => {
       .poll(() => manager.status(started.value.session_id)?.recent_mi_records)
       .toContain("@target before cancellation");
     controller.abort();
-    const result = await pending;
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.partialObservation).toMatchObject({
-        predicate_type: "rea.debugger.console-observation",
-        parameters: { command: "shell sleep 600" },
-        normalized_result: {
-          command: "shell sleep 600",
-          records: [
-            '~"partial before cancellation',
-            '"',
-            "@target before cancellation",
-          ],
-          completion_status: "unknown",
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        partialObservation: {
+          predicate_type: "rea.debugger.console-observation",
+          parameters: { command: "shell sleep 600" },
+          normalized_result: {
+            command: "shell sleep 600",
+            records: [
+              '~"partial before cancellation',
+              '"',
+              "@target before cancellation",
+            ],
+            completion_status: "unknown",
+          },
+          raw_result: null,
         },
-        raw_result: null,
-      });
-    }
+      },
+    });
     expect(manager.status(started.value.session_id)?.state).toBe("closed");
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "re-reads the configured inferior TTY before detaching after a console alias change",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-tty-readback-"));
-    const provider = join(directory, "fake-gdb-tty-readback.mjs");
-    const detachPath = join(directory, "detached");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-let tty = "/tmp/selected-tty";
-process.stdout.write("(gdb)\\n");
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const line of chunk.split("\\n")) {
-    const match = /^(\\d+)/.exec(line); if (!match) continue;
-    if (line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-    else if (line.includes("inferior-tty-set")) process.stdout.write(match[1] + "^done\\n");
-    else if (line.includes("inferior-tty-show")) process.stdout.write(match[1] + "^done,inferior_tty_terminal=\\"" + tty + "\\"\\n");
-    else if (line.includes("list-thread-groups")) process.stdout.write(match[1] + "^done,groups=[{id=\\"i1\\"}]\\n");
-    else if (line.includes("interpreter-exec")) { tty = "/tmp/changed-by-abbreviated-alias"; process.stdout.write(match[1] + "^done\\n"); }
-    else if (line.includes("target-detach")) { import("node:fs/promises").then((fs) => fs.writeFile(${JSON.stringify(detachPath)}, "detached")); process.stdout.write(match[1] + "^done\\n"); }
-  }
-});
-setTimeout(() => process.exit(0), 500);
-`,
+    const { provider, root } = await writeFakeGdb(
+      `${ACCEPT_STARTUP}
+      else if (command.includes("inferior-tty-set")) answer(token, "^done");
+      else if (command.includes("inferior-tty-show")) answer(token, '^done,inferior_tty_terminal="' + tty + '"');
+      else if (command.includes("list-thread-groups")) answer(token, '^done,groups=[{id="i1",type="process",pid="' + process.pid + '"}]');
+      else if (command.includes("interpreter-exec")) { tty = "/tmp/changed-by-abbreviated-alias"; answer(token, "^done"); }
+      else if (command.includes("target-detach")) { fs.writeFileSync(detachPath, "detached"); answer(token, "^done"); }`,
+      (path) => `let tty = "/tmp/selected-tty";
+const detachPath = ${JSON.stringify(join(path, "detached"))};
+setTimeout(() => process.exit(0), 500);`,
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-      stopProcess: async () => ({
-        status: "incomplete",
-        code: "stop-failed",
-        reason: "test cleanup",
-      }),
+    let detachment: Promise<unknown> | undefined;
+    const manager = managedGdb(provider, {
+      stopProcess: async (session) => {
+        detachment ??= session.detachInferior?.().catch((cause) => cause);
+        await detachment;
+        return incompleteStop("test cleanup")();
+      },
     });
-    managers.push(manager);
-    const started = await manager.start(undefined, {
+    const started = await expectGdbSessionStarted(manager, undefined, {
       inferiorTty: "/tmp/selected-tty",
     });
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
     const changed = await manager.execute(
       started.value.session_id,
       "inferior-t /tmp/changed-by-abbreviated-alias",
     );
     expect(changed.ok).toBe(true);
-
-    const closed = await manager.close(started.value.session_id);
-
-    expect(closed.ok).toBe(false);
-    await expect(readFile(detachPath, "utf8")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    expect((await manager.close(started.value.session_id)).ok).toBe(false);
+    expect(await detachment).toMatchObject({ code: "inferior-tty-changed" });
+    await expect(
+      readFile(join(root, "detached"), "utf8"),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "reports bounded GDB stderr retention in session status",
-  async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-diagnostic-limit-"));
-    const provider = join(directory, "fake-gdb-diagnostic-limit.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-${fakeGdbModeledReplies(unmodeledPath())}
-process.stderr.write("x".repeat(100000));
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line);
-    if (match) answerModeled(match[1], line.slice(match[1].length));
-  }
-});
-`,
-    );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-    });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    expect(
-      manager.status(started.value.session_id)?.diagnostics_truncated,
-    ).toBe(true);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
+posixIt(
   "converts a GDB stdin pipe failure into a provider session error",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-stdin-error-"));
-    const provider = join(directory, "fake-gdb-stdin-error.mjs");
-    const stdinClosed = join(directory, "stdin-closed");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-import { closeSync, writeFileSync } from "node:fs";
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n"); if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line);
-    if (match && line.includes("auto-load off")) {
-      process.stdout.write(match[1] + "^done\\n");
-      closeSync(0);
-      writeFileSync(${JSON.stringify(stdinClosed)}, "closed");
-    }
-  }
-});
-setInterval(() => {}, 1000);
-`,
+    const { provider, root } = await writeFakeGdb(
+      `${ACCEPT_STARTUP}
+      if (command === "-gdb-set auto-load off") { fs.closeSync(0); fs.writeFileSync(stdinClosed, "closed"); }`,
+      (
+        path,
+      ) => `const stdinClosed = ${JSON.stringify(join(path, "stdin-closed"))};
+setInterval(() => {}, 1000);`,
     );
-    await chmod(provider, 0o700);
+    const stdinClosed = join(root, "stdin-closed");
     let ownedLaunch:
       | Awaited<ReturnType<typeof spawnOwnedProviderProcess>>
       | undefined;
     let ownedProcessExit: Promise<void> | undefined;
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
+    const manager = managedGdb(provider, {
       spawnProcess: async (options) => {
         ownedLaunch = await fixtureOwner.spawnProcess(options);
         ownedProcessExit = new Promise<void>((resolve) => {
@@ -991,7 +657,6 @@ setInterval(() => {}, 1000);
               reason: "fixture-owned process awaits test teardown",
             },
     });
-    managers.push(manager);
     let sessionId: string | undefined;
     let originalError: { cleanupIncomplete: boolean } | undefined;
     try {
@@ -1040,41 +705,16 @@ setInterval(() => {}, 1000);
   },
 );
 
-it.skipIf(process.platform === "win32")(
+posixIt(
   "keeps GDB exit-fallback Evidence scoped to the active command",
   async () => {
-    directory = await mkdtemp(join(tmpdir(), "rea-gdb-command-exit-scope-"));
-    const provider = join(directory, "fake-gdb-command-exit-scope.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line); if (!match) continue;
-    if (line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-    else if (line.includes("first command")) process.stdout.write("~first-command-only\\n" + match[1] + "^done\\n");
-    else process.stdout.write("~second-command-partial\\n@target-partial\\n@target-tail\\n&log-partial\\n&log-tail\\n~second-command-tail\\n", () => process.exit(7));
-  }
-});
-`,
+    const { provider } = await writeFakeGdb(
+      `${ACCEPT_STARTUP}
+      else if (command.includes("first command")) answer("~first-command-only\\n" + token, "^done");
+      else answer("", "~second-command-partial\\n@target-partial\\n@target-tail\\n&log-partial\\n&log-tail\\n~second-command-tail", () => process.exit(7));`,
     );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-    });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
+    const manager = managedGdb(provider);
+    const started = await expectGdbSessionStarted(manager);
     expect(
       (await manager.execute(started.value.session_id, "first command")).ok,
     ).toBe(true);
@@ -1107,8 +747,6 @@ process.stdin.on("data", (chunk) => {
           output_truncated: false,
           completion_status: "unknown",
         },
-      });
-      expect(exited.error.partialObservation).toMatchObject({
         subject: {
           identity: {
             kind: "session",
@@ -1120,18 +758,6 @@ process.stdin.on("data", (chunk) => {
         parameters: {
           command: "second command",
           session_id: started.value.session_id,
-        },
-        normalized_result: {
-          command: "second command",
-          records: [
-            "~second-command-partial",
-            "@target-partial",
-            "@target-tail",
-            "&log-partial",
-            "&log-tail",
-            "~second-command-tail",
-          ],
-          completion_status: "unknown",
         },
         raw_result: null,
         limitations: expect.arrayContaining([
@@ -1147,52 +773,18 @@ process.stdin.on("data", (chunk) => {
   },
 );
 
-it
-  .skipIf(process.platform === "win32")
-  .each(["running", "late-queued"] as const)(
+posixIt.each(["running", "late-queued"] as const)(
   "records the GDB cleanup failure once when a %s command is cancelled",
   async (stage) => {
-    directory = await mkdtemp(
-      join(tmpdir(), "rea-gdb-cancel-cleanup-failure-"),
+    const { provider } = await writeFakeGdb(
+      ACCEPT_STARTUP,
+      () => "setTimeout(() => process.exit(0), 250);",
     );
-    const provider = join(directory, "fake-gdb-cancel-cleanup-failure.mjs");
-    await writeFile(
-      provider,
-      `#!${process.execPath}
-${fakeGdbStartupPreamble}
-process.stdout.write("(gdb)\\n");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const boundary = input.indexOf("\\n");
-    if (boundary < 0) break;
-    const line = input.slice(0, boundary); input = input.slice(boundary + 1);
-    const match = /^(\\d+)/.exec(line); if (!match) continue;
-    if (line.includes("auto-load off")) process.stdout.write(match[1] + "^done\\n");
-  }
-});
-setTimeout(() => process.exit(0), 250);
-`,
-    );
-    await chmod(provider, 0o700);
-    const manager = createGdbManagerForInjectedPlatform({
-      environment: { REA_GDB_COMMAND: provider },
-      stopProcess: async () => ({
-        status: "incomplete",
-        code: "stop-failed",
-        reason: "simulated debugger cleanup failure",
-      }),
+    const manager = managedGdb(provider, {
+      stopProcess: incompleteStop("simulated debugger cleanup failure"),
     });
-    managers.push(manager);
-    const started = await manager.start();
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    const controller = new AbortController();
-    controller.signal.addEventListener("abort", (event) => {
-      event.stopImmediatePropagation();
-    });
+    const started = await expectGdbSessionStarted(manager);
+    const controller = unstoppableAbort();
     const reason = { stage };
     const retained = vi.spyOn(
       OwnedDebuggerSessionRegistry.prototype,

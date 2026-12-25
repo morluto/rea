@@ -36,6 +36,7 @@ import type { BeamService } from "../application/erlang/BeamService.js";
 import type { EvmInterfaceService } from "../application/evm/EvmInterfaceService.js";
 import type { SolidityAbiPayloadService } from "../application/evm/SolidityAbiPayloadService.js";
 import type { SolidityMetadataBindingService } from "../application/evm/SolidityMetadataBindingService.js";
+import type { SoliditySourceMapService } from "../application/evm/SoliditySourceMapService.js";
 import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { GpuCodeObjectsService } from "../application/gpu/GpuCodeObjectsService.js";
 import type { Il2cppMetadataService } from "../application/il2cpp/Il2cppMetadataService.js";
@@ -229,6 +230,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<GpuCodeObjectsService>,
+  soliditySourceMap: ((service) => ({
+    map_solidity_source: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<SoliditySourceMapService>,
   solidityMetadata: ((service) => ({
     verify_solidity_metadata: {
       admission: "application",
@@ -325,7 +332,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   })) satisfies Bind<Pick<WasmArtifactService, "inspect">>,
   apkSignature: ((service, retention) => ({
     inspect_apk_signature: {
-      admission: "sdk",
+      admission: "application",
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<Pick<ApkSignatureService, "inspect">>,

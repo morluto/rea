@@ -266,6 +266,7 @@ export const ENTRY_FILES = Object.freeze(
       evm: [
         "SolidityAbiPayloadProvider.ts",
         "SolidityMetadataBindingProvider.ts",
+        "SoliditySourceMapProvider.ts",
         "EvmoleInterfaceProvider.ts",
         "EvmoleProviderIdentity.ts",
       ],

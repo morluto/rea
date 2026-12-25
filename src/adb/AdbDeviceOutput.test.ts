@@ -392,12 +392,16 @@ describe("ADB device states", () => {
       "List of devices attached",
       "emulator-5556          offline transport_id:2",
       "HT84L0240512           unauthorized usb:1-2 transport_id:3",
+      "serial-rescue          rescue transport_id:4",
+      "serial-detached        detached transport_id:5",
       "",
     ].join("\n");
     const { devices } = parseAdbDevicesOutput(output);
     expect(devices.map((device) => [device.serial, device.state])).toEqual([
       ["emulator-5556", "offline"],
       ["HT84L0240512", "unauthorized"],
+      ["serial-rescue", "rescue"],
+      ["serial-detached", "detached"],
     ]);
   });
 

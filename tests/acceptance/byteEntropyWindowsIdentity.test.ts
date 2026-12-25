@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { realpath, writeFile } from "node:fs/promises";
@@ -8,7 +7,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { ByteEntropyService } from "../../src/application/binaryDiagnostics/ByteEntropyService.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 describe.skipIf(process.platform !== "win32")(
   "Windows selected-file spelling",
@@ -26,14 +25,10 @@ describe.skipIf(process.platform !== "win32")(
           throw new Error("No analysis provider should start");
         });
         const server = createServer({ kind: "session", session });
-        const client = new Client(
-          { name: "entropy-case", version: "1" },
-          { jsonSchemaValidator: createMcpSchemaValidation() },
-        );
-        const [clientTransport, serverTransport] =
-          InMemoryTransport.createLinkedPair();
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
+        const client = await linkFixtureClient(server, {
+          name: "entropy-case",
+          version: "1",
+        });
         try {
           const ids = new Set<string>();
           for (const spelling of [

@@ -1355,7 +1355,8 @@ complete observation.
   metaclass objects and successfully decoded objects.
   A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
   layout from the Swift metadata initializer at load. In such a class, an ivar
-  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  whose offset is stored as 0, or is held in zero-fill memory such as
+  `__DATA,__common`, has a null `offset`. An ivar with a stored size of 0
   has a null `size`, `alignment` and `type_encoding`. Either row is partial with
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record

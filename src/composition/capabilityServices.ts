@@ -34,6 +34,7 @@ import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
 import { createSolidityAbiPayloadService } from "./solidityAbiPayload.js";
 import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
+import { createSoliditySourceMapService } from "./soliditySourceMap.js";
 import {
   evmHostSupported,
   evmLimiterAvailability,
@@ -314,6 +315,7 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  soliditySourceMap: service(() => createSoliditySourceMapService()),
   solidityAbiPayload: service(() => createSolidityAbiPayloadService()),
   solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(

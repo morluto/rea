@@ -7,6 +7,8 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { SolidityAbiPayloadService } from "../application/evm/SolidityAbiPayloadService.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { decodeSolidityAbiPayloadInputSchema } from "../domain/evm/solidityAbiPayload.js";
+import { SOLIDITY_ABI_PAYLOAD_PROVIDER } from "../domain/investigationProviders.js";
+import { ok } from "../domain/result.js";
 import { SolidityAbiPayloadProvider } from "./SolidityAbiPayloadProvider.js";
 
 const ABI = JSON.stringify({
@@ -99,6 +101,33 @@ describe("decode_solidity_abi_payload", () => {
     } finally {
       await service.close();
     }
+  });
+
+  it("rejects return data Evidence for a different selected function", async () => {
+    const input = {
+      ...(await files(ABI, `0x${"7".padStart(64, "0")}`)),
+      role: "return_data" as const,
+      function: "balanceOf(address)",
+    };
+    const decoded = await decode(input);
+    if (!decoded.ok) throw decoded.error;
+    const service = new SolidityAbiPayloadService({
+      identity: SOLIDITY_ABI_PAYLOAD_PROVIDER,
+      inspect: async () => ok(decoded.value),
+    });
+
+    expect(await service.inspect(input)).toMatchObject({
+      ok: true,
+      value: {
+        normalized_result: { candidates: [{ signature: "balanceOf(address)" }] },
+      },
+    });
+    expect(
+      await service.inspect({ ...input, function: "totalSupply()" }),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError" },
+    });
   });
 
   it.each([

@@ -64,6 +64,21 @@ is still available. Pass `details.reported_limits.agent_budget.next.arguments`
 to `inspect_analysis_view` to read it without repeating the operation. See
 [agent result budget](limits-and-recovery.md#agent-result-budget).
 
+Clients that cache repeated metadata can opt in per `tools/call` with the
+default output schema profile (`off`). From a complete record with a non-null
+`analysis_profile`, cache the object containing `analysis_profile`,
+`provider_selection` (if present), and `limitations`. Send its lowercase
+hex SHA-256 digest over RFC 8785 canonical JSON in
+`params._meta["rea.tools/known-metadata"]`. Cache by tool when alternating
+operations with different limitations.
+
+On an exact match, a retained inline result can replace those fields with
+`session_metadata_ref` in both representations. Restore the cached fields and
+remove the reference before using the record as Evidence. Read
+`rea://evidence/{evidence_id}` for the complete record if the cache was lost.
+Omit the digest to disable references. A mismatch, explicit `detail`,
+advertised output schemas, summaries and errors keep their usual delivery.
+
 `compare_artifacts` does not need that Evidence sent back. Name each side once
 with a source that `inspect_analysis_view` also accepts:
 `{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
@@ -1049,6 +1064,14 @@ and report the unavailable XML. See
 [offline Windows event logs](../guides/data/evtx-archives.md) for coverage,
 record paging, and resource limits.
 
+## Saved .NET trace events
+
+Call `inspect_nettrace` with a local `.nettrace` file. The reader lists the
+recorded events and their providers, and reports events the recorder dropped.
+It does not decode payloads or contact a running process. See
+[saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
+loss and coverage.
+
 ## Retained application Evidence inputs
 
 `analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,
@@ -1778,6 +1801,14 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 `verified` with launcher PID, parent PID, process group, and descendants observed
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
+
+`binary_session.analysis_activity` reports admitted Ghidra and Hopper queue
+requests. For a busy provider, `active` gives the bridge request ID, operation,
+elapsed milliseconds and caller state. `queued_requests` counts other requests
+waiting behind it. A cancelled Ghidra caller can remain visible until its
+request and cancellation cleanup settle. Check the session again before
+retrying. An idle queue says nothing about startup or shutdown. A session with
+no reporting provider shows `not_observed`.
 
 An open target can outlive its Ghidra Program. When cancelling an active
 request forces a reset, both `binary_session` details include
@@ -2587,7 +2618,9 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`) and ActionScript blocks (`swf-script`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`), SWF shapes (`swf-shape`),
+Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
@@ -2878,9 +2911,13 @@ The preview's `loaded_count` reports the tools already available on the connecti
 Call the discovery tool again with the exact names of the tools you want to
 load. A normal search loads the matching page in one call.
 
-Search ranks tools that match all words first, then partial matches by matched
-word count, name matches, and canonical name; try fewer or different keywords
-when no word matches.
+Search accepts the MCP name or the CLI spelling. For example, a query of
+`inspect-artifact` ranks `inspect_artifact` ahead of longer names containing it.
+Use the MCP name in `names` to load an exact selection.
+
+Search ranks by the number of matching words, then by a full name match for
+a single word, the number of words matching the name, and the canonical name.
+Try fewer or different keywords when no word matches.
 Both reply representations must fit the configured response budget before any
 tools load. An oversized page returns a resource constraint; reduce `limit` or
 request fewer exact names and retry. Input schemas are retained in full within

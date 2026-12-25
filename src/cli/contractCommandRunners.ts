@@ -1,4 +1,10 @@
-import { cliOutcomeFromResult } from "../cliLogging.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
+import {
+  cliOutcomeFromProjection,
+  CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
+} from "../cliLogging.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import type { Logger } from "pino";
 
@@ -108,7 +114,7 @@ export const inspectWithService =
       context.operation,
       context.signal,
       spellings.others,
-    ).then(cliOutcomeFromResult);
+    ).then(cliOutcomeFromProjection);
   };
 
 export const runOnSessionTarget =
@@ -137,7 +143,7 @@ export const runOnSessionTarget =
           signal,
           openBinaryTargetSelection(opening),
         ));
-    if (delivery === undefined) return cliOutcomeFromResult(result);
+    if (delivery === undefined) return directAnalysisOutcome(result);
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
@@ -196,14 +202,14 @@ export const runDirectOnTarget =
           : {}),
       },
     );
-    if (delivery === undefined) return cliOutcomeFromResult(result);
+    if (delivery === undefined) return directAnalysisOutcome(result);
     if (
       options.requireSourceEvidence === true &&
       result.ok &&
       evidenceOutput !== undefined &&
       result.sourceEvidence === undefined
     )
-      return projectAnalysisError(
+      return cliFailureOutcome(
         new AnalysisOutputError(
           operation,
           "The CLI session did not return its source Evidence.",
@@ -239,25 +245,24 @@ export const runOnEvidenceTargets =
       throw new Error(`${operation} declares no Evidence targets`);
     const parameters = context.opening as Readonly<Record<string, JsonValue>>;
     const sources: Record<string, Evidence> = {};
-    const retainSources = (failure: AnalysisError) => {
+    const failureOutcome = (failure: AnalysisError, sourceKey?: string) => {
       for (const [field, evidence] of Object.entries(sources))
         failure.retainArgumentObservation(field, evidence);
-      return failure;
+      const projection = projectAnalysisError(failure, "invocation");
+      return cliAnalysisFailure(
+        sourceKey === undefined
+          ? projection
+          : projectCliInputFields(projection, {
+              operation: evidenceTargets.source,
+              fields: { path: sourceKey },
+              flags: evidenceTargets.sourceFlags,
+            }),
+        "Analysis failed",
+      );
     };
     for (const { field, key, target } of evidenceTargets.targets) {
       const source = await runSource(target, parameters, signal);
-      if (!source.ok)
-        return projectCliInputFields(
-          {
-            error: "Analysis failed",
-            ...projectAnalysisError(retainSources(source.error), "invocation"),
-          },
-          {
-            operation: evidenceTargets.source,
-            fields: { path: key },
-            flags: evidenceTargets.sourceFlags,
-          },
-        );
+      if (!source.ok) return failureOutcome(source.error, key);
       sources[field] = source.value;
     }
     const result = finalizedResult(
@@ -288,11 +293,9 @@ export const runOnEvidenceTargets =
         },
       ),
     );
-    if (result.ok) return result.value;
-    return {
-      error: "Analysis failed",
-      ...projectAnalysisError(retainSources(result.error), "invocation"),
-    };
+    return result.ok
+      ? new CliOutcome(result.value)
+      : failureOutcome(result.error);
   };
 
 export const analyzeWithService =
@@ -307,7 +310,7 @@ export const analyzeWithService =
       providerId,
       context.operation,
       context.signal,
-    ).then(cliOutcomeFromResult);
+    ).then(cliOutcomeFromProjection);
   };
 
 export const deliverWithService =

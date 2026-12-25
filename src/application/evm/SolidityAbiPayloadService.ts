@@ -30,14 +30,21 @@ export class SolidityAbiPayloadService {
         outputSchema: solidityAbiPayloadSchema,
         provider: this.provider,
         invalidOutputMessage:
-          "ABI payload decoding returned malformed output or changed file identity.",
+          "ABI payload decoding returned malformed output or changed the selected files or function.",
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.encoding === input.encoding &&
           report.artifact.bytes <= input.max_file_bytes &&
           report.payload.role === input.role &&
           report.abi.path === input.abi_path &&
-          report.abi.bytes <= input.max_abi_bytes,
+          report.abi.bytes <= input.max_abi_bytes &&
+          (input.role !== "return_data" ||
+            (report.candidates.length > 0 &&
+              report.candidates.every(
+                (candidate) =>
+                  candidate.kind === "function" &&
+                  candidate.signature === input.function,
+              ))),
         buildEvidence: (report, identity, parameters) =>
           createEvidence(
             {
