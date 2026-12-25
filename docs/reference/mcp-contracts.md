@@ -107,8 +107,10 @@ A client that supports resources can read the complete JSON in one
 `resources/read` call. Use the `complete-evidence` link or
 `rea://evidence/<evidence_id>`. The content matches the joined
 `evidence-json` pages. When the connection budget prevents a complete read,
-use the `inspect_analysis_view` call in `error.data.next`. To save Evidence
-locally, use `export_evidence_bundle`.
+`error.data.next` identifies the available recovery. Use the supplied
+`inspect_analysis_view` arguments to page the record, or supply a destination
+path when it names `export_evidence_bundle`. If the catalog exposes neither
+tool, the error omits `next` and the record remains retained in the session.
 
 For a file-backed bundle, import it once if the tool is available and the
 whole bundle belongs in the investigation. Then page the record by retained
@@ -477,6 +479,16 @@ unknown does not imply references were truncated.
 Malformed provider replies return `unreadable_output` for
 `resolve_containing_procedure` before successful-result projection;
 cancellation and incomplete cleanup remain errors.
+
+In a Mach-O target, code does not refer to the text of an Objective-C `@"literal"`
+directly. It refers to a CFString record in `__cfstring`, and that record points
+to the text. When a reference to a matched string comes from data outside every
+procedure, `trace_feature` reads the bytes around it. If they form a CFString
+record, the trace also lists the references to that record. These rows keep the
+string as `target_address` and add
+`via: {kind: "cfstring", record_address}`; direct references have no `via`.
+`xrefs` still lists only references to the address it is given. If the provider
+cannot read bytes, a residual unknown says that such uses are not listed.
 
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
@@ -2632,6 +2644,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
+SWF audio streams (`swf-sound-stream`),
 SWF shapes (`swf-shape`), SWF images (`swf-image`),
 SWF opacity data (`swf-image-alpha`),
 Unix ar members (`ar-entry`),

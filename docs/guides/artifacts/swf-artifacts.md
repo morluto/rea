@@ -610,6 +610,11 @@ calls the method named by ABC pool entry 1. The two strings retain the
 namespace URI and local name, even if either contains a dot. The URI
 does not identify a package or establish the type of `map`.
 
+For a private name, `AVM2.getlex(AVM2.privateName(2, 3, "_amount"))`
+looks up multiname 2 with private namespace 3 and local name `_amount`.
+The namespace index matters because two private namespaces in one ABC
+block can have the same URI. Compare these indexes within that block.
+
 When the receiver comes from a scope search, both operations must use
 the same multiname index. For example,
 `AVM2.callproperty(AVM2.findpropstrict(1), 1, "Number", value)` keeps
@@ -871,6 +876,10 @@ as `AVM2.coerce(value, model.Item)` records the bytecode operation. A failed
 type check can throw, so replacing it with `value as model.Item` would change
 the behavior.
 
+A compiler can place file, line or local debug records before the first
+case or between a return and the next case. REA checks each record up to
+the case target. A target inside a record is malformed.
+
 A `lookupswitch` can produce a `switch` when an arm returns, throws,
 falls through or jumps to a shared exit after the last arm. A jump appears as
 `break` only at the end of an arm with an empty operand stack. The reader
@@ -905,6 +914,12 @@ A guard or nested case that jumps directly to the test can use `continue`
 to skip the statements between the switch and the test. A final case can
 do this when an earlier case identifies the next instruction as the switch
 exit. The listing resumes the enclosing case there.
+
+If a jump leaves the loop as well as the switch, the listing names
+the loop. For example, `break loop4;` exits the loop whose bytecode
+label is at offset 4. A plain `break;` in the same case exits only the
+switch. The reader checks that the loop's conditional back edge ends
+exactly at the labeled break's target.
 A case can have a loop of its own. The loop body and test must both fit
 before the next case or shared exit, and the test must branch back to
 the loop's label.
@@ -969,6 +984,11 @@ solid or gradient paint. Matching endpoints can stay open. A stroke
 with scaling disabled on both axes uses a fixed width in pixels.
 Different caps at opposite ends, pixel hinting and scaling on just one
 axis require the raw shape.
+
+A new [style table](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=129)
+starts a drawing layer. REA draws each layer's fills before its strokes.
+A fill in a later layer can cover a stroke in an earlier one.
+
 For linear and radial gradients, REA maps the
 [gradient square](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=136)
 through the shape's matrix. `DefineShape4` can also specify a focal point,
@@ -981,7 +1001,7 @@ For a shape that needs another paint style, has incomplete geometry or
 exceeds a limit, extract `shapes/1.bin` instead. It contains the complete
 tag payload, starting with the character ID. The `conversion` field reports
 `unsupported`, `malformed` or `limited` respectively. Styles and records
-share a separate `tag_count` allowance across shapes. Generated SVGs and WAVs
+share a separate `tag_count` allowance across shapes. Generated SVGs, WAVs and joined MP3 streams
 share the media allowance described below.
 
 For a limited shape, `conversion_limits` lists each control that blocked
@@ -1032,9 +1052,24 @@ media in an uncompressed FWS movie gets a physical `source_location`.
 
 ### Extract streaming audio
 
+For a combined file, artifact comparison checks the header code, sprite ID,
+format, rate code, sample size, channels, samples per block, latency, first
+and last frames, block count and total sample count.
+
 For each block, artifact comparison checks the header code, sprite ID,
 frame, format, rate code, sample size, channels, samples per block,
 latency, sample count and seek count. Offsets can differ.
+
+For MP3, `audio/streams/1.mp3` contains the stream's stored frames in order.
+The file omits SWF block headers. It does not apply seek counts, insert
+silence for missing blocks or mix sprite audio. Its `source_location` is
+null. A short MP3 prefix, duplicate block in a frame or empty stream
+prevents assembly. The reader still exposes the blocks it kept.
+
+If a combined file exceeds the shared media allowance, check
+`conversion_limits` on its first block for the minimum needed. Individual
+blocks remain available. Event sounds use the allowance first, followed
+by combined streams in header order and then shapes.
 
 Select `audio/streams/1/3.bin` to extract the first stream's block for
 frame 3. The first number counts readable

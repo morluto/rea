@@ -343,7 +343,11 @@ export const readPickleFile = async (
         throw truncatedInput(
           MODEL_FORMAT,
           `Legacy storage ${key} element count at file offset ${String(position)} is truncated`,
-          { offset: position },
+          {
+            offset: position,
+            field: "storage_count",
+            extent: { availableBytes: size - position, requiredBytes: 8 },
+          },
         );
       const countBytes = await prefix.readAt(position, 8);
       const elements = new BinaryReader(countBytes, true, MODEL_FORMAT).word(
@@ -360,12 +364,24 @@ export const readPickleFile = async (
           { offset: position },
         );
       const bytes = elements * BigInt(itemsize);
-      const end = BigInt(position) + 8n + bytes;
+      const recordBytes = 8n + bytes;
+      const end = BigInt(position) + recordBytes;
       if (end > BigInt(size))
         throw truncatedInput(
           MODEL_FORMAT,
           `Legacy storage ${key} at file offset ${String(position)} extends past the end of the file`,
-          { offset: position },
+          {
+            offset: position,
+            field: "storage_record",
+            ...(recordBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? {
+                  extent: {
+                    availableBytes: size - position,
+                    requiredBytes: Number(recordBytes),
+                  },
+                }
+              : {}),
+          },
         );
       records.set(key, {
         record: null,
