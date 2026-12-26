@@ -355,6 +355,8 @@
 
 - Keep the seed document in its desktop entry's file slot when exporting a replay launcher.
 
+- Stop encoding environment replay replies when the MCP caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Mach-O slice selection reports the file offset and available and required command bytes for truncated chained-fixups, dyld-info and dependency commands.
 
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
