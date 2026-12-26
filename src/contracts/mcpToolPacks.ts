@@ -22,6 +22,11 @@ export const MCP_TOOL_PACKS = [
     label: "Review saved results",
     families: ["application", "session"],
   },
+  {
+    id: "files",
+    label: "Files and archives",
+    families: ["artifact", "session"],
+  },
   { id: "all", label: "All current tools", families: TOOL_FAMILY_IDS },
 ] as const satisfies readonly {
   id: string;
