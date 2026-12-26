@@ -252,7 +252,7 @@ cliTest(
     );
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
-    for (const maximum of [undefined, 8192]) {
+    for (const maximum of [undefined, 268435456, 8192]) {
       const input = {
         path,
         ...(maximum === undefined ? {} : { max_file_bytes: maximum }),

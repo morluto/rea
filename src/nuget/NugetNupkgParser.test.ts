@@ -1050,6 +1050,7 @@ it("reads each nuspec field in the namespaces NuGet accepts for it", async () =>
         <ext:repository type="git" url="https://example.invalid/extension" />
         <repository type="git" url="https://example.invalid/declared" />
         <ext:authors>Alice</ext:authors><authors>Second author</authors>
+        <ext:description>First description.</ext:description><description>Second description.</description>
         <dependencies>
           <ext:group targetFramework="net8.0"><ext:dependency id="Extension" /></ext:group>
           <dependency id="Declared" version="1.0" />
@@ -1058,7 +1059,12 @@ it("reads each nuspec field in the namespaces NuGet accepts for it", async () =>
     </package>`,
   });
   expect(await parseFixture(bytes)).toMatchObject({
-    identity: { id: "Demo.Package", version: "1.2.3", authors: "Alice" },
+    identity: {
+      id: "Demo.Package",
+      version: "1.2.3",
+      authors: "Alice",
+      description: "First description.",
+    },
     license: { type: "expression", value: "MIT" },
     repository: { url: "https://example.invalid/declared" },
     dependency_groups: [
