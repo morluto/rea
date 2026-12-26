@@ -470,18 +470,22 @@ const classifyRootFormat = async (
   const chunk = Buffer.alloc(64 * 1024);
   while (probe.length < probe.limit) {
     abortIfNeeded(signal);
-    const read = await handle.read(
-      chunk,
-      0,
-      Math.min(chunk.length, probe.limit - probe.length),
-      probe.length,
-    );
+    const wanted = Math.min(chunk.length, probe.limit - probe.length);
+    const read = await handle.read(chunk, 0, wanted, probe.length);
     abortIfNeeded(signal);
     if (read.bytesRead === 0) break;
+    if (
+      !Number.isSafeInteger(read.bytesRead) ||
+      read.bytesRead < 0 ||
+      read.bytesRead > wanted
+    )
+      throw new ArtifactReaderFailure(
+        "io",
+        `Root artifact descriptor returned an invalid byte count: ${path}`,
+      );
     probe.write(chunk.subarray(0, read.bytesRead));
   }
   const archiveBytes = (await handle.stat()).size;
-  const evidence = probe.finish(archiveBytes);
   abortIfNeeded(signal);
   try {
     await assertStableRegularFileIdentity(handle, path, source.initial, {
@@ -497,6 +501,13 @@ const classifyRootFormat = async (
       );
     throw artifactOperationCause(cause);
   }
+  if (probe.length < Math.min(probe.limit, archiveBytes))
+    throw new ArtifactReaderFailure(
+      "integrity",
+      `Root artifact read ended before the admitted file size: ${path}`,
+      { integrityCheck: "read-coverage" },
+    );
+  const evidence = probe.finish(archiveBytes);
   const read = createCachedPrefixReader(
     handle,
     evidence.prefix,
