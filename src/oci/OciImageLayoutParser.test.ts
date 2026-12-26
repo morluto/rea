@@ -2399,6 +2399,14 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
     },
   ],
   [
+    "a rootfs type other than layers",
+    (document) => {
+      document.rootfs = { type: "overlayfs", diff_ids: ["sha256:kept"] };
+    },
+    ['rootfs.type "overlayfs" is not "layers"; its diff IDs are not modeled.'],
+    { user: "nobody", rootfs_diff_ids: [] },
+  ],
+  [
     "malformed leaf fields",
     (document) => {
       document.created = 7;
