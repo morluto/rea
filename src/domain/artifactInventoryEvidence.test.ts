@@ -203,6 +203,20 @@ it("keeps the supplied sealed inventory Evidence as the inspection's substep and
   expect(kept).toEqual(sealed);
 });
 
+it("derives the inspection from the authenticated inventory when a different parsed page is supplied", () => {
+  const sealed = immutableEvidence(inventoryEvidence);
+  const inventory = artifactInventoryResultSchema.parse(
+    sealed.normalized_result,
+  );
+  const different = {
+    ...inventory,
+    manifest: { ...inventory.manifest, root_format: "unknown" as const },
+  };
+  expect(
+    createArtifactInspection(sealed, undefined, undefined, different),
+  ).toEqual(createArtifactInspection(sealed));
+});
+
 it("retains the authenticated parent's nested facts without a second inventory copy", () => {
   const owned = freezeJsonSnapshot(createArtifactInspection(inventoryEvidence));
   const parsed = parseArtifactInspectionInventoryResult(owned, target);
@@ -319,13 +333,14 @@ it("assembles shuffled inventory pages in path and duplicate ordinal order", () 
   const shuffled = [lastDuplicate, firstDuplicate, middle];
   const firstPage = page(shuffled, true);
   const secondPage = page([last, first, root], false);
-
-  expect(
-    parseArtifactInventoryEvidence([firstPage, secondPage]).inventory,
-  ).toMatchObject({
-    complete: true,
-    occurrences,
-  });
+  const single = immutableEvidence(
+    page([...shuffled, last, first, root], true),
+  );
+  const merged = parseArtifactInventoryEvidence([firstPage, secondPage]);
+  expect(merged.inventory).toMatchObject({ complete: true, occurrences });
+  expect(parseArtifactInventoryEvidence(single).inventory).toEqual(
+    merged.inventory,
+  );
   expect(firstPage.normalized_result).toMatchObject({ occurrences: shuffled });
 });
 
@@ -364,6 +379,38 @@ it("keeps a commitment failure discovered across individually incomplete pages a
   expect(() => parseArtifactInventoryEvidence([nodes, occurrences])).toThrow(
     EvidenceIntegrityError,
   );
+});
+
+it("checks the identity of edges whose occurrences appear on a partial page", () => {
+  const original = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  const edge = {
+    edge_id: `edge_${"f".repeat(64)}`,
+    ordinal: 0,
+    parent_artifact_id: original.manifest.root_artifact_id,
+    relation: "contains" as const,
+    occurrence_id: original.occurrences[0]!.occurrence_id,
+    producer: null,
+  };
+  const page = (occurrences: typeof original.occurrences) =>
+    createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...original,
+        manifest: { ...original.manifest, edge_count: 1 },
+        nodes: [],
+        occurrences,
+        edges: [edge],
+      },
+    });
+  expect(parseArtifactInventoryEvidence(page([])).inventory.complete).toBe(
+    false,
+  );
+  expect(() =>
+    parseArtifactInventoryEvidence(page(original.occurrences)),
+  ).toThrow("Artifact edge ID does not match its identity");
 });
 
 it("reports incompatible independently valid manifests as caller composition", () => {
@@ -442,5 +489,56 @@ it.each(
         mode === "single" ? page([0, 1]) : [first, second],
       ),
     ).toThrow(EvidenceIntegrityError);
+  },
+);
+
+it.each([{}, { reconstruction: null, abc: null, button: null }])(
+  "preserves the graph commitment of SWF scripts saved without timeline metadata %j",
+  (fields) => {
+    const inventory = artifactInventoryResultSchema.parse(
+      inventoryEvidence.normalized_result,
+    );
+    const occurrences = inventory.occurrences.map((row) => ({
+      ...row,
+      format_metadata: {
+        kind: "swf-script" as const,
+        tag_code: 12 as const,
+        normalized_tag_offset: 16,
+        normalized_payload_offset: 18,
+        init_sprite_id: null,
+        abc_flags: null,
+        abc_name: null,
+        ...fields,
+      },
+    }));
+    const digest = artifactGraphDigest({
+      nodes: inventory.nodes,
+      occurrences,
+      edges: inventory.edges,
+      contradictions: inventory.integrity_contradictions,
+    });
+    const carrier = createEvidence(
+      fileSubjectTarget(target),
+      inventoryEvidence.provider,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: {
+          ...inventory,
+          occurrences,
+          manifest: {
+            ...inventory.manifest,
+            graph_sha256: digest,
+            manifest_id: artifactManifestId(
+              inventory.manifest.root_artifact_id,
+              digest,
+            ),
+          },
+        },
+      },
+    );
+    expect(
+      parseArtifactInventoryEvidence(carrier).inventory.occurrences,
+    ).toEqual(occurrences);
   },
 );

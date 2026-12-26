@@ -1,7 +1,8 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { join, resolve } from "node:path";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { createCli, closeCliResources } from "../../../src/cli.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import {
@@ -16,30 +17,86 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import * as guidanceAccess from "../../../src/application/GuidanceAccess.js";
+import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 
 afterAll(async () => closeCliResources());
 
-const run = async (arguments_: string[]) => {
-  const cli = createCli({});
-  let stdout = "";
-  let exitCode = 0;
-  const previousExitCode = process.exitCode;
-  process.exitCode = 0;
-  try {
-    await cli.serve([...arguments_, "--json"], {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
+mcpTest(
+  "stops a cold guidance search when the MCP client cancels",
+  async ({ mcp }) => {
+    const server = new EvidenceMcpServer(
+      { name: "guidance-cancellation", version: "1" },
+      { capabilities: { tools: { listChanged: true } } },
+      undefined,
+      new ToolResultDelivery(1024 * 1024),
+    );
+    const resources = new ArtifactResourceScope();
+    registerServiceTools(
+      server,
+      { guidance: resources },
+      {
+        logger: silentLogger,
+        withAdmittedAnalysis: () =>
+          Promise.reject(new Error("guidance entered analysis admission")),
       },
-      stdout: (chunk) => {
-        stdout += chunk;
-      },
+    );
+    const client = await mcp.connect(server);
+    const gate = phaseGate();
+    const controller = new AbortController();
+    const reason = new Error("cancel cold guidance search");
+    const paths: string[] = [];
+    const search = vi
+      .spyOn(guidanceAccess, "searchGuidance")
+      .mockImplementationOnce((input, owner, signal) =>
+        guidanceAccess.searchGuidanceWithReader(
+          input,
+          async (path) => {
+            paths.push(path);
+            if (path === MANAGED_SKILL_FILES[1]) await gate.hold();
+            return "# needle";
+          },
+          owner,
+          signal,
+        ),
+      );
+    onTestFinished(async () => {
+      search.mockRestore();
+      gate.release();
+      await resources.close();
     });
-    return { exitCode: process.exitCode || exitCode, stdout };
-  } finally {
-    process.exitCode = previousExitCode ?? 0;
-  }
-};
+
+    const request = { name: "search_guidance", arguments: { query: "needle" } };
+    const pending = client.callTool(request, { signal: controller.signal });
+    await gate.reached(pending, "second guide read in MCP search");
+    controller.abort(reason);
+    await expect(pending).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const received = search.mock.calls[0]?.[2];
+    expect(received).toBeDefined();
+    if (received !== undefined && !received.aborted)
+      await new Promise<void>((resolve) => {
+        received.addEventListener("abort", () => resolve(), { once: true });
+      });
+    gate.release();
+    const completed = search.mock.results[0];
+    if (completed?.type !== "return")
+      throw new Error("Expected the search result");
+    await expect(completed.value).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", operation: "search_guidance" },
+    });
+    expect(paths).toEqual(MANAGED_SKILL_FILES.slice(0, 2));
+    expect(resources.hasPending).toBe(false);
+    await expect(client.ping()).resolves.toEqual({});
+  },
+);
+
+const run = (arguments_: readonly string[]) =>
+  serveInProcessCli(createCli({}), [...arguments_, "--json"]);
 
 it("searches and reads packaged guidance through the provider-free CLI", async () => {
   const found = await run(["guidance", "--query", "exact JavaScript module"]);

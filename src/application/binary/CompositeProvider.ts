@@ -273,6 +273,10 @@ export class CompositeProvider implements AnalysisProvider {
           .sort((left, right) =>
             compareUnicodeCodePoints(left.provider.id, right.provider.id),
           ),
+      pendingCommandStops: () =>
+        [...clients.values()].flatMap(
+          (client) => client.pendingCommandStops?.() ?? [],
+        ),
       reuseReadiness: () => {
         if (closed) return "blocked";
         const states = [...clients.values()].map(

@@ -1,5 +1,3 @@
-import { rm } from "node:fs/promises";
-
 import { expect, it, vi } from "vitest";
 
 import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
@@ -56,62 +54,58 @@ const registerOwnedRizinCommandOutcomeTests = (options: {
   ] as const)(
     "maps an owned command %s into provider Evidence",
     async (_name, snapshot, completion, exitCode, outputTruncated) => {
-      const { directory, path } = await createArtifact();
+      const { path } = await createArtifact();
       const runOwned = vi.fn(async () => snapshot);
       const service = new TestReverseEngineeringService({
         runOwned,
         environment: { REA_RIZIN_COMMAND: "rizin-test" },
       });
 
-      try {
-        const result = await service.executeRizinCommand({
-          path,
-          command: "iI",
-        });
-        expect(runOwned).toHaveBeenCalledOnce();
-        expect(runOwned).toHaveBeenCalledWith(
-          expect.objectContaining({
-            command: "rizin-test",
-            arguments: expect.arrayContaining(["-q", "-c", "iI"]),
-            expectedCommand: null,
-            env: expect.objectContaining({ REA_RIZIN_COMMAND: "rizin-test" }),
-            hostEnvironment: {},
-            ...(options.sweepTokenOwnedProcesses
-              ? { sweepTokenOwnedProcesses: true }
-              : {}),
-          }),
-          {
-            timeoutMs: 120_000,
-            diagnosticBytes: 16 * 1024 * 1024,
-            acceptNonZeroExit: true,
+      const result = await service.executeRizinCommand({
+        path,
+        command: "iI",
+      });
+      expect(runOwned).toHaveBeenCalledOnce();
+      expect(runOwned).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: "rizin-test",
+          arguments: expect.arrayContaining(["-q", "-c", "iI"]),
+          expectedCommand: null,
+          env: expect.objectContaining({ REA_RIZIN_COMMAND: "rizin-test" }),
+          hostEnvironment: {},
+          ...(options.sweepTokenOwnedProcesses
+            ? { sweepTokenOwnedProcesses: true }
+            : {}),
+        }),
+        {
+          timeoutMs: 120_000,
+          diagnosticBytes: 16 * 1024 * 1024,
+          acceptNonZeroExit: true,
+        },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          normalized_result: {
+            stdout: "captured owned output",
+            completion_status: completion,
+            exit_code: exitCode,
+            output_truncated: outputTruncated,
           },
-          { signal: expect.any(AbortSignal) },
-        );
-        expect(result).toMatchObject({
-          ok: true,
-          value: {
-            normalized_result: {
-              stdout: "captured owned output",
-              completion_status: completion,
-              exit_code: exitCode,
-              output_truncated: outputTruncated,
-            },
-            raw_result: null,
-          },
-        });
-        if (!result.ok) throw new Error("Expected provider Evidence");
-        expect(result.value.parameters).toMatchObject({
-          command: "iI",
-          provider_executable: "rizin-test",
-          command_arguments: expect.arrayContaining(["-q", "-c", "iI"]),
-        });
-        expect(result.value.locations).toContainEqual({
-          kind: "artifact-path",
-          path,
-        });
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
+          raw_result: null,
+        },
+      });
+      if (!result.ok) throw new Error("Expected provider Evidence");
+      expect(result.value.parameters).toMatchObject({
+        command: "iI",
+        provider_executable: "rizin-test",
+        command_arguments: expect.arrayContaining(["-q", "-c", "iI"]),
+      });
+      expect(result.value.locations).toContainEqual({
+        kind: "artifact-path",
+        path,
+      });
     },
   );
 };
@@ -125,7 +119,7 @@ const registerOwnedRizinCommandFailureTests = (): void => {
   ] as const)(
     "maps an owned command %s failure while retaining its snapshot",
     async (reason, expected, mappedCode) => {
-      const { directory, path } = await createArtifact();
+      const { path } = await createArtifact();
       const snapshot = providerSnapshot({
         ...(reason === "process" ? { exitCode: 7 } : {}),
         ...(reason === "output-limit"
@@ -147,53 +141,49 @@ const registerOwnedRizinCommandFailureTests = (): void => {
         },
       });
 
-      try {
-        const result = await service.executeRizinCommand({
-          path,
-          command: "iI",
+      const result = await service.executeRizinCommand({
+        path,
+        command: "iI",
+      });
+      if (expected === "evidence") {
+        expect(result).toMatchObject({
+          ok: true,
+          value: {
+            normalized_result: {
+              stdout: "captured owned output",
+              exit_code: mappedCode === 7 ? 7 : null,
+              completion_status:
+                reason === "output-limit" ? "unknown" : "complete",
+              output_truncated: true,
+            },
+            raw_result: null,
+          },
         });
-        if (expected === "evidence") {
-          expect(result).toMatchObject({
-            ok: true,
-            value: {
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          error: {
+            _tag: expected,
+            partialObservation: {
               normalized_result: {
                 stdout: "captured owned output",
-                exit_code: mappedCode === 7 ? 7 : null,
-                completion_status:
-                  reason === "output-limit" ? "unknown" : "complete",
-                output_truncated: true,
+                exit_code: null,
+                completion_status: "unknown",
+                output_truncated: reason !== "cancelled",
               },
               raw_result: null,
             },
-          });
-        } else {
-          expect(result).toMatchObject({
-            ok: false,
-            error: {
-              _tag: expected,
-              partialObservation: {
-                normalized_result: {
-                  stdout: "captured owned output",
-                  exit_code: null,
-                  completion_status: "unknown",
-                  output_truncated: reason !== "cancelled",
-                },
-                raw_result: null,
-              },
-              ...(reason === "timeout"
-                ? {
-                    cleanup: {
-                      reason: "cleanup pending",
-                      resources: ["run-id", "pid:7"],
-                    },
-                  }
-                : {}),
-            },
-          });
-          if (result.ok) throw new Error("Expected a tagged command failure");
-        }
-      } finally {
-        await rm(directory, { recursive: true, force: true });
+            ...(reason === "timeout"
+              ? {
+                  cleanup: {
+                    reason: "cleanup pending",
+                    resources: ["run-id", "pid:7"],
+                  },
+                }
+              : {}),
+          },
+        });
+        if (result.ok) throw new Error("Expected a tagged command failure");
       }
     },
   );

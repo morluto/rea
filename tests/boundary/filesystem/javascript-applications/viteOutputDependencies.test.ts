@@ -3,10 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import {
-  reconstructJavaScriptFixture,
-  writeFixtureFiles,
-} from "../../../support/javascriptApplicationFixture.js";
+import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
+import { reconstructJavaScriptFixture } from "../../../support/javascriptApplicationScope.js";
 
 const viteBuild = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-vite-output-");

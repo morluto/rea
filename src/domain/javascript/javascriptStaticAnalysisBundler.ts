@@ -1,5 +1,5 @@
 import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticEffectLog.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFile } from "node:child_process";
+import { cpSync, mkdirSync } from "node:fs";
 import {
   cp,
   lstat,
@@ -99,13 +100,15 @@ await mkdir(output);
 const app = join(output, "app");
 await mkdir(app);
 for (const { path } of packed.files) {
-  await mkdir(dirname(join(app, path)), { recursive: true });
-  await cp(join(root, path), join(app, path));
+  const destination = join(app, path);
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(join(root, path), destination);
 }
 for (const { path } of dependencies) {
   const source = join(root, path);
-  await mkdir(dirname(join(app, path)), { recursive: true });
-  await cp(source, join(app, path), {
+  const destination = join(app, path);
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(source, destination, {
     recursive: true,
     dereference: true,
     filter: (item) =>

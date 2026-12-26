@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { apiContractSchema } from "../../domain/apiContract/apiContract.js";
 import { API_CONTRACT_ALIAS_EXPANSIONS_BUDGET } from "../../domain/apiContract/apiContractQuery.js";
@@ -19,15 +20,22 @@ const yamlFixture = new URL(
   import.meta.url,
 );
 
-const importText = async (name: string, text: string, format: string) => {
+const importText = async (
+  name: string,
+  text: string | Uint8Array,
+  format: "openapi-json" | "openapi-yaml",
+) => {
   const root = await createTestTempDirectory("rea-api-contract-yaml-");
   const path = join(root, name);
   await writeFile(path, text);
+  const resources = closedAfterTest(new ArtifactResourceScope());
   return inspectApiContractEvidence(
-    format === "openapi-yaml"
-      ? { path, format: "openapi-yaml", detail: "complete" }
-      : { path, detail: "complete" },
-    new ArtifactResourceScope(),
+    {
+      path,
+      detail: "complete",
+      ...(format === "openapi-yaml" ? { format } : {}),
+    },
+    resources,
   );
 };
 
@@ -309,14 +317,12 @@ it("rejects an empty YAML document and non-UTF-8 bytes", async () => {
   expect(
     contractError(await importText("empty.yaml", "", "openapi-yaml")),
   ).toContain("OpenAPI YAML is empty");
-  const root = await createTestTempDirectory("rea-api-contract-yaml-");
-  const path = join(root, "binary.yaml");
-  await writeFile(path, Buffer.from([0xff, 0xfe, 0x00]));
   expect(
     contractError(
-      await inspectApiContractEvidence(
-        { path, format: "openapi-yaml", detail: "complete" },
-        new ArtifactResourceScope(),
+      await importText(
+        "binary.yaml",
+        Buffer.from([0xff, 0xfe, 0x00]),
+        "openapi-yaml",
       ),
     ),
   ).toContain("not valid UTF-8");
@@ -472,60 +478,60 @@ it("resolves a mapping-key alias against the anchor binding preceding it", async
   expect(contractError(laterScalar)).toContain("non-scalar mapping key");
 });
 
-it("names a null mapping key by the projection toJS writes", async () => {
-  const nullKey = await importText(
-    "null-key.yaml",
-    [
-      "openapi: 3.0.4",
-      'info: {title: Owned API, version: "1"}',
-      "paths:",
-      "  additionalOperations:",
-      "    null: {get: {operationId: unquoted}}",
-      '    "null": {post: {operationId: quoted}}',
-    ].join("\n"),
-    "openapi-yaml",
-  );
-  expect(nullKey.ok).toBe(true);
-});
-
-it("refuses numeric keys whose member name would not match the source", async () => {
-  const cases: readonly (readonly [string, string])[] = [
-    ["1e999", "an overflowing number the parser resolves to Infinity"],
-    ["0.10000000000000001", "a decimal the parser rounds"],
-    [".5", "a leading-dot decimal"],
-  ];
-  for (const [key, why] of cases) {
-    const unsafe = await importText(
-      `lossy-key-${key.replace(/[^\w]/gu, "_")}.yaml`,
-      [
-        "openapi: 3.0.4",
-        'info: {title: Owned API, version: "1"}',
-        "paths:",
-        "  /pets:",
-        "    additionalOperations:",
-        `      ${key}: {get: {operationId: lossy}}`,
-      ].join("\n"),
-      "openapi-yaml",
-    );
-    expect(contractError(unsafe), why).toContain(
-      "numeric mapping key the parser cannot project exactly",
-    );
-  }
-});
-
-it("refuses boolean mapping keys instead of naming a member the source never wrote", async () => {
-  const forged = await importText(
-    "boolean-key.yaml",
+const additionalMethods = (rows: readonly string[]) =>
+  importText(
+    "methods.yaml",
     [
       "openapi: 3.2.0",
       'info: {title: Owned API, version: "1"}',
       "paths:",
       "  /pets:",
       "    additionalOperations:",
-      "      TRUE: {get: {operationId: inferred}}",
+      ...rows.map((row) => "      " + row),
     ].join("\n"),
     "openapi-yaml",
   );
+
+it("distinguishes the empty method from the literal null token", async () => {
+  const report = contractOf(
+    await additionalMethods([
+      "null: {operationId: unquoted}",
+      '"null": {operationId: quoted}',
+    ]),
+  );
+  expect(report.operations).toMatchObject([
+    { method: "null", declared_id: "quoted" },
+  ]);
+  expect(report.diagnostics).toMatchObject([
+    {
+      code: "invalid-additional-method",
+      source_pointer: "/paths/~1pets/additionalOperations/",
+    },
+  ]);
+});
+
+it.each([
+  "1e999",
+  "0.10000000000000001",
+  ".5",
+  "9007199254740993",
+  '!!int "9007199254740993"',
+])(
+  "rejects the numeric method key %s when projection changes its spelling",
+  async (key) => {
+    const unsafe = await additionalMethods([key + ": {operationId: lossy}"]);
+    expect(contractError(unsafe)).toContain(
+      "numeric mapping key the parser cannot project exactly",
+    );
+    expect(refusalOf(unsafe)).toMatchObject({
+      code: "invalid_request",
+      issues: [{ path: ["path"], reason: "invalid_format" }],
+    });
+  },
+);
+
+it("rejects boolean method keys that lose their spelling", async () => {
+  const forged = await additionalMethods(["TRUE: {operationId: inferred}"]);
   expect(contractError(forged)).toContain("boolean mapping key");
 });
 
@@ -550,76 +556,23 @@ it("refuses a key whose member name would come from the serializer, not String",
   );
 });
 
-it("keeps a numeric key the parser projects back to its own token", async () => {
-  const exact = await importText(
-    "exact-numeric-key.yaml",
-    [
-      "openapi: 3.0.4",
-      'info: {title: Owned API, version: "1"}',
-      "paths:",
-      "  /pets:",
-      "    additionalOperations:",
-      "      2: {get: {operationId: two}}",
-    ].join("\n"),
-    "openapi-yaml",
+it("preserves exact numeric and explicitly string-tagged method names", async () => {
+  const report = contractOf(
+    await additionalMethods([
+      "2: {operationId: two}",
+      '!!str "9007199254740993": {operationId: exact}',
+    ]),
   );
-  expect(exact.ok).toBe(true);
-});
-
-it("refuses an integer key the parser has already rounded", async () => {
-  const unsafe = await importText(
-    "unsafe-integer-key.yaml",
-    [
-      "openapi: 3.0.4",
-      'info: {title: Owned API, version: "1"}',
-      "paths:",
-      "  /pets:",
-      "    additionalOperations:",
-      "      9007199254740993: {get: {operationId: rounded}}",
-    ].join("\n"),
-    "openapi-yaml",
+  expect(report.operations).toHaveLength(2);
+  expect(report.operations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ method: "2", declared_id: "two" }),
+      expect.objectContaining({
+        method: "9007199254740993",
+        declared_id: "exact",
+      }),
+    ]),
   );
-  expect(contractError(unsafe)).toContain(
-    "numeric mapping key the parser cannot project exactly",
-  );
-  if (unsafe.ok) throw new Error("expected a refusal");
-  expect(unsafe.error).toMatchObject({
-    issues: [{ path: ["path"], reason: "invalid_format" }],
-  });
-});
-
-it("refuses a quoted integer key an explicit tag still compiles to a number", async () => {
-  const unsafe = await importText(
-    "tagged-integer-key.yaml",
-    [
-      "openapi: 3.0.4",
-      'info: {title: Owned API, version: "1"}',
-      "paths:",
-      "  /pets:",
-      "    additionalOperations:",
-      '      !!int "9007199254740993": {get: {operationId: rounded}}',
-    ].join("\n"),
-    "openapi-yaml",
-  );
-  expect(contractError(unsafe)).toContain(
-    "numeric mapping key the parser cannot project exactly",
-  );
-});
-
-it("keeps a quoted key an explicit tag resolves to a string", async () => {
-  const exact = await importText(
-    "tagged-string-key.yaml",
-    [
-      "openapi: 3.0.4",
-      'info: {title: Owned API, version: "1"}',
-      "paths:",
-      "  /pets:",
-      "    additionalOperations:",
-      '      !!str "9007199254740993": {get: {operationId: exact}}',
-    ].join("\n"),
-    "openapi-yaml",
-  );
-  expect(exact.ok).toBe(true);
 });
 
 it("returns a typed refusal for nesting deeper than the decoder's own stack", async () => {
@@ -659,7 +612,7 @@ const refusalOf = (result: Awaited<ReturnType<typeof importText>>) => {
   };
 };
 
-it("refuses alias expansion past the per-call budget with a resource limit", async () => {
+it("enforces the alias budget and replays the same document at the exact allowance", async () => {
   const doc = [
     "openapi: 3.0.4",
     'info: {title: Owned API, version: "1"}',
@@ -670,62 +623,43 @@ it("refuses alias expansion past the per-call budget with a resource limit", asy
   const root = await createTestTempDirectory("rea-api-contract-yaml-alias-");
   const path = join(root, "alias-budget.yaml");
   await writeFile(path, doc);
-  const result = await inspectApiContractEvidence(
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const refused = await inspectApiContractEvidence(
     {
       path,
       format: "openapi-yaml",
       detail: "complete",
       max_alias_expansions: 1,
     },
-    new ArtifactResourceScope(),
+    resources,
   );
-  expect(result.ok).toBe(false);
-  if (result.ok) throw new Error("expected a refusal over the alias budget");
-  const limit = projectAnalysisError(result.error).details?.limit;
-  expect(limit).toMatchObject({
+  if (refused.ok) throw new Error("expected a refusal over the alias budget");
+  expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
     control_kind: "parameter",
     parameter: "max_alias_expansions",
     effective_value: 1,
     unit: "count",
   });
-});
-
-it("retains an explicit alias budget so the recorded parameters rerun unchanged", async () => {
-  const doc = [
-    "openapi: 3.0.4",
-    'info: {title: Owned API, version: "1"}',
-    "paths:",
-    "  /a: &shared {get: {operationId: a}}",
-    "  /b: *shared",
-  ].join("\n");
-  const root = await createTestTempDirectory("rea-api-contract-yaml-alias-");
-  const path = join(root, "alias-budget.yaml");
-  await writeFile(path, doc);
-  const resources = new ArtifactResourceScope();
-  try {
-    const imported = await inspectApiContractEvidence(
-      {
-        path,
-        format: "openapi-yaml",
-        detail: "complete",
-        max_alias_expansions: 2,
-      },
-      resources,
-    );
-    expect(imported.ok).toBe(true);
-    if (!imported.ok) return;
-    const recorded = imported.value.parameters as Record<string, unknown>;
-    expect(recorded.max_alias_expansions).toBe(2);
-    const rerun = await inspectApiContractEvidence(
-      { ...recorded, path },
-      resources,
-    );
-    expect(rerun.ok).toBe(true);
-    if (rerun.ok)
-      expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
-  } finally {
-    await resources.close();
-  }
+  const imported = await inspectApiContractEvidence(
+    {
+      path,
+      format: "openapi-yaml",
+      detail: "complete",
+      max_alias_expansions: 2,
+    },
+    resources,
+  );
+  expect(imported.ok).toBe(true);
+  if (!imported.ok) return;
+  const recorded = imported.value.parameters as Record<string, unknown>;
+  expect(recorded.max_alias_expansions).toBe(2);
+  const rerun = await inspectApiContractEvidence(
+    { ...recorded, path },
+    resources,
+  );
+  expect(rerun.ok).toBe(true);
+  if (rerun.ok)
+    expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
 });
 
 it("keeps JSON Evidence identity independent of the YAML alias budget", async () => {
@@ -737,31 +671,27 @@ it("keeps JSON Evidence identity independent of the YAML alias budget", async ()
   const root = await createTestTempDirectory("rea-api-contract-json-");
   const path = join(root, "contract.json");
   await writeFile(path, doc);
-  const resources = new ArtifactResourceScope();
-  try {
-    const imported = await inspectApiContractEvidence(
-      { path, detail: "complete" },
-      resources,
-    );
-    const withBudget = await inspectApiContractEvidence(
-      { path, detail: "complete", max_alias_expansions: 27 },
-      resources,
-    );
-    expect(imported.ok).toBe(true);
-    expect(withBudget.ok).toBe(true);
-    if (!imported.ok || !withBudget.ok) return;
-    const recorded = imported.value.parameters as Record<string, unknown>;
-    expect(recorded.format).toBe("openapi-json");
-    expect(recorded).not.toHaveProperty("max_alias_expansions");
-    expect(withBudget.value.evidence_id).toBe(imported.value.evidence_id);
-    const rerun = await inspectApiContractEvidence(
-      { ...recorded, path },
-      resources,
-    );
-    expect(rerun.ok).toBe(true);
-    if (rerun.ok)
-      expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const imported = await inspectApiContractEvidence(
+    { path, detail: "complete" },
+    resources,
+  );
+  const withBudget = await inspectApiContractEvidence(
+    { path, detail: "complete", max_alias_expansions: 27 },
+    resources,
+  );
+  expect(imported.ok).toBe(true);
+  expect(withBudget.ok).toBe(true);
+  if (!imported.ok || !withBudget.ok) return;
+  const recorded = imported.value.parameters as Record<string, unknown>;
+  expect(recorded.format).toBe("openapi-json");
+  expect(recorded).not.toHaveProperty("max_alias_expansions");
+  expect(withBudget.value.evidence_id).toBe(imported.value.evidence_id);
+  const rerun = await inspectApiContractEvidence(
+    { ...recorded, path },
+    resources,
+  );
+  expect(rerun.ok).toBe(true);
+  if (rerun.ok)
+    expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
 });

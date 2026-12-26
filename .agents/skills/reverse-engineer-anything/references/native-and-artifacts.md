@@ -246,6 +246,18 @@ separate functions. Leaf functions have no entry, so a missing entry is not
 absence. Compare provider addresses minus `image_base` with the RVAs. See
 [PE x64 exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
+## MFC classes and saved-file formats
+
+Use `inspect_mfc_classes` for an explicit local PE image when the question is
+which C++ classes an MFC program has, or which code reads and writes its document
+files. The CLI equivalent is `inspect-mfc-classes PATH`. Start with
+`kind: "serializable"`, then analyze each `serialize` address with the selected
+deep-analysis provider after adding `image_base` to the RVA. A document class can
+also save data in `Serialize` without a schema number, so check classes whose
+`serialize_shared_by` is `0` too. Treat an `ambiguous` or `other-types` vftable
+link as candidates, not as the class's own functions. See
+[MFC classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+
 ## Mach-O function starts and data in code
 
 Use `inspect_macho_function_starts` for an explicit local thin Mach-O, or one
@@ -396,6 +408,28 @@ artifact identity, slice facts and unjoined reasons; a joined static address
 does not resolve function names or dSYM symbols. See
 [Apple IPS crash reports](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
 
+## Apple privacy manifests
+
+Use `inspect_privacy_manifests` when the question is why App Store Connect
+rejects an app for its privacy manifest or a required-reason API, or what data
+and tracking an app declares. Select the whole app or IPA so that every
+framework and extension is compared with its own manifest. The CLI equivalent is
+`inspect-privacy-manifests PATH`. A declaration in an SDK's resource bundle does
+not cover the executable it is linked into. Do not report `not_established` as a
+missing declaration, or `declared_without_import` as an error. See
+[Apple privacy manifests](https://github.com/morluto/rea/blob/main/docs/guides/apple/privacy-manifests.md).
+
+## Apple provisioning profiles
+
+Use `inspect_provisioning_profile` when the question is what an app is allowed
+to do, which devices or certificates its profile covers, when it expires, or why
+its entitlements do not match. Select the app bundle or IPA rather than the
+profile inside it, so the result also compares the signed entitlements. The CLI
+equivalent is `inspect-provisioning-profile PATH`. Do not report
+`not-in-allowlist` as proof that an app fails to launch, or the distribution
+kind as proof of how the app was delivered. See
+[Apple provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
+
 ## Linux kernel modules
 
 Use `inspect_kernel_module` for an explicit local ELF32/ELF64 relocatable
@@ -430,7 +464,7 @@ question is which kernel version it is or how it was configured. No
 equivalent is `inspect-kernel-build-config PATH`; pass `name` for one exact
 `CONFIG_*` option and `offset`/`limit` to page the rest. Preserve the banner
 version, builder, and compiler, the config SHA-256 and option count, and each
-entry's value kind (`y`, `m`, `string`, `number`, `not_set`). A config is
+entry's value kind (`y`, `m`, `string`, `number`, `empty`, `not_set`). A config is
 accepted only when `IKCFG_ST` is immediately followed by a valid gzip member
 and `IKCFG_ED`, so an ordinary `IKCFG_ST` string is not a config. Offsets with
 `space: "inflated_payload"` are positions in an inflated bzImage payload, not
@@ -853,8 +887,9 @@ than additional context/page calls; count the completed task and discovery.
 
 ## Static memory and original file bytes
 
-For Ghidra, `read_bytes` reads initialized analysis memory, including loader
-fixups; it does not read a running process. Check `returned_bytes` and `complete`
+For Ghidra and Kuna, `read_bytes` reads initialized analysis memory, including
+loader fixups; it does not read a running process. Kuna lists each fixup's
+original file bytes in `raw_result.bytes`. Check `returned_bytes` and `complete`
 before decoding a table. An incomplete read is missing coverage, not a zero-filled
 tail. Use `list_segments` to inspect the selected block's initialization and address-space
 facts, and retain unavailable facts as unknown.
@@ -870,6 +905,15 @@ decompiling every function. It searches only disassembled instructions and does
 not combine constants split across instructions, so no match is not proof of
 absence. `truncated: true` means the instruction budget stopped the page;
 continue with `next_cursor`.
+
+To find a known function in another build with Ghidra, call
+`derive_byte_signature` on its entry in the old build, then `search_bytes` with
+the returned `pattern`, and `mask` unless null, in the new one. One match is the new address;
+no match means the instructions changed, not that the function is gone.
+
+`xrefs` covers one address. To find code that uses any byte of a table or
+string, call Ghidra `procedure_references` with its address, `direction:
+"incoming"` and `size`; each edge keeps the exact byte it targets.
 
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero
@@ -1078,8 +1122,8 @@ and UTF-16 strings of any file with exact byte offsets,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
-consensus (`mixed` without a strict majority), 128-byte aligned M-profile vector
-tables, and aligned prologue/return opcode margins without opening a session.
+consensus (`mixed` without a strict majority), M-profile vector tables with a load
+base checked against the program's own function pointers, and aligned prologue/return opcode margins without opening a session.
 It also finds an ELF dynamic table left by `objcopy -O binary` from a PIE and
 reports the load base, dynamic symbols and relocations it implies.
 See [firmware CPU candidates](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-architecture-candidates.md).
@@ -1214,6 +1258,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 ### Game and application packages
 
 - [UnityFS](https://github.com/morluto/rea/blob/main/docs/unityfs.md)
+- [Java runtime images](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/jimage-runtime-images.md)
 - [wxapkg](https://github.com/morluto/rea/blob/main/docs/wxapkg.md)
 - [macOS flat installer packages](https://github.com/morluto/rea/blob/main/docs/macos-pkg.md)
 - [MetaTrader compiled programs](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/mql-programs.md)
@@ -1232,18 +1277,22 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Android sparse images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-sparse-image.md)
 - [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md)
 - [Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md)
+- [ext4 images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ext4-images.md)
+- [EROFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/erofs-images.md)
 
 ### Executable formats
 
 - [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md)
 - [Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md)
 - [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/anvil-regions.md)
 - [Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md)
 
 ### Console ROMs and executables
 
 - [Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
 - [Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md)
+- [Ren'Py archives](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/renpy-archives.md)
 - [Nintendo DS ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md)

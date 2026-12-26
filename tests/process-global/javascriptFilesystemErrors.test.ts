@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { realpath } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -38,7 +37,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 it.each([
   { method: "lstat", code: "EACCES" },
@@ -55,15 +54,11 @@ it.each([
       );
     });
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "javascript-filesystem", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "javascript-filesystem",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       fault.method = method;
       fault.path = method === "opendir" ? await realpath(root) : root;
       fault.calls = 0;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../coverage.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { digestSchema } from "../digests.js";
 import {
@@ -279,10 +280,11 @@ export const pythonPycSchema = z
     header: pythonPycHeaderSchema,
     code_objects: z.array(pythonCodeObjectSchema).min(1),
     coverage: z.strictObject({
-      status: z.literal("complete"),
+      status: knownCoverageStatusSchema,
       objects: uint,
       code_objects: uint,
       marshal_bytes: uint,
+      trailing_bytes: uint.default(0),
       marshal_depth: uint,
     }),
     limitations: z.array(z.string().min(1)).min(1),
@@ -303,6 +305,13 @@ export const pythonPycSchema = z
         message: "Marshal byte count disagrees with the header-stripped file.",
       });
     }
+    const { trailing_bytes: trailing, status } = report.coverage;
+    if ((status === "complete") !== (trailing === 0))
+      context.addIssue({
+        code: "custom",
+        path: ["coverage", "trailing_bytes"],
+        message: "Only a report without trailing bytes is complete.",
+      });
     if (report.coverage.code_objects !== report.code_objects.length) {
       context.addIssue({
         code: "custom",
@@ -312,13 +321,13 @@ export const pythonPycSchema = z
     }
     if (
       report.coverage.objects < report.code_objects.length ||
-      report.coverage.objects > marshalBytes
+      report.coverage.objects > marshalBytes - trailing
     )
       context.addIssue({
         code: "custom",
         path: ["coverage", "objects"],
         message:
-          "Marshal objects must cover all listed code objects and cannot exceed the marshal byte count.",
+          "Marshal objects must cover all listed code objects and cannot exceed the decoded marshal byte count.",
       });
     report.code_objects.forEach((code, owner) => {
       if (

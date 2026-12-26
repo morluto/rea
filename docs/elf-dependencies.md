@@ -120,17 +120,23 @@ string cannot be read. Complete coverage never retains issues.
 ## Limits and failures
 
 The selected file is limited to 64 MiB by default (512 MiB maximum). At most
-1024 `DT_NEEDED` entries, 4096 GNU version records, and 65536 undefined
-dynamic symbols are examined by default (65536 / 65536 / 262144 maximum).
+1024 `DT_NEEDED` entries, 4096 GNU version records, 65536 undefined
+dynamic symbols, and 262144 dynamic symbol-table / `DT_GNU_HASH` entries are
+examined by default (1048576 / 1048576 / 4194304 / 4194304 maximum).
 Omitted budgets use these defaults during analysis and stay omitted in
 Evidence parameters. Explicitly selecting a default value records that choice.
-GNU hash decoding has a fixed allowance of 262144 bucket, bloom, or symbol
-entries per table component; it yields between bounded steps so cancellation
-can stop the walk. This work allowance has no runtime override.
+GNU hash decoding binds bucket, bloom, and symbol entry counts to
+`max_dynamic_symbols`; it yields between bounded steps so cancellation can stop
+the walk. Declared header counts and `.dynsym` totals report `required_value`;
+a chain walk that stops before the end of the table omits `required_value`.
+`max_imports` counts only retained undefined dynamic symbols.
+`.dynsym` iteration yields every 4096 entries so large symbol tables remain
+cancellable.
 Exceeding a named budget fails with no partial success. Decoded dynamic
 strings share one scan and retained-text budget fixed by the admitted image
-length, so names repeated by many rows cannot expand past the input size; this
-budget has no runtime override. A failure after the file was read keeps its
+length, so names repeated by many rows can exceed that length and stop the
+parse; this derived budget has no runtime override, and raising `max_file_bytes`
+does not admit repeated references inside the same image. A failure after the file was read keeps its
 path, SHA-256, and byte count as a partial observation. Cyclic `vn_next` /
 `vna_next` chains, duplicate unique dynamic tags, and malformed ELF headers
 return no complete inventory. Extended program counts, section counts, and

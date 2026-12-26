@@ -88,6 +88,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   alias, and an interior label. The native CLI/MCP lane verifies entry selection,
   procedure search and feature tracing by the secondary name, annotation,
   interior-label rejection, and unchanged source bytes.
+- `scripts/lib/real-ghidra-loader-entry.mjs` writes four minimal x86-64 ELF
+  files. The native MCP lane compares two different entry functions without a
+  symbol table, which must stay ambiguous, and two whose symbol table names the
+  function `entry`, which must match by symbol.
 - `cross-format.c` is freestanding so the verifier can produce AArch64 ELF,
   x86-64 PE, and x86-64 Mach-O targets from the same semantics. It preserves an
   exported entry, direct and indirect calls, a volatile string reference, and a
@@ -115,7 +119,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   that `analyze_function` still returns that function's assembly, callers,
   callees, references and basic blocks unchanged, marks pseudocode, native API
   and p-code value flow unavailable with the decompiler's reason, and that
-  cancellation still ends the request. It also injects read-ahead workers and
+  cancellation still ends the request. It checks that only a payload-exhaustion
+  diagnostic names the payload setting, that the unstructured `PTRSUB`
+  diagnostic names the Ghidra defect, and that any other diagnostic is reported
+  without added recovery. It also injects read-ahead workers and
   checks that the carrying request decompiles its own function without waiting
   for workers to start; that workers match the queued work and none start for a
   single function; that a queued function is decompiled by its own request; that
@@ -141,8 +148,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   and analyzes it through the real read-only TCP provider. The verifier starts
   the session with `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS=20`, overriding any
   value in the caller's environment, and lowers the runtime setting
-  `ghidra.decompile_timeout_seconds` to 1 within the session. Ghidra's own
-  decompiler stops at that limit with no injection: `analyze_function` returns
+  `ghidra.decompile_timeout_seconds` to 1 within the session. The bridge still
+  returns a decompile it completed under the same payload limit, so the verifier
+  checks that reuse and then selects a payload limit it has not used. Ghidra's
+  own decompiler stops at the deadline with no injection: `analyze_function` returns
   the listing facets with pseudocode unavailable and a live cache policy,
   `procedure_pseudo_code` fails with a message naming the setting, and after
   the limit is restored to 20 the same session decompiles `rea_slow` and

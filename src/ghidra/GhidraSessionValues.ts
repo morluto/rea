@@ -16,7 +16,10 @@ import {
   GHIDRA_RISCV_LOAD_PREPARATION,
   GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
-import { GHIDRA_XTENSA_CALL0_PROTOTYPE } from "./GhidraXtensaProfile.js";
+import {
+  GHIDRA_XTENSA_CALL0_PROTOTYPE,
+  GHIDRA_XTENSA_LOOPS,
+} from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 export const GHIDRA_SESSION_CAPABILITIES = [
@@ -69,6 +72,7 @@ const sessionInfoSchema = z
     analysis_complete: z.boolean().nullable(),
     existing_project: z.literal(true).optional(),
     analysis_timed_out: z.boolean(),
+    analysis_threads: z.int().optional(),
     pdb: z
       .strictObject({
         file: pdbAttributeSchema,
@@ -111,6 +115,14 @@ const sessionInfoSchema = z
         definitions: z.int().nonnegative(),
       })
       .strict()
+      .optional(),
+    xtensa_hardware_loops: z
+      .strictObject({
+        policy: z.literal(GHIDRA_XTENSA_LOOPS),
+        loops: z.int().nonnegative(),
+        repeating: z.int().nonnegative(),
+      })
+      .refine(({ loops, repeating }) => repeating <= loops)
       .optional(),
     xtensa_calling_convention: z
       .object({
@@ -224,6 +236,7 @@ export const parseGhidraSessionInfo = (
     readonly expectedLanguageId?: string;
     readonly expectedCompilerSpecId?: string;
     readonly expectedImageBase?: string;
+    readonly expectedAnalysisThreads?: number;
   },
 ): Result<GhidraSessionInfo, Error> => {
   const parsed = sessionInfoSchema.safeParse(value);
@@ -246,6 +259,8 @@ export const parseGhidraSessionInfo = (
         expected.expectedCompilerSpecId) ||
     (expected.expectedImageBase !== undefined &&
       parsed.data.target.image_base !== expected.expectedImageBase) ||
+    (expected.expectedAnalysisThreads !== undefined &&
+      parsed.data.analysis_threads !== expected.expectedAnalysisThreads) ||
     expectedCapabilities.some(
       (capability) => !parsed.data.capabilities.includes(capability),
     ) ||

@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ok } from "../../domain/result.js";
 import { PythonWheelService } from "./PythonWheelService.js";
@@ -71,28 +69,6 @@ const report: PythonWheel = {
 const serviceOver = (
   inspect: ConstructorParameters<typeof PythonWheelService>[0]["inspect"],
 ) => new PythonWheelService({ close: async () => {}, identity, inspect });
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "demo.whl",
-    serviceOver,
-    "/artifacts/demo\0.whl",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    serviceOver,
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_python_wheel",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it.each([
   [

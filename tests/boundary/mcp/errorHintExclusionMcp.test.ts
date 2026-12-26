@@ -39,12 +39,12 @@ describe("MCP error delivery excludes CLI-only issue hints", () => {
     },
   ])(
     "emits no GitHub issue URL in MCP toErrorToolResult or AnalysisErrorProjection for $name",
-    ({ error, expectedCode }) => {
+    async ({ error, expectedCode }) => {
       const projection = projectAnalysisError(error);
       expect(projection.code).toBe(expectedCode);
       expect(JSON.stringify(projection)).not.toContain(CLI_ISSUE_REPORT_URL);
 
-      const toolResult = delivery.toErrorToolResult(error, false);
+      const toolResult = await delivery.toErrorToolResult(error, false);
       expect(toolResult.isError).toBe(true);
       const serialized = JSON.stringify(toolResult);
       expect(serialized).toContain(expectedCode);

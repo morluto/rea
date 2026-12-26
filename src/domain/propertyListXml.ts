@@ -13,6 +13,9 @@ import {
   parseXmlPlistIntegerLiteral,
   parseXmlPlistRealLiteral,
 } from "./propertyListXmlScalar.js";
+import { malformedInput } from "./parseFailure.js";
+
+const malformed = (detail: string) => malformedInput("plist", detail);
 
 export const decodeXmlPropertyList = (
   text: string,
@@ -22,7 +25,7 @@ export const decodeXmlPropertyList = (
   const document = source.document;
   const root = document.documentElement;
   if (root?.nodeName !== "plist")
-    throw new TypeError("malformed document. First element should be <plist>");
+    throw malformed("malformed document. First element should be <plist>");
   const numbers = createPlistNumberCollector();
   const duplicates = createPlistDuplicateKeyCollector();
   const textNode = (node: Node) => node.nodeType === node.TEXT_NODE;
@@ -70,11 +73,11 @@ export const decodeXmlPropertyList = (
         for (const child of members(node)) {
           if (key === undefined) {
             if (child.nodeName !== "key")
-              throw new TypeError("Missing key while parsing <dict/>");
+              throw malformed("Missing key while parsing <dict/>");
             key = dictionaryKey(child);
           } else {
             if (child.nodeName === "key")
-              throw new TypeError(
+              throw malformed(
                 "Unexpected <key> while parsing <dict/>. Keys and values must alternate.",
               );
             entries.push([key, decode(child)]);
@@ -82,7 +85,7 @@ export const decodeXmlPropertyList = (
           }
         }
         if (key !== undefined)
-          throw new TypeError("Missing value for key while parsing <dict/>");
+          throw malformed("Missing value for key while parsing <dict/>");
         duplicates.dictionary(entries.map(([name]) => name));
         const value = Object.fromEntries(entries);
         const keys = Object.keys(value);
@@ -143,7 +146,7 @@ export const decodeXmlPropertyList = (
       case "null":
         return null;
       default:
-        throw new TypeError(`Invalid PLIST tag ${node.nodeName}`);
+        throw malformed(`Invalid PLIST tag ${node.nodeName}`);
     }
   };
   const values = Array.from(members(root), decode);
