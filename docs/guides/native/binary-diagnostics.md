@@ -609,7 +609,7 @@ Complete Evidence includes `artifact` (original path, byte size and SHA-256),
   the file (`extent: "declared"`). A PE length covers its sections and, when
   listed, its certificate table.
 - `ranges` partition the examined range into `candidate`, `zero` (runs of at
-  least `minimum_zero_run` zero bytes, default 64) and `unexplained` ranges,
+  least `minimum_zero_run` zero bytes, default 16) and `unexplained` ranges,
   each unexplained range with the entropy of all its bytes.
 - `next_probes` names the follow-up calls. No native tool opens an image at an
   offset, so copy an embedded PE, ELF or Mach-O range to its own file first.
@@ -647,11 +647,13 @@ complete record and page it with an `evidence-file` source.
 
 Local measurement (Windows 11 x64, Node 24.24.0, file in the OS cache): mapping
 a generated 314,572,800-byte file of pseudo-random data with 30 zero runs took
-5.4 and 7.0 s in two runs, at 191 and 195 MiB peak RSS for the process, and
-produced 6,762 bytes of Evidence. `inspect_byte_entropy` with 65,536-byte blocks
-took 2.5 s and 100 MiB on the same file. Unexplained ranges are read a second
-time for their entropy. Three gzip candidates in that random data were
-coincidental matches. Cold disk reads and token counts were not measured.
+2.3 and 2.0 s in two runs, at 192 and 193 MiB peak RSS for the process, and
+produced 6,762 bytes of Evidence. A file of the same size with 4,096 16-byte
+zero runs took 2.1 s at 187 MiB and produced 475,039 bytes. `inspect_byte_entropy`
+with 65,536-byte blocks took 0.6 s and 89 MiB on the first file. Unexplained
+ranges are read a second time for their entropy. Three gzip candidates in the
+random data were coincidental matches. Cold disk reads and token counts were not
+measured.
 
 ## Portable native exports
 

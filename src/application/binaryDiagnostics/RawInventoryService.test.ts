@@ -1,4 +1,5 @@
 import { appendFile, open, stat } from "node:fs/promises";
+import { deflateSync } from "node:zlib";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
@@ -106,7 +107,7 @@ it("lists a whole SPIR-V file as a candidate without recognising it", async () =
 });
 
 it.each([
-  [16, 64],
+  [16, 32],
   [64, 128],
 ])(
   "bounds rows for repeated %i-byte zero runs",
@@ -120,6 +121,35 @@ it.each([
     );
   },
 );
+
+it("reports the header and stream padding of a custom archive", async () => {
+  const parts = [Buffer.from("ARC9"), Buffer.alloc(60)];
+  const padding = [{ offset: 4, length: 60 }];
+  let size = 64;
+  for (let index = 0; index < 12; index++) {
+    const stream = deflateSync(
+      `stream ${String(index)} `.repeat(200 + index * 50),
+      { level: 9 },
+    );
+    size += stream.length;
+    const length = ((16 - (size % 16)) % 16) + 16;
+    padding.push({ offset: size, length });
+    parts.push(stream, Buffer.alloc(length));
+    size += length;
+  }
+  const report = await inspect(Buffer.concat([...parts, rawFiller(4096)]));
+  expect(report.minimum_zero_run).toBe(16);
+  const zeros = report.ranges.filter(({ kind }) => kind === "zero");
+  expect(zeros).toHaveLength(padding.length);
+  for (const [index, { offset, length }] of padding.entries()) {
+    const zero = zeros[index]!;
+    expect(zero.offset).toBeLessThanOrEqual(offset);
+    expect(zero.offset + zero.length).toBeGreaterThanOrEqual(offset + length);
+  }
+  const tail = report.ranges.at(-1)!;
+  expect(tail).toMatchObject({ kind: "unexplained" });
+  expect(tail.length).toBeGreaterThanOrEqual(4080);
+});
 
 it("reports zero runs across chunk boundaries", () => {
   const bytes = Buffer.alloc(1000, 0x41);

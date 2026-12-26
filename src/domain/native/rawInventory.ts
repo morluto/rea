@@ -24,7 +24,7 @@ export type RawInventoryFormat = (typeof RAW_INVENTORY_FORMATS)[number];
 
 export const MAX_RAW_INVENTORY_CANDIDATES = 4096;
 export const MAX_RAW_INVENTORY_ZERO_RUNS = 4096;
-export const INITIAL_ZERO_RUN_BYTES = 64;
+export const INITIAL_ZERO_RUN_BYTES = 16;
 
 const offsetSchema = z
   .number()
