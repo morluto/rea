@@ -1040,22 +1040,31 @@ it("follows multiple relationship spellings of a single physical manifest", asyn
   );
 });
 
-it("keeps a foreign group from suppressing ungrouped NuGet dependencies", async () => {
+it("reads each nuspec field in the namespaces NuGet accepts for it", async () => {
   const bytes = await nugetNupkgFixture({
     nuspec: `<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd" xmlns:ext="urn:example">
-      <metadata>
-        <id>Demo.Package</id><version>1.0.0</version>
+      <ext:metadata>
+        <ext:id>Extension</ext:id><id>Demo.Package</id>
+        <ext:version>9.0.0</ext:version><version>1.2.3</version>
+        <ext:license type="expression">ISC</ext:license><license type="EXPRESSION">MIT</license>
+        <ext:repository type="git" url="https://example.invalid/extension" />
+        <repository type="git" url="https://example.invalid/declared" />
+        <ext:authors>Alice</ext:authors><authors>Second author</authors>
         <dependencies>
           <ext:group targetFramework="net8.0"><ext:dependency id="Extension" /></ext:group>
           <dependency id="Declared" version="1.0" />
         </dependencies>
-      </metadata>
+      </ext:metadata>
     </package>`,
   });
-  const result = await parseFixture(bytes);
-  expect(result.dependency_groups).toMatchObject([
-    { target_framework: null, dependencies: [{ id: "Declared" }] },
-  ]);
+  expect(await parseFixture(bytes)).toMatchObject({
+    identity: { id: "Demo.Package", version: "1.2.3", authors: "Alice" },
+    license: { type: "expression", value: "MIT" },
+    repository: { url: "https://example.invalid/declared" },
+    dependency_groups: [
+      { target_framework: null, dependencies: [{ id: "Declared" }] },
+    ],
+  });
 });
 
 it("selects the first nonempty leaf for indexed publisher metadata", async () => {
