@@ -564,6 +564,9 @@ The rules both evaluators follow:
   every check but `file_present` and `file_absent`. Line checks need a text
   view, row checks a SQLite view and text checks an XML view, in a file or an
   archive entry; another format fails.
+- Pointer checks fail if the file is read as plain text. For example, if an
+  incomplete save leaves a JSON file readable only as text, `value_absent`
+  cannot establish that a key was removed.
 - Equality is JSON equality: numbers by value, never a boolean for a number,
   objects by their keys whatever their order, arrays in order.
 - Pointers follow RFC 6901 (`~1` for `/`, `~0` for `~`) and must start with
