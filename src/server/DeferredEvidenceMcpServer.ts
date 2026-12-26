@@ -9,8 +9,8 @@ import type { PromptCompletionSource } from "./promptCompletion.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { advertisedSchema } from "./toolRegistrationSchema.js";
 import {
-  advertisedSchema,
   EvidenceMcpServerCore,
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
