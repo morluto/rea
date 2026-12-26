@@ -66,7 +66,7 @@ const expectWorkerTimeout = async (
   );
   onTestFinished(() => worker.close());
 
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.useFakeTimers({ toFake: ["performance"] });
   onTestFinished(() => {
     vi.useRealTimers();
   });
@@ -78,7 +78,6 @@ const expectWorkerTimeout = async (
   const reached = phase === "startup" ? fixture.spawned : announced;
   await reached.reached(analysis, phase);
   vi.advanceTimersByTime(timeoutMs);
-  vi.useRealTimers();
 
   const refused = await analysis;
   if (refused.ok) throw new Error("Expected a source deadline");
