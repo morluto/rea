@@ -7,7 +7,10 @@ import {
   referenceEdgeSchema,
   unresolvedCallSchema,
 } from "../native/nativeReference.js";
-import { procedureReferencesSchema } from "../native/procedureReferences.js";
+import {
+  procedureReferencesSchema,
+  referenceRangeSchema,
+} from "../native/procedureReferences.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import {
@@ -89,6 +92,7 @@ export const procedureReferenceSummarySchema = z.strictObject({
   reference_kinds_available: z.boolean(),
   reference_count: z.int().nonnegative(),
   unresolved_call_count: z.int().nonnegative(),
+  range: referenceRangeSchema.exactOptional(),
 });
 export const projectNativeProcedureReferencesView = createReportProjector(
   procedureReferencesSchema,
@@ -107,6 +111,7 @@ export const projectNativeProcedureReferencesView = createReportProjector(
       reference_kinds_available: source.reference_kinds_available,
       reference_count: source.references.length,
       unresolved_call_count: source.unresolved_calls.length,
+      ...(source.range === undefined ? {} : { range: source.range }),
     };
     const shared = {
       ...nativeViewParentContext(parent, "procedure_references"),

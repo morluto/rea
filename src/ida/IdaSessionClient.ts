@@ -528,6 +528,8 @@ export class IdaSessionClient implements AnalysisClient {
           : {}),
         regexMatchingDeadline: this.regexSettings?.regexMatchingDeadline,
         regexWorkerHeapRequest: this.regexSettings?.regexWorkerHeapRequest,
+        stringPageTimeoutMs:
+          protocol === "modern" ? this.config.timeoutMs : undefined,
         signal: options?.signal,
         selectorOrigin: options?.selectorOrigin,
         x86Only: isX86OnlyTarget(this.target),

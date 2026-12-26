@@ -21,6 +21,8 @@ import {
   SdkErrorCode,
 } from "@modelcontextprotocol/client";
 import { expect, it as test, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -43,43 +45,41 @@ test.skipIf(!jdk)(
       new URL("../../fixtures/android/JadxEngineProbe.java", import.meta.url),
     );
     let workspace: string | undefined;
-    const provider = new JadxProvider(environment, async (options) => {
-      workspace = options.cwd;
-      if (!workspace) throw new Error("Missing private JADX workspace");
-      expect(options.arguments.slice(-3)).toEqual([
-        "--class-path",
-        join(workspace, "engine.jar"),
-        join(workspace, "ReaJadxBridge.java"),
-      ]);
-      return spawnOwnedProviderProcess({
-        ...options,
-        arguments: [...options.arguments.slice(0, -1), source],
-      });
+    const provider = closedAfterTest(
+      new JadxProvider(environment, async (options) => {
+        workspace = options.cwd;
+        if (!workspace) throw new Error("Missing private JADX workspace");
+        expect(options.arguments.slice(-3)).toEqual([
+          "--class-path",
+          join(workspace, "engine.jar"),
+          join(workspace, "ReaJadxBridge.java"),
+        ]);
+        return spawnOwnedProviderProcess({
+          ...options,
+          arguments: [...options.arguments.slice(0, -1), source],
+        });
+      }),
+    );
+    const result = await new AndroidAnalysisService(provider).execute(
+      "inspect_android_package",
+      { path: apk },
+    );
+    if (result.ok) throw new Error("The fixture exits before the handshake");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      capturedOutput: {
+        exit_code: 0,
+        stderr: expect.stringContaining(
+          "Read the staged engine and received initialization",
+        ),
+        truncated: false,
+      },
+      partialObservation: { calls: [] },
     });
-    try {
-      const result = await new AndroidAnalysisService(provider).execute(
-        "inspect_android_package",
-        { path: apk },
-      );
-      if (result.ok) throw new Error("The fixture exits before the handshake");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisCapabilityUnavailableError",
-        capturedOutput: {
-          exit_code: 0,
-          stderr: expect.stringContaining(
-            "Read the staged engine and received initialization",
-          ),
-          truncated: false,
-        },
-        partialObservation: { calls: [] },
-      });
-      if (!workspace) throw new Error("The JVM did not start");
-      await expect(access(workspace)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    } finally {
-      await provider.close();
-    }
+    if (!workspace) throw new Error("The JVM did not start");
+    await expect(access(workspace)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 

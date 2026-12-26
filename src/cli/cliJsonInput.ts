@@ -56,12 +56,12 @@ type CliJsonInputFailure = {
 
 const inputFailure = (
   analysis: AnalysisError,
-  input?: CliInputFailure["input"],
+  source?: CliInputFailure["source"],
   callerLifetime?: CliInputFailure["callerLifetime"],
 ): CliJsonInputFailure => ({
   ok: false,
   kind: "input-failure",
-  error: new CliInputFailure(analysis, input, callerLifetime),
+  error: new CliInputFailure(analysis, source, callerLifetime),
 });
 
 export const parseCliJsonInput = async (
@@ -69,6 +69,7 @@ export const parseCliJsonInput = async (
   operation: string,
   signal?: AbortSignal,
   options?: {
+    readonly source?: "file-or-stdin";
     readonly snapshot?: boolean;
     readonly stdin?: Readable;
   },
@@ -79,9 +80,10 @@ export const parseCliJsonInput = async (
     inputFailure(cancelledBy(operation, carriedReason(cause)));
   if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
+  const allowInline = options?.source === undefined;
   try {
-    const inline = safeParseJson(value);
-    if (inline.ok) {
+    const inline = allowInline ? safeParseJson(value) : undefined;
+    if (inline?.ok) {
       if (!options?.snapshot) return { ok: true, value: inline.value };
       const sealed = await sealOwnedJsonInput(inline.value, operation, signal);
       return sealed.ok ? sealed : inputFailure(sealed.error);
@@ -111,8 +113,8 @@ export const parseCliJsonInput = async (
           parsed.ok
             ? undefined
             : {
-                input_path: value,
-                input_reason:
+                path: value,
+                reason:
                   parsed.error._tag === "AnalysisInputError"
                     ? "invalid-json"
                     : "too-large",
@@ -130,7 +132,12 @@ export const parseCliJsonInput = async (
       isAbortOf(cause, signal)
     )
       return cancelled(signal.reason);
-    return jsonFileReadError(value, operation, observeReadFailure(cause));
+    return jsonFileReadError(
+      value,
+      operation,
+      observeReadFailure(cause),
+      allowInline,
+    );
   }
 };
 
@@ -340,7 +347,7 @@ const jsonFileCleanupError = (
     primary === undefined
       ? cleanup
       : analysisErrorWithCleanupFailure(primary, cleanup, operation),
-    { input_path: path },
+    { path },
     "invocation",
   );
 };
@@ -381,9 +388,11 @@ const jsonFileReadError = (
   path: string,
   operation: string,
   failure: ReturnType<typeof observeReadFailure>,
+  allowInline: boolean,
 ): CliJsonInputFailure => {
   if (!failure.physical) {
     if (
+      allowInline &&
       ["{", "["].includes(path.trimStart()[0] ?? "") &&
       cannotBeAnExistingFile(failure.code) &&
       !hasExplicitJsonFileExtension(path)
@@ -401,8 +410,8 @@ const jsonFileReadError = (
       throw failure.cause;
   }
   return inputFailure(jsonFileReadFailure(path, operation, failure), {
-    input_path: path,
-    input_reason: "read-failed",
+    path,
+    reason: "read-failed",
   });
 };
 

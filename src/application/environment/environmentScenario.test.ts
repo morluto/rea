@@ -9,24 +9,15 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
 import { planEnvironmentBundle } from "./environmentBundle.js";
 import { replayEnvironmentTool } from "./environmentReplay.js";
-import { loadEnvironmentSource } from "./environmentSource.js";
+import { environmentServeSource } from "../../../tests/fixtures/environmentServe.js";
 import { prepareServedState } from "./environmentState.js";
 
 const fixture = scenarioServeFixture();
+const source = environmentServeSource(fixture);
 
 describe("environment manifests from capture_browser_scenario parents", () => {
   it("projects the scenario's transactions into tools, citing them by request order", () => {
-    const manifest = fixture.manifest.normalized_result as {
-      parent_operation: string;
-      artifact: unknown;
-      tools: {
-        name: string;
-        record_ordinals: number[];
-        query_parameter_names: string[];
-        body_shape: unknown;
-      }[];
-      limitations: string[];
-    };
+    const { manifest } = source;
     expect(manifest.parent_operation).toBe("capture_browser_scenario");
     expect(manifest.artifact).toEqual({ path: "", sha256: null });
     const tool = (name: string) =>
@@ -72,7 +63,7 @@ describe("environment manifests from capture_browser_scenario parents", () => {
     const refused = await inspectAnalysisView({
       source: {
         kind: "inline",
-        evidence: scenarioCaptureEvidence(scenarioCaptureFixture()),
+        evidence: fixture.capture,
       },
       view: { kind: "dart-aot", collection: "package_uris" },
     });
@@ -86,34 +77,34 @@ describe("environment manifests from capture_browser_scenario parents", () => {
   });
 
   it("serves and exports a scenario-built manifest from the same capture", async () => {
-    const source = loadEnvironmentSource(fixture.manifest, fixture.capture);
-    if (!source.ok) throw source.error;
-    expect(source.value.captureKind).toBe("browser-scenario");
-    expect(source.value.captureSha256).toMatch(/^[0-9a-f]{64}$/u);
-    const users = source.value.manifest.tools.find(
+    expect(source.captureKind).toBe("browser-scenario");
+    expect(fixture.capture.parameters).toMatchObject({
+      scenario_sha256: source.captureSha256,
+    });
+    expect(source.captureSha256).toMatch(/^[0-9a-f]{64}$/u);
+    const users = source.manifest.tools.find(
       (entry) => entry.name === "get_users_by_id",
     );
     if (users === undefined) throw new Error("Manifest lacks get_users_by_id");
-    const replayed = replayEnvironmentTool(source.value, users, { id: "3" });
+    const replayed = replayEnvironmentTool(source, users, { id: "3" });
     if (!replayed.ok) throw replayed.error;
     expect(replayed.value).toMatchObject({
       status: 200,
       body: { id: 3, login: "viewer" },
       replay: { record_ordinal: 2, exact_match: true, body_encoding: "utf-8" },
     });
-    const blobs = source.value.manifest.tools.find(
+    const blobs = source.manifest.tools.find(
       (entry) => entry.name === "get_blobs_by_id",
     );
     if (blobs === undefined) throw new Error("Manifest lacks get_blobs_by_id");
-    const binary = replayEnvironmentTool(source.value, blobs, { id: "1" });
+    const binary = replayEnvironmentTool(source, blobs, { id: "1" });
     if (!binary.ok) throw binary.error;
     expect(binary.value).toMatchObject({
       body: Buffer.from([0xff, 0xfe, 0x00, 0x41]).toString("base64"),
       replay: { body_encoding: "base64" },
     });
-    const planned = await planEnvironmentBundle(source.value, {
-      served: (name) =>
-        prepareServedState(source.value, fixture.capture, { name }),
+    const planned = await planEnvironmentBundle(source, {
+      served: (name) => prepareServedState(source, fixture.capture, { name }),
     });
     if (!planned.ok) throw planned.error;
     const readme =
@@ -123,7 +114,7 @@ describe("environment manifests from capture_browser_scenario parents", () => {
       "exported by REA from one retained browser scenario capture",
     );
     expect(readme).toContain(
-      `Scenario definition SHA-256: \`${source.value.captureSha256 ?? ""}\``,
+      `Scenario definition SHA-256: \`${source.captureSha256 ?? ""}\``,
     );
   });
 });

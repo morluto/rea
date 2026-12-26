@@ -17,7 +17,10 @@ import {
   GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
 import { GHIDRA_ARM_BASE_FLOAT_PROTOTYPE } from "./GhidraArmProfile.js";
-import { GHIDRA_XTENSA_CALL0_PROTOTYPE } from "./GhidraXtensaProfile.js";
+import {
+  GHIDRA_XTENSA_CALL0_PROTOTYPE,
+  GHIDRA_XTENSA_LOOPS,
+} from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 export const GHIDRA_SESSION_CAPABILITIES = [
@@ -113,6 +116,14 @@ const sessionInfoSchema = z
         definitions: z.int().nonnegative(),
       })
       .strict()
+      .optional(),
+    xtensa_hardware_loops: z
+      .strictObject({
+        policy: z.literal(GHIDRA_XTENSA_LOOPS),
+        loops: z.int().nonnegative(),
+        repeating: z.int().nonnegative(),
+      })
+      .refine(({ loops, repeating }) => repeating <= loops)
       .optional(),
     arm_calling_convention: z
       .object({

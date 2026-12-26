@@ -29,6 +29,7 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
@@ -57,11 +58,13 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
+  MFC_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_ABI_PAYLOAD_PROVIDER,
   SOLIDITY_METADATA_BINDING_PROVIDER,
   SOLIDITY_SOURCE_MAP_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
@@ -78,6 +81,7 @@ import {
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "../erlang/ErlangBeamProviderIdentity.js";
 import { V8_CODE_CACHE_PROVIDER_IDENTITY } from "../v8/V8CodeCacheProviderIdentity.js";
+import { JVM_DEBUG_METADATA_PROVIDER } from "../domain/java/jvmDebugMetadataReport.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "../java/MavenGradleMetadataProviderIdentity.js";
 import { EVMOLE_PROVIDER_IDENTITY } from "../evm/EvmoleProviderIdentity.js";
 import {
@@ -199,6 +203,10 @@ export const CAPABILITY_DECLARATIONS = {
     "project_apple_application_graph",
   ),
   appleIps: singleOperation(APPLE_IPS_PROVIDER, "inspect_apple_ips"),
+  provisioningProfile: singleOperation(
+    PROVISIONING_PROFILE_PROVIDER,
+    "inspect_provisioning_profile",
+  ),
   applicationWorkflows: {
     providers: [
       providerBinding(JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER, [
@@ -316,6 +324,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(SOLIDITY_SOURCE_MAP_PROVIDER, {
         group: "SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityAbiPayload: {
+    providers: [
+      providerBinding(SOLIDITY_ABI_PAYLOAD_PROVIDER, {
+        group: "SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS",
       }),
     ],
   },
@@ -521,6 +536,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
+  mfcClasses: singleOperation(MFC_CLASSES_PROVIDER, "inspect_mfc_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",
@@ -639,6 +655,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY, {
         group: "MAVEN_GRADLE_METADATA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  jvmDebugMetadata: {
+    providers: [
+      providerBinding(JVM_DEBUG_METADATA_PROVIDER, {
+        group: "JVM_DEBUG_METADATA_TOOL_CONTRACTS",
       }),
     ],
   },

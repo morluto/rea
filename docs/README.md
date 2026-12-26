@@ -56,6 +56,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE import and delay-load tables](pe-imports.md)
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
+- [MFC classes and Serialize functions](guides/native/mfc-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)
 - [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
@@ -105,6 +106,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Apple provisioning profiles](guides/apple/provisioning-profiles.md)
 - [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
@@ -131,6 +133,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
 - [Linux romfs images](guides/firmware/romfs-images.md)
+- [ext4 images](guides/firmware/ext4-images.md)
+- [EROFS images](guides/firmware/erofs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
@@ -182,6 +186,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)
 - [Unix ar archives](guides/artifacts/ar-archives.md)
+- [Java runtime images (jimage)](guides/artifacts/jimage-runtime-images.md)
 - [MetaTrader compiled programs (EX4 and EX5)](guides/artifacts/mql-programs.md)
 - [Nintendo Switch NSO and NRO executables](guides/firmware/switch-executables.md)
 - [GPU asset headers: DDS, GLB, KTX and KTX2](gpu-asset-headers.md)
@@ -195,6 +200,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
 - [Solidity metadata verification](guides/evm/solidity-metadata.md)
+- [Solidity ABI payload decoding](guides/evm/solidity-abi-payloads.md)
 
 ## Databases and recorded packets
 

@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
+  admitArtifactExpansion,
   ArtifactReaderFailure,
   ArtifactResourceScope,
   ArtifactFileSource,
@@ -28,7 +29,6 @@ import {
 import { cancellableArtifactChunks } from "./OwnedAsyncArtifactStreams.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { AndroidSparseImageMetadata } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   DEFAULT_ANDROID_SPARSE_IMAGE_READER_LIMITS,
   type AndroidSparseImageReaderLimits,

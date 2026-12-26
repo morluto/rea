@@ -19,7 +19,7 @@ keeps the recorded name. For example, `C:/Debug/decode.obj` and
 For relative names, compare the full `logical_path` before selecting members.
 `Debug/decode.obj` and `Release/decode.obj` extract together into separate
 directories. In contrast, `./Debug/decode.obj` and `Debug/decode.obj`
-collide because REA removes the leading `./`.
+collide because REA removes empty and `.` folder segments.
 
 Symbol tables are counted
 separately, including both Microsoft linker members and the optional Arm64EC

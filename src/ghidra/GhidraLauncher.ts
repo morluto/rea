@@ -63,6 +63,7 @@ import {
 } from "../process/ProcessOwnership.js";
 import {
   type ProviderProcessLaunch,
+  type ProviderProcessSupervisor,
   type SpawnedOwnedProviderProcess,
   spawnOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
@@ -86,6 +87,7 @@ import {
   inspectGhidraPspExtension,
   type GhidraPspExtension,
 } from "./GhidraPspExtension.js";
+import { GHIDRA_XTENSA_LOOPS } from "./GhidraXtensaProfile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface GhidraLaunchSession {
@@ -110,9 +112,15 @@ export type GhidraLaunch = ProviderProcessLaunch & {
   readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
   readonly launchSupport?: readonly GhidraLaunchSupportDiagnostic[];
   readonly onReady?: (signal: AbortSignal) => Promise<void>;
+  readonly supervisor?: ProviderProcessSupervisor;
 };
 
 export const GHIDRA_LAUNCH_COMMAND_OUTPUT_BYTES = 8 * 1024;
+const ROLLBACK_OUTPUT_CLOSE_GRACE_MS = 1_000;
+
+export type GhidraLaunchSupervisorFactory = (
+  launch: GhidraLaunch,
+) => ProviderProcessSupervisor;
 
 export type GhidraLaunchSupportDiagnostic = {
   readonly mode: "-envvars" | "-vmargs";
@@ -127,9 +135,15 @@ export interface GhidraLauncher {
     options: {
       readonly signal?: AbortSignal;
       readonly resourceScope: ArtifactResourceScope;
+      readonly attachSupervisor?: GhidraLaunchSupervisorFactory;
     },
   ): Promise<Result<GhidraLaunch, GhidraLaunchError | AnalysisCancelledError>>;
 }
+
+export type GhidraLogPaths = Pick<
+  GhidraLaunch,
+  "ghidraLogPath" | "scriptLogPath"
+>;
 
 export type GhidraLaunchRollbackFailure =
   | { readonly kind: "incomplete"; readonly result: ProcessCleanupFailure }
@@ -140,6 +154,8 @@ export class GhidraLaunchError extends Error {
   readonly #capturedOutput: AnalysisCapturedOutput | undefined;
   readonly launchSupport: readonly GhidraLaunchSupportDiagnostic[];
   readonly rollbackFailure: GhidraLaunchRollbackFailure | undefined;
+  readonly logPaths: GhidraLogPaths | undefined;
+  readonly outputComplete: boolean | undefined;
   readonly cleanupFailure: AnalysisError | undefined;
   readonly primaryFailure: AnalysisError | undefined;
   readonly checkpointRestoreFailed: boolean;
@@ -148,6 +164,8 @@ export class GhidraLaunchError extends Error {
     message: string,
     options?: ErrorOptions & {
       readonly partialLaunch?: GhidraLaunch;
+      readonly logPaths?: GhidraLogPaths;
+      readonly outputComplete?: boolean;
       readonly rollbackFailure?: GhidraLaunchRollbackFailure;
       readonly cleanupFailure?: AnalysisError;
       readonly primaryFailure?: AnalysisError;
@@ -159,6 +177,8 @@ export class GhidraLaunchError extends Error {
     const {
       checkpointRestoreFailed,
       partialLaunch,
+      logPaths,
+      outputComplete,
       capturedOutput,
       launchSupport,
       rollbackFailure,
@@ -169,6 +189,8 @@ export class GhidraLaunchError extends Error {
     super(message, errorOptions);
     this.name = "GhidraLaunchError";
     this.#partialLaunch = partialLaunch;
+    this.logPaths = logPaths;
+    this.outputComplete = outputComplete;
     this.checkpointRestoreFailed =
       checkpointRestoreFailed ??
       (errorOptions.cause instanceof GhidraLaunchError &&
@@ -266,6 +288,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly pspExtension?: GhidraPspExtension;
   readonly mipsSoftFloat?: true;
   readonly xtensaCall0?: true;
+  readonly xtensaLoops?: true;
   readonly armBaseFloat?: true;
   readonly elfImageBase?: string;
   readonly riscvCallingConvention?: GhidraRiscvCallingConvention;
@@ -293,6 +316,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
     options: {
       readonly signal?: AbortSignal;
       readonly resourceScope: ArtifactResourceScope;
+      readonly attachSupervisor?: GhidraLaunchSupervisorFactory;
     },
   ): Promise<Result<GhidraLaunch, GhidraLaunchError | AnalysisCancelledError>> {
     if (isAborted(options.signal))
@@ -301,6 +325,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
     const existingProject = this.options.existingProject;
     let started: SpawnedOwnedProviderProcess | undefined;
+    let supervisor: ProviderProcessSupervisor | undefined;
     let restoringCheckpoint = false;
     let configuredMaxHeap: GhidraConfiguredMaxHeap | undefined;
     const launchSupport: GhidraLaunchSupportDiagnostic[] = [];
@@ -508,6 +533,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.xtensaCall0 === undefined
           ? {}
           : { xtensaCall0: this.options.xtensaCall0 }),
+        ...(this.options.xtensaLoops === undefined
+          ? {}
+          : { xtensaLoops: this.options.xtensaLoops }),
         ...(this.options.armBaseFloat === undefined
           ? {}
           : { armBaseFloat: this.options.armBaseFloat }),
@@ -659,6 +687,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         launchSupport,
         configuredMaxHeap,
       );
+      supervisor = options.attachSupervisor?.(partialLaunch);
       await writeGhidraRuntimeFile(
         paths.ownershipPath,
         `${JSON.stringify({
@@ -679,11 +708,11 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
       if (isAborted(options.signal)) {
         throw cancelledBy("open_binary", options.signal);
       }
-      return ok(
-        publishBundle === undefined
-          ? partialLaunch
-          : { ...partialLaunch, onReady: publishBundle },
-      );
+      return ok({
+        ...partialLaunch,
+        ...(publishBundle === undefined ? {} : { onReady: publishBundle }),
+        ...(supervisor === undefined ? {} : { supervisor }),
+      });
     } catch (cause: unknown) {
       const cancellation =
         processInspectionCancellationError(cause, "open_binary") ??
@@ -706,24 +735,36 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         options.resourceScope,
         "open_binary",
       );
-      const launchFailure = new GhidraLaunchError(
-        "Ghidra headless launch failed",
-        {
-          cause,
-          ...(processInspectionFailure(cause) !== undefined
-            ? { primaryFailure: primaryAnalysisError(retained) }
-            : cancellation === undefined
-              ? {}
-              : { primaryFailure: cancellation }),
-          ...(retained.cleanupIncomplete ? { cleanupFailure: retained } : {}),
-          launchSupport,
-          ...(capturedOutput === undefined ? {} : { capturedOutput }),
-          checkpointRestoreFailed: restoringCheckpoint,
-        },
-      );
-      if (started === undefined) return err(launchFailure);
+      const launchFailureOptions = {
+        cause,
+        ...(processInspectionFailure(cause) !== undefined
+          ? { primaryFailure: primaryAnalysisError(retained) }
+          : cancellation === undefined
+            ? {}
+            : { primaryFailure: cancellation }),
+        ...(retained.cleanupIncomplete ? { cleanupFailure: retained } : {}),
+        launchSupport,
+        ...(started === undefined
+          ? {}
+          : {
+              logPaths: {
+                ghidraLogPath: paths.ghidraLogPath,
+                scriptLogPath: paths.scriptLogPath,
+              },
+            }),
+        ...(capturedOutput === undefined ? {} : { capturedOutput }),
+        checkpointRestoreFailed: restoringCheckpoint,
+      };
+      if (started === undefined)
+        return err(
+          new GhidraLaunchError(
+            "Ghidra headless launch failed",
+            launchFailureOptions,
+          ),
+        );
 
       const cleanupOwner = started;
+      supervisor?.markStopRequested();
       const rollback = await Promise.resolve()
         .then(() => cleanupStartedProcess(cleanupOwner, platform))
         .then(
@@ -732,6 +773,33 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           (cause: unknown): Result<null, GhidraLaunchRollbackFailure> =>
             err({ kind: "rejected", cause }),
         );
+      let outputComplete: boolean | undefined;
+      if (rollback.ok && supervisor !== undefined) {
+        const closed = await supervisor.waitForOutputClose(
+          ROLLBACK_OUTPUT_CLOSE_GRACE_MS,
+        );
+        if (!closed) supervisor.unref();
+        const snapshot = supervisor.snapshot();
+        outputComplete = closed && snapshot.outputIncomplete !== true;
+        supervisor.dispose();
+        if (!closed) {
+          for (const stream of [
+            cleanupOwner.process.stdout,
+            cleanupOwner.process.stderr,
+          ]) {
+            if (stream === null || stream.destroyed) continue;
+            stream.on("error", () => undefined);
+            stream.destroy();
+          }
+        }
+      }
+      const launchFailure = new GhidraLaunchError(
+        "Ghidra headless launch failed",
+        {
+          ...launchFailureOptions,
+          ...(outputComplete === undefined ? {} : { outputComplete }),
+        },
+      );
       if (!rollback.ok) {
         const partialLaunch = ownedGhidraLaunch(
           started,
@@ -739,6 +807,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           platform,
           launchSupport,
           configuredMaxHeap,
+          supervisor,
         );
         const primaryMessage =
           cancellation !== undefined
@@ -784,6 +853,7 @@ const ownedGhidraLaunch = (
   platform: NodeJS.Platform,
   launchSupport: readonly GhidraLaunchSupportDiagnostic[],
   configuredMaxHeap?: GhidraConfiguredMaxHeap,
+  supervisor?: ProviderProcessSupervisor,
 ): GhidraLaunch => ({
   ...ownedGhidraProcess(spawned, platform),
   projectRoot: paths.projectRoot,
@@ -791,6 +861,7 @@ const ownedGhidraLaunch = (
   scriptLogPath: paths.scriptLogPath,
   ...(configuredMaxHeap === undefined ? {} : { configuredMaxHeap }),
   ...(launchSupport.length === 0 ? {} : { launchSupport: [...launchSupport] }),
+  ...(supervisor === undefined ? {} : { supervisor }),
 });
 
 const ownedGhidraProcess = (
@@ -881,6 +952,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly psp?: true;
   readonly mipsSoftFloat?: true;
   readonly xtensaCall0?: true;
+  readonly xtensaLoops?: true;
   readonly armBaseFloat?: true;
   readonly riscvCallingConvention?: GhidraRiscvCallingConvention;
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
@@ -910,6 +982,7 @@ type ExistingProjectOptions = Pick<
   | "languageOverride"
   | "mipsSoftFloat"
   | "xtensaCall0"
+  | "xtensaLoops"
   | "armBaseFloat"
   | "riscvCallingConvention"
   | "riscvLoadPreparation"
@@ -952,6 +1025,8 @@ const validateExistingProjectOptions = (
       throw new GhidraAdmissionError("existing_project_riscv_load_preparation");
     if (options.xtensaCall0 === true)
       throw new GhidraAdmissionError("existing_project_xtensa_call0");
+    if (options.xtensaLoops === true)
+      throw new GhidraAdmissionError("existing_project_xtensa_loops");
     if (options.armBaseFloat === true)
       throw new GhidraAdmissionError("existing_project_arm_base_float");
     if (options.elfImageBase !== undefined)
@@ -1243,6 +1318,13 @@ export const ghidraHeadlessArguments = (
       ? [
           "-postScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.mipsSoftFloat),
+        ]
+      : []),
+    ...(options.xtensaLoops === true && options.packedProgramPath === undefined
+      ? [
+          "-postScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.xtensaLoops),
+          GHIDRA_XTENSA_LOOPS,
         ]
       : []),
     ...(options.xtensaCall0 === true && options.packedProgramPath === undefined

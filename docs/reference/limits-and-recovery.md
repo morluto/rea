@@ -92,6 +92,22 @@ ADB package, process, directory, feature, and service listings apply `limit`
 and `offset` after capturing the listing. The [ADB guide](../guides/android/adb-device-analysis.md#interpret-the-result)
 describes coverage and how to continue.
 
+The `api-surface`, `environment-manifest`, `environment-state` and
+`environment-coverage` views of `inspect_analysis_view` accept
+`view.max_projection_bytes`. `compare_static_and_observed_endpoints` and
+`export_environment_bundle` accept it as `max_projection_bytes`, and
+`environment-build` as `--max-projection-bytes`. It bounds the admitted capture,
+retained facts and temporary work of one
+[projection](../guides/web/web-network-captures.md): 96 MiB by default, 1 byte
+through 1 GiB. A refusal names it in `details.limit` and omits
+`required_value`, because projection stops at the first excess.
+
+[`inspect_android_class` and `inspect_android_method`](../guides/android/android-analysis.md#apply-an-r8-proguard-mapping)
+accept `mapping_limits` with `mapping_path`: `file_bytes` (default 64 MiB, at
+most 256 MiB), `index_bytes` (default 128 MiB, at most 1 GiB) and
+`projection_bytes` (default 8 MiB, at most 64 MiB). Only the file limit is
+measured before the read, so only it reports `required_value`.
+
 Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
@@ -215,6 +231,8 @@ source bytes decoded for recorded module names.
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
+`inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
+
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
@@ -265,7 +283,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -295,6 +313,8 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
+[`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
+262,144, at most 4,194,304);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
 `required_value` when there is no readable starts table;
@@ -333,6 +353,7 @@ rejected.
 | `inspect_sqlite_database`                                    | `input_bytes` 2 GiB (the database and WAL copied to the private snapshot)                                                                                                                     |
 | `inspect_pcap_capture`                                       | `input_bytes` 2 GiB (the streamed capture snapshot), `output_bytes` 8 MiB of combined stdout and stderr per TShark JSON pass, at most 128 MiB (the fixed decoded-JSON allowance)              |
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
+| `decompile_jvm_artifact`                                     | `diagnostic_bytes` 4 MiB of retained Vineflower stdout and stderr, at most 64 MiB                                                                                                             |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
 
 #### Session default for producer output
@@ -551,9 +572,9 @@ same effective setting so readiness changes along with repair and reset.
 bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
-session summarizes only when it retains Evidence and advertises
-`inspect_analysis_view`, which pages the summary; otherwise it delivers the
-complete Evidence. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
+session summarizes only when it retains Evidence, advertises
+`inspect_analysis_view`, and admits its paging arguments. Otherwise it delivers
+the complete Evidence when the transport budget allows it. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
 sets it for one-shot CLI invocations; an invalid seed leaves delivery
 unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
@@ -565,13 +586,23 @@ stdio response budget reports `details.limit` with
 (its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
 An MCP argument bag above the input element allowance reports
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
-(count, default 1,024). A tool result that would exceed REA's reserved
+(count, default 1,024). A retained Evidence reference field takes three input
+elements, including the field name. An `inspect_analysis_view` request with an
+Evidence-file or retained source takes at least five, including `source` and
+`view`. Use these options when the complete retry fits the allowance. If you
+have the original bundle, the refusal names `import_evidence_bundle` when the
+connection offers it and explains how to load it if needed. At smaller
+allowances, reduce the request or restart REA with a larger allowance.
+
+A tool result that would exceed REA's reserved
 single-string limit reports the fixed allowance "The MCP response
 single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
 `unit: "code_units"`); neither the response budget nor the input element
 allowance raises it, and its `narrowing` names the paging or export step that
 fits the reply. A `resources/read` refusal is a protocol error that names the
-crossed bound in its message and data instead.
+crossed bound in its message and data instead. When paging cannot fit the
+connection's input allowance, the refusal offers bundle export if the tool is
+available and keeps the Evidence URI in its data.
 
 When complete Evidence fits, REA returns it inline. For larger results,
 the delivery facts describe how to recover the complete result:
@@ -894,11 +925,8 @@ on its own or retries a refused request automatically.
 
 A measured exhaustion or occupied admission is not a refusal. It declares
 `measuredExhaustion: true` and keeps the resource kind's recovery. The
-`rea/typed-resource-refusal` lint rule rejects a new
-`AnalysisResourceConstraintError` that names none of these. Older untyped
-constructions are counted in
-`scripts/lint/rules/typed-resource-refusal-baseline.json`, and those counts may
-only shrink.
+`rea/typed-resource-refusal` lint rule rejects an
+`AnalysisResourceConstraintError` that names none of these.
 
 ## Recovery text
 
@@ -1029,6 +1057,16 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
+If a refusal includes `details.reader_limit`, check `can_increase` before
+retrying. A `required_value` is the known requirement for this limit.
+A `lower_bound` is the minimum observed so far, and a later read can require
+more. If neither is available, the requirement is unknown. For example,
+to pass `artifact_limits.expanded_bytes` of 25, use
+`--artifact-limits '{"expanded_bytes":25}'` in the CLI or
+`"artifact_limits":{"expanded_bytes":25}` in the MCP arguments.
+Keep the complete input. Changing the output page size does not raise a
+reader limit.
+
 `inspect_artifact` and `extract_artifact` accept per-format controls in
 `artifact_limits`. For the complete list of groups and keys, check the
 advertised input schema or the
@@ -1039,6 +1077,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
+[Java runtime images](../guides/artifacts/jimage-runtime-images.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
@@ -1060,6 +1099,13 @@ parameter; within its maximum (`can_increase: true`), raise it on the next
 call to retry without restarting REA. The static payload CRC budget
 remains derived from twice the admitted image length.
 
+`artifact_limits.auditd_log.file_bytes` and
+`artifact_limits.kubernetes_audit_log.file_bytes` set the largest audit log
+admitted. Both readers stream the file. The default is 4 GiB and the maximum
+is the largest safe integer. An `adjustable_budget` refusal names the control in
+`details.refusal.control` and reports the measured size in `required_value`.
+Set that control to the reported size to admit the file on the next call.
+
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
 inventory reports the effective value and counts larger complete lines as
@@ -1071,8 +1117,13 @@ select a log with smaller records.
 the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
+[`artifact_limits.ext4`](../guides/firmware/ext4-images.md#limits) bounds the
+directory records, directory bytes, path bytes and block-map bytes read from an
+ext2, ext3 or ext4 image. [`artifact_limits.erofs`](../guides/firmware/erofs-images.md#limits)
+does the same for an EROFS image.
+
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
@@ -1100,7 +1151,7 @@ inflating output, such as tar, reports `boundary: memory`. Both use the
 same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
 distinguish an exact retry size from a lower bound.
 
-The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4 and EROFS readers
 count the declared bytes of readable members before returning entries. ISO 9660
 counts files in every directory of the selected tree and skips interleaved
 contents it cannot read. Two entries that share a stored range both count.
@@ -1138,17 +1189,17 @@ recovery names both routes: the field for one large artifact, then
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
 `artifact_limits`. Other reader fields are per-call only. Flutter APK
-inventory, Playwright trace import, SAZ decoding and PyTorch checkpoint
-inspection have no `artifact_limits` field. They admit central-directory records at this session count. A refusal
-stays that count and reports `artifact.member_count` as the limit, with
-`parameter` unset. Raise the count with `update_analysis_settings`, or correct
+inventory, Playwright trace import, SAZ decoding, PyTorch checkpoint
+inspection, and JVM debug inspection of a JAR use this session setting
+to admit central-directory records. A refusal reports the effective count
+as `artifact.member_count`, with `parameter` unset. Raise the count with `update_analysis_settings`, or correct
 `REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory
 uses the same session count. When that count stops the scan, the report stays
 partial and names that count, the unexamined remainder, and recovery through
 `update_analysis_settings` or `REA_ARTIFACT_MEMBER_COUNT`.
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
-and `inspect_android_jni_bindings`.
+`inspect_android_jni_bindings`, and `inspect_jvm_debug_metadata`.
 
 Flutter APK, Playwright trace and PyTorch checkpoint inspection derive a
 fixed ZIP expansion allowance from the archive size. When declared member

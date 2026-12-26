@@ -51,13 +51,13 @@ const responseCapture = (
 
 const compare = async (
   recorded: ReturnType<typeof analysisViewCaptureEvidence>,
-  probe: ReturnType<typeof analysisViewCaptureEvidence>,
+  ...probes: ReturnType<typeof analysisViewCaptureEvidence>[]
 ) => {
   const fixture = environmentStateServeFixture(recorded);
   const report = await compareEnvironment({
     source: environmentServeSource(fixture),
     captureValue: recorded,
-    probes: [{ label: "probe", value: probe }],
+    probes: probes.map((value, index) => ({ label: String(index), value })),
     operation: "environment-compare",
   });
   if (!report.ok) throw report.error;
@@ -65,84 +65,80 @@ const compare = async (
 };
 
 describe("environment comparison response representation", () => {
-  it("distinguishes binary byte ff from its base64 spelling as literal text", async () => {
+  it("distinguishes binary bytes from their spelling but accepts matching bytes", async () => {
     const binary = responseCapture("/w==", "/w==");
-    const literal = responseCapture("/w==");
-    const result = await compare(binary, literal);
-    expect(result.probes[0]?.results[0]?.equal).toBe(false);
-    expect(result.probes[0]?.results[0]?.categories).toEqual(["value"]);
+    const result = await compare(binary, responseCapture("/w=="), binary);
+    expect(result.probes.map((probe) => probe.results[0])).toMatchObject([
+      { equal: false, categories: ["value"] },
+      { equal: true, categories: [] },
+    ]);
   });
 
-  it("compares equal retained binary bytes and valid UTF-8 base64 as text", async () => {
-    expect(
-      (
-        await compare(
-          responseCapture("/w==", "/w=="),
-          responseCapture("/w==", "/w=="),
-        )
-      ).probes[0]?.results[0]?.equal,
-    ).toBe(true);
-    expect(
-      (
-        await compare(
-          responseCapture("aGVsbG8=", "aGVsbG8="),
-          responseCapture("hello"),
-        )
-      ).probes[0]?.results[0]?.equal,
-    ).toBe(true);
+  it("compares valid UTF-8 base64 as text", async () => {
+    const result = await compare(
+      responseCapture("aGVsbG8=", "aGVsbG8="),
+      responseCapture("hello"),
+    );
+    expect(result.probes[0]?.results[0]?.equal).toBe(true);
   });
 
-  it.each([
-    { representation: "binary", status: 200 },
-    { representation: "binary", status: 503 },
-    { representation: "text", status: 200 },
-    { representation: "text", status: 503 },
-  ] as const)(
-    "compares a retained $representation body beyond the replay limit by status only ($status)",
-    async ({ representation, status }) => {
-      const recorded = responseCapture("different recorded body");
-      const text =
-        representation === "binary"
-          ? Buffer.alloc(REPLAY_BODY_LIMIT_BYTES + 8, 0xff).toString("base64")
-          : "é".repeat(REPLAY_BODY_LIMIT_BYTES / 2 + 4);
-      const probe = responseCapture(
-        text,
-        representation === "binary" ? text : undefined,
-        representation === "binary" ? "application/octet-stream" : "text/plain",
-        status,
+  it.each(["binary", "text"])(
+    "compares oversized %s by status alone across probes",
+    async (representation) => {
+      const binary = representation === "binary";
+      const text = binary
+        ? Buffer.alloc(REPLAY_BODY_LIMIT_BYTES + 8, 0xff).toString("base64")
+        : "é".repeat(REPLAY_BODY_LIMIT_BYTES / 2 + 4);
+      const probe = (status: number) =>
+        responseCapture(
+          text,
+          binary ? text : undefined,
+          binary ? "application/octet-stream" : "text/plain",
+          status,
+        );
+      const result = await compare(
+        responseCapture("different recorded body"),
+        probe(200),
+        probe(503),
       );
-      const result = await compare(recorded, probe);
-      const equal = status === 200;
+      const normalised = { large_bodies: 1, unobserved_bodies: 0 };
       expect(result.probes).toMatchObject([
         {
           steps: 1,
-          equal: equal ? 1 : 0,
-          normalised: { large_bodies: 1, unobserved_bodies: 0 },
+          equal: 1,
+          normalised,
           results: [
             {
-              live_status: status,
+              live_status: 200,
               env_status: 200,
-              equal,
-              categories: equal ? [] : ["status"],
-              differences: equal
-                ? []
-                : [
-                    {
-                      category: "status",
-                      pointer: "",
-                      live: "503",
-                      env: "200",
-                    },
-                  ],
+              equal: true,
+              categories: [],
+              differences: [],
+            },
+          ],
+        },
+        {
+          steps: 1,
+          equal: 0,
+          normalised,
+          results: [
+            {
+              live_status: 503,
+              env_status: 200,
+              equal: false,
+              categories: ["status"],
+              differences: [
+                { category: "status", pointer: "", live: "503", env: "200" },
+              ],
             },
           ],
         },
       ]);
       expect(result.summary).toMatchObject({
-        steps: 1,
-        equal: equal ? 1 : 0,
-        categories: { status: equal ? 0 : 1, value: 0 },
-        normalised: { large_bodies: 1, unobserved_bodies: 0 },
+        steps: 2,
+        equal: 1,
+        categories: { status: 1, value: 0 },
+        normalised: { large_bodies: 2, unobserved_bodies: 0 },
       });
     },
   );

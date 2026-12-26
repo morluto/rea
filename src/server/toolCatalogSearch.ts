@@ -94,25 +94,24 @@ export const suggestAdvertisedTools = (
   const trimmed = requested.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_UNKNOWN_TOOL_NAME_LENGTH)
     return [];
-  const words = [
-    ...new Set(
-      trimmed
-        .toLowerCase()
-        .split(/[\s_-]+/u)
-        .filter(Boolean),
-    ),
-  ];
+  const normalized = trimmed.toLowerCase();
+  const words = [...new Set(normalized.split(/[\s_-]+/u).filter(Boolean))];
   if (words.length === 0) return [];
 
   const seen = new Set<string>();
   const searchable: SearchableCatalogTool[] = [];
+  const exact: string[] = [];
   for (const candidate of candidates) {
     if (seen.has(candidate.name)) continue;
     seen.add(candidate.name);
-    searchable.push(
-      createSearchableCatalogTool(candidate.name, candidate.description),
+    const tool = createSearchableCatalogTool(
+      candidate.name,
+      candidate.description,
     );
+    if (tool.spellings.includes(normalized)) exact.push(tool.name);
+    searchable.push(tool);
   }
+  if (exact.length > 0) return exact.sort(compareUtf16Strings).slice(0, limit);
 
   const allMatches = rankCatalogToolMatches(searchable, words, "all", true);
   if (allMatches.length > 0) return allMatches.slice(0, limit);

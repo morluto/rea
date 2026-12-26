@@ -1,6 +1,7 @@
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { settledCause } from "../../tests/support/lifecycleHarness.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
@@ -201,12 +202,12 @@ it("bounds simulated Linux preparation by the command deadline before launch", a
       },
     },
   );
-  const expected = expect(pending).rejects.toMatchObject({
+  const expected = settledCause(pending);
+  await vi.advanceTimersByTimeAsync(51);
+  expect(await expected).toMatchObject({
     reason: "timeout",
     message: "Command deadline elapsed during ownership preparation.",
   });
-  await vi.advanceTimersByTimeAsync(51);
-  await expected;
   expect(enteredLaunch).toBe(false);
 });
 
@@ -234,13 +235,13 @@ it.each([false, true])(
         },
       },
     );
-    const expected = expect(pending).rejects.toBe(failure);
+    const expected = settledCause(pending);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(preparationSignal?.aborted).toBe(false);
     if (withCallerSignal) expect(preparationSignal).toBe(controller.signal);
     expect(vi.getTimerCount()).toBe(0);
     prepared.resolve();
-    await expected;
+    expect(await expected).toBe(failure);
   },
 );
 

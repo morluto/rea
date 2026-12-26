@@ -490,24 +490,26 @@ const handleRequest = (socket, server, request, state) => {
   }
   if (request.method === "shutdown") {
     socket.end(
-      `${JSON.stringify({
-        id: request.id,
-        ...(state.mode === "shutdown_error"
-          ? {
-              ok: false,
-              error: {
-                code: "shutdown_fixture_failure",
-                message: `Shutdown denied for ${state.token}: /tmp/password-fixture http://localhost/secret?token=public-value`,
-              },
-            }
-          : {
-              ok: true,
-              result:
-                state.mode === "invalid_shutdown_ack"
-                  ? { ...FAKE_GHIDRA_SHUTDOWN_ACK, shutdown: false }
-                  : FAKE_GHIDRA_SHUTDOWN_ACK,
-            }),
-      })}\n`,
+      state.mode === "missing_shutdown_ack"
+        ? undefined
+        : `${JSON.stringify({
+            id: request.id,
+            ...(state.mode === "shutdown_error"
+              ? {
+                  ok: false,
+                  error: {
+                    code: "shutdown_fixture_failure",
+                    message: `Shutdown denied for ${state.token}: /tmp/password-fixture http://localhost/secret?token=public-value`,
+                  },
+                }
+              : {
+                  ok: true,
+                  result:
+                    state.mode === "invalid_shutdown_ack"
+                      ? { ...FAKE_GHIDRA_SHUTDOWN_ACK, shutdown: false }
+                      : FAKE_GHIDRA_SHUTDOWN_ACK,
+                }),
+          })}\n`,
     );
     server.close(() => process.exit(0));
   }
