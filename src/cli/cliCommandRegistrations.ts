@@ -43,6 +43,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./userConfigCommands.js"),
     "registerUserConfigCommands",
   ),
+  batch: cliRegistrarWithEnvironment(
+    () => import("./batchCommands.js"),
+    "registerBatchCommands",
+  ),
   utility: withAnalysis(
     () => import("./utilityCommands.js"),
     (module, context) =>
@@ -425,7 +429,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "webSourceLocation",
     "application",
   ],
-  session: ["nativeFunctionMatching"],
+  session: ["batch", "nativeFunctionMatching"],
 };
 
 export const CLI_REGISTRATION_ORDER: readonly CliCommandRegistrationId[] = [

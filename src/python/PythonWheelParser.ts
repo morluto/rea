@@ -43,6 +43,7 @@ import {
   isZipFileEntry,
   RandomAccessZipReader,
   readBoundedZipMember,
+  readZipMemberData,
   throwZipPackageFailure,
   Zip64TailReader,
   ZIP_READER_OPTIONS,
@@ -180,7 +181,7 @@ const hashMember = async (
     },
   });
   try {
-    await member.entry.getData(writable, {
+    await readZipMemberData(member.entry, writable, {
       checkSignature: true,
       ...(zipSignal === undefined ? {} : { signal: zipSignal }),
     });

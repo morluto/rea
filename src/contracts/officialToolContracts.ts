@@ -1,3 +1,7 @@
+import {
+  referenceRangeSize,
+  validateReferenceRange,
+} from "../domain/native/procedureReferences.js";
 import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
 import { z } from "zod";
@@ -336,13 +340,16 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "procedure_references",
     evidenceEffects,
-    "Return incoming or outgoing reference edges for one procedure. Incoming references also answer a symbol or address outside every procedure, such as an import or its address-table slot: procedure then identifies that address without a body, and each edge keeps its containing source procedure. A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Ghidra preserves detailed reference flags; Hopper preserves native CallReference classifications and exact endpoints. Omitted detail returns complete Evidence inline when it fits the agent result budget. In an MCP session that retains Evidence and offers inspect_analysis_view, a larger result returns a retained summary; if that summary is withheld, follow details.reported_limits.agent_budget.next to page the complete record. Other sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. Select detail summary to retain complete Evidence and page references or unresolved calls using inspect_analysis_view kind native-procedure-references. Page coverage describes retained observations, not complete discovery or proof the target ran.",
-    z.object({
-      procedure,
-      direction: z.enum(["incoming", "outgoing"]).default("outgoing"),
-      document,
-      detail: analysisDetailSchema,
-    }),
+    'Return incoming or outgoing reference edges for one procedure. Incoming references also answer a symbol or address outside every procedure, such as an import or its address-table slot: procedure then identifies that address without a body, and each edge keeps its containing source procedure. For a table, structure or string, add size in bytes: {procedure:"0x402000",direction:"incoming",size:256} returns references to any of those bytes with their exact targets (Ghidra only). A name resolves the same way in find_xrefs_to_name, xrefs and these procedure tools: an exact observed name, or an import by its imported or library-qualified name where the provider reports the library. Ghidra preserves detailed reference flags; Hopper preserves native CallReference classifications and exact endpoints. Omitted detail returns complete Evidence inline when it fits the agent result budget. In an MCP session that retains Evidence and offers inspect_analysis_view, a larger result returns a retained summary; if that summary is withheld, follow details.reported_limits.agent_budget.next to page the complete record. Other sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. Select detail summary to retain complete Evidence and page references or unresolved calls using inspect_analysis_view kind native-procedure-references. Page coverage describes retained observations, not complete discovery or proof the target ran.',
+    z
+      .object({
+        procedure,
+        direction: z.enum(["incoming", "outgoing"]).default("outgoing"),
+        size: referenceRangeSize,
+        document,
+        detail: analysisDetailSchema,
+      })
+      .superRefine(validateReferenceRange),
     { evidenceParameters: "omit-detail" },
   ),
   official(

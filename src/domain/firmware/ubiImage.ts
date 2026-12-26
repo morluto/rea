@@ -264,6 +264,11 @@ const ubiHasMappedSecondPeb = (
 const ubiHasValidEcHeader = (bytes: Uint8Array): boolean =>
   readEcHeader(bytes).state === "valid";
 
+const mappedDataEnd = (geometry: UbiGeometry, vid: UbiVidHeader): number =>
+  vid.volType === VOLUME_TYPE_STATIC
+    ? geometry.dataOffset + vid.dataSize
+    : geometry.pebSize - vid.dataPad;
+
 const ubiOffsetInMappedLebData = (
   headerOffset: number,
   geometry: UbiGeometry,
@@ -275,11 +280,7 @@ const ubiOffsetInMappedLebData = (
   const peb = pebs[pebIndex];
   if (peb?.state !== "mapped" || peb.vid.volId === UBI_LAYOUT_VOLUME_ID)
     return false;
-  const dataEnd =
-    peb.vid.volType === VOLUME_TYPE_STATIC
-      ? geometry.dataOffset + peb.vid.dataSize
-      : geometry.pebSize - peb.vid.dataPad;
-  return inPeb + UBI_HEADER_BYTES <= dataEnd;
+  return inPeb + UBI_HEADER_BYTES <= mappedDataEnd(geometry, peb.vid);
 };
 
 function* ubiPassedOverBoundaryProbes(
@@ -912,6 +913,7 @@ export interface UbiImage {
   readonly staleLebCopyCount: number;
   readonly interruptedCopyCount: number;
   readonly ignoredLebCount: number;
+  readonly trailingDataPebCount: number;
   readonly minEraseCounter: number | null;
   readonly maxEraseCounter: number | null;
   readonly volumeTable: UbiVolumeTable;
@@ -1170,7 +1172,7 @@ const counterRange = (
 
 const assembleUbiImage = (
   geometry: UbiGeometry,
-  { pebs, writtenFree }: UbiVerifiedBodies,
+  { pebs, writtenFree, trailingData }: UbiVerifiedBodies,
   volumeTable: UbiVolumeTable,
   verifiedCopies: ReadonlySet<number>,
 ): UbiImage => {
@@ -1207,6 +1209,10 @@ const assembleUbiImage = (
     unaccounted.push(
       `${String(writtenFree.count)} free physical eraseblock(s) hold bytes after an erased VID header, the first in the eraseblock at offset ${String(writtenFree.firstOffset)}. No volume maps them, so they were not inventoried.`,
     );
+  if (trailingData !== null)
+    unaccounted.push(
+      `${String(trailingData.count)} physical eraseblock(s) hold unexpected bytes after a static payload or in data_pad padding, first at offset ${String(trailingData.firstOffset)}. Those bytes are outside the extracted volumes.`,
+    );
   const coverage = new CoverageAccumulator().recordComplete();
   if (volumeTable.copiesAgree === false || unaccounted.length > 0)
     coverage.merge("unknown");
@@ -1225,6 +1231,7 @@ const assembleUbiImage = (
     ),
     interruptedCopyCount: interrupted,
     ignoredLebCount,
+    trailingDataPebCount: trailingData?.count ?? 0,
     minEraseCounter: min,
     maxEraseCounter: max,
     volumeTable,
@@ -1341,7 +1348,7 @@ const judgeUbiPebCandidate = async (
       state: "retry",
       error: ubiSpacingConflict(geometry.pebSize, passedOverHeaderOffset),
     };
-  const verifiedPebs = await verifyErasedPebBodies(ctx, geometry, pebs);
+  const verifiedPebs = await verifyUbiPebBodies(ctx, geometry, pebs);
   if (!verifiedPebs.ok) return { state: "stop", error: verifiedPebs.error };
   const image = assembleUbiImage(
     geometry,
@@ -1772,13 +1779,60 @@ const mergeSortedNumbers = (
     },
   );
 
+interface UbiWrittenPebs {
+  readonly count: number;
+  readonly firstOffset: number;
+}
+
 interface UbiVerifiedBodies {
   readonly pebs: readonly UbiPeb[];
-  readonly writtenFree: {
-    readonly count: number;
-    readonly firstOffset: number;
-  } | null;
+  readonly writtenFree: UbiWrittenPebs | null;
+  readonly trailingData: UbiWrittenPebs | null;
 }
+
+const includeWrittenPeb = (
+  prior: UbiWrittenPebs | null,
+  offset: number,
+): UbiWrittenPebs => ({
+  count: (prior?.count ?? 0) + 1,
+  firstOffset: prior?.firstOffset ?? offset,
+});
+
+const createTrailingDataScan = (ctx: UbiParseContext) => {
+  let chunks = 0;
+  return async (
+    start: number,
+    paddingStart: number,
+    end: number,
+  ): Promise<Result<number | null, ParseFailureError<"truncated">>> => {
+    let erasedSeen = false;
+    for (let offset = start; offset < end; offset += SCAN_CHUNK_BYTES) {
+      await ctx.checkpoint?.(chunks % 16 === 0);
+      chunks++;
+      const length = Math.min(SCAN_CHUNK_BYTES, end - offset);
+      const chunk = await ctx.read(offset, length);
+      if (chunk.length < length)
+        return err(
+          truncatedInput(
+            UBI_FORMAT,
+            "UBI eraseblock trailing data ended before its admitted extent",
+            {
+              offset,
+              field: "eraseblock-trailing-data",
+              extent: { availableBytes: chunk.length, requiredBytes: length },
+            },
+          ),
+        );
+      for (let i = 0; i < length; i += 1) {
+        const byte = chunk[i]!;
+        if (byte === 0xff) erasedSeen = true;
+        else if (byte !== 0 || erasedSeen || offset + i >= paddingStart)
+          return ok(offset + i);
+      }
+    }
+    return ok(null);
+  };
+};
 
 const trackErasedRanges = (ctx: UbiParseContext) => {
   let erasedCursor = 0;
@@ -1866,29 +1920,38 @@ const trackErasedRanges = (ctx: UbiParseContext) => {
   return { isErased, commit };
 };
 
-const verifyErasedPebBodies = async (
+const verifyUbiPebBodies = async (
   ctx: UbiParseContext,
   geometry: UbiGeometry,
   pebs: readonly UbiPeb[],
 ): Promise<Result<UbiVerifiedBodies, ParseFailureError<"truncated">>> => {
   let verified: UbiPeb[] | null = null;
-  let writtenFreeCount = 0;
-  let firstWrittenFreeOffset: number | undefined;
+  let writtenFree: UbiWrittenPebs | null = null;
+  let trailingData: UbiWrittenPebs | null = null;
+  const scanTail = createTrailingDataScan(ctx);
   const ranges = trackErasedRanges(ctx);
   for (let index = 0; index < pebs.length; index += 1) {
     const peb = pebs[index]!;
-    if (peb.state !== "erased" && peb.state !== "free") continue;
+    if (peb.state === "corrupt") continue;
     const pebStart = index * geometry.pebSize;
-    const bodyStart = pebStart + geometry.headerReadBytes;
     const pebEnd = pebStart + geometry.pebSize;
+    if (peb.state === "mapped") {
+      const start = pebStart + mappedDataEnd(geometry, peb.vid);
+      if (start === pebEnd) continue;
+      const tail = await scanTail(start, pebEnd - peb.vid.dataPad, pebEnd);
+      if (!tail.ok) return tail;
+      if (tail.value !== null)
+        trailingData = includeWrittenPeb(trailingData, tail.value);
+      continue;
+    }
+    const bodyStart = pebStart + geometry.headerReadBytes;
     const headerStart =
       peb.state === "erased" ? pebStart : pebStart + geometry.vidHeaderOffset;
     const body = await ranges.isErased(headerStart, bodyStart, pebEnd);
     if (!body.ok) return body;
     if (body.value) continue;
     if (peb.state === "free") {
-      firstWrittenFreeOffset ??= pebStart;
-      writtenFreeCount++;
+      writtenFree = includeWrittenPeb(writtenFree, pebStart);
     } else {
       verified ??= [...pebs];
       verified[index] = {
@@ -1901,10 +1964,8 @@ const verifyErasedPebBodies = async (
   ranges.commit();
   return ok({
     pebs: verified ?? pebs,
-    writtenFree:
-      firstWrittenFreeOffset === undefined
-        ? null
-        : { count: writtenFreeCount, firstOffset: firstWrittenFreeOffset },
+    writtenFree,
+    trailingData,
   });
 };
 

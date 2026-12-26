@@ -78,6 +78,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   soliditySourceMap: {
     cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
   },
+  solidityAbiPayload: {
+    cases: ["tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts"],
+  },
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
@@ -177,6 +180,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  provisioningProfile: {
+    cases: ["tests/acceptance/provisioningProfileCli.test.ts"],
+  },
   pythonWheel: { cases: ["tests/acceptance/pythonWheelCli.test.ts"] },
   baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
   protobufDescriptors: {

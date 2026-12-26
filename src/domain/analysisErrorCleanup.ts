@@ -15,7 +15,13 @@ export const analysisErrorWithCleanupFailure = (
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
-  cleanupPresentation = cleanup,
+  {
+    cleanupPresentation = cleanup,
+    cause,
+  }: {
+    readonly cleanupPresentation?: AnalysisError;
+    readonly cause?: AggregateError | undefined;
+  } = {},
 ): AnalysisError =>
   new ProviderAdapterError(
     cleanupPresentation instanceof ProviderAdapterError
@@ -24,11 +30,13 @@ export const analysisErrorWithCleanupFailure = (
     operation,
     {
       cleanupPrimary: primary,
-      cause: new AggregateError(
-        [primary, cleanup],
-        "Analysis failed and cleanup remains incomplete.",
-        { cause: primary },
-      ),
+      cause:
+        cause ??
+        new AggregateError(
+          [primary, cleanup],
+          "Analysis failed and cleanup remains incomplete.",
+          { cause: primary },
+        ),
       ...composedCallerGuidance({
         message: primary,
         remediation: cleanupPresentation,
@@ -95,10 +103,18 @@ export const analysisErrorWithCloseRejection = (
   primary: AnalysisError,
   rejection: AnalysisError,
   operation = "close_binary",
-): AnalysisError =>
-  rejection.cleanupIncomplete
-    ? analysisErrorWithCleanupDependencies(primary, rejection, operation)
-    : analysisErrorWithCleanupFailure(primary, rejection, operation);
+  cause?: AggregateError,
+): AnalysisError => {
+  const failure = analysisErrorWithCleanupFailure(
+    primary,
+    rejection,
+    operation,
+    { cause },
+  );
+  return rejection.cleanupIncomplete
+    ? failure.bindCleanupDependencies([primary, rejection])
+    : failure;
+};
 
 export const analysisErrorWithCloseRejections = (
   first: AnalysisError,

@@ -165,6 +165,22 @@ export const iso9660ReaderLimitsSchema = z.strictObject({
 });
 export type Iso9660ReaderLimits = z.output<typeof iso9660ReaderLimitsSchema>;
 
+export const DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS = {
+  entry_count: 262_144,
+  directory_bytes: 64 * 1024 * 1024,
+  path_bytes: 64 * 1024 * 1024,
+  mapping_bytes: 64 * 1024 * 1024,
+};
+export const filesystemImageReaderLimitsSchema = z.strictObject({
+  entry_count: count,
+  directory_bytes: bytes,
+  path_bytes: bytes,
+  mapping_bytes: bytes,
+});
+export type FilesystemImageReaderLimits = z.output<
+  typeof filesystemImageReaderLimitsSchema
+>;
+
 export const DEFAULT_ANDROID_DTBO_READER_LIMITS = {
   entry_count: 4096,
   entry_table_bytes: 16 * 1024 * 1024,
@@ -212,6 +228,16 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
   directory_bytes: bytes,
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
+
+export const DEFAULT_JIMAGE_READER_LIMITS = {
+  index_bytes: 64 * 1024 * 1024,
+  directory_bytes: 256 * 1024 * 1024,
+};
+export const jimageReaderLimitsSchema = z.strictObject({
+  index_bytes: bytes,
+  directory_bytes: bytes,
+});
+export type JimageReaderLimits = z.output<typeof jimageReaderLimitsSchema>;
 
 export const DEFAULT_ZIP_READER_LIMITS = {
   member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -296,6 +322,17 @@ const kubernetesAuditLogReaderLimitsSchema = z.strictObject({
 export type KubernetesAuditLogReaderLimits = z.output<
   typeof kubernetesAuditLogReaderLimitsSchema
 >;
+
+const filesystemImageLimitsInput = z.strictObject({
+  entry_count:
+    filesystemImageReaderLimitsSchema.shape.entry_count.exactOptional(),
+  directory_bytes:
+    filesystemImageReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+  path_bytes:
+    filesystemImageReaderLimitsSchema.shape.path_bytes.exactOptional(),
+  mapping_bytes:
+    filesystemImageReaderLimitsSchema.shape.mapping_bytes.exactOptional(),
+});
 
 export const artifactReaderLimitsInputSchema = z.strictObject({
   bun: z
@@ -440,6 +477,14 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `ISO 9660 admission; omitted fields use ${JSON.stringify(DEFAULT_ISO9660_READER_LIMITS)}. Descriptor count bounds the volume descriptor set; directory depth, record count, directory bytes and path bytes bound directory-tree traversal.`,
     ),
+  ext4: filesystemImageLimitsInput
+    .exactOptional()
+    .describe(
+      `ext2/ext3/ext4 image admission; omitted fields use ${JSON.stringify(DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS)}. Entry count, directory bytes and path bytes bound the directory tree; mapping bytes bound the blocks that say where file data is stored.`,
+    ),
+  erofs: filesystemImageLimitsInput
+    .exactOptional()
+    .describe("EROFS image admission; same fields and defaults as ext4."),
   android_dtbo: z
     .strictObject({
       entry_count:
@@ -483,6 +528,16 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
+    ),
+  jimage: z
+    .strictObject({
+      index_bytes: jimageReaderLimitsSchema.shape.index_bytes.exactOptional(),
+      directory_bytes:
+        jimageReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Java runtime image (jimage) admission; omitted fields use ${JSON.stringify(DEFAULT_JIMAGE_READER_LIMITS)}. Index bytes bound the header and tables read; directory bytes bound their retained representation.`,
     ),
   zip: z
     .strictObject({
@@ -586,9 +641,12 @@ const readerLimitGroups = {
   media_asset: mediaAssetReaderLimitsSchema,
   swf: swfReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
+  ext4: filesystemImageReaderLimitsSchema,
+  erofs: filesystemImageReaderLimitsSchema,
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  jimage: jimageReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
@@ -671,6 +729,8 @@ export const resolveArtifactReaderLimits = (
   },
   swf: { ...DEFAULT_SWF_READER_LIMITS, ...selected?.swf },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
+  ext4: { ...DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS, ...selected?.ext4 },
+  erofs: { ...DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS, ...selected?.erofs },
   android_dtbo: {
     ...DEFAULT_ANDROID_DTBO_READER_LIMITS,
     ...selected?.android_dtbo,
@@ -681,6 +741,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  jimage: { ...DEFAULT_JIMAGE_READER_LIMITS, ...selected?.jimage },
   zip: {
     ...DEFAULT_ZIP_READER_LIMITS,
     member_count: memberCount,

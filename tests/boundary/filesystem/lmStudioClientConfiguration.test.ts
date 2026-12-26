@@ -1,18 +1,15 @@
-import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
-import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import {
   createTestTempDirectory,
   fixturePathExists,
 } from "../../fixtures/temporaryDirectory.js";
+import { clientConfigurationFile } from "../../support/clientConfigurationFile.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -33,14 +30,6 @@ const expectedRegistration = (profile?: "compact") => ({
     : { env: { REA_MCP_INPUT_SCHEMA_PROFILE: profile } }),
 });
 
-const doctorState = async (home: string) =>
-  (
-    await readClientRegistrationStatuses(home, undefined, {
-      platform: HOST_PLATFORM.platform,
-      environment: {},
-    })
-  ).find(({ client }) => client === "lm_studio");
-
 const installedHome = async (layout: "default" | "pointer" | "cache") => {
   const home = await createTestTempDirectory("rea-lm-studio-");
   let directory = join(home, ".lmstudio");
@@ -52,7 +41,12 @@ const installedHome = async (layout: "default" | "pointer" | "cache") => {
   await mkdir(directory, { recursive: true });
   const client = lmStudioClient(home);
   if (client === undefined) throw new Error("missing LM Studio client");
-  return { home, directory, client };
+  return {
+    home,
+    directory,
+    client,
+    file: clientConfigurationFile(home, client, command),
+  };
 };
 
 describe("LM Studio home resolution", () => {
@@ -90,19 +84,17 @@ describe("LM Studio registration lifecycle", () => {
   it.each(["default", "pointer", "cache"] as const)(
     "registers rea with the default input profile in the %s home",
     async (layout) => {
-      const { home, directory, client } = await installedHome(layout);
+      const { home, directory, file } = await installedHome(layout);
       const pointer = join(home, ".lmstudio-home-pointer");
       const pointerBefore = (await fixturePathExists(pointer))
         ? await readFile(pointer, "utf8")
         : undefined;
 
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe("configured");
+      expect((await file.setup()).status).toBe("configured");
       expect(
         JSON.parse(await readFile(join(directory, "mcp.json"), "utf8")),
       ).toEqual({ mcpServers: { rea: expectedRegistration() } });
-      expect(await doctorState(home)).toMatchObject({
+      expect(await file.status()).toMatchObject({
         state: "aligned",
         command,
       });
@@ -115,20 +107,20 @@ describe("LM Studio registration lifecycle", () => {
   );
 
   it("preserves sibling servers, backs up, is idempotent, and uninstalls only rea", async () => {
-    const { home, client } = await installedHome("default");
+    const { client, file } = await installedHome("default");
     const original = `{
   "mcpServers": {
     "other": { "command": "other-server", "args": ["--stdio"], "cwd": "/srv" }
   }
 }
 `;
-    await writeFile(client.configPath, original);
+    await file.write(original);
 
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.setup()).toEqual({
       status: "configured",
       backupPath: `${client.configPath}.rea.backup`,
     });
-    const text = await readFile(client.configPath, "utf8");
+    const text = await file.read();
     expect(JSON.parse(text)).toEqual({
       mcpServers: {
         other: { command: "other-server", args: ["--stdio"], cwd: "/srv" },
@@ -137,19 +129,15 @@ describe("LM Studio registration lifecycle", () => {
     });
     expect(text).not.toContain('"type"');
     expect(text).not.toContain('"timeout"');
-    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
-      original,
-    );
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.readBackup()).toBe(original);
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(await readFile(client.configPath, "utf8")).toBe(text);
-    expect(await doctorState(home)).toMatchObject({ state: "aligned" });
+    expect(await file.read()).toBe(text);
+    expect(await file.status()).toMatchObject({ state: "aligned" });
 
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
-    expect(JSON.parse(await readFile(client.configPath, "utf8"))).toEqual({
+    expect((await file.uninstall()).status).toBe("removed");
+    expect(JSON.parse(await file.read())).toEqual({
       mcpServers: {
         other: { command: "other-server", args: ["--stdio"], cwd: "/srv" },
       },
@@ -157,31 +145,24 @@ describe("LM Studio registration lifecycle", () => {
   });
 
   it("keeps an explicit compact profile and reports an omitted profile aligned", async () => {
-    const { home, client } = await installedHome("default");
-    await writeFile(
-      client.configPath,
+    const { file } = await installedHome("default");
+    await file.write(
       JSON.stringify({
         mcpServers: { rea: { command: command[0], args: command.slice(1) } },
       }),
     );
-    expect(await doctorState(home)).toMatchObject({ state: "aligned" });
+    expect(await file.status()).toMatchObject({ state: "aligned" });
 
     expect(
-      (
-        await configureClientConfiguration(
-          client,
-          { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
-          command,
-        )
-      ).status,
+      (await file.setup({ REA_MCP_INPUT_SCHEMA_PROFILE: "compact" })).status,
     ).toBe("configured");
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-    ).toEqual(expectedRegistration("compact"));
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(JSON.parse(await file.read()).mcpServers.rea).toEqual(
+      expectedRegistration("compact"),
+    );
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(await doctorState(home)).toMatchObject({ state: "aligned" });
+    expect(await file.status()).toMatchObject({ state: "aligned" });
   });
 
   it.each([
@@ -190,15 +171,13 @@ describe("LM Studio registration lifecycle", () => {
     '{"mcpServers": {},}',
     '﻿{"mcpServers": {}}',
   ])("rejects invalid strict JSON %j without writes", async (original) => {
-    const { client } = await installedHome("default");
-    await writeFile(client.configPath, original);
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    const { file } = await installedHome("default");
+    await file.write(original);
+    expect(await file.setup()).toEqual({
       status: "failed",
       reason: "readback",
     });
-    expect(await readFile(client.configPath, "utf8")).toBe(original);
-    expect(await fixturePathExists(`${client.configPath}.rea.backup`)).toBe(
-      false,
-    );
+    expect(await file.read()).toBe(original);
+    await file.expectNoBackup();
   });
 });

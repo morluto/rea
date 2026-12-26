@@ -7,6 +7,7 @@ import { WASM_TOOL_CONTRACTS } from "./wasm/wasmToolContracts.js";
 import { WASM_COMPONENT_TOOL_CONTRACTS } from "./wasm/wasmComponentToolContracts.js";
 import { APK_SIGNATURE_TOOL_CONTRACTS } from "./apkSignature/apkSignatureToolContracts.js";
 import { EVM_TOOL_CONTRACTS } from "./evm/evmToolContracts.js";
+import { SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS } from "./evm/solidityAbiPayloadToolContracts.js";
 import {
   SOLIDITY_METADATA_TOOL_CONTRACTS,
   SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS,
@@ -80,6 +81,7 @@ const CATALOG_CONTRACT_GROUPS = {
   EVM_TOOL_CONTRACTS,
   SOLIDITY_METADATA_TOOL_CONTRACTS,
   SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS,
+  SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS,
   GO_TOOL_CONTRACTS,
   IL2CPP_TOOL_CONTRACTS,
   MODEL_TOOL_CONTRACTS,

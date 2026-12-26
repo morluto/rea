@@ -13,20 +13,29 @@ let
     narHash = "sha256-k43TF/UcOVGea9bDjoanhevvhwjc2xe+JACCdN8cMys=";
   };
   manager = import "${source}/lib" { inherit (pkgs) lib; };
-  configure =
+  homeDir = "/home/tester";
+  home =
     settings:
-    (manager.homeManagerConfiguration {
+    manager.homeManagerConfiguration {
       inherit pkgs;
       modules = [
         rea.homeModules.default
         {
           home.username = "tester";
-          home.homeDirectory = "/home/tester";
+          home.homeDirectory = homeDir;
           home.stateVersion = "26.05";
-          programs.rea = settings;
         }
+        settings
       ];
-    }).activationPackage;
+    };
+  configure = settings: (home { programs.rea = settings; }).activationPackage;
+  stateDir = ".state";
+  xdg = home {
+    programs.rea.enable = true;
+    nix.assumeXdg = true;
+    xdg.enable = true;
+    xdg.stateHome = "${homeDir}/${stateDir}";
+  };
   selected = rea.packages.${system}.default;
   other = pkgs.writeShellScriptBin "rea" "exit 1";
   disabled = configure { };
@@ -67,16 +76,23 @@ check ''
   mkdir "$HOME"
   cd "$HOME"
   ln -s ${enabled}/home-path .nix-profile
-  cli="$HOME/.nix-profile/bin/rea"
+  test "${xdg.config.home.profileDirectory}" = "${homeDir}/${stateDir}/nix/profile"
+  state="$HOME/${stateDir}"
+  mkdir -p "$state/nix"
+  ln -s ${xdg.activationPackage}/home-path "$state/nix/profile"
   setup() {
-    env -i HOME="$HOME" PATH=/no-ambient-tools "$cli" setup --client claude_code --skill=false --yes --json
+    env -i HOME="$HOME" PATH=/no-ambient-tools "$@" \
+      "$cli" setup --client claude_code --skill=false --yes --json
   }
-  setup > first.json
-  jq -e '.status == "ready"' first.json
-  jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
-  cp .claude.json before.json
-  setup > second.json
-  jq -e '.status == "ready" and .appliedActions == []' second.json
-  cmp .claude.json before.json
+  for cli in "$HOME/.nix-profile/bin/rea" "$state/nix/profile/bin/rea"; do
+    test "$cli" -ef ${selected}/bin/rea
+    setup XDG_STATE_HOME="$state" > first.json
+    jq -e '.status == "ready"' first.json
+    jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
+    cp .claude.json before.json
+    setup > second.json
+    jq -e '.status == "ready" and .appliedActions == []' second.json
+    cmp .claude.json before.json
+  done
   touch "$out"
 ''

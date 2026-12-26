@@ -181,6 +181,7 @@ export const verifyAndroidMetadata = async ({
       execute,
     });
     await verifyAndroidExternalReferences({
+      fixture: classesFixture,
       java,
       jar,
       classes,

@@ -339,6 +339,13 @@
       "reason": "The fixed-ceiling helpers themselves; each caller names its own allowance."
     }
   },
+  "src/domain/native/nativeAotPe.ts": {
+    "\"The NativeAOT summary\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The NativeAOT parser caps serialized summary JSON at 4 MiB. Callers have no per-request control for this report allowance."
+    }
+  },
   "src/domain/native/nativeDeadlines.ts": {
     "allowance": {
       "class": "forwarding",
@@ -356,6 +363,13 @@
     "XML_ELEMENT_DEPTH_ALLOWANCE.name": {
       "class": "representation",
       "reason": "saxes walks the open-element stack for every start tag. 1024 is above the desktop XML view cap of 494 and the plist nesting cap of 128, so those later guards still see a document they accept. This release has no runtime override."
+    }
+  },
+  "src/evm/EvmoleFailures.ts": {
+    "`Compiler JSON limits of ${SOLC_JSON_LIMITS.inputBytes} input bytes, ${SOLC_JSON_LIMITS.depth} nesting levels and ${SOLC_JSON_LIMITS.nodes} AST nodes (no runtime override)`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Compiler-output JSON input, nesting and node counts are resource policies without a per-call control."
     }
   },
   "src/flutter/FlutterBuildProvider.ts": {
@@ -557,6 +571,13 @@
       "class": "pending",
       "issue": 14235,
       "reason": "Native reader structural, text and inventory allowances are resource policies without a per-call control."
+    }
+  },
+  "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Provisioning profile structural, text and inventory allowances are resource policies without a per-call control."
     }
   },
   "src/native/dwarf/DwarfUnitsProvider.ts": {

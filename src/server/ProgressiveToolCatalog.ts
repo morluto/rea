@@ -7,6 +7,7 @@ import {
   type ExcludedToolFamily,
   type McpToolLookup,
 } from "./mcpToolLookupRefusal.js";
+import { discoveryNameCapacity } from "./mcpRecoveryAdmission.js";
 import { excerptEnd } from "../domain/excerpt.js";
 import {
   AnalysisInputError,
@@ -15,8 +16,9 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ownedJsonObjectSchema } from "../domain/jsonValue.js";
 import {
-  encodeToolResult,
+  encodeToolResultCooperatively,
   mcpResultStringAllowance,
+  type ToolResultEncoding,
 } from "./toolResultEncoding.js";
 import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
@@ -33,9 +35,10 @@ import {
 } from "./toolCatalogSearch.js";
 
 interface CatalogHost {
+  readonly maximumInputElements: number;
   readonly batchChanges: (change: () => void) => void;
   readonly delivery: () => ToolResultDelivery;
-  readonly disabledReason: McpToolLookup["disabledReason"];
+  readonly lookupFailure: McpToolLookup["lookupFailure"];
 }
 
 type CatalogListing = {
@@ -51,6 +54,30 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
     fullDescription,
   };
 };
+
+const discoveryPageBudgetError = (
+  encoded: Extract<ToolResultEncoding, { ok: false }>,
+  delivery: ToolResultDelivery,
+) =>
+  new AnalysisResourceConstraintError(
+    DISCOVER_TOOLS.name,
+    "transport",
+    "The discovery page exceeds the reply budget. No tools were loaded.",
+    {
+      result_budget_bytes: delivery.resultBudgetBytes,
+      response_bytes_at_least: encoded.bytesAtLeast,
+      constraint: encoded.constraint,
+    },
+    encoded.constraint === "string-length"
+      ? mcpResultStringAllowance(
+          "Request fewer exact names or a smaller limit, then retry.",
+        )
+      : {
+          remediationAction:
+            "Reduce limit or request fewer exact names, then retry.",
+          limit: mcpResponseBudgetLimit(delivery.maximumResponseBytes),
+        },
+  );
 
 export class ProgressiveToolCatalog {
   private readonly tools: ReadonlyMap<string, CatalogListing>;
@@ -114,6 +141,15 @@ export class ProgressiveToolCatalog {
     return rankCatalogToolMatches(this.searchableTools, words, "any");
   }
 
+  private previewNextStep(count: number): string {
+    const capacity = discoveryNameCapacity(this.host.maximumInputElements);
+    if (capacity === 0)
+      return "Call discover_tools with query set to one tool name. The search may load other matches.";
+    if (capacity < count)
+      return `Use discover_tools with up to ${String(capacity)} exact tool ${capacity === 1 ? "name" : "names"} in the names array per call.`;
+    return "Use discover_tools with the exact names of the tools you want to load.";
+  }
+
   private exactNames(requested: readonly string[]) {
     const names = new Set<string>();
     const excluded = new Map<ToolFamilyId, ExcludedToolFamily>();
@@ -124,7 +160,7 @@ export class ProgressiveToolCatalog {
       names.add(name);
       if (this.inventory.has(name)) continue;
 
-      const reason = this.host.disabledReason(name);
+      const reason = this.host.lookupFailure(name);
       if (reason?.kind === "excluded") excluded.set(reason.family, reason);
       else unknown = true;
       issues.push({
@@ -156,6 +192,16 @@ export class ProgressiveToolCatalog {
     );
   }
 
+  private projectedLoadedCount(
+    loading: ReadonlySet<string> | undefined,
+  ): number {
+    let count = 0;
+    for (const [name, { registered }] of this.inventory) {
+      if (registered.enabled || loading?.has(name)) count += 1;
+    }
+    return count;
+  }
+
   async discover(
     input: z.infer<typeof DISCOVER_TOOLS.inputSchema>,
     signal: AbortSignal,
@@ -181,21 +227,12 @@ export class ProgressiveToolCatalog {
           : {}),
       }),
     );
-    let loadedCount = 0;
-    if (input.load) {
+    const loading = input.load ? new Set(page) : undefined;
+    if (loading !== undefined) {
       await dispatchQueuedInterrupts();
       signal.throwIfAborted();
-      for (const { registered } of selected) {
-        if (!registered.enabled) loadedCount += 1;
-      }
     }
-    for (const { registered } of this.inventory.values()) {
-      if (registered.enabled) loadedCount += 1;
-    }
-    const result: z.infer<typeof DISCOVER_TOOLS.outputSchema> = {
-      profile: "hot-cold",
-      inventory_count: this.inventory.size,
-      loaded_count: loadedCount,
+    const result = {
       total_matches: matches.length,
       next_offset:
         names === undefined && input.offset + page.length < matches.length
@@ -208,37 +245,44 @@ export class ProgressiveToolCatalog {
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
           : !input.load
-            ? "Use discover_tools with the exact names of the tools you want to load."
+            ? this.previewNextStep(selected.length)
             : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
-    };
-    const payload = ownedJsonObjectSchema.parse(result);
+    } satisfies Omit<
+      z.infer<typeof DISCOVER_TOOLS.outputSchema>,
+      "profile" | "inventory_count" | "loaded_count"
+    >;
     const delivery = this.host.delivery();
-    const encoded = encodeToolResult(payload, delivery.resultBudgetBytes);
+    let loadedCount: number;
+    let payload: z.output<typeof ownedJsonObjectSchema>;
+    let encoded: ToolResultEncoding;
+    do {
+      loadedCount = this.projectedLoadedCount(loading);
+      payload = ownedJsonObjectSchema.parse({
+        profile: "hot-cold",
+        inventory_count: this.inventory.size,
+        loaded_count: loadedCount,
+        ...result,
+      });
+      const prepared = await encodeToolResultCooperatively(
+        payload,
+        delivery.resultBudgetBytes,
+        {
+          representations: "structured-and-text",
+          targetContent: false,
+          signal,
+        },
+      );
+      if (prepared === undefined) throw signal.reason;
+      encoded = prepared;
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
+    } while (loadedCount !== this.projectedLoadedCount(loading));
     if (!encoded.ok)
       return delivery.toErrorToolResult(
-        new AnalysisResourceConstraintError(
-          DISCOVER_TOOLS.name,
-          "transport",
-          "The discovery page exceeds the reply budget. No tools were loaded.",
-          {
-            result_budget_bytes: delivery.resultBudgetBytes,
-            response_bytes_at_least: encoded.bytesAtLeast,
-            constraint: encoded.constraint,
-          },
-          encoded.constraint === "string-length"
-            ? mcpResultStringAllowance(
-                "Request fewer exact names or a smaller limit, then retry.",
-              )
-            : {
-                remediationAction:
-                  "Reduce limit or request fewer exact names, then retry.",
-                limit: mcpResponseBudgetLimit(delivery.maximumResponseBytes),
-              },
-        ),
+        discoveryPageBudgetError(encoded, delivery),
         false,
       );
-    if (input.load) {
-      signal.throwIfAborted();
+    if (loading !== undefined) {
       this.host.batchChanges(() => {
         for (const { registered } of selected) {
           if (!registered.enabled) registered.enable();

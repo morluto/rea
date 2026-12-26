@@ -29,6 +29,7 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
@@ -62,6 +63,7 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_ABI_PAYLOAD_PROVIDER,
   SOLIDITY_METADATA_BINDING_PROVIDER,
   SOLIDITY_SOURCE_MAP_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
@@ -200,6 +202,10 @@ export const CAPABILITY_DECLARATIONS = {
     "project_apple_application_graph",
   ),
   appleIps: singleOperation(APPLE_IPS_PROVIDER, "inspect_apple_ips"),
+  provisioningProfile: singleOperation(
+    PROVISIONING_PROFILE_PROVIDER,
+    "inspect_provisioning_profile",
+  ),
   applicationWorkflows: {
     providers: [
       providerBinding(JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER, [
@@ -317,6 +323,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(SOLIDITY_SOURCE_MAP_PROVIDER, {
         group: "SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityAbiPayload: {
+    providers: [
+      providerBinding(SOLIDITY_ABI_PAYLOAD_PROVIDER, {
+        group: "SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS",
       }),
     ],
   },

@@ -23,7 +23,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
-  collectArtifactInventorySourceEvidence,
+  collectArtifactInventorySourceEvidenceForRequest,
   resolveArtifactInventoryEvidence,
 } from "./ArtifactInventorySources.js";
 
@@ -98,14 +98,14 @@ export const resolveArtifactFamilyClusteringSources = async (
       }
       members.push({ label: member.label, evidence: resolved.value });
     }
-    const sourceEvidence = collectArtifactInventorySourceEvidence(
-      members.map((member) => member.evidence),
-      lookup,
-    );
-    if (signal !== undefined) {
-      await dispatchQueuedInterrupts();
-      if (signal.aborted) return err(cancelledBy(OPERATION, signal));
-    }
+    const sourceEvidence =
+      await collectArtifactInventorySourceEvidenceForRequest(
+        members.map((member) => member.evidence),
+        lookup,
+        OPERATION,
+        signal,
+      );
+    if (!sourceEvidence.ok) return sourceEvidence;
     const selected = callerAnalysisParameters(input)(request.value);
     const parameters: Record<string, number> = {};
     for (const key of [
@@ -121,7 +121,7 @@ export const resolveArtifactFamilyClusteringSources = async (
     }
     return ok({
       members,
-      sourceEvidence,
+      sourceEvidence: sourceEvidence.value,
       options: {
         budgets,
         offset: request.value.offset,

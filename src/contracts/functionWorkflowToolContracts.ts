@@ -1,8 +1,7 @@
 import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
-import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { analysisDetailSummaryDefaultSchema } from "./analysisDetail.js";
 import { enhancedInputSchemas } from "./enhancedInputs.js";
-import { TOOL_EXAMPLE_OVERRIDES } from "./toolContractExamples.js";
+import { examplesFor } from "./toolContractHelpers.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import type { EffectAudit } from "./toolEffects.js";
 import {
@@ -51,14 +50,7 @@ const functionWorkflow = <Name extends FunctionWorkflowName>(
     availability: "active-target",
     inputSchema,
     outputSchema,
-    examples: [
-      {
-        title: `Example ${name.replaceAll("_", " ")} request`,
-        input: jsonObjectSchema.parse(
-          inputSchema.parse(TOOL_EXAMPLE_OVERRIDES[name] ?? {}),
-        ),
-      },
-    ],
+    examples: examplesFor(name, inputSchema),
   } satisfies ToolContract<Name, typeof inputSchema, typeof outputSchema>;
 };
 

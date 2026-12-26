@@ -79,7 +79,9 @@ const movieRegions = (movie: SwfMovie) => {
       const picture = region(
         prefix + (entry.metadata.image_format ?? "bin"),
         entry,
-        entry.metadata.conversion === "png",
+        entry.metadata.conversion === "png" ||
+          entry.metadata.conversion === "jpeg" ||
+          entry.metadata.normalized_removed_markers_offset !== undefined,
       );
       const images = [picture];
       if (entry.alpha) images.push(region(prefix + "alpha.zlib", entry.alpha));
