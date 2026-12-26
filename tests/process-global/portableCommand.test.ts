@@ -192,10 +192,9 @@ it
   .concurrent.for(["powershell", "batch", "session"])(
   "%s portable timeout settles only after the launcher's descendant stops writing",
   async (mode, { onTestFinished }) => {
-    const root = await createTestTempDirectory(
-      "rea-portable-timeout-",
-      onTestFinished,
-    );
+    const root = await createTestTempDirectory("rea-portable-timeout-", {
+      registerCleanup: onTestFinished,
+    });
     const activity = join(root, "activity");
     const stop = join(root, "stop");
     await writeFile(

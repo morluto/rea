@@ -10,11 +10,17 @@ import { removeTestWorkspace } from "../support/workspace/workspaceFixture.js";
 
 export const createTestTempDirectory = async (
   prefix: string,
-  registerCleanup: typeof onTestFinished = onTestFinished,
+  {
+    parent = tmpdir(),
+    registerCleanup = onTestFinished,
+  }: {
+    readonly parent?: string;
+    readonly registerCleanup?: typeof onTestFinished;
+  } = {},
 ): Promise<string> => {
   const canonicalDirectory = await realpath(
     await mkdtemp(
-      join(await realpath(tmpdir()), normalizeTestTemporaryPrefix(prefix)),
+      join(await realpath(parent), normalizeTestTemporaryPrefix(prefix)),
     ),
   );
   registerCleanup(async () => {
@@ -44,14 +50,10 @@ export const createNodeDiscoveryTempDirectory = async (
 ): Promise<string> => {
   if (process.platform === "win32") return createTestTempDirectory(prefix);
   const primary = await realpath(tmpdir());
-  const base = isLosslessNodeDiscoveryPath(primary, process.platform)
-    ? primary
-    : await realpath("/tmp");
-  const canonicalDirectory = await realpath(
-    await mkdtemp(join(base, normalizeTestTemporaryPrefix(prefix))),
-  );
-  onTestFinished(async () => {
-    await removeTestWorkspace(canonicalDirectory);
+  const canonicalDirectory = await createTestTempDirectory(prefix, {
+    parent: isLosslessNodeDiscoveryPath(primary, process.platform)
+      ? primary
+      : "/tmp",
   });
   if (!isLosslessNodeDiscoveryPath(canonicalDirectory, process.platform))
     throw new Error(

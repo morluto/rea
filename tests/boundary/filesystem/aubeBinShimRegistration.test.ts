@@ -491,14 +491,14 @@ it
   },
 );
 
-it.skipIf(process.platform === "win32").each([
+it.skipIf(process.platform === "win32").for([
   ["unbound", "unbound"],
   ["host-bound", "host-bound"],
   ["unbound", "host-bound"],
   ["host-bound", "unbound"],
 ] as const)(
   "keeps an independent Node alias when the Aube binding goes from %s to %s",
-  async (beforeBinding, afterBinding) => {
+  async ([beforeBinding, afterBinding], { skip }) => {
     const { home, entrypoint, shim } = await createMiseFixture(
       "rea-aube-node-upgrade-",
     );
@@ -506,6 +506,13 @@ it.skipIf(process.platform === "win32").each([
     const oldRuntime = join(oldVersion, "node");
     await mkdir(oldVersion, { recursive: true });
     await copyFile(process.execPath, oldRuntime, constants.COPYFILE_FICLONE);
+    try {
+      execFileSync(oldRuntime, ["--version"], { stdio: "ignore" });
+    } catch {
+      skip(
+        `${process.execPath} cannot run from another directory; relocated Node alias coverage is unverified with this runtime`,
+      );
+    }
 
     const bin = dirname(shim);
     const sibling = join(bin, "node");

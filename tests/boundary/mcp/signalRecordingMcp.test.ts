@@ -1,3 +1,7 @@
+import {
+  SIGROK_UNSUPPORTED_HOST_REASON,
+  sigrokHostSupported,
+} from "../../../src/signals/SigrokHostAdmission.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -50,7 +54,10 @@ it.each(["decode_signal_recording", "inspect_signal_decoders"])(
         code: "capability_unavailable",
         details: {
           operation: tool.name,
-          reason: expect.stringContaining("REA_SIGROK_COMMAND"),
+          provider_id: "sigrok-recording",
+          reason: sigrokHostSupported(process.platform)
+            ? expect.stringContaining("REA_SIGROK_COMMAND")
+            : SIGROK_UNSUPPORTED_HOST_REASON,
         },
       },
     });

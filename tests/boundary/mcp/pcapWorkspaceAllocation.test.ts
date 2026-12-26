@@ -39,6 +39,7 @@ const inspectWith = async (allocate: Allocate, path: string) => {
     vi.restoreAllMocks();
   });
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: join(stubs, "tshark-stub.sh"),
       REA_CAPINFOS_COMMAND: join(stubs, "capinfos-stub.sh"),

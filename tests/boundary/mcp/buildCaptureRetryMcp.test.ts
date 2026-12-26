@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { assert, expect, it } from "vitest";
 
 import { seedEndCapture } from "../../../src/application/desktop/desktopCapture.fixture.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
@@ -25,6 +25,7 @@ import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { cancelDuringCommit } from "../../fixtures/outputTreeCommit.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { waitFor } from "../../support/testWait.js";
 
 const call = (client: Client, name: string, args: Record<string, unknown>) =>
@@ -249,17 +250,27 @@ it("stops a detached capture when the computer closes", async () => {
   const { rea, client, computer } = await fakes();
   const id = await startBuildComputer(client, BUILD_REQUEST);
   await callOk(client, "start_build_capture", { computer_id: id });
-  const running = () =>
-    execFileSync("ps", ["-eo", "args="], { encoding: "utf8" })
-      .split("\n")
-      .filter(
-        (line) =>
-          line.includes(rea.home) &&
-          line.includes("capture-desktop-application"),
-      );
-  expect(running().length).toBeGreaterThan(0);
+  const calls = (await rea.notes("calls.jsonl")) as {
+    argv: string[];
+    pid: number;
+  }[];
+  const capturePid = calls.find(
+    ({ argv }) => argv[0] === "capture-desktop-application",
+  )?.pid;
+  assert.isDefined(capturePid);
+  expect(capturePid).toBeGreaterThan(0);
+  const probe = spawnSync(
+    "ps",
+    ["-ww", "-p", String(capturePid), "-o", "args="],
+    { encoding: "utf8" },
+  );
+  expect(probe.error).toBeUndefined();
+  expect(probe.stderr).toBe("");
+  expect(probe.status).toBe(0);
+  expect(probe.stdout).toContain(rea.home);
+  expect(probe.stdout).toContain("capture-desktop-application");
   await computer.close();
-  expect(running()).toEqual([]);
+  expect(await processHasStopped(capturePid)).toBe(true);
 });
 
 it("cancels a capture's start when the computer closes while it waits for the opened app's screenshot", async () => {

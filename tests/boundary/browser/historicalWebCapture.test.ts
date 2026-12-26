@@ -461,8 +461,17 @@ cliTest(
     const missing = await inspectCapture(cli, path, "mitmproxy");
     expect(missing.ok).toBe(false);
     expect(JSON.parse(missing.stdout)).toMatchObject({
+      code: "capability_unavailable",
       category: "unsupported_provider",
-      message: expect.stringContaining("REA_MITMDUMP_COMMAND"),
+      details: {
+        provider_id: "mitmproxy",
+        operation: "inspect_web_network_capture",
+        reason: expect.stringContaining(
+          process.platform === "linux"
+            ? "REA_MITMDUMP_COMMAND"
+            : process.platform,
+        ),
+      },
     });
   },
 );

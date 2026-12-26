@@ -44,8 +44,11 @@ const parityMcp = createSharedMcpSession(async (registerCleanup, isClosed) => {
 });
 afterAll(() => parityMcp.close());
 
-const sqliteCliInput = (path: string, ...flags: string[]) => ({
-  arguments: ["inspect-sqlite-database", path, ...flags],
+const sqliteCliInput = (
+  path: string,
+  ...flags: (string | readonly string[])[]
+) => ({
+  arguments: ["inspect-sqlite-database", path, ...flags.flat()],
   environment: { REA_LOG_LEVEL: "silent" },
 });
 
@@ -1066,7 +1069,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         "inventory",
         "--table",
         "records",
-        ...columns.flatMap((column) => ["--column", column]),
+        columns.flatMap((column) => ["--column", column]),
         "--row-limit",
         "1",
         "--json",

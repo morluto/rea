@@ -31,6 +31,7 @@ import {
   type SkillInstallFileOperations,
 } from "../../../src/application/SetupSkill.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFileWithMode } from "../../fixtures/fileMode.js";
 
 const testPlatform = process.platform;
 
@@ -68,7 +69,7 @@ describe("skill publication ownership", () => {
       const manifest = skillManifest(home);
       await mkdir(dirname(manifest), { recursive: true });
       if (existing)
-        await writeFile(manifest, "original instructions\n", { mode: 0o640 });
+        await writeFileWithMode(manifest, "original instructions\n", 0o640);
       let published: Buffer | undefined;
       const userBytes = Buffer.from("new user instructions\n");
       const result = await installCanonicalSkill(
@@ -225,7 +226,7 @@ it.each([
     const home = await createTestTempDirectory("rea-skill-readback-recovery-");
     const manifest = skillManifest(home);
     await mkdir(dirname(manifest), { recursive: true });
-    await writeFile(manifest, bytes, { mode: 0o640 });
+    await writeFileWithMode(manifest, bytes, 0o640);
     let edited = false;
     const result = await installCanonicalSkill(home, [], {}, process.platform, {
       ...skillPublicationOperations,
