@@ -2014,6 +2014,14 @@ it.each([
     },
   ],
   [
+    "scripts/lib/verify-package-core.mjs",
+    { package: true, recorded_crash: true },
+  ],
+  [
+    "scripts/lib/verify-package-listing.mjs",
+    { package: true, recorded_crash: false },
+  ],
+  [
     "src/process/RegularFileRead.ts",
     {
       code: true,
@@ -2032,12 +2040,25 @@ it.each([
       browser: true,
       agentenv: true,
       go_binary: false,
+      web_network: true,
     },
     "src/domain/analysisView/recordedExchangeBody.ts",
     "src/domain/analysisView/recordedMediaType.ts",
     "src/domain/analysisView/recordedResponseBody.ts",
     "src/domain/analysisView/webNetworkRouteTemplates.ts",
+    "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
   ),
+  [
+    "src/domain/analysisView/scenarioCaptureRecords.ts",
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+    },
+  ],
   [
     "src/application/FirmwareAnalysisService.ts",
     { code: true, runtime: true, agentenv: false },
@@ -2152,6 +2173,7 @@ it.each([
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
   ],
+  ["tests/conformance/binary-ninja/probe_headless_api.py", { python: true }],
   [
     ".github/actions/prepare-provider-verification/action.yml",
     {
@@ -2175,6 +2197,17 @@ it.each([
     },
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
+  ),
+  ...scopeCases(
+    {
+      code: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "scripts/lib/browser-process-startup.mts",
+    "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
   ...scopeCases(
     {

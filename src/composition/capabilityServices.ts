@@ -47,6 +47,7 @@ import { createGoBinaryService } from "./go.js";
 import { createRustBinaryService } from "./rust.js";
 import { createBeamService } from "./erlang.js";
 import { createV8CodeCacheService } from "./v8CodeCache.js";
+import { createJvmDebugMetadataService } from "./jvmDebugMetadata.js";
 import { createMavenGradleMetadataService } from "./mavenGradleMetadata.js";
 import { createModelArtifactService } from "./model.js";
 import { createIl2cppMetadataService } from "./il2cpp.js";
@@ -434,6 +435,9 @@ const modules = {
   mavenGradleMetadata: service(
     ({ options }) =>
       options.mavenGradleMetadata ?? createMavenGradleMetadataService(),
+  ),
+  jvmDebugMetadata: service(({ environment }) =>
+    createJvmDebugMetadataService(environment),
   ),
   modelArtifact: service(() => createModelArtifactService()),
   gpuCodeObjects: service(() => createGpuCodeObjectsService()),

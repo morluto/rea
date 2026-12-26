@@ -1115,7 +1115,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/analysisView/AnalysisViewService.test.ts",
-        "returns typed cancellation when a running file request is aborted",
+        "preserves file cancellation %s",
       ),
     ),
   ),
@@ -1669,6 +1669,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-jvm-debug-metadata": inProcess(
+    covered(
+      test(
+        "tests/acceptance/jvmDebugMetadataCli.test.ts",
+        "binds JVM debug metadata to the exact multi-release JAR member through CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/process-global/jvmDebugMetadataLifetime.test.ts",
+        "retains the selected artifact identity on cancellation during final close",
+      ),
+    ),
   ),
   "rea-native-exports": inProcess(
     covered(

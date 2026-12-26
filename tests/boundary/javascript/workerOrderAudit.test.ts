@@ -509,7 +509,7 @@ it("bounds exit-output drain when a descendant holds the inherited pipe", async 
   });
 });
 
-it("admits a final valid control frame written after the worker exit event", async () => {
+const failureWithLateFrame = async (kind: "valid" | "malformed") => {
   const release = join(
     await createTestTempDirectory("rea-worker-exit-"),
     "release",
@@ -524,6 +524,8 @@ it("admits a final valid control frame written after the worker exit event", asy
     limits: null,
     message: "final response after child exit",
   };
+  const malformed = "not-json";
+  const marker = kind === "valid" ? response.message : malformed;
   const descendant = `
     const { existsSync } = require("node:fs");
     const gate = setInterval(() => {
@@ -538,7 +540,7 @@ it("admits a final valid control frame written after the worker exit event", asy
     process.stdin.once("data", chunk => {
       const response = ${JSON.stringify(response)};
       response.id = JSON.parse(String(chunk)).id;
-      const frame = JSON.stringify(response) + "\\n";
+      const frame = (${kind === "valid"} ? JSON.stringify(response) : ${JSON.stringify(malformed)}) + "\\n";
       spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}, frame, ${JSON.stringify(release)}], {
         stdio: ["ignore", "inherit", "ignore"],
       });
@@ -553,8 +555,7 @@ it("admits a final valid control frame written after the worker exit event", asy
       observedExit.arrive();
     });
     process.stdout?.on("data", (chunk: Buffer | string) => {
-      if (String(chunk).includes("final response after child exit"))
-        frameWasWrittenAfterExit.push(exited);
+      if (String(chunk).includes(marker)) frameWasWrittenAfterExit.push(exited);
     });
   });
   const [failure] = await Promise.all([
@@ -565,6 +566,11 @@ it("admits a final valid control frame written after the worker exit event", asy
   ]);
   expect(frameWasWrittenAfterExit).toEqual([true]);
   expect(performance.now() - started).toBeLessThan(2_000);
+  return failure;
+};
+
+it("admits a final valid control frame written after the worker exit event", async () => {
+  const failure = await failureWithLateFrame("valid");
   expect(failure.error).toMatchObject({
     _tag: "AnalysisOutputError",
     reason: expect.stringContaining("final response after child exit"),
@@ -718,9 +724,7 @@ it("keeps a failed exit primary over a later request-stream error", async () => 
 });
 
 it("keeps a failed exit primary over malformed descendant control output", async () => {
-  const failure = await analysisFailure(
-    `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", () => { spawn(process.execPath,["-e","setTimeout(()=>process.stdout.write('not-json\\\\n'),50);setInterval(()=>{},1000)"],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`,
-  );
+  const failure = await failureWithLateFrame("malformed");
   expect(failure.error).toMatchObject({
     _tag: "ProviderAdapterError",
     diagnostics: { exit_code: 7 },
