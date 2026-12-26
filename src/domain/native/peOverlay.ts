@@ -114,6 +114,8 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "windows-shortcut",
   "python-pyc",
   "delphi-map",
+  "maven-pom",
+  "openapi-json",
   "jvm-class",
   "baml",
   "devicetree",
