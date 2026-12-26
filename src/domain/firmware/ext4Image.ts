@@ -1,4 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
 import {
   filesystemFeatureNames,
   filesystemNodeType,
@@ -99,6 +100,10 @@ export interface Ext4Superblock {
   readonly uuid: string;
   readonly volumeName: string | null;
   readonly lastMounted: string | null;
+  readonly reservedBytes: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
 
 const powerOfTwo = (value: number): boolean =>
@@ -209,6 +214,15 @@ export const readExt4Superblock = async (
   const revision = bytes.u32(0x4c);
   const dynamic = revision !== ORIGINAL_REVISION;
   const features = dynamic ? readFeatures(bytes) : new Set<string>();
+  const reserved = new NonzeroByteCounts();
+  for (const [start, end] of [
+    [0x176, 0x178],
+    [0x284, 0x3fc],
+  ] as const)
+    reserved.observe(
+      bytes.bytes.subarray(start, end),
+      SUPERBLOCK_OFFSET + start,
+    );
   const wide = features.has("64bit");
   const blockSize = 1024 << bytes.u32(0x18);
   const blockCount = bytes.u32(4) + (wide ? bytes.u32(0x150) * 2 ** 32 : 0);
@@ -248,6 +262,10 @@ export const readExt4Superblock = async (
     uuid: filesystemUuid(bytes.bytes.subarray(0x68, 0x78)),
     volumeName: paddedFilesystemText(bytes.bytes.subarray(0x78, 0x88)),
     lastMounted: paddedFilesystemText(bytes.bytes.subarray(0x88, 0xc8)),
+    reservedBytes:
+      reserved.firstNonzero === undefined
+        ? null
+        : { count: reserved.nonzeroBytes, firstOffset: reserved.firstNonzero },
   };
 };
 
