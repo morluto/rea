@@ -504,7 +504,17 @@ it("charges a padded rebase operand that exhausts the work budget", () => {
     BASE,
   );
   expect(fixups).toMatchObject({ examined: 4, decoded: 2 });
-  expect(fixups.issues).toHaveLength(2);
+  expect(fixups.issues).toMatchObject([
+    {
+      failure: {
+        kind: "malformed",
+        detail: expect.stringContaining("work budget"),
+      },
+    },
+    {
+      failure: { kind: "malformed", detail: expect.stringContaining("budget") },
+    },
+  ]);
 });
 
 it("rebases only selected pointer slots across address and count-and-skip steps", () => {
@@ -1902,66 +1912,61 @@ describe("legacy bind operand decoding", () => {
     const fixups = legacyBind(opcodes, [], "bind", opcodes.length - 1);
     expect(fixups).toMatchObject({ examined: 1, decoded: 0 });
     expect(fixups.failures).toEqual([
-      "bind bind opcodes: Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
+      "bind opcodes: Truncated bind opcode operand at file offset 0x7009 (1 byte available, at least 2 required)",
     ]);
-    expect(fixups.issues).toEqual([
+    expect(fixups.issues).toMatchObject([
       {
-        facet: "pointer_fixups",
         code: "bind_stream_decode_failed",
-        location: "0x7009",
-        message:
-          "bind bind opcodes: Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
+        message: fixups.failures[0],
         failure: {
           kind: "truncated",
           format: "macho",
-          detail:
-            "Truncated bind opcode operand at offset 28681: 1 byte(s) available, at least 2 byte(s) required",
-          offset: 28681,
           field: "bind opcode operand",
+          offset: 0x7009,
           extent: { availableBytes: 1, requiredBytes: 2 },
         },
       },
     ]);
   });
 
-  it("reports file offsets and byte bounds on truncated bind symbols and rebase ULEB operands", () => {
-    const unterminated = Buffer.from([0x00, 0x40, 0x5f, 0x61]);
-    const bindFixups = parsePointerFixups(
-      unterminated,
-      {
-        chained: null,
-        binds: [{ stream: "bind", offset: 1, size: 3 }],
-        rebases: [],
-        dylibs: [],
-      },
-      SEGMENTS,
-      BASE,
-    );
-    expect(bindFixups.failures).toEqual([
-      "bind bind opcodes: Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
-    ]);
-    expect(bindFixups.issues).toEqual([
-      {
-        facet: "pointer_fixups",
-        code: "bind_stream_decode_failed",
-        location: "0x2",
-        message:
-          "bind bind opcodes: Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
-        failure: {
-          kind: "truncated",
-          format: "macho",
-          detail:
-            "Unterminated bind symbol at offset 2: 2 byte(s) available without NUL terminator (at least 3 required)",
-          offset: 2,
-          field: "bind symbol",
-          extent: { availableBytes: 2, requiredBytes: 3 },
+  it.each([
+    { stream: "bind", bytes: [0x20], field: "bind opcode operand" },
+    { stream: "weak", bytes: [0x80, 0x80, 0x80], field: "bind opcode operand" },
+    { stream: "lazy", bytes: [0x40, 0x5f, 0x61], field: "bind symbol" },
+  ] as const)(
+    "keeps the $stream field inside the declared stream",
+    ({ stream, bytes, field }) => {
+      const fixups = legacyBind(
+        Buffer.from([...bytes, 0]),
+        [],
+        stream,
+        bytes.length,
+      );
+      expect(fixups.issues).toMatchObject([
+        {
+          code: "bind_stream_decode_failed",
+          message: expect.stringContaining("file offset 0x7001"),
+          failure: {
+            kind: "truncated",
+            format: "macho",
+            field,
+            offset: 0x7001,
+            extent: {
+              availableBytes: bytes.length - 1,
+              requiredBytes: bytes.length,
+            },
+          },
         },
-      },
-    ]);
+      ]);
+      expect(fixups.failures).toEqual(
+        fixups.issues.map(({ message }) => message),
+      );
+    },
+  );
 
-    const truncatedRebase = Buffer.from([0xff, 0x11, 0x30, 0x80]);
-    const rebaseFixups = parsePointerFixups(
-      truncatedRebase,
+  it("keeps the rebase operand relative to the file even when the stream starts later", () => {
+    const fixups = parsePointerFixups(
+      Buffer.from([0xff, 0x11, 0x30, 0x80, 0]),
       {
         chained: null,
         binds: [],
@@ -1971,27 +1976,20 @@ describe("legacy bind operand decoding", () => {
       SEGMENTS,
       BASE,
     );
-    expect(rebaseFixups.failures).toEqual([
-      "rebase opcodes: Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
-    ]);
-    expect(rebaseFixups.issues).toEqual([
+    expect(fixups.issues).toMatchObject([
       {
-        facet: "pointer_fixups",
         code: "rebase_stream_decode_failed",
-        location: "0x3",
-        message:
-          "rebase opcodes: Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
+        message: expect.stringContaining("file offset 0x3"),
         failure: {
           kind: "truncated",
           format: "macho",
-          detail:
-            "Truncated rebase opcode operand at offset 3: 1 byte(s) available, at least 2 byte(s) required",
-          offset: 3,
           field: "rebase opcode operand",
+          offset: 3,
           extent: { availableBytes: 1, requiredBytes: 2 },
         },
       },
     ]);
+    expect(fixups.unreadRebaseBytes).toBe(3);
   });
 
   const addressStream = (operand: readonly number[]) =>
@@ -2036,7 +2034,7 @@ describe("legacy bind operand decoding", () => {
     const fixups = parseBinds(addressStream(operand));
     expect(fixups).toMatchObject({ examined: 1, decoded: 0 });
     expect(fixups.failures).toEqual([
-      "bind bind opcodes: Oversized bind opcode operand",
+      "bind opcodes: Oversized bind opcode operand",
     ]);
     expect(fixups.decode(BASE + 0x4008n, 0n).kind).not.toBe("bind");
   });

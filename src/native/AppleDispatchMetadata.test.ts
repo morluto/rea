@@ -1122,6 +1122,11 @@ describe("Apple dispatch pointer fixup metadata", () => {
   it.each([
     { name: "unsupported opcode", operand: [0xd0] },
     {
+      name: "a missing symbol terminator at the declared end",
+      operand: [0x40, 0x5f, 0x61],
+      unterminated: true,
+    },
+    {
       name: "oversized addend whose tail resembles DO_BIND",
       operand: [0x60, ...Array<number>(10).fill(0x80), 0x90, 0x00],
     },
@@ -1132,7 +1137,7 @@ describe("Apple dispatch pointer fixup metadata", () => {
     },
   ])(
     "keeps decoded bindings when an independent stream has $name",
-    ({ operand, missingTarget }) => {
+    ({ operand, missingTarget, unterminated }) => {
       const bytes = fixture();
       bytes.writeUInt32LE(2, 16);
       bytes.writeUInt32LE(200, 20);
@@ -1174,7 +1179,9 @@ describe("Apple dispatch pointer fixup metadata", () => {
         reason: expect.stringContaining(
           missingTarget
             ? "bind_target_unresolved at 0x100000e80: Legacy bind has no selected symbol"
-            : "bind_stream_decode_failed",
+            : unterminated
+              ? `Unterminated bind symbol at file offset 0x${(0xc80 + invalid.length - 2).toString(16)} (2 bytes available, at least 3 required)`
+              : "bind_stream_decode_failed",
         ),
       });
     },

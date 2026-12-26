@@ -30,11 +30,9 @@ export const issue = (
   code: string,
   message: string,
   location?: string,
-  failure?: ParseFailure,
 ): DecodeIssue => ({
   facet,
   code,
   message,
   ...(location === undefined ? {} : { location }),
-  ...(failure === undefined ? {} : { failure }),
 });
