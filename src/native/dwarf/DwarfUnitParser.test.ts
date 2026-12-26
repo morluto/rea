@@ -84,25 +84,78 @@ it.each([2, 3, 4])(
   },
 );
 
-it("keeps an overlong ULEB form operand out of skipped attribute values", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x15 }],
-    },
-  ]);
-  const overlong = Buffer.concat([Buffer.alloc(9, 0x80), Buffer.from([0x7f])]);
-  const parsed = walk(compileUnit({ code: 1, attributes: [overlong] }), abbrev);
-  expect(parsed.units[0]).toMatchObject({
-    issues: [
-      {
-        code: "value_out_of_range",
-        detail: "String index exceeds the exact integer range",
-      },
-    ],
-  });
+it.each([0x15, 0x1b, 0x1f01, 0x22, 0x23])(
+  "distinguishes complete ULEB128 operands from truncation for form %i",
+  (form) => {
+    const abbrev = compileUnitAbbrev([
+      { name: 0x03, form },
+      { name: 0x25, form: 0x08 },
+    ]);
+    const read = (operand: Buffer, suffix = Buffer.from("next\0")) =>
+      walk(compileUnit({ version: 5, attributes: [operand, suffix] }), abbrev)
+        .units[0];
+    for (const operand of [
+      uleb(2 ** 53),
+      Buffer.concat([Buffer.alloc(9, 0x80), Buffer.of(0x7f)]),
+    ]) {
+      expect(read(operand)).toMatchObject({
+        die_complete: true,
+        name: { state: "unresolved", value: null },
+        producer: { state: "present", value: "next" },
+        issues: [
+          {
+            code: "value_out_of_range",
+            detail: "Unsigned LEB128 operand exceeds the exact integer range",
+          },
+        ],
+      });
+    }
+    const padded = Buffer.concat([Buffer.alloc(9, 0x80), Buffer.of(0)]);
+    for (const value of [padded, uleb(0), uleb(Number.MAX_SAFE_INTEGER)]) {
+      expect(read(value)).toMatchObject({
+        die_complete: true,
+        producer: { state: "present", value: "next" },
+        issues: [
+          {
+            code: "string_unresolved",
+            detail: "Attribute form did not carry a string",
+          },
+        ],
+      });
+    }
+    expect(read(Buffer.of(0x80), Buffer.alloc(0))).toMatchObject({
+      die_complete: false,
+      producer: { state: "unknown" },
+      issues: [
+        { code: "truncated_die", detail: "DIE attribute value is truncated" },
+      ],
+    });
+  },
+);
+
+it("keeps the failing operand's meaning for indirect, indexed, and wide forms", () => {
+  const large = uleb(2 ** 53);
+  const offset = Buffer.alloc(8);
+  offset.writeBigUInt64LE(1n << 53n);
+  const read = (name: number, form: number, operand: Buffer) =>
+    walk(
+      compileUnit({ dwarf64: true, version: 5, attributes: [operand] }),
+      compileUnitAbbrev([{ name, form }]),
+    ).units[0]?.issues;
+  const range = (detail: string) => [{ code: "value_out_of_range", detail }];
+  for (const name of [0x13, 0x72])
+    expect(read(name, 0x16, Buffer.concat([uleb(0x15), large]))).toEqual(
+      range("Unsigned LEB128 operand exceeds the exact integer range"),
+    );
+  for (const form of [0x1a, 0x1f02])
+    expect(read(0x03, form, large)).toEqual(
+      range("String index exceeds the exact integer range"),
+    );
+  for (const form of [0x0e, 0x1f])
+    expect(read(0x03, form, offset)).toEqual(
+      range("String offset exceeds the exact integer range"),
+    );
+  expect(read(0x11, 0x1b, large)).toEqual([]);
 });
 
 it("keeps a unit with a reserved zero abbreviation tag incomplete", () => {
