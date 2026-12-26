@@ -58,7 +58,7 @@ import {
   agentBudgetDelivery,
   budgetedSummaryBytesSteps,
   currentAgentResultBudget,
-  failureEnvelopeBytes,
+  failureEnvelope,
   PARTIAL_OBSERVATION_DELIVERY,
   type AgentBudgetDelivery,
 } from "../domain/agentResultBudget.js";
@@ -1327,7 +1327,10 @@ const budgetedPartialObservation = async (
       budget,
       retained: true,
       pageable: selection.pageable,
-      envelopeBytes: failureEnvelopeBytes(projected) + ERROR_WRAPPER_BYTES,
+      envelope: {
+        value: failureEnvelope(projected),
+        framingBytes: ERROR_WRAPPER_BYTES,
+      },
     },
     signal,
   );
