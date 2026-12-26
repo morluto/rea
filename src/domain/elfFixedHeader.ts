@@ -226,6 +226,8 @@ export const elfArchitecture = (
       return "arm64";
     case 243:
       return "riscv";
+    case 258: // EM_LOONGARCH: XLEN, byte order and e_flags ABI modifier remain separate ELF facts.
+      return "loongarch";
   }
   return undefined;
 };
