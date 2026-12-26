@@ -19,6 +19,24 @@ const projectedResult = (candidate: JsonValue) => ({
   structuredContent: candidate,
 });
 
+const expectStructuredEncoding = (
+  candidate: JsonValue,
+  wire = JSON.stringify(projectedResult(candidate)),
+) => {
+  const bytes = Buffer.byteLength(wire);
+  expect(encodeToolResult(candidate, bytes)).toEqual({
+    ok: true,
+    text: JSON.stringify(candidate),
+    bytes,
+  });
+  expect(encodeToolResult(candidate, bytes - 1)).toMatchObject({
+    ok: false,
+    bytesAtLeast: bytes,
+    codeUnitsAtLeast: wire.length,
+    constraint: "receive-buffer",
+  });
+};
+
 describe("MCP result encoding budget", () => {
   it.each([
     { result: ["中文", "😀", "\ud800", '"\\\n'] },
@@ -39,15 +57,7 @@ describe("MCP result encoding budget", () => {
       bytesAtLeast: expected,
       constraint: "receive-buffer",
     });
-    const encoded = encodeToolResult(candidate, expected);
-    if (!encoded.ok) throw new Error("Expected complete encoding");
-    expect(encoded.text).toBe(JSON.stringify(candidate));
-    expect(encoded.bytes).toBe(expected);
-    expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-      ok: false,
-      bytesAtLeast: expected,
-      codeUnitsAtLeast: wire.length,
-    });
+    expectStructuredEncoding(candidate, wire);
   });
 
   it.each([
@@ -61,6 +71,10 @@ describe("MCP result encoding budget", () => {
           content: [{ type: "text", text: JSON.stringify(candidate) }],
           isError: true,
         }),
+      );
+      expect(errorTextWireBytes(candidate, errorBytes)).toBe(errorBytes);
+      expect(errorTextWireBytes(candidate, errorBytes - 1)).toBeGreaterThan(
+        errorBytes - 1,
       );
       const encoded = encodeToolResult(candidate, errorBytes, "error-text");
       if (!encoded.ok) throw new Error("Expected complete encoding");
@@ -143,22 +157,6 @@ describe("MCP result encoding budget", () => {
   });
 });
 
-describe("error text wire size", () => {
-  it("measures complete escaped error wire bytes and ranks values that cannot fit", () => {
-    const value = { text: '中文"\n'.repeat(10_000) };
-    const expected = Buffer.byteLength(
-      JSON.stringify({
-        content: [{ type: "text", text: JSON.stringify(value) }],
-        isError: true,
-      }),
-    );
-    expect(errorTextWireBytes(value, expected)).toBe(expected);
-    expect(errorTextWireBytes(value, expected - 1)).toBeGreaterThan(
-      expected - 1,
-    );
-  });
-});
-
 describe("reserved single-string reply allowance", () => {
   it("projects the refused string limit as a fixed ceiling with its narrowing step", () => {
     const error = new AnalysisResourceConstraintError(
@@ -195,20 +193,7 @@ describe("serialized fragment measurement parity", () => {
   fcIt.prop([fc.string({ unit: "binary-ascii" })])(
     "matches JSON.stringify and Buffer.byteLength across ASCII control and punctuation ranges",
     (sample) => {
-      const candidate = { value: sample };
-      const wire = JSON.stringify(projectedResult(candidate));
-      const expected = Buffer.byteLength(wire);
-      const encoded = encodeToolResult(candidate, expected);
-      expect(encoded).toEqual({
-        ok: true,
-        text: JSON.stringify(candidate),
-        bytes: expected,
-      });
-      expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-        ok: false,
-        bytesAtLeast: expected,
-        constraint: "receive-buffer",
-      });
+      expectStructuredEncoding({ value: sample });
     },
   );
 
@@ -226,19 +211,7 @@ describe("serialized fragment measurement parity", () => {
     "matches JSON.stringify across arbitrary UTF-16 code units including unpaired surrogates",
     (units) => {
       const sample = String.fromCharCode(...units);
-      const candidate = { [sample]: sample };
-      const wire = JSON.stringify(projectedResult(candidate));
-      const expected = Buffer.byteLength(wire);
-      const encoded = encodeToolResult(candidate, expected);
-      expect(encoded).toEqual({
-        ok: true,
-        text: JSON.stringify(candidate),
-        bytes: expected,
-      });
-      expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-        ok: false,
-        bytesAtLeast: expected,
-      });
+      expectStructuredEncoding({ [sample]: sample });
     },
   );
 
@@ -256,20 +229,6 @@ describe("serialized fragment measurement parity", () => {
       "\ud83d\ude80\ud800\ud83d\ude80",
       "éß€𐍈😀\ud800end",
     ];
-    for (const sample of edgeStrings) {
-      const candidate = { sample };
-      const expected = Buffer.byteLength(
-        JSON.stringify(projectedResult(candidate)),
-      );
-      expect(encodeToolResult(candidate, expected)).toEqual({
-        ok: true,
-        text: JSON.stringify(candidate),
-        bytes: expected,
-      });
-      expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-        ok: false,
-        bytesAtLeast: expected,
-      });
-    }
+    for (const sample of edgeStrings) expectStructuredEncoding({ sample });
   });
 });

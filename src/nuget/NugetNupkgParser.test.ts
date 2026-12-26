@@ -3,6 +3,8 @@ import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnu
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -354,16 +356,12 @@ it.each([
     const root = await createTestTempDirectory("rea-nupkg-depth-");
     const path = join(root, "Demo.Package.nupkg");
     await writeFile(path, await nugetNupkgFixture(fixture));
-    const provider = new NugetNupkgProvider();
-    try {
-      const result = await provider.inspect(
-        inspectNugetNupkgInputSchema.parse({ path }),
-      );
-      if (result.ok) throw new Error("expected the XML depth ceiling");
-      expectXmlElementDepthRefusal(result.error);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new NugetNupkgProvider());
+    const result = await provider.inspect(
+      inspectNugetNupkgInputSchema.parse({ path }),
+    );
+    if (result.ok) throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(result.error);
   },
 );
 

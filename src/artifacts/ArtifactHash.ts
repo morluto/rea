@@ -82,7 +82,7 @@ export const classifyStableRootArtifactHandle = async (
   initial: Stats,
   signal?: AbortSignal,
 ): Promise<HashResult> => {
-  const probe = createArtifactClassificationProbe(undefined);
+  const probe = createArtifactClassificationProbe(undefined, "digest");
   const digest = await hashStableRootArtifactHandle(
     path,
     handle,

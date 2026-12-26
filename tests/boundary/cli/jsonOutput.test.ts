@@ -340,15 +340,56 @@ describe("CLI command output wrapping", () => {
   });
 });
 
-describe("CLI result output surface", () => {
+describe("CLI failure documents", () => {
+  it.each([false, true])(
+    "builds only the requested failure document (full output %s)",
+    async (full) => {
+      const { output, readText } = capturedResultOutput(
+        ["--format", "json", ...(full ? ["--full-output"] : [])],
+        "Missing structured output surface",
+      );
+      let reads = 0;
+      const failure = new CliAnalysisFailure(
+        {
+          ...missingArtifact,
+          get message() {
+            reads += 1;
+            return missingArtifact.message;
+          },
+        },
+        {
+          label: "Analysis failed",
+          source: { path: 'missing雪"file.dll', reason: "read-failed" },
+        },
+      );
+      expect(failure.envelopeBytes).toBe(
+        Buffer.byteLength(
+          JSON.stringify({
+            error: "Analysis failed",
+            ...missingArtifact,
+            input_path: 'missing雪"file.dll',
+            input_reason: "read-failed",
+          }),
+        ) - Buffer.byteLength(JSON.stringify(missingArtifact)),
+      );
+      expect(reads).toBe(0);
+      await output.write(failure, {
+        command: "inspect-managed-artifact",
+        duration: "0ms",
+      });
+      await output.finish();
+      const document = JSON.parse(readText());
+      expect(full ? document.error : document).toEqual(
+        full ? failure.failurePayload : failure.value,
+      );
+      expect(reads).toBe(1);
+    },
+  );
+
   it.each(["json", "yaml", "toon", "md"] as const)(
     "places typed analysis failures in the full-output error envelope (%s)",
     async (format) => {
-      const envelope = {
-        error: "Analysis failed",
-        input_path: "missing.dll",
-        input_reason: "read-failed",
-      } as const;
+      const source = { path: "missing.dll", reason: "read-failed" } as const;
       const argv = [
         "inspect-managed-artifact",
         "missing.dll",
@@ -366,7 +407,10 @@ describe("CLI result output surface", () => {
       registerDeliveryFailure(
         cli,
         "inspect_managed_artifact",
-        new CliAnalysisFailure(missingArtifact, envelope),
+        new CliAnalysisFailure(missingArtifact, {
+          label: "Analysis failed",
+          source,
+        }),
       );
       let fallback = "";
       const previousExitCode = process.exitCode;
@@ -396,8 +440,8 @@ describe("CLI result output surface", () => {
             remediation: missingArtifact.remediation,
             details: {
               ...missingArtifact.details,
-              input_path: envelope.input_path,
-              input_reason: envelope.input_reason,
+              input_path: source.path,
+              input_reason: source.reason,
             },
           },
           meta: { command: "inspect-managed-artifact" },

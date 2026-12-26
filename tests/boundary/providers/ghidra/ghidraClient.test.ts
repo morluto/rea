@@ -47,6 +47,7 @@ import {
   GhidraHeadlessLauncher,
   GhidraLaunchError,
 } from "../../../../src/ghidra/GhidraLauncher.js";
+import type { GhidraSessionError } from "../../../../src/ghidra/GhidraSessionError.js";
 import type { GhidraDiagnostic } from "../../../../src/ghidra/GhidraClientTypes.js";
 import type {
   GhidraLauncher,
@@ -54,6 +55,7 @@ import type {
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import type { UniversalMachOSlice } from "../../../../src/domain/binaryTargetTypes.js";
 import { fat } from "../../../../src/domain/binaryTarget.fixture.js";
+import type { ProcessCleanupResult } from "../../../../src/process/ProcessOwnership.js";
 import type { ProviderProcessHandle } from "../../../../src/process/ProviderProcess.js";
 import type { GhidraTransportKind } from "../../../../src/ghidra/GhidraTransport.js";
 import {
@@ -67,6 +69,10 @@ import {
   ghidraFixturePath as fixturePath,
 } from "./ghidraClient.fixture.js";
 import { waitFor } from "../../../support/testWait.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../../support/expectResultValue.js";
 import { expectRemoved } from "../../../support/expectRemoved.js";
 
 const diagnosticCloseFault = vi.hoisted(() => ({
@@ -214,8 +220,108 @@ const clientFor = (
   return client;
 };
 
+const startedClient = async (
+  ...args: Partial<Parameters<typeof clientFor>>
+): Promise<GhidraClient> => {
+  const client = clientFor(args[0] ?? new FixtureLauncher(), args[1]);
+  expectResultValue(await client.start());
+  return client;
+};
+
+const startedDosClient = async (bytes: Uint8Array) => {
+  const directory = await createTestTempDirectory("rea-dos-");
+  const targetPath = join(directory, "inert.exe");
+  await writeFile(targetPath, bytes);
+  const client = await startedClient(new FixtureLauncher(), {
+    targetPath,
+    targetSha256: digest(bytes),
+  });
+  return { client, targetPath };
+};
+
+const denySnapshotClose = (onAttempt?: () => void) => {
+  const native = OwnedFileHandle.prototype.close;
+  let allowed = false;
+  const owners = new Set<OwnedFileHandle>();
+  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(function (
+    this: OwnedFileHandle,
+  ) {
+    owners.add(this);
+    if (allowed) return native.call(this);
+    onAttempt?.();
+    return Promise.reject(new Error("controlled snapshot close failure"));
+  });
+  return {
+    owners,
+    allow: () => {
+      allowed = true;
+    },
+  };
+};
+
+const spyOnFileRead = async () => {
+  const probe = await open(fixturePath, "r");
+  const prototype = Object.getPrototypeOf(probe) as FileHandle;
+  await probe.close();
+  const native = prototype.read;
+  return { native, read: vi.spyOn(prototype, "read") };
+};
+
+const failedLookup = async (client: GhidraClient) =>
+  expectResultError(
+    await client.callTool("list_procedures", {
+      document: null,
+      offset: 0,
+      limit: 500,
+    }),
+  );
+
+const exportedDiagnostics = (error: GhidraSessionError) => {
+  const path = error.diagnostics.diagnostics_export_path;
+  if (typeof path !== "string")
+    throw new Error("Missing diagnostic export path");
+  const read = (name: string) => readFile(join(path, name), "utf8");
+  return {
+    path,
+    read,
+    manifest: async () => JSON.parse(await read("manifest.json")),
+  };
+};
+
+const loggerHook = (
+  level: "debug" | "warn",
+  method: string,
+  onLog: () => void,
+  write: (line: string) => void = () => undefined,
+): Logger =>
+  pino(
+    {
+      level,
+      hooks: {
+        logMethod(args, log) {
+          const fields = args[0];
+          if (
+            typeof fields === "object" &&
+            fields !== null &&
+            "method" in fields &&
+            fields.method === method
+          )
+            onLog();
+          log.apply(this, args);
+        },
+      },
+    },
+    { write },
+  );
+
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  Object.assign(diagnosticCloseFault, {
+    path: "",
+    failures: 0,
+    pauseOutputOpen: undefined,
+  });
   await Promise.all(clients.splice(0).map((client) => client.close()));
 });
 
@@ -308,15 +414,7 @@ it.each(["descriptor-close", "result-consumption"] as const)(
   "preserves DOS cancellation at the actual snapshot %s boundary",
   async (phase) => {
     const fixture = fixtureDosLoadImage();
-    const directory = await createTestTempDirectory("rea-dos-cancel-");
-    const targetPath = join(directory, "fixture.exe");
-    await writeFile(targetPath, fixture.bytes);
-    const live = clientFor(new FixtureLauncher(), {
-      targetPath,
-      targetSha256: fixture.sha256,
-    });
-    const started = await live.start();
-    if (!started.ok) throw started.error;
+    const { client: live, targetPath } = await startedDosClient(fixture.bytes);
     const caller = new AbortController();
     const reason = { caller: phase };
     const config = parseConfig({
@@ -371,20 +469,14 @@ it.each(["descriptor-close", "result-consumption"] as const)(
     const client = provider.createClient(target, profile.value.profile);
     let closedOwner: OwnedFileHandle | undefined;
     const original = OwnedFileHandle.prototype.close;
-    const close =
-      phase === "descriptor-close"
-        ? vi
-            .spyOn(OwnedFileHandle.prototype, "close")
-            .mockImplementationOnce(async function (this: OwnedFileHandle) {
-              closedOwner = this;
-              await original.call(this);
-              caller.abort(reason);
-            })
-        : undefined;
-    onTestFinished(async () => {
-      close?.mockRestore();
-      await client.close();
-    });
+    if (phase === "descriptor-close")
+      vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
+        async function (this: OwnedFileHandle) {
+          closedOwner = this;
+          await original.call(this);
+          caller.abort(reason);
+        },
+      );
     const result = await client.execute(
       "inspect_native_load_image",
       {},
@@ -393,24 +485,18 @@ it.each(["descriptor-close", "result-consumption"] as const)(
     if (result.ok) throw new Error("Expected DOS cancellation");
     expect(result.error._tag).toBe("AnalysisCancelledError");
     expect(result.error.cause).toBe(reason);
+    expect(result.error.partialObservation).toMatchObject({
+      kind: "native-load-image",
+      stage: "completed",
+      result: { status: "verified", observations: fixture.observation },
+    });
     if (phase === "descriptor-close") {
       expect(closedOwner?.handle.fd).toBe(-1);
-      expect(result.error.partialObservation).toMatchObject({
-        kind: "native-load-image",
-        stage: "completed",
-        result: { status: "verified", observations: fixture.observation },
-      });
       expect(result.error.diagnostics).toMatchObject({
         load_image_observations: fixture.observation,
       });
-    } else {
-      expect(result.error.partialObservation).toMatchObject({
-        kind: "native-load-image",
-        stage: "completed",
-        result: { status: "verified", observations: fixture.observation },
-      });
     }
-    close?.mockRestore();
+    vi.restoreAllMocks();
     expect((await client.close()).ok).toBe(true);
   },
 );
@@ -419,53 +505,30 @@ it.each([false, true])(
   "retains a completed bounded MZ comparison through failed close (cancel=%s)",
   async (cancel) => {
     const fixture = fixtureDosLoadImage();
-    const directory = await createTestTempDirectory("rea-mz-finalization-");
-    const targetPath = join(directory, "inert.exe");
-    await writeFile(targetPath, fixture.bytes);
-    const client = clientFor(new FixtureLauncher(), {
-      targetPath,
-      targetSha256: fixture.sha256,
-    });
-    const started = await client.start();
-    if (!started.ok) throw started.error;
+    const { client } = await startedDosClient(fixture.bytes);
     const caller = new AbortController();
     const reason = { stage: "MZ descriptor close" };
-    let allowClose = false;
-    const original = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        if (allowClose) return original.call(this);
-        if (cancel) caller.abort(reason);
-        return Promise.reject(
-          new Error("controlled MZ descriptor close failure"),
-        );
-      });
-    onTestFinished(async () => {
-      allowClose = true;
-      await client.close();
-      close.mockRestore();
+    const denied = denySnapshotClose(() => {
+      if (cancel) caller.abort(reason);
     });
-    const result = await client.attestDosTargetSnapshot(
-      fixture.observation,
-      caller.signal,
+    const error = expectResultError(
+      await client.attestDosTargetSnapshot(fixture.observation, caller.signal),
     );
-    if (result.ok) throw new Error("Expected finalization failure");
-    expect(result.error.kind).toBe(cancel ? "cancelled" : "protocol");
-    if (cancel) expect(result.error.cancellation?.reason).toBe(reason);
-    expect(result.error.partialObservation).toMatchObject({
+    expect(error.kind).toBe(cancel ? "cancelled" : "protocol");
+    if (cancel) expect(error.cancellation?.reason).toBe(reason);
+    expect(error.partialObservation).toMatchObject({
       kind: "native-load-image",
       stage: "completed",
       result: { status: "verified", observations: fixture.observation },
     });
-    expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(true);
+    expect(error.cleanupFailure?.cleanupIncomplete).toBe(true);
     const blocked = await client.attestDosTargetSnapshot(fixture.observation);
     expect(blocked.ok).toBe(false);
-    expect(new Set(close.mock.contexts).size).toBe(1);
-    allowClose = true;
+    expect(denied.owners.size).toBe(1);
+    denied.allow();
     expect((await client.close()).ok).toBe(true);
-    expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
-    expect(result.error.cleanupFailure?.cleanupResources).toEqual([]);
+    expect(error.cleanupFailure?.cleanupIncomplete).toBe(false);
+    expect(error.cleanupFailure?.cleanupResources).toEqual([]);
   },
 );
 
@@ -474,47 +537,25 @@ it.each([false, true])(
   async (failClose) => {
     const fixture = fixtureDosLoadImage();
     fixture.bytes[0] = 0;
-    const directory = await createTestTempDirectory("rea-mz-refusal-");
-    const targetPath = join(directory, "inert.exe");
-    await writeFile(targetPath, fixture.bytes);
-    const client = clientFor(new FixtureLauncher(), {
-      targetPath,
-      targetSha256: createHash("sha256").update(fixture.bytes).digest("hex"),
-    });
-    const started = await client.start();
-    if (!started.ok) throw started.error;
-    const close = failClose
-      ? vi
-          .spyOn(OwnedFileHandle.prototype, "close")
-          .mockRejectedValueOnce(new Error("controlled refusal close failure"))
-      : undefined;
-    onTestFinished(async () => {
-      close?.mockRestore();
-      await client.close();
-    });
-    const result = await client.attestDosTargetSnapshot(fixture.observation);
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        kind: "protocol",
-        message: "invalid or truncated DOS MZ header",
-        diagnostics: { failure_message: "invalid or truncated DOS MZ header" },
-      },
-    });
-    if (result.ok) throw new Error("Expected MZ refusal");
-    expect(result.error.cleanupFailure?.cleanupIncomplete ?? false).toBe(
-      failClose,
+    const { client } = await startedDosClient(fixture.bytes);
+    if (failClose)
+      vi.spyOn(OwnedFileHandle.prototype, "close").mockRejectedValueOnce(
+        new Error("controlled refusal close failure"),
+      );
+    const error = expectResultError(
+      await client.attestDosTargetSnapshot(fixture.observation),
     );
+    expect(error).toMatchObject({
+      kind: "protocol",
+      message: "invalid or truncated DOS MZ header",
+      diagnostics: { failure_message: "invalid or truncated DOS MZ header" },
+    });
+    expect(error.cleanupFailure?.cleanupIncomplete ?? false).toBe(failClose);
   },
 );
 
 it("hashes snapshot section ranges in the same pass as the whole-file digest", async () => {
-  const client = clientFor(new FixtureLauncher());
-  const started = await client.start();
-  if (!started.ok) throw started.error;
-  onTestFinished(async () => {
-    await client.close();
-  });
+  const client = await startedClient();
   const bytes = readFileSync(fixturePath);
   const result = await client.hashTargetSnapshotRanges([
     { start: 0, end: 4 },
@@ -536,12 +577,7 @@ it("hashes snapshot section ranges in the same pass as the whole-file digest", a
 });
 
 it("reads bounded positional ranges of the snapshot without capturing the file", async () => {
-  const client = clientFor(new FixtureLauncher());
-  const started = await client.start();
-  if (!started.ok) throw started.error;
-  onTestFinished(async () => {
-    await client.close();
-  });
+  const client = await startedClient();
   const bytes = readFileSync(fixturePath);
   const result = await client.readTargetSnapshotRanges(async (range, size) => ({
     size,
@@ -561,88 +597,64 @@ it("reads bounded positional ranges of the snapshot without capturing the file",
 });
 
 it("reports snapshot descriptor cleanup immediately and resolves its exact error on retry", async () => {
-  const client = clientFor(new FixtureLauncher());
-  const started = await client.start();
-  if (!started.ok) throw started.error;
-  let allowClose = false;
-  const original = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      return allowClose
-        ? original.call(this)
-        : Promise.reject(new Error("controlled snapshot close failure"));
-    });
-  onTestFinished(async () => {
-    allowClose = true;
-    close.mockRestore();
-    await client.close();
-  });
-  const result = await client.hashTargetSnapshot();
-  if (result.ok) throw new Error("Expected snapshot final close failure");
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(true);
-  expect(result.error.partialObservation).toMatchObject({
+  const client = await startedClient();
+  const denied = denySnapshotClose();
+  const failed = expectResultError(await client.hashTargetSnapshot());
+  expect(failed.kind).toBe("protocol");
+  expect(failed.cleanupFailure?.cleanupIncomplete).toBe(true);
+  expect(failed.partialObservation).toMatchObject({
     sha256: TARGET_SHA256,
     bytes: readFileSync(fixturePath).length,
   });
-  const blocked = await client.hashTargetSnapshot();
-  expect(blocked.ok).toBe(false);
-  if (blocked.ok)
-    throw new Error("Expected cleanup to block snapshot admission");
-  expect(blocked.error.cleanupFailure?.cleanupIncomplete).toBe(true);
-  expect(new Set(close.mock.contexts).size).toBe(1);
-  const retry = await client.close();
-  expect(retry.ok).toBe(false);
-  allowClose = true;
+  const blocked = expectResultError(await client.hashTargetSnapshot());
+  expect(blocked.cleanupFailure?.cleanupIncomplete).toBe(true);
+  const retry = expectResultError(await client.close());
+  expect(retry.cleanupIncomplete).toBe(true);
+  expect(client.operationHealthSnapshot()).toMatchObject({ state: "unknown" });
+  const descriptor = [...denied.owners][0]?.handle;
+  expect(descriptor?.fd).toBeGreaterThanOrEqual(0);
+  denied.allow();
   expect((await client.close()).ok).toBe(true);
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
-  expect(result.error.cleanupFailure?.cleanupResources).toEqual([]);
-  expect(blocked.error.cleanupFailure?.cleanupIncomplete).toBe(false);
-  if (!retry.ok) expect(retry.error.cleanupIncomplete).toBe(false);
+  expect(client.operationHealthSnapshot()).toBeUndefined();
+  expect(denied.owners.size).toBe(1);
+  expect(descriptor?.fd).toBe(-1);
+  expect(failed.cleanupFailure?.cleanupIncomplete).toBe(false);
+  expect(failed.cleanupFailure?.cleanupResources).toEqual([]);
+  expect(blocked.cleanupFailure?.cleanupIncomplete).toBe(false);
+  expect(retry.cleanupIncomplete).toBe(false);
 });
 
 it("preserves completed snapshot hashing and exact cancellation during descriptor close", async () => {
-  const client = clientFor(new FixtureLauncher());
-  const started = await client.start();
-  if (!started.ok) throw started.error;
+  const client = await startedClient();
   const controller = new AbortController();
   const reason = { phase: "snapshot-final-close" };
   const original = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
+  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
+    async function (this: OwnedFileHandle) {
       await original.call(this);
       controller.abort(reason);
-    });
-  onTestFinished(() => close.mockRestore());
-  const result = await client.hashTargetSnapshot(controller.signal);
-  if (result.ok) throw new Error("Expected final-close cancellation");
-  expect(result.error.kind).toBe("cancelled");
-  expect(result.error.cancellation?.reason).toBe(reason);
-  expect(result.error).toMatchObject({
-    partialObservation: {
-      sha256: TARGET_SHA256,
-      bytes: readFileSync(fixturePath).length,
     },
+  );
+  const error = expectResultError(
+    await client.hashTargetSnapshot(controller.signal),
+  );
+  expect(error.kind).toBe("cancelled");
+  expect(error.cancellation?.reason).toBe(reason);
+  expect(error.partialObservation).toMatchObject({
+    sha256: TARGET_SHA256,
+    bytes: readFileSync(fixturePath).length,
   });
 });
 
 it.each([undefined, 0])(
   "retains completed snapshot capture facts through failed close (limit=%s)",
   async (limit) => {
-    const client = clientFor(new FixtureLauncher());
-    const started = await client.start();
-    if (!started.ok) throw started.error;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockRejectedValueOnce(new Error("controlled capture close failure"));
-    onTestFinished(async () => {
-      close.mockRestore();
-      await client.close();
-    });
-    const result = await client.readTargetSnapshot(limit);
-    if (result.ok) throw new Error("Expected capture cleanup failure");
-    expect(result.error.partialObservation).toEqual({
+    const client = await startedClient();
+    vi.spyOn(OwnedFileHandle.prototype, "close").mockRejectedValueOnce(
+      new Error("controlled capture close failure"),
+    );
+    const error = expectResultError(await client.readTargetSnapshot(limit));
+    expect(error.partialObservation).toEqual({
       kind: "file-snapshot-read",
       path: expect.any(String),
       admitted_sha256: TARGET_SHA256,
@@ -655,93 +667,71 @@ it.each([undefined, 0])(
               maximum_bytes: limit,
             },
     });
-    expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(true);
+    expect(error.cleanupFailure?.cleanupIncomplete).toBe(true);
     expect((await client.close()).ok).toBe(true);
-    expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
+    expect(error.cleanupFailure?.cleanupIncomplete).toBe(false);
   },
 );
 
 it("joins a snapshot read before closing its descriptor and runtime", async () => {
   const launcher = new FixtureLauncher();
-  const client = clientFor(launcher);
-  const started = await client.start();
-  if (!started.ok) throw started.error;
+  const client = await startedClient(launcher);
   const child = launcher.processes[0];
-  if (child === undefined) throw new Error("Missing bounded fixture child");
+  const root = launcher.runtimeRoots[0];
+  if (child === undefined || root === undefined)
+    throw new Error("Missing bounded fixture child");
   const childClosed = new Promise<void>((resolve) =>
     child.once("close", () => resolve()),
   );
-  const probe = await open(fixturePath, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const snapshotRead = phaseGate();
-  let captured: FileHandle | undefined;
-  const original = prototype.read;
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (
-      this: FileHandle,
-      ...args: Parameters<FileHandle["read"]>
-    ) {
-      captured = this;
-      await snapshotRead.hold();
-      return Reflect.apply(original, this, args);
-    });
-  let pending: ReturnType<GhidraClient["hashTargetSnapshot"]> | undefined;
-  onTestFinished(async () => {
+  const snapshotRead = phaseGate<FileHandle>();
+  const { native, read } = await spyOnFileRead();
+  read.mockImplementationOnce(async function (
+    this: FileHandle,
+    ...args: Parameters<FileHandle["read"]>
+  ) {
+    await snapshotRead.hold(this);
+    return Reflect.apply(native, this, args);
+  });
+  const pending = client.hashTargetSnapshot();
+  try {
+    const captured = await snapshotRead.reached(
+      pending,
+      "target snapshot read",
+    );
+    const closing = client.close();
+    await childClosed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(captured.fd).toBeGreaterThanOrEqual(0);
+    await expect(access(root)).resolves.toBeUndefined();
+    snapshotRead.release();
+    expect((await pending).ok).toBe(true);
+    expect((await closing).ok).toBe(true);
+    expect(captured.fd).toBe(-1);
+    await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
     snapshotRead.release();
     await pending;
-    read.mockRestore();
-    await client.close();
-  });
-  pending = client.hashTargetSnapshot();
-  await snapshotRead.reached(pending, "target snapshot read");
-  const closing = client.close();
-  await childClosed;
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(captured?.fd).toBeGreaterThanOrEqual(0);
-  const root = launcher.runtimeRoots[0];
-  if (root === undefined) throw new Error("Missing runtime root");
-  await expect(access(root)).resolves.toBeUndefined();
-  snapshotRead.release();
-  expect((await pending).ok).toBe(true);
-  expect((await closing).ok).toBe(true);
-  expect(captured?.fd).toBe(-1);
-  await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+  }
 });
 
 it("preserves snapshot cancellation and completed hash while final close also fails", async () => {
-  const client = clientFor(new FixtureLauncher());
-  const started = await client.start();
-  if (!started.ok) throw started.error;
+  const client = await startedClient();
   const controller = new AbortController();
   const reason = { phase: "snapshot-cancel-and-failed-close" };
-  let allowClose = false;
-  const original = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      if (allowClose) return original.call(this);
-      controller.abort(reason);
-      return Promise.reject(new Error("controlled cancellation close failure"));
-    });
-  onTestFinished(async () => {
-    allowClose = true;
-    await client.close();
-    close.mockRestore();
-  });
-  const result = await client.hashTargetSnapshot(controller.signal);
-  if (result.ok) throw new Error("Expected cancellation and cleanup failure");
-  expect(result.error.kind).toBe("cancelled");
-  expect(result.error.cancellation?.reason).toBe(reason);
-  expect(result.error.partialObservation).toMatchObject({
+  const denied = denySnapshotClose(() => controller.abort(reason));
+  const error = expectResultError(
+    await client.hashTargetSnapshot(controller.signal),
+  );
+  expect(error.kind).toBe("cancelled");
+  expect(error.cancellation?.reason).toBe(reason);
+  expect(error.partialObservation).toMatchObject({
     sha256: TARGET_SHA256,
     bytes: readFileSync(fixturePath).length,
   });
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(true);
-  allowClose = true;
+  expect(error.cleanupFailure?.cleanupIncomplete).toBe(true);
+  denied.allow();
   expect((await client.close()).ok).toBe(true);
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
+  expect(error.cleanupFailure?.cleanupIncomplete).toBe(false);
 });
 
 it.each(
@@ -753,184 +743,86 @@ it.each(
 )(
   "preserves active snapshot cancellation: $operation, $reason, failed close=$failClose",
   async ({ operation, reason, failClose }) => {
-    const client = clientFor(new FixtureLauncher());
-    const started = await client.start();
-    if (!started.ok) throw started.error;
+    const client = await startedClient();
     const controller = new AbortController();
-    const probe = await open(fixturePath, "r");
-    const prototype = Object.getPrototypeOf(probe) as FileHandle;
-    await probe.close();
-    const originalRead = prototype.read;
-    const read = vi
-      .spyOn(prototype, "read")
-      .mockImplementationOnce(async function (
-        this: FileHandle,
-        ...args: Parameters<FileHandle["read"]>
-      ) {
-        const result = await Reflect.apply(originalRead, this, [
-          args[0],
-          0,
-          1,
-          null,
-        ]);
-        controller.abort(reason);
-        return result;
-      });
-    let allowClose = !failClose;
-    const originalClose = OwnedFileHandle.prototype.close;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(function (this: OwnedFileHandle) {
-        return allowClose
-          ? originalClose.call(this)
-          : Promise.reject(new Error("controlled active-read close failure"));
-      });
-    onTestFinished(async () => {
-      allowClose = true;
-      read.mockRestore();
-      await client.close();
-      close.mockRestore();
+    const { native, read } = await spyOnFileRead();
+    read.mockImplementationOnce(async function (
+      this: FileHandle,
+      ...args: Parameters<FileHandle["read"]>
+    ) {
+      const result = await Reflect.apply(native, this, [args[0], 0, 1, null]);
+      controller.abort(reason);
+      return result;
     });
-    const result =
+    const denied = denySnapshotClose();
+    if (!failClose) denied.allow();
+    const error = expectResultError(
       operation === "hash"
         ? await client.hashTargetSnapshot(controller.signal)
-        : await client.readTargetSnapshot(undefined, controller.signal);
-    if (result.ok) throw new Error("Expected active read cancellation");
-    expect(result.error.kind).toBe("cancelled");
-    expect(result.error.cancellation?.reason).toBe(reason);
-    expect(result.error.partialObservation).toBeUndefined();
-    expect(result.error.cleanupFailure?.cleanupIncomplete ?? false).toBe(
-      failClose,
+        : await client.readTargetSnapshot(undefined, controller.signal),
     );
-    allowClose = true;
+    expect(error.kind).toBe("cancelled");
+    expect(error.cancellation?.reason).toBe(reason);
+    expect(error.partialObservation).toBeUndefined();
+    expect(error.cleanupFailure?.cleanupIncomplete ?? false).toBe(failClose);
+    denied.allow();
     expect((await client.close()).ok).toBe(true);
-    expect(result.error.cleanupFailure?.cleanupIncomplete ?? false).toBe(false);
+    expect(error.cleanupFailure?.cleanupIncomplete ?? false).toBe(false);
   },
 );
 
 it("keeps a snapshot read failure primary across late cancellation and failed close", async () => {
-  const client = clientFor(new FixtureLauncher());
-  const started = await client.start();
-  if (!started.ok) throw started.error;
+  const client = await startedClient();
   const controller = new AbortController();
   const physical = new Error("controlled snapshot physical read failure");
-  const probe = await open(fixturePath, "r");
-  const prototype = Object.getPrototypeOf(probe) as FileHandle;
-  await probe.close();
-  const read = vi.spyOn(prototype, "read").mockRejectedValueOnce(physical);
-  let allowClose = false;
-  const original = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      if (allowClose) return original.call(this);
-      controller.abort({ phase: "late-snapshot-close" });
-      return Promise.reject(
-        new Error("controlled close failure after read failure"),
-      );
-    });
-  onTestFinished(async () => {
-    allowClose = true;
-    read.mockRestore();
-    await client.close();
-    close.mockRestore();
-  });
-  const result = await client.hashTargetSnapshot(controller.signal);
-  if (result.ok) throw new Error("Expected read and cleanup failure");
-  expect(result.error.kind).toBe("protocol");
-  expect(result.error.cancellation).toBeUndefined();
-  expect(artifactFilePrimaryFacts(result.error.cause)).toEqual({
+  const { read } = await spyOnFileRead();
+  read.mockRejectedValueOnce(physical);
+  const denied = denySnapshotClose(() =>
+    controller.abort({ phase: "late-snapshot-close" }),
+  );
+  const error = expectResultError(
+    await client.hashTargetSnapshot(controller.signal),
+  );
+  expect(error.kind).toBe("protocol");
+  expect(error.cancellation).toBeUndefined();
+  expect(artifactFilePrimaryFacts(error.cause)).toEqual({
     cause: physical,
     origin: "owned-or-classified",
   });
-  expect(result.error.partialObservation).toBeUndefined();
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(true);
-  allowClose = true;
+  expect(error.partialObservation).toBeUndefined();
+  expect(error.cleanupFailure?.cleanupIncomplete).toBe(true);
+  denied.allow();
   expect((await client.close()).ok).toBe(true);
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
+  expect(error.cleanupFailure?.cleanupIncomplete).toBe(false);
 });
 
 it("keeps runtime cleanup pending after a snapshot descriptor releases and shrinks live resources", async () => {
   const launcher = new FixtureLauncher();
-  const client = clientFor(launcher);
-  const started = await client.start();
-  if (!started.ok) throw started.error;
-  let allowClose = false;
-  const original = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      return allowClose
-        ? original.call(this)
-        : Promise.reject(new Error("controlled snapshot close failure"));
-    });
-  let restoreRoot: (() => void) | undefined;
-  onTestFinished(async () => {
-    allowClose = true;
-    close.mockRestore();
-    restoreRoot?.();
-    await client.close();
-  });
-  const result = await client.hashTargetSnapshot();
-  if (result.ok) throw new Error("Expected file cleanup failure");
-  const first = await client.close();
-  if (first.ok) throw new Error("Expected pending descriptor cleanup");
-  allowClose = true;
-  const rootClose = vi
-    .spyOn(PrivateRuntimeRoot.prototype, "close")
-    .mockRejectedValueOnce(new Error("controlled root removal failure"));
-  restoreRoot = () => rootClose.mockRestore();
-  const second = await client.close();
-  if (second.ok) throw new Error("Expected pending root cleanup");
-  expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
-  expect(result.error.cleanupFailure?.cleanupResources).toEqual([]);
-  expect(first.error.cleanupIncomplete).toBe(true);
-  expect(first.error.cleanupResources).toEqual([launcher.runtimeRoots[0]]);
-  expect(second.error.cleanupResources).toEqual([launcher.runtimeRoots[0]]);
+  const client = await startedClient(launcher);
+  const denied = denySnapshotClose();
+  const failed = expectResultError(await client.hashTargetSnapshot());
+  const first = expectResultError(await client.close());
+  denied.allow();
+  vi.spyOn(PrivateRuntimeRoot.prototype, "close").mockRejectedValueOnce(
+    new Error("controlled root removal failure"),
+  );
+  const second = expectResultError(await client.close());
+  expect(failed.cleanupFailure?.cleanupIncomplete).toBe(false);
+  expect(failed.cleanupFailure?.cleanupResources).toEqual([]);
+  expect(first.cleanupIncomplete).toBe(true);
+  expect(first.cleanupResources).toEqual([launcher.runtimeRoots[0]]);
+  expect(second.cleanupResources).toEqual([launcher.runtimeRoots[0]]);
   expect((await client.close()).ok).toBe(true);
-  expect(first.error.cleanupIncomplete).toBe(false);
-  expect(second.error.cleanupIncomplete).toBe(false);
+  expect(first.cleanupIncomplete).toBe(false);
+  expect(second.cleanupIncomplete).toBe(false);
 });
 
 describe("GhidraClient captured source snapshot", () => {
-  it("retains a snapshot descriptor whose close failed until session cleanup succeeds", async () => {
-    const client = clientFor(new FixtureLauncher());
-    const started = await client.start();
-    if (!started.ok) throw started.error;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockRejectedValueOnce(new Error("snapshot descriptor close failed"))
-      .mockRejectedValueOnce(new Error("snapshot descriptor close failed"));
-    try {
-      await expect(client.hashTargetSnapshot()).resolves.toMatchObject({
-        ok: false,
-        error: { kind: "protocol" },
-      });
-      const owner = close.mock.contexts[0];
-      expect(owner).toBeInstanceOf(OwnedFileHandle);
-      await expect(client.close()).resolves.toMatchObject({
-        ok: false,
-        error: { cleanupIncomplete: true },
-      });
-      expect(client.operationHealthSnapshot()).toMatchObject({
-        state: "unknown",
-      });
-      const closed = await client.close();
-      if (!closed.ok) throw closed.error;
-      expect(client.operationHealthSnapshot()).toBeUndefined();
-      expect(
-        close.mock.contexts.filter((context) => context === owner),
-      ).toHaveLength(3);
-    } finally {
-      close.mockRestore();
-    }
-  });
-
   it("hashes complete private snapshots with bounded chunks and abortable reads", async () => {
     const root = await createTestTempDirectory("rea-ghidra-hash-");
     const source = join(root, "firmware.bin");
     const bytes = Buffer.alloc(512 * 1024 + 3, 0xa5);
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const sha256 = digest(bytes);
     await writeFile(source, bytes);
     const client = clientFor(new FixtureLauncher(), {
       targetPath: source,
@@ -1110,8 +1002,9 @@ it.each(
 );
 
 it("does not classify a later remote error as an identity admission failure", async () => {
-  const client = clientFor(new FixtureLauncher("late_identity_failure"));
-  expect((await client.start()).ok).toBe(true);
+  const client = await startedClient(
+    new FixtureLauncher("late_identity_failure"),
+  );
   const result = await client.callTool("list_strings", {});
   if (result.ok) throw new Error("Expected the fixture's later remote failure");
   expect(result.error.kind).toBe("remote");
@@ -1140,12 +1033,12 @@ describe("GhidraClient universal Mach-O slice", () => {
         },
         {
           targetPath,
-          targetSha256: createHash("sha256").update(bytes).digest("hex"),
+          targetSha256: digest(bytes),
           universalSlice,
           universalContainerImport,
         },
       );
-      const container = createHash("sha256").update(bytes).digest("hex");
+      const container = digest(bytes);
       const slice = createHash("sha256")
         .update(bytes.subarray(80, 112))
         .digest("hex");
@@ -1212,8 +1105,7 @@ describe("GhidraClient", () => {
   it.each(["valid_then_invalid", "valid_then_invalid_split"] as const)(
     "retains a complete reply before later malformed bytes (%s)",
     async (mode) => {
-      const client = clientFor(new FixtureLauncher(mode));
-      expect((await client.start()).ok).toBe(true);
+      const client = await startedClient(new FixtureLauncher(mode));
       const completed = client.callTool("list_strings", { document: null });
       const later = client.callTool("list_procedures", { document: null });
       await expect(completed).resolves.toEqual({
@@ -1345,12 +1237,12 @@ describe("GhidraClient", () => {
 it("reports owner closure to live startup callers without cancelling their signals", async () => {
   const startupLineage = phaseGate();
   const original = ProviderRunLineage.prototype.observe;
-  const observe = vi
-    .spyOn(ProviderRunLineage.prototype, "observe")
-    .mockImplementationOnce(async function (this: ProviderRunLineage, launch) {
+  vi.spyOn(ProviderRunLineage.prototype, "observe").mockImplementationOnce(
+    async function (this: ProviderRunLineage, launch) {
       await startupLineage.hold();
       await original.call(this, launch);
-    });
+    },
+  );
   const client = clientFor(new FixtureLauncher(), {
     startupTimeoutMs: 10_000,
   });
@@ -1380,7 +1272,6 @@ it("reports owner closure to live startup callers without cancelling their signa
     async () => {
       await Promise.allSettled(waits);
     },
-    () => observe.mockRestore(),
   ]);
 });
 
@@ -1520,7 +1411,6 @@ it.each([0, 1])(
 it("retains startup failure and cleans up when lineage observation rejects", async () => {
   const cause = new TypeError("Lineage reader rejected");
   const observe = vi.spyOn(ProviderRunLineage.prototype, "observe");
-  onTestFinished(() => observe.mockRestore());
   observe.mockRejectedValueOnce(cause);
   const launcher = new FixtureLauncher();
   const client = clientFor(launcher);
@@ -1548,7 +1438,6 @@ it("cleans up when the final waiter cancels during lineage observation", async (
   const lineageObservation = phaseGate();
   const originalObserve = ProviderRunLineage.prototype.observe;
   const observe = vi.spyOn(ProviderRunLineage.prototype, "observe");
-  onTestFinished(() => observe.mockRestore());
   observe.mockImplementationOnce(async function (
     this: ProviderRunLineage,
     launch,
@@ -1659,20 +1548,15 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const launch = vi.fn<GhidraLauncher["launch"]>();
     const client = clientFor({ launch }, { startupTimeoutMs: 250 });
-    const probe = await open(fixturePath, "r");
-    const prototype = Object.getPrototypeOf(probe) as FileHandle;
-    await probe.close();
-    const original = prototype.read;
+    const { native, read } = await spyOnFileRead();
     const snapshotRead = phaseGate<FileHandle>();
-    const read = vi
-      .spyOn(prototype, "read")
-      .mockImplementationOnce(async function (
-        this: FileHandle,
-        ...args: Parameters<FileHandle["read"]>
-      ) {
-        await snapshotRead.hold(this);
-        return Reflect.apply(original, this, args);
-      });
+    read.mockImplementationOnce(async function (
+      this: FileHandle,
+      ...args: Parameters<FileHandle["read"]>
+    ) {
+      await snapshotRead.hold(this);
+      return Reflect.apply(native, this, args);
+    });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const pending = client.start();
     try {
@@ -1692,13 +1576,7 @@ it.skipIf(process.platform === "win32")(
       expect(launch).not.toHaveBeenCalled();
     } finally {
       snapshotRead.release();
-      try {
-        await pending;
-      } finally {
-        vi.useRealTimers();
-        read.mockRestore();
-        await client.close();
-      }
+      await pending;
     }
   },
 );
@@ -1808,8 +1686,7 @@ it("cancels startup promptly and leaves no project or process", async () => {
 
 describe("GhidraClient established requests", () => {
   it("preserves an expired ping deadline through the request queue", async () => {
-    const client = clientFor(new FixtureLauncher());
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(new FixtureLauncher());
 
     await expect(client.ping({ timeoutMs: 0 })).resolves.toMatchObject({
       ok: false,
@@ -1818,8 +1695,7 @@ describe("GhidraClient established requests", () => {
   });
 
   it("fails an established function request when the provider process exits", async () => {
-    const client = clientFor(new FixtureLauncher("exit_tools"));
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(new FixtureLauncher("exit_tools"));
 
     await expect(
       client.callTool("procedure_pseudo_code", {
@@ -1839,8 +1715,9 @@ describe("GhidraClient runtime removal failures", () => {
       const launcher = new FixtureLauncher(
         stage === "active cancellation" ? "hang_tools" : "success",
       );
-      const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
-      await expect(client.start()).resolves.toMatchObject({ ok: true });
+      const client = await startedClient(launcher, {
+        cancelGrace: UNANSWERED_GRACE,
+      });
       const runtimeRoot = launcher.runtimeRoots[0] ?? "";
       await chmod(runtimeRoot, 0o500);
       try {
@@ -1905,18 +1782,11 @@ describe("GhidraClient runtime removal failures", () => {
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "keeps a finished export failure across a failed runtime removal and its retry",
     async () => {
-      const root = await createTestTempDirectory("ghidra-diagnostics-");
       const launcher = new FixtureLauncher("remote_error");
-      const client = clientFor(launcher, { diagnosticsDir: root });
-      const result = await client.callTool("list_procedures", {
-        document: null,
-        offset: 0,
-        limit: 500,
+      const client = clientFor(launcher, {
+        diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-"),
       });
-      if (result.ok) throw new Error("Expected remote lookup failure");
-      const path = result.error.diagnostics.diagnostics_export_path;
-      if (typeof path !== "string")
-        throw new Error("Missing diagnostic export path");
+      const { path } = exportedDiagnostics(await failedLookup(client));
       await writeFile(join(path, "manifest.json"), "occupied");
       const runtimeRoot = launcher.runtimeRoots[0] ?? "";
       await chmod(runtimeRoot, 0o500);
@@ -1943,9 +1813,7 @@ describe("GhidraClient runtime removal failures", () => {
 describe("GhidraClient cleanup and diagnostics", () => {
   it("makes double close idempotent and releases its process runtime", async () => {
     const launcher = new FixtureLauncher();
-    const client = clientFor(launcher);
-    const started = await client.start();
-    if (!started.ok) throw started.error;
+    const client = await startedClient(launcher);
 
     await Promise.all([client.close(), client.close()]);
     await client.close();
@@ -1984,8 +1852,7 @@ describe("GhidraClient cleanup and diagnostics", () => {
 
   it("bounds long-lived launcher diagnostics without interrupting the session", async () => {
     const launcher = new FixtureLauncher("diagnostic_output");
-    const client = clientFor(launcher);
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(launcher);
     await expect(
       client.callTool("list_strings", { document: null }),
     ).resolves.toMatchObject({ ok: true });
@@ -2070,28 +1937,10 @@ describe("GhidraClient rejected requests", () => {
       },
     };
     let rejectCompletion = false;
-    const logger = pino(
-      {
-        level: "debug",
-        hooks: {
-          logMethod(args, method) {
-            const fields = args[0];
-            if (
-              rejectCompletion &&
-              typeof fields === "object" &&
-              fields !== null &&
-              "method" in fields &&
-              fields.method === "list_procedures"
-            )
-              throw new Error(
-                `Late failure ${tokens.join(" ")} /tmp/public-fixture`,
-              );
-            method.apply(this, args);
-          },
-        },
-      },
-      { write: () => undefined },
-    );
+    const logger = loggerHook("debug", "list_procedures", () => {
+      if (rejectCompletion)
+        throw new Error(`Late failure ${tokens.join(" ")} /tmp/public-fixture`);
+    });
     const client = clientFor(launcher, { logger });
     await expect(client.start()).resolves.toMatchObject({
       ok: false,
@@ -2122,28 +1971,11 @@ describe("GhidraClient rejected requests", () => {
       code: "ECOMPLETION",
     });
     let rejectCompletion = true;
-    const logger = pino(
-      {
-        level: "debug",
-        hooks: {
-          logMethod(args, method) {
-            const fields = args[0];
-            if (
-              rejectCompletion &&
-              typeof fields === "object" &&
-              fields !== null &&
-              "method" in fields &&
-              fields.method === "list_procedures"
-            ) {
-              rejectCompletion = false;
-              throw cause;
-            }
-            method.apply(this, args);
-          },
-        },
-      },
-      { write: () => undefined },
-    );
+    const logger = loggerHook("debug", "list_procedures", () => {
+      if (!rejectCompletion) return;
+      rejectCompletion = false;
+      throw cause;
+    });
     const client = clientFor(launcher, { logger });
     const first = client.callTool("list_procedures", { document: null });
     const second = client.callTool("list_procedures", { document: null });
@@ -2268,9 +2100,9 @@ describe("GhidraClient process output drain before startup failure", () => {
 
 describe("GhidraClient operation-scoped failure output", () => {
   it("keeps earlier successful-operation OOME in history but out of later failure evidence", async () => {
-    const client = clientFor(new FixtureLauncher("old_oom_then_malformed"));
-    const started = await client.start();
-    if (!started.ok) throw started.error;
+    const client = await startedClient(
+      new FixtureLauncher("old_oom_then_malformed"),
+    );
 
     const earlier = await client.callTool("list_documents", {});
     expect(earlier.ok).toBe(true);
@@ -2294,36 +2126,20 @@ describe("GhidraClient shutdown diagnostics", () => {
   it("logs an unexpected shutdown rejection and still removes its process and runtime", async () => {
     const launcher = new FixtureLauncher();
     const logs: string[] = [];
-    const logger = pino(
-      {
-        level: "debug",
-        hooks: {
-          logMethod(args, method) {
-            const fields = args[0];
-            if (
-              typeof fields === "object" &&
-              fields !== null &&
-              "method" in fields &&
-              fields.method === "shutdown"
-            )
-              throw Object.assign(
-                new Error(
-                  `Shutdown rejected ${launcher.tokens[0]} /tmp/password-fixture`,
-                ),
-                { code: "ESHUTDOWN" },
-              );
-            method.apply(this, args);
-          },
-        },
+    const logger = loggerHook(
+      "debug",
+      "shutdown",
+      () => {
+        throw Object.assign(
+          new Error(
+            `Shutdown rejected ${launcher.tokens[0]} /tmp/password-fixture`,
+          ),
+          { code: "ESHUTDOWN" },
+        );
       },
-      {
-        write: (line) => {
-          logs.push(line);
-        },
-      },
+      (line) => logs.push(line),
     );
-    const client = clientFor(launcher, { logger });
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(launcher, { logger });
     await expect(client.close()).resolves.toEqual({ ok: true, value: null });
     const warning: unknown[] = logs.map((line) => JSON.parse(line));
     expect(warning).toContainEqual(
@@ -2345,47 +2161,57 @@ describe("GhidraClient shutdown diagnostics", () => {
     await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
   });
 
-  it.each(["shutdown_error", "invalid_shutdown_ack"] as const)(
-    "keeps cleanup best effort for %s",
-    async (mode) => {
-      const launcher = new FixtureLauncher(mode);
-      const logs: string[] = [];
-      const logger = pino(
-        { level: "warn" },
-        {
-          write: (line) => {
-            logs.push(line);
-          },
+  it.each([
+    "shutdown_error",
+    "invalid_shutdown_ack",
+    "missing_shutdown_ack",
+  ] as const)("keeps cleanup best effort for %s", async (mode) => {
+    const launcher = new FixtureLauncher(mode);
+    const logs: string[] = [];
+    const logger = pino(
+      { level: "warn" },
+      {
+        write: (line) => {
+          logs.push(line);
         },
-      );
-      const client = clientFor(launcher, { logger });
-      await expect(client.start()).resolves.toMatchObject({ ok: true });
-      await expect(client.close()).resolves.toEqual({ ok: true, value: null });
-      const warning: unknown[] = logs.map((line) => JSON.parse(line));
+      },
+    );
+    const client = await startedClient(launcher, { logger });
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    const warning: unknown[] = logs.map((line) => JSON.parse(line));
+    expect(warning).toContainEqual(
+      expect.objectContaining({
+        msg: "Ghidra bridge shutdown was not confirmed",
+        status:
+          mode === "invalid_shutdown_ack"
+            ? "invalid-acknowledgement"
+            : "failed",
+      }),
+    );
+    if (mode === "missing_shutdown_ack") {
       expect(warning).toContainEqual(
         expect.objectContaining({
-          msg: "Ghidra bridge shutdown was not confirmed",
-          status:
-            mode === "shutdown_error" ? "failed" : "invalid-acknowledgement",
+          kind: "process",
+          message: "Ghidra bridge socket closed",
         }),
       );
-      if (mode === "shutdown_error") {
-        expect(warning).toContainEqual(
-          expect.objectContaining({
-            kind: "remote",
-            diagnostics: expect.objectContaining({
-              remote_code: "shutdown_fixture_failure",
-              remote_message:
-                "Shutdown denied for [REDACTED]: /tmp/password-fixture http://localhost/secret?token=public-value",
-            }),
+    }
+    if (mode === "shutdown_error") {
+      expect(warning).toContainEqual(
+        expect.objectContaining({
+          kind: "remote",
+          diagnostics: expect.objectContaining({
+            remote_code: "shutdown_fixture_failure",
+            remote_message:
+              "Shutdown denied for [REDACTED]: /tmp/password-fixture http://localhost/secret?token=public-value",
           }),
-        );
-      }
-      expect(logs.join("")).not.toContain(launcher.tokens[0]);
-      await expectRemoved(launcher.runtimeRoots[0]);
-      await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
-    },
-  );
+        }),
+      );
+    }
+    expect(logs.join("")).not.toContain(launcher.tokens[0]);
+    await expectRemoved(launcher.runtimeRoots[0]);
+    await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
+  });
 });
 
 it.each([
@@ -2632,8 +2458,9 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
   "retains cancellation reasons before admission, in the queue, and on the wire (%j)",
   async (reason) => {
     const launcher = new FixtureLauncher("hang_tools");
-    const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(launcher, {
+      cancelGrace: UNANSWERED_GRACE,
+    });
     const activeController = new AbortController();
     const active = client.callTool(
       "procedure_pseudo_code",
@@ -2692,31 +2519,13 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
 it("preserves the observed protocol failure when cancellation interrupts request diagnostic drain", async () => {
   const controller = new AbortController();
   let abortScheduled = false;
-  const logger = pino(
-    {
-      level: "warn",
-      hooks: {
-        logMethod(args, method) {
-          const fields = args[0];
-          if (
-            typeof fields === "object" &&
-            fields !== null &&
-            "method" in fields &&
-            fields.method === "list_procedures" &&
-            !abortScheduled
-          ) {
-            abortScheduled = true;
-            setImmediate(() => controller.abort(null));
-          }
-          method.apply(this, args);
-        },
-      },
-    },
-    { write: () => {} },
-  );
+  const logger = loggerHook("warn", "list_procedures", () => {
+    if (abortScheduled) return;
+    abortScheduled = true;
+    setImmediate(() => controller.abort(null));
+  });
   const launcher = new FixtureLauncher("old_oom_then_malformed");
-  const client = clientFor(launcher, { logger });
-  await expect(client.start()).resolves.toMatchObject({ ok: true });
+  const client = await startedClient(launcher, { logger });
   await expect(client.callTool("list_documents", {})).resolves.toMatchObject({
     ok: true,
   });
@@ -2740,13 +2549,13 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
   async (reason) => {
     const missingEndpoint = phaseArrival();
     const observe = GhidraTransport.observeGhidraEndpoint;
-    const observed = vi
-      .spyOn(GhidraTransport, "observeGhidraEndpoint")
-      .mockImplementation(async (endpoint, options) => {
+    vi.spyOn(GhidraTransport, "observeGhidraEndpoint").mockImplementation(
+      async (endpoint, options) => {
         const result = await observe(endpoint, options);
         if (result.ok && result.value === null) missingEndpoint.arrive();
         return result;
-      });
+      },
+    );
     const launcher = new FixtureLauncher("silent");
     const client = clientFor(launcher, { startupTimeoutMs: 10_000 });
     const controller = new AbortController();
@@ -2755,11 +2564,7 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
       await missingEndpoint.reached(pending, "missing startup endpoint");
     } finally {
       controller.abort(reason);
-      try {
-        await pending;
-      } finally {
-        observed.mockRestore();
-      }
+      await pending;
     }
     const result = await pending;
     if (result.ok) throw new Error("Expected startup cancellation");
@@ -2778,28 +2583,10 @@ it.each([
   async (mode, kind) => {
     const controller = new AbortController();
     let cancelled = false;
-    const logger = pino(
-      {
-        level: "warn",
-        hooks: {
-          logMethod(args, method) {
-            const fields = args[0];
-            if (
-              typeof fields === "object" &&
-              fields !== null &&
-              "method" in fields &&
-              fields.method === "ping" &&
-              !cancelled
-            ) {
-              cancelled = true;
-              controller.abort(null);
-            }
-            method.apply(this, args);
-          },
-        },
-      },
-      { write: () => {} },
-    );
+    const logger = loggerHook("warn", "ping", () => {
+      cancelled = true;
+      controller.abort(null);
+    });
     const launcher = new FixtureLauncher(mode);
     const client = clientFor(launcher, { logger });
     const result = await client.start(controller.signal);
@@ -2964,20 +2751,14 @@ it.each(["search_procedures", "search_strings"] as const)(
 );
 
 it("exports request-discoverable diagnostics after the runtime is removed", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-");
   const launcher = new FixtureLauncher("remote_error");
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const result = await client.callTool("list_procedures", {
-    document: null,
-    offset: 0,
-    limit: 500,
+  const client = clientFor(launcher, {
+    diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-"),
   });
-  if (result.ok) throw new Error("Expected remote lookup failure");
-  expect(result.error.diagnostics.diagnostic_scope).toBe("request");
-  expect(result.error.diagnostics).not.toHaveProperty("stdout");
-  const path = result.error.diagnostics.diagnostics_export_path;
-  if (typeof path !== "string")
-    throw new Error("Missing diagnostic export path");
+  const error = await failedLookup(client);
+  expect(error.diagnostics.diagnostic_scope).toBe("request");
+  expect(error.diagnostics).not.toHaveProperty("stdout");
+  const exported = exportedDiagnostics(error);
   await writeFile(
     join(launcher.runtimeRoots[0]!, "ghidra.log"),
     `log ${launcher.tokens[0]} end`,
@@ -2986,15 +2767,11 @@ it("exports request-discoverable diagnostics after the runtime is removed", asyn
   await expect(access(launcher.runtimeRoots[0]!)).rejects.toMatchObject({
     code: "ENOENT",
   });
-  expect(await readFile(join(path, "ghidra.log"), "utf8")).toBe(
-    "log [REDACTED] end",
-  );
-  expect(await readFile(join(path, "stdout.log"), "utf8")).toContain(
+  expect(await exported.read("ghidra.log")).toBe("log [REDACTED] end");
+  expect(await exported.read("stdout.log")).toContain(
     "Fixture launcher startup output",
   );
-  const manifest = JSON.parse(
-    await readFile(join(path, "manifest.json"), "utf8"),
-  );
+  const manifest = await exported.manifest();
   expect(manifest.files.stdout).toEqual({ status: "complete" });
   expect(manifest.files.ghidra).toEqual({ status: "captured" });
   expect(manifest.files.script).toEqual({ status: "unavailable" });
@@ -3002,66 +2779,40 @@ it("exports request-discoverable diagnostics after the runtime is removed", asyn
 });
 
 it("cancels startup during diagnostic allocation before launching Ghidra", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-cancel-");
   const launcher = new FixtureLauncher("remote_error");
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  let entered!: () => void;
-  let release!: () => void;
-  const opening = new Promise<void>((resolve) => {
-    entered = resolve;
+  const client = clientFor(launcher, {
+    diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-"),
   });
-  const continueOpen = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  diagnosticCloseFault.pauseOutputOpen = async () => {
-    entered();
-    await continueOpen;
-  };
-  let started: ReturnType<typeof client.start> | undefined;
+  const outputOpen = phaseGate();
+  diagnosticCloseFault.pauseOutputOpen = () => outputOpen.hold();
+  const controller = new AbortController();
+  const started = client.start(controller.signal);
   try {
-    const controller = new AbortController();
-    started = client.start(controller.signal);
-    await awaitAcknowledgement(opening, started, "diagnostic output open");
+    await outputOpen.reached(started, "diagnostic output open");
     controller.abort();
-    release();
-    const result = await started;
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.kind).toBe("cancelled");
-    expect(launcher.tokens).toHaveLength(0);
-    expect((await client.close()).ok).toBe(true);
   } finally {
-    release();
-    await started?.catch(() => undefined);
-    diagnosticCloseFault.pauseOutputOpen = undefined;
-    await client.close();
+    outputOpen.release();
+    await started;
   }
+  expect(expectResultError(await started).kind).toBe("cancelled");
+  expect(launcher.tokens).toHaveLength(0);
+  expect((await client.close()).ok).toBe(true);
 });
 
 it("retains a diagnostic source handle when close fails and retries it", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-close-");
   const launcher = new FixtureLauncher("remote_error");
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  onTestFinished(async () => {
-    diagnosticCloseFault.failures = 0;
-    await client.close();
-    diagnosticCloseFault.path = "";
+  const client = clientFor(launcher, {
+    diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-"),
   });
-  const result = await client.callTool("list_procedures", {
-    document: null,
-    offset: 0,
-    limit: 500,
-  });
-  if (result.ok) throw new Error("Expected remote lookup failure");
+  await failedLookup(client);
   const log = join(launcher.runtimeRoots[0]!, "ghidra.log");
   await writeFile(log, "diagnostic log");
   diagnosticCloseFault.path = log;
   diagnosticCloseFault.failures = 2;
   diagnosticCloseFault.closed = false;
-  const first = await client.close();
-  expect(first.ok).toBe(false);
-  if (first.ok) throw new Error("Expected incomplete cleanup");
-  expect(first.error.cleanupIncomplete).toBe(true);
-  expect(first.error.cleanupResources).toContain(
+  const first = expectResultError(await client.close());
+  expect(first.cleanupIncomplete).toBe(true);
+  expect(first.cleanupResources).toContain(
     `Ghidra diagnostic source log ${log}`,
   );
   expect(diagnosticCloseFault.closed).toBe(false);
@@ -3071,24 +2822,17 @@ it("retains a diagnostic source handle when close fails and retries it", async (
     error: { operation: "diagnostic_export", cleanupIncomplete: false },
   });
   expect(diagnosticCloseFault.closed).toBe(true);
-  expect(first.error.cleanupIncomplete).toBe(false);
+  expect(first.cleanupIncomplete).toBe(false);
   await expect(client.close()).resolves.toEqual({ ok: true, value: null });
 });
 
 it("reports export failure after closing the process and removing the runtime", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-");
   const launcher = new FixtureLauncher("remote_error");
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const result = await client.callTool("list_procedures", {
-    document: null,
-    offset: 0,
-    limit: 500,
+  const client = clientFor(launcher, {
+    diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-"),
   });
-  if (result.ok) throw new Error("Expected remote lookup failure");
-  const path = result.error.diagnostics.diagnostics_export_path;
-  if (typeof path !== "string")
-    throw new Error("Missing diagnostic export path");
-  await writeFile(join(path, "manifest.json"), "occupied");
+  const exported = exportedDiagnostics(await failedLookup(client));
+  await writeFile(join(exported.path, "manifest.json"), "occupied");
   const closed = await client.close();
   expect(closed).toMatchObject({
     ok: false,
@@ -3098,87 +2842,93 @@ it("reports export failure after closing the process and removing the runtime", 
     code: "ENOENT",
   });
   expect(launcher.processes[0]?.exitCode).not.toBeNull();
-  expect(await readFile(join(path, "manifest.json"), "utf8")).toBe("occupied");
-  await expect(access(join(path, "manifest.json.tmp"))).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  expect(await exported.read("manifest.json")).toBe("occupied");
+  await expect(
+    access(join(exported.path, "manifest.json.tmp")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
   expect((await client.close()).ok).toBe(true);
 });
 
 it("exports log coordinates after a launch failure with completed rollback", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-rollback-");
   let runtime = "";
-  const launcher: GhidraLauncher = {
-    launch: async (session) => {
-      runtime = session.runtimeRoot;
-      const ghidraLogPath = join(runtime, "ghidra.log");
-      const scriptLogPath = join(runtime, "script.log");
-      await writeFile(ghidraLogPath, `before ${session.token} after`);
-      await writeFile(scriptLogPath, "script output");
-      return err(
-        new GhidraLaunchError("launch failed", {
-          logPaths: { ghidraLogPath, scriptLogPath },
-        }),
-      );
+  const client = clientFor(
+    {
+      launch: async (session) => {
+        runtime = session.runtimeRoot;
+        const ghidraLogPath = join(runtime, "ghidra.log");
+        const scriptLogPath = join(runtime, "script.log");
+        await writeFile(ghidraLogPath, `before ${session.token} after`);
+        await writeFile(scriptLogPath, "script output");
+        return err(
+          new GhidraLaunchError("launch failed", {
+            logPaths: { ghidraLogPath, scriptLogPath },
+          }),
+        );
+      },
     },
-  };
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const started = await client.start();
-  if (started.ok) throw new Error("Expected launch failure");
-  const path = started.error.diagnostics.diagnostics_export_path;
-  if (typeof path !== "string")
-    throw new Error("Missing diagnostic export path");
-  expect(await readFile(join(path, "ghidra.log"), "utf8")).toBe(
-    "before [REDACTED] after",
+    { diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-") },
   );
-  expect(await readFile(join(path, "script.log"), "utf8")).toBe(
-    "script output",
-  );
+  const exported = exportedDiagnostics(expectResultError(await client.start()));
+  expect(await exported.read("ghidra.log")).toBe("before [REDACTED] after");
+  expect(await exported.read("script.log")).toBe("script output");
   await expect(access(runtime)).rejects.toMatchObject({ code: "ENOENT" });
   expect((await client.close()).ok).toBe(true);
 });
 
-it("exports startup and termination streams from a completed launcher rollback", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-rollback-");
-  const launcherRoot = await createTestTempDirectory("ghidra-launcher-");
+interface RollbackChild {
+  readonly stdout: PassThrough;
+  readonly stderr: PassThrough;
+  readonly session: GhidraLaunchSession;
+  exit(code: number): void;
+}
+
+const cancelledRollback = async (
+  onSpawn: (child: RollbackChild) => void,
+  cleanup: (child: RollbackChild) => Promise<ProcessCleanupResult>,
+) => {
+  const root = await createTestTempDirectory("ghidra-launcher-");
   const controller = new AbortController();
-  let sessionToken = "";
-  let runtimeRoot = "";
-  let launchResult: Awaited<ReturnType<GhidraLauncher["launch"]>> | undefined;
+  let session: GhidraLaunchSession | undefined;
+  let launched: Awaited<ReturnType<GhidraLauncher["launch"]>> | undefined;
   const headless = new GhidraHeadlessLauncher({
     configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
     environment: process.env,
     platform: process.platform,
     analyzeHeadlessPath: join(
-      launcherRoot,
+      root,
       "support",
       process.platform === "win32" ? "analyzeHeadless.bat" : "analyzeHeadless",
     ),
-    javaHome: join(launcherRoot, "jdk"),
-    bridgeScriptPath: join(launcherRoot, "ReaGhidraBridge.java"),
+    javaHome: join(root, "jdk"),
+    bridgeScriptPath: join(root, "ReaGhidraBridge.java"),
     javaLaunch: async () => ({
       command: process.execPath,
       arguments: ["-e", ""],
       environment: {},
     }),
-    spawnProcess: async (spawnOptions) => {
+    spawnProcess: async ({ runId, signal }) => {
+      if (session === undefined) throw new Error("Missing launch session");
       const stdout = new PassThrough();
       const stderr = new PassThrough();
-      const child = Object.assign(new EventEmitter(), {
+      const process_ = Object.assign(new EventEmitter(), {
         pid: 4242,
         stdout,
         stderr,
         exitCode: null as number | null,
-        signalCode: null as NodeJS.Signals | null,
+        signalCode: null,
         kill: () => true,
-      }) as EventEmitter &
-        ProviderProcessHandle & {
-          exitCode: number | null;
-          signalCode: NodeJS.Signals | null;
-        };
-      stdout.write(`startup stdout ${sessionToken}\n`);
-      stderr.write("startup stderr\n");
-      const signal = spawnOptions.signal;
+      });
+      const child: RollbackChild = {
+        stdout,
+        stderr,
+        session,
+        exit: (code) => {
+          process_.exitCode = code;
+          process_.emit("exit", code, null);
+          process_.emit("close", code, null);
+        },
+      };
+      onSpawn(child);
       const aborted =
         signal === undefined || signal.aborted
           ? Promise.resolve()
@@ -3188,69 +2938,74 @@ it("exports startup and termination streams from a completed launcher rollback",
       controller.abort("stop after spawn");
       await aborted;
       return {
-        process: child,
+        process: process_,
         ownership: {
-          runId: spawnOptions.runId,
+          runId,
           leaderPid: 4242,
           processGroupId: 4242,
           expectedParentPid: process.pid,
         },
-        cleanup: async () => {
-          stdout.write("termination stdout\n");
-          stderr.write(`termination stderr ${sessionToken}\n`);
-          await writeFile(
-            join(runtimeRoot, "ghidra.log"),
-            `ghidra ${sessionToken}`,
-          );
-          await writeFile(join(runtimeRoot, "script.log"), "script body");
-          child.exitCode = 0;
-          stdout.end();
-          stderr.end();
-          child.emit("exit", 0, null);
-          child.emit("close", 0, null);
-          return { cleaned: true, signaled: true };
-        },
+        cleanup: () => cleanup(child),
       };
     },
   });
-  const launcher: GhidraLauncher = {
-    launch: async (session, options) => {
-      sessionToken = session.token;
-      runtimeRoot = session.runtimeRoot;
-      launchResult = await headless.launch(session, options);
-      return launchResult;
+  const client = clientFor(
+    {
+      launch: async (launchSession, options) => {
+        session = launchSession;
+        launched = await headless.launch(launchSession, options);
+        return launched;
+      },
     },
-  };
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const started = await client.start(controller.signal);
-  if (started.ok) throw new Error("Expected cancelled startup");
-  expect(started.error.kind).toBe("cancelled");
+    { diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-") },
+  );
+  const error = expectResultError(await client.start(controller.signal));
+  expect(error.kind).toBe("cancelled");
   if (
-    launchResult === undefined ||
-    launchResult.ok ||
-    !(launchResult.error instanceof GhidraLaunchError)
+    launched === undefined ||
+    launched.ok ||
+    !(launched.error instanceof GhidraLaunchError)
   )
     throw new Error("Expected launcher rollback error");
-  expect(launchResult.error.partialLaunch).toBeUndefined();
-  expect(launchResult.error.outputComplete).toBe(true);
-  const exportPath = started.error.diagnostics.diagnostics_export_path;
-  if (typeof exportPath !== "string")
-    throw new Error("Missing diagnostic export path");
-  expect(await readFile(join(exportPath, "stdout.log"), "utf8")).toBe(
+  return {
+    client,
+    error,
+    launchError: launched.error,
+    exported: exportedDiagnostics(error),
+  };
+};
+
+it("exports startup and termination streams from a completed launcher rollback", async () => {
+  let runtimeRoot = "";
+  const { client, launchError, exported } = await cancelledRollback(
+    ({ stdout, stderr, session }) => {
+      runtimeRoot = session.runtimeRoot;
+      stdout.write(`startup stdout ${session.token}\n`);
+      stderr.write("startup stderr\n");
+    },
+    async ({ stdout, stderr, session, exit }) => {
+      await writeFile(
+        join(session.runtimeRoot, "ghidra.log"),
+        `ghidra ${session.token}`,
+      );
+      await writeFile(join(session.runtimeRoot, "script.log"), "script body");
+      stdout.end("termination stdout\n");
+      stderr.end(`termination stderr ${session.token}\n`);
+      exit(0);
+      return { cleaned: true, signaled: true };
+    },
+  );
+  expect(launchError.partialLaunch).toBeUndefined();
+  expect(launchError.outputComplete).toBe(true);
+  expect(await exported.read("stdout.log")).toBe(
     "startup stdout [REDACTED]\ntermination stdout\n",
   );
-  expect(await readFile(join(exportPath, "stderr.log"), "utf8")).toBe(
+  expect(await exported.read("stderr.log")).toBe(
     "startup stderr\ntermination stderr [REDACTED]\n",
   );
-  expect(await readFile(join(exportPath, "ghidra.log"), "utf8")).toBe(
-    "ghidra [REDACTED]",
-  );
-  expect(await readFile(join(exportPath, "script.log"), "utf8")).toBe(
-    "script body",
-  );
-  const manifest = JSON.parse(
-    await readFile(join(exportPath, "manifest.json"), "utf8"),
-  );
+  expect(await exported.read("ghidra.log")).toBe("ghidra [REDACTED]");
+  expect(await exported.read("script.log")).toBe("script body");
+  const manifest = await exported.manifest();
   expect(manifest.files.stdout).toEqual({ status: "complete" });
   expect(manifest.files.stderr).toEqual({ status: "complete" });
   await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
@@ -3258,293 +3013,69 @@ it("exports startup and termination streams from a completed launcher rollback",
 });
 
 it("marks rollback streams incomplete when a stream fails before ending", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-rollback-");
-  const launcherRoot = await createTestTempDirectory("ghidra-launcher-");
-  const controller = new AbortController();
-  let launchResult: Awaited<ReturnType<GhidraLauncher["launch"]>> | undefined;
-  const headless = new GhidraHeadlessLauncher({
-    configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-    environment: process.env,
-    platform: process.platform,
-    analyzeHeadlessPath: join(
-      launcherRoot,
-      "support",
-      process.platform === "win32" ? "analyzeHeadless.bat" : "analyzeHeadless",
-    ),
-    javaHome: join(launcherRoot, "jdk"),
-    bridgeScriptPath: join(launcherRoot, "ReaGhidraBridge.java"),
-    javaLaunch: async () => ({
-      command: process.execPath,
-      arguments: ["-e", ""],
-      environment: {},
-    }),
-    spawnProcess: async (spawnOptions) => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      const child = Object.assign(new EventEmitter(), {
-        pid: 4243,
-        stdout,
-        stderr,
-        exitCode: null as number | null,
-        signalCode: null as NodeJS.Signals | null,
-        kill: () => true,
-      }) as EventEmitter &
-        ProviderProcessHandle & {
-          exitCode: number | null;
-        };
-      stdout.write("before stream failure\n");
-      const signal = spawnOptions.signal;
-      const aborted =
-        signal === undefined || signal.aborted
-          ? Promise.resolve()
-          : new Promise<void>((resolve) =>
-              signal.addEventListener("abort", () => resolve(), { once: true }),
-            );
-      controller.abort("stop after spawn");
-      await aborted;
-      return {
-        process: child,
-        ownership: {
-          runId: spawnOptions.runId,
-          leaderPid: 4243,
-          processGroupId: 4243,
-          expectedParentPid: process.pid,
-        },
-        cleanup: async () => {
-          const broken = new Promise<void>((resolve) =>
-            stdout.once("close", () => resolve()),
-          );
-          stdout.destroy(new Error("broken pipe"));
-          stderr.end();
-          await broken;
-          child.exitCode = 1;
-          child.emit("exit", 1, null);
-          child.emit("close", 1, null);
-          return { cleaned: true, signaled: true };
-        },
-      };
+  const { client, launchError, exported } = await cancelledRollback(
+    ({ stdout }) => stdout.write("before stream failure\n"),
+    async ({ stdout, stderr, exit }) => {
+      const broken = new Promise<void>((resolve) =>
+        stdout.once("close", () => resolve()),
+      );
+      stdout.destroy(new Error("broken pipe"));
+      stderr.end();
+      await broken;
+      exit(1);
+      return { cleaned: true, signaled: true };
     },
-  });
-  const launcher: GhidraLauncher = {
-    launch: async (session, options) => {
-      launchResult = await headless.launch(session, options);
-      return launchResult;
-    },
-  };
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const started = await client.start(controller.signal);
-  if (started.ok) throw new Error("Expected cancelled startup");
-  expect(started.error.kind).toBe("cancelled");
-  if (
-    launchResult === undefined ||
-    launchResult.ok ||
-    !(launchResult.error instanceof GhidraLaunchError)
-  )
-    throw new Error("Expected launcher rollback error");
-  expect(launchResult.error.partialLaunch).toBeUndefined();
-  expect(launchResult.error.outputComplete).toBe(false);
-  const exportPath = started.error.diagnostics.diagnostics_export_path;
-  if (typeof exportPath !== "string")
-    throw new Error("Missing diagnostic export path");
-  expect(await readFile(join(exportPath, "stdout.log"), "utf8")).toContain(
-    "before stream failure",
   );
-  const manifest = JSON.parse(
-    await readFile(join(exportPath, "manifest.json"), "utf8"),
-  );
+  expect(launchError.partialLaunch).toBeUndefined();
+  expect(launchError.outputComplete).toBe(false);
+  expect(await exported.read("stdout.log")).toContain("before stream failure");
+  const manifest = await exported.manifest();
   expect(manifest.files.stdout).toEqual({ status: "incomplete" });
   expect(manifest.files.stderr).toEqual({ status: "incomplete" });
   expect((await client.close()).ok).toBe(true);
 });
 
 it("bounds rollback drain and destroys abandoned streams when close never arrives", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-rollback-");
-  const launcherRoot = await createTestTempDirectory("ghidra-launcher-");
-  const controller = new AbortController();
-  let stdoutStream: PassThrough | undefined;
-  let stderrStream: PassThrough | undefined;
-  let launchResult: Awaited<ReturnType<GhidraLauncher["launch"]>> | undefined;
-  const headless = new GhidraHeadlessLauncher({
-    configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-    environment: process.env,
-    platform: process.platform,
-    analyzeHeadlessPath: join(
-      launcherRoot,
-      "support",
-      process.platform === "win32" ? "analyzeHeadless.bat" : "analyzeHeadless",
-    ),
-    javaHome: join(launcherRoot, "jdk"),
-    bridgeScriptPath: join(launcherRoot, "ReaGhidraBridge.java"),
-    javaLaunch: async () => ({
-      command: process.execPath,
-      arguments: ["-e", ""],
-      environment: {},
-    }),
-    spawnProcess: async (spawnOptions) => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      stdoutStream = stdout;
-      stderrStream = stderr;
-      const child = Object.assign(new EventEmitter(), {
-        pid: 4244,
-        stdout,
-        stderr,
-        exitCode: null as number | null,
-        signalCode: null as NodeJS.Signals | null,
-        kill: () => true,
-      }) as ProviderProcessHandle;
+  const streams: PassThrough[] = [];
+  const { client, launchError, exported } = await cancelledRollback(
+    ({ stdout, stderr }) => {
+      streams.push(stdout, stderr);
       stdout.write("before unclosed pipe\n");
-      const signal = spawnOptions.signal;
-      const aborted =
-        signal === undefined || signal.aborted
-          ? Promise.resolve()
-          : new Promise<void>((resolve) =>
-              signal.addEventListener("abort", () => resolve(), { once: true }),
-            );
-      controller.abort("stop after spawn");
-      await aborted;
-      return {
-        process: child,
-        ownership: {
-          runId: spawnOptions.runId,
-          leaderPid: 4244,
-          processGroupId: 4244,
-          expectedParentPid: process.pid,
-        },
-        cleanup: async () => ({ cleaned: true, signaled: true }),
-      };
     },
-  });
-  const launcher: GhidraLauncher = {
-    launch: async (session, options) => {
-      launchResult = await headless.launch(session, options);
-      return launchResult;
-    },
-  };
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const started = await client.start(controller.signal);
-  if (started.ok) throw new Error("Expected cancelled startup");
-  expect(started.error.kind).toBe("cancelled");
-  if (
-    launchResult === undefined ||
-    launchResult.ok ||
-    !(launchResult.error instanceof GhidraLaunchError)
-  )
-    throw new Error("Expected launcher rollback error");
-  expect(launchResult.error.partialLaunch).toBeUndefined();
-  expect(launchResult.error.outputComplete).toBe(false);
-  expect(stdoutStream?.destroyed).toBe(true);
-  expect(stderrStream?.destroyed).toBe(true);
-  const exportPath = started.error.diagnostics.diagnostics_export_path;
-  if (typeof exportPath !== "string")
-    throw new Error("Missing diagnostic export path");
-  expect(await readFile(join(exportPath, "stdout.log"), "utf8")).toContain(
-    "before unclosed pipe",
+    async () => ({ cleaned: true, signaled: true }),
   );
-  const manifest = JSON.parse(
-    await readFile(join(exportPath, "manifest.json"), "utf8"),
-  );
+  expect(launchError.partialLaunch).toBeUndefined();
+  expect(launchError.outputComplete).toBe(false);
+  expect(streams.map(({ destroyed }) => destroyed)).toEqual([true, true]);
+  expect(await exported.read("stdout.log")).toContain("before unclosed pipe");
+  const manifest = await exported.manifest();
   expect(manifest.files.stdout).toEqual({ status: "incomplete" });
   expect(manifest.files.stderr).toEqual({ status: "incomplete" });
   expect((await client.close()).ok).toBe(true);
 });
 
 it("preserves supervisor snapshot, exhaustion markers, and complete export across failed rollback handoff", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-rollback-");
-  const launcherRoot = await createTestTempDirectory("ghidra-launcher-");
-  const controller = new AbortController();
   let denyCleanup = true;
-  let sessionToken = "";
-  let launchResult: Awaited<ReturnType<GhidraLauncher["launch"]>> | undefined;
-  const headless = new GhidraHeadlessLauncher({
-    configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
-    environment: process.env,
-    platform: process.platform,
-    analyzeHeadlessPath: join(
-      launcherRoot,
-      "support",
-      process.platform === "win32" ? "analyzeHeadless.bat" : "analyzeHeadless",
-    ),
-    javaHome: join(launcherRoot, "jdk"),
-    bridgeScriptPath: join(launcherRoot, "ReaGhidraBridge.java"),
-    javaLaunch: async () => ({
-      command: process.execPath,
-      arguments: ["-e", ""],
-      environment: {},
-    }),
-    spawnProcess: async (spawnOptions) => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      const child = Object.assign(new EventEmitter(), {
-        pid: 4245,
-        stdout,
-        stderr,
-        exitCode: null as number | null,
-        signalCode: null as NodeJS.Signals | null,
-        kill: () => true,
-      }) as EventEmitter &
-        ProviderProcessHandle & {
-          exitCode: number | null;
-        };
-      stdout.write(`handoff stdout ${sessionToken}\n`);
-      const signal = spawnOptions.signal;
-      const aborted =
-        signal === undefined || signal.aborted
-          ? Promise.resolve()
-          : new Promise<void>((resolve) =>
-              signal.addEventListener("abort", () => resolve(), { once: true }),
-            );
-      controller.abort("stop after spawn");
-      await aborted;
+  const { client, error, launchError, exported } = await cancelledRollback(
+    ({ stdout, session }) => stdout.write(`handoff stdout ${session.token}\n`),
+    async ({ stdout, stderr, exit }) => {
+      if (!denyCleanup) return { cleaned: true, signaled: false };
+      if (!stderr.writableEnded) {
+        stdout.end();
+        stderr.end("java.lang.OutOfMemoryError: Java heap space\n");
+        exit(1);
+      }
       return {
-        process: child,
-        ownership: {
-          runId: spawnOptions.runId,
-          leaderPid: 4245,
-          processGroupId: 4245,
-          expectedParentPid: process.pid,
-        },
-        cleanup: async () => {
-          if (denyCleanup) {
-            if (!stderr.writableEnded) {
-              stderr.write("java.lang.OutOfMemoryError: Java heap space\n");
-              child.exitCode = 1;
-              stdout.end();
-              stderr.end();
-              child.emit("exit", 1, null);
-              child.emit("close", 1, null);
-            }
-            return {
-              cleaned: false,
-              reason: "remaining descendant",
-              failures: [],
-              unverified: [],
-            };
-          }
-          return { cleaned: true, signaled: false };
-        },
+        cleaned: false,
+        reason: "remaining descendant",
+        failures: [],
+        unverified: [],
       };
     },
-  });
-  const launcher: GhidraLauncher = {
-    launch: async (session, options) => {
-      sessionToken = session.token;
-      launchResult = await headless.launch(session, options);
-      return launchResult;
-    },
-  };
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const started = await client.start(controller.signal);
-  if (started.ok) throw new Error("Expected failed rollback startup");
-  if (
-    launchResult === undefined ||
-    launchResult.ok ||
-    !(launchResult.error instanceof GhidraLaunchError)
-  )
-    throw new Error("Expected launcher rollback error");
-  expect(launchResult.error.partialLaunch).toBeDefined();
-  expect(started.error.cleanupFailure?.cleanupIncomplete).toBe(true);
-  expect(started.error.diagnostics).toMatchObject({
+  );
+  expect(launchError.partialLaunch).toBeDefined();
+  expect(error.cleanupFailure?.cleanupIncomplete).toBe(true);
+  expect(error.diagnostics).toMatchObject({
     stop_requested: true,
     stdout: { text: "handoff stdout [REDACTED]\n" },
     stderr: { text: "java.lang.OutOfMemoryError: Java heap space\n" },
@@ -3557,45 +3088,31 @@ it("preserves supervisor snapshot, exhaustion markers, and complete export acros
       ],
     },
   });
-  const exportPath = started.error.diagnostics.diagnostics_export_path;
-  if (typeof exportPath !== "string")
-    throw new Error("Missing diagnostic export path");
   denyCleanup = false;
   expect((await client.close()).ok).toBe(true);
-  expect(await readFile(join(exportPath, "stdout.log"), "utf8")).toBe(
-    "handoff stdout [REDACTED]\n",
-  );
-  expect(await readFile(join(exportPath, "stderr.log"), "utf8")).toBe(
+  expect(await exported.read("stdout.log")).toBe("handoff stdout [REDACTED]\n");
+  expect(await exported.read("stderr.log")).toBe(
     "java.lang.OutOfMemoryError: Java heap space\n",
   );
-  const manifest = JSON.parse(
-    await readFile(join(exportPath, "manifest.json"), "utf8"),
-  );
+  const manifest = await exported.manifest();
   expect(manifest.files.stdout).toEqual({ status: "complete" });
   expect(manifest.files.stderr).toEqual({ status: "complete" });
 });
 
 it("returns the finalized export path after automatic startup failure cleanup", async () => {
-  const root = await createTestTempDirectory("ghidra-diagnostics-");
   const { launcher } = preExitedProcessLauncher({
     output: "startup output",
     closeOutput: true,
   });
-  const client = clientFor(launcher, { diagnosticsDir: root });
-  const started = await client.start();
-  if (started.ok) throw new Error("Expected startup failure");
-  expect(started.error.kind).toBe("process");
-  const path = started.error.diagnostics.diagnostics_export_path;
-  if (typeof path !== "string")
-    throw new Error("Missing diagnostic export path");
-  expect(await readFile(join(path, "stdout.log"), "utf8")).toContain(
-    "startup output",
-  );
-  const manifest = JSON.parse(
-    await readFile(join(path, "manifest.json"), "utf8"),
-  );
-  expect(manifest.files.stdout.status).toBe("complete");
-  const runtimeRoot = started.error.diagnostics.runtime_root;
+  const client = clientFor(launcher, {
+    diagnosticsDir: await createTestTempDirectory("ghidra-diagnostics-"),
+  });
+  const error = expectResultError(await client.start());
+  expect(error.kind).toBe("process");
+  const exported = exportedDiagnostics(error);
+  expect(await exported.read("stdout.log")).toContain("startup output");
+  expect((await exported.manifest()).files.stdout.status).toBe("complete");
+  const runtimeRoot = error.diagnostics.runtime_root;
   if (typeof runtimeRoot !== "string") throw new Error("Missing runtime root");
   await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
@@ -3623,11 +3140,10 @@ describe("GhidraClient reply ceiling", () => {
       },
     );
     const launcher = new FixtureLauncher();
-    const client = clientFor(launcher, {
+    const client = await startedClient(launcher, {
       bridgeMaxReplyBytes: replyCeiling,
       logger,
     });
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
     seedRefused = true;
     const result = await client.callTool("search_strings", {
       pattern: "refused",
@@ -3687,8 +3203,9 @@ describe("GhidraClient operation progress heartbeats", () => {
     expect(fastUpdates).toEqual([]);
 
     const launcher = new FixtureLauncher("hang_tools");
-    const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(launcher, {
+      cancelGrace: UNANSWERED_GRACE,
+    });
 
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const controller = new AbortController();
@@ -3741,8 +3258,7 @@ describe("GhidraClient active request interruption", () => {
     "keeps the session and queued requests when the bridge answers the cancel (%s)",
     async (mode) => {
       const launcher = new FixtureLauncher(mode);
-      const client = clientFor(launcher);
-      await expect(client.start()).resolves.toMatchObject({ ok: true });
+      const client = await startedClient(launcher);
       const controller = new AbortController();
       const reason = new Error("caller stopped");
       const active = client.callTool(
@@ -3779,8 +3295,7 @@ describe("GhidraClient active request interruption", () => {
 
   it("closes the session without a cancel frame for an operation that is not interruptible", async () => {
     const launcher = new FixtureLauncher("hang_tools");
-    const client = clientFor(launcher);
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const client = await startedClient(launcher);
     const controller = new AbortController();
     const active = client.callTool(
       "set_address_name",
