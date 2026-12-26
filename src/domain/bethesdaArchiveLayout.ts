@@ -28,7 +28,7 @@ export interface BethesdaArchiveEntry {
   readonly sourcePath: string | undefined;
   readonly offset: number;
   readonly storedSize: number;
-  readonly size: number;
+  readonly size: number | null;
   readonly unavailable: string | undefined;
   readonly metadata: BethesdaArchiveEntryMetadata;
 }
@@ -50,7 +50,7 @@ export interface FileRecord {
   readonly hash: string;
   readonly offset: number;
   readonly storedSize: number;
-  readonly size: number;
+  readonly size: number | null;
   readonly compression: BethesdaCompression;
   readonly issue: string | undefined;
 }

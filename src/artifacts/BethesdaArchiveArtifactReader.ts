@@ -21,6 +21,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import {
   ArtifactEntryContentUnavailable,
+  type ArtifactEntry,
   ArtifactReaderFailure,
   malformedArtifact,
 } from "../resources/index.js";
@@ -35,11 +36,11 @@ import {
   PositionalArtifactReader,
   positionalParseFailure,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
   type PositionalParserAllowance,
 } from "./PositionalArtifactReader.js";
 
-type BethesdaReaderEntry = PositionalArtifactEntry & {
+type BethesdaReaderEntry = ArtifactEntry & {
+  readonly byteOffset: number;
   readonly formatMetadata: BethesdaArchiveEntryMetadata;
 };
 
@@ -91,7 +92,7 @@ export class BethesdaArchiveArtifactReader extends PositionalArtifactReader<
       layout.entries,
       (entry) =>
         entry.unavailable === undefined
-          ? Math.max(entry.size, entry.storedSize)
+          ? Math.max(entry.size ?? 0, entry.storedSize)
           : null,
       initial.size,
       this.expandedBytes,
@@ -188,7 +189,7 @@ const inflateMember = async function* (
     for await (const chunk of inflate as AsyncIterable<Buffer>) {
       if (isAborted(signal)) throw cancellationFailure(signal.reason);
       bytes += chunk.length;
-      if (bytes > entry.declaredSize)
+      if (bytes > (entry.declaredSize ?? 0))
         throw malformed("expands beyond its declared size");
       onStateChange("idle");
       yield chunk;

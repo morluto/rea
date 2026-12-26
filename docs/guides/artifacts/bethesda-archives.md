@@ -53,6 +53,9 @@ full path, those members are listed by file name alone.
 | LZ4 (BSA 105, some version 3 BA2) | Listed with its size, bytes not extracted |
 | XMem (Xbox 360 BSA)               | Listed with its size, bytes not extracted |
 
+`declared_size` is `null` when a cut or damaged BSA member does not hold its
+uncompressed size.
+
 Texture archives (`ba2-textures`, type `DX10`) are recognized, but their
 textures are not listed.
 

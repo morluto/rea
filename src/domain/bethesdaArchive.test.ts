@@ -176,6 +176,22 @@ describe("BSA layout", () => {
     expect(layout.entries[1]?.unavailable).toBeUndefined();
   });
 
+  it.each([
+    ["with its size field present", 8, 1000],
+    ["inside its size field", 2, null],
+  ])("lists a compressed member cut %s", async (_name, kept, size) => {
+    const packed = Buffer.alloc(60, 1);
+    const file = { path: "x\\a.txt", content: TEXT, compressed: true, packed };
+    const bytes = bsaFixture([{ ...file, declaredSize: 1000 }]);
+    const cut = bytes.subarray(0, bytes.length - packed.length - 4 + kept);
+    const layout = await parse(cut);
+    expect(layout.entries[0]).toMatchObject({
+      size,
+      storedSize: size === null ? 64 : 60,
+    });
+    expect(layout.entries[0]?.unavailable).toContain("past the end");
+  });
+
   it("lists unsafe and repeated names by index", async () => {
     const layout = await parse(
       bsaFixture([

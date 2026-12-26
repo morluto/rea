@@ -180,32 +180,39 @@ const readBsaData = async (
   const refuse = (issue: string): StoredData => ({
     offset,
     storedSize: size,
-    size,
+    size: compression === "none" ? size : null,
     compression,
     issue,
     embeddedName,
   });
-  if (span.offset + span.size > archive.fileSize)
-    return refuse("its stored bytes extend past the end of the archive");
+  const available = Math.max(0, archive.fileSize - span.offset);
+  const cut =
+    span.size > available
+      ? "its stored bytes extend past the end of the archive"
+      : undefined;
   if (!embeddedNames && sizeFieldBytes === 0)
     return {
       ...span,
       storedSize: size,
       compression,
-      issue: undefined,
+      issue: cut,
       embeddedName,
     };
+  const prefixBytes = Math.min(
+    span.size,
+    available,
+    (embeddedNames ? 256 : 0) + sizeFieldBytes,
+  );
   const prefix = archiveReader(
-    await archive.source.read(
-      span.offset,
-      Math.min(span.size, (embeddedNames ? 256 : 0) + sizeFieldBytes),
-    ),
+    prefixBytes === 0
+      ? Buffer.alloc(0)
+      : await archive.source.read(span.offset, prefixBytes),
   );
   let consumed = 0;
   if (embeddedNames) {
     const length = prefix.bytes[0];
     if (length === undefined || 1 + length > prefix.bytes.length)
-      return refuse("its embedded name does not fit its stored bytes");
+      return refuse(cut ?? "its embedded name does not fit its stored bytes");
     embeddedName = prefix.range(1, length, "embedded name");
     consumed = 1 + length;
   }
@@ -217,17 +224,17 @@ const readBsaData = async (
       storedSize: size,
       size,
       compression,
-      issue: undefined,
+      issue: cut,
       embeddedName,
     };
-  if (size < sizeFieldBytes)
-    return refuse("its stored bytes do not hold an uncompressed size");
+  if (size < sizeFieldBytes || consumed + sizeFieldBytes > prefix.bytes.length)
+    return refuse(cut ?? "its stored bytes do not hold an uncompressed size");
   return {
     offset: offset + sizeFieldBytes,
     storedSize: size - sizeFieldBytes,
     size: prefix.u32(consumed),
     compression,
-    issue: undefined,
+    issue: cut,
     embeddedName,
   };
 };
