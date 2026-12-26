@@ -2,6 +2,8 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import {
   tlv,
   zipWith,
@@ -615,16 +617,12 @@ describe("IPAs", () => {
 });
 
 it("returns a cancellation instead of a partial report", async () => {
-  const service = createProvisioningProfileService();
-  try {
-    const result = await service.inspect(
-      { path: await macApp(signedMacho({ xml: APP_ENTITLEMENTS })) },
-      { signal: AbortSignal.abort() },
-    );
-    expect(result.ok ? undefined : result.error._tag).toBe(
-      "AnalysisCancelledError",
-    );
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createProvisioningProfileService());
+  const result = await service.inspect(
+    { path: await macApp(signedMacho({ xml: APP_ENTITLEMENTS })) },
+    { signal: AbortSignal.abort() },
+  );
+  expect(result.ok ? undefined : result.error._tag).toBe(
+    "AnalysisCancelledError",
+  );
 });

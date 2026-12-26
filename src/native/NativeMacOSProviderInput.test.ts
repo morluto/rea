@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { nativeMacOSCapabilities } from "./NativeMacOSProviderMetadata.js";
 import { NativeMacOSProvider } from "./NativeMacOSProvider.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -188,33 +190,26 @@ it.each(["before command", "during command"] as const)(
           );
         return run(...args);
       });
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      target,
+    const client = closedAfterTest(
+      new NativeMacOSProvider({}, runner, "darwin").createClient(target),
     );
-    try {
-      if (phase === "before command")
-        await writeFile(
-          path,
-          Buffer.concat([original, Buffer.from("changed")]),
-        );
-      const result = await client.execute("list_architectures", {});
-      if (result.ok) throw new Error("Expected target identity refusal");
-      expect(result.error).toMatchObject(
-        phase === "before command"
-          ? {
-              _tag: "ArtifactOperationError",
-              operation: "list_architectures",
-              reason: "integrity",
-              integrityCheck: "admitted-identity",
-            }
-          : {
-              _tag: "AnalysisArtifactChangedError",
-              operation: "list_architectures",
-            },
-      );
-      expect(capture).toHaveBeenCalledTimes(phase === "before command" ? 0 : 1);
-    } finally {
-      await client.close();
-    }
+    if (phase === "before command")
+      await writeFile(path, Buffer.concat([original, Buffer.from("changed")]));
+    const result = await client.execute("list_architectures", {});
+    if (result.ok) throw new Error("Expected target identity refusal");
+    expect(result.error).toMatchObject(
+      phase === "before command"
+        ? {
+            _tag: "ArtifactOperationError",
+            operation: "list_architectures",
+            reason: "integrity",
+            integrityCheck: "admitted-identity",
+          }
+        : {
+            _tag: "AnalysisArtifactChangedError",
+            operation: "list_architectures",
+          },
+    );
+    expect(capture).toHaveBeenCalledTimes(phase === "before command" ? 0 : 1);
   },
 );

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
 import { aps2Relocations } from "../../tests/fixtures/elfAndroidPacked.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -293,31 +295,27 @@ it.each([
       "image.elf",
     );
     await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    try {
-      const result = await readMipsElfMetadata(
-        handle,
-        { elfClass: 32, byteOrder: "little", type: 3, flags: 0x70001001 },
-        () => {},
-      );
-      expect(result).toMatchObject({
-        ok: true,
-        value: {
-          sharedLoad:
-            "reason" in row
-              ? {
-                  status: "unavailable",
-                  reason: expect.stringContaining(row.reason),
-                }
-              : {
-                  status: "complete",
-                  relocationCount: row.count,
-                  ...("identity" in row ? row.identity : {}),
-                },
-        },
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    const result = await readMipsElfMetadata(
+      handle,
+      { elfClass: 32, byteOrder: "little", type: 3, flags: 0x70001001 },
+      () => {},
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        sharedLoad:
+          "reason" in row
+            ? {
+                status: "unavailable",
+                reason: expect.stringContaining(row.reason),
+              }
+            : {
+                status: "complete",
+                relocationCount: row.count,
+                ...("identity" in row ? row.identity : {}),
+              },
+      },
+    });
   },
 );

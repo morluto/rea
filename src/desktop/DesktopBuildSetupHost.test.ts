@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
@@ -33,21 +35,17 @@ it.skipIf(process.platform === "win32")(
       "selected archive",
     );
     const selected = `${root}/link/../archive.tar.xz`;
-    const resources = new ArtifactResourceScope();
-    try {
-      const facts = await systemDesktopBuildSetupHost(
-        { ...process.env, REA_BUILD_COMPUTER_REA_ARCHIVE: selected },
-        process.platform,
-        undefined,
-        resources,
-      ).facts([]);
-      expect(facts.settings.REA_BUILD_COMPUTER_REA_ARCHIVE).toBe(selected);
-      expect(
-        await readFile(facts.settings.REA_BUILD_COMPUTER_REA_ARCHIVE!, "utf8"),
-      ).toBe("selected archive");
-    } finally {
-      await resources.close();
-    }
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const facts = await systemDesktopBuildSetupHost(
+      { ...process.env, REA_BUILD_COMPUTER_REA_ARCHIVE: selected },
+      process.platform,
+      undefined,
+      resources,
+    ).facts([]);
+    expect(facts.settings.REA_BUILD_COMPUTER_REA_ARCHIVE).toBe(selected);
+    expect(
+      await readFile(facts.settings.REA_BUILD_COMPUTER_REA_ARCHIVE!, "utf8"),
+    ).toBe("selected archive");
   },
 );
 
@@ -177,22 +175,18 @@ it.skipIf(process.platform === "win32")(
     const uv = join(root, "uv");
     const log = join(root, "arguments");
     await program(uv, 'printf "%s\\n" "$@" > "$REA_TEST_UV_LOG"');
-    const resources = new ArtifactResourceScope();
-    try {
-      const host = systemDesktopBuildSetupHost(
-        { ...process.env, REA_TEST_UV_LOG: log },
-        process.platform,
-        undefined,
-        resources,
-      );
-      expect(await host.installAgentenv(uv)).toBeUndefined();
-      expect(await readFile(log, "utf8")).toBe(
-        `tool\ninstall\nagentenv-framework==${DESKTOP_EXPORT_FRAMEWORK_VERSION}\n`,
-      );
-      expect(resources.hasPending).toBe(false);
-    } finally {
-      await resources.close();
-    }
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const host = systemDesktopBuildSetupHost(
+      { ...process.env, REA_TEST_UV_LOG: log },
+      process.platform,
+      undefined,
+      resources,
+    );
+    expect(await host.installAgentenv(uv)).toBeUndefined();
+    expect(await readFile(log, "utf8")).toBe(
+      `tool\ninstall\nagentenv-framework==${DESKTOP_EXPORT_FRAMEWORK_VERSION}\n`,
+    );
+    expect(resources.hasPending).toBe(false);
   },
 );
 

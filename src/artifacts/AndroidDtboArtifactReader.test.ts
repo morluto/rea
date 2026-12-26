@@ -298,22 +298,20 @@ describe("AndroidDtboArtifactReader", () => {
         ...options,
         entries: [{ payload: overlay, id: 1, rev: 1 }],
       });
-      const reader = new AndroidDtboArtifactReader(
-        await writeTempImage(image, "undecoded.dtbo"),
+      const reader = closedAfterTest(
+        new AndroidDtboArtifactReader(
+          await writeTempImage(image, "undecoded.dtbo"),
+        ),
       );
-      try {
-        const { entries, coverage } = await readWithCoverage(reader);
-        expect(coverage).toEqual({
-          status: "unknown",
-          limitations: [limitation],
-        });
-        expect(entries.map((entry) => entry.path)).toEqual(["dtbo-0.dtbo"]);
-        expect(
-          (await buffer(await reader.open(entries[0]!))).equals(overlay),
-        ).toBe(true);
-      } finally {
-        await reader.close();
-      }
+      const { entries, coverage } = await readWithCoverage(reader);
+      expect(coverage).toEqual({
+        status: "unknown",
+        limitations: [limitation],
+      });
+      expect(entries.map((entry) => entry.path)).toEqual(["dtbo-0.dtbo"]);
+      expect(
+        (await buffer(await reader.open(entries[0]!))).equals(overlay),
+      ).toBe(true);
     },
   );
 

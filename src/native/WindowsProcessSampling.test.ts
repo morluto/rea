@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   windowsObservationAuthority as authorityWith,
   windowsObservationPeTarget,
@@ -965,32 +967,28 @@ describe("Windows read-only process sampling", () => {
       () => authority,
       launcher,
     );
-    const client = provider.createClient(peTarget);
-    try {
-      const res = await client.execute("sample_windows_process", {
+    const client = closedAfterTest(provider.createClient(peTarget));
+    const res = await client.execute("sample_windows_process", {
+      pid: 4242,
+      duration_ms: 0,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(addonPaths).toEqual([authority.imagePath]);
+    expect(res.value.provider.id).toBe("native-windows");
+    expect(res.value.result).toMatchObject({
+      target_sha256: peTarget.sha256,
+      process: { pid: 4242, exited_during_sampling: false },
+      sampling: { sample_count: 1 },
+    });
+    expect(requests).toEqual([
+      expect.objectContaining({
         pid: 4242,
-        duration_ms: 0,
-      });
-      expect(res.ok).toBe(true);
-      if (!res.ok) return;
-      expect(addonPaths).toEqual([authority.imagePath]);
-      expect(res.value.provider.id).toBe("native-windows");
-      expect(res.value.result).toMatchObject({
-        target_sha256: peTarget.sha256,
-        process: { pid: 4242, exited_during_sampling: false },
-        sampling: { sample_count: 1 },
-      });
-      expect(requests).toEqual([
-        expect.objectContaining({
-          pid: 4242,
-          executable: peTarget.path,
-          sha256: peTarget.sha256,
-        }),
-      ]);
-      expect(cleaned).toBe(1);
-    } finally {
-      await client.close();
-    }
+        executable: peTarget.path,
+        sha256: peTarget.sha256,
+      }),
+    ]);
+    expect(cleaned).toBe(1);
   });
 
   it("rejects out-of-range DWORD PIDs at schema validation", async () => {
@@ -1130,24 +1128,20 @@ describe("Windows read-only process sampling", () => {
         }),
       launcher,
     );
-    const client = provider.createClient(peTarget);
-    try {
-      const res = await client.execute(
-        "sample_windows_process",
-        { pid: 4242, duration_ms: 0 },
-        { signal: controller.signal },
-      );
-      expect(res.ok).toBe(false);
-      if (res.ok) return;
-      expect(res.error).toBeInstanceOf(AnalysisCancelledError);
-      expect(res.error.cause).toBe(reason);
-      expect(res.error.partialObservation).toMatchObject({
-        target_sha256: peTarget.sha256,
-        sampling: { sample_count: 1 },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(provider.createClient(peTarget));
+    const res = await client.execute(
+      "sample_windows_process",
+      { pid: 4242, duration_ms: 0 },
+      { signal: controller.signal },
+    );
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(res.error.cause).toBe(reason);
+    expect(res.error.partialObservation).toMatchObject({
+      target_sha256: peTarget.sha256,
+      sampling: { sample_count: 1 },
+    });
   });
 
   it("exits the worker promptly on fatal error instead of hanging on open stdin", async () => {

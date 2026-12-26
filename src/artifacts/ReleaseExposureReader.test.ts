@@ -1057,59 +1057,53 @@ describe("ReleaseExposureReader package carrier identity", () => {
           { name: "b.txt", bytes: Buffer.from(prefix + " second member") },
         ]);
       await writeFile(archive, packageWithText("original"));
-      const reader = new ReleaseExposureReader();
+      const reader = closedAfterTest(new ReleaseExposureReader());
       const observed: string[] = [];
       let released = false;
-      try {
-        const result = await withPostInventoryFallbackArchive(
-          archive,
-          (source) => {
-            const prepare = source.prepareContainer?.bind(source);
-            if (prepare === undefined)
-              throw new Error("Expected digest binding");
-            let initialPreparation = true;
-            source.prepareContainer = async (...args) => {
-              if (initialPreparation) {
-                initialPreparation = false;
-                if (replaced)
-                  await writeFile(archive, packageWithText("replacement"));
-                if (interrupted)
-                  throw Object.assign(
-                    new Error("temporary digest read failure"),
-                    { code: "EIO" },
-                  );
-              }
-              await prepare(...args);
-            };
-            const close = source.close.bind(source);
-            source.close = async () => {
-              await close();
-              released = true;
-            };
-            return source;
-          },
-          () =>
-            reader.inspect({ path: root }, undefined, (text) => {
-              observed.push(text);
-            }),
-        );
-        if (replaced) {
-          if (result.ok)
-            throw new Error(
-              "Expected changed artifact. Examined: " +
-                JSON.stringify(observed),
-            );
-          expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
-          expect(observed).toEqual([]);
-        } else {
-          if (!result.ok) throw result.error;
-          expect(observed).toEqual(["original second member"]);
-          expect(result.value.coverage).toBe("unknown");
-        }
-        expect(released).toBe(true);
-      } finally {
-        await reader.close();
+      const result = await withPostInventoryFallbackArchive(
+        archive,
+        (source) => {
+          const prepare = source.prepareContainer?.bind(source);
+          if (prepare === undefined) throw new Error("Expected digest binding");
+          let initialPreparation = true;
+          source.prepareContainer = async (...args) => {
+            if (initialPreparation) {
+              initialPreparation = false;
+              if (replaced)
+                await writeFile(archive, packageWithText("replacement"));
+              if (interrupted)
+                throw Object.assign(
+                  new Error("temporary digest read failure"),
+                  { code: "EIO" },
+                );
+            }
+            await prepare(...args);
+          };
+          const close = source.close.bind(source);
+          source.close = async () => {
+            await close();
+            released = true;
+          };
+          return source;
+        },
+        () =>
+          reader.inspect({ path: root }, undefined, (text) => {
+            observed.push(text);
+          }),
+      );
+      if (replaced) {
+        if (result.ok)
+          throw new Error(
+            "Expected changed artifact. Examined: " + JSON.stringify(observed),
+          );
+        expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
+        expect(observed).toEqual([]);
+      } else {
+        if (!result.ok) throw result.error;
+        expect(observed).toEqual(["original second member"]);
+        expect(result.value.coverage).toBe("unknown");
       }
+      expect(released).toBe(true);
     },
   );
 });
@@ -4281,51 +4275,47 @@ describe("ReleaseExposureReader same-name members", () => {
           })),
         }),
       );
-      const reader = new ReleaseExposureReader();
+      const reader = closedAfterTest(new ReleaseExposureReader());
       const texts: string[] = [];
       const inspect = () =>
         reader.inspect({ path: file }, undefined, (text) => {
           texts.push(text);
         });
-      try {
-        let shouldInterrupt = true;
-        const result =
-          listing === "complete"
-            ? await inspect()
-            : await withPostInventoryFallbackArchive(
-                file,
-                (source) => {
-                  const entries = source.entries.bind(source);
-                  source.entries = async function* (signal, options) {
-                    for await (const entry of entries(signal, options)) {
-                      yield entry;
-                      if (shouldInterrupt && entry.path === "config.txt") {
-                        shouldInterrupt = false;
-                        throw new Error("interrupted archive listing");
-                      }
+      let shouldInterrupt = true;
+      const result =
+        listing === "complete"
+          ? await inspect()
+          : await withPostInventoryFallbackArchive(
+              file,
+              (source) => {
+                const entries = source.entries.bind(source);
+                source.entries = async function* (signal, options) {
+                  for await (const entry of entries(signal, options)) {
+                    yield entry;
+                    if (shouldInterrupt && entry.path === "config.txt") {
+                      shouldInterrupt = false;
+                      throw new Error("interrupted archive listing");
                     }
-                  };
-                  return source;
-                },
-                inspect,
-              );
-        if (!result.ok) throw result.error;
-        expect(texts).toEqual(
-          listing === "complete"
-            ? ["", "first body", "second body"]
-            : ["", "second body"],
-        );
-        expect(result.value.coverage).toBe(
-          listing === "complete" ? "complete" : "unknown",
-        );
-        expect(result.value.text_members).toMatchObject(
-          listing === "complete"
-            ? { scanned: 3, skipped: 0 }
-            : { scanned: 2, skipped: 1 },
-        );
-      } finally {
-        await reader.close();
-      }
+                  }
+                };
+                return source;
+              },
+              inspect,
+            );
+      if (!result.ok) throw result.error;
+      expect(texts).toEqual(
+        listing === "complete"
+          ? ["", "first body", "second body"]
+          : ["", "second body"],
+      );
+      expect(result.value.coverage).toBe(
+        listing === "complete" ? "complete" : "unknown",
+      );
+      expect(result.value.text_members).toMatchObject(
+        listing === "complete"
+          ? { scanned: 3, skipped: 0 }
+          : { scanned: 2, skipped: 1 },
+      );
     },
   );
 });

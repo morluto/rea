@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { apiContractSchema } from "../../domain/apiContract/apiContract.js";
 import { API_CONTRACT_ALIAS_EXPANSIONS_BUDGET } from "../../domain/apiContract/apiContractQuery.js";
@@ -701,31 +703,27 @@ it("retains an explicit alias budget so the recorded parameters rerun unchanged"
   const root = await createTestTempDirectory("rea-api-contract-yaml-alias-");
   const path = join(root, "alias-budget.yaml");
   await writeFile(path, doc);
-  const resources = new ArtifactResourceScope();
-  try {
-    const imported = await inspectApiContractEvidence(
-      {
-        path,
-        format: "openapi-yaml",
-        detail: "complete",
-        max_alias_expansions: 2,
-      },
-      resources,
-    );
-    expect(imported.ok).toBe(true);
-    if (!imported.ok) return;
-    const recorded = imported.value.parameters as Record<string, unknown>;
-    expect(recorded.max_alias_expansions).toBe(2);
-    const rerun = await inspectApiContractEvidence(
-      { ...recorded, path },
-      resources,
-    );
-    expect(rerun.ok).toBe(true);
-    if (rerun.ok)
-      expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const imported = await inspectApiContractEvidence(
+    {
+      path,
+      format: "openapi-yaml",
+      detail: "complete",
+      max_alias_expansions: 2,
+    },
+    resources,
+  );
+  expect(imported.ok).toBe(true);
+  if (!imported.ok) return;
+  const recorded = imported.value.parameters as Record<string, unknown>;
+  expect(recorded.max_alias_expansions).toBe(2);
+  const rerun = await inspectApiContractEvidence(
+    { ...recorded, path },
+    resources,
+  );
+  expect(rerun.ok).toBe(true);
+  if (rerun.ok)
+    expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
 });
 
 it("keeps JSON Evidence identity independent of the YAML alias budget", async () => {
@@ -737,31 +735,27 @@ it("keeps JSON Evidence identity independent of the YAML alias budget", async ()
   const root = await createTestTempDirectory("rea-api-contract-json-");
   const path = join(root, "contract.json");
   await writeFile(path, doc);
-  const resources = new ArtifactResourceScope();
-  try {
-    const imported = await inspectApiContractEvidence(
-      { path, detail: "complete" },
-      resources,
-    );
-    const withBudget = await inspectApiContractEvidence(
-      { path, detail: "complete", max_alias_expansions: 27 },
-      resources,
-    );
-    expect(imported.ok).toBe(true);
-    expect(withBudget.ok).toBe(true);
-    if (!imported.ok || !withBudget.ok) return;
-    const recorded = imported.value.parameters as Record<string, unknown>;
-    expect(recorded.format).toBe("openapi-json");
-    expect(recorded).not.toHaveProperty("max_alias_expansions");
-    expect(withBudget.value.evidence_id).toBe(imported.value.evidence_id);
-    const rerun = await inspectApiContractEvidence(
-      { ...recorded, path },
-      resources,
-    );
-    expect(rerun.ok).toBe(true);
-    if (rerun.ok)
-      expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const imported = await inspectApiContractEvidence(
+    { path, detail: "complete" },
+    resources,
+  );
+  const withBudget = await inspectApiContractEvidence(
+    { path, detail: "complete", max_alias_expansions: 27 },
+    resources,
+  );
+  expect(imported.ok).toBe(true);
+  expect(withBudget.ok).toBe(true);
+  if (!imported.ok || !withBudget.ok) return;
+  const recorded = imported.value.parameters as Record<string, unknown>;
+  expect(recorded.format).toBe("openapi-json");
+  expect(recorded).not.toHaveProperty("max_alias_expansions");
+  expect(withBudget.value.evidence_id).toBe(imported.value.evidence_id);
+  const rerun = await inspectApiContractEvidence(
+    { ...recorded, path },
+    resources,
+  );
+  expect(rerun.ok).toBe(true);
+  if (rerun.ok)
+    expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
 });

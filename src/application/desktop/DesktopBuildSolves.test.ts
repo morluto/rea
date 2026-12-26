@@ -9,6 +9,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import * as hostFiles from "../../desktop/HostFileRead.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import { RegularFileCapacityError } from "../../filesystem/readStableFileBytes.js";
@@ -331,7 +333,7 @@ it.each([
   "retains the failed close of %s, including cancellation during finalization",
   async (suffix, occurrence, cancel) => {
     const bundle = await bundleWith("add-eggs");
-    const work = new DesktopBuildOwnedWork();
+    const work = closedAfterTest(new DesktopBuildOwnedWork());
     const controller = new AbortController();
     const reason = new Error("cancel during close");
     let reads = 0;
@@ -355,40 +357,36 @@ it.each([
       }
       return hostFiles.readHostFile(path, ...rest);
     };
-    try {
-      const result = await measureBuildTask(
-        request(bundle, "add-eggs"),
-        counting().solver,
-        controller.signal,
-        undefined,
-        work.resources,
-        reader,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("Expected cleanup failure");
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources).toContain(join(bundle, suffix));
-      if (cancel) {
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cause).toBe(reason);
-        expect(result.error.partialObservation).toMatchObject({
-          kind: "partial-task-measurement",
-          solves: [{}, {}, {}],
-        });
-      }
-      expect(await work.close()).toHaveLength(1);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(await work.close()).toEqual([]);
-      expect(result.error.cleanupIncomplete).toBe(false);
-    } finally {
-      await work.close();
+    const result = await measureBuildTask(
+      request(bundle, "add-eggs"),
+      counting().solver,
+      controller.signal,
+      undefined,
+      work.resources,
+      reader,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(join(bundle, suffix));
+    if (cancel) {
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.partialObservation).toMatchObject({
+        kind: "partial-task-measurement",
+        solves: [{}, {}, {}],
+      });
     }
+    expect(await work.close()).toHaveLength(1);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(await work.close()).toEqual([]);
+    expect(result.error.cleanupIncomplete).toBe(false);
   },
 );
 
 it("keeps an input read failure primary when cancellation also arrives during close", async () => {
   const bundle = await bundleWith("add-eggs");
-  const work = new DesktopBuildOwnedWork();
+  const work = closedAfterTest(new DesktopBuildOwnedWork());
   const controller = new AbortController();
   const reader: HostFileReader = async (path, ...rest) => {
     if (!path.endsWith("tasks/add-eggs.json"))
@@ -403,24 +401,20 @@ it("keeps an input read failure primary when cancellation also arrives during cl
       }),
     );
   };
-  try {
-    const result = await measureBuildTask(
-      request(bundle, "add-eggs"),
-      counting().solver,
-      controller.signal,
-      undefined,
-      work.resources,
-      reader,
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected failure");
-    expect(result.error._tag).toBe("ProviderAdapterError");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(await work.close()).toEqual([]);
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await work.close();
-  }
+  const result = await measureBuildTask(
+    request(bundle, "add-eggs"),
+    counting().solver,
+    controller.signal,
+    undefined,
+    work.resources,
+    reader,
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("Expected failure");
+  expect(result.error._tag).toBe("ProviderAdapterError");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(await work.close()).toEqual([]);
+  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("retains a solve when cancellation arrives after the helper report", async () => {

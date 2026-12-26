@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { open, stat, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -30,76 +32,74 @@ it.each([256, 4096, 65536])(
     await writeFile(path, bytes);
     let reads = 0;
     let shortReads = 0;
-    const service = new ByteEntropyService({
-      stat,
-      open: async (...args) => {
-        const file = await open(...args);
-        const read = file.read.bind(file);
-        Object.defineProperty(file, "read", {
-          value: async (
-            buffer: Buffer,
-            offset: number,
-            length: number,
-            position: number,
-          ) => {
-            reads += 1;
-            const result = await read(
-              buffer,
-              offset,
-              Math.min(length, 3571),
-              position,
-            );
-            if (result.bytesRead > 0 && result.bytesRead < length)
-              shortReads += 1;
-            return result;
-          },
-        });
-        return file;
-      },
+    const service = closedAfterTest(
+      new ByteEntropyService({
+        stat,
+        open: async (...args) => {
+          const file = await open(...args);
+          const read = file.read.bind(file);
+          Object.defineProperty(file, "read", {
+            value: async (
+              buffer: Buffer,
+              offset: number,
+              length: number,
+              position: number,
+            ) => {
+              reads += 1;
+              const result = await read(
+                buffer,
+                offset,
+                Math.min(length, 3571),
+                position,
+              );
+              if (result.bytesRead > 0 && result.bytesRead < length)
+                shortReads += 1;
+              return result;
+            },
+          });
+          return file;
+        },
+      }),
+    );
+    const result = await service.inspect({
+      path,
+      offset: selectedOffset,
+      length: fullBlockBytes + 1,
+      block_size: blockSize,
     });
-    try {
-      const result = await service.inspect({
-        path,
+    if (!result.ok) throw result.error;
+    const report = byteEntropySchema.parse(result.value.normalized_result);
+    const fullBlocks = fullBlockBytes / blockSize;
+    expect(report.blocks).toEqual([
+      ...Array.from({ length: fullBlocks }, (_, i) => ({
+        offset: selectedOffset + i * blockSize,
+        length: blockSize,
+        entropy: 8,
+      })),
+      { offset: selectedOffset + fullBlockBytes, length: 1, entropy: 0 },
+    ]);
+    expect(report.runs).toEqual([
+      {
         offset: selectedOffset,
-        length: fullBlockBytes + 1,
-        block_size: blockSize,
-      });
-      if (!result.ok) throw result.error;
-      const report = byteEntropySchema.parse(result.value.normalized_result);
-      const fullBlocks = fullBlockBytes / blockSize;
-      expect(report.blocks).toEqual([
-        ...Array.from({ length: fullBlocks }, (_, i) => ({
-          offset: selectedOffset + i * blockSize,
-          length: blockSize,
-          entropy: 8,
-        })),
-        { offset: selectedOffset + fullBlockBytes, length: 1, entropy: 0 },
-      ]);
-      expect(report.runs).toEqual([
-        {
-          offset: selectedOffset,
-          length: fullBlockBytes,
-          classification: "high",
-        },
-        {
-          offset: selectedOffset + fullBlockBytes,
-          length: 1,
-          classification: "low",
-        },
-      ]);
-      expect(report.file_entropy).toBe(6.2236);
-      expect(report.limitations).not.toContainEqual(
-        expect.stringContaining("reports a size of 0"),
-      );
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
-      expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
-      expect(result.value.confidence).toBe("observed");
-      expect(shortReads).toBeGreaterThan(0);
-      expect(reads).toBeLessThan(100);
-    } finally {
-      await service.close();
-    }
+        length: fullBlockBytes,
+        classification: "high",
+      },
+      {
+        offset: selectedOffset + fullBlockBytes,
+        length: 1,
+        classification: "low",
+      },
+    ]);
+    expect(report.file_entropy).toBe(6.2236);
+    expect(report.limitations).not.toContainEqual(
+      expect.stringContaining("reports a size of 0"),
+    );
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
+    expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+    expect(result.value.confidence).toBe("observed");
+    expect(shortReads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(100);
   },
 );
 
@@ -112,36 +112,34 @@ it("batches reads on both sides of a one-byte entropy window", async () => {
     bytes,
   );
   const reads = new Map<number, number>();
-  const service = new ByteEntropyService({
-    stat,
-    open: async (...args) => {
-      const file = await open(...args);
-      const read = file.read.bind(file);
-      Object.defineProperty(file, "read", {
-        value: (
-          buffer: Buffer,
-          bufferOffset: number,
-          length: number,
-          position: number,
-        ) => {
-          reads.set(position, length);
-          return read(buffer, bufferOffset, length, position);
-        },
-      });
-      return file;
-    },
-  });
-  try {
-    const result = await service.inspect({ path, offset, length: 1 });
-    if (!result.ok) throw result.error;
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
-    expect(reads.get(0)).toBeGreaterThan(65_536);
-    expect(reads.get(offset)).toBe(1);
-    expect(reads.get(offset + 1)).toBeGreaterThan(65_536);
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(
+    new ByteEntropyService({
+      stat,
+      open: async (...args) => {
+        const file = await open(...args);
+        const read = file.read.bind(file);
+        Object.defineProperty(file, "read", {
+          value: (
+            buffer: Buffer,
+            bufferOffset: number,
+            length: number,
+            position: number,
+          ) => {
+            reads.set(position, length);
+            return read(buffer, bufferOffset, length, position);
+          },
+        });
+        return file;
+      },
+    }),
+  );
+  const result = await service.inspect({ path, offset, length: 1 });
+  if (!result.ok) throw result.error;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+  expect(reads.get(0)).toBeGreaterThan(65_536);
+  expect(reads.get(offset)).toBe(1);
+  expect(reads.get(offset + 1)).toBeGreaterThan(65_536);
 });
 
 it("rejects missing files, non-files and windows beyond EOF, but accepts empty windows", async () => {
@@ -186,45 +184,41 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       [loop, "ELOOP"],
       [overlong, "ENAMETOOLONG"],
     ] as const;
-    const service = new ByteEntropyService();
-    try {
-      for (const [path, code] of cases) {
-        const result = await service.inspect({ path });
-        if (result.ok) throw new Error(`Expected ${code} path failure`);
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisInputError",
-          cause: { code },
+    const service = closedAfterTest(new ByteEntropyService());
+    for (const [path, code] of cases) {
+      const result = await service.inspect({ path });
+      if (result.ok) throw new Error(`Expected ${code} path failure`);
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisInputError",
+        cause: { code },
+        issues: [
+          {
+            path: ["path"],
+            reason: "invalid_value",
+          },
+        ],
+      });
+      const projected = projectAnalysisError(result.error);
+      expect(projected.recovery).toBeUndefined();
+      expect(projected).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(code),
+        remediation: {
+          action:
+            "Select an existing, readable regular file as path, then retry.",
+        },
+        details: {
+          operation: "inspect_byte_entropy",
           issues: [
             {
               path: ["path"],
               reason: "invalid_value",
+              message: expect.stringContaining(code),
             },
           ],
-        });
-        const projected = projectAnalysisError(result.error);
-        expect(projected.recovery).toBeUndefined();
-        expect(projected).toMatchObject({
-          code: "invalid_request",
-          message: expect.stringContaining(code),
-          remediation: {
-            action:
-              "Select an existing, readable regular file as path, then retry.",
-          },
-          details: {
-            operation: "inspect_byte_entropy",
-            issues: [
-              {
-                path: ["path"],
-                reason: "invalid_value",
-                message: expect.stringContaining(code),
-              },
-            ],
-          },
-        });
-        expect(JSON.stringify(projected.details)).toContain(path);
-      }
-    } finally {
-      await service.close();
+        },
+      });
+      expect(JSON.stringify(projected.details)).toContain(path);
     }
   },
 );
@@ -293,30 +287,28 @@ it.each([
       if (stage === "during open") controller.abort(reason);
       return file;
     });
-    const service = new ByteEntropyService({
-      stat: inspectStat as typeof stat,
-      open: inspectOpen,
-    });
+    const service = closedAfterTest(
+      new ByteEntropyService({
+        stat: inspectStat as typeof stat,
+        open: inspectOpen,
+      }),
+    );
 
-    try {
-      if (stage === "before admission") controller.abort(reason);
-      const result = await service.inspect(
-        { path },
-        { signal: controller.signal },
-      );
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.partialObservation).toBeUndefined();
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "cancelled",
-      });
-      expect(inspectStat).toHaveBeenCalledTimes(stats);
-      expect(inspectOpen).toHaveBeenCalledTimes(opens);
-      expect(readCount).toBe(reads);
-      expect(closeCount).toBe(closes);
-    } finally {
-      await service.close();
-    }
+    if (stage === "before admission") controller.abort(reason);
+    const result = await service.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.partialObservation).toBeUndefined();
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "cancelled",
+    });
+    expect(inspectStat).toHaveBeenCalledTimes(stats);
+    expect(inspectOpen).toHaveBeenCalledTimes(opens);
+    expect(readCount).toBe(reads);
+    expect(closeCount).toBe(closes);
   },
 );
 
@@ -662,23 +654,21 @@ it("reads an admitted file even when Windows casing lookup is unavailable", asyn
   const path = join(root, "readable.bin");
   await writeFile(path, Buffer.from([1, 2, 3, 4]));
   const selected = join(root, "share-selection.bin");
-  const service = new ByteEntropyService(
-    {
-      stat: ((...args: Parameters<typeof stat>) =>
-        stat(path, args[1])) as typeof stat,
-      open: async () => open(path, "r"),
-    },
-    undefined,
-    "win32",
+  const service = closedAfterTest(
+    new ByteEntropyService(
+      {
+        stat: ((...args: Parameters<typeof stat>) =>
+          stat(path, args[1])) as typeof stat,
+        open: async () => open(path, "r"),
+      },
+      undefined,
+      "win32",
+    ),
   );
-  try {
-    const result = await service.inspect({ path: selected });
-    if (!result.ok) throw result.error;
-    expect(result.value.normalized_result).toMatchObject({
-      artifact: { bytes: 4 },
-    });
-    expect(result.value.caller_input_path).toBe(selected);
-  } finally {
-    await service.close();
-  }
+  const result = await service.inspect({ path: selected });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    artifact: { bytes: 4 },
+  });
+  expect(result.value.caller_input_path).toBe(selected);
 });

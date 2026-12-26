@@ -3,6 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { SolidityAbiPayloadService } from "../application/evm/SolidityAbiPayloadService.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -85,22 +87,18 @@ describe("decode_solidity_abi_payload", () => {
 
   it("records derived Evidence with both source files", async () => {
     const input = await files(ABI, PAYLOAD);
-    const service = new SolidityAbiPayloadService(
-      new SolidityAbiPayloadProvider(),
+    const service = closedAfterTest(
+      new SolidityAbiPayloadService(new SolidityAbiPayloadProvider()),
     );
-    try {
-      const result = await service.inspect(input);
-      expect(result.ok && result.value).toMatchObject({
-        operation: "decode_solidity_abi_payload",
-        confidence: "derived",
-        locations: [
-          { kind: "artifact-path", path: input.path },
-          { kind: "artifact-path", path: input.abi_path },
-        ],
-      });
-    } finally {
-      await service.close();
-    }
+    const result = await service.inspect(input);
+    expect(result.ok && result.value).toMatchObject({
+      operation: "decode_solidity_abi_payload",
+      confidence: "derived",
+      locations: [
+        { kind: "artifact-path", path: input.path },
+        { kind: "artifact-path", path: input.abi_path },
+      ],
+    });
   });
 
   it("rejects return data Evidence for a different selected function", async () => {

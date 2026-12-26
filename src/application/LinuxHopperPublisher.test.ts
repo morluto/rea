@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
 import { LinuxHopperPublisher } from "./LinuxHopperPublisher.js";
@@ -22,29 +24,26 @@ it.each(["physical", "caller", "node-wrapper", "producer"] as const)(
         code: "ABORT_ERR",
       },
     );
-    const publisher = new LinuxHopperPublisher({ HOME: root }, async () => {
-      if (kind !== "producer") controller.abort(reason);
-      throw kind === "physical"
-        ? physical
-        : kind === "caller"
-          ? reason
-          : kind === "node-wrapper"
-            ? wrapped
-            : new ExecFileOutputCancelledError(reason);
+    const publisher = closedAfterTest(
+      new LinuxHopperPublisher({ HOME: root }, async () => {
+        if (kind !== "producer") controller.abort(reason);
+        throw kind === "physical"
+          ? physical
+          : kind === "caller"
+            ? reason
+            : kind === "node-wrapper"
+              ? wrapped
+              : new ExecFileOutputCancelledError(reason);
+      }),
+    );
+    const result = await publisher.inspectLauncher(path, controller.signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        reason: kind === "physical" ? "verification_unavailable" : "cancelled",
+      },
     });
-    try {
-      const result = await publisher.inspectLauncher(path, controller.signal);
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          reason:
-            kind === "physical" ? "verification_unavailable" : "cancelled",
-        },
-      });
-      if (result.ok) throw new Error("Expected failed observation");
-      expect(result.error.cause).toBe(kind === "physical" ? physical : reason);
-    } finally {
-      await publisher.close();
-    }
+    if (result.ok) throw new Error("Expected failed observation");
+    expect(result.error.cause).toBe(kind === "physical" ? physical : reason);
   },
 );

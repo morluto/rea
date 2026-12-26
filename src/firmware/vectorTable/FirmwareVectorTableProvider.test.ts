@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -209,28 +211,21 @@ describe("FirmwareVectorTableProvider", () => {
     image.writeUInt32LE(0x20010000, 0);
     image.writeUInt32LE(0x08000081, 4);
     await writeFile(fwPath, image);
-    const provider = new FirmwareVectorTableProvider();
-    try {
-      const result = await provider.inspect(
-        inspectFirmwareVectorTableInputSchema.parse({
-          path: fwPath,
-          architecture: "armv7-m",
-          base_address: "0x08000000",
-          svd_xml: `<device>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</device>`,
-        }),
-      );
-      if (
-        result.ok ||
-        !(result.error instanceof AnalysisResourceConstraintError)
-      )
-        throw new Error("expected the XML depth ceiling");
-      expectXmlElementDepthRefusal(
-        result.error,
-        `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
-      );
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new FirmwareVectorTableProvider());
+    const result = await provider.inspect(
+      inspectFirmwareVectorTableInputSchema.parse({
+        path: fwPath,
+        architecture: "armv7-m",
+        base_address: "0x08000000",
+        svd_xml: `<device>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</device>`,
+      }),
+    );
+    if (result.ok || !(result.error instanceof AnalysisResourceConstraintError))
+      throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(
+      result.error,
+      `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
+    );
   });
 
   it("attributes rejected svd_xml, out-of-file vector_table_offset, and address overflow to caller inputs while keeping short images at offset 0 as target failures", async () => {

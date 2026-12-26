@@ -672,32 +672,26 @@ describe("Mach-O slice stream ownership", () => {
     "retires an %s opened slice before closing its carrier",
     async (mode) => {
       const fixture = await sliceOwnershipFixture();
-      const reader = new MachOSliceArtifactReader(
-        fixture.path,
-        {},
-        fixture.runner,
+      const reader = closedAfterTest(
+        new MachOSliceArtifactReader(fixture.path, {}, fixture.runner),
       );
-      try {
-        const [entry] = await collectEntries(reader);
-        const caller = new AbortController();
-        const stream = await reader.open(entry!, caller.signal);
-        await once(stream, "readable");
-        if (mode === "abandoned") {
-          for await (const _chunk of stream) break;
-        } else if (mode === "cancelled") {
-          const failure = once(stream, "error");
-          const reason = { caller: "slice owner cancellation" };
-          caller.abort(reason);
-          await expect(failure).resolves.toMatchObject([
-            { reason: "cancelled", cause: reason },
-          ]);
-        }
-        await Promise.all([reader.close(), reader.close()]);
-        expect(stream.destroyed).toBe(true);
-        expect(stream.closed).toBe(true);
-      } finally {
-        await reader.close();
+      const [entry] = await collectEntries(reader);
+      const caller = new AbortController();
+      const stream = await reader.open(entry!, caller.signal);
+      await once(stream, "readable");
+      if (mode === "abandoned") {
+        for await (const _chunk of stream) break;
+      } else if (mode === "cancelled") {
+        const failure = once(stream, "error");
+        const reason = { caller: "slice owner cancellation" };
+        caller.abort(reason);
+        await expect(failure).resolves.toMatchObject([
+          { reason: "cancelled", cause: reason },
+        ]);
       }
+      await Promise.all([reader.close(), reader.close()]);
+      expect(stream.destroyed).toBe(true);
+      expect(stream.closed).toBe(true);
     },
   );
 
@@ -775,19 +769,17 @@ describe("Mach-O slice stream ownership", () => {
     "retires a slice discovered by the installed lipo",
     async () => {
       const fixture = await sliceOwnershipFixture();
-      const reader = new MachOSliceArtifactReader(fixture.path, process.env);
-      try {
-        const [entry] = await collectEntries(reader);
-        const stream = await reader.open(entry!);
-        await once(stream, "readable");
-        await reader.close();
-        expect(stream.closed).toBe(true);
-        expect(reader.provenance()).toMatchObject([
-          { tool: "lipo", exit_code: 0 },
-        ]);
-      } finally {
-        await reader.close();
-      }
+      const reader = closedAfterTest(
+        new MachOSliceArtifactReader(fixture.path, process.env),
+      );
+      const [entry] = await collectEntries(reader);
+      const stream = await reader.open(entry!);
+      await once(stream, "readable");
+      await reader.close();
+      expect(stream.closed).toBe(true);
+      expect(reader.provenance()).toMatchObject([
+        { tool: "lipo", exit_code: 0 },
+      ]);
     },
   );
 });

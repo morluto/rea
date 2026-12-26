@@ -5,6 +5,8 @@ import { access } from "node:fs/promises";
 
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -179,14 +181,12 @@ it("checks the packaged reader again after a repair without invoking Swift", asy
     })
     .mockImplementationOnce((path) => path);
   command.configure([]);
-  const reader = createDarwinProcessRunTokenReader({ environment: {} });
-  try {
-    await expect(reader.checkPrerequisites()).rejects.toBe(unavailable);
-    await reader.checkPrerequisites();
-    expect(command.events).toEqual([]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    createDarwinProcessRunTokenReader({ environment: {} }),
+  );
+  await expect(reader.checkPrerequisites()).rejects.toBe(unavailable);
+  await reader.checkPrerequisites();
+  expect(command.events).toEqual([]);
 });
 
 it("uses the packaged reader without compiling or cleaning up the package file", async () => {

@@ -1268,24 +1268,20 @@ describe("Godot PCK resource path normalization", () => {
         await createTestTempDirectory("rea-godot-unsafe-"),
         "extracted",
       );
-      const resourceScope = new ArtifactResourceScope();
-      try {
-        await expect(
-          extractArtifact({
-            inputPath,
-            inputFormat: "godot-pck",
-            outputRoot,
-            environment: {},
-            integrityPolicy: "fail",
-            resourceScope,
-          }),
-        ).rejects.toMatchObject({ reason: "path" });
-        await expect(lstat(outputRoot)).rejects.toMatchObject({
-          code: "ENOENT",
-        });
-      } finally {
-        await resourceScope.close();
-      }
+      const resourceScope = closedAfterTest(new ArtifactResourceScope());
+      await expect(
+        extractArtifact({
+          inputPath,
+          inputFormat: "godot-pck",
+          outputRoot,
+          environment: {},
+          integrityPolicy: "fail",
+          resourceScope,
+        }),
+      ).rejects.toMatchObject({ reason: "path" });
+      await expect(lstat(outputRoot)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     },
   );
 });

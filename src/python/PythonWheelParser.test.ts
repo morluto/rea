@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
@@ -787,33 +789,29 @@ it("reads a wheel file through the provider and names the budget that stopped it
   const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
   const bytes = await pythonWheelFixture();
   await writeFile(path, bytes);
-  const provider = new PythonWheelProvider();
-  try {
-    const read = await provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path }),
-    );
-    if (!read.ok) throw read.error;
-    expect(read.value).toMatchObject({
-      artifact: { path, bytes: bytes.length },
-      record_states: { verified: 6 },
-    });
-    const refused = await provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
-    );
-    if (refused.ok) throw new Error("expected the metadata budget refusal");
-    expect(projectAnalysisError(refused.error)).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_metadata_bytes",
-          effective_value: 8,
-          minimum: 1,
-          maximum: 16 * 1024 * 1024,
-        },
+  const provider = closedAfterTest(new PythonWheelProvider());
+  const read = await provider.inspect(
+    inspectPythonWheelInputSchema.parse({ path }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value).toMatchObject({
+    artifact: { path, bytes: bytes.length },
+    record_states: { verified: 6 },
+  });
+  const refused = await provider.inspect(
+    inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
+  );
+  if (refused.ok) throw new Error("expected the metadata budget refusal");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_metadata_bytes",
+        effective_value: 8,
+        minimum: 1,
+        maximum: 16 * 1024 * 1024,
       },
-    });
-  } finally {
-    await provider.close();
-  }
+    },
+  });
 });

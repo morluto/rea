@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { SafeOutputTree } from "../resources/SafeOutputTree.js";
 import { SafeOutputTreeCreationFailure } from "../resources/SafeOutputTreeCreationFailure.js";
 import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
@@ -1199,26 +1201,22 @@ it.each([
     const directory = await createTestTempDirectory("rea-uefi-unparsed-");
     const path = join(directory, "image.fd");
     await writeFile(path, bytes);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const request = extractRequest(path, join(directory, "out"));
-      const result = expectOk(await provider.execute(request)).value
-        .result as UefiExtractResult;
-      expect(result).toMatchObject({
-        coverage: "partial",
-        files: [],
-        extraction_gaps: [
-          {
-            kind: "unparsed-region",
-            logical_path: "flash",
-            source_stream: null,
-            range: { offset: 0, length: bytes.length },
-          },
-        ],
-      });
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const request = extractRequest(path, join(directory, "out"));
+    const result = expectOk(await provider.execute(request)).value
+      .result as UefiExtractResult;
+    expect(result).toMatchObject({
+      coverage: "partial",
+      files: [],
+      extraction_gaps: [
+        {
+          kind: "unparsed-region",
+          logical_path: "flash",
+          source_stream: null,
+          range: { offset: 0, length: bytes.length },
+        },
+      ],
+    });
   },
 );
 
@@ -1243,36 +1241,30 @@ it("scopes a short non-erased FFS suffix to its own volume", async () => {
   const path = join(directory, "image.fd");
   await writeFile(path, Buffer.concat([damaged, sibling]));
 
-  const provider = new UefiAnalysisProvider();
-  try {
-    const extract = async (name: string, offset: number) =>
-      expectOk(
-        await provider.execute(
-          extractRequest(path, join(directory, name), {
-            target: { kind: "volume", offset },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-    const intact = await extract("sibling", 0x1000);
-    expect(intact.coverage).toBe("complete");
-    expect(intact.extraction_gaps).toEqual([]);
-    expect(intact.files.map(({ sha256 }) => sha256)).toEqual([
-      sha256(MODULE_A),
-    ]);
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const extract = async (name: string, offset: number) =>
+    expectOk(
+      await provider.execute(
+        extractRequest(path, join(directory, name), {
+          target: { kind: "volume", offset },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+  const intact = await extract("sibling", 0x1000);
+  expect(intact.coverage).toBe("complete");
+  expect(intact.extraction_gaps).toEqual([]);
+  expect(intact.files.map(({ sha256 }) => sha256)).toEqual([sha256(MODULE_A)]);
 
-    const parsed = await extract("damaged", 0);
-    expect(parsed.coverage).toBe("partial");
-    expect(parsed.extraction_gaps).toMatchObject([
-      {
-        kind: "unparsed-region",
-        logical_path: "flash/FV@0x0",
-        source_stream: null,
-        range: { offset: 0xff8, length: 8 },
-      },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const parsed = await extract("damaged", 0);
+  expect(parsed.coverage).toBe("partial");
+  expect(parsed.extraction_gaps).toMatchObject([
+    {
+      kind: "unparsed-region",
+      logical_path: "flash/FV@0x0",
+      source_stream: null,
+      range: { offset: 0xff8, length: 8 },
+    },
+  ]);
 });
 
 it("reports an incomplete section suffix for the containing file", async () => {
@@ -1287,29 +1279,23 @@ it("reports an incomplete section suffix for the containing file", async () => {
   const path = join(directory, "image.fd");
   await writeFile(path, fv.buffer);
 
-  const provider = new UefiAnalysisProvider();
-  try {
-    const result = expectOk(
-      await provider.execute(
-        extractRequest(path, join(directory, "file"), {
-          target: { kind: "ffs-file", offset: fv.headerLength },
-        }),
-      ),
-    ).value.result as UefiExtractResult;
-    expect(result.coverage).toBe("partial");
-    expect(result.files.map(({ sha256 }) => sha256)).toEqual([
-      sha256(MODULE_A),
-    ]);
-    expect(result.extraction_gaps).toMatchObject([
-      {
-        kind: "unparsed-region",
-        source_stream: null,
-        range: { offset: fv.headerLength + 24 + section.length, length: 2 },
-      },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const result = expectOk(
+    await provider.execute(
+      extractRequest(path, join(directory, "file"), {
+        target: { kind: "ffs-file", offset: fv.headerLength },
+      }),
+    ),
+  ).value.result as UefiExtractResult;
+  expect(result.coverage).toBe("partial");
+  expect(result.files.map(({ sha256 }) => sha256)).toEqual([sha256(MODULE_A)]);
+  expect(result.extraction_gaps).toMatchObject([
+    {
+      kind: "unparsed-region",
+      source_stream: null,
+      range: { offset: fv.headerLength + 24 + section.length, length: 2 },
+    },
+  ]);
 });
 
 it("limits coverage to the section that contains depth-limited children", async () => {
@@ -1325,42 +1311,38 @@ it("limits coverage to the section that contains depth-limited children", async 
   const path = join(directory, "image.fd");
   await writeFile(path, fv.buffer);
 
-  const provider = new UefiAnalysisProvider();
-  try {
-    const extract = async (
-      name: string,
-      target: Extract<
-        UefiRequest,
-        { operation: "extract_uefi_firmware" }
-      >["input"]["target"],
-    ) =>
-      expectOk(
-        await provider.execute(
-          extractRequest(path, join(directory, name), {
-            max_depth: 1,
-            target,
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-    const offset = fv.headerLength + 24;
-    const sibling = await extract("sibling", { kind: "section", offset });
-    expect(sibling.coverage).toBe("complete");
-    expect(sibling.extraction_gaps).toEqual([]);
-    const enclosing = await extract("enclosed", {
-      kind: "section",
-      offset: offset + raw.length,
-    });
-    expect(enclosing.coverage).toBe("partial");
-    expect(enclosing.extraction_gaps).toMatchObject([
-      {
-        kind: "depth-limited",
-        source_stream: null,
-        range: { offset: offset + raw.length + 8, length: raw.length },
-      },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const extract = async (
+    name: string,
+    target: Extract<
+      UefiRequest,
+      { operation: "extract_uefi_firmware" }
+    >["input"]["target"],
+  ) =>
+    expectOk(
+      await provider.execute(
+        extractRequest(path, join(directory, name), {
+          max_depth: 1,
+          target,
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+  const offset = fv.headerLength + 24;
+  const sibling = await extract("sibling", { kind: "section", offset });
+  expect(sibling.coverage).toBe("complete");
+  expect(sibling.extraction_gaps).toEqual([]);
+  const enclosing = await extract("enclosed", {
+    kind: "section",
+    offset: offset + raw.length,
+  });
+  expect(enclosing.coverage).toBe("partial");
+  expect(enclosing.extraction_gaps).toMatchObject([
+    {
+      kind: "depth-limited",
+      source_stream: null,
+      range: { offset: offset + raw.length + 8, length: raw.length },
+    },
+  ]);
 });
 
 it("maps a decoded FV-image section and its PE32 sibling in the original chain", async () => {
@@ -1378,46 +1360,42 @@ it("maps a decoded FV-image section and its PE32 sibling in the original chain",
   const path = join(directory, "image.fd");
   await writeFile(path, buildFv({ files: [file] }).buffer);
 
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspection = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    const outer = inspection.firmware_volumes[0]?.ffs_files[0]?.sections;
-    const embeddedSection = outer?.find(({ type_code }) => type_code === 0x17);
-    const pe = outer?.find(({ type_code }) => type_code === 0x10);
-    expect(embeddedSection?.sub_volumes).toEqual([
-      inspection.firmware_volumes[1]?.logical_path,
-    ]);
-    expect(pe).toMatchObject({
-      offset: embedded.length,
-      source_stream: outer?.[0]?.logical_path,
-    });
-    expect(inspection.coverage).toBe("complete");
-    if (pe === undefined) throw new Error("decoded sibling was lost");
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspection = expectOk(await provider.execute(inspectRequest(path)))
+    .value.result as UefiInspectResult;
+  const outer = inspection.firmware_volumes[0]?.ffs_files[0]?.sections;
+  const embeddedSection = outer?.find(({ type_code }) => type_code === 0x17);
+  const pe = outer?.find(({ type_code }) => type_code === 0x10);
+  expect(embeddedSection?.sub_volumes).toEqual([
+    inspection.firmware_volumes[1]?.logical_path,
+  ]);
+  expect(pe).toMatchObject({
+    offset: embedded.length,
+    source_stream: outer?.[0]?.logical_path,
+  });
+  expect(inspection.coverage).toBe("complete");
+  if (pe === undefined) throw new Error("decoded sibling was lost");
 
-    const extraction = expectOk(
-      await provider.execute(
-        extractRequest(path, join(directory, "out"), {
-          target: {
-            kind: "section",
-            offset: embedded.length,
-            source_stream: pe.source_stream,
-          },
-        }),
-      ),
-    ).value.result as UefiExtractResult;
-    expect(extraction.coverage).toBe("complete");
-    expect(extraction.extraction_gaps).toEqual([]);
-    expect(extraction.files).toMatchObject([
-      {
-        sha256: sha256(peerBytes),
-        source_stream: pe.source_stream,
-        source_range: { offset: embedded.length + 4, length: peerBytes.length },
-      },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const extraction = expectOk(
+    await provider.execute(
+      extractRequest(path, join(directory, "out"), {
+        target: {
+          kind: "section",
+          offset: embedded.length,
+          source_stream: pe.source_stream,
+        },
+      }),
+    ),
+  ).value.result as UefiExtractResult;
+  expect(extraction.coverage).toBe("complete");
+  expect(extraction.extraction_gaps).toEqual([]);
+  expect(extraction.files).toMatchObject([
+    {
+      sha256: sha256(peerBytes),
+      source_stream: pe.source_stream,
+      source_range: { offset: embedded.length + 4, length: peerBytes.length },
+    },
+  ]);
 });
 
 it("uses common-header framing for an unknown decoded section and keeps its PE32 sibling selectable", async () => {
@@ -1433,46 +1411,42 @@ it("uses common-header framing for an unknown decoded section and keeps its PE32
   const path = join(directory, "image.fd");
   await writeFile(path, buildFv({ files: [file] }).buffer);
 
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspected = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    const sections = inspected.firmware_volumes[0]?.ffs_files[0]?.sections;
-    expect(sections?.slice(1)).toMatchObject([
-      { type_code: 0x80, type_name: "unknown", offset: 0 },
-      { type_code: 0x10, type_name: "pe32", offset: unknown.length },
-    ]);
-    expect(inspected.coverage).toBe("partial");
-    const source = sections?.[0]?.logical_path;
-    if (source === undefined) throw new Error("decoded source was lost");
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspected = expectOk(await provider.execute(inspectRequest(path))).value
+    .result as UefiInspectResult;
+  const sections = inspected.firmware_volumes[0]?.ffs_files[0]?.sections;
+  expect(sections?.slice(1)).toMatchObject([
+    { type_code: 0x80, type_name: "unknown", offset: 0 },
+    { type_code: 0x10, type_name: "pe32", offset: unknown.length },
+  ]);
+  expect(inspected.coverage).toBe("partial");
+  const source = sections?.[0]?.logical_path;
+  if (source === undefined) throw new Error("decoded source was lost");
 
-    const selected = expectOk(
-      await provider.execute(
-        extractRequest(path, join(directory, "pe"), {
-          target: {
-            kind: "section",
-            offset: unknown.length,
-            source_stream: source,
-          },
-        }),
-      ),
-    ).value.result as UefiExtractResult;
-    expect(selected.coverage).toBe("complete");
-    expect(selected.files).toMatchObject([{ sha256: sha256(MODULE_A) }]);
+  const selected = expectOk(
+    await provider.execute(
+      extractRequest(path, join(directory, "pe"), {
+        target: {
+          kind: "section",
+          offset: unknown.length,
+          source_stream: source,
+        },
+      }),
+    ),
+  ).value.result as UefiExtractResult;
+  expect(selected.coverage).toBe("complete");
+  expect(selected.files).toMatchObject([{ sha256: sha256(MODULE_A) }]);
 
-    const whole = expectOk(
-      await provider.execute(extractRequest(path, join(directory, "whole"))),
-    ).value.result as UefiExtractResult;
-    expect(whole.extraction_gaps).toMatchObject([
-      {
-        kind: "unparsed-region",
-        source_stream: source,
-        range: { offset: unknown.length + pe.length, length: suffix.length },
-      },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const whole = expectOk(
+    await provider.execute(extractRequest(path, join(directory, "whole"))),
+  ).value.result as UefiExtractResult;
+  expect(whole.extraction_gaps).toMatchObject([
+    {
+      kind: "unparsed-region",
+      source_stream: source,
+      range: { offset: unknown.length + pe.length, length: suffix.length },
+    },
+  ]);
 });
 
 it.each([
@@ -1510,47 +1484,43 @@ it.each([
     const path = join(directory, "image.fd");
     await writeFile(path, buildFv({ files: [file] }).buffer);
 
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      const sections = inspected.firmware_volumes[0]?.ffs_files[0]?.sections;
-      const source = sections?.[0]?.logical_path;
-      if (source === undefined) throw new Error("decoded source was lost");
-      expect(inspected.coverage).toBe("partial");
-      expect(sections?.slice(1)).toMatchObject([
-        { offset: 0, malformed: true, source_stream: source },
-        { offset: malformed.length, type_name: "pe32", source_stream: source },
-      ]);
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    const sections = inspected.firmware_volumes[0]?.ffs_files[0]?.sections;
+    const source = sections?.[0]?.logical_path;
+    if (source === undefined) throw new Error("decoded source was lost");
+    expect(inspected.coverage).toBe("partial");
+    expect(sections?.slice(1)).toMatchObject([
+      { offset: 0, malformed: true, source_stream: source },
+      { offset: malformed.length, type_name: "pe32", source_stream: source },
+    ]);
 
-      const whole = expectOk(
-        await provider.execute(extractRequest(path, join(directory, "whole"))),
-      ).value.result as UefiExtractResult;
-      expect(whole.extraction_gaps).toMatchObject([
-        {
-          kind: "unparsed-region",
-          source_stream: source,
-          range: { offset: 0, length: declaredLength },
-        },
-      ]);
+    const whole = expectOk(
+      await provider.execute(extractRequest(path, join(directory, "whole"))),
+    ).value.result as UefiExtractResult;
+    expect(whole.extraction_gaps).toMatchObject([
+      {
+        kind: "unparsed-region",
+        source_stream: source,
+        range: { offset: 0, length: declaredLength },
+      },
+    ]);
 
-      const selected = expectOk(
-        await provider.execute(
-          extractRequest(path, join(directory, "pe"), {
-            target: {
-              kind: "section",
-              offset: malformed.length,
-              source_stream: source,
-            },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(selected.coverage).toBe("complete");
-      expect(selected.extraction_gaps).toEqual([]);
-      expect(selected.files).toMatchObject([{ sha256: sha256(MODULE_A) }]);
-    } finally {
-      await provider.close();
-    }
+    const selected = expectOk(
+      await provider.execute(
+        extractRequest(path, join(directory, "pe"), {
+          target: {
+            kind: "section",
+            offset: malformed.length,
+            source_stream: source,
+          },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(selected.coverage).toBe("complete");
+    expect(selected.extraction_gaps).toEqual([]);
+    expect(selected.files).toMatchObject([{ sha256: sha256(MODULE_A) }]);
   },
 );
 
@@ -1636,36 +1606,32 @@ it("extracts directly readable guided children regardless of a compression passt
   const directory = await createTestTempDirectory("rea-uefi-guided-stored-");
   const path = join(directory, "image.fd");
   await writeFile(path, buildFv({ files: [file] }).buffer);
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspected = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    expect(inspected.coverage).toBe("complete");
-    expect(
-      inspected.firmware_volumes[0]?.ffs_files[0]?.sections.map(
-        ({ type_name, compression }) => [type_name, compression.kind],
-      ),
-    ).toEqual([
-      ["guid-defined", "crc32-guided"],
-      ["raw", "none"],
-      ["guid-defined", "unknown-guid"],
-      ["raw", "none"],
-    ]);
-    const result = expectOk(
-      await provider.execute(
-        extractRequest(path, join(directory, "out"), {
-          include_compressed: false,
-        }),
-      ),
-    ).value.result as UefiExtractResult;
-    expect(result.extraction_gaps).toEqual([]);
-    expect(result.files).toMatchObject([
-      { source: "raw-section", sha256: sha256(MODULE_A) },
-      { source: "raw-section", sha256: sha256(MODULE_A) },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspected = expectOk(await provider.execute(inspectRequest(path))).value
+    .result as UefiInspectResult;
+  expect(inspected.coverage).toBe("complete");
+  expect(
+    inspected.firmware_volumes[0]?.ffs_files[0]?.sections.map(
+      ({ type_name, compression }) => [type_name, compression.kind],
+    ),
+  ).toEqual([
+    ["guid-defined", "crc32-guided"],
+    ["raw", "none"],
+    ["guid-defined", "unknown-guid"],
+    ["raw", "none"],
+  ]);
+  const result = expectOk(
+    await provider.execute(
+      extractRequest(path, join(directory, "out"), {
+        include_compressed: false,
+      }),
+    ),
+  ).value.result as UefiExtractResult;
+  expect(result.extraction_gaps).toEqual([]);
+  expect(result.files).toMatchObject([
+    { source: "raw-section", sha256: sha256(MODULE_A) },
+    { source: "raw-section", sha256: sha256(MODULE_A) },
+  ]);
 });
 
 it("publishes typed leaf payloads without their headers and scopes nonzero alignment bytes", async () => {
@@ -1687,35 +1653,29 @@ it("publishes typed leaf payloads without their headers and scopes nonzero align
   const directory = await createTestTempDirectory("rea-uefi-leaf-header-");
   const path = join(directory, "image.fd");
   await writeFile(path, fv.buffer);
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspected = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    expect(inspected.firmware_volumes[0]?.ffs_files[0]?.sections).toMatchObject(
-      [
-        { type_name: "freeform-subtype-guid", header_length: 20 },
-        { type_name: "version", header_length: 6 },
-      ],
-    );
-    const result = expectOk(
-      await provider.execute(extractRequest(path, join(directory, "out"))),
-    ).value.result as UefiExtractResult;
-    expect(result.files).toMatchObject([
-      {
-        source_range: { offset: 116, length: 1 },
-        sha256: sha256(freeformPayload),
-      },
-      {
-        source_range: { offset: 126, length: 4 },
-        sha256: sha256(versionPayload),
-      },
-    ]);
-    expect(result.extraction_gaps).toMatchObject([
-      { kind: "unparsed-region", range: { offset: 117, length: 3 } },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspected = expectOk(await provider.execute(inspectRequest(path))).value
+    .result as UefiInspectResult;
+  expect(inspected.firmware_volumes[0]?.ffs_files[0]?.sections).toMatchObject([
+    { type_name: "freeform-subtype-guid", header_length: 20 },
+    { type_name: "version", header_length: 6 },
+  ]);
+  const result = expectOk(
+    await provider.execute(extractRequest(path, join(directory, "out"))),
+  ).value.result as UefiExtractResult;
+  expect(result.files).toMatchObject([
+    {
+      source_range: { offset: 116, length: 1 },
+      sha256: sha256(freeformPayload),
+    },
+    {
+      source_range: { offset: 126, length: 4 },
+      sha256: sha256(versionPayload),
+    },
+  ]);
+  expect(result.extraction_gaps).toMatchObject([
+    { kind: "unparsed-region", range: { offset: 117, length: 3 } },
+  ]);
 });
 
 it.each([
@@ -1746,27 +1706,23 @@ it.each([
     const directory = await createTestTempDirectory("rea-uefi-codec-input-");
     const path = join(directory, "image.fd");
     await writeFile(path, buildFv({ files: [file] }).buffer);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(inspected.coverage).toBe("partial");
-      expect(inspected.limitations.join(" ")).toContain(message);
-      const result = expectOk(
-        await provider.execute(
-          extractRequest(path, join(directory, "out"), {
-            include_compressed: false,
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(result.derivations).toEqual([]);
-      expect(result.files).toEqual([]);
-      expect(result.extraction_gaps).toMatchObject([
-        { kind: "unparsed-region", detail: expect.stringContaining(message) },
-      ]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(inspected.coverage).toBe("partial");
+    expect(inspected.limitations.join(" ")).toContain(message);
+    const result = expectOk(
+      await provider.execute(
+        extractRequest(path, join(directory, "out"), {
+          include_compressed: false,
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(result.derivations).toEqual([]);
+    expect(result.files).toEqual([]);
+    expect(result.extraction_gaps).toMatchObject([
+      { kind: "unparsed-region", detail: expect.stringContaining(message) },
+    ]);
   },
 );
 
@@ -1791,42 +1747,38 @@ it.each(["standalone", "pad-file"] as const)(
     );
     const path = join(directory, "image.fd");
     await writeFile(path, fv.buffer);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      const files = inspected.firmware_volumes[0]?.ffs_files;
-      expect(
-        files?.map(({ type_name, offset, length }) => [
-          type_name,
-          offset,
-          length,
-        ]),
-      ).toEqual([
-        ...(extendedHeader === "pad-file" ? [["pad", 72, 52]] : []),
-        ["raw", invalidOffset, 24],
-        ["raw", invalidOffset + 24, sibling.length],
-      ]);
-      const result = expectOk(
-        await provider.execute(extractRequest(path, join(directory, "out"))),
-      ).value.result as UefiExtractResult;
-      expect(result.files).toMatchObject([
-        {
-          sha256: sha256(RAW_BODY),
-          source_range: { offset: invalidOffset + 48, length: RAW_BODY.length },
-        },
-      ]);
-      expect(
-        result.extraction_gaps.filter(({ kind }) => kind !== "pad-file"),
-      ).toMatchObject([
-        {
-          kind: "unparsed-region",
-          range: { offset: invalidOffset, length: 24 },
-        },
-      ]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    const files = inspected.firmware_volumes[0]?.ffs_files;
+    expect(
+      files?.map(({ type_name, offset, length }) => [
+        type_name,
+        offset,
+        length,
+      ]),
+    ).toEqual([
+      ...(extendedHeader === "pad-file" ? [["pad", 72, 52]] : []),
+      ["raw", invalidOffset, 24],
+      ["raw", invalidOffset + 24, sibling.length],
+    ]);
+    const result = expectOk(
+      await provider.execute(extractRequest(path, join(directory, "out"))),
+    ).value.result as UefiExtractResult;
+    expect(result.files).toMatchObject([
+      {
+        sha256: sha256(RAW_BODY),
+        source_range: { offset: invalidOffset + 48, length: RAW_BODY.length },
+      },
+    ]);
+    expect(
+      result.extraction_gaps.filter(({ kind }) => kind !== "pad-file"),
+    ).toMatchObject([
+      {
+        kind: "unparsed-region",
+        range: { offset: invalidOffset, length: 24 },
+      },
+    ]);
   },
 );
 
@@ -1846,26 +1798,22 @@ it.each([
       path,
       Buffer.concat([prefix, buildFv({ files: [] }).buffer]),
     );
-    const provider = new UefiAnalysisProvider();
-    try {
-      const result = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(result.flash_image.entry_basis).toBe(entryBasis);
-      expect(result.firmware_volumes[0]?.offset).toBe(prefix.length);
-      if (checksum === 0)
-        expect(result.psp_candidates).toMatchObject([
-          { reason: "checksum-mismatch" },
-        ]);
-      else
-        expect(result.psp_tables).toMatchObject([
-          {
-            table_magic: "$PL2",
-            entries: [{ location_basis: "declared-unverified" }],
-          },
-        ]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const result = expectOk(await provider.execute(inspectRequest(path))).value
+      .result as UefiInspectResult;
+    expect(result.flash_image.entry_basis).toBe(entryBasis);
+    expect(result.firmware_volumes[0]?.offset).toBe(prefix.length);
+    if (checksum === 0)
+      expect(result.psp_candidates).toMatchObject([
+        { reason: "checksum-mismatch" },
+      ]);
+    else
+      expect(result.psp_tables).toMatchObject([
+        {
+          table_magic: "$PL2",
+          entries: [{ location_basis: "declared-unverified" }],
+        },
+      ]);
   },
 );
 
@@ -1884,33 +1832,29 @@ it("retains a signed guided section as opaque when its processing flag is clear"
   const directory = await createTestTempDirectory("rea-uefi-signed-opaque-");
   const path = join(directory, "image.fd");
   await writeFile(path, buildFv({ files: [file] }).buffer);
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspected = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    expect(inspected.coverage).toBe("partial");
-    expect(
-      inspected.firmware_volumes[0]?.ffs_files[0]?.sections.map(
-        ({ type_name }) => type_name,
-      ),
-    ).toEqual(["guid-defined"]);
-    const extracted = expectOk(
-      await provider.execute(
-        extractRequest(path, join(directory, "out"), {
-          include_compressed: false,
-        }),
-      ),
-    ).value.result as UefiExtractResult;
-    expect(extracted.files).toEqual([]);
-    expect(extracted.extraction_gaps).toMatchObject([
-      {
-        kind: "unknown-guid-handler",
-        range: { offset: 120, length: child.length },
-      },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspected = expectOk(await provider.execute(inspectRequest(path))).value
+    .result as UefiInspectResult;
+  expect(inspected.coverage).toBe("partial");
+  expect(
+    inspected.firmware_volumes[0]?.ffs_files[0]?.sections.map(
+      ({ type_name }) => type_name,
+    ),
+  ).toEqual(["guid-defined"]);
+  const extracted = expectOk(
+    await provider.execute(
+      extractRequest(path, join(directory, "out"), {
+        include_compressed: false,
+      }),
+    ),
+  ).value.result as UefiExtractResult;
+  expect(extracted.files).toEqual([]);
+  expect(extracted.extraction_gaps).toMatchObject([
+    {
+      kind: "unknown-guid-handler",
+      range: { offset: 120, length: child.length },
+    },
+  ]);
 });
 
 it.each([
@@ -1938,44 +1882,40 @@ it.each([
     );
     const path = join(directory, "image.fd");
     await writeFile(path, image);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(
-        inspected.firmware_volumes[0]?.ffs_files.map(({ offset }) => offset),
-      ).toEqual([72, 104]);
-      expect(inspected.coverage).toBe("partial");
-      expect(
-        inspected.unknown_regions.find(({ offset }) => offset === 97),
-      ).toMatchObject({
-        offset: 97,
-        length: 7,
-        erasure: "none",
-        sha256: sha256(Buffer.alloc(7, dirty)),
-      });
-      const whole = expectOk(
-        await provider.execute(extractRequest(path, join(directory, "whole"))),
-      ).value.result as UefiExtractResult;
-      expect(whole.extraction_gaps).toMatchObject([
-        {
-          kind: "unparsed-region",
-          range: { offset: 97, length: 7 },
-          logical_path: "flash/FV@0x0",
-        },
-      ]);
-      const selected = expectOk(
-        await provider.execute(
-          extractRequest(path, join(directory, "file"), {
-            target: { kind: "ffs-file", offset: 104 },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(selected.coverage).toBe("complete");
-      expect(selected.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(
+      inspected.firmware_volumes[0]?.ffs_files.map(({ offset }) => offset),
+    ).toEqual([72, 104]);
+    expect(inspected.coverage).toBe("partial");
+    expect(
+      inspected.unknown_regions.find(({ offset }) => offset === 97),
+    ).toMatchObject({
+      offset: 97,
+      length: 7,
+      erasure: "none",
+      sha256: sha256(Buffer.alloc(7, dirty)),
+    });
+    const whole = expectOk(
+      await provider.execute(extractRequest(path, join(directory, "whole"))),
+    ).value.result as UefiExtractResult;
+    expect(whole.extraction_gaps).toMatchObject([
+      {
+        kind: "unparsed-region",
+        range: { offset: 97, length: 7 },
+        logical_path: "flash/FV@0x0",
+      },
+    ]);
+    const selected = expectOk(
+      await provider.execute(
+        extractRequest(path, join(directory, "file"), {
+          target: { kind: "ffs-file", offset: 104 },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(selected.coverage).toBe("complete");
+    expect(selected.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
   },
 );
 
@@ -2038,46 +1978,42 @@ it.each([
     const root = await createTestTempDirectory("rea-uefi-fv-extension-");
     const path = join(root, "image.fd");
     await writeFile(path, buffer);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(inspected.coverage).toBe(range === null ? "complete" : "partial");
-      expect(inspected.firmware_volumes[0]?.ffs_files).toMatchObject([
-        { offset: 104, length: 24 + payload.length },
-      ]);
-      const result = expectOk(
-        await provider.execute(
-          extractRequest(path, join(root, "volume"), {
-            target: { kind: "volume", offset: 0 },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(result.files).toMatchObject([{ sha256: sha256(payload) }]);
-      expect(result.extraction_gaps).toMatchObject(
-        range === null
-          ? []
-          : [
-              {
-                kind: "unparsed-region",
-                logical_path: "flash/FV@0x0",
-                range,
-                detail: expect.stringContaining(detail ?? ""),
-              },
-            ],
-      );
-      const selected = expectOk(
-        await provider.execute(
-          extractRequest(path, join(root, "file"), {
-            target: { kind: "ffs-file", offset: 104 },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(selected.coverage).toBe("complete");
-      expect(selected.files).toMatchObject([{ sha256: sha256(payload) }]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(inspected.coverage).toBe(range === null ? "complete" : "partial");
+    expect(inspected.firmware_volumes[0]?.ffs_files).toMatchObject([
+      { offset: 104, length: 24 + payload.length },
+    ]);
+    const result = expectOk(
+      await provider.execute(
+        extractRequest(path, join(root, "volume"), {
+          target: { kind: "volume", offset: 0 },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(result.files).toMatchObject([{ sha256: sha256(payload) }]);
+    expect(result.extraction_gaps).toMatchObject(
+      range === null
+        ? []
+        : [
+            {
+              kind: "unparsed-region",
+              logical_path: "flash/FV@0x0",
+              range,
+              detail: expect.stringContaining(detail ?? ""),
+            },
+          ],
+    );
+    const selected = expectOk(
+      await provider.execute(
+        extractRequest(path, join(root, "file"), {
+          target: { kind: "ffs-file", offset: 104 },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(selected.coverage).toBe("complete");
+    expect(selected.files).toMatchObject([{ sha256: sha256(payload) }]);
   },
 );
 
@@ -2091,35 +2027,31 @@ it("retains decode provenance when extracting an empty decoded firmware volume",
   const root = await createTestTempDirectory("rea-uefi-empty-decoded-volume-");
   const path = join(root, "image.fd");
   await writeFile(path, buildFv({ files: [file] }).buffer);
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspected = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    const source = inspected.firmware_volumes[1]?.source_stream;
-    expect(source).toEqual(expect.any(String));
-    const result = expectOk(
-      await provider.execute(
-        extractRequest(path, join(root, "out"), {
-          target: { kind: "volume", offset: 0, source_stream: source },
-        }),
-      ),
-    ).value.result as UefiExtractResult;
-    expect(result.coverage).toBe("complete");
-    expect(result.files).toEqual([]);
-    expect(result.derivations).toMatchObject([
-      {
-        child_stream: source,
-        child_path: null,
-        parent_stream: null,
-        parent_file_range: {
-          offset: 96 + 24 + AMD_ZLIB_HEADER_LENGTH,
-          length: deflateSync(decoded).length,
-        },
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspected = expectOk(await provider.execute(inspectRequest(path))).value
+    .result as UefiInspectResult;
+  const source = inspected.firmware_volumes[1]?.source_stream;
+  expect(source).toEqual(expect.any(String));
+  const result = expectOk(
+    await provider.execute(
+      extractRequest(path, join(root, "out"), {
+        target: { kind: "volume", offset: 0, source_stream: source },
+      }),
+    ),
+  ).value.result as UefiExtractResult;
+  expect(result.coverage).toBe("complete");
+  expect(result.files).toEqual([]);
+  expect(result.derivations).toMatchObject([
+    {
+      child_stream: source,
+      child_path: null,
+      parent_stream: null,
+      parent_file_range: {
+        offset: 96 + 24 + AMD_ZLIB_HEADER_LENGTH,
+        length: deflateSync(decoded).length,
       },
-    ]);
-  } finally {
-    await provider.close();
-  }
+    },
+  ]);
 });
 
 it.each([
@@ -2141,35 +2073,31 @@ it.each([
     const root = await createTestTempDirectory("rea-uefi-missing-fv-image-");
     const path = join(root, "image.fd");
     await writeFile(path, buildFv({ files: [file] }).buffer);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(inspected.coverage).toBe("partial");
-      expect(inspected.firmware_volumes).toHaveLength(1);
-      const result = expectOk(
-        await provider.execute(
-          extractRequest(path, join(root, "out"), {
-            target: { kind: "section", offset: 96 },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(result.coverage).toBe("partial");
-      expect(result.extraction_gaps).toMatchObject([
-        { kind: "unparsed-region", range: gap },
-      ]);
-      const peer = expectOk(
-        await provider.execute(
-          extractRequest(path, join(root, "peer"), {
-            target: { kind: "section", offset: 96 + section.length },
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      expect(peer.coverage).toBe("complete");
-      expect(peer.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(inspected.coverage).toBe("partial");
+    expect(inspected.firmware_volumes).toHaveLength(1);
+    const result = expectOk(
+      await provider.execute(
+        extractRequest(path, join(root, "out"), {
+          target: { kind: "section", offset: 96 },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(result.coverage).toBe("partial");
+    expect(result.extraction_gaps).toMatchObject([
+      { kind: "unparsed-region", range: gap },
+    ]);
+    const peer = expectOk(
+      await provider.execute(
+        extractRequest(path, join(root, "peer"), {
+          target: { kind: "section", offset: 96 + section.length },
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    expect(peer.coverage).toBe("complete");
+    expect(peer.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
   },
 );
 
@@ -2191,50 +2119,48 @@ it.skipIf(!lzmaWorkerAvailable)(
     const directory = await createTestTempDirectory("rea-uefi-lzma-suffix-");
     const path = join(directory, "image.fd");
     await writeFile(path, image.buffer);
-    const provider = new UefiAnalysisProvider(distUefiLzmaWorker);
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(inspected.coverage).toBe("partial");
-      const result = expectOk(
-        await provider.execute(
-          extractRequest(path, join(directory, "out"), {
-            include_compressed: false,
-          }),
-        ),
-      ).value.result as UefiExtractResult;
-      const carrierStart = 120;
-      expect(result.coverage).toBe("partial");
-      expect(result.derivations).toMatchObject([
-        {
-          parent_file_range: {
-            offset: carrierStart,
-            length: compressed.length,
-          },
+    const provider = closedAfterTest(
+      new UefiAnalysisProvider(distUefiLzmaWorker),
+    );
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(inspected.coverage).toBe("partial");
+    const result = expectOk(
+      await provider.execute(
+        extractRequest(path, join(directory, "out"), {
+          include_compressed: false,
+        }),
+      ),
+    ).value.result as UefiExtractResult;
+    const carrierStart = 120;
+    expect(result.coverage).toBe("partial");
+    expect(result.derivations).toMatchObject([
+      {
+        parent_file_range: {
+          offset: carrierStart,
+          length: compressed.length,
         },
-      ]);
-      expect(result.extraction_gaps).toMatchObject([
-        {
-          kind: "unparsed-region",
-          source_stream: null,
-          range: {
-            offset: carrierStart + compressed.length,
-            length: unread.length,
-          },
-          detail: expect.stringContaining("did not examine"),
+      },
+    ]);
+    expect(result.extraction_gaps).toMatchObject([
+      {
+        kind: "unparsed-region",
+        source_stream: null,
+        range: {
+          offset: carrierStart + compressed.length,
+          length: unread.length,
         },
-      ]);
-      expect(result.files).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            source: "raw-section",
-            sha256: sha256(RAW_BODY),
-          }),
-        ]),
-      );
-    } finally {
-      await provider.close();
-    }
+        detail: expect.stringContaining("did not examine"),
+      },
+    ]);
+    expect(result.files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: "raw-section",
+          sha256: sha256(RAW_BODY),
+        }),
+      ]),
+    );
   },
 );
 
@@ -2253,24 +2179,20 @@ it("skips a large file in FFS2 while preserving the next file for inspection and
   const root = await createTestTempDirectory("rea-uefi-ffs2-large-");
   const path = join(root, "image.fd");
   await writeFile(path, buffer);
-  const provider = new UefiAnalysisProvider();
-  try {
-    const inspected = expectOk(await provider.execute(inspectRequest(path)))
-      .value.result as UefiInspectResult;
-    expect(inspected.coverage).toBe("partial");
-    expect(inspected.firmware_volumes[0]?.ffs_files).toMatchObject([
-      { guid: GUID_RAW, offset: 72 + large.length },
-    ]);
-    const extracted = expectOk(
-      await provider.execute(extractRequest(path, join(root, "out"))),
-    ).value.result as UefiExtractResult;
-    expect(extracted.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
-    expect(extracted.extraction_gaps).toMatchObject([
-      { kind: "unparsed-region", range: { offset: 72, length: large.length } },
-    ]);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new UefiAnalysisProvider());
+  const inspected = expectOk(await provider.execute(inspectRequest(path))).value
+    .result as UefiInspectResult;
+  expect(inspected.coverage).toBe("partial");
+  expect(inspected.firmware_volumes[0]?.ffs_files).toMatchObject([
+    { guid: GUID_RAW, offset: 72 + large.length },
+  ]);
+  const extracted = expectOk(
+    await provider.execute(extractRequest(path, join(root, "out"))),
+  ).value.result as UefiExtractResult;
+  expect(extracted.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
+  expect(extracted.extraction_gaps).toMatchObject([
+    { kind: "unparsed-region", range: { offset: 72, length: large.length } },
+  ]);
 });
 
 it.each([
@@ -2302,31 +2224,27 @@ it.each([
     const root = await createTestTempDirectory("rea-uefi-interrupted-ffs-");
     const path = join(root, "image.fd");
     await writeFile(path, buffer);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(inspected.coverage).toBe("partial");
-      expect(
-        inspected.firmware_volumes[0]?.ffs_files.map(({ offset, checksum }) => [
-          offset,
-          checksum,
-        ]),
-      ).toEqual([
-        [104, "unchecked"],
-        [136, "unchecked"],
-      ]);
-      const extracted = expectOk(
-        await provider.execute(extractRequest(path, join(root, "out"))),
-      ).value.result as UefiExtractResult;
-      expect(extracted.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
-      expect(extracted.extraction_gaps).toMatchObject([
-        { kind: "unparsed-region", range: { offset: 72, length: 32 } },
-        { kind: "unparsed-region", range: { offset: 128, length: 1 } },
-      ]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(inspected.coverage).toBe("partial");
+    expect(
+      inspected.firmware_volumes[0]?.ffs_files.map(({ offset, checksum }) => [
+        offset,
+        checksum,
+      ]),
+    ).toEqual([
+      [104, "unchecked"],
+      [136, "unchecked"],
+    ]);
+    const extracted = expectOk(
+      await provider.execute(extractRequest(path, join(root, "out"))),
+    ).value.result as UefiExtractResult;
+    expect(extracted.files).toMatchObject([{ sha256: sha256(RAW_BODY) }]);
+    expect(extracted.extraction_gaps).toMatchObject([
+      { kind: "unparsed-region", range: { offset: 72, length: 32 } },
+      { kind: "unparsed-region", range: { offset: 128, length: 1 } },
+    ]);
   },
 );
 
@@ -2356,21 +2274,17 @@ it.each([
     const root = await createTestTempDirectory("rea-uefi-ui-name-");
     const path = join(root, "image.fd");
     await writeFile(path, buildFv({ files: [file] }).buffer);
-    const provider = new UefiAnalysisProvider();
-    try {
-      const inspected = expectOk(await provider.execute(inspectRequest(path)))
-        .value.result as UefiInspectResult;
-      expect(inspected.coverage).toBe("partial");
-      expect(inspected.firmware_volumes[0]?.ffs_files[0]?.ui_string).toBeNull();
-      const extracted = expectOk(
-        await provider.execute(extractRequest(path, join(root, "out"))),
-      ).value.result as UefiExtractResult;
-      expect(extracted.extraction_gaps).toMatchObject([
-        { kind, range: { offset, length } },
-      ]);
-      expect(extracted.files).toMatchObject([{ sha256: sha256(payload) }]);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new UefiAnalysisProvider());
+    const inspected = expectOk(await provider.execute(inspectRequest(path)))
+      .value.result as UefiInspectResult;
+    expect(inspected.coverage).toBe("partial");
+    expect(inspected.firmware_volumes[0]?.ffs_files[0]?.ui_string).toBeNull();
+    const extracted = expectOk(
+      await provider.execute(extractRequest(path, join(root, "out"))),
+    ).value.result as UefiExtractResult;
+    expect(extracted.extraction_gaps).toMatchObject([
+      { kind, range: { offset, length } },
+    ]);
+    expect(extracted.files).toMatchObject([{ sha256: sha256(payload) }]);
   },
 );

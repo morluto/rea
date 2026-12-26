@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { HopperRegexSearch } from "./HopperRegexSearch.js";
 import {
   hopperReplySchemas,
@@ -138,37 +140,35 @@ it.each([
 ])(
   "rejects malformed canonical metadata in the $operation ($pattern) inventory",
   async ({ operation, pattern }) => {
-    const search = new HopperRegexSearch({
-      callTool: async (method, _arguments, options) =>
-        parseHopperReply(
-          hopperReplySchemas,
-          method,
-          [
-            {
-              address: "0x1",
-              value: "matched",
-              ...(operation === "search_strings"
-                ? { string: { encoding: false } }
-                : { procedure: { external: "unknown" } }),
-            },
-          ],
-          options?.operation ?? method,
-        ),
+    const search = closedAfterTest(
+      new HopperRegexSearch({
+        callTool: async (method, _arguments, options) =>
+          parseHopperReply(
+            hopperReplySchemas,
+            method,
+            [
+              {
+                address: "0x1",
+                value: "matched",
+                ...(operation === "search_strings"
+                  ? { string: { encoding: false } }
+                  : { procedure: { external: "unknown" } }),
+              },
+            ],
+            options?.operation ?? method,
+          ),
+      }),
+    );
+    expect(
+      await search.execute(operation, {
+        pattern,
+        mode: "regex",
+        case_sensitive: true,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError", operation },
     });
-    try {
-      expect(
-        await search.execute(operation, {
-          pattern,
-          mode: "regex",
-          case_sensitive: true,
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisOutputError", operation },
-      });
-    } finally {
-      await search.close();
-    }
   },
 );
 
@@ -242,60 +242,58 @@ it.each(
           stage: "analysis",
         }),
     }[family]();
-    const search = new HopperRegexSearch({
-      callTool: async (name) => {
-        expect(name).toBe(inventory);
-        return err(original);
-      },
+    const search = closedAfterTest(
+      new HopperRegexSearch({
+        callTool: async (name) => {
+          expect(name).toBe(inventory);
+          return err(original);
+        },
+      }),
+    );
+    const result = await search.execute(operation, {
+      pattern,
+      mode: "regex",
+      case_sensitive: false,
     });
-    try {
-      const result = await search.execute(operation, {
-        pattern,
-        mode: "regex",
-        case_sensitive: false,
+    if (result.ok) throw new Error("Expected inventory failure");
+    expect(projectAnalysisError(result.error).details).toMatchObject({
+      operation,
+    });
+    expect(result.error._tag).toBe(original._tag);
+    if (original instanceof AnalysisCapabilityUnavailableError)
+      expect(result.error.diagnostics).toEqual(diagnostics);
+    else
+      expect(result.error.diagnostics).toMatchObject({
+        provider_request: { operation: inventory, request_id: 17 },
+        provider_diagnostics: diagnostics,
       });
-      if (result.ok) throw new Error("Expected inventory failure");
-      expect(projectAnalysisError(result.error).details).toMatchObject({
-        operation,
+    expect(result.error.capturedOutput).toEqual(context.capturedOutput);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toEqual(["exact-owner"]);
+    if (result.error instanceof HopperRemoteError)
+      expect(result.error).toMatchObject({
+        code: -32000,
+        safeMessage: "fixture inventory unavailable",
+        diagnosticType: "bridge_exception",
+        requestId: 17,
       });
-      expect(result.error._tag).toBe(original._tag);
-      if (original instanceof AnalysisCapabilityUnavailableError)
-        expect(result.error.diagnostics).toEqual(diagnostics);
-      else
-        expect(result.error.diagnostics).toMatchObject({
-          provider_request: { operation: inventory, request_id: 17 },
-          provider_diagnostics: diagnostics,
-        });
-      expect(result.error.capturedOutput).toEqual(context.capturedOutput);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources).toEqual(["exact-owner"]);
-      if (result.error instanceof HopperRemoteError)
-        expect(result.error).toMatchObject({
-          code: -32000,
-          safeMessage: "fixture inventory unavailable",
-          diagnosticType: "bridge_exception",
-          requestId: 17,
-        });
-      if (result.error instanceof HopperTimeoutError)
-        expect(result.error).toMatchObject({
-          timeoutMs: 42,
-          requestId: 17,
-          providerState: "busy",
-          stage: "analysis",
-        });
-      if (result.error instanceof HopperProcessError)
-        expect(result.error).toMatchObject({
-          exitCode: 7,
-          requestId: 17,
-          providerState: "exited",
-          stage: "analysis",
-        });
-      expect(original.operation).toBe(inventory);
-      releaseOwnedCleanup(original);
-      expect(result.error.cleanupIncomplete).toBe(false);
-    } finally {
-      await search.close();
-    }
+    if (result.error instanceof HopperTimeoutError)
+      expect(result.error).toMatchObject({
+        timeoutMs: 42,
+        requestId: 17,
+        providerState: "busy",
+        stage: "analysis",
+      });
+    if (result.error instanceof HopperProcessError)
+      expect(result.error).toMatchObject({
+        exitCode: 7,
+        requestId: 17,
+        providerState: "exited",
+        stage: "analysis",
+      });
+    expect(original.operation).toBe(inventory);
+    releaseOwnedCleanup(original);
+    expect(result.error.cleanupIncomplete).toBe(false);
   },
 );
 
@@ -346,33 +344,31 @@ it.each(
   "keeps the exact reason at $stage completion cancellation",
   async ({ reason, stage }) => {
     const controller = new AbortController();
-    const search = new HopperRegexSearch({
-      callTool: async () => {
-        if (stage === "inventory") controller.abort(reason);
-        return ok([]);
-      },
-    });
-    try {
-      expect(
-        await search.execute(
-          "search_strings",
-          { pattern: "fixture", mode: "regex", case_sensitive: false },
-          {
-            signal: controller.signal,
-            progress: {
-              report: async () => {
-                if (stage === "progress") controller.abort(reason);
-              },
+    const search = closedAfterTest(
+      new HopperRegexSearch({
+        callTool: async () => {
+          if (stage === "inventory") controller.abort(reason);
+          return ok([]);
+        },
+      }),
+    );
+    expect(
+      await search.execute(
+        "search_strings",
+        { pattern: "fixture", mode: "regex", case_sensitive: false },
+        {
+          signal: controller.signal,
+          progress: {
+            report: async () => {
+              if (stage === "progress") controller.abort(reason);
             },
           },
-        ),
-      ).toMatchObject({
-        ok: false,
-        error: { _tag: "AnalysisCancelledError", cause: reason },
-      });
-    } finally {
-      await search.close();
-    }
+        },
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", cause: reason },
+    });
   },
 );
 
@@ -383,29 +379,27 @@ it("preserves an inventory failure when cancellation arrives after the physical 
     requestId: 17,
     diagnosticType: "bridge_exception",
   });
-  const search = new HopperRegexSearch({
-    callTool: async () => {
-      controller.abort("late cancellation");
-      return err(failure);
+  const search = closedAfterTest(
+    new HopperRegexSearch({
+      callTool: async () => {
+        controller.abort("late cancellation");
+        return err(failure);
+      },
+    }),
+  );
+  const result = await search.execute(
+    "search_strings",
+    { pattern: "fixture", mode: "regex", case_sensitive: false },
+    { signal: controller.signal },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "HopperRemoteError",
+      operation: "search_strings",
+      cause: failure,
     },
   });
-  try {
-    const result = await search.execute(
-      "search_strings",
-      { pattern: "fixture", mode: "regex", case_sensitive: false },
-      { signal: controller.signal },
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "HopperRemoteError",
-        operation: "search_strings",
-        cause: failure,
-      },
-    });
-  } finally {
-    await search.close();
-  }
 });
 
 it("returns cancellation when the caller aborts after the regex worker settles", async () => {
@@ -440,38 +434,36 @@ it("selects sparse matched inventory rows by direct index without altering row i
     provider_value: `display_${index}`,
   }));
   const calls: { method: string; args: Record<string, unknown> }[] = [];
-  const search = new HopperRegexSearch({
-    callTool: async (method, args) => {
-      calls.push({ method, args });
-      return ok(rows);
-    },
+  const search = closedAfterTest(
+    new HopperRegexSearch({
+      callTool: async (method, args) => {
+        calls.push({ method, args });
+        return ok(rows);
+      },
+    }),
+  );
+  const matched = await search.execute("search_strings", {
+    pattern: "^target_hit_\\d+$",
+    mode: "regex",
+    case_sensitive: true,
   });
-  try {
-    const matched = await search.execute("search_strings", {
-      pattern: "^target_hit_\\d+$",
-      mode: "regex",
-      case_sensitive: true,
-    });
-    expect(matched.ok).toBe(true);
-    if (matched.ok) {
-      const selected = matched.value as typeof rows;
-      expect(selected).toHaveLength(3);
-      expect(selected[0]).toBe(rows[3]);
-      expect(selected[1]).toBe(rows[127]);
-      expect(selected[2]).toBe(rows[250]);
-    }
-    expect(calls[0]).toEqual({
-      method: "search_strings",
-      args: { pattern: "target_hit_", mode: "literal", case_sensitive: true },
-    });
-    const empty = await search.execute("search_strings", {
-      pattern: "^[0-9]+$",
-      mode: "regex",
-      case_sensitive: true,
-    });
-    expect(empty).toEqual(ok([]));
-    expect(calls[1]).toEqual({ method: "list_strings", args: {} });
-  } finally {
-    await search.close();
+  expect(matched.ok).toBe(true);
+  if (matched.ok) {
+    const selected = matched.value as typeof rows;
+    expect(selected).toHaveLength(3);
+    expect(selected[0]).toBe(rows[3]);
+    expect(selected[1]).toBe(rows[127]);
+    expect(selected[2]).toBe(rows[250]);
   }
+  expect(calls[0]).toEqual({
+    method: "search_strings",
+    args: { pattern: "target_hit_", mode: "literal", case_sensitive: true },
+  });
+  const empty = await search.execute("search_strings", {
+    pattern: "^[0-9]+$",
+    mode: "regex",
+    case_sensitive: true,
+  });
+  expect(empty).toEqual(ok([]));
+  expect(calls[1]).toEqual({ method: "list_strings", args: {} });
 });
