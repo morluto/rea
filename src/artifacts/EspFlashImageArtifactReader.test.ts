@@ -432,9 +432,7 @@ describe("ESP flash layout coverage and selection", () => {
 describe("ESP flash layout reader identity", () => {
   it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
     const path = await writeDump(DUMP);
-    const reader = closedAfterTest(
-      closedAfterTest(new EspFlashImageArtifactReader(path)),
-    );
+    const reader = closedAfterTest(new EspFlashImageArtifactReader(path));
     const entry = (await collectEntries(reader)).find(
       ({ path: name }) => name === "partitions/nvs.bin",
     );
@@ -455,6 +453,8 @@ describe("ESP flash layout reader identity", () => {
     await expect(reader.open(entry)).rejects.toMatchObject({
       reason: "integrity",
     });
+    await reader.close();
+    await reader.close();
   });
 
   it("opens a partition past the end as the empty range at the end of the file", async () => {

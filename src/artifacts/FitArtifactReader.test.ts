@@ -425,7 +425,7 @@ it("isolates returned declaration arrays from saved FIT facts", async () => {
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
   const path = await writeFit("identity.itb", FIT_EXTERNAL);
-  const reader = closedAfterTest(closedAfterTest(new FitArtifactReader(path)));
+  const reader = closedAfterTest(new FitArtifactReader(path));
   const entry = await firstEntry(reader);
   if (entry.formatMetadata?.kind !== "fit-image")
     throw new Error("Missing FIT image metadata");
@@ -448,6 +448,8 @@ it("rejects forged entries and changed carrier identity, then closes idempotentl
   await expect(reader.open(entry)).rejects.toMatchObject({
     reason: "integrity",
   });
+  await reader.close();
+  await reader.close();
 });
 
 it("settles an active image stream when closed", async () => {

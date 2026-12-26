@@ -458,9 +458,7 @@ it("reads ESP8266 root metadata through the reader it names", async () => {
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
   const path = await writeImage(APP);
-  const reader = closedAfterTest(
-    closedAfterTest(new EspImageArtifactReader(path)),
-  );
+  const reader = closedAfterTest(new EspImageArtifactReader(path));
   const [entry] = await collectEntries(reader);
   if (entry === undefined) throw new Error("Missing segment");
   await expect(
@@ -476,6 +474,8 @@ it("rejects forged entries and changed carrier identity, then closes idempotentl
   await expect(reader.open(entry)).rejects.toMatchObject({
     reason: "integrity",
   });
+  await reader.close();
+  await reader.close();
 });
 
 it("refuses to complete inventory closed after its final entry", async () => {
