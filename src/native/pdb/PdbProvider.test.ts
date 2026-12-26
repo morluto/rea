@@ -214,10 +214,15 @@ describe("PDB modules and unread content", () => {
 
   it("counts the JSON escapes of control bytes in a valid UTF-8 name against max_text_bytes", async () => {
     const stored = withDbi({
-      modules: [{ name: Buffer.from([0x01, 0x01, 0x61]), objectFile: "a.lib" }],
+      modules: [
+        {
+          name: Buffer.from([0x01, 0x01, 0x09, 0x0a, 0x61]),
+          objectFile: "a.lib",
+        },
+      ],
     });
     const page = { offset: 0, limit: 1 };
-    const required = 6 + 6 + 1 + Buffer.byteLength("a.lib");
+    const required = 6 + 6 + 2 + 2 + 1 + Buffer.byteLength("a.lib");
     expect(
       await refusal(stored, { ...page, max_text_bytes: required - 1 }),
     ).toMatchObject({

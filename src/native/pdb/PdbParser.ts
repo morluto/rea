@@ -38,6 +38,7 @@ import {
   PDB_INFO_HEADER_BYTES,
   PDB_INFO_STREAM,
 } from "../../domain/pdb/pdbInfoStream.js";
+import { jsonControlEscapeLength } from "../../domain/jsonStringByteLength.js";
 import {
   decodeUtf8PreservingBomOrNull,
   isStrictUtf8,
@@ -54,7 +55,6 @@ const TYPE_STREAM = 2;
 const ID_STREAM = 4;
 const EMPTY = Buffer.alloc(0);
 
-const JSON_ESCAPED_CONTROL_BYTES = 6;
 const JSON_ESCAPED_QUOTE_BYTES = 2;
 
 const storedNameBytes = (bytes: Buffer): number => {
@@ -63,7 +63,7 @@ const storedNameBytes = (bytes: Buffer): number => {
   for (const byte of bytes)
     size +=
       byte < 0x20
-        ? JSON_ESCAPED_CONTROL_BYTES
+        ? jsonControlEscapeLength(byte)
         : byte === 0x22 || byte === 0x5c
           ? JSON_ESCAPED_QUOTE_BYTES
           : 1;
@@ -89,9 +89,9 @@ const readStream = async (
       ranges[0]!.offset,
       ranges[0]!.length,
     );
-  const joined = Buffer.allocUnsafe(
-    ranges.reduce((total, range) => total + range.length, 0),
-  );
+  const total = ranges.reduce((sum, range) => sum + range.length, 0);
+  handle.admit?.(total);
+  const joined = Buffer.allocUnsafe(total);
   let written = 0;
   for (const range of ranges) {
     const part = await readAdmittedRange(
