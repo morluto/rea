@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  expectResultError,
+  expectResultValue,
+} from "../tests/support/expectResultValue.js";
 import { launchAnalysisSetting } from "./config/analysisSettings.js";
 import { runtimeAnalysisConfig } from "./config/runtimeAnalysisSettings.js";
 import { runWithAnalysisOperationSnapshot } from "./domain/analysisOperationSnapshot.js";
@@ -21,8 +25,7 @@ it("still rejects a NUL in an unresolved expression", () => {
     { REA_GHIDRA_STARTUP_TIMEOUT_MS: "${TIMEOUT}\0private" },
     new Set(["REA_GHIDRA_STARTUP_TIMEOUT_MS"]),
   );
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(JSON.stringify(result.error)).not.toContain("private");
+  expect(JSON.stringify(expectResultError(result))).not.toContain("private");
 });
 
 it("refuses an unsafe ASAR listing launch value at registration", () => {
@@ -44,53 +47,47 @@ it.each([
     "ghidra.value_flow_max_operations",
     "REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS",
     "0",
+    "ghidraValueFlowMaxOperations",
   ],
   [
     "ghidra.value_flow_max_inputs_per_operation",
     "REA_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION",
     "2147483648",
+    "ghidraValueFlowMaxInputsPerOperation",
   ],
-  ["ghidra.value_flow_max_edges", "REA_GHIDRA_VALUE_FLOW_MAX_EDGES", "1.5"],
+  [
+    "ghidra.value_flow_max_edges",
+    "REA_GHIDRA_VALUE_FLOW_MAX_EDGES",
+    "1.5",
+    "ghidraValueFlowMaxEdges",
+  ],
   [
     "ghidra.decompile_max_payload_mib",
     "REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB",
     "2048",
+    "ghidraDecompileMaxPayloadMiB",
   ],
 ] as const)(
   "defers invalid %s until the operation reads it",
-  (id, setting, value) => {
-    const parsed = parseConfig({ [setting]: value });
-    if (!parsed.ok) throw new Error("runtime seed rejected startup");
-    const boundary = launchAnalysisSetting(id, { [setting]: value });
-    if (boundary.ok) throw new Error("invalid runtime seed was admitted");
-    expect(boundary.error.settings).toContainEqual(
-      expect.objectContaining({ setting }),
+  (id, setting, value, property) => {
+    const environment = { [setting]: value };
+    const live = runtimeAnalysisConfig(
+      expectResultValue(parseConfig(environment)),
     );
-    const live = runtimeAnalysisConfig(parsed.value);
-    const read = (): unknown => {
-      if (id === "ghidra.value_flow_max_operations")
-        return live.ghidraValueFlowMaxOperations;
-      if (id === "ghidra.value_flow_max_inputs_per_operation")
-        return live.ghidraValueFlowMaxInputsPerOperation;
-      if (id === "ghidra.value_flow_max_edges")
-        return live.ghidraValueFlowMaxEdges;
-      return live.ghidraDecompileMaxPayloadMiB;
-    };
-    expect(read).toThrow(ConfigurationError);
+    expect(
+      expectResultError(launchAnalysisSetting(id, environment)).settings,
+    ).toContainEqual(expect.objectContaining({ setting }));
+    expect(() => live[property]).toThrow(ConfigurationError);
   },
 );
 
-it("keeps the caller's opt-in Ghidra checkpoint directory and leaves it disabled by default", () => {
+it("keeps an absolute Ghidra checkpoint directory and rejects a relative one", () => {
   const selected = parseConfig({
     REA_GHIDRA_CHECKPOINT_DIR: "/tmp/checkpoints with spaces",
   });
   expect(selected.ok && selected.value.ghidraCheckpointDirectory).toBe(
     "/tmp/checkpoints with spaces",
   );
-  const defaults = parseConfig({});
-  expect(
-    defaults.ok && defaults.value.ghidraCheckpointDirectory,
-  ).toBeUndefined();
   expect(parseEnvironment({ REA_GHIDRA_CHECKPOINT_DIR: "relative" }).ok).toBe(
     false,
   );
@@ -168,12 +165,7 @@ describe("runtime configuration", () => {
       value: { mcpMaxInputElements: 8192 },
     });
     const invalid = parseConfig({ REA_MCP_MAX_INPUT_ELEMENTS: "Infinity" });
-    expect(invalid.ok).toBe(false);
-    if (invalid.ok)
-      throw new Error(
-        "Infinite MCP input allowance must not be accepted from the environment",
-      );
-    expect(invalid.error.settings).toEqual([
+    expect(expectResultError(invalid).settings).toEqual([
       {
         setting: "REA_MCP_MAX_INPUT_ELEMENTS",
         constraint: expect.stringContaining("positive decimal safe integer"),
@@ -188,29 +180,16 @@ describe("runtime configuration", () => {
       bytes: 524288,
       source: "setting",
     });
-    const empty = parseConfig({});
-    if (!empty.ok) throw empty.error;
-    expect(empty.value.mcpToolsListPageBudget).toBeUndefined();
   });
   it("allows target-free startup and applies runtime defaults", () => {
-    const empty = parseConfig({});
-    expect(empty.ok).toBe(true);
-    if (empty.ok) {
-      expect(empty.value.hopperTargetPath).toBeUndefined();
-      expect(empty.value.analysisProvider).toBe("auto");
-      expect(empty.value.hopperStartupTimeoutMs).toBe(120_000);
-      expect(empty.value.hopperStartupTimeoutSource).toBe("default");
-    }
-    const hopperTimeout = parseConfig({
-      REA_HOPPER_STARTUP_TIMEOUT_MS: "45000",
-    });
-    expect(hopperTimeout).toMatchObject({
-      ok: true,
-      value: {
-        hopperStartupTimeoutMs: 45_000,
-        hopperStartupTimeoutSource: "setting",
-      },
-    });
+    const empty = expectResultValue(parseConfig({}));
+    expect(empty.mcpToolsListPageBudget).toBeUndefined();
+    expect(empty.ghidraCheckpointDirectory).toBeUndefined();
+    expect(empty.hopperTargetPath).toBeUndefined();
+    expect(empty.hopperLauncherPath).toBeUndefined();
+    expect(empty.analysisProvider).toBe("auto");
+    expect(empty.hopperStartupTimeoutMs).toBe(120_000);
+    expect(empty.hopperStartupTimeoutSource).toBe("default");
     const result = parseConfig({ HOPPER_TARGET_PATH: "/usr/bin/true" });
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -233,9 +212,6 @@ describe("runtime configuration", () => {
       ok: true,
       value: { analysisProvider: "ida", idaMcpConfigPath: "/tmp/ida-mcp.json" },
     });
-    expect(parseEnvironment({ REA_IDA_MCP_CONFIG: "relative.json" }).ok).toBe(
-      false,
-    );
     expect(parseConfig({ REA_ANALYSIS_PROVIDER: "ghidra" })).toMatchObject({
       ok: true,
       value: { analysisProvider: "ghidra" },
@@ -261,10 +237,6 @@ describe("runtime configuration", () => {
         ghidraJavaHome: "/usr/lib/jvm/jdk-21",
       },
     });
-    expect(parseEnvironment({ GHIDRA_INSTALL_DIR: "relative/ghidra" }).ok).toBe(
-      false,
-    );
-    expect(parseEnvironment({ JAVA_HOME: "relative/jdk" }).ok).toBe(false);
   });
 
   it("parses an optional absolute BYO ilspycmd path", () => {
@@ -390,11 +362,15 @@ describe("runtime collection configuration", () => {
         HOPPER_TARGET_PATH: "/tmp/a",
         HOPPER_LOADER_ARGS_JSON: encoded,
       });
-      if (result.ok)
-        throw new Error("expected malformed loader arguments to fail");
-      expect(result.error.message).toContain(
+      const error = expectResultError(result);
+      expect(error.message).toContain(
         encoded === "not-json" ? "valid JSON" : "array of strings",
       );
+      expect(projectAnalysisError(error).details).toMatchObject({
+        settings: [
+          { setting: "HOPPER_LOADER_ARGS_JSON", constraint: error.message },
+        ],
+      });
     },
   );
 
@@ -426,19 +402,15 @@ describe("runtime collection configuration", () => {
   );
 });
 
-const expectInvalidStartupSeed = (
-  setting: "REA_HOPPER_STARTUP_TIMEOUT_MS" | "REA_GHIDRA_STARTUP_TIMEOUT_MS",
-  id: "hopper.startup_timeout_ms" | "ghidra.startup_timeout_ms",
-  value: string,
-  read: (config: ReturnType<typeof runtimeAnalysisConfig>) => number,
-): void => {
-  const result = parseConfig({ [setting]: value });
-  if (!result.ok) throw new Error("runtime seed rejected startup");
-  const live = runtimeAnalysisConfig(result.value);
-  expect(() => read(live)).toThrow(ConfigurationError);
-  const boundary = launchAnalysisSetting(id, { [setting]: value });
-  if (boundary.ok) throw new Error("invalid startup seed was admitted");
-};
+const invalidMilliseconds = [
+  "",
+  "0",
+  "-1",
+  "1.5",
+  "1e3",
+  "invalid",
+  "2147483648",
+];
 
 describe("configuration failure diagnostics", () => {
   it.each(["1", "900000", "2147483647"])(
@@ -450,58 +422,59 @@ describe("configuration failure diagnostics", () => {
         ok: true,
         value: {
           hopperStartupTimeoutMs: Number(value),
+          hopperStartupTimeoutSource: "setting",
           ghidraStartupTimeoutMs: DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
         },
       });
     },
   );
 
-  it.each(["", "0", "-1", "1.5", "1e3", "invalid", "2147483648"])(
-    "defers a malformed Hopper startup deadline %j until the operation reads it",
-    (value) => {
-      expectInvalidStartupSeed(
-        "REA_HOPPER_STARTUP_TIMEOUT_MS",
-        "hopper.startup_timeout_ms",
-        value,
-        (live) => live.hopperStartupTimeoutMs,
-      );
-      const parsed = parseConfig({ REA_HOPPER_STARTUP_TIMEOUT_MS: value });
-      if (!parsed.ok) throw parsed.error;
-      const live = runtimeAnalysisConfig(parsed.value);
-      expect(
-        runWithAnalysisOperationSnapshot(
-          {
-            revision: 1,
-            overrides: { "hopper.startup_timeout_ms": 8000 },
-          },
-          () => live.hopperStartupTimeoutMs,
-        ),
-      ).toBe(8000);
-    },
-  );
-
-  it.each([
-    "",
-    " ",
-    "0",
-    "-5",
-    "abc",
-    "1.5",
-    "1e3",
-    "0x100",
-    "2147483648",
-    "9007199254740991",
-  ])(
-    "rejects malformed Ghidra startup deadline %j with its setting and constraint",
-    (value) => {
-      expectInvalidStartupSeed(
-        "REA_GHIDRA_STARTUP_TIMEOUT_MS",
-        "ghidra.startup_timeout_ms",
-        value,
-        (live) => live.ghidraStartupTimeoutMs,
-      );
-    },
-  );
+  for (const [setting, id, property, invalid] of [
+    [
+      "REA_HOPPER_STARTUP_TIMEOUT_MS",
+      "hopper.startup_timeout_ms",
+      "hopperStartupTimeoutMs",
+      invalidMilliseconds,
+    ],
+    [
+      "REA_GHIDRA_STARTUP_TIMEOUT_MS",
+      "ghidra.startup_timeout_ms",
+      "ghidraStartupTimeoutMs",
+      [
+        "",
+        " ",
+        "0",
+        "-5",
+        "abc",
+        "1.5",
+        "1e3",
+        "0x100",
+        "2147483648",
+        "9007199254740991",
+      ],
+    ],
+  ] as const) {
+    it.each(invalid)(
+      `defers invalid ${setting}=%j until first read`,
+      (value) => {
+        const environment = { [setting]: value };
+        const live = runtimeAnalysisConfig(
+          expectResultValue(parseConfig(environment)),
+        );
+        expect(() => live[property]).toThrow(ConfigurationError);
+        expect(
+          expectResultError(launchAnalysisSetting(id, environment)).settings,
+        ).toContainEqual(expect.objectContaining({ setting }));
+        if (id === "hopper.startup_timeout_ms")
+          expect(
+            runWithAnalysisOperationSnapshot(
+              { revision: 1, overrides: { [id]: 8000 } },
+              () => live[property],
+            ),
+          ).toBe(8000);
+      },
+    );
+  }
 
   it.each(["1", "90000", "2147483647"])(
     "accepts Swift compile deadline %s without changing Hopper's deadline",
@@ -523,7 +496,7 @@ describe("configuration failure diagnostics", () => {
     },
   );
 
-  it.each(["", "0", "-1", "1.5", "1e3", "invalid", "2147483648"])(
+  it.each(invalidMilliseconds)(
     "rejects malformed Swift compile deadline %j with its setting",
     (value) => {
       const result = parseConfig({ REA_SWIFTC_COMPILE_TIMEOUT_MS: value });
@@ -552,9 +525,7 @@ describe("configuration failure diagnostics", () => {
     "names the rejected %s and its absolute-path constraint",
     (setting, value) => {
       const result = parseEnvironment({ [setting]: value });
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      const projected = projectAnalysisError(result.error);
+      const projected = projectAnalysisError(expectResultError(result));
       expect(projected).toMatchObject({
         code: "configuration_invalid",
         category: "invalid_input",
@@ -571,22 +542,6 @@ describe("configuration failure diagnostics", () => {
       expect(JSON.stringify(projected)).not.toContain(value);
     },
   );
-
-  it("names settings rejected by their own parsers", () => {
-    const result = parseConfig({ HOPPER_LOADER_ARGS_JSON: "not-json" });
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        details: {
-          settings: [
-            {
-              setting: "HOPPER_LOADER_ARGS_JSON",
-              constraint: "HOPPER_LOADER_ARGS_JSON must be valid JSON",
-            },
-          ],
-        },
-      });
-  });
 });
 
 describe("JEB MCP timeout configuration", () => {
@@ -604,7 +559,7 @@ describe("JEB MCP timeout configuration", () => {
     ).toBe(true);
   });
 
-  it.each(["", "0", "-1", "1.5", "1e3", "invalid", "2147483648"])(
+  it.each(invalidMilliseconds)(
     "rejects malformed timeout %j with its setting",
     (value) => {
       const result = parseJebMcpTimeoutMs(value);
@@ -631,12 +586,6 @@ describe("Hopper launcher configuration", () => {
       ok: true,
       value: { hopperLauncherPath: configured },
     });
-  });
-
-  it("leaves an unset launcher to the Hopper provider's discovery", () => {
-    const parsed = parseConfig({});
-    if (!parsed.ok) throw parsed.error;
-    expect(parsed.value.hopperLauncherPath).toBeUndefined();
   });
 });
 
