@@ -322,6 +322,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
       guideAtRoute(
+        "Apple privacy manifests",
+        "/privacy-manifests",
+        "guides/apple/",
+      ),
+      guideAtRoute(
         "Apple provisioning profiles",
         "/provisioning-profiles",
         "guides/apple/",
@@ -515,6 +520,7 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),

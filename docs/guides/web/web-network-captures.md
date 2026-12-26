@@ -222,8 +222,18 @@ observed versions. The reported values stay as recorded, the changes apply only
 to the validation copy, and the record's `limitations` say that the times or
 the server address are unknown. In the observed exports `timings.connect` is
 always `1`, and `time` can be `0` for a request that received a body, so do not
-read either value as a measured duration. Other negative times, other versions
-and other producers stay validation failures.
+read either value as a measured duration. Other negative times and other
+Proxyman versions stay validation failures.
+
+Exports from Reqable 2.8.2, 2.33.12, 3.0.38 and 3.2.23 report the same `-1`
+timings and can have the same empty address. REA accepts them in the same way.
+They also leave out `response.content.mimeType` when a response declares no
+content type. A request without a recorded response can have a
+`response.status` of `0`, no `response.statusText` and an entry `time` of `-1`.
+REA fills in these fields only in the validation copy, and the record's
+`limitations` say which facts are unknown. A missing `statusText` or a negative
+`time` on a response with another status, and other Reqable versions, stay
+validation failures.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:

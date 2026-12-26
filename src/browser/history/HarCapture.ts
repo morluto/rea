@@ -47,10 +47,16 @@ export const decodeHarCapture = (
   const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
-  const { firefoxOmissions, negativeTimings, unavailableTimings } = adaptations;
+  const {
+    firefoxOmissions,
+    negativeTimings,
+    unavailableTimings,
+    reqableOmissions,
+  } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
   const unavailableTimingEntries = new Set(unavailableTimings?.entries);
+  const reqableOmissionEntries = new Set(reqableOmissions?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -127,6 +133,12 @@ export const decodeHarCapture = (
         unavailableTimingEntries.has(ordinal)
           ? [
               `This capture declares ${unavailableTimings.producer} and reports -1 for one or more of timings.send, timings.wait or timings.receive, which HAR requires to be nonnegative. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, not a measurement, and the other timings may be placeholders too. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(reqableOmissions !== undefined &&
+        reqableOmissionEntries.has(ordinal)
+          ? [
+              `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(unmeasuredTimings !== null && unmeasuredTimingEntries.has(ordinal)
