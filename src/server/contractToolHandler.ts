@@ -12,7 +12,7 @@ import type {
   ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import {
-  projectRetainedAnalysis,
+  projectCompletedRetainedAnalysis,
   summarizeRetainedAnalysis,
 } from "../application/analysisView/AnalysisViewService.js";
 import {
@@ -44,7 +44,10 @@ import type { SessionWorkflowRequest } from "../application/SessionWorkflowEvide
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { withAdmittedAnalysis as sessionAdmission } from "./analysisAdmission.js";
 import { deliverInvestigationWorkflow } from "./deliverInvestigationWorkflow.js";
-import { runDerivedOperation } from "./runDerivedOperation.js";
+import {
+  runDerivedOperation,
+  type DerivedComputation,
+} from "./runDerivedOperation.js";
 import { createOperationProgress } from "./operationProgress.js";
 import {
   deliverApplicationExecution,
@@ -125,10 +128,11 @@ export const createRetainedSummaryToolHandler = <
         }
         const inspected = await operation.summary(input, options);
         return detail === "summary" && inspected.ok
-          ? projectRetainedAnalysis(
+          ? projectCompletedRetainedAnalysis(
               inspected.value,
               retention,
               view ?? { kind: "summary" },
+              options.signal,
             )
           : inspected;
       }
@@ -154,10 +158,11 @@ export const createRetainedSummaryToolHandler = <
         options,
       );
       return detail === "summary" && inspected.ok
-        ? projectRetainedAnalysis(
+        ? projectCompletedRetainedAnalysis(
             inspected.value,
             retention,
             view ?? { kind: "summary" },
+            options.signal,
           )
         : inspected;
     },
@@ -315,10 +320,7 @@ export type DerivedAcquisition = (
   input: unknown,
   sources: DerivedSources,
 ) => Promise<
-  Result<
-    () => Result<InvestigationWorkflowExecution, AnalysisError>,
-    AnalysisError
-  >
+  Result<DerivedComputation<InvestigationWorkflowExecution>, AnalysisError>
 >;
 
 export const createDerivedToolHandler =
@@ -352,15 +354,10 @@ export const createDerivedToolHandler =
               });
               if (!acquired.ok)
                 return { ...acquired, stage: "acquire" as const };
-              const derive = acquired.value;
               const derived = await runDerivedOperation(
                 context,
                 contract.name,
-                () => {
-                  const result = derive();
-                  if (!result.ok) throw result.error;
-                  return result.value;
-                },
+                acquired.value,
                 (value) => value,
               );
               return { ...derived, stage: "derive" as const };

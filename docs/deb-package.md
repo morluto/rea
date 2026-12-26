@@ -38,6 +38,15 @@ the entry list and `coverage.examined_data_bytes` unchanged but makes
 coverage partial. The limitation names the affected tar and counts the
 two nonzero bytes, even though the entire block was examined.
 
+A separate limitation counts nonzero bytes left after a compressed stream. For
+gzip, these are the bytes after the last gzip member. For Zstandard, they
+are the bytes after the last complete frame, including any one to three bytes
+that start another frame marker. A full marker followed by a cut frame is a
+truncated stream. REA inventories the archive and reports `partial` coverage
+when nonzero bytes follow a stream. `dpkg-deb` can still list and extract a
+package with a few such bytes after gzip. Zero bytes in that place do not
+affect coverage.
+
 REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description

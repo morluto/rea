@@ -353,6 +353,10 @@ const registerProcedureSelectorCommands = (
         direction: {
           description: "Reference direction. Defaults to outgoing.",
         },
+        size: {
+          description:
+            "With --direction incoming, cover this many bytes from the address, such as a whole table or string. Ghidra only",
+        },
       },
     },
     run,

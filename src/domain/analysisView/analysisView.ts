@@ -1,6 +1,12 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
-import { projectArtifactComparisonView } from "./artifactComparisonView.js";
-import { projectBundleComparisonView } from "./bundleComparisonView.js";
+import {
+  prepareArtifactComparisonProjector,
+  projectArtifactComparisonView,
+} from "./artifactComparisonView.js";
+import {
+  projectBundleComparisonView,
+  projectBundleComparisonViewSteps,
+} from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectNetTraceView } from "./netTraceView.js";
@@ -12,7 +18,11 @@ import { projectWebExecutionView } from "./webExecutionView.js";
 import { projectJvmSourceView } from "./jvmSourceView.js";
 import { projectApktoolResourcesView } from "./apktoolResourcesView.js";
 import { projectAndroidReferencesView } from "./androidReferencesView.js";
-import { projectArtifactExtractionView } from "./artifactExtractionView.js";
+import {
+  EXTRACT_ARTIFACT_OPERATION,
+  projectArtifactExtractionView,
+  projectArtifactExtractionViewSteps,
+} from "./artifactExtractionView.js";
 import { projectApiContractView } from "./apiContractView.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -37,8 +47,10 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
-import { fileStringsSchema } from "../native/fileStrings.js";
-import { projectFileStringsView } from "./fileStringsView.js";
+import {
+  projectFileStringsView,
+  projectFileStringsViewSteps,
+} from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
@@ -59,7 +71,10 @@ import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
-import { projectSourceToBundleView } from "./sourceToBundleView.js";
+import {
+  projectSourceToBundleView,
+  projectSourceToBundleViewSteps,
+} from "./sourceToBundleView.js";
 import { projectEndpointComparisonView } from "./endpointComparisonView.js";
 import { projectFeatureTraceView } from "./featureTraceView.js";
 import { projectNativeFeatureTraceView } from "./nativeFeatureTraceView.js";
@@ -165,11 +180,11 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 
-export function* prepareJavaScriptFactGroupsProjector(
+export function* prepareJavaScriptFactsProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "javascript-fact-groups" }
+    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   if (parent.operation !== "analyze_javascript_application") return undefined;
@@ -182,6 +197,48 @@ export function* prepareJavaScriptFactGroupsProjector(
     true,
   );
   return () => result;
+}
+
+export function* prepareReportArrayProjector(
+  parent: AnalysisViewParent,
+  view: Extract<
+    AnalysisViewRequest,
+    {
+      readonly kind:
+        | "artifact-comparison"
+        | "artifact-extraction"
+        | "bundle-comparison"
+        | "file-strings"
+        | "source-to-bundle"
+        | "summary";
+    }
+  >,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  switch (view.kind) {
+    case "artifact-comparison":
+      return yield* prepareArtifactComparisonProjector(parent, view);
+    case "artifact-extraction": {
+      if (parent.operation !== EXTRACT_ARTIFACT_OPERATION) return undefined;
+      const result = yield* projectArtifactExtractionViewSteps(parent, view);
+      return () => result;
+    }
+    case "bundle-comparison": {
+      if (parent.operation !== "compare_bundles") return undefined;
+      const result = yield* projectBundleComparisonViewSteps(parent, view);
+      return () => result;
+    }
+    case "file-strings": {
+      if (parent.operation !== "inspect_file_strings") return undefined;
+      const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+    case "source-to-bundle":
+    case "summary": {
+      if (parent.operation !== "compare_source_to_bundle") return undefined;
+      const result = yield* projectSourceToBundleViewSteps(parent, view);
+      return () => result;
+    }
+  }
 }
 
 const unsupportedParent = (
@@ -223,7 +280,7 @@ const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
-  inspect_file_strings: parsed(fileStringsSchema, projectFileStringsView),
+  inspect_file_strings: projectFileStringsView,
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,

@@ -64,8 +64,9 @@ it.each(elfRecordFormats)(
       ).toEqual({
         ok: false,
         error: {
-          kind: "malformed",
+          kind: "truncated",
           message: expect.stringContaining("truncated"),
+          extent: { availableBytes: observed, requiredBytes: length },
         },
       });
   },

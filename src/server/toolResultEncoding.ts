@@ -182,6 +182,41 @@ export const encodeToolResult = (
   return step.value;
 };
 
+export const encodeToolResultCooperatively = async (
+  value: JsonValue,
+  budgetBytes: number,
+  {
+    representations,
+    targetContent,
+    signal,
+  }: {
+    readonly representations: ToolResultRepresentations;
+    readonly targetContent: boolean;
+    readonly signal: AbortSignal | undefined;
+  },
+): Promise<ToolResultEncoding | undefined> => {
+  if (signal === undefined)
+    return encodeToolResult(value, budgetBytes, representations, targetContent);
+  if (signal.aborted) return undefined;
+
+  const steps = encodeToolResultSteps(
+    value,
+    budgetBytes,
+    representations,
+    targetContent,
+  );
+  try {
+    while (true) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+    }
+  } finally {
+    steps.return(undefined as never);
+  }
+};
+
 export const encodeSuccessToolResult = async (
   value: JsonValue,
   budgetBytes: number,
@@ -196,23 +231,13 @@ export const encodeSuccessToolResult = async (
       "structured-and-text",
       targetContent,
     );
-
-  const steps = encodeToolResultSteps(
-    value,
-    budgetBytes,
-    "structured-and-text",
+  const encoded = await encodeToolResultCooperatively(value, budgetBytes, {
+    representations: "structured-and-text",
     targetContent,
-  );
-  try {
-    while (true) {
-      const step = steps.next();
-      if (step.done) return step.value;
-      await dispatchQueuedInterrupts();
-      signal.throwIfAborted();
-    }
-  } finally {
-    steps.return(undefined as never);
-  }
+    signal,
+  });
+  if (encoded === undefined) throw signal.reason;
+  return encoded;
 };
 
 export const errorTextWireBytes = (

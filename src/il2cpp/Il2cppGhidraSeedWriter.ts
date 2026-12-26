@@ -15,7 +15,8 @@ import {
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
-  AnalysisResourceConstraintError,
+  occupiedHostCapacityConstraint,
+  OwnerCancellation,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
@@ -36,13 +37,67 @@ export class Il2cppGhidraSeedWriter implements Il2cppSeedWriterPort {
     this.#resources,
     "IL2CPP seed output resources",
   );
-  #writing = false;
+  #writing: Promise<Result<Il2cppSeedReceipt, AnalysisError>> | undefined;
+  #closed = false;
+
+  #cleanupFailure(
+    resources: readonly string[],
+    reason: string,
+    cause?: unknown,
+  ): ProviderCleanupError {
+    const failure = new ProviderCleanupError(
+      "il2cpp-metadata",
+      resources,
+      { reason },
+      {
+        cause,
+        operation: OPERATION,
+        remediationAction:
+          "Retry cleanup on the same seed writer. Check for a published seed file before starting another export.",
+      },
+    );
+    this.#cleanup.bindCleanupError(failure);
+    return failure;
+  }
+
+  #unavailable(options?: ExecutionOptions): AnalysisError | undefined {
+    if (options?.signal?.aborted) return cancelledBy(OPERATION, options.signal);
+    if (this.#resources.hasPending)
+      return this.#cleanupFailure(
+        this.#resources.cleanupResources,
+        "Seed output cleanup is pending.",
+      );
+    if (this.#closed)
+      return cancelledBy(OPERATION, OwnerCancellation.ownerClosed, {
+        userMessage:
+          "The seed writer is closed. Start a new inspection with a fresh writer and an unused output path.",
+      });
+    if (this.#writing !== undefined)
+      return occupiedHostCapacityConstraint(
+        OPERATION,
+        "A seed export is already running.",
+        { active_seed_exports: 1, maximum_concurrent_seed_exports: 1 },
+        {
+          remediationAction:
+            "Wait for the active seed export to finish, then retry with an unused output path.",
+        },
+      );
+    return undefined;
+  }
+
   async check(
     output: Il2cppSeedOutput,
     options?: ExecutionOptions,
   ): Promise<Result<void, AnalysisError>> {
-    if (options?.signal?.aborted)
-      return err(cancelledBy(OPERATION, options.signal));
+    const failure = this.#unavailable(options);
+    return failure === undefined
+      ? this.#checkDestination(output)
+      : err(failure);
+  }
+
+  async #checkDestination(
+    output: Il2cppSeedOutput,
+  ): Promise<Result<void, AnalysisError>> {
     if (!isAbsolute(output.path))
       return err(
         invalid(
@@ -85,30 +140,22 @@ export class Il2cppGhidraSeedWriter implements Il2cppSeedWriterPort {
     output: Il2cppSeedOutput,
     options?: ExecutionOptions,
   ): Promise<Result<Il2cppSeedReceipt, AnalysisError>> {
-    if (this.#writing || this.#resources.hasPending || this.#cleanup.released)
-      return err(
-        new AnalysisResourceConstraintError(
-          OPERATION,
-          "capacity",
-          "Seed output is busy, closed, or awaiting owned cleanup.",
-          { maximum_concurrent_seed_exports: 1 },
-        ),
-      );
-    this.#writing = true;
+    const failure = this.#unavailable(options);
+    if (failure !== undefined) return err(failure);
+    this.#writing = this.#write(report, output, options);
     try {
-      return await this.#resources.run(() =>
-        this.#write(report, output, options),
-      );
+      return await this.#writing;
     } finally {
-      this.#writing = false;
+      this.#writing = undefined;
     }
   }
+
   async #write(
     report: Il2cppMetadata,
     output: Il2cppSeedOutput,
     options: ExecutionOptions | undefined,
   ): Promise<Result<Il2cppSeedReceipt, AnalysisError>> {
-    const ready = await this.check(output, options);
+    const ready = await this.#checkDestination(output);
     if (!ready.ok) return ready;
     if (report.binary === null)
       return err(invalid("binary_path", "Ghidra seeds need binary_path."));
@@ -148,6 +195,8 @@ export class Il2cppGhidraSeedWriter implements Il2cppSeedWriterPort {
     });
   }
   async close(): Promise<void> {
+    this.#closed = true;
+    if (this.#writing !== undefined) await Promise.allSettled([this.#writing]);
     try {
       await this.#cleanup.release();
     } catch (cause) {
@@ -156,14 +205,11 @@ export class Il2cppGhidraSeedWriter implements Il2cppSeedWriterPort {
         cause.cleanup === undefined
       )
         throw cause;
-      const error = new ProviderCleanupError(
-        "il2cpp-metadata",
+      throw this.#cleanupFailure(
         cause.cleanup.resources,
-        { reason: cause.cleanup.reason },
-        { cause, operation: OPERATION },
+        cause.cleanup.reason,
+        cause,
       );
-      this.#cleanup.bindCleanupError(error);
-      throw error;
     }
   }
 }

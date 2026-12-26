@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { getEventListeners } from "node:events";
 import { createReadStream } from "node:fs";
 import {
@@ -753,7 +753,7 @@ it("retains failed snapshot cleanup and retries it on close", async () => {
     "flutter",
     "identify_flutter_build",
     new AbortController().signal,
-  ).then(projectCliAnalysisResult);
+  ).then((outcome) => cliOutcomeFromResult(outcome).value);
   expect(result).toMatchObject({
     code: "cleanup_incomplete",
     details: {
@@ -1202,6 +1202,7 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
     });
     expect(projected.details?.reported_limits).toEqual({
       max_expanded_bytes: 256 * 1024 ** 2,
+      required_expanded_bytes: 300 * 1024 ** 2,
     });
   },
 );

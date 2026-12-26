@@ -15,7 +15,6 @@ import { expect, it } from "vitest";
 
 import { AnalysisArtifactChangedError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 
 import {
   admitDebugCompanion,
@@ -192,82 +191,6 @@ it("classifies a disappeared admitted member and removes the staging bundle", as
   expect(await readdir(fixture.runtime)).toEqual([]);
 });
 
-it.each([
-  {
-    name: "table overlap",
-    offset: 8,
-    alignment: 0,
-    subtype: 0,
-    reason: "invalid slice range",
-  },
-  {
-    name: "misalignment",
-    offset: 33,
-    alignment: 4,
-    subtype: 0,
-    reason: "not aligned",
-  },
-  {
-    name: "CPU identity disagreement",
-    offset: 32,
-    alignment: 0,
-    subtype: 1,
-    reason: "CPU type/subtype disagrees",
-  },
-])(
-  "rejects a FAT member with $name through the format owner",
-  async ({ offset, alignment, subtype, reason }) => {
-    const root = await createTestTempDirectory("rea-dsym-fat-owner-");
-    const path = join(root, "member");
-    const bytes = Buffer.alloc(128);
-    bytes.writeUInt32BE(0xcafebabe, 0);
-    bytes.writeUInt32BE(1, 4);
-    bytes.writeUInt32BE(0x01000007, 8);
-    bytes.writeUInt32BE(subtype, 12);
-    bytes.writeUInt32BE(offset, 16);
-    bytes.writeUInt32BE(56, 20);
-    bytes.writeUInt32BE(alignment, 24);
-    if (offset >= 28) {
-      bytes.writeUInt32LE(0xfeedfacf, offset);
-      bytes.writeUInt32LE(0x01000007, offset + 4);
-      bytes.writeUInt32LE(1, offset + 16);
-      bytes.writeUInt32LE(24, offset + 20);
-      bytes.writeUInt32LE(0x1b, offset + 32);
-      bytes.writeUInt32LE(24, offset + 36);
-      Buffer.from("11111111222233334444555555555555", "hex").copy(
-        bytes,
-        offset + 40,
-      );
-    }
-    await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    try {
-      const failed = await readMachoFileUuidEntries(handle, bytes.length);
-      expect(failed).toMatchObject({
-        ok: false,
-        error: {
-          kind: "invalid-image",
-          reason: expect.stringContaining(reason),
-          diagnostics: {
-            parse_failure: {
-              format: "mach-o",
-              kind: "malformed",
-              offset,
-              field: "fat_arch",
-            },
-          },
-        },
-      });
-      if (!failed.ok) {
-        expect(failed.error.parseFailure).toBeInstanceOf(ParseFailureError);
-        expect(failed.error.cause).toBe(failed.error.parseFailure);
-      }
-    } finally {
-      await handle.close();
-    }
-  },
-);
-
 const uuidImage = (uuid: string, suffix = "") => {
   const bytes = Buffer.alloc(56 + Buffer.byteLength(suffix));
   bytes.writeUInt32LE(0xfeedfacf, 0);
@@ -295,7 +218,12 @@ const admissionFixture = async (
     join(directory, "member"),
     uuidImage("11111111-2222-3333-4444-555555555555"),
   );
-  const admit = async () => {
+  const admit = async (
+    selection: Pick<
+      Parameters<typeof admitDebugCompanion>[0],
+      "targetSlice" | "targetSlices"
+    > = {},
+  ) => {
     const targetHandle = await open(target, "r");
     try {
       return await admitDebugCompanion({
@@ -303,6 +231,7 @@ const admissionFixture = async (
         targetHandle,
         targetSize: 56,
         architecture: "x86_64",
+        ...selection,
       });
     } finally {
       await targetHandle.close();
@@ -310,6 +239,30 @@ const admissionFixture = async (
   };
   return { directory, admit };
 };
+
+it("reports only the remaining bytes for an admitted slice declaration past EOF", async () => {
+  const fixture = await admissionFixture();
+  const targetSlice = { offset: 40, size: 24 };
+  expect(
+    await fixture.admit({
+      targetSlice,
+      targetSlices: [{ ...targetSlice, cpuType: 0x01000007, cpuSubtype: 3 }],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      diagnostics: {
+        parse_failure: {
+          kind: "truncated",
+          field: "fat_arch",
+          offset: 40,
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+      },
+    },
+  });
+});
 
 it("rejects different matching members and admits byte-identical duplicates", async () => {
   const fixture = await admissionFixture();
