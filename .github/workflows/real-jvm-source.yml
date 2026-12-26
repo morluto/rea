@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/real-jvm-source.yml
       - scripts/verify-jvm.mjs
+      - scripts/lib/owned-mcp-stdio.mjs
       - scripts/lib/mcp-verifier-results.mjs
       - scripts/lib/verifier-run.mjs
       - scripts/verify/jvm/**

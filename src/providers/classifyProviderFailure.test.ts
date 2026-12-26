@@ -20,6 +20,7 @@ import {
 } from "./classifyProviderFailure.js";
 import { artifactCloseFailureDialect } from "./artifactCloseFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { artifactFileSizeConstraintFor } from "./offlineArtifactFailure.js";
 
 describe("classifyProviderFailure close phase", () => {
   const closeDialect = artifactCloseFailureDialect(
@@ -250,4 +251,66 @@ describe("projectOfflineArtifactFailure observations", () => {
     expect(projected.cleanupIncomplete).toBe(false);
     expect(projected.cleanupResources).toEqual([]);
   });
+});
+
+describe("projectOfflineArtifactFailure file size", () => {
+  const options = {
+    providerId: "fixture",
+    operation: "inspect",
+    path: "/fixture/input.bin",
+    description: "fixture",
+    fileSize: artifactFileSizeConstraintFor("inspect", "fixture", () => ({
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      applies_at: "next_call",
+      effective_value: 16,
+      minimum: 1,
+      maximum: 64,
+      default_value: 32,
+      unit: "bytes",
+    })),
+  };
+  const project = (observedBytes?: bigint) =>
+    projectOfflineArtifactFailure(
+      new ArtifactReaderFailure("limit", "input too large", {
+        boundary: "file-size",
+        observedBytes,
+      }),
+      options,
+    );
+
+  it("keeps a retry at the supported maximum and leaves an unknown size unknown", () => {
+    expect(project(64n)).toMatchObject({
+      reportedLimits: {
+        boundary: "max_file_bytes",
+        maximum: 16,
+        required: "64",
+      },
+      limit: { parameter: "max_file_bytes", required_value: 64 },
+    });
+    const unknown = project();
+    expect(unknown.limit).toMatchObject({ parameter: "max_file_bytes" });
+    expect(unknown.limit).not.toHaveProperty("required_value");
+    expect(unknown).toMatchObject({
+      reportedLimits: { boundary: "max_file_bytes", maximum: 16 },
+    });
+    expect(unknown).not.toHaveProperty("reportedLimits.required");
+  });
+
+  it.each([65n, 9007199254740993n])(
+    "keeps the exact size above the maximum for %s bytes",
+    (size) => {
+      const failure = project(size);
+      expect(failure.limit).toBeUndefined();
+      expect(failure).toMatchObject({
+        fixedAllowance: { kind: "input", limit: 64, unit: "bytes" },
+        reportedLimits: {
+          boundary: "max_file_bytes",
+          maximum: 16,
+          required: String(size),
+        },
+        cause: { cause: { observedBytes: size } },
+      });
+    },
+  );
 });

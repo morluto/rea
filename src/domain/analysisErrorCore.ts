@@ -274,6 +274,19 @@ export const hostFileCapacityConstraint = (
     },
   );
 
+export const parameterFileSizeCeiling = (
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+): FixedAllowance | undefined =>
+  observedBytes !== undefined && observedBytes > BigInt(limit.maximum)
+    ? {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      }
+    : undefined;
+
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,
@@ -285,17 +298,13 @@ export const parameterFileSizeConstraint = (
     [limit.parameter]: limit.effective_value,
     ...fileSizeObservation(observedBytes),
   };
-  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+  const fileSizeCeiling = parameterFileSizeCeiling(limit, observedBytes);
+  if (fileSizeCeiling !== undefined)
     return fixedCeilingConstraint(
       operation,
       "file-size",
       reason,
-      {
-        name: `${limit.parameter} maximum`,
-        kind: "input",
-        limit: limit.maximum,
-        unit: limit.unit,
-      },
+      fileSizeCeiling,
       { ...options, reportedLimits },
     );
   const required = reportedLimits.observed_file_bytes;
