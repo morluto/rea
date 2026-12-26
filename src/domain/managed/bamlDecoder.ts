@@ -217,6 +217,7 @@ interface KeyEntry {
 }
 
 interface DeferredSection {
+  readonly start: number;
   readonly end: number;
   readonly keys: KeyEntry[];
   keyDepth: number;
@@ -228,6 +229,19 @@ export const decodeBaml = (
   bytes: Buffer,
   artifact: BamlDocument["artifact"],
   limits: Pick<BamlLimits, "max_records" | "max_elements" | "max_text_bytes">,
+): BamlDocument => {
+  const misplacedSections = new Set<number>();
+  const document = decodeRecords(bytes, artifact, limits, misplacedSections);
+  return misplacedSections.size === 0
+    ? document
+    : decodeRecords(bytes, artifact, limits, misplacedSections);
+};
+
+const decodeRecords = (
+  bytes: Buffer,
+  artifact: BamlDocument["artifact"],
+  limits: Pick<BamlLimits, "max_records" | "max_elements" | "max_text_bytes">,
+  misplacedSections: Set<number>,
 ): BamlDocument => {
   const reader = new BinaryReader(bytes, true, BAML_FORMAT);
   if (bytes.length < 4)
@@ -386,8 +400,13 @@ export const decodeBaml = (
     references.push({ element: element.index, property, kind, key });
   };
   const staticResource = (index: number): string => {
-    const entry = deferred.findLast(({ current }) => current !== null)?.current;
-    const key = entry?.statics[index];
+    const section = deferred.findLast(
+      ({ start, values, current }) =>
+        current !== null || (values !== null && misplacedSections.has(start)),
+    );
+    if (section !== undefined && misplacedSections.has(section.start))
+      return `#staticResource${String(index)}`;
+    const key = section?.current?.statics[index];
     if (key === undefined) unresolved.add(`static resource ${String(index)}`);
     return key ?? `#staticResource${String(index)}`;
   };
@@ -623,14 +642,13 @@ export const decodeBaml = (
     }
   };
 
+  const detachedKeys: string[] = [];
   const closeSection = (section: DeferredSection): void => {
-    const missing = section.keys.find(({ attached }) => !attached);
-    if (missing !== undefined)
-      throw malformedInput(
-        BAML_FORMAT,
-        `Dictionary key ${missing.key ?? "(element key)"} does not start a value element`,
-        { offset: section.end, field: "DefAttributeKey.valuePosition" },
-      );
+    for (const { key, attached } of section.keys)
+      if (!attached) {
+        detachedKeys.push(key ?? "(element key)");
+        misplacedSections.add(section.start);
+      }
   };
 
   let offset = featureEnd + 12;
@@ -717,16 +735,8 @@ export const decodeBaml = (
       ].includes(type)
     ) {
       const values = new Map<number, KeyEntry>();
-      for (const entry of section.keys) {
-        const at = recordStart + entry.valuePosition;
-        if (entry.valuePosition < 0 || at >= section.end)
-          throw malformedInput(
-            BAML_FORMAT,
-            "A dictionary key's value position lies outside its deferred content",
-            { offset: recordStart, field: "DefAttributeKey.valuePosition" },
-          );
-        values.set(at, entry);
-      }
+      for (const entry of section.keys)
+        values.set(recordStart + entry.valuePosition, entry);
       section.values = values;
     }
 
@@ -883,6 +893,7 @@ export const decodeBaml = (
             { offset: recordStart, field: recordName },
           );
         deferred.push({
+          start: recordStart,
           end: sectionEnd,
           keys: [],
           keyDepth: 0,
@@ -1094,6 +1105,8 @@ export const decodeBaml = (
   if (offset < bytes.length)
     coverage.recordOmission("trailing bytes after DocumentEnd");
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
+  if (detachedKeys.length > 0)
+    coverage.recordOmission("dictionary keys without a value element");
   if (unbalanced > 0) coverage.recordOmission("records outside an element");
   if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
   if (undecodedCustomValues > 0)
@@ -1135,6 +1148,10 @@ export const decodeBaml = (
   if (unresolved.size > 0)
     limitations.push(
       `${String(unresolved.size)} type, property, string or static resource ID(s) are not declared before use and are shown as #IDs: ${[...unresolved].slice(0, 8).join(", ")}.`,
+    );
+  if (detachedKeys.length > 0)
+    limitations.push(
+      `${String(detachedKeys.length)} dictionary key(s) match no value element: ${detachedKeys.slice(0, 8).join(", ")}. Other keys in the same dictionary may name the wrong element, and its static resource references are shown as #staticResource with their index.`,
     );
   if (unbalanced > 0)
     limitations.push(

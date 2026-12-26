@@ -11,6 +11,7 @@ import { ParseFailureError } from "../parseFailure.js";
 import {
   BAML_READ_BUDGETS,
   bamlDocumentSchema,
+  type BamlDocument,
   type BamlLimits,
 } from "./baml.js";
 import { decodeBaml } from "./bamlDecoder.js";
@@ -1146,7 +1147,7 @@ it("counts the assembly name each declared type reports", () => {
   });
 });
 
-it("refuses property elements outside an element and stray dictionary keys", () => {
+it("refuses property elements outside an element and deferred content past its section", () => {
   expect(
     failure(
       bamlDocument(
@@ -1164,19 +1165,6 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     baml.elementStart(knownType("System.Windows.Media.SolidColorBrush")),
     baml.elementEnd(),
   ]);
-  expect(
-    failure(
-      bamlDocument(
-        baml.stringInfo(0, "Accent"),
-        baml.elementStart(dictionary),
-        baml.deferable(baml.keyString(0, 1), value),
-        baml.elementEnd(),
-      ),
-    ),
-  ).toMatchObject({
-    kind: "malformed",
-    field: "DefAttributeKey.valuePosition",
-  });
   const oversized = bamlDocument(
     baml.elementStart(dictionary),
     baml.deferable(value),
@@ -1188,6 +1176,119 @@ it("refuses property elements outside an element and stray dictionary keys", () 
     kind: "malformed",
     field: "DeferableContentStart",
   });
+});
+
+it("keeps a dictionary whose keys match no value element", () => {
+  const dictionary = knownType("System.Windows.ResourceDictionary");
+  const panel = knownType("System.Windows.Controls.StackPanel");
+  const panelKey = "{x:Type System.Windows.Controls.StackPanel}";
+  const brush = "System.Windows.Media.SolidColorBrush";
+  const grid = "System.Windows.Controls.Grid";
+  const inspect = (...content: Buffer[]) => {
+    const { elements, coverage, limitations } = decode(
+      bamlDocument(
+        baml.stringInfo(0, "Accent"),
+        baml.elementStart(dictionary),
+        baml.deferable(...content),
+        baml.elementEnd(),
+        baml.elementStart(knownType(grid)),
+        baml.elementEnd(),
+      ),
+    );
+    return {
+      keys: elements.map(({ type, key }) => [type, key]),
+      coverage: coverage.status,
+      limitations,
+    };
+  };
+  const detached = (...keys: string[]) => ({
+    coverage: "partial",
+    limitations: [
+      `${String(keys.length)} dictionary key(s) match no value element: ${keys.join(", ")}. Other keys in the same dictionary may name the wrong element, and its static resource references are shown as #staticResource with their index.`,
+    ],
+  });
+  const value = [baml.elementStart(knownType(brush)), baml.elementEnd()];
+
+  expect(inspect(baml.keyType(panel, 0))).toEqual({
+    keys: [
+      ["System.Windows.ResourceDictionary", null],
+      [grid, null],
+    ],
+    ...detached(panelKey),
+  });
+  for (const position of [-1, 1, 5, 10])
+    expect(
+      inspect(baml.keyString(0, position), baml.keyType(panel, 0), ...value),
+    ).toEqual({
+      keys: [
+        ["System.Windows.ResourceDictionary", null],
+        [brush, panelKey],
+        [grid, null],
+      ],
+      ...detached("Accent"),
+    });
+  expect(inspect(baml.keyString(0, 0), ...value)).toMatchObject({
+    keys: [
+      ["System.Windows.ResourceDictionary", null],
+      [brush, "Accent"],
+      [grid, null],
+    ],
+    coverage: "complete",
+    limitations: [],
+  });
+});
+
+it("does not resolve static resources in a dictionary whose keys are misplaced", () => {
+  const dictionary = knownType("System.Windows.ResourceDictionary");
+  const border = knownType("System.Windows.Controls.Border");
+  const background = knownProperty("Control.Background");
+  const value = Buffer.concat([
+    baml.elementStart(border),
+    baml.propertyWithStaticResourceId(background, 0),
+    baml.elementEnd(),
+  ]);
+  const section = (firstPosition: number, ...extraKeys: Buffer[]) =>
+    baml.deferable(
+      baml.keyString(0, firstPosition),
+      baml.optimizedStaticResource(0, 2),
+      baml.keyString(1, firstPosition + value.length),
+      baml.optimizedStaticResource(0, 3),
+      ...extraKeys,
+      value,
+      value,
+    );
+  const inspect = (...content: Buffer[]) =>
+    decode(
+      bamlDocument(
+        ...["A", "B", "Red", "Blue"].map((name, id) =>
+          baml.stringInfo(id, name),
+        ),
+        baml.elementStart(dictionary),
+        ...content,
+        baml.elementEnd(),
+      ),
+    );
+  const keys = (document: BamlDocument) =>
+    document.resource_references.map(({ key }) => key);
+
+  expect(keys(inspect(section(0)))).toEqual(["Red", "Blue"]);
+  const shifted = inspect(
+    section(value.length, baml.keyType(border, 0)),
+    baml.elementStart(dictionary),
+    section(0),
+    baml.elementEnd(),
+  );
+  expect(keys(shifted)).toEqual([
+    "#staticResource0",
+    "#staticResource0",
+    "Red",
+    "Blue",
+  ]);
+  expect(shifted.elements[1]?.properties[0]?.value).toBe(
+    "{StaticResource #staticResource0}",
+  );
+  expect(shifted.coverage.status).toBe("partial");
+  expect(shifted.limitations).toHaveLength(1);
 });
 
 const eventAndBindingDocument = () =>
