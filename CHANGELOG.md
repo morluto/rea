@@ -776,6 +776,8 @@
 
 - Stop encoding a complete MCP Evidence bundle when the caller cancels. The retained bundle remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Reuse file declarations when several Evidence records describe the same artifact.
+
 - Skip MCP HTTP initialization when the client disconnects during a session drain or transport connection.
 
 - Offer only available recovery tools when an MCP error is too large to send. A catalog with Evidence paging can now retrieve the complete retained error without exporting the session. [#18939](https://github.com/morluto/rea/issues/18939).
