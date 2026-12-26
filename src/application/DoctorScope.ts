@@ -15,6 +15,7 @@ import type {
 } from "../ports/DoctorProviderInspection.js";
 
 export interface DoctorScopeReport {
+  readonly plugin_clients?: readonly string[];
   readonly mode: "audit-wide" | "explicit";
   readonly clients: readonly string[];
   readonly skill_clients?: readonly string[];
@@ -118,6 +119,10 @@ export const normalizeDoctorScope = (
 ): DoctorScopeReport => ({
   mode: requested === undefined ? "audit-wide" : "explicit",
   clients: uniqueSorted(requested?.clients ?? []),
+  ...(requested?.pluginClients === undefined ||
+  requested.pluginClients.length === 0
+    ? {}
+    : { plugin_clients: uniqueSorted(requested.pluginClients) }),
   ...(requested?.skillClients === undefined
     ? {}
     : { skill_clients: uniqueSorted(requested.skillClients) }),
@@ -200,7 +205,9 @@ export const scopeDoctorChecks = (
     );
   };
   const exercisesMcpStartup =
-    input.scope.clients.length > 0 || input.scope.providers.length > 0;
+    input.scope.clients.length > 0 ||
+    input.scope.providers.length > 0 ||
+    (input.scope.plugin_clients?.length ?? 0) > 0;
   const startupChecks = (
     exercisesMcpStartup
       ? input.checks.filter(blocksMcpStartup)

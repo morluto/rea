@@ -210,6 +210,7 @@ export interface DoctorReport {
 
 export interface DoctorScope {
   readonly clients?: readonly string[];
+  readonly pluginClients?: readonly string[];
   readonly skillClients?: readonly string[];
   readonly providers?: readonly string[];
   readonly skill?: boolean;

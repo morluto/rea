@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 
 import { ensureGeneratedFile, readNormalizedText } from "./generated-file.mjs";
 
-const CURSOR_PLUGIN_MANIFEST = ".cursor-plugin/plugin.json";
-const CURSOR_PLUGIN_MCP = "mcp.json";
+export const CURSOR_PLUGIN_MANIFEST = ".cursor-plugin/plugin.json";
+export const CURSOR_PLUGIN_MCP = "mcp.json";
 const AUTHORED_SKILL_DIRECTORY = ".agents/skills/reverse-engineer-anything";
 const CURSOR_PLUGIN_SKILLS = ".cursor-plugin/skills";
 const CURSOR_PLUGIN_SKILL = "reverse-engineer-anything";
