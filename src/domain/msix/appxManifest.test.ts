@@ -135,18 +135,65 @@ describe("parseAppxManifest", () => {
     expect(result.value.capabilities).toEqual([]);
   });
 
-  it("rejects malformed XML and DOCTYPE declarations", () => {
-    expect(parseAppxManifest("<Package>").ok).toBe(false);
-    const withDoctype = `<!DOCTYPE Package [<!ENTITY x "boom">]><Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"/>`;
-    expect(parseAppxManifest(withDoctype).ok).toBe(false);
+  it("ignores foreign-namespace Identity elements", () => {
+    const foreign = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:other="https://example.com/other">
+  <other:Identity Name="Spoofed" Publisher="CN=Spoof" Version="9.9.9.9" />
+  <Identity Name="Real.App" Publisher="CN=Real" Version="1.0.0.0" />
+</Package>`;
+    const result = parseAppxManifest(foreign);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.identity.name).toBe("Real.App");
   });
 
-  it("rejects unrecognized namespaces and missing Identity", () => {
-    const wrongNs = `<Package xmlns="https://example.com/not-appx"><Identity Name="A" Publisher="CN=A" Version="1.0.0.0"/></Package>`;
-    const missingId = `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Properties/></Package>`;
-    const missingVer = `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Identity Name="A" Publisher="CN=A"/></Package>`;
-    expect(parseAppxManifest(wrongNs).ok).toBe(false);
-    expect(parseAppxManifest(missingId).ok).toBe(false);
-    expect(parseAppxManifest(missingVer).ok).toBe(false);
+  it("rejects malformed XML and DOCTYPE declarations", () => {
+    const unclosed = parseAppxManifest("<Package>");
+    expect(unclosed.ok).toBe(false);
+    if (!unclosed.ok) {
+      expect(unclosed.error.message).toMatch(/not valid XML/i);
+    }
+
+    const withDoctype = parseAppxManifest(
+      `<!DOCTYPE Package [<!ENTITY x "boom">]><Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"/>`,
+    );
+    expect(withDoctype.ok).toBe(false);
+    if (!withDoctype.ok) {
+      expect(withDoctype.error.message).toMatch(/not valid XML/i);
+    }
+  });
+
+  it("rejects unrecognized namespaces, missing Identity, and incomplete records", () => {
+    const wrongNs = parseAppxManifest(
+      `<Package xmlns="https://example.com/not-appx"><Identity Name="A" Publisher="CN=A" Version="1.0.0.0"/></Package>`,
+    );
+    expect(wrongNs.ok).toBe(false);
+    if (!wrongNs.ok) {
+      expect(wrongNs.error.message).toMatch(/Unrecognized AppxManifest\.xml schema namespace/i);
+    }
+
+    const missingId = parseAppxManifest(
+      `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Properties/></Package>`,
+    );
+    expect(missingId.ok).toBe(false);
+    if (!missingId.ok) {
+      expect(missingId.error.message).toMatch(/missing <Identity>/i);
+    }
+
+    const missingVer = parseAppxManifest(
+      `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Identity Name="A" Publisher="CN=A"/></Package>`,
+    );
+    expect(missingVer.ok).toBe(false);
+    if (!missingVer.ok) {
+      expect(missingVer.error.message).toMatch(/requires Name, Publisher, and Version/i);
+    }
+
+    const incompleteCap = parseAppxManifest(
+      `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Identity Name="A" Publisher="CN=A" Version="1.0.0.0"/><Capabilities><Capability /></Capabilities></Package>`,
+    );
+    expect(incompleteCap.ok).toBe(false);
+    if (!incompleteCap.ok) {
+      expect(incompleteCap.error.message).toMatch(/missing required Name attribute/i);
+    }
   });
 });
