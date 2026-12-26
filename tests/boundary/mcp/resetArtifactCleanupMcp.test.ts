@@ -70,6 +70,59 @@ const fixture = async () => {
   return { root, client, session, before, createClient };
 };
 
+it("retries retained export staging during close without clearing the investigation", async () => {
+  const { root, client, before, createClient } = await fixture();
+  const exportPath = join(root, "published.json");
+  const originalClose = OwnedStagedOutput.prototype.close;
+  let stagingDirectory: string | undefined;
+  let canRelease = false;
+  const cleanup = vi
+    .spyOn(OwnedStagedOutput.prototype, "close")
+    .mockImplementation(async function (this: OwnedStagedOutput) {
+      if (dirname(this.directory) === root) {
+        stagingDirectory ??= this.directory;
+        if (!canRelease)
+          throw new Error("Controlled export staging cleanup refusal");
+      }
+      await originalClose.call(this);
+    });
+  try {
+    const exported = await client.callTool({
+      name: "export_evidence_bundle",
+      arguments: { path: exportPath },
+    });
+    expect(parseMcpToolError(exported).error.code).toBe("cleanup_incomplete");
+    if (stagingDirectory === undefined)
+      throw new Error("Missing owned staging");
+    const closed = await client.callTool({
+      name: "close_binary",
+      arguments: {},
+    });
+    expect(closed.isError).toBe(true);
+    expect(parseMcpToolError(closed).error).toMatchObject({
+      code: "cleanup_incomplete",
+      recovery: { kind: "retry_cleanup", operation: "close_binary" },
+      details: { resources: [stagingDirectory] },
+    });
+    expect(cleanup).toHaveBeenCalledTimes(2);
+    expect(await currentBundle(client)).toEqual(before);
+    await expect(access(stagingDirectory)).resolves.toBeUndefined();
+
+    canRelease = true;
+    await call(client, "close_binary");
+    await expect(access(stagingDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(
+      parseEvidenceBundle(JSON.parse(await readFile(exportPath, "utf8"))),
+    ).toEqual(before);
+    expect(await currentBundle(client)).toEqual(before);
+    expect(createClient).not.toHaveBeenCalled();
+  } finally {
+    cleanup.mockRestore();
+  }
+});
+
 it("drains ordinary exports and refuses reset until their retained artifact owner releases", async () => {
   const { root, client, session, before, createClient } = await fixture();
   const exportPath = join(root, "published.json");

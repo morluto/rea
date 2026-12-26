@@ -142,6 +142,7 @@
 - Stop inventory validation and occurrence counting when an MCP inventory summary is cancelled. The retained inventory stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Retrieve a completed file inventory by Evidence ID when MCP `inspect_artifact` reports that its inspection session could not close. [#740](https://github.com/morluto/rea/issues/740).
+- Retry retained MCP artifact cleanup when closing a binary. If cleanup is still incomplete, the result names the resources and how to retry. Published files and investigation Evidence remain available. [#740](https://github.com/morluto/rea/issues/740).
 - Run the dependent verifier workflows when the shared command runner changes, including the separate JVM source workflow. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run packet, web network, and signal capture verification when their shared fixture helpers change. [#2190](https://github.com/morluto/rea/issues/2190).

@@ -130,8 +130,8 @@ import type { ToolContract } from "../contracts/toolContractTypes.js";
 import { retainedSummaryDelivery } from "./retainedSummaryDelivery.js";
 import {
   CLOSE_RETRY,
-  closeWithProcessResources,
-  resetCleanupRetry,
+  closeWithSessionResources,
+  sessionResourceCleanupRetry,
   type SessionLifecycleOptions,
 } from "./sessionLifecycle.js";
 import {
@@ -613,7 +613,7 @@ const SERVICE_TOOL_BINDINGS = {
   })) satisfies Bind<ProcessSessionCaptureOptions>,
   sessionLifecycle: ((options) => {
     const { session } = options;
-    const close = closeWithProcessResources(options);
+    const close = closeWithSessionResources(options);
     return {
       close_binary: {
         admission: "sdk",
@@ -653,7 +653,10 @@ const SERVICE_TOOL_BINDINGS = {
               : { savePath: input.save_path }),
             overwrite: input.overwrite,
             signal,
-            retryCleanup: resetCleanupRetry(options, "reset_investigation"),
+            retryCleanup: sessionResourceCleanupRetry(
+              options,
+              "reset_investigation",
+            ),
           }),
       },
     };
