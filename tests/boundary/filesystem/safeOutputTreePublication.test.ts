@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, chmod, readFile, readdir, rm } from "node:fs/promises";
+import { access, chmod, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -152,7 +152,6 @@ it
     } finally {
       await chmod(root, 0o700);
       await tree.closeHandles();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );

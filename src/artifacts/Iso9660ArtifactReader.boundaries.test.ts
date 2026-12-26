@@ -2,6 +2,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import {
   DEFAULT_ISO9660_READER_LIMITS,
@@ -31,20 +33,18 @@ const inventory = async (
   expandedBytes?: number,
   limits?: Iso9660ReaderLimits,
 ): Promise<unknown> => {
-  const reader = new Iso9660ArtifactReader(
-    await fixture(bytes),
-    undefined,
-    expandedBytes,
-    limits,
+  const reader = closedAfterTest(
+    new Iso9660ArtifactReader(
+      await fixture(bytes),
+      undefined,
+      expandedBytes,
+      limits,
+    ),
   );
-  try {
-    for await (const _entry of reader.entries()) {
-      /* Exhaust the listing. */
-    }
-    return undefined;
-  } finally {
-    await reader.close();
+  for await (const _entry of reader.entries()) {
+    /* Exhaust the listing. */
   }
+  return undefined;
 };
 
 const image = () =>
@@ -887,6 +887,50 @@ it("reports unknown coverage for bytes after the declared volume space and for a
   );
 });
 
+it("reports nonzero system area bytes as unknown coverage beside the walked tree", async () => {
+  const scan = async (bytes: Buffer) => {
+    const { coverage, limitations, occurrences } =
+      await scanCanonicalArtifactInventory(await fixture(bytes));
+    return {
+      status: coverage.status,
+      limitations,
+      paths: occurrences.map((row) => row.logical_path),
+    };
+  };
+  const { bytes } = image();
+  const plain = await scan(bytes);
+  expect(plain.status).toBe("complete");
+
+  const hybrid = Buffer.from(bytes);
+  hybrid.set([0x33, 0xed, 0x90]);
+  hybrid.set([0x55, 0xaa], 510);
+  hybrid.write("EFI PART", 512, "latin1");
+  const bootCode =
+    "13 nonzero byte(s) in the ISO 9660 system area, the first at offset 0, were not interpreted.";
+  expect(await scan(hybrid)).toEqual({
+    status: "unknown",
+    limitations: [...plain.limitations, bootCode],
+    paths: plain.paths,
+  });
+
+  const appended = await scan(Buffer.concat([hybrid, Buffer.alloc(100)]));
+  expect(appended.status).toBe("unknown");
+  expect(appended.limitations).toEqual([
+    ...plain.limitations,
+    `100 byte(s) after the declared ISO 9660 volume space, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+    bootCode,
+  ]);
+
+  const lastByte = Buffer.from(bytes);
+  lastByte[16 * SECTOR - 1] = 1;
+  expect(await scan(lastByte)).toMatchObject({
+    status: "unknown",
+    limitations: expect.arrayContaining([
+      `1 nonzero byte(s) in the ISO 9660 system area, the first at offset ${String(16 * SECTOR - 1)}, were not interpreted.`,
+    ]),
+  });
+});
+
 it("admits a root extent against the image before charging its directory bytes", async () => {
   const { bytes, layout } = image();
   const at = layout.primaryDescriptor + 156 + 10;
@@ -966,18 +1010,16 @@ it.each([
       controller.abort(reason);
       return Promise.resolve(undefined);
     });
-    const reader = new Iso9660ArtifactReader(await fixture(bytes));
-    try {
-      await expect(
-        (async () => {
-          for await (const _entry of reader.entries(controller.signal)) {
-            /* Exhaust the listing. */
-          }
-        })(),
-      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new Iso9660ArtifactReader(await fixture(bytes)),
+    );
+    await expect(
+      (async () => {
+        for await (const _entry of reader.entries(controller.signal)) {
+          /* Exhaust the listing. */
+        }
+      })(),
+    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
   },
 );
 

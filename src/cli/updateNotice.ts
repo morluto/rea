@@ -52,9 +52,23 @@ export interface AvailableUpdate {
 
 const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
 
-const updateRegistry = (environment: UpdateEnvironment) => {
-  const registry =
-    variable(environment, "npm_config_registry") || DEFAULT_REGISTRY;
+const npmUpdateSettings = ({ variables }: UpdateEnvironment) => {
+  let registry = DEFAULT_REGISTRY;
+  let notify = true;
+  for (const [key, value] of Object.entries(variables)) {
+    if (!value) continue;
+    const name = key.toLowerCase();
+    if (name === "npm_config_registry") registry = value;
+    else if (
+      name === "npm_config_update_notifier" ||
+      name === "npm_config_update-notifier"
+    )
+      notify = value.trim() !== "false";
+  }
+  return { registry, notify };
+};
+
+const updateRegistry = (registry: string) => {
   const base = registry.endsWith("/") ? registry : `${registry}/`;
   return {
     base,
@@ -114,15 +128,6 @@ export const isNewerVersion = (candidate: string, current: string): boolean => {
     return left > right;
   }
   return false;
-};
-
-const notificationsDisabled = (environment: UpdateEnvironment): boolean => {
-  const ci = variable(environment, "CI");
-  return (
-    Boolean(variable(environment, "NO_UPDATE_NOTIFIER")) ||
-    variable(environment, "npm_config_update_notifier") === "false" ||
-    Boolean(ci && ci !== "false")
-  );
 };
 
 const isPackageName = (name: string): boolean =>
@@ -266,12 +271,16 @@ export const availableUpdate = (
   version: string,
   environment: UpdateEnvironment,
 ): AvailableUpdate | undefined => {
-  if (notificationsDisabled(environment)) return undefined;
+  const ci = variable(environment, "CI");
+  if (variable(environment, "NO_UPDATE_NOTIFIER") || (ci && ci !== "false"))
+    return undefined;
+  const { registry, notify } = npmUpdateSettings(environment);
+  if (!notify) return undefined;
   const target = updatePackage(cli, version);
   if (target === undefined) return undefined;
   const file = cacheFile(environment, target.name);
   if (file === undefined) return undefined;
-  const { registryKey } = updateRegistry(environment);
+  const { registryKey } = updateRegistry(registry);
   const cached = readCache(file, registryKey);
   const checkedAt = Date.now();
   if (
@@ -328,7 +337,9 @@ export const refreshUpdateCache = async (
     if (target === undefined) return;
     const file = cacheFile(environment, target.name);
     if (file === undefined) return;
-    const { base, registryKey } = updateRegistry(environment);
+    const { base, registryKey } = updateRegistry(
+      npmUpdateSettings(environment).registry,
+    );
     const response = await fetch(
       new URL(encodeURIComponent(target.name), base),
       {

@@ -28,7 +28,6 @@ import {
   advertiseToolInput,
   type AdvertisedToolPresentation,
 } from "../contracts/advertisedTool.js";
-import type { createCatalogIdentity } from "../contracts/catalog/catalogIdentity.js";
 import {
   hasGuaranteedObjectOutputRoot,
   omitAdvertisedOutputJsonSchema,
@@ -47,7 +46,11 @@ import {
 } from "./ToolResultDelivery.js";
 import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
-import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
+import {
+  DISCOVER_TOOLS,
+  progressiveCatalogIdentity,
+  type CatalogIdentity,
+} from "../contracts/catalog/catalogDiscovery.js";
 import { ProgressiveToolCatalog } from "./ProgressiveToolCatalog.js";
 import type {
   ToolAdmission,
@@ -66,7 +69,7 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
-import type { DisabledToolReason } from "./mcpToolLookupRefusal.js";
+import type { ToolLookupFailure } from "./mcpToolLookupRefusal.js";
 import type {
   AdvertisedToolCatalog,
   AdvertisedToolDescriptor,
@@ -133,7 +136,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   analysisSettings: AnalysisSettings | undefined;
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
   toolAdmission: ToolAdmission | undefined;
-  private identity: ReturnType<typeof createCatalogIdentity> | undefined;
+  private identity: CatalogIdentity | undefined;
+  private progressiveIdentity: CatalogIdentity | undefined;
 
   registerCloseHook(
     close: () => Promise<void>,
@@ -207,10 +211,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     throw new AggregateError(failures, message);
   }
 
-  get catalogIdentity(): ReturnType<typeof createCatalogIdentity> {
+  get catalogIdentity(): CatalogIdentity {
     if (this.identity === undefined)
       throw new Error("MCP catalog identity has not been configured");
-    return this.progressiveCatalog?.identity ?? this.identity;
+    if (this.progressiveCatalog === undefined) return this.identity;
+    return (this.progressiveIdentity ??= progressiveCatalogIdentity(
+      this.identity,
+    ));
   }
 
   enableProgressiveCatalog(): void {
@@ -226,27 +233,30 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
       },
-      this.scopedTool(name, config.inputSchema, (input) =>
-        catalog.discover(input),
+      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
+        catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
       this.registrations,
       adapter,
-      this.catalogIdentity,
-      (change) => {
-        this.catalogChangeDepth++;
-        try {
-          change();
-        } finally {
-          this.catalogChangeDepth--;
-          if (this.catalogChangeDepth === 0 && this.catalogChanged) {
-            this.catalogChanged = false;
-            super.sendToolListChanged();
+      {
+        batchChanges: (change) => {
+          this.catalogChangeDepth++;
+          try {
+            change();
+          } finally {
+            this.catalogChangeDepth--;
+            if (this.catalogChangeDepth === 0 && this.catalogChanged) {
+              this.catalogChanged = false;
+              super.sendToolListChanged();
+            }
           }
-        }
+        },
+        delivery: () => this.delivery,
+        maximumInputElements: this.maximumInputElements,
+        lookupFailure: (name) => this.toolLookupFailure(name),
       },
-      () => this.delivery,
     );
     this.discoveryTool = adapter;
     this.progressiveCatalog = catalog;
@@ -267,13 +277,16 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     registerRetainedEvidenceResource(this, () => ({
       lookup: this.evidenceLookup,
       budgetBytes: this.delivery.resultBudgetBytes,
+      recovery: (evidenceId) =>
+        this.delivery.retainedEvidenceRecovery(evidenceId),
+      listBundle: this.advertisesTool("get_evidence_bundle"),
     }));
   }
 
   attachRuntime(
     recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
     delivery: ToolResultDelivery,
-    identity: ReturnType<typeof createCatalogIdentity>,
+    identity: CatalogIdentity,
   ): void {
     if (
       this.identity !== undefined &&
@@ -281,8 +294,11 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     )
       throw new Error("MCP catalog identity does not match runtime");
     this.recordEvidence = recordEvidence;
-    this.delivery = delivery;
+    this.delivery = delivery.withMaximumInputElements(
+      this.maximumInputElements,
+    );
     this.identity = identity;
+    this.progressiveIdentity = undefined;
   }
 
   protected promptCompletion: PromptCompletionSource | undefined;
@@ -317,7 +333,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     outputSchemaProfile:
       | McpOutputSchemaProfile
       | "recorded" = resolveMcpOutputSchemaProfile(undefined),
-    identity?: ReturnType<typeof createCatalogIdentity>,
+    identity?: CatalogIdentity,
     private readonly toolScope?: {
       readonly families: ReadonlySet<string> | undefined;
       readonly familyForTool: (name: string) => ToolFamilyId | undefined;
@@ -329,6 +345,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       options.maxToolInputElements ?? DEFAULT_MCP_MAX_INPUT_ELEMENTS;
     super(info, { ...options, maxToolInputElements: maximumInputElements });
     this.maximumInputElements = maximumInputElements;
+    this.delivery = delivery.withMaximumInputElements(maximumInputElements);
     this.presentation = advertisedToolPresentation(
       outputSchemaProfile,
       compactPresentation,
@@ -394,7 +411,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     const registration = toolInputRegistration(schema);
     if (registration?.canReferenceEvidence === true)
       this.registerEvidenceReferenceAlternative(name);
-    const pageable = this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION);
+    const advertisesViewReader = this.advertisesTool(
+      INSPECT_ANALYSIS_VIEW_OPERATION,
+    );
     const isViewReaderEnabled = () =>
       this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)?.enabled === true;
     return async (input, original) => {
@@ -417,7 +436,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           context.mcpReq.signal.throwIfAborted();
           const selection = {
             detail: isRecord(input) ? input.detail : undefined,
-            pageable,
+            pageable:
+              advertisesViewReader && this.delivery.canPageRetainedEvidence,
             isViewReaderEnabled,
             record: this.recordEvidence,
           };
@@ -582,13 +602,23 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     );
   }
 
-  private disabledToolReason(name: string): DisabledToolReason | undefined {
+  private toolLookupFailure(name: string): ToolLookupFailure | undefined {
+    const tool =
+      this.registrations.get(name) ??
+      (name === DISCOVER_TOOLS.name ? this.discoveryTool : undefined);
+    if (tool === undefined)
+      return this.registrations.size === 0 && this.discoveryTool === undefined
+        ? undefined
+        : { kind: "unknown" };
+    if (tool.enabled) return undefined;
     if (this.discoveryAvailable() && this.progressiveCatalog?.isUnloaded(name))
       return { kind: "unloaded" };
-    if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
-    return family !== undefined && !this.advertisesFamily(family)
-      ? { kind: "excluded", family }
+    const selected = this.advertisedToolFamilies;
+    return family !== undefined &&
+      selected !== undefined &&
+      !this.advertisesFamily(family)
+      ? { kind: "excluded", family, selected }
       : undefined;
   }
 
@@ -618,11 +648,19 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.withAdmittedAnalysis,
         this.presentation.output,
         this.maximumInputElements,
-        this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
-          disabledReason: (name) => this.disabledToolReason(name),
+          lookupFailure: (name) => this.toolLookupFailure(name),
+          canReferenceEvidence: (name) =>
+            this.evidenceReferenceAlternatives.has(name),
+          importAvailability: () => {
+            const name = "import_evidence_bundle";
+            if (this.registrations.get(name)?.enabled === true) return "loaded";
+            return this.toolLookupFailure(name)?.kind === "unloaded"
+              ? "unloaded"
+              : undefined;
+          },
         },
       ),
     );

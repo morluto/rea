@@ -5,6 +5,8 @@ import { finished } from "node:stream/promises";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
@@ -60,14 +62,12 @@ it("refuses a header layout change between eraseblocks", async () => {
     twoVolumeUbiImage().subarray(0, 4096),
     ubiImage([{ kind: "free" }], { vidHeaderOffset: 512, dataOffset: 1024 }),
   ]);
-  const reader = new UbiImageArtifactReader(await fixture(image));
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(await fixture(image)),
+  );
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "malformed",
+  });
 });
 
 it("refuses an eraseblock size measured across a skipped eraseblock", async () => {
@@ -113,14 +113,12 @@ it("refuses an eraseblock size that also fits with erased eraseblocks between", 
 });
 
 it("reads an eraseblock size whose volume table padding rules out a smaller one", async () => {
-  const reader = new UbiImageArtifactReader(
-    await fixture(ubiImageWithLayoutPadding(10_240, 4096)),
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(
+      await fixture(ubiImageWithLayoutPadding(10_240, 4096)),
+    ),
   );
-  try {
-    expect(await collectEntries(reader)).toHaveLength(1);
-  } finally {
-    await reader.close();
-  }
+  expect(await collectEntries(reader)).toHaveLength(1);
 });
 
 it("refuses two copies of one LEB that share a sequence number", async () => {
@@ -145,26 +143,24 @@ it("reads eraseblocks whose image sequence is zero alongside a nonzero one", asy
     { id: 0, name: "rootfs", type: "dynamic" as const, reservedPebs: 1 },
   ];
   const [layout0, layout1] = ubiLayoutPebs(records);
-  const reader = new UbiImageArtifactReader(
-    await fixture(
-      Buffer.concat([
-        ubiImage([layout0!, { kind: "free" }], { imageSeq: 0 }),
-        ubiImage([layout1!]),
-      ]),
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(
+      await fixture(
+        Buffer.concat([
+          ubiImage([layout0!, { kind: "free" }], { imageSeq: 0 }),
+          ubiImage([layout1!]),
+        ]),
+      ),
     ),
   );
-  try {
-    expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
-      "volumes/rootfs",
-    ]);
-    expect(reader.formatMetadata()).toMatchObject({
-      peb_size: 2048,
-      peb_count: 3,
-      image_seq: 0x1234_5678,
-    });
-  } finally {
-    await reader.close();
-  }
+  expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
+    "volumes/rootfs",
+  ]);
+  expect(reader.formatMetadata()).toMatchObject({
+    peb_size: 2048,
+    peb_count: 3,
+    image_seq: 0x1234_5678,
+  });
 });
 
 it("stops the eraseblock search at the default admission limit", async () => {
@@ -319,31 +315,29 @@ it.each([undefined, 7])(
     } finally {
       await low.close();
     }
-    const raised = new UbiImageArtifactReader(path, undefined, {
-      eraseblock_bytes: wide.pebSize,
-      eraseblock_count: UBI_MAX_PEBS,
+    const raised = closedAfterTest(
+      new UbiImageArtifactReader(path, undefined, {
+        eraseblock_bytes: wide.pebSize,
+        eraseblock_count: UBI_MAX_PEBS,
+      }),
+    );
+    const listed = await collectEntries(raised);
+    expect(listed.map((entry) => entry.path)).toEqual([
+      "volumes/rootfs",
+      "volumes/kernel",
+    ]);
+    expect(raised.formatMetadata()).toMatchObject({
+      peb_size: wide.pebSize,
+      peb_count: 4,
     });
-    try {
-      const listed = await collectEntries(raised);
-      expect(listed.map((entry) => entry.path)).toEqual([
-        "volumes/rootfs",
-        "volumes/kernel",
-      ]);
-      expect(raised.formatMetadata()).toMatchObject({
-        peb_size: wide.pebSize,
-        peb_count: 4,
-      });
-      const rootfs = listed.find((entry) => entry.path === "volumes/rootfs")!;
-      const kernel = listed.find((entry) => entry.path === "volumes/kernel")!;
-      expect((await buffer(await raised.open(rootfs))).equals(rootfsData)).toBe(
-        true,
-      );
-      expect((await buffer(await raised.open(kernel))).equals(kernelData)).toBe(
-        true,
-      );
-    } finally {
-      await raised.close();
-    }
+    const rootfs = listed.find((entry) => entry.path === "volumes/rootfs")!;
+    const kernel = listed.find((entry) => entry.path === "volumes/kernel")!;
+    expect((await buffer(await raised.open(rootfs))).equals(rootfsData)).toBe(
+      true,
+    );
+    expect((await buffer(await raised.open(kernel))).equals(kernelData)).toBe(
+      true,
+    );
   },
 );
 
@@ -384,25 +378,21 @@ it("reads no VID header past the eraseblock admission limit", async () => {
 it("names the eraseblock count admission limit and exact required count", async () => {
   const path = await fixture(ubiImage([{ kind: "free" }, { kind: "free" }]));
   await truncate(path, 2048 * (UBI_MAX_PEBS + 1));
-  const reader = new UbiImageArtifactReader(path);
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "capacity",
-      readerLimit: {
-        parameter: "artifact_limits.ubi_image.eraseblock_count",
-        effective_value: UBI_MAX_PEBS,
-        unit: "count",
-        minimum: 1,
-        maximum: 1_048_576,
-        required_value: UBI_MAX_PEBS + 1,
-        can_increase: true,
-        update_mode: "parameter",
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new UbiImageArtifactReader(path));
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    readerLimit: {
+      parameter: "artifact_limits.ubi_image.eraseblock_count",
+      effective_value: UBI_MAX_PEBS,
+      unit: "count",
+      minimum: 1,
+      maximum: 1_048_576,
+      required_value: UBI_MAX_PEBS + 1,
+      can_increase: true,
+      update_mode: "parameter",
+    },
+  });
 });
 
 it("recovers a valid image after raising eraseblock_count from a lower limit", async () => {
@@ -427,18 +417,16 @@ it("recovers a valid image after raising eraseblock_count from a lower limit", a
   } finally {
     await low.close();
   }
-  const raised = new UbiImageArtifactReader(path, undefined, {
-    eraseblock_bytes: UBI_MAX_PEB_BYTES,
-    eraseblock_count: pebCount,
-  });
-  try {
-    expect((await collectEntries(raised)).map((entry) => entry.path)).toEqual([
-      "volumes/kernel",
-      "volumes/rootfs",
-    ]);
-  } finally {
-    await raised.close();
-  }
+  const raised = closedAfterTest(
+    new UbiImageArtifactReader(path, undefined, {
+      eraseblock_bytes: UBI_MAX_PEB_BYTES,
+      eraseblock_count: pebCount,
+    }),
+  );
+  expect((await collectEntries(raised)).map((entry) => entry.path)).toEqual([
+    "volumes/kernel",
+    "volumes/rootfs",
+  ]);
 });
 
 it("preserves cancellation while streaming a volume", async () => {
@@ -642,17 +630,15 @@ it("reads a static volume whose payload holds EC headers no smaller LEB could ho
       usedEbs: 6,
     };
   });
-  const reader = new UbiImageArtifactReader(
-    await fixture(ubiImage([...ubiLayoutPebs(records, wide), ...lebs], wide)),
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(
+      await fixture(ubiImage([...ubiLayoutPebs(records, wide), ...lebs], wide)),
+    ),
   );
-  try {
-    const [volume] = await collectEntries(reader);
-    expect(volume).toMatchObject({ declaredSize: 6 * lebBytes });
-    const bytes = await buffer(await reader.open(volume!));
-    expect(bytes.equals(Buffer.concat(lebs.map((leb) => leb.data)))).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const [volume] = await collectEntries(reader);
+  expect(volume).toMatchObject({ declaredSize: 6 * lebBytes });
+  const bytes = await buffer(await reader.open(volume!));
+  expect(bytes.equals(Buffer.concat(lebs.map((leb) => leb.data)))).toBe(true);
 });
 
 it("reads past nested EC headers no eraseblock could begin at", async () => {
@@ -668,41 +654,39 @@ it("reads past nested EC headers no eraseblock could begin at", async () => {
     .copy(kernel, 64 * 1024 - wide.dataOffset);
   const rootfs = Buffer.alloc(lebBytes, 0x52);
   ubiImage([{ kind: "free" }, { kind: "free" }]).copy(rootfs, 0);
-  const reader = new UbiImageArtifactReader(
-    await fixture(
-      ubiImage(
-        [
-          {
-            kind: "leb",
-            volId: 0,
-            lnum: 0,
-            data: kernel,
-            sqnum: 2n,
-            volType: "static",
-            usedEbs: 1,
-          },
-          ...ubiLayoutPebs(records, wide),
-          { kind: "leb", volId: 1, lnum: 0, data: rootfs, sqnum: 3n },
-        ],
-        wide,
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(
+      await fixture(
+        ubiImage(
+          [
+            {
+              kind: "leb",
+              volId: 0,
+              lnum: 0,
+              data: kernel,
+              sqnum: 2n,
+              volType: "static",
+              usedEbs: 1,
+            },
+            ...ubiLayoutPebs(records, wide),
+            { kind: "leb", volId: 1, lnum: 0, data: rootfs, sqnum: 3n },
+          ],
+          wide,
+        ),
       ),
     ),
   );
-  try {
-    const volumes = await collectEntries(reader);
-    expect(volumes).toMatchObject([
-      { declaredSize: lebBytes },
-      { declaredSize: lebBytes },
-    ]);
-    expect((await buffer(await reader.open(volumes[0]!))).equals(kernel)).toBe(
-      true,
-    );
-    expect((await buffer(await reader.open(volumes[1]!))).equals(rootfs)).toBe(
-      true,
-    );
-  } finally {
-    await reader.close();
-  }
+  const volumes = await collectEntries(reader);
+  expect(volumes).toMatchObject([
+    { declaredSize: lebBytes },
+    { declaredSize: lebBytes },
+  ]);
+  expect((await buffer(await reader.open(volumes[0]!))).equals(kernel)).toBe(
+    true,
+  );
+  expect((await buffer(await reader.open(volumes[1]!))).equals(rootfs)).toBe(
+    true,
+  );
 });
 
 it("reads a first dynamic LEB holding a nested image", async () => {
@@ -714,29 +698,27 @@ it("reads a first dynamic LEB holding a nested image", async () => {
   const first = Buffer.alloc(lebBytes, 0x52);
   ubiImage([{ kind: "free" }, { kind: "free" }]).copy(first, 0);
   const second = Buffer.alloc(lebBytes, 0x53);
-  const reader = new UbiImageArtifactReader(
-    await fixture(
-      ubiImage(
-        [
-          { kind: "leb", volId: 0, lnum: 0, data: first, sqnum: 2n },
-          ...ubiLayoutPebs(records, wide),
-          { kind: "leb", volId: 0, lnum: 1, data: second, sqnum: 3n },
-        ],
-        wide,
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(
+      await fixture(
+        ubiImage(
+          [
+            { kind: "leb", volId: 0, lnum: 0, data: first, sqnum: 2n },
+            ...ubiLayoutPebs(records, wide),
+            { kind: "leb", volId: 0, lnum: 1, data: second, sqnum: 3n },
+          ],
+          wide,
+        ),
       ),
     ),
   );
-  try {
-    const volumes = await collectEntries(reader);
-    expect(volumes).toMatchObject([{ declaredSize: 2 * lebBytes }]);
-    expect(
-      (await buffer(await reader.open(volumes[0]!))).equals(
-        Buffer.concat([first, second]),
-      ),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const volumes = await collectEntries(reader);
+  expect(volumes).toMatchObject([{ declaredSize: 2 * lebBytes }]);
+  expect(
+    (await buffer(await reader.open(volumes[0]!))).equals(
+      Buffer.concat([first, second]),
+    ),
+  ).toBe(true);
 });
 
 it("retries past a dividing 64 KiB EC header in a dynamic first LEB when the volume table rules out smaller sizes", async () => {
@@ -767,22 +749,20 @@ it("retries past a dividing 64 KiB EC header in a dynamic first LEB when the vol
   };
   const bytes = ubiImage([rootfsLeb, ...ubiLayoutPebs(records, wide)], wide);
   expect(bytes.length % (64 * 1024)).toBe(0);
-  const reader = new UbiImageArtifactReader(await fixture(bytes));
-  try {
-    const volumes = await collectEntries(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      peb_size: 131_072,
-      peb_count: 3,
-    });
-    expect(volumes).toMatchObject([
-      { path: "volumes/rootfs", declaredSize: 122_880 },
-    ]);
-    const reconstructed = await buffer(await reader.open(volumes[0]!));
-    expect(reconstructed.length).toBe(122_880);
-    expect(reconstructed.equals(rootfsData)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(await fixture(bytes)),
+  );
+  const volumes = await collectEntries(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    peb_size: 131_072,
+    peb_count: 3,
+  });
+  expect(volumes).toMatchObject([
+    { path: "volumes/rootfs", declaredSize: 122_880 },
+  ]);
+  const reconstructed = await buffer(await reader.open(volumes[0]!));
+  expect(reconstructed.length).toBe(122_880);
+  expect(reconstructed.equals(rootfsData)).toBe(true);
 });
 
 it.each([undefined, 7])(
@@ -792,25 +772,23 @@ it.each([undefined, 7])(
       ubiImageWithStaticGeometryEvidence(imageSeq);
     const lebBytes = wide.pebSize - wide.dataOffset;
     expect(bytes.length).toBe(4 * wide.pebSize);
-    const reader = new UbiImageArtifactReader(await fixture(bytes));
-    try {
-      const volumes = await collectEntries(reader);
-      expect(reader.formatMetadata()).toMatchObject({
-        peb_size: 131_072,
-        peb_count: 4,
-        corrupt_peb_count: 0,
-      });
-      expect(volumes).toMatchObject([
-        { path: "volumes/rootfs", declaredSize: lebBytes },
-        { path: "volumes/kernel", declaredSize: lebBytes },
-      ]);
-      const rootfs = await buffer(await reader.open(volumes[0]!));
-      expect(rootfs.equals(rootfsData)).toBe(true);
-      const kernel = await buffer(await reader.open(volumes[1]!));
-      expect(kernel.equals(kernelData)).toBe(true);
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new UbiImageArtifactReader(await fixture(bytes)),
+    );
+    const volumes = await collectEntries(reader);
+    expect(reader.formatMetadata()).toMatchObject({
+      peb_size: 131_072,
+      peb_count: 4,
+      corrupt_peb_count: 0,
+    });
+    expect(volumes).toMatchObject([
+      { path: "volumes/rootfs", declaredSize: lebBytes },
+      { path: "volumes/kernel", declaredSize: lebBytes },
+    ]);
+    const rootfs = await buffer(await reader.open(volumes[0]!));
+    expect(rootfs.equals(rootfsData)).toBe(true);
+    const kernel = await buffer(await reader.open(volumes[1]!));
+    expect(kernel.equals(kernelData)).toBe(true);
   },
 );
 
@@ -874,24 +852,22 @@ it("reads a dynamic first LEB holding a nested mapped image with matching header
     ],
     wide,
   );
-  const reader = new UbiImageArtifactReader(await fixture(bytes));
-  try {
-    const volumes = await collectEntries(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      peb_size: wide.pebSize,
-      peb_count: 4,
-    });
-    expect(volumes).toMatchObject([
-      { path: "volumes/rootfs", declaredSize: 2 * lebBytes },
-    ]);
-    expect(
-      (await buffer(await reader.open(volumes[0]!))).equals(
-        Buffer.concat([first, second]),
-      ),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(await fixture(bytes)),
+  );
+  const volumes = await collectEntries(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    peb_size: wide.pebSize,
+    peb_count: 4,
+  });
+  expect(volumes).toMatchObject([
+    { path: "volumes/rootfs", declaredSize: 2 * lebBytes },
+  ]);
+  expect(
+    (await buffer(await reader.open(volumes[0]!))).equals(
+      Buffer.concat([first, second]),
+    ),
+  ).toBe(true);
 });
 
 it("counts a corrupt oversized data_pad on PEB 0 instead of skipping the real PEB boundary", async () => {
@@ -924,20 +900,18 @@ it("counts a corrupt oversized data_pad on PEB 0 instead of skipping the real PE
     ],
     wide,
   );
-  const reader = new UbiImageArtifactReader(await fixture(bytes));
-  try {
-    const volumes = await collectEntries(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      peb_size: wide.pebSize,
-      peb_count: 4,
-      corrupt_peb_count: 1,
-    });
-    expect(volumes).toMatchObject([
-      { path: "volumes/config", declaredSize: configData.length },
-    ]);
-    const extracted = await buffer(await reader.open(volumes[0]!));
-    expect(extracted.equals(configData)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new UbiImageArtifactReader(await fixture(bytes)),
+  );
+  const volumes = await collectEntries(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    peb_size: wide.pebSize,
+    peb_count: 4,
+    corrupt_peb_count: 1,
+  });
+  expect(volumes).toMatchObject([
+    { path: "volumes/config", declaredSize: configData.length },
+  ]);
+  const extracted = await buffer(await reader.open(volumes[0]!));
+  expect(extracted.equals(configData)).toBe(true);
 });

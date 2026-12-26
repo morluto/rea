@@ -26,7 +26,6 @@ import {
 } from "./ArtifactComparisonEvidence.js";
 import {
   executeArtifactPathInspection,
-  retainedInArtifactScope,
   type ArtifactPathInspectionDependencies,
 } from "./ArtifactPathInspection.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -319,7 +318,7 @@ it("retries retained cleanup before starting later path inspections and blocks w
   const dir = join(base, "dir");
   await build(dir, ["a.txt"]);
   const scope = new ArtifactResourceScope();
-  const retained = retainedInArtifactScope(scope);
+  const retained = scope.forCloseOwners();
   let closeAttempts = 0;
   let allowClose = false;
   let inspectCalls = 0;

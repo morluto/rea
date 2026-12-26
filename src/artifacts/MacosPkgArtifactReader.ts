@@ -1,3 +1,7 @@
+import {
+  artifactIntegrityClaimSchema,
+  type ArtifactIntegrityClaim,
+} from "../domain/artifactIntegrity.js";
 import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
@@ -82,6 +86,7 @@ import {
   heapRangeRefusal,
   parseXarTocXml,
   xarRecordCarriesData,
+  type XarChecksumRecord,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -114,6 +119,14 @@ const xarEntryMetadata = (
   gid: null,
   symlink_target: file.link,
 });
+
+const xarIntegrityClaim = (
+  checksum: XarChecksumRecord | null,
+): ArtifactIntegrityClaim | null =>
+  artifactIntegrityClaimSchema.safeParse({
+    algorithm: checksum?.algorithm,
+    digest: checksum?.value,
+  }).data ?? null;
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -243,7 +256,15 @@ const refusalFromParse = (
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
-  return { code, message: error.message, path };
+  const refusal = { code, message: error.message, path };
+  const { failure } = error;
+  if (failure.kind !== "truncated" || failure.extent === undefined)
+    return refusal;
+  return {
+    ...refusal,
+    ...(failure.offset === undefined ? {} : { offset: failure.offset }),
+    extent: failure.extent,
+  };
 };
 
 const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
@@ -482,14 +503,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         { field: "magic" },
       );
     metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
-    if (prefix.length < XAR_HEADER_MIN_BYTES) {
-      metadata.refusals.push({
-        code: "truncated-header",
-        message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
-        path: null,
-      });
-      return finishUnknown(metadata.refusals[0]!.message);
-    }
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));
@@ -741,7 +754,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       encrypted: false,
       byteOffset: heapStart + data.offset,
       byteLength: data.length,
-      declaredIntegrity: null,
+      declaredIntegrity: xarIntegrityClaim(data.extractedChecksum),
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,

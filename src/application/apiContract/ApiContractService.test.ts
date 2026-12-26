@@ -20,6 +20,7 @@ import { parseEvidence } from "../../domain/evidence.js";
 import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../domain/analysisView/analysisViewErrors.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import * as json from "../Utf8JsonInput.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
 import * as readOwner from "./ApiContractRead.js";
 import * as parser from "../../domain/apiContract/parseApiContract.js";
@@ -458,28 +459,23 @@ it.each([
   },
 );
 
-it("cancels a cooperative document traversal after the actual verified file read", async () => {
-  const paths = Object.fromEntries(
-    Array.from({ length: 3000 }, (_, index) => [
-      `/items/${index}`,
-      { get: { operationId: String(index) } },
-    ]),
-  );
+it("retains the snapshot and opaque reason when already cancelled before decoding", async () => {
   const bytes = JSON.stringify({
     openapi: "3.1.2",
     info: { title: "Cancellation", version: "1" },
-    paths,
+    paths: { "/items": { get: { operationId: "listItems" } } },
   });
   const { path } = await inputFile(bytes);
   const controller = new AbortController();
   const reason = { stage: "after-source-read" };
+  const decode = vi.spyOn(json, "parseUtf8Json");
   const realRead = readOwner.readApiContract;
   const scheduled = vi
     .spyOn(readOwner, "readApiContract")
     .mockImplementationOnce(async (...args) => {
       const loaded = await realRead(...args);
       expect(loaded.ok).toBe(true);
-      setImmediate(() => controller.abort(reason));
+      controller.abort(reason);
       return loaded;
     });
   const resources = new ArtifactResourceScope();
@@ -498,8 +494,10 @@ it("cancels a cooperative document traversal after the actual verified file read
         sha256: createHash("sha256").update(bytes).digest("hex"),
       });
     }
+    expect(decode).not.toHaveBeenCalled();
     expect(await readFile(path, "utf8")).toBe(bytes);
   } finally {
+    decode.mockRestore();
     scheduled.mockRestore();
     await resources.close();
   }

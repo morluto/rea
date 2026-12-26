@@ -5,6 +5,7 @@ import {
   type AndroidSuperImageReaderLimits,
 } from "../artifactReaderLimits.js";
 import { readUint32At } from "../binaryContainer.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
 import type { AndroidSuperImageMetadata } from "../formatMetadata/androidSuperImageMetadata.js";
 import {
   ANDROID_SUPER_FORMAT,
@@ -74,6 +75,7 @@ export const hasAndroidSuperGeometry = (
 
 const LEGACY_HEADER_BYTES = 128;
 const EXPANDED_HEADER_BYTES = 256;
+const HEADER_RESERVED_OFFSET = LEGACY_HEADER_BYTES + 4;
 const SHA256_BYTES = 32;
 
 type ReadRange = (offset: number, length: number) => Promise<Buffer>;
@@ -147,6 +149,18 @@ const checkRange = (
         },
       },
     );
+};
+
+const nonzeroBytes = (
+  bytes: Buffer,
+  offset: number,
+  region: string,
+): string | undefined => {
+  const counts = new NonzeroByteCounts();
+  counts.observe(bytes, offset);
+  const { firstNonzero: first, nonzeroBytes: count } = counts;
+  if (first === undefined) return undefined;
+  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(first)}, were not interpreted.`;
 };
 
 const readGeometry = async (
@@ -290,8 +304,17 @@ const readCopy = async (
     group_count: descriptors.groups.count,
     block_device_count: descriptors.block_devices.count,
   };
+  const reserved =
+    minor === 2
+      ? nonzeroBytes(
+          header.subarray(HEADER_RESERVED_OFFSET),
+          offset + HEADER_RESERVED_OFFSET,
+          "metadata header reserved bytes",
+        )
+      : undefined;
   return {
     copy,
+    reserved,
     ...readSuperPartitions(
       bytes,
       tablesOffset,
@@ -484,14 +507,21 @@ export const readAndroidSuperImage = async (
     let templateEnd: number | undefined;
     let recordLimit: ParseFailureError | undefined;
     const partitions: SuperPartition[] = [];
+    const selectCopy = (selected: Awaited<ReturnType<typeof readAt>>) => {
+      copies.push(selected.copy);
+      partitions.push(...selected.partitions);
+      if (selected.reserved !== undefined) {
+        coverage = "unknown";
+        limitations.push(selected.reserved);
+      }
+    };
     if (template) {
       const parsed = await readAt({
         slot: null,
         copy: "template",
         metadata_offset: GEOMETRY_BLOCK,
       });
-      copies.push(parsed.copy);
-      partitions.push(...parsed.partitions);
+      selectCopy(parsed);
       templateEnd =
         parsed.copy.metadata_offset +
         parsed.copy.header_size +
@@ -545,8 +575,7 @@ export const readAndroidSuperImage = async (
             `Used backup Android super slot ${String(slot)} metadata after ${result.primaryFailure.detail}.`,
           );
         }
-        copies.push(result.value.copy);
-        partitions.push(...result.value.partitions);
+        selectCopy(result.value);
         superDeviceSizes.push(result.value.superDeviceBytes);
       }
       const firstFailure = failedCopies[0];
@@ -573,6 +602,15 @@ export const readAndroidSuperImage = async (
       limitations.push(
         "Some Android super linear extents extend beyond the captured image.",
       );
+    const reservedArea = template
+      ? undefined
+      : nonzeroBytes(await read(0, PRIMARY_GEOMETRY), 0, "reserved area");
+    const paddingOffset = geometry.offset + GEOMETRY_SIZE;
+    const geometryPadding = nonzeroBytes(
+      await read(paddingOffset, GEOMETRY_BLOCK - GEOMETRY_SIZE),
+      paddingOffset,
+      "geometry padding",
+    );
     const deviceTail =
       templateEnd === undefined
         ? unexaminedDeviceTail(fileSize, superDeviceSizes)
@@ -581,9 +619,10 @@ export const readAndroidSuperImage = async (
             BigInt(templateEnd),
             `${String(templateEnd)}-byte Android super template metadata`,
           );
-    if (deviceTail !== undefined) {
+    for (const limitation of [reservedArea, geometryPadding, deviceTail]) {
+      if (limitation === undefined) continue;
       coverage = "unknown";
-      limitations.push(deviceTail);
+      limitations.push(limitation);
     }
     const inventory: Inventory = {
       metadata: {

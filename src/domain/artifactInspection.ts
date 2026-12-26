@@ -11,6 +11,7 @@ import {
   artifactIntegrityPairOf,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactSha1PairSchema,
 } from "./artifactIntegrity.js";
 import { z } from "zod";
 import { basename } from "node:path";
@@ -78,6 +79,7 @@ const inspectionContradictionBaseSchema = z.strictObject({
 const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactSha256PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);
@@ -746,7 +748,9 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "sqlite",
     "evtx",
     "nettrace",
+    "windows-minidump",
     "python-pyc",
+    "delphi-map",
   ];
 
 const directoryProbes = (
@@ -881,6 +885,11 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
   },
+  "windows-minidump": {
+    operation: "inspect_windows_minidump",
+    rationale:
+      "List recorded threads, exception details, module names and present memory ranges from this saved dump.",
+  },
   uefi: {
     operation: "inspect_uefi_firmware",
     rationale:
@@ -905,6 +914,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_python_pyc",
     rationale:
       "Decode the pyc header and marshalled code objects without importing or running them.",
+  },
+  "delphi-map": {
+    operation: "inspect_delphi_map",
+    rationale:
+      "Look up recorded public symbols, source lines, and detailed segments by MAP coordinate.",
   },
   devicetree: {
     operation: "inspect_devicetree",

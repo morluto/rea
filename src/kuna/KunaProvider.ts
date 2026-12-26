@@ -53,6 +53,11 @@ import { KunaRunSlots } from "./KunaRunSlots.js";
 import { KunaSessionClient } from "./KunaSessionClient.js";
 import { kunaExternalSpecParameter } from "./KunaSpecIdentity.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
+import {
+  KUNA_FUNCTION_BOUNDS_VERSION,
+  kunaAcceptsFunctionBounds,
+  kunaFunctionBoundsParameter,
+} from "./KunaFunctionBounds.js";
 
 const KUNA_ARCHITECTURE_LABELS = {
   x86: null,
@@ -75,6 +80,7 @@ const kunaArchitectureLabels = new Intl.ListFormat("en-GB").format(
 );
 
 export class KunaProvider implements AnalysisProviderCandidate {
+  readonly acceptsFunctionBounds = true;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #deadline: RegexMatchingDeadline;
   readonly #heapRequest: RegexWorkerHeapRequest;
@@ -186,7 +192,7 @@ export class KunaProvider implements AnalysisProviderCandidate {
   }
 
   async resolveAnalysisProfile(
-    _target: BinaryTarget,
+    target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
   ) {
     if (options?.signal?.aborted === true)
@@ -229,6 +235,20 @@ export class KunaProvider implements AnalysisProviderCandidate {
         kunaResources.readinessError("open_binary", installation.error),
       );
     const { value } = installation;
+    const { functionBounds } = target;
+    if (
+      functionBounds !== undefined &&
+      !kunaAcceptsFunctionBounds(value.version)
+    )
+      return err(
+        kunaUnavailable(
+          "open_binary",
+          `Kuna ${value.version} cannot take a function map; function_bounds_path needs Kuna ${KUNA_FUNCTION_BOUNDS_VERSION} or later.`,
+          {
+            remediationAction: `Ask the person to point REA_KUNA_COMMAND at Kuna ${KUNA_FUNCTION_BOUNDS_VERSION} or later and restart REA, or open the target without function_bounds_path.`,
+          },
+        ),
+      );
     const externalSpecs = kunaExternalSpecParameter(
       value.externalSpecIdentities,
     );
@@ -279,6 +299,9 @@ export class KunaProvider implements AnalysisProviderCandidate {
           ...(externalSpecs === undefined
             ? {}
             : { external_specs: externalSpecs }),
+          ...(functionBounds === undefined
+            ? {}
+            : { function_bounds: kunaFunctionBoundsParameter(functionBounds) }),
         },
       ),
     });

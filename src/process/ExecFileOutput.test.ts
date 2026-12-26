@@ -73,6 +73,7 @@ it.each([undefined, "SIGTERM"] as const)(
       { timeout: 2_000, ...(stopSignal === undefined ? {} : { stopSignal }) },
     );
     expect(result.stdout).toBe("input closed");
+    expect(result).not.toHaveProperty("completedPid");
   },
 );
 
@@ -85,6 +86,21 @@ it("rejects a lifetime pipe without a stoppable command", async () => {
 });
 
 describe("execFileOutput", () => {
+  it.each([undefined, "SIGTERM"] as const)(
+    "reports the completed child's own PID on request with stop signal %s",
+    async (stopSignal) => {
+      const result = await execFileOutput(
+        process.execPath,
+        ["-e", "process.stdout.write(String(process.pid))"],
+        {
+          includeCompletedPid: true,
+          ...(stopSignal === undefined ? {} : { stopSignal }),
+        },
+      );
+      expect(result.completedPid).toBe(Number(result.stdout));
+    },
+  );
+
   it("ignores non-Error and incomplete failure metadata", () => {
     expect(execFileOutputFailure("failure")).toBeUndefined();
     expect(execFileOutputFailure(new Error("failure"))).toBeUndefined();

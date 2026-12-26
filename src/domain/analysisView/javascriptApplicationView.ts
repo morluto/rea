@@ -26,8 +26,8 @@ import {
 import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
 import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import {
-  projectJavaScriptFactGroups,
-  projectJavaScriptFacts,
+  projectJavaScriptFactGroupSteps,
+  projectJavaScriptFactSteps,
   javascriptFactGroupsViewRequestSchema,
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
@@ -470,6 +470,22 @@ export const projectJavaScriptApplicationView = (
   analysis: JavaScriptApplicationAnalysisResult,
   admitted: AdmittedView,
 ) => {
+  const steps = projectJavaScriptApplicationViewSteps(
+    parent,
+    analysis,
+    admitted,
+  );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export function* projectJavaScriptApplicationViewSteps(
+  parent: AnalysisViewParent,
+  analysis: JavaScriptApplicationAnalysisResult,
+  admitted: AdmittedView,
+  cooperative = false,
+) {
   const view = ownedView<
     | SummaryAnalysisView
     | ItemAnalysisView
@@ -527,20 +543,22 @@ export const projectJavaScriptApplicationView = (
     return view.kind === "javascript-fact-groups"
       ? page(
           view,
-          projectJavaScriptFactGroups(
+          yield* projectJavaScriptFactGroupSteps(
             analysis.graph.nodes,
             view,
             cacheKey,
             envelope,
+            cooperative,
           ),
         )
       : page(
           view,
-          projectJavaScriptFacts(
+          yield* projectJavaScriptFactSteps(
             analysis.graph.nodes,
             view,
             cacheKey,
             envelope,
+            cooperative,
           ),
         );
   }
@@ -648,4 +666,4 @@ export const projectJavaScriptApplicationView = (
     coverage: pageCoverage(view.offset, items.length, total),
     ...shared,
   });
-};
+}

@@ -16,6 +16,7 @@ import { parseBinaryTarget } from "../BinaryTargetResolver.js";
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import { BinarySession } from "./BinarySession.js";
+import { combineBundleResourceClients } from "./BundleResourceSession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import { bundleResourceRootSchema } from "../../domain/apple/bundleResourceRoot.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -848,6 +849,62 @@ it.each([false, true])(
     expect(opened.error.cleanupPrimary).toBe(primary);
   },
 );
+
+it("retries rejected bundle child closes without re-closing a released peer", async () => {
+  const root = await bundleRoot("rea-bundle-child-cleanup-");
+  const attempts = { artifact: 0, native: 0 };
+  const child = (
+    owner: keyof typeof attempts,
+    failures: number,
+  ): AnalysisClient => ({
+    execute: async (operation) => ok(resourceExecution(operation)),
+    close: async () => {
+      if (++attempts[owner] <= failures)
+        throw new Error(`${owner} close rejected`);
+      return ok(null);
+    },
+  });
+  const session = resourceSession({
+    createClient: () => ({
+      client: combineBundleResourceClients(
+        child("artifact", 1),
+        child("native", 2),
+      ),
+      capabilities: [],
+    }),
+  });
+  expect(await session.openBundleResources(root)).toMatchObject({ ok: true });
+
+  const first = await session.close();
+  if (first.ok) throw new Error("Expected both bundle child closes to reject");
+  expect(first.error.cause).toBeInstanceOf(AggregateError);
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(attempts).toEqual({ artifact: 1, native: 1 });
+  expect(await session.status()).toMatchObject({ cleanup_pending: true });
+
+  const second = await session.close();
+  if (second.ok)
+    throw new Error("Expected the native child close to reject again");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(second.error.cleanupIncomplete).toBe(true);
+  expect(attempts).toEqual({ artifact: 2, native: 2 });
+
+  expect(await session.close()).toMatchObject({ ok: true });
+  expect(await session.status()).toMatchObject({ cleanup_pending: false });
+  expect({
+    attempts,
+    firstIncomplete: first.error.cleanupIncomplete,
+    secondIncomplete: second.error.cleanupIncomplete,
+    firstProjectedCleanup: projectAnalysisError(first.error).details?.cleanup,
+    secondProjectedCleanup: projectAnalysisError(second.error).details?.cleanup,
+  }).toEqual({
+    attempts: { artifact: 2, native: 3 },
+    firstIncomplete: false,
+    secondIncomplete: false,
+    firstProjectedCleanup: undefined,
+    secondProjectedCleanup: undefined,
+  });
+});
 
 it.each([0, 1])(
   "retains unknown cleanup completion alongside a retryable owner (unknown owner: %s)",

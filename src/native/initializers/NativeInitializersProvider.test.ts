@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -210,6 +210,5 @@ it("bounds Android APS2 packed relocation tables with max_structure_bytes and re
     expect(raisedAdmitted.value.entries[0]?.value_va).toBe("0x100");
   } finally {
     await provider.close();
-    await rm(dir, { recursive: true, force: true });
   }
 });

@@ -87,6 +87,9 @@ const CONSUMED_DYNAMIC_TAGS: ReadonlySet<bigint> = new Set([
   DT_PREINIT_ARRAY,
   DT_PREINIT_ARRAYSZ,
 ]);
+const SHT_NOBITS = 8;
+const SHF_ALLOC = 0x2n;
+const SHF_TLS = 0x400n;
 const SHT_INIT_ARRAY = 14;
 const SHT_FINI_ARRAY = 15;
 const SHT_PREINIT_ARRAY = 16;
@@ -234,6 +237,11 @@ interface ClassifiedSections {
   >;
 }
 
+const occupiesImage = ({ type, flags, size }: NativeSection): boolean =>
+  size !== 0n &&
+  (flags & SHF_ALLOC) !== 0n &&
+  !(type === SHT_NOBITS && (flags & SHF_TLS) !== 0n);
+
 const classifySections = (
   sections: readonly NativeSection[],
   namesKnown: boolean,
@@ -249,7 +257,7 @@ const classifySections = (
   const ctors: NativeSection[] = [];
   const dtors: NativeSection[] = [];
   for (const section of sections) {
-    if (section.size !== 0n && (section.flags & 2n) !== 0n) {
+    if (occupiesImage(section)) {
       allocRanges.push({
         start: section.address,
         end: section.address + section.size,

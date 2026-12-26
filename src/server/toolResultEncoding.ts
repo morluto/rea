@@ -2,11 +2,13 @@ import { constants as bufferConstants } from "node:buffer";
 
 import type { JsonValue } from "../domain/jsonValue.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
 import {
   bufferedJsonParts,
   jsonByteLength,
   jsonParts,
 } from "../domain/jsonSerialization.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 
 export const NODE_MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 
@@ -125,18 +127,21 @@ const measureSerializedJsonPart = (part: string) => {
   };
 };
 
-export const encodeToolResult = (
+const ENCODING_CHECKPOINT_BYTES = 256 * 1_024;
+
+function* encodeToolResultSteps(
   value: JsonValue,
   budgetBytes: number,
-  representations: ToolResultRepresentations = "structured-and-text",
-  targetContent = false,
-): ToolResultEncoding => {
+  representations: ToolResultRepresentations,
+  targetContent: boolean,
+): Generator<void, ToolResultEncoding> {
   const structured = representations === "structured-and-text";
   const parts: string[] = [];
   let bytes =
     (structured ? RESULT_ENVELOPE_BYTES : ERROR_RESULT_ENVELOPE_BYTES) +
     (targetContent ? TARGET_CONTENT_META_BYTES : 0);
   let codeUnits = bytes;
+  let nextCheckpoint = bytes + ENCODING_CHECKPOINT_BYTES;
   for (const part of bufferedJsonParts(jsonParts(value))) {
     const measured = measureSerializedJsonPart(part);
     bytes += (structured ? measured.rawBytes : 0) + measured.escapedBytes;
@@ -152,8 +157,87 @@ export const encodeToolResult = (
             : "receive-buffer",
       };
     parts.push(part);
+    if (bytes >= nextCheckpoint) {
+      nextCheckpoint = bytes + ENCODING_CHECKPOINT_BYTES;
+      yield;
+    }
   }
   return { ok: true, text: parts.join(""), bytes };
+}
+
+export const encodeToolResult = (
+  value: JsonValue,
+  budgetBytes: number,
+  representations: ToolResultRepresentations = "structured-and-text",
+  targetContent = false,
+): ToolResultEncoding => {
+  const steps = encodeToolResultSteps(
+    value,
+    budgetBytes,
+    representations,
+    targetContent,
+  );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export const encodeToolResultCooperatively = async (
+  value: JsonValue,
+  budgetBytes: number,
+  {
+    representations,
+    targetContent,
+    signal,
+  }: {
+    readonly representations: ToolResultRepresentations;
+    readonly targetContent: boolean;
+    readonly signal: AbortSignal | undefined;
+  },
+): Promise<ToolResultEncoding | undefined> => {
+  if (signal === undefined)
+    return encodeToolResult(value, budgetBytes, representations, targetContent);
+  if (signal.aborted) return undefined;
+
+  const steps = encodeToolResultSteps(
+    value,
+    budgetBytes,
+    representations,
+    targetContent,
+  );
+  try {
+    while (true) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+    }
+  } finally {
+    steps.return(undefined as never);
+  }
+};
+
+export const encodeSuccessToolResult = async (
+  value: JsonValue,
+  budgetBytes: number,
+  targetContent: boolean,
+  signal?: AbortSignal,
+): Promise<ToolResultEncoding> => {
+  signal?.throwIfAborted();
+  if (signal === undefined || !isImmutableJsonSnapshot(value))
+    return encodeToolResult(
+      value,
+      budgetBytes,
+      "structured-and-text",
+      targetContent,
+    );
+  const encoded = await encodeToolResultCooperatively(value, budgetBytes, {
+    representations: "structured-and-text",
+    targetContent,
+    signal,
+  });
+  if (encoded === undefined) throw signal.reason;
+  return encoded;
 };
 
 export const errorTextWireBytes = (

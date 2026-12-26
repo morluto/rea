@@ -404,7 +404,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },
@@ -434,13 +438,13 @@ const SERVICE_TOOL_BINDINGS = {
   guidance: ((resources) => ({
     search_guidance: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await searchGuidance(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await searchGuidance(input, resources, signal)),
     },
     read_guidance_section: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await readGuidanceSection(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await readGuidanceSection(input, resources, signal)),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   cutter: bindCutterTools satisfies Bind<CutterToolOptions>,
@@ -713,7 +717,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },
