@@ -253,6 +253,7 @@ const rotationFacts = (
     lineage: rotation.nodes.map((node) => ({
       certificate: certificateFacts(node.certificate),
       flags: node.flags,
+      unknown_flags: (node.flags & ~0x1f) >>> 0,
       capabilities: capabilities(node.flags),
     })),
     decode_error: null,
@@ -538,11 +539,28 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     };
 
     const uninterpreted = apkSignatureUninterpretedBytes(result);
+    const unknownLineageFlags = [
+      ...new Set(
+        [
+          ...result.schemes.v3.signers,
+          ...result.schemes["v3.1"].signers,
+        ].flatMap((signer) =>
+          signer.rotation.lineage
+            .map((node) => node.unknown_flags)
+            .filter((flags) => flags !== 0),
+        ),
+      ),
+    ];
     const limitations = [
       ...(uninterpreted === 0
         ? []
         : [
             `${String(uninterpreted)} bytes outside known signing fields were not interpreted; suffixes do not by themselves establish malformed signing.`,
+          ]),
+      ...(unknownLineageFlags.length === 0
+        ? []
+        : [
+            `Rotation lineage nodes set unknown capability flag bits ${unknownLineageFlags.map((flags) => `0x${flags.toString(16)}`).join(", ")}; the nodes are retained but those bits are not interpreted.`,
           ]),
       ...APK_SIGNATURE_LIMITATIONS,
       ...(matcher.layoutPreventedRecompute() ? [LAYOUT_LIMITATION] : []),
