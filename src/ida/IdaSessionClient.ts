@@ -706,13 +706,32 @@ export class IdaSessionClient implements AnalysisClient {
       return;
     this.#retainCompletedDatabase = true;
     this.#retainedDatabaseFailure = failure;
-    if (!this.#databaseIdentityCurrent)
+    if (
+      !this.#databaseIdentityCurrent ||
+      (idaCompatibilityProfile(this.config).protocol !== "hexrays" &&
+        this.#completedDatabasePath === undefined)
+    )
       this.#databaseSaveOutcome = "not_requested";
     this.#publishRetainedDatabase(failure);
   }
 
-  #requestSavedClose(): boolean {
-    return this.#retainCompletedDatabase && this.#databaseIdentityCurrent;
+  async #requestSavedClose(workspace: IdaWorkspace): Promise<boolean> {
+    if (
+      !this.#retainCompletedDatabase ||
+      !this.#databaseIdentityCurrent ||
+      idaCompatibilityProfile(this.config).protocol === "hexrays"
+    )
+      return false;
+    if (
+      this.#completedDatabasePath !== undefined &&
+      (await workspace.canSaveDatabaseAt(this.#completedDatabasePath))
+    )
+      return true;
+    this.#completedDatabasePath = undefined;
+    this.#databaseSaveOutcome = this.#savedCloseRequested
+      ? "unknown"
+      : "not_requested";
+    return false;
   }
 
   #retainedDatabaseDiagnostic(): {
@@ -734,8 +753,10 @@ export class IdaSessionClient implements AnalysisClient {
             ? "Auto-analysis completed before this later tool call failed. The worker was released, but REA could not confirm that the retained database was saved."
             : "Auto-analysis completed before this later tool call failed. Hex-Rays close_database has no save argument, so the saved state of the retained database is unconfirmed."
           : save === "not_requested"
-            ? "Auto-analysis completed before this later tool call failed. The current database identity is unverified, so REA keeps the workspace without requesting a save."
-            : "Auto-analysis completed before this later tool call failed. On close, REA saves the private database and keeps the workspace at this path instead of deleting it.",
+            ? this.#databaseIdentityCurrent
+              ? "Auto-analysis completed before this later tool call failed. REA could not verify a private save destination, so it keeps the workspace without requesting a save."
+              : "Auto-analysis completed before this later tool call failed. The current database identity is unverified, so REA keeps the workspace without requesting a save."
+            : "Auto-analysis completed before this later tool call failed. REA keeps the workspace and requests a save only when it can verify the private destination.",
     };
   }
 
@@ -1085,7 +1106,11 @@ export class IdaSessionClient implements AnalysisClient {
           },
         );
       this.#analysisCompleted = true;
-      if (metadata.idb_path !== null) completedDatabasePath = metadata.idb_path;
+      if (
+        metadata.idb_path !== null &&
+        this.#workspace.containsPath(metadata.idb_path)
+      )
+        completedDatabasePath = metadata.idb_path;
       identity = JSON.stringify([
         this.#database,
         metadata.input_path,
@@ -1272,7 +1297,7 @@ export class IdaSessionClient implements AnalysisClient {
             !this.#databaseCloseCompleted &&
             (await this.#closeDatabase(
               this.#database,
-              this.#requestSavedClose(),
+              await this.#requestSavedClose(workspace),
             ))
           ) {
             this.#databaseCloseCompleted = true;

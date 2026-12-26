@@ -1459,6 +1459,7 @@ describe("headless IDA completed-database retention", () => {
     expect((await client.execute("health", {})).ok).toBe(true);
     const workspace = dirname(producer.inputPath);
     const idbPath = `${producer.inputPath}.i64`;
+    await writeFile(idbPath, "private database fixture");
     producer.beforeCall = async (name) => {
       if (name === "list_funcs")
         decodeIdaToolResult({
@@ -1497,6 +1498,50 @@ describe("headless IDA completed-database retention", () => {
       expect.arrayContaining(["target.elf", basename(workspace)]),
     );
   });
+
+  it.each(["outside", "unreported"] as const)(
+    "keeps the workspace without saving when the IDB destination is %s",
+    async (destination) => {
+      const { producer, client, root } = await fixture("headless");
+      producer.overrideCall = (name) =>
+        name === "server_health"
+          ? {
+              status: "ok",
+              input_path: producer.inputPath,
+              idb_path:
+                destination === "outside" ? join(root, "other.i64") : null,
+              module: "target.elf",
+              imagebase: "0x1000",
+              auto_analysis_ready: true,
+            }
+          : undefined;
+      expect((await client.execute("health", {})).ok).toBe(true);
+      const workspace = dirname(producer.inputPath);
+      producer.beforeCall = async (name) => {
+        if (name === "list_funcs")
+          throw new AnalysisProtocolError("Controlled later tool failure");
+      };
+
+      const result = await client.execute("list_procedures", {});
+      if (result.ok) throw new Error("Expected the later operation to fail");
+      const database = producer.database;
+      expect((await client.close()).ok).toBe(true);
+      expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual(
+        [{ name: "idb_close", args: { database, save: false } }],
+      );
+      expect(result.error.diagnostics).toMatchObject({
+        retained_database: {
+          workspace,
+          save: "not_requested",
+          reason: expect.stringContaining("private save destination"),
+        },
+      });
+      expect(result.error.diagnostics).not.toHaveProperty(
+        "retained_database.idb_path",
+      );
+      expect((await stat(workspace)).isDirectory()).toBe(true);
+    },
+  );
 
   it("finishes cleanup after a lost saved-close reply and reports an unknown save", async () => {
     const { producer, client, root } = await fixture("headless");
