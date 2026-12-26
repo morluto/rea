@@ -42,6 +42,7 @@ const ENTRY = new RegExp(
 );
 const valueEscape = new RegExp(DESKTOP_VALUE_ESCAPE, "gu");
 const BOOLEAN_TRUE = /^[ \t\f\r]*(?:true|1)[ \t\f\r]*$/u;
+const BOOLEAN_FALSE = /^[ \t\f\r]*(?:false|0)[ \t\f\r]*$/u;
 
 const unescapeValue = (value: string): string =>
   value.replace(
@@ -133,11 +134,18 @@ const readDesktopEntryFields = (text: string) => {
     if (group !== DESKTOP_ENTRY_GROUP || entry.groups.locale !== undefined)
       continue;
     const { key, value } = entry.groups;
-    if (key !== undefined && value !== undefined)
+    if (key !== undefined && value !== undefined) {
+      if (
+        (key === "Terminal" || key === "Hidden") &&
+        !BOOLEAN_TRUE.test(value) &&
+        !BOOLEAN_FALSE.test(value)
+      )
+        malformedLine ??= index / 2 + 1;
       fields.set(key, {
         value: key === "Type" ? value.trimEnd() : value,
         part: index,
       });
+    }
   }
   return { parts, fields, found, malformedLine };
 };
