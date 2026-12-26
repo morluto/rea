@@ -46,6 +46,7 @@ import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
 import * as erlangModule from "./cli/erlangCommands.js";
 import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
+import * as jvmDebugMetadataModule from "./cli/jvmDebugMetadataCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
@@ -123,6 +124,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   erlang: erlangModule,
   v8CodeCache: v8CodeCacheModule,
   mavenGradleMetadata: mavenGradleMetadataModule,
+  jvmDebugMetadata: jvmDebugMetadataModule,
   sqlite: sqliteModule,
   artifact: artifactModule,
   artifactComparison: artifactComparisonModule,

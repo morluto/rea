@@ -6,6 +6,7 @@ import {
   artifactManifestId,
 } from "../artifactIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
+import * as canonicalOrdering from "../canonicalOrdering.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonExample.js";
 import {
   artifactInventoryResultSchema,
@@ -165,12 +166,27 @@ it("fits sorted archive members to the page budget and resumes without losing ro
     limit: members.length / 4,
     offset: 0,
   };
+  const rank = vi.spyOn(canonicalOrdering, "sortedPrefix");
   const first = page(source, request);
   expect(first.byte_limited).toBe(true);
   expect(first.coverage).toMatchObject({
     next_offset: first.items.length,
     total: members.length,
   });
+  const covered = page(source, {
+    ...request,
+    offset: 1,
+    limit: 1,
+    fields: ["logical_path"],
+  });
+  expect(covered.items).toMatchObject([
+    { logical_path: members.at(-2)!.logical_path },
+  ]);
+  expect(covered.coverage).toMatchObject({
+    next_offset: 2,
+    total: members.length,
+  });
+  expect(rank).toHaveBeenCalledOnce();
   const second = page(source, {
     ...request,
     offset: first.coverage.next_offset,
@@ -191,6 +207,26 @@ it("fits sorted archive members to the page budget and resumes without losing ro
       "occurrence_id" in row ? row.occurrence_id : undefined,
     ),
   ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+
+  const smaller = members[4]!;
+  const larger = members[9]!;
+  const selected = {
+    ...request,
+    logical_paths: [larger.logical_path, smaller.logical_path],
+    fields: ["logical_path"],
+    limit: 1,
+  };
+  for (const [order_by, expected] of [
+    [request.order_by, larger],
+    [{ field: "compressed_size", direction: "descending" }, smaller],
+    [request.order_by, larger],
+    [{ field: "declared_size", direction: "ascending" }, smaller],
+  ] as const) {
+    expect(page(source, { ...selected, order_by })).toMatchObject({
+      items: [{ logical_path: expected.logical_path }],
+      coverage: { total: 2, next_offset: 1 },
+    });
+  }
 
   for (const [direction, indices] of [
     ["ascending", [42, 222, 0, 1]],
@@ -375,6 +411,68 @@ it("pages all exact Unicode path matches in the order of the validated inventory
     { occurrence_id: second.occurrence_id },
   ]);
   expect(broad.source_complete).toBe(false);
+});
+
+it("pages repeated paths and entry kinds in inventory order", () => {
+  const inventory = freshInventory();
+  const [root, child] = inventory.occurrences;
+  const copies = [1, 2].map((ordinal) => {
+    const occurrence = {
+      ...child!,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: inventory.manifest.root_artifact_id,
+        logicalPath: child!.logical_path,
+        entryKind: child!.entry_kind,
+        duplicateOrdinal: ordinal,
+      }),
+    };
+    const edge = {
+      ...inventory.edges[0]!,
+      occurrence_id: occurrence.occurrence_id,
+      ordinal,
+    };
+    inventory.edges.push({
+      ...edge,
+      edge_id: artifactEdgeId(edge, occurrence),
+    });
+    return occurrence;
+  });
+  inventory.occurrences.push(...copies);
+  inventory.edges.sort((a, b) =>
+    a.edge_id < b.edge_id ? -1 : a.edge_id > b.edge_id ? 1 : 0,
+  );
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+
+  const request = {
+    kind: "inventory",
+    collection: "occurrences",
+    logical_paths: [
+      child!.logical_path,
+      ".",
+      child!.logical_path,
+      "absent.txt",
+    ],
+    limit: 2,
+  };
+  const first = page(source, request);
+  expect(first.items).toEqual([root, child]);
+  expect(first.coverage).toMatchObject({ total: 4, next_offset: 2 });
+  const second = page(source, { ...request, offset: 2 });
+  expect(second.items).toEqual(copies);
+  expect(second.coverage).toMatchObject({ total: 4, next_offset: null });
+
+  const kinds = {
+    kind: "inventory",
+    collection: "occurrences",
+    entry_kinds: ["file", "file"],
+    offset: 2,
+    limit: 2,
+  };
+  const byKind = page(source, kinds);
+  expect(byKind.items).toEqual(copies);
+  expect(byKind.coverage).toMatchObject({ total: 4, next_offset: null });
+  expect(page(source, { ...kinds, offset: 0 }).items).toEqual([root, child]);
 });
 
 it("keeps an explicitly empty occurrence ID selection empty", () => {

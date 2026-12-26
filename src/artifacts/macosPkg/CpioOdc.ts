@@ -1,7 +1,9 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
-import { gunzipSync } from "node:zlib";
-
 import { BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  inflateGzipMembers,
+  type GzipFailure,
+} from "../../domain/compression/gzipMember.js";
 import type { CPIO_COMPRESSIONS } from "../../domain/formatMetadata/macosPkgMetadata.js";
 import { withoutCurrentDirectoryPrefix } from "../../resources/index.js";
 
@@ -22,8 +24,6 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
-import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
-import { isZlibOutputLimitError } from "./XarInflate.js";
 
 export const CPIO_ODC_MAGIC = "070707";
 export const CPIO_ODC_HEADER_BYTES = 76;
@@ -398,17 +398,7 @@ export const parseCpioOdcPrefix = (
             },
           ),
         );
-      let offset = cursor;
-      while (offset < bytes.length && bytes[offset] === 0) offset++;
-      if (offset < bytes.length)
-        return finish(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            `cpio odc has non-zero data at offset ${String(offset)} after its trailer; remaining bytes were not inventoried`,
-            { field: "cpio", offset },
-          ),
-        );
-      return finish(null);
+      return finish(unreadTail(bytes, cursor, "cpio odc", "trailer", "cpio"));
     }
     if (cursor + filesize.value > bytes.length)
       return finish(
@@ -484,40 +474,43 @@ const cpioArchiveLimit = (maximum: number): MacosPkgParseError =>
     "cpio",
   );
 
-const gunzipBounded = (
-  bytes: Buffer,
-  maximum: number = MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
-): Result<Buffer, MacosPkgParseError> => {
-  const limit = Math.max(0, Math.floor(maximum));
-  try {
-    return ok(gunzipSync(bytes, { maxOutputLength: limit }));
-  } catch (cause: unknown) {
-    if (isZlibOutputLimitError(cause))
-      return err(
-        macosPkgLimitFailure(
-          `gzip payload exceeds the ${String(limit)}-byte decode allowance; raise artifact_limits.expanded_bytes to admit larger Scripts/Payload archives`,
-          {
-            name: "macos_pkg_cpio_archive_bytes",
-            maximum: limit,
-          },
-          "gzip",
-        ),
-      );
-    if (reportedSystemCode(cause) === "Z_BUF_ERROR")
-      return err(
-        truncatedInput(
-          MACOS_PKG_FORMAT,
-          "gzip payload is truncated before the gzip stream ends",
-          { field: "gzip", cause },
-        ),
-      );
-    return err(
-      malformedInput(MACOS_PKG_FORMAT, `gzip payload is not valid gzip data`, {
-        field: "gzip",
-        cause,
-      }),
+const gzipRefusal = (
+  failure: GzipFailure,
+  limit: number,
+): MacosPkgParseError => {
+  if (failure === "too_large")
+    return macosPkgLimitFailure(
+      `gzip payload exceeds the ${String(limit)}-byte decode allowance; raise artifact_limits.expanded_bytes to admit larger Scripts/Payload archives`,
+      { name: "macos_pkg_cpio_archive_bytes", maximum: limit },
+      "gzip",
     );
-  }
+  return failure === "truncated"
+    ? truncatedInput(
+        MACOS_PKG_FORMAT,
+        "gzip payload is truncated before the gzip stream ends",
+        { field: "gzip" },
+      )
+    : malformedInput(MACOS_PKG_FORMAT, "gzip payload is not valid gzip data", {
+        field: "gzip",
+      });
+};
+
+const unreadTail = (
+  bytes: Buffer,
+  end: number,
+  source: string,
+  terminator: string,
+  field: string,
+): MacosPkgParseError | null => {
+  let offset = end;
+  while (offset < bytes.length && bytes[offset] === 0) offset++;
+  return offset === bytes.length
+    ? null
+    : malformedInput(
+        MACOS_PKG_FORMAT,
+        `${source} has non-zero data at offset ${String(offset)} after its ${terminator}; remaining bytes were not inventoried`,
+        { field, offset },
+      );
 };
 
 export interface ArchiveInventory {
@@ -525,22 +518,29 @@ export interface ArchiveInventory {
   readonly members: readonly CpioMember[];
   readonly decodedBytes: number;
   readonly aliasBytes: number;
-  readonly partialFailure: MacosPkgParseError | null;
+  readonly partialFailures: readonly MacosPkgParseError[];
 }
 
 const inventoryParsedArchive = (
   compression: PayloadCompression,
   parsed: CpioOdcPrefix,
   decodedBytes: number,
+  tailFailure: MacosPkgParseError | null,
 ): Result<ArchiveInventory, MacosPkgParseError> => {
-  if (parsed.failure !== null && parsed.members.length === 0)
+  if (
+    parsed.failure !== null &&
+    parsed.members.length === 0 &&
+    tailFailure === null
+  )
     return err(parsed.failure);
   return ok({
     compression,
     members: parsed.members,
     decodedBytes,
     aliasBytes: parsed.aliasBytes,
-    partialFailure: parsed.failure,
+    partialFailures: [parsed.failure, tailFailure].filter(
+      (failure) => failure !== null,
+    ),
   });
 };
 
@@ -571,15 +571,24 @@ export const inventoryCompressedArchive = (
     );
   const archiveLimit = Math.max(0, Math.floor(maximum));
   let decoded = bytes;
+  let tailFailure: MacosPkgParseError | null = null;
   if (compression === "gzip-cpio-odc") {
-    const inflated = gunzipBounded(bytes, archiveLimit);
-    if (!inflated.ok) return inflated;
-    decoded = inflated.value;
+    const inflated = inflateGzipMembers(bytes, archiveLimit);
+    if (!inflated.ok) return err(gzipRefusal(inflated.error, archiveLimit));
+    decoded = inflated.value.output;
+    tailFailure = unreadTail(
+      bytes,
+      inflated.value.end,
+      "gzip payload",
+      "gzip stream",
+      "gzip",
+    );
   } else if (bytes.length > archiveLimit)
     return err(cpioArchiveLimit(archiveLimit));
   return inventoryParsedArchive(
     compression,
     parseCpioOdcPrefix(decoded, remainingMembers, packageMaxMembers),
     decoded.length,
+    tailFailure,
   );
 };
