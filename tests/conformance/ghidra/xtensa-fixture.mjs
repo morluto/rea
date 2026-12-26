@@ -92,6 +92,34 @@ export const XTENSA_LOOP_FIXTURE_LEFT_ALONE = {
   rea_xtensa_absolute: BASE + 0x23,
 };
 
+const convertFunctions = [
+  ["rea_xtensa_trunc", "5002fa" + "00209a"],
+  ["rea_xtensa_trunc_eighths", "5002fa" + "30209a"],
+  ["rea_xtensa_round", "5002fa" + "00208a"],
+  ["rea_xtensa_floor", "5002fa" + "0020aa"],
+  ["rea_xtensa_ceil", "5002fa" + "0020ba"],
+  ["rea_xtensa_utrunc", "5002fa" + "0020ea"],
+  ["rea_xtensa_sign_bits", "20e240"],
+];
+const CONVERT_STRIDE = 16;
+export const XTENSA_CONVERT_FIXTURE_TEXT = Buffer.concat(
+  convertFunctions.map(([, body]) => {
+    const function_ = Buffer.alloc(CONVERT_STRIDE);
+    Buffer.from(`364100${body}1df0`, "hex").copy(function_);
+    return function_;
+  }),
+);
+export const XTENSA_CONVERT_FIXTURE_SYMBOLS = Object.fromEntries(
+  convertFunctions.map(([name, body], index) => [
+    name,
+    {
+      address: BASE + index * CONVERT_STRIDE,
+      size: 5 + body.length / 2,
+      type: "FUNC",
+    },
+  ]),
+);
+
 const TEXT_OFFSET = 0x1000;
 const descriptorText = (abi) => `USE_ABSOLUTE_LITERALS=0\nABI=${abi}\n`;
 
@@ -141,6 +169,14 @@ const LOOP = {
   base: BASE,
   symbols: XTENSA_LOOP_FIXTURE_SYMBOLS,
   entry: "rea_xtensa_clear",
+  abi: "0",
+};
+
+const CONVERT = {
+  text: XTENSA_CONVERT_FIXTURE_TEXT,
+  base: BASE,
+  symbols: XTENSA_CONVERT_FIXTURE_SYMBOLS,
+  entry: "rea_xtensa_trunc",
   abi: "0",
 };
 
@@ -277,6 +313,10 @@ export function writeXtensaFixture(directory) {
 
 export function writeXtensaLoopFixture(directory) {
   return writeFixture(directory, "xtensa-loop.elf", layoutFixture(LOOP));
+}
+
+export function writeXtensaConvertFixture(directory) {
+  return writeFixture(directory, "xtensa-convert.elf", layoutFixture(CONVERT));
 }
 
 export function writeXtensaCall0Fixture(directory) {

@@ -51,6 +51,11 @@ export const XTENSA_LOOP_FIXTURE_INSTRUCTIONS: Record<
   "loop" | "body" | "last" | "searchBody" | "searchLast" | "searchExit",
   number
 >;
+export const XTENSA_CONVERT_FIXTURE_TEXT: Buffer;
+export const XTENSA_CONVERT_FIXTURE_SYMBOLS: Record<
+  string,
+  { address: number; size: number; type: "FUNC" }
+>;
 export const XTENSA_CALL0_C_FIXTURE_VALUES: {
   mask: number;
   factor: number;
@@ -69,6 +74,9 @@ export function writeXtensaCall0Fixture(
   directory: string,
 ): Promise<{ path: string; bytes: Buffer; sha256: string }>;
 export function writeXtensaLoopFixture(
+  directory: string,
+): Promise<{ path: string; bytes: Buffer; sha256: string }>;
+export function writeXtensaConvertFixture(
   directory: string,
 ): Promise<{ path: string; bytes: Buffer; sha256: string }>;
 export function buildXtensaCFixture(

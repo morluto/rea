@@ -86,7 +86,10 @@ import {
   inspectGhidraPspExtension,
   type GhidraPspExtension,
 } from "./GhidraPspExtension.js";
-import { GHIDRA_XTENSA_LOOPS } from "./GhidraXtensaProfile.js";
+import {
+  GHIDRA_XTENSA_LOOPS,
+  GHIDRA_XTENSA_RULES,
+} from "./GhidraXtensaProfile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface GhidraLaunchSession {
@@ -239,6 +242,7 @@ export interface GhidraRawBinaryImport {
 }
 
 export interface GhidraHeadlessLauncherOptions {
+  readonly xtensaRules?: true;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly analyzeHeadlessPath: string;
   /** Release coordinate owned by installation inspection; null must not be guessed. */
@@ -451,6 +455,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ...(extensions.length === 0
             ? {}
             : { analysis_extensions: extensions }),
+          ...(this.options.xtensaRules === undefined
+            ? {}
+            : { xtensa_instruction_rules: GHIDRA_XTENSA_RULES }),
           ...(this.options.rawBinary?.entryContext === undefined
             ? {}
             : {

@@ -87,12 +87,22 @@ export const isGhidraXtensaTarget = (target: BinaryTarget): boolean =>
   target.architecture === "xtensa" &&
   ghidraXtensaUnsupportedReason(target) === null;
 
+export const GHIDRA_XTENSA_RULES = "convert-v1";
+
+export const ghidraXtensaRuleParameters = (
+  target: BinaryTarget,
+): Readonly<Record<string, JsonValue>> =>
+  isGhidraXtensaTarget(target)
+    ? { xtensa_instruction_rules: GHIDRA_XTENSA_RULES }
+    : {};
+
 export const ghidraXtensaProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => ({
   ...(isGhidraXtensaTarget(target)
     ? { xtensa_hardware_loops: GHIDRA_XTENSA_LOOPS }
     : {}),
+  ...ghidraXtensaRuleParameters(target),
   ...(isGhidraXtensaCall0Target(target)
     ? { xtensa_calling_convention: GHIDRA_XTENSA_CALL0_PROTOTYPE }
     : {}),
@@ -113,6 +123,31 @@ export const ghidraXtensaLoopFailure = (
     : expected
       ? `The Ghidra session did not report the committed Xtensa loop policy ${GHIDRA_XTENSA_LOOPS}.`
       : "The Ghidra session reported an Xtensa loop policy that the profile did not commit.";
+
+export const GHIDRA_XTENSA_CORRECTED_RULES = [
+  "ceil.s",
+  "floor.s",
+  "nsa",
+  "round.s",
+  "trunc.s",
+  "utrunc.s",
+] as const;
+
+export interface GhidraXtensaRuleReport {
+  readonly policy: typeof GHIDRA_XTENSA_RULES;
+  readonly corrected: readonly (typeof GHIDRA_XTENSA_CORRECTED_RULES)[number][];
+  readonly unrecognized: readonly (typeof GHIDRA_XTENSA_CORRECTED_RULES)[number][];
+}
+
+export const ghidraXtensaRuleFailure = (
+  expected: boolean,
+  report: GhidraXtensaRuleReport | undefined,
+): string | undefined =>
+  expected === (report !== undefined)
+    ? undefined
+    : expected
+      ? `The Ghidra session did not report the committed Xtensa instruction rules ${GHIDRA_XTENSA_RULES}.`
+      : "The Ghidra session reported Xtensa instruction rules that the profile did not commit.";
 
 export const ghidraXtensaLoopLimitations = (
   report: GhidraXtensaLoopReport | undefined,

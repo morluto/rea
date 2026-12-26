@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the right value when ESP32 and other Xtensa code turns a `float` into a whole number. Ghidra 12.2 reads `trunc.s` as always 0 and cuts `utrunc.s` off at 65,535. REA corrects these rules in its own Ghidra process.
+
 - Show the repeat of Xtensa `loop`, `loopgtz` and `loopnez` instructions in Ghidra results, for example in ESP32 programs. Ghidra leaves the repeat out and can drop code with it.
 
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).

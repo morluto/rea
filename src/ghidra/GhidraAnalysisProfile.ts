@@ -36,7 +36,10 @@ import {
   ghidraRiscvLanguageOverride,
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
-import { ghidraXtensaProfileParameters } from "./GhidraXtensaProfile.js";
+import {
+  ghidraXtensaProfileParameters,
+  ghidraXtensaRuleParameters,
+} from "./GhidraXtensaProfile.js";
 import {
   ghidraPowerPcLanguage,
   ghidraPowerPcProfileParameters,
@@ -589,6 +592,7 @@ export const existingGhidraAnalysisProfile = (
     target_format: target.format,
     architecture: target.architecture ?? null,
     ...(mipsElf === undefined ? {} : { mips_elf: mipsElf }),
+    ...ghidraXtensaRuleParameters(target),
     import_mode: "existing-project-private-copy",
     ...sharedAnalysisSemantics(),
     selected_project_relationship_coverage: "prior-analysis-unknown",
