@@ -132,6 +132,11 @@ const parseAbbrevTable = (
         kind: "malformed",
         message: "Abbreviation tag is out of range",
       };
+    if (tag === 0)
+      return {
+        kind: "malformed",
+        message: "Abbreviation tag 0 is reserved for padding",
+      };
     if (entries.has(code))
       return {
         kind: "malformed",

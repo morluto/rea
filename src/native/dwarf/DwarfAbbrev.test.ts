@@ -86,6 +86,16 @@ describe("DWARF abbreviation tables", () => {
     });
   });
 
+  it("rejects the reserved zero abbreviation tag", () => {
+    const bytes = abbrevTable([
+      { code: 1, tag: 0, children: false, attributes: [] },
+    ]);
+    expect(cache(bytes).get(0)).toMatchObject({
+      kind: "malformed",
+      message: "Abbreviation tag 0 is reserved for padding",
+    });
+  });
+
   it("accepts unknown nonzero attributes before the zero-pair terminator", () => {
     const attribute = { name: 0x2001, form: 0x0b };
     const parsed = cache(compileUnitAbbrev([attribute])).get(0);
