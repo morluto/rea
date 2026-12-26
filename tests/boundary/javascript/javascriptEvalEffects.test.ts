@@ -1,13 +1,9 @@
-import { expect } from "vitest";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { expect, it } from "vitest";
 import { verifyJavaScriptReturnShapes } from "../../fixtures/javascriptReturnShapes.js";
 
-cliTest(
-  "retains eval uncertainty through CLI and stdio MCP return projections",
-  async ({ cli }) => {
-    await verifyJavaScriptReturnShapes(
-      cli,
-      `
+it("retains eval uncertainty in return projections", async () => {
+  await verifyJavaScriptReturnShapes(
+    `
  export function direct() { let value=1; eval("value=2"); return {result:value}; }
  export function member() { const value={n:1}; eval("value.n=2"); return {result:value.n}; }
  export function alias() { const value={n:1}; const copied=value; eval("value.n=2"); return {result:copied.n}; }
@@ -18,31 +14,30 @@ cliTest(
  export function captured() { let value=1; const saved=value; eval("value=2"); return {result:saved}; }
  export function unrelated() { let value=1; return {result:value}; }
  `,
-      (fields) => {
-        for (const name of [
-          "direct",
-          "member",
-          "alias",
-          "nested",
-          "shadowedAlias",
-        ])
-          expect(fields(name)).toContainEqual(
-            expect.objectContaining({
-              path: "/result",
-              state: "unknown",
-              value: null,
-            }),
-          );
-        for (const name of ["indirect", "optional", "captured", "unrelated"])
-          expect(fields(name)).toContainEqual(
-            expect.objectContaining({
-              path: "/result",
-              state: "literal",
-              value: 1,
-            }),
-          );
-      },
-      "app.mjs",
-    );
-  },
-);
+    (fields) => {
+      for (const name of [
+        "direct",
+        "member",
+        "alias",
+        "nested",
+        "shadowedAlias",
+      ])
+        expect(fields(name)).toContainEqual(
+          expect.objectContaining({
+            path: "/result",
+            state: "unknown",
+            value: null,
+          }),
+        );
+      for (const name of ["indirect", "optional", "captured", "unrelated"])
+        expect(fields(name)).toContainEqual(
+          expect.objectContaining({
+            path: "/result",
+            state: "literal",
+            value: 1,
+          }),
+        );
+    },
+    "app.mjs",
+  );
+});

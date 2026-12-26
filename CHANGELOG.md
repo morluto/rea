@@ -4,7 +4,11 @@
 
 - Report the saved snapshot path when a batch is cancelled after publication.
 
+- Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
+
 - Resolve local Electron renderer URLs with backslashes in the query or fragment while keeping the original URL in the report. [#829](https://github.com/morluto/rea/issues/829).
+
+- Report a WebAssembly module-name subsection with a missing length as uninterpretable while retaining the core inspection and WAT.
 
 - Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
@@ -13,6 +17,8 @@
 - Run real JVM source verification when its fixture, cleanup, complete Evidence, or Windows process ownership code changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run real Chrome source-map verification when a source-map parser changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 

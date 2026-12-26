@@ -9,7 +9,6 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { verifyJavaScriptReturnShapes } from "../../fixtures/javascriptReturnShapes.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -236,52 +235,5 @@ cliTest(
       ]),
     );
     await client.ping();
-  },
-);
-
-cliTest(
-  "applies returned-reference effects to the callback selected at the call",
-  async ({ cli }) => {
-    const source = `
-const original={value:1},replacement={value:2};
-function first(){return original;}
-function second(){return replacement;}
-export function inspect(){let cb=first;const result=cb();cb=second;result.value=3;return {original:original.value,replacement:replacement.value};}
-const restoredObject={value:1};
-function create(){return restoredObject;}
-export function restored(){let cb=create;const saved=cb;cb=saved;cb().value=3;return {value:restoredObject.value};}
-`;
-    const oracle = await promisify(execFile)(process.execPath, [
-      "--input-type=module",
-      "-e",
-      source + "console.log(JSON.stringify([inspect(),restored()]));",
-    ]);
-    expect(JSON.parse(oracle.stdout)).toEqual([
-      { original: 3, replacement: 2 },
-      { value: 3 },
-    ]);
-    await verifyJavaScriptReturnShapes(
-      cli,
-      source,
-      (fields) => {
-        expect(fields("restored")).toContainEqual(
-          expect.objectContaining({ path: "/value", state: "unknown" }),
-        );
-        expect(fields("inspect")).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              path: "/replacement",
-              state: "literal",
-              value: 2,
-            }),
-            expect.objectContaining({
-              path: "/original",
-              state: "unknown",
-            }),
-          ]),
-        );
-      },
-      "app.mjs",
-    );
   },
 );

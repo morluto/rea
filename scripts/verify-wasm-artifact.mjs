@@ -479,31 +479,49 @@ try {
     "0061736d0100000001040160000003020100070501016600000a040102000b",
     "hex",
   );
-  for (const [label, payload, metadata, observedName] of [
-    ["valid-name", Buffer.from("00060568656c6c6f", "hex"), "complete", true],
+  for (const [label, payload, metadata, moduleName, warningCount] of [
+    [
+      "valid-name",
+      Buffer.from("00060568656c6c6f", "hex"),
+      "complete",
+      "hello",
+      0,
+    ],
+    ["empty-module-name", Buffer.from("000100", "hex"), "complete", "", 0],
+    [
+      "missing-module-name-length",
+      Buffer.from("0000", "hex"),
+      "uninterpretable",
+      undefined,
+      0,
+    ],
     [
       "valid-name-map",
       Buffer.from("00060568656c6c6f010100", "hex"),
       "complete",
-      true,
+      "hello",
+      0,
     ],
     [
       "inner-name-error",
       Buffer.from("00060568656c6c6f010101", "hex"),
       "unknown",
-      true,
+      "hello",
+      3,
     ],
     [
       "partial-name",
       Buffer.from("00060568656c6c6f010201", "hex"),
       "uninterpretable",
-      true,
+      "hello",
+      3,
     ],
     [
       "initial-name-error",
       Buffer.from("0006056e616d65", "hex"),
       "uninterpretable",
-      false,
+      undefined,
+      3,
     ],
   ]) {
     const fixtureRoot = join(root.path, label);
@@ -553,8 +571,10 @@ try {
       ],
     );
     assert.equal(
-      report.headers.includes("module name: <hello>\n"),
-      observedName,
+      report.headers
+        .split("\n")
+        .find((line) => line.startsWith("module name: ")),
+      moduleName === undefined ? undefined : `module name: <${moduleName}>`,
     );
     assert.equal(report.sections.at(-1).end, original.length);
     assert.equal(report.wat.text, decoded.stdout);
@@ -565,7 +585,7 @@ try {
       { tool: "wasm-objdump", text: dump.stderr },
       { tool: "wasm2wat", text: decoded.stderr },
     ].filter(({ text }) => text !== "");
-    assert.equal(warnings.length, metadata === "complete" ? 0 : 3);
+    assert.equal(warnings.length, warningCount);
     assert.deepEqual(report.custom_section_warnings, warnings);
     if (metadata !== "complete")
       assert.ok(
