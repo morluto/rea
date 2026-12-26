@@ -25,7 +25,7 @@ import {
   updateResidualUnknown,
 } from "../../../src/domain/residualUnknown.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const revisionBundle = () => {
   const records = ["open", "investigate"].map((operation) =>
@@ -233,6 +233,48 @@ cliTest(
   },
 );
 
+const expectDirectoryExportRefusal = async (
+  cli: TestCli,
+  source: string,
+  path: string,
+  flags: readonly string[],
+) => {
+  const result = await cli.run({
+    arguments: ["evidence-export", source, path, ...flags, "--json"],
+    environment: { REA_LOG_LEVEL: "silent" },
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toBe("");
+  expect(result.json).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    details: { operation: "write", reason: "not-file", path },
+    message: expect.stringContaining("regular file"),
+    remediation: { action: expect.stringContaining("regular file") },
+  });
+};
+
+cliTest.runIf(process.platform === "win32")(
+  "preserves existing exports when Windows folds mixed separators and trailing dot segments",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-export-windows-");
+    const source = join(root, "source.json");
+    const file = join(root, "export.json");
+    await writeFile(source, JSON.stringify(createEvidenceBundle([])));
+    await writeFile(file, "keep");
+    for (const suffix of ["\\.", "/missing\\.."]) {
+      await expectDirectoryExportRefusal(cli, source, file + suffix, [
+        "--overwrite",
+      ]);
+      expect(await readFile(file, "utf8")).toBe("keep");
+    }
+    expect((await readdir(root)).sort()).toEqual([
+      "export.json",
+      "source.json",
+    ]);
+  },
+);
+
 cliTest(
   "rejects directory exports with file-path recovery in both overwrite modes",
   async ({ cli }) => {
@@ -246,44 +288,17 @@ cliTest(
     await mkdir(output);
     await writeFile(sentinel, "keep\n");
 
-    for (const flags of [[], ["--overwrite"]]) {
-      const result = await cli.run({
-        arguments: ["evidence-export", source, output, ...flags, "--json"],
-        environment: { REA_LOG_LEVEL: "silent" },
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toBe("");
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: { operation: "write", reason: "not-file", path: output },
-        message: expect.stringContaining("regular file"),
-        remediation: { action: expect.stringContaining("regular file") },
-      });
+    for (const [path, flags] of [
+      [output, []],
+      [output, ["--overwrite"]],
+      [sentinel + sep, ["--overwrite"]],
+    ] as const) {
+      await expectDirectoryExportRefusal(cli, source, path, flags);
       expect((await lstat(output)).isDirectory()).toBe(true);
       expect(await readdir(output)).toEqual(["keep.txt"]);
       expect(await readFile(sentinel, "utf8")).toBe("keep\n");
       expect((await readdir(root)).sort()).toEqual(["bundle.json", "output"]);
     }
-
-    const directoryForm = sentinel + sep;
-    const refused = await cli.run({
-      arguments: [
-        "evidence-export",
-        source,
-        directoryForm,
-        "--overwrite",
-        "--json",
-      ],
-      environment: { REA_LOG_LEVEL: "silent" },
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "invalid_request",
-      details: { operation: "write", reason: "not-file", path: directoryForm },
-    });
-    expect(await readFile(sentinel, "utf8")).toBe("keep\n");
-    expect(await readdir(output)).toEqual(["keep.txt"]);
 
     const file = join(root, "fresh.json");
     const fresh = await cli.run({
