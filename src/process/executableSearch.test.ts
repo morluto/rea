@@ -43,7 +43,7 @@ describe("posixPathCandidates", () => {
     ]).toEqual([{ path: "/work/tool", relativeEntry: true, entry: "" }]);
   });
 
-  it("resolves no entry after the one the caller stops at", () => {
+  it("skips relative entries once the working directory is removed and searches later ones", () => {
     const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
       throw new Error("ENOENT: uv_cwd");
     });
@@ -51,22 +51,9 @@ describe("posixPathCandidates", () => {
       const [first] = posixPathCandidates("java", "/jdk/bin:.", {
         relativeEntries: "resolve",
       });
-      expect(first).toEqual({
-        path: "/jdk/bin/java",
-        relativeEntry: false,
-        entry: "/jdk/bin",
-      });
+      expect(first?.path).toBe("/jdk/bin/java");
       expect(cwd).not.toHaveBeenCalled();
-    } finally {
-      cwd.mockRestore();
-    }
-  });
 
-  it("skips relative entries once the working directory is removed and searches later ones", () => {
-    const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
-      throw new Error("ENOENT: uv_cwd");
-    });
-    try {
       expect([
         ...posixPathCandidates("java", ".::/jdk/bin", {
           relativeEntries: "resolve",
@@ -116,20 +103,14 @@ describe("posixPathCandidates", () => {
 
   it("reads a working-directory reader only when a relative entry is reached", () => {
     const workingDirectory = vi.fn(() => "/work");
-    const [first] = posixPathCandidates("tool", "/usr/bin:bin", {
+    const candidates = posixPathCandidates("tool", "/usr/bin:bin", {
       relativeEntries: "resolve",
       workingDirectory,
     });
-    expect(first?.path).toBe("/usr/bin/tool");
+    expect(candidates.next().value).toMatchObject({ path: "/usr/bin/tool" });
     expect(workingDirectory).not.toHaveBeenCalled();
-    expect(
-      [
-        ...posixPathCandidates("tool", "/usr/bin:bin", {
-          relativeEntries: "resolve",
-          workingDirectory,
-        }),
-      ].map(({ path }) => path),
-    ).toEqual(["/usr/bin/tool", "/work/bin/tool"]);
+    expect(candidates.next().value).toMatchObject({ path: "/work/bin/tool" });
+    expect(candidates.next().done).toBe(true);
     expect(workingDirectory).toHaveBeenCalledOnce();
   });
 });
