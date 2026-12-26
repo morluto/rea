@@ -1,4 +1,8 @@
-import { fitJavaScriptSemanticFileProjection } from "./JavaScriptSemanticGraphBuilder.js";
+import {
+  fitJavaScriptSemanticFileProjection,
+  createJavaScriptSemanticGraphProjection,
+  projectJavaScriptSemanticFileSteps,
+} from "./JavaScriptSemanticGraphBuilder.js";
 import { prepareFittedSemanticUnknowns } from "./JavaScriptSemanticGraphConstruction.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
@@ -15,10 +19,6 @@ import * as t from "@babel/types";
 import { describe, expect, it } from "vitest";
 import { aliasSelectionBudgetSource } from "../../../tests/fixtures/javascriptAliasSelectionBudget.js";
 
-import {
-  createJavaScriptSemanticGraphProjection,
-  projectJavaScriptSemanticFileSteps,
-} from "./JavaScriptSemanticGraphBuilder.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 import {
@@ -1587,7 +1587,7 @@ it("projects conditional, side-effectful, and member sequence call targets accur
     member.unknowns.filter(({ reason }) => reason === "dynamic-call"),
   ).toEqual([
     expect.objectContaining({
-      detail: "Unsupported MemberExpression call target.",
+      detail: "Member receiver obj is not constructed with new.",
     }),
   ]);
   expect(
