@@ -58,6 +58,49 @@ interpreter. A startup timeout or protocol fault also retires it. REA
 retains ownership if cleanup fails and retries cleanup before starting a
 replacement. The next request then loads the file and runs analysis again.
 
+## Reading one search match through MCP
+
+Keep the binary open in one REA MCP session. For a large inventory, request
+a summary and then read the matching rows from the retained Evidence.
+This keeps the raw inventory available without sending it to the agent on
+every call. The CLI command `rea search app main --kind procedures --provider binary-ninja-headless --json` returns complete search Evidence.
+
+If the client refreshes its tool list, the optional
+[hot/cold catalog](../getting-started/client-configuration.md#hotcold-catalogs)
+can load just these two tools. Call `discover_tools` with
+`{"names":["search_procedures","inspect_analysis_view"]}` and refresh the list.
+With the default catalog, both tools are already available. If you restrict
+the server's [tool families](../reference/mcp-contracts.md#tool-family-advertising-scope),
+include `direct,application,session` for this workflow. The search belongs to
+`direct`, the page reader to `application` and the Evidence reader to `session`.
+
+1. Call `open_binary` with the local path and `"provider_id":"binary-ninja-headless"`.
+2. Call `search_procedures` with `{"pattern":"main","detail":"summary"}`.
+   Read `normalized_result.summary.row_count`. Counts describe the observed
+   matches. A zero count cannot establish that a function is absent.
+3. For a nonempty result, pass `normalized_result.parent_evidence_id` from
+   the summary to `inspect_analysis_view` in the same session. Use that ID even
+   if you already ran the search in the CLI. MCP retains session limitations
+   by reference, so the CLI record can have a different ID.
+
+```json
+{
+  "source": {
+    "kind": "retained-evidence",
+    "evidence_id": "<parent_evidence_id>"
+  },
+  "view": { "kind": "native-inventory", "offset": 0, "limit": 1 }
+}
+```
+
+The first match is in `normalized_result.rows[0].record`. Follow
+`normalized_result.coverage.next_offset` until it is null if you need more
+rows. To read the entire search before `close_binary`, call `get_evidence_bundle`
+with `{"detail":"records","filters":{"evidence_id":"<parent_evidence_id>"}}`.
+Read the linked session limitations once using the same filter with their ID.
+Use `{"detail":"complete"}` when you need the entire session bundle.
+Reading a retained result does not refresh the underlying analysis.
+
 ## Target admission
 
 REA admits PE, ELF and thin Mach-O executables whose detected architecture is x86, x86_64, arm, arm64, mips, powerpc or riscv. Universal Mach-O containers are refused because the whole-file digest cannot bind a slice; extract the slice with `lipo -thin`. Managed .NET PE images belong to REA's managed-code tools. Raw binaries, DOS images and GameCube DOL files need a provider with an explicit load profile such as Ghidra. Archives and analysis databases are not loaded.
