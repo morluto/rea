@@ -47,7 +47,7 @@ describe("DWARF abbreviation tables", () => {
     });
   });
 
-  it("rejects a duplicate code, a children flag other than 0 or 1, and an offset past the section", () => {
+  it("rejects duplicate codes and a children flag other than 0 or 1", () => {
     const entry = Buffer.concat([
       uleb(7),
       uleb(0x11),
@@ -70,10 +70,13 @@ describe("DWARF abbreviation tables", () => {
       kind: "malformed",
       message: "Abbreviation children flag is not 0 or 1",
     });
-    expect(cache(Buffer.from([0])).get(4)).toMatchObject({
-      kind: "malformed",
-      message: "Abbreviation offset is outside .debug_abbrev",
-    });
+  });
+
+  it("rejects offsets outside the section, including the exact end", () => {
+    const table = cache(Buffer.of(0));
+    for (const offset of [-1, 1, 4])
+      expect(table.get(offset)).toEqual({ kind: "out-of-range" });
+    expect(cache(Buffer.alloc(0)).get(0)).toEqual({ kind: "out-of-range" });
   });
 
   it("stops at the abbreviation entry budget", () => {
