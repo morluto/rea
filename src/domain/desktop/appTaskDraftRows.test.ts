@@ -288,3 +288,44 @@ it("distinguishes full keyless row counts from projected matches", () => {
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
 });
+
+it.each(["insert", "delete"] as const)(
+  "stops matching rows once a bulk %s fills the draft",
+  (operation) => {
+    const deleting = operation === "delete";
+    const rows = Array.from({ length: 128 }, (_, id) => [
+      id,
+      "2026-11-04 09:00:00",
+    ]);
+    let reads = 0;
+    Object.defineProperty(rows[0]!, 0, {
+      get() {
+        reads += 1;
+        return 0;
+      },
+    });
+    const notes = (entries: JsonValue[][]) =>
+      database({
+        notes: {
+          columns: ["id", "saved"],
+          primary_key: deleting ? ["id"] : [],
+          rows: entries,
+          truncated: false,
+        },
+      });
+    const before = notes(deleting ? rows : []);
+    const after = notes(deleting ? rows.slice(0, 1) : rows);
+    const checks = draft(before, after)?.suggested ?? [];
+    expect(checks).toHaveLength(10);
+    expect(checks[0]?.kind).toBe(deleting ? "file_present" : "row_present");
+    expect(checks.at(-1)).toEqual({
+      kind: deleting ? "row_absent" : "row_present",
+      file: FILE,
+      table: "notes",
+      where: { id: 9 },
+    });
+    expect(reads).toBeLessThan(rows.length);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+    expect(passing(FILE, before, checks, "sqlite").every(Boolean)).toBe(false);
+  },
+);

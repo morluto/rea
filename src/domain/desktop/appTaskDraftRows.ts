@@ -107,7 +107,7 @@ const appendCountChange = (
 };
 
 const appendRowCounts = (
-  suggestions: Suggestion[],
+  { suggestions, limit }: { suggestions: Suggestion[]; limit: number },
   tableLocation: { file: string; table: string },
   oldRows: ReturnType<typeof indexRows>,
   newRows: ReturnType<typeof indexRows>,
@@ -121,6 +121,7 @@ const appendRowCounts = (
       (column, index) => column === newRows.table.columns[index],
     );
   for (const [id, { where }] of conditions) {
+    if (suggestions.length >= limit) return;
     const previous = exact
       ? (oldRows.conditions.get(id)?.count ?? 0)
       : countTaskRows(oldRows.table.columns, oldRows.table.rows, where);
@@ -211,15 +212,18 @@ export const rowSuggestions = (
       );
       push("row_present", where, previous);
     }
-    for (const [id, row] of oldRows.keyed)
+    for (const [id, row] of oldRows.keyed) {
+      if (suggestions.length >= limit) return suggestions;
       if (!newRows.keyed.has(id))
         push(
           "row_absent",
           rowWhere(old, row, (column) => priorKeys.has(column)),
         );
-    appendRowCounts(suggestions, tableLocation, oldRows, newRows);
+    }
+    if (suggestions.length >= limit) return suggestions;
+    appendRowCounts({ suggestions, limit }, tableLocation, oldRows, newRows);
     const equals = table.rows.length;
-    if (old.rows.length !== equals)
+    if (suggestions.length < limit && old.rows.length !== equals)
       suggestions.push({ kind: "row_count", ...tableLocation, equals });
   }
   return suggestions;
