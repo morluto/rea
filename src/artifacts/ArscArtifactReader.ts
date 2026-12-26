@@ -35,7 +35,9 @@ const arscRegions = (
       },
     ],
     coverage: {
-      status: image.terminated ? "complete" : "unknown",
+      // Unprojected chunks, package gaps or trailing carrier bytes cannot
+      // claim complete coverage even when the table itself terminated cleanly.
+      status: image.terminated && !image.unexamined ? "complete" : "unknown",
       limitations: image.limitations,
     },
   }),

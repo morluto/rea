@@ -1070,6 +1070,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [Android binary XML (AXML)](../guides/android/axml.md),
+[Android compiled resources (arsc)](../guides/android/arsc.md),
 [media asset headers](../media-asset-headers.md),
 [Android DTBO partition images](../android-dtbo.md),
 [UBI images](../guides/firmware/ubi-images.md) and
@@ -1111,6 +1112,13 @@ standalone Android binary XML file size (`file_bytes`, default 64 MiB), string
 pool counts and retained UTF-16 bytes (`strings` default 262,144, `string_bytes`
 default 16 MiB), walked `elements` (262,144), `attributes` (1,048,576),
 `namespaces` (32,768), `depth` (4,096), and decoded `output_bytes` (32 MiB).
+Omitted fields keep their defaults, changes apply on the next call without
+restarting REA, and refusals report `details.reader_limit`.
+
+[`artifact_limits.arsc`](../guides/android/arsc.md#resource-bounds) bounds
+standalone Android compiled resource table file size (`file_bytes`, default
+64 MiB), `packages` (256), per-pool `strings` (1,048,576) and `string_bytes`
+(64 MiB), walked `entries` (1,048,576), and decoded `output_bytes` (96 MiB).
 Omitted fields keep their defaults, changes apply on the next call without
 restarting REA, and refusals report `details.reader_limit`.
 

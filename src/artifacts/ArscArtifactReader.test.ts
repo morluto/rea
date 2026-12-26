@@ -157,6 +157,7 @@ describe("ArscArtifactReader", () => {
           coverage = c;
         },
       });
+      expect(coverage?.status).toBe("unknown");
       expect(coverage?.limitations.join(" ")).toContain(
         "walked but not projected",
       );

@@ -34,13 +34,25 @@ when extracted as its own artifact.
 
 ## Resource bounds
 
-The decoder admits tables up to 64 MiB, retains at most 1M strings and
-64 MiB of string data per pool, walks at most 256 packages and 1M entries,
-and emits at most 96 MiB of XML text. Counts, spans or output beyond those
-bounds are typed `limit` failures with the `capacity` boundary; the
-declared-file bound reports the `file-size` boundary. Chunk extents outside
-the declared document or their package, missing string pools, type or key
-indices outside their pools, truncated entries or value records, package
-ids outside the one-byte space, and impossible header or size fields are
-malformed-input `format` errors. A carrier shorter than its declared
-document keeps its format identity with unknown coverage.
+`inspect_artifact` and `extract_artifact` accept per-call `artifact_limits.arsc`
+controls to override the default admission bounds on the next call without
+restarting REA. Omitted fields keep their defaults:
+
+- `file_bytes`: admitted resource table file size (default 64 MiB).
+- `packages`: walked package count (default 256).
+- `strings`: string pool entry count per pool (default 1,048,576).
+- `string_bytes`: retained UTF-16 string pool bytes per pool (default 64 MiB).
+- `entries`: walked resource entry count (default 1,048,576).
+- `output_bytes`: decoded `resources.xml` UTF-8 output bytes (default 96 MiB).
+
+Counts, spans or output beyond the active bounds return a typed `limit` failure
+reporting `details.reader_limit` with the parameter to raise (`boundary: "file-size"`
+for `file_bytes` and `boundary: "capacity"` for the other controls). See
+[artifact reader admission](../../reference/limits-and-recovery.md#artifact-reader-admission)
+for shared `artifact_limits` semantics. Chunk extents outside the declared
+document or their package, missing string pools, type or key indices outside
+their pools, truncated entries or value records, package ids outside the
+one-byte space, and impossible header or size fields are malformed-input
+`format` errors. A carrier shorter than its declared document, trailing carrier
+bytes, package-body gaps, or unprojected library/overlay/staged-alias chunks
+keep the format identity with unknown coverage.

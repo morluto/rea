@@ -14,7 +14,6 @@ import type {
 import {
   escapeAttr,
   escapedAttrByteLength,
-  escapeXml,
   FORBIDDEN_XML,
   hexRef,
   renderTypedValue,
@@ -97,14 +96,41 @@ export interface ArscDocumentImage {
   readonly xml: Uint8Array;
   /** Every declared chunk was walked to the declared document size. */
   readonly terminated: boolean;
+  /** Carrier or package bytes exist that were skipped or never interpreted. */
+  readonly unexamined: boolean;
   readonly limitations: readonly string[];
 }
 
 const formatFailure = (message: string): Result<never, RegionDecodeFailure> =>
   err({ kind: "malformed", message });
 
-const limitFailure = (message: string): Result<never, RegionDecodeFailure> =>
-  err({ kind: "limit", message, boundary: "capacity" });
+type ArscLimitField =
+  | "file_bytes"
+  | "packages"
+  | "strings"
+  | "string_bytes"
+  | "entries"
+  | "output_bytes";
+
+const arscLimitFailure = (
+  field: ArscLimitField,
+  effective: number,
+  unit: "bytes" | "count",
+  boundary: NonNullable<RegionDecodeFailure["boundary"]>,
+  message: string,
+  required?: number,
+): Result<never, RegionDecodeFailure> =>
+  err({
+    kind: "limit",
+    message,
+    boundary,
+    readerLimit: {
+      parameter: `artifact_limits.arsc.${field}`,
+      effective,
+      unit,
+      ...(required === undefined ? {} : { required }),
+    },
+  });
 
 /**
  * Package name lives in a fixed 128-slot UTF-16 array terminated by NUL.
@@ -286,13 +312,14 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
     if (!this.#inputBudget.tryCharge(chunk.length))
-      return err({
-        kind: "limit",
-        message:
-          `arsc input exceeds the ${this.limits.fileBytes}-byte bound. ` +
+      return arscLimitFailure(
+        "file_bytes",
+        this.limits.fileBytes,
+        "bytes",
+        "file-size",
+        `arsc input exceeds the ${this.limits.fileBytes}-byte bound. ` +
           arscRecovery("file_bytes"),
-        boundary: "capacity",
-      });
+      );
     this.#chunks.push(chunk.slice());
     return ok(undefined);
   }
@@ -327,9 +354,14 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
         `declared size ${declaredSize} is below the table header`,
       );
     if (declaredPackages > limits.packages)
-      return limitFailure(
+      return arscLimitFailure(
+        "packages",
+        limits.packages,
+        "count",
+        "capacity",
         `table declares ${declaredPackages} packages above the ${limits.packages} bound. ` +
           arscRecovery("packages"),
+        declaredPackages,
       );
     const limitations: string[] = [];
     let documentEnd = declaredSize;
@@ -374,7 +406,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
     ): Result<never, RegionDecodeFailure> | undefined =>
       emit(text)
         ? undefined
-        : limitFailure(
+        : arscLimitFailure(
+            "output_bytes",
+            limits.outputBytes,
+            "bytes",
+            "capacity",
             `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
               arscRecovery("output_bytes"),
           );
@@ -393,7 +429,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
             ? part.length
             : escapedAttrByteLength(part.attr);
       if (!outputBudget.tryCharge(bytes))
-        return limitFailure(
+        return arscLimitFailure(
+          "output_bytes",
+          limits.outputBytes,
+          "bytes",
+          "capacity",
           `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
             arscRecovery("output_bytes"),
         );
@@ -459,9 +499,14 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           `type ${typeId} declares ${count} entry offsets past the table end`,
         );
       if (count > limits.entries)
-        return limitFailure(
+        return arscLimitFailure(
+          "entries",
+          limits.entries,
+          "count",
+          "capacity",
           `type ${typeId} declares ${count} entries above the ${limits.entries} bound. ` +
             arscRecovery("entries"),
+          count,
         );
       // Resource IDs pack type and entry into 8/16-bit fields; wider values
       // collide distinct resources onto one exported ID.
@@ -548,7 +593,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           parts.push("/>\n");
           entryCount += 1;
           if (entryCount > limits.entries)
-            return limitFailure(
+            return arscLimitFailure(
+              "entries",
+              limits.entries,
+              "count",
+              "capacity",
               `table projects more than the ${limits.entries}-entry bound. ` +
                 arscRecovery("entries"),
             );
@@ -586,7 +635,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           parts.push(' public="true"');
         entryCount += 1;
         if (entryCount > limits.entries)
-          return limitFailure(
+          return arscLimitFailure(
+            "entries",
+            limits.entries,
+            "count",
+            "capacity",
             `table projects more than the ${limits.entries}-entry bound. ` +
               arscRecovery("entries"),
           );
@@ -676,7 +729,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
 
     // The table is a global string pool followed by package chunks.
     if (!emit("<resources>\n"))
-      return limitFailure(
+      return arscLimitFailure(
+        "output_bytes",
+        limits.outputBytes,
+        "bytes",
+        "capacity",
         `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
           arscRecovery("output_bytes"),
       );
@@ -694,6 +751,8 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           maxStrings: limits.strings,
           maxStringBytes: limits.stringBytes,
           requireXmlChars: true,
+          stringsParameter: "artifact_limits.arsc.strings",
+          stringBytesParameter: "artifact_limits.arsc.string_bytes",
         });
         if (!pool.ok) return pool;
         globalPool = pool.value;
@@ -727,6 +786,10 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           return formatFailure(
             `package id ${packageId} exceeds the one-byte id space`,
           );
+        if (typeStringsAt < h.headerSize || keyStringsAt < h.headerSize)
+          return formatFailure(
+            "package string pool offsets point inside the package header",
+          );
         // The two pools lead the package body at their declared offsets.
         const typePoolHeader = readChunk(cursor + typeStringsAt, packageEnd);
         if (!typePoolHeader.ok) return typePoolHeader;
@@ -748,6 +811,8 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
             maxStrings: limits.strings,
             maxStringBytes: limits.stringBytes,
             requireXmlChars: true,
+            stringsParameter: "artifact_limits.arsc.strings",
+            stringBytesParameter: "artifact_limits.arsc.string_bytes",
           },
         );
         if (!typeStrings.ok) return typeStrings;
@@ -760,6 +825,8 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
             maxStrings: limits.strings,
             maxStringBytes: limits.stringBytes,
             requireXmlChars: true,
+            stringsParameter: "artifact_limits.arsc.strings",
+            stringBytesParameter: "artifact_limits.arsc.string_bytes",
           },
         );
         if (!keyStrings.ok) return keyStrings;
@@ -797,9 +864,14 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
             const specId = reader.bytes[inner + 8]!;
             const specCount = reader.u32(inner + 12);
             if (specCount > limits.entries)
-              return limitFailure(
+              return arscLimitFailure(
+                "entries",
+                limits.entries,
+                "count",
+                "capacity",
                 `type spec ${specId} declares ${specCount} flags above the ${limits.entries} bound. ` +
                   arscRecovery("entries"),
+                specCount,
               );
             if (s.headerSize + specCount * 4 > s.size)
               return formatFailure(
@@ -839,7 +911,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
         if (closePackage !== undefined) return closePackage;
         packageCount += 1;
         if (packageCount > limits.packages)
-          return limitFailure(
+          return arscLimitFailure(
+            "packages",
+            limits.packages,
+            "count",
+            "capacity",
             `table walks more than the ${limits.packages}-package bound. ` +
               arscRecovery("packages"),
           );
@@ -876,7 +952,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
       );
 
     if (!emit("</resources>\n"))
-      return limitFailure(
+      return arscLimitFailure(
+        "output_bytes",
+        limits.outputBytes,
+        "bytes",
+        "capacity",
         `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
           arscRecovery("output_bytes"),
       );
@@ -896,6 +976,10 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
       },
       xml,
       terminated: cursor === documentEnd && documentEnd === declaredSize,
+      unexamined:
+        skippedChunks !== 0 ||
+        packageGapBytes !== 0 ||
+        bytes.length > declaredSize,
       limitations,
     });
   }
@@ -912,12 +996,14 @@ export const createArscDecoder = (
   if (!Number.isSafeInteger(fileBytes) || fileBytes < 0)
     return err({ kind: "malformed", message: "invalid file size" });
   if (fileBytes > limits.fileBytes)
-    return err({
-      kind: "limit",
-      message:
-        `arsc file ${fileBytes} exceeds the ${limits.fileBytes}-byte bound. ` +
+    return arscLimitFailure(
+      "file_bytes",
+      limits.fileBytes,
+      "bytes",
+      "file-size",
+      `arsc file ${fileBytes} exceeds the ${limits.fileBytes}-byte bound. ` +
         arscRecovery("file_bytes"),
-      boundary: "file-size",
-    });
+      fileBytes,
+    );
   return ok(new BufferedArscDecoder(fileBytes, limits));
 };

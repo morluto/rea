@@ -69,6 +69,12 @@ describe("arsc per-call artifact_limits", () => {
       await expect(list(reader)).rejects.toMatchObject({
         reason: "limit",
         message: expect.stringContaining("artifact_limits.arsc.output_bytes"),
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.arsc.output_bytes",
+          effective_value: 16,
+          unit: "bytes",
+          can_increase: true,
+        }),
       });
     } finally {
       await reader.close();
@@ -428,6 +434,33 @@ describe("arsc entry layouts", () => {
       const xml = await xmlOf(reader);
       expect(xml).toContain('<package id="0x0000007f"');
       expect(xml).toContain('name="app_name"');
+    });
+  });
+
+  it("marks trailing carrier bytes as unknown coverage", async () => {
+    const bytes = Buffer.concat([basicBytes(), Buffer.from([1, 2, 3, 4])]);
+    await withReader(bytes, async (reader) => {
+      let coverage:
+        | { status: string; limitations: readonly string[] }
+        | undefined;
+      await list(reader, {
+        onCoverage: (c) => {
+          coverage = c;
+        },
+      });
+      expect(coverage?.status).toBe("unknown");
+      expect(coverage?.limitations.join(" ")).toContain("trailing bytes");
+    });
+  });
+
+  it("rejects package string-pool offsets pointing inside the package header", async () => {
+    const bytes = basicBytes();
+    const pkg = bytes.indexOf(Buffer.from([0x00, 0x02, 0x20, 0x01]));
+    expect(pkg).toBeGreaterThan(0);
+    // typeStrings offset sits at +268 inside ResTable_package.
+    bytes.writeUInt32LE(16, pkg + 268);
+    await withReader(bytes, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
     });
   });
 });
