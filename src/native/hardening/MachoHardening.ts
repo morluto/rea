@@ -25,10 +25,10 @@ import {
 import { machoBinaryArchitecture } from "../../domain/binaryTarget.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
 import { elfStringTableText } from "../../domain/elfStringTable.js";
+import { HardeningStringTable } from "./HardeningStringTable.js";
 import {
   STREAM_WINDOW_BYTES,
   HardeningSymbolNameWindow,
-  symbolNameReadOrder,
 } from "./HardeningSymbolNameWindow.js";
 import {
   type BinaryHardeningImage,
@@ -583,6 +583,17 @@ const arm64Row = (
   );
 };
 
+const readStringTableWindow = async (
+  readAt: ReadAt,
+  strings: HardeningStringTable,
+  position: number,
+  length: number,
+): Promise<Buffer> => {
+  for (const { start, end } of strings.missing(position, length))
+    strings.store(start, bufferView(await readAt(start, end - start)));
+  return strings.window(position, length);
+};
+
 const stackRow = async (
   readAt: ReadAt,
   fileSize: number,
@@ -621,7 +632,11 @@ const stackRow = async (
   let symReader = new BinaryReader(symChunk, true, "macho");
   let symChunkFirst = 0;
   let symChunkCount = 0;
-  const nameOffsets: number[] = [];
+  const strings = new HardeningStringTable(stringAt, stringSize);
+  const names = new HardeningSymbolNameWindow();
+  let scanned = 0;
+  let unterminated = false;
+  let found: BinaryHardeningRow | null = null;
   for (let index = 0; index < nsyms; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, nsyms - index);
@@ -643,17 +658,13 @@ const stackRow = async (
       (wide && symReader.u32(entry + 12) !== 0)
     )
       continue;
+    if (found !== null) {
+      if (nameOffset >= stringSize)
+        malformed("Mach-O symbol name offset is outside the string table");
+      continue;
+    }
     if (nameOffset >= stringSize)
       malformed("Mach-O symbol name offset is outside the string table");
-    nameOffsets.push(nameOffset);
-  }
-  const names = new HardeningSymbolNameWindow();
-  let scanned = 0;
-  let unterminated = false;
-  let found: BinaryHardeningRow | null = null;
-  let foundPosition = Number.POSITIVE_INFINITY;
-  for (const position of symbolNameReadOrder(nameOffsets)) {
-    const nameOffset = nameOffsets[position]!;
     const absPos = stringAt + nameOffset;
     const remaining = stringEnd - absPos;
     const observed =
@@ -661,13 +672,18 @@ const stackRow = async (
       names.replace(
         absPos,
         remaining,
-        bufferView(await readAt(absPos, names.readLength(remaining))),
+        await readStringTableWindow(
+          readAt,
+          strings,
+          absPos,
+          names.readLength(remaining),
+        ),
       );
     if (observed.state === "outside")
       malformed("Mach-O symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)
-      return found ?? unknownStackBudget();
+      return unknownStackBudget();
     if (observed.state === "truncated") {
       unterminated = true;
       continue;
@@ -679,21 +695,16 @@ const stackRow = async (
     )
       continue;
     const name = elfStringTableText(observed) ?? "";
-    if (
-      position < foundPosition &&
-      (name === "__stack_chk_fail" || name === "___stack_chk_fail")
-    ) {
-      foundPosition = position;
+    if (name === "__stack_chk_fail" || name === "___stack_chk_fail")
       found = row(
         "stack_protector",
         "enabled",
         `Undefined symbol ${name} is present.`,
         {
-          offset: absPos,
+          offset: stringAt + nameOffset,
           bytes: Buffer.byteLength(name),
         },
       );
-    }
   }
   if (found !== null) return found;
   if (unterminated)

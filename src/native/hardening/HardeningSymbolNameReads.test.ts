@@ -1,10 +1,15 @@
 import { expect, it } from "vitest";
-import { bufferByteSource } from "../../domain/byteSource.js";
+import { type ByteSource, bufferByteSource } from "../../domain/byteSource.js";
 import {
   elfHardeningFixture,
   machoHardeningFixture,
 } from "./BinaryHardening.fixture.js";
 import { readElfHardeningFromHandle } from "./ElfHardening.js";
+import {
+  HardeningStringTable,
+  MAX_RETAINED_STRING_TABLE_BYTES,
+} from "./HardeningStringTable.js";
+import { STREAM_WINDOW_BYTES } from "./HardeningSymbolNameWindow.js";
 import { readMachoHardeningFromHandle } from "./MachoHardening.js";
 
 const IMPORTS = 400;
@@ -25,7 +30,12 @@ const countingSource = (bytes: Buffer) => {
   };
 };
 
-const distantNames = (stackSymbol: string) => {
+interface ImportNames {
+  readonly strings: Buffer;
+  readonly offsets: readonly number[];
+}
+
+const distantNames = (stackSymbol: string): ImportNames => {
   const strings = Buffer.alloc(NAME_SPACING + IMPORTS * 8, 0);
   const offsets = Array.from({ length: IMPORTS }, (_, index) => {
     const offset = 1 + (index % 2) * NAME_SPACING + index * 4;
@@ -37,9 +47,8 @@ const distantNames = (stackSymbol: string) => {
   return { strings, offsets: [...offsets, stackOffset] };
 };
 
-const elfWithDistantImports = (): Buffer => {
+const elfWithImports = ({ strings, offsets }: ImportNames): Buffer => {
   const base = elfHardeningFixture({ sections: false });
-  const { strings, offsets } = distantNames("__stack_chk_fail");
   const symbols = Buffer.alloc((offsets.length + 1) * 24);
   offsets.forEach((offset, index) => {
     symbols.writeUInt32LE(offset, (index + 1) * 24);
@@ -84,10 +93,7 @@ const elfWithDistantImports = (): Buffer => {
   return bytes;
 };
 
-const machoWithImports = ({
-  strings,
-  offsets,
-}: ReturnType<typeof distantNames>): Buffer => {
+const machoWithImports = ({ strings, offsets }: ImportNames): Buffer => {
   const base = machoHardeningFixture({ stackChk: true });
   const symbols = Buffer.alloc(offsets.length * 16);
   offsets.forEach((offset, index) => {
@@ -109,40 +115,86 @@ const machoWithImports = ({
   return bytes;
 };
 
-it("reads distant ELF import names without rereading the string table for each import", async () => {
-  const bytes = elfWithDistantImports();
-  const { source, bytesRead } = countingSource(bytes);
-  const { rows } = await readElfHardeningFromHandle(source);
-  expect(
-    rows.find(({ property }) => property === "stack_protector"),
-  ).toMatchObject({ state: "enabled" });
-  expect(bytesRead()).toBeLessThan(bytes.length * 2);
+const repeatedLongNames = (stackSymbol: string): ImportNames => ({
+  strings: Buffer.from(`\0${"A".repeat(65535)}\0${stackSymbol}\0`, "latin1"),
+  offsets: [65537, ...Array.from({ length: 300 }, () => 1)],
 });
 
-it("reads distant Mach-O import names without rereading the string table for each import", async () => {
-  const bytes = machoWithImports(distantNames("___stack_chk_fail"));
-  const { source, bytesRead } = countingSource(bytes);
-  const [image] = await readMachoHardeningFromHandle(source);
-  expect(
-    image?.rows.find(({ property }) => property === "stack_protector"),
-  ).toMatchObject({ state: "enabled" });
-  expect(bytesRead()).toBeLessThan(bytes.length * 2);
+const elfStackProtector = async (source: ByteSource) =>
+  (await readElfHardeningFromHandle(source)).rows.find(
+    ({ property }) => property === "stack_protector",
+  );
+
+const machoStackProtector = async (source: ByteSource) =>
+  (await readMachoHardeningFromHandle(source))[0]?.rows.find(
+    ({ property }) => property === "stack_protector",
+  );
+
+it.each([
+  ["ELF", elfWithImports, elfStackProtector, "__stack_chk_fail"],
+  ["Mach-O", machoWithImports, machoStackProtector, "___stack_chk_fail"],
+] as const)(
+  "reads distant %s import names without rereading the string table for each import",
+  async (_format, build, stackProtector, symbol) => {
+    const bytes = build(distantNames(symbol));
+    const { source, bytesRead } = countingSource(bytes);
+    expect(await stackProtector(source)).toMatchObject({ state: "enabled" });
+    expect(bytesRead()).toBeLessThan(bytes.length * 2);
+  },
+);
+
+it.each([
+  ["ELF", elfWithImports, elfStackProtector, "__stack_chk_fail"],
+  ["Mach-O", machoWithImports, machoStackProtector, "___stack_chk_fail"],
+] as const)(
+  "keeps an early %s import at a high string offset when later names exceed the scan budget",
+  async (_format, build, stackProtector, symbol) => {
+    const bytes = build(repeatedLongNames(symbol));
+    expect(await stackProtector(bufferByteSource(bytes))).toMatchObject({
+      state: "enabled",
+    });
+  },
+);
+
+it("stops reading Mach-O import names after the stack protector import", async () => {
+  const windows = 40;
+  const strings = Buffer.alloc(windows * STREAM_WINDOW_BYTES);
+  strings.write("___stack_chk_fail", 1, "latin1");
+  const offsets = Array.from({ length: windows }, (_, index) => {
+    const offset = 1 + index * STREAM_WINDOW_BYTES;
+    if (index > 0) strings.write("import", offset, "latin1");
+    return offset;
+  });
+  const { source, bytesRead } = countingSource(
+    machoWithImports({ strings, offsets }),
+  );
+  expect(await machoStackProtector(source)).toMatchObject({ state: "enabled" });
+  expect(bytesRead()).toBeLessThan(STREAM_WINDOW_BYTES * 2);
 });
 
-it("keeps a found Mach-O stack protector import when later names exceed the scan budget", async () => {
-  const strings = Buffer.from(
-    `\0___stack_chk_fail\0${"A".repeat(65535)}\0`,
-    "latin1",
+it("reads only the unread parts of a string table window", () => {
+  const table = new HardeningStringTable(100, 50);
+  table.store(110, Buffer.alloc(10, 1));
+  table.store(130, Buffer.alloc(5, 2));
+  expect(table.missing(105, 40)).toEqual([
+    { start: 105, end: 110 },
+    { start: 120, end: 130 },
+    { start: 135, end: 145 },
+  ]);
+  table.store(120, Buffer.alloc(10, 3));
+  expect(table.missing(110, 25)).toEqual([]);
+  expect([...table.window(118, 14)]).toEqual([
+    1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2,
+  ]);
+});
+
+it("does not retain a string table above its size limit", () => {
+  const table = new HardeningStringTable(
+    0,
+    MAX_RETAINED_STRING_TABLE_BYTES + 1,
   );
-  const [image] = await readMachoHardeningFromHandle(
-    bufferByteSource(
-      machoWithImports({
-        strings,
-        offsets: [1, ...Array.from({ length: 300 }, () => 19)],
-      }),
-    ),
-  );
-  expect(
-    image?.rows.find(({ property }) => property === "stack_protector"),
-  ).toMatchObject({ state: "enabled" });
+  const bytes = Buffer.from([1, 2, 3]);
+  table.store(5, bytes);
+  expect(table.missing(5, 3)).toEqual([{ start: 5, end: 8 }]);
+  expect(table.window(5, 3).equals(bytes)).toBe(true);
 });

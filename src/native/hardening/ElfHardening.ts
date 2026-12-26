@@ -59,10 +59,10 @@ import {
   elfStringTableText,
   observeElfStringTableEntry,
 } from "../../domain/elfStringTable.js";
+import { HardeningStringTable } from "./HardeningStringTable.js";
 import {
   STREAM_WINDOW_BYTES,
   HardeningSymbolNameWindow,
-  symbolNameReadOrder,
 } from "./HardeningSymbolNameWindow.js";
 import {
   type ElfNoteTableWalk,
@@ -734,6 +734,16 @@ const agreeingSectionCount = (
 
 const STB_LOCAL = 0;
 
+function* readStringTableWindow(
+  strings: HardeningStringTable,
+  position: number,
+  length: number,
+): Generator<HardeningStep, Buffer, HardeningStepResult> {
+  for (const { start, end } of strings.missing(position, length))
+    strings.store(start, yield* readSlice(start, end - start));
+  return strings.window(position, length);
+}
+
 function* readSymbolNames(
   offset: number,
   count: number,
@@ -747,7 +757,13 @@ function* readSymbolNames(
   let symChunk: Buffer = Buffer.alloc(0);
   let symChunkFirst = 0;
   let symChunkCount = 0;
-  const nameOffsets: number[] = [];
+  const stringEnd = stringFileOffset + stringSize;
+  const strings = new HardeningStringTable(stringFileOffset, stringSize);
+  const names = new HardeningSymbolNameWindow();
+  let stackProtector: SymbolName | undefined;
+  let fortify: SymbolName | undefined;
+  let scanned = 0;
+  let unterminated = false;
   for (let index = 0; index < count; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, count - index);
@@ -771,18 +787,6 @@ function* readSymbolNames(
     const nameOffset = symbol.name_offset;
     if (nameOffset < 0 || nameOffset >= stringSize)
       malformed("ELF dynamic symbol name offset is outside the string table");
-    nameOffsets.push(nameOffset);
-  }
-  const stringEnd = stringFileOffset + stringSize;
-  const names = new HardeningSymbolNameWindow();
-  let stackProtector: SymbolName | undefined;
-  let stackProtectorPosition = Number.POSITIVE_INFINITY;
-  let fortify: SymbolName | undefined;
-  let fortifyPosition = Number.POSITIVE_INFINITY;
-  let scanned = 0;
-  let unterminated = false;
-  for (const position of symbolNameReadOrder(nameOffsets)) {
-    const nameOffset = nameOffsets[position]!;
     const absPos = stringFileOffset + nameOffset;
     const remaining = stringEnd - absPos;
     const observed =
@@ -790,7 +794,11 @@ function* readSymbolNames(
       names.replace(
         absPos,
         remaining,
-        yield* readSlice(absPos, names.readLength(remaining)),
+        yield* readStringTableWindow(
+          strings,
+          absPos,
+          names.readLength(remaining),
+        ),
       );
     if (observed.state === "outside")
       malformed("ELF dynamic symbol name offset is outside the string table");
@@ -807,20 +815,24 @@ function* readSymbolNames(
       continue;
     }
     if (
+      (stackProtector === undefined || fortify === undefined) &&
       observed.contentBytes >= 5 &&
       observed.bytes[0] === 0x5f &&
       observed.bytes[1] === 0x5f
     ) {
       const name = elfStringTableText(observed) ?? "";
-      const symbol = { name, offset: absPos, bytes: observed.contentBytes };
-      if (position < stackProtectorPosition && isStackProtectorSymbol(name)) {
-        stackProtector = symbol;
-        stackProtectorPosition = position;
-      }
-      if (position < fortifyPosition && isFortifySymbol(name)) {
-        fortify = symbol;
-        fortifyPosition = position;
-      }
+      if (stackProtector === undefined && isStackProtectorSymbol(name))
+        stackProtector = {
+          name,
+          offset: stringFileOffset + nameOffset,
+          bytes: observed.contentBytes,
+        };
+      if (fortify === undefined && isFortifySymbol(name))
+        fortify = {
+          name,
+          offset: stringFileOffset + nameOffset,
+          bytes: observed.contentBytes,
+        };
     }
   }
   return unterminated
