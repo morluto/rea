@@ -24,7 +24,7 @@ if (contract === undefined)
   throw new Error("Missing inspect_pe_certificates contract");
 
 cliTest(
-  "checks the next PE certificate frame before reporting the entry limit through CLI and MCP",
+  "checks the next PE certificate frame before the entry limit and recovers through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-pe-cert-limit-framing-");
     const path = join(root, "table.exe");
@@ -95,6 +95,23 @@ cliTest(
         .soft(parseMcpToolError(rejected).error)
         .toMatchObject(expectedError);
     }
+
+    await writeFile(path, valid);
+    const recovered = await cli.run({
+      arguments: ["inspect-pe-certificates", path, "--json"],
+    });
+    expect(recovered.exitCode, recovered.stderr).toBe(0);
+    const response = await call("inspect_pe_certificates", { path });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    for (const value of [recovered.json, response.structuredContent])
+      expect(
+        contract.outputSchema.parse(value).normalized_result,
+      ).toMatchObject({
+        artifact: {
+          sha256: createHash("sha256").update(valid).digest("hex"),
+        },
+        coverage: { status: "complete", examined_entries: 2 },
+      });
   },
 );
 
