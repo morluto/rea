@@ -8,6 +8,7 @@
   "exclude": [
     "src/**/*.fixture.ts",
     "src/**/*.test.ts",
+    "src/generatedMcpToolCatalog.ts",
     "tests",
     "dist",
     "node_modules"
