@@ -189,6 +189,8 @@
 
 - Reject a nonzero reserved field in a selected FAT64 architecture consistently across Mach-O readers. Other slices can still be inspected independently.
 
+- Report a read-coverage integrity error when a universal Mach-O slice read returns zero bytes before the expected end. REA no longer falls back to `lipo` output in that case. [#25268](https://github.com/morluto/rea/pull/25268).
+
 - Keep measured byte counts in Mach-O debug companion UUID failures when reporting a slice-relative error at its file offset.
 
 - Show the size of the tool list and its largest schemas in `rea mcp doctor` so you can compare tool packs. Thanks @rancy777.
