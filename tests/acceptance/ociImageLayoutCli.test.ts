@@ -5,8 +5,6 @@ import {
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect } from "vitest";
-
-import { closedAfterTest } from "../support/closedAfterTest.js";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "../../src/contracts/oci/ociImageLayoutToolContracts.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
@@ -373,13 +371,11 @@ mcpTest(
 mcpTest(
   "returns a bounded summary when omitted detail exceeds the agent result budget and honors detail complete",
   async ({ mcp }) => {
-    const session = closedAfterTest(
-      createTestBinarySession(() => {
-        throw new Error(
-          "OCI image-layout inspection must not start a deep provider",
-        );
-      }),
-    );
+    const session = createTestBinarySession(() => {
+      throw new Error(
+        "OCI image-layout inspection must not start a deep provider",
+      );
+    });
     const environment = testDeliveryEnvironment(process.env, "budgeted");
     const client = await mcp.connect(
       createServer({ kind: "session", session }, { environment }),
@@ -387,49 +383,53 @@ mcpTest(
       undefined,
       "budgeted",
     );
-    const large = await createTestTempDirectory("rea-oci-mcp-large-");
-    const labels = Object.fromEntries(
-      Array.from({ length: 400 }, (_, index) => [
-        `org.example.label.${String(index).padStart(4, "0")}`,
-        "x".repeat(120),
-      ]),
-    );
-    await writeOciImageLayoutFixture(large, {
-      config: { labels },
-    });
-    const summarized = await client.callTool({
-      name: "inspect_oci_image_layout",
-      arguments: { path: large },
-    });
-    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
-      true,
-    );
-    const summary = layoutContract.outputSchema.parse(
-      budgetedSummaryOf(summarized),
-    );
-    expect(summary).toMatchObject({
-      operation: "inspect_analysis_view",
-      normalized_result: {
-        kind: "summary",
-        parent_operation: "inspect_oci_image_layout",
-        summary: {
-          artifact: { layout_version: "1.0.0" },
-          image_count: 1,
+    try {
+      const large = await createTestTempDirectory("rea-oci-mcp-large-");
+      const labels = Object.fromEntries(
+        Array.from({ length: 400 }, (_, index) => [
+          `org.example.label.${String(index).padStart(4, "0")}`,
+          "x".repeat(120),
+        ]),
+      );
+      await writeOciImageLayoutFixture(large, {
+        config: { labels },
+      });
+      const summarized = await client.callTool({
+        name: "inspect_oci_image_layout",
+        arguments: { path: large },
+      });
+      expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+        true,
+      );
+      const summary = layoutContract.outputSchema.parse(
+        budgetedSummaryOf(summarized),
+      );
+      expect(summary).toMatchObject({
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_operation: "inspect_oci_image_layout",
+          summary: {
+            artifact: { layout_version: "1.0.0" },
+            image_count: 1,
+          },
         },
-      },
-    });
-    const { parent_evidence_id: parentId } = summary.normalized_result as {
-      readonly parent_evidence_id: string;
-    };
-    const complete = await client.callTool({
-      name: "inspect_oci_image_layout",
-      arguments: { path: large, detail: "complete" },
-    });
-    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
-    const evidence = completeLayoutEvidenceSchema.parse(
-      complete.structuredContent,
-    );
-    expect(evidence.evidence_id).toBe(parentId);
-    expect(evidence.normalized_result.images[0]?.labels).toHaveLength(400);
+      });
+      const { parent_evidence_id: parentId } = summary.normalized_result as {
+        readonly parent_evidence_id: string;
+      };
+      const complete = await client.callTool({
+        name: "inspect_oci_image_layout",
+        arguments: { path: large, detail: "complete" },
+      });
+      expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+      const evidence = completeLayoutEvidenceSchema.parse(
+        complete.structuredContent,
+      );
+      expect(evidence.evidence_id).toBe(parentId);
+      expect(evidence.normalized_result.images[0]?.labels).toHaveLength(400);
+    } finally {
+      await session.close();
+    }
   },
 );

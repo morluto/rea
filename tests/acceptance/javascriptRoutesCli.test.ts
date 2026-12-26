@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-
-import { closedAfterTest } from "../support/closedAfterTest.js";
 import { z } from "zod";
 import { readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -553,123 +551,127 @@ cliTest(
   async ({ cli }) => {
     const { startFakeCdpBrowser } =
       await import("../fixtures/fakeCdpBrowser.js");
-    const browser = closedAfterTest(
-      await startFakeCdpBrowser({
-        commandResult: ({ method }) =>
-          method === "Debugger.getScriptSource"
-            ? {
-                scriptSource:
-                  `const panels=[{path:'panel',element:Panel}];const discarded={path:'/discarded',children:panels,children:[]};const secondary=[{path:'/reports',children:[{children:panels}]}];createBrowserRouter([{path:'/reports',children:[{path:'settings'}],element:jsx(Panel,{routes:secondary})}]);const query={path:'/download/web-data',component:'preview',href:'/web-query-data',module:'app/web-fake/page.tsx'};const target={pathname:'/reports/aliased-web',query};router.push(target);const independent={path:'/checks/independent-web',component:View};router.push({pathname:'/reports/aliased-web',query:!!independent});const registry={route:{path:'/checks/projected-web',component:View},query:{path:'/download/projected-web-query',component:Preview}};const {query:payload}=registry;router.push({pathname:'/reports/aliased-web',query:payload});route(('/checks/optional-web/:id?'));const restRegistry={query:{path:'/download/rest-web-query',component:Preview},route:{path:'/checks/rest-web',component:View}};const {route:excluded,...restPayload}=restRegistry;router.push({pathname:'/reports/aliased-web',query:restPayload});const fallback={path:'/checks/inactive-default-web',component:View};const {query:actualQuery=fallback}={query:{ok:1}};router.push({pathname:'/reports/aliased-web',query:actualQuery});const cache=[];cache.push('/checks/array-data-web');const inactiveBranch={path:'/checks/inactive-branch-web',component:View};router.push({pathname:'/reports/aliased-web',query:true?{}:inactiveBranch});const overwritten={path:'/checks/overwritten-web',component:View};router.push({pathname:'/reports/aliased-web',query:{item:overwritten,item:0}});const memberRegistry={query:{path:'/download/member-query-web',component:Preview},route:{path:'/checks/member-web',component:View}};router.push({pathname:'/reports/aliased-web',query:memberRegistry.query});const protoPayload={path:'/download/proto-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:{['__proto__']:protoPayload,__proto__:null}});const replacedRegistry={query:independent};replacedRegistry.query={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedRegistry.query});let replacedDirect=independent;replacedDirect={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedDirect});const uncertainPayload={path:'/download/uncertain-query-web',component:Preview};const uncertainRegistry={query:uncertainPayload};const otherRegistry={query:{ok:1}};const uncertainAlias=flag?uncertainRegistry:otherRegistry;uncertainAlias.query={ok:1};router.push({pathname:'/reports/aliased-web',query:uncertainRegistry.query});const possiblePayload={path:'/download/possible-query-web',component:Preview};const possibleRegistry={query:possiblePayload,...unknown};router.push({pathname:'/reports/aliased-web',query:possibleRegistry.query});const cyclicRegistry={get a(){return this.a.b}};router.push({pathname:'/reports/aliased-web',query:cyclicRegistry.a});const finiteRegistry={get a(){return this},get b(){return this.a.a},path:'/download/finite-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:finiteRegistry.a.b});const configurationRegistry={children:[{path:'/checks/config-sibling-web',component:View}],routes:[]};createBrowserRouter(configurationRegistry.routes);` +
-                  metroContext(["./_layout.tsx", "./browser-expo.tsx"]) +
-                  ordinaryDescriptorMap,
-              }
-            : undefined,
-      }),
-    );
-    const view = {
-      kind: "javascript-routes",
-      collection: "routes",
-      where: {
-        paths: [
-          "/reports/settings",
-          "/reports/panel",
-          "/reports/aliased-web",
-          "/checks/independent-web",
-          "/download/web-data",
-          "/web-query-data",
-          "/web-fake",
-          "/checks/projected-web",
-          "/checks/optional-web/:id?",
-          "/checks/optional-web/:id",
-          "/download/projected-web-query",
-          "/checks/rest-web",
-          "/download/rest-web-query",
-          "/checks/inactive-default-web",
-          "/checks/array-data-web",
-          "/ordinary",
-          "/browser-expo",
-          "/checks/inactive-branch-web",
-          "/checks/overwritten-web",
-          "/checks/member-web",
-          "/checks/config-sibling-web",
-          "/download/member-query-web",
-          "/download/proto-query-web",
-          "/download/uncertain-query-web",
-          "/download/possible-query-web",
-          "/download/finite-query-web",
+    const browser = await startFakeCdpBrowser({
+      commandResult: ({ method }) =>
+        method === "Debugger.getScriptSource"
+          ? {
+              scriptSource:
+                `const panels=[{path:'panel',element:Panel}];const discarded={path:'/discarded',children:panels,children:[]};const secondary=[{path:'/reports',children:[{children:panels}]}];createBrowserRouter([{path:'/reports',children:[{path:'settings'}],element:jsx(Panel,{routes:secondary})}]);const query={path:'/download/web-data',component:'preview',href:'/web-query-data',module:'app/web-fake/page.tsx'};const target={pathname:'/reports/aliased-web',query};router.push(target);const independent={path:'/checks/independent-web',component:View};router.push({pathname:'/reports/aliased-web',query:!!independent});const registry={route:{path:'/checks/projected-web',component:View},query:{path:'/download/projected-web-query',component:Preview}};const {query:payload}=registry;router.push({pathname:'/reports/aliased-web',query:payload});route(('/checks/optional-web/:id?'));const restRegistry={query:{path:'/download/rest-web-query',component:Preview},route:{path:'/checks/rest-web',component:View}};const {route:excluded,...restPayload}=restRegistry;router.push({pathname:'/reports/aliased-web',query:restPayload});const fallback={path:'/checks/inactive-default-web',component:View};const {query:actualQuery=fallback}={query:{ok:1}};router.push({pathname:'/reports/aliased-web',query:actualQuery});const cache=[];cache.push('/checks/array-data-web');const inactiveBranch={path:'/checks/inactive-branch-web',component:View};router.push({pathname:'/reports/aliased-web',query:true?{}:inactiveBranch});const overwritten={path:'/checks/overwritten-web',component:View};router.push({pathname:'/reports/aliased-web',query:{item:overwritten,item:0}});const memberRegistry={query:{path:'/download/member-query-web',component:Preview},route:{path:'/checks/member-web',component:View}};router.push({pathname:'/reports/aliased-web',query:memberRegistry.query});const protoPayload={path:'/download/proto-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:{['__proto__']:protoPayload,__proto__:null}});const replacedRegistry={query:independent};replacedRegistry.query={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedRegistry.query});let replacedDirect=independent;replacedDirect={ok:1};router.push({pathname:'/reports/aliased-web',query:replacedDirect});const uncertainPayload={path:'/download/uncertain-query-web',component:Preview};const uncertainRegistry={query:uncertainPayload};const otherRegistry={query:{ok:1}};const uncertainAlias=flag?uncertainRegistry:otherRegistry;uncertainAlias.query={ok:1};router.push({pathname:'/reports/aliased-web',query:uncertainRegistry.query});const possiblePayload={path:'/download/possible-query-web',component:Preview};const possibleRegistry={query:possiblePayload,...unknown};router.push({pathname:'/reports/aliased-web',query:possibleRegistry.query});const cyclicRegistry={get a(){return this.a.b}};router.push({pathname:'/reports/aliased-web',query:cyclicRegistry.a});const finiteRegistry={get a(){return this},get b(){return this.a.a},path:'/download/finite-query-web',component:Preview};router.push({pathname:'/reports/aliased-web',query:finiteRegistry.a.b});const configurationRegistry={children:[{path:'/checks/config-sibling-web',component:View}],routes:[]};createBrowserRouter(configurationRegistry.routes);` +
+                metroContext(["./_layout.tsx", "./browser-expo.tsx"]) +
+                ordinaryDescriptorMap,
+            }
+          : undefined,
+    });
+    try {
+      const view = {
+        kind: "javascript-routes",
+        collection: "routes",
+        where: {
+          paths: [
+            "/reports/settings",
+            "/reports/panel",
+            "/reports/aliased-web",
+            "/checks/independent-web",
+            "/download/web-data",
+            "/web-query-data",
+            "/web-fake",
+            "/checks/projected-web",
+            "/checks/optional-web/:id?",
+            "/checks/optional-web/:id",
+            "/download/projected-web-query",
+            "/checks/rest-web",
+            "/download/rest-web-query",
+            "/checks/inactive-default-web",
+            "/checks/array-data-web",
+            "/ordinary",
+            "/browser-expo",
+            "/checks/inactive-branch-web",
+            "/checks/overwritten-web",
+            "/checks/member-web",
+            "/checks/config-sibling-web",
+            "/download/member-query-web",
+            "/download/proto-query-web",
+            "/download/uncertain-query-web",
+            "/download/possible-query-web",
+            "/download/finite-query-web",
+          ],
+        },
+      };
+      const output = join(
+        await createTestTempDirectory("rea-browser-route-evidence-"),
+        "routes.json",
+      );
+      const response = await cli.run({
+        arguments: [
+          "analyze-web-bundle",
+          browser.endpoint,
+          "allowed-page",
+          "--allowed-origins",
+          browser.allowedOrigin,
+          "--observation-ms",
+          "0",
+          "--detail",
+          "summary",
+          "--view",
+          JSON.stringify(view),
+          "--evidence_output",
+          output,
+          "--json",
         ],
-      },
-    };
-    const output = join(
-      await createTestTempDirectory("rea-browser-route-evidence-"),
-      "routes.json",
-    );
-    const response = await cli.run({
-      arguments: [
-        "analyze-web-bundle",
-        browser.endpoint,
-        "allowed-page",
-        "--allowed-origins",
-        browser.allowedOrigin,
-        "--observation-ms",
-        "0",
-        "--detail",
-        "summary",
-        "--view",
-        JSON.stringify(view),
-        "--evidence_output",
-        output,
-        "--json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const envelope = response.json as { summary: unknown };
-    const selected = routeViewFromEvidence(envelope.summary);
-    const expectedPaths = [
-      "/reports/settings",
-      "/reports/panel",
-      "/reports/aliased-web",
-      "/checks/independent-web",
-      "/checks/projected-web",
-      "/checks/rest-web",
-      "/checks/inactive-default-web",
-      "/checks/inactive-branch-web",
-      "/checks/overwritten-web",
-      "/checks/member-web",
-      "/checks/config-sibling-web",
-      "/checks/optional-web/:id?",
-      "/browser-expo",
-    ].sort();
-    expect(
-      selected.items.map((item) => ("path" in item ? item.path : null)).sort(),
-    ).toEqual(expectedPaths);
-    expect(selected.artifact).toBeNull();
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const observed = await call("analyze_web_bundle", {
-      cdp_endpoint: browser.endpoint,
-      target_id: "allowed-page",
-      allowed_origins: [browser.allowedOrigin],
-      observation_ms: 0,
-      detail: "summary",
-      view,
-    });
-    expect(observed.isError).not.toBe(true);
-    const result = routeViewFromEvidence(observed.structuredContent);
-    expect(
-      result.items.map((item) => ("path" in item ? item.path : null)).sort(),
-    ).toEqual(expectedPaths);
-    const retained = await call("inspect_analysis_view", {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: result.parent_evidence_id,
-      },
-      view: { kind: "javascript-routes", collection: "sources" },
-    });
-    expect(retained.isError).not.toBe(true);
-    expect(
-      routeViewFromEvidence(retained.structuredContent).items.length,
-    ).toBeGreaterThan(0);
+      });
+      expect(response.exitCode, response.stderr).toBe(0);
+      const envelope = response.json as { summary: unknown };
+      const selected = routeViewFromEvidence(envelope.summary);
+      const expectedPaths = [
+        "/reports/settings",
+        "/reports/panel",
+        "/reports/aliased-web",
+        "/checks/independent-web",
+        "/checks/projected-web",
+        "/checks/rest-web",
+        "/checks/inactive-default-web",
+        "/checks/inactive-branch-web",
+        "/checks/overwritten-web",
+        "/checks/member-web",
+        "/checks/config-sibling-web",
+        "/checks/optional-web/:id?",
+        "/browser-expo",
+      ].sort();
+      expect(
+        selected.items
+          .map((item) => ("path" in item ? item.path : null))
+          .sort(),
+      ).toEqual(expectedPaths);
+      expect(selected.artifact).toBeNull();
+      const call = await cli.sharedMcpCall?.();
+      if (call === undefined) throw new Error("Expected a stdio MCP session");
+      const observed = await call("analyze_web_bundle", {
+        cdp_endpoint: browser.endpoint,
+        target_id: "allowed-page",
+        allowed_origins: [browser.allowedOrigin],
+        observation_ms: 0,
+        detail: "summary",
+        view,
+      });
+      expect(observed.isError).not.toBe(true);
+      const result = routeViewFromEvidence(observed.structuredContent);
+      expect(
+        result.items.map((item) => ("path" in item ? item.path : null)).sort(),
+      ).toEqual(expectedPaths);
+      const retained = await call("inspect_analysis_view", {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: result.parent_evidence_id,
+        },
+        view: { kind: "javascript-routes", collection: "sources" },
+      });
+      expect(retained.isError).not.toBe(true);
+      expect(
+        routeViewFromEvidence(retained.structuredContent).items.length,
+      ).toBeGreaterThan(0);
+    } finally {
+      await browser.close();
+    }
   },
 );
 

@@ -1,8 +1,6 @@
 import { webBundleAnalysisSchema } from "../../../src/domain/webBundleAnalysis.js";
 import { expect } from "vitest";
 
-import { closedAfterTest } from "../../support/closedAfterTest.js";
-
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
@@ -89,46 +87,48 @@ const expectCoverageCases = (
 cliTest(
   "preserves WebMCP schema-name coverage through compiled CLI and stdio MCP",
   async ({ cli }) => {
-    const browser = closedAfterTest(
-      await startFakeCdpBrowser({
-        commandResult: ({ method }) =>
-          method === "Debugger.getScriptSource"
-            ? { scriptSource: capturedSource }
-            : undefined,
-      }),
-    );
-    const contract = toolContract("analyze_web_bundle");
-    const cliReply = await cli.run({
-      arguments: [
-        "analyze-web-bundle",
-        browser.endpoint,
-        "allowed-page",
-        "--allowed-origins",
-        browser.allowedOrigin,
-        "--observation-ms",
-        "0",
-        "--json",
-      ],
+    const browser = await startFakeCdpBrowser({
+      commandResult: ({ method }) =>
+        method === "Debugger.getScriptSource"
+          ? { scriptSource: capturedSource }
+          : undefined,
     });
-    expect(cliReply.exitCode, cliReply.stdout + cliReply.stderr).toBe(0);
-    const cliAnalysis = inspectDeclarations(cliReply.json);
-    expectCoverageCases(cliAnalysis.declarations);
+    try {
+      const contract = toolContract("analyze_web_bundle");
+      const cliReply = await cli.run({
+        arguments: [
+          "analyze-web-bundle",
+          browser.endpoint,
+          "allowed-page",
+          "--allowed-origins",
+          browser.allowedOrigin,
+          "--observation-ms",
+          "0",
+          "--json",
+        ],
+      });
+      expect(cliReply.exitCode, cliReply.stdout + cliReply.stderr).toBe(0);
+      const cliAnalysis = inspectDeclarations(cliReply.json);
+      expectCoverageCases(cliAnalysis.declarations);
 
-    const { call } = await connectLocalToolsMcp();
-    const input = {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 0,
-      include_script_sources: true,
-      fetch_source_maps: false,
-    };
-    const response = await call(contract.name, input);
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const mcpAnalysis = inspectDeclarations(response.structuredContent);
-    expectCoverageCases(mcpAnalysis.declarations);
-    expect(mcpAnalysis.evidence.operation).toBe("analyze_web_bundle");
-    expect(mcpAnalysis.evidence.authority).toBe("external-service");
-    expect(mcpAnalysis.declarations).toEqual(cliAnalysis.declarations);
+      const { call } = await connectLocalToolsMcp();
+      const input = {
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+        observation_ms: 0,
+        include_script_sources: true,
+        fetch_source_maps: false,
+      };
+      const response = await call(contract.name, input);
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      const mcpAnalysis = inspectDeclarations(response.structuredContent);
+      expectCoverageCases(mcpAnalysis.declarations);
+      expect(mcpAnalysis.evidence.operation).toBe("analyze_web_bundle");
+      expect(mcpAnalysis.evidence.authority).toBe("external-service");
+      expect(mcpAnalysis.declarations).toEqual(cliAnalysis.declarations);
+    } finally {
+      await browser.close();
+    }
   },
 );
