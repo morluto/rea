@@ -108,7 +108,7 @@ export const registerBatchCommands = (
           };
           if (!records.interrupted) {
             try {
-              await records.write(record, signal.aborted ? undefined : signal);
+              await records.write(record, signal);
             } catch (cause: unknown) {
               if (!signal.aborted || cause !== signal.reason) throw cause;
             }

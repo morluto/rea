@@ -445,13 +445,20 @@ cliTest.runIf(process.platform !== "win32")(
     child.stdout.on("data", (bytes: Buffer) => {
       stdout += bytes.toString();
     });
+    let stderr = "";
+    child.stderr.on("data", (bytes: Buffer) => {
+      stderr += bytes.toString();
+    });
     const closed = once(child, "close");
     await once(child.stdout, "data");
     expect(stdout).toContain("BATCH_READY\n");
     child.kill("SIGTERM");
     await closed;
     expect(child.exitCode).toBe(143);
-    expect(lines(stdout.replace("BATCH_READY\n", ""))[0]).toMatchObject({
+    expect(stdout).toBe("BATCH_READY\n");
+    expect(lines(stderr)[0]).toMatchObject({
+      id: null,
+      tool: "batch",
       status: "error",
       error: { category: "cancelled" },
     });

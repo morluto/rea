@@ -10,6 +10,7 @@ import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { createBinarySession } from "../composition/binary.js";
 import {
   createOptionalObservationFactories,
+  optionalObservationOwners,
   loadOptionalObservationProviders,
 } from "../composition/optionalObservationProviders.js";
 import { parseConfig } from "../config/parseConfig.js";
@@ -62,13 +63,10 @@ export const runBatchSession = async (input: {
     if (!closed.ok) throw closed.error;
   });
   const optional = await loadOptionalObservationProviders(
-    createOptionalObservationFactories(environment),
+    createOptionalObservationFactories(environment, analysisSettings.read),
   );
-  const capture = optional.browserScenarioCapture;
-  if (capture?.close !== undefined)
-    own("batch observation provider", async () => {
-      await capture.close?.();
-    });
+  for (const { name, close } of optionalObservationOwners(optional))
+    own(`batch ${name}`, close);
   if (signal.aborted) throw cancelledBy("batch", signal);
   const server = createServer(
     { kind: "session", session },

@@ -105,6 +105,9 @@ tools validate their own arguments when called.
   still go to stdout. Remove other output controls such as `--json` and
   `--filter-output`. To narrow the answer, select the appropriate arguments on
   each call.
+- If you interrupt the batch with `SIGINT` or `SIGTERM`, check stderr for the
+  cancellation record. REA stops writing to stdout, which may end with a
+  partial line. Keep the complete records you already received.
 - The first failed call stops the batch unless you pass `--continue`. Either
   way, a failure gives a nonzero exit status. `--timeout-ms N` limits each
   request. The CLI waits for its handler to finish cleanup before moving on.
