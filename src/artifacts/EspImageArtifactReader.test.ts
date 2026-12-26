@@ -8,6 +8,8 @@ import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
+import { ArtifactProvider } from "./ArtifactProvider.js";
+import { createTestBinarySession } from "../../tests/fixtures/binarySession.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -21,6 +23,7 @@ import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
   ESP8266_SEGMENTS,
+  appDescriptor,
   esp8266Image,
   esp8266ImageOf,
   espImage,
@@ -168,6 +171,29 @@ it("reports truncation and undescribed trailing bytes as coverage", async () => 
   });
 });
 
+it("extracts both segments that declare overlapping addresses", async () => {
+  const segments = [
+    { address: 0x3ffb_0200, data: Buffer.alloc(12, 7) },
+    { address: 0x3ffb_0208, data: Buffer.alloc(8, 8) },
+  ];
+  const inputPath = await writeImage(espImage({ chipId: 0, segments }));
+  const extracted = await extractArtifact({
+    inputPath,
+    inputFormat: "esp-image",
+    outputRoot: `${inputPath}.out`,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: closedAfterTest(new ArtifactResourceScope()),
+  });
+  expect(extracted.limitations).toContainEqual(
+    ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208),
+  );
+  for (const [index, { data }] of segments.entries()) {
+    const file = join(extracted.output_root, `segment-0${String(index)}.bin`);
+    expect((await readFile(file)).equals(data)).toBe(true);
+  }
+});
+
 it("extracts exact segment and signature bytes inside the output directory", async () => {
   const directory = await createTestTempDirectory("rea-esp-extract-");
   const path = join(directory, "signed.bin");
@@ -258,6 +284,50 @@ it("reads no flash dump without a table after a bootloader", async () => {
     spanning,
   ])
     expect(await rootMetadata(bytes)).toMatchObject({ flash_dump: null });
+});
+
+it("suggests a build comparison or a flash reopen only where the image supports it", async () => {
+  const appWith = (elfSha256?: string) =>
+    espImage({
+      segments: [
+        {
+          address: 0x3c00_0020,
+          data: appDescriptor(elfSha256 === undefined ? {} : { elfSha256 }),
+        },
+      ],
+    });
+  const build = {
+    operation: "inspect_artifact",
+    rationale: expect.stringMatching(/ELF.*path.*app_elf_sha256/u),
+  };
+  const reopen = {
+    operation: "open_binary",
+    rationale: expect.stringMatching(
+      /esp-flash-image.*flash_offset 0x1000.*file offset 0x7000/u,
+    ),
+  };
+  for (const [bytes, probes] of [
+    [appWith(), [build]],
+    [appWith().subarray(0, 32 + 175), []],
+    [appWith("00".repeat(32)), []],
+    [bootloaderOf(5), []],
+    [
+      flashImage(0x8000, [
+        { at: 0, bytes: bootloaderOf(0) },
+        { at: 0x7000, bytes: TABLE },
+      ]),
+      [reopen],
+    ],
+  ] as const) {
+    const session = closedAfterTest(
+      createTestBinarySession(new ArtifactProvider({})),
+    );
+    expect((await session.open(await writeImage(bytes))).ok).toBe(true);
+    expect(await session.execute("inspect_artifact", {})).toMatchObject({
+      ok: true,
+      value: { result: { next_probes: probes } },
+    });
+  }
 });
 
 it("refuses an ESP8266 image with its specific reason", async () => {
