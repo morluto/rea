@@ -666,8 +666,10 @@ Use `REA_AGENT_EVAL_SCENARIOS` for a comma-separated subset, and
 `REA_CODEX_CLI` and `REA_AGENT_EVAL_MODEL` to select the executable and model.
 Set `REA_AGENT_EVAL_TRANSCRIPT_DIR` to retain complete tool results and final
 answers. The
+[evaluator runner](https://github.com/morluto/rea/blob/main/scripts/verify-agent-experience.mjs)
+contains most prompts and expected tool sequences. The
 [scenario definitions](https://github.com/morluto/rea/blob/main/tests/evaluation/model-evals/AgentEvaluationScenarios.ts)
-own the prompts and expected tool sequences.
+cover missing-target and native-provider cases.
 
 The verifier runs scenarios one at a time in standalone Codex with a
 disposable `HOME` and `CODEX_HOME`. It uses
