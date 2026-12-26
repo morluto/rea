@@ -18405,22 +18405,22 @@ msgstr ""
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "Salin link ke bagian: {heading}"
 
 #: website/public/assets/page.js:117
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "Link disalin"
 
 #: website/public/assets/page.js:121 website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "Link ditambahkan ke bilah alamat"
 
 #: website/public/assets/page.js:144 website/public/assets/page.js:149
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "Di halaman ini"
 
 #: website/public/assets/guide-search.js:20
 msgctxt "runtime"
