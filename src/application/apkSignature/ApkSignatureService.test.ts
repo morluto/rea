@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { ApkSignatureProvider } from "../../apkSignature/ApkSignatureProvider.js";
@@ -48,14 +49,11 @@ const unsignedApk = async () => {
     "unsigned.apk",
     await writer.close(),
   );
-  const provider = new ApkSignatureProvider();
-  try {
-    const completed = await provider.inspect({ path });
-    if (!completed.ok) throw completed.error;
-    return { path, observed: completed.value };
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new ApkSignatureProvider());
+
+  const completed = await provider.inspect({ path });
+  if (!completed.ok) throw completed.error;
+  return { path, observed: completed.value };
 };
 
 it("retains completed APK provenance on success and late cancellation", async () => {
