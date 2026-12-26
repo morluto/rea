@@ -388,6 +388,8 @@
 
 - Report data left in uninitialized ESP-IDF NVS pages and in slots marked empty as partial coverage with its first offset, instead of complete. [#24017](https://github.com/morluto/rea/pull/24017). Thanks @Plastic-time.
 
+- Report partial coverage when an ESP-IDF NVS page has non-erased reserved header bytes. Keep the other pages readable and report the first unexpected byte. [#25363](https://github.com/morluto/rea/pull/25363). Thanks @XiaoBinGan.
+
 - Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
 
 - Report incomplete FIT and iNES file reads as read errors. FIT inspection now stops before comparing a partial image with its declared digest, even with `record-and-continue`.
