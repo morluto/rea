@@ -1,5 +1,8 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
-import { projectArtifactComparisonView } from "./artifactComparisonView.js";
+import {
+  prepareArtifactComparisonProjector,
+  projectArtifactComparisonView,
+} from "./artifactComparisonView.js";
 import {
   projectBundleComparisonView,
   projectBundleComparisonViewSteps,
@@ -202,6 +205,7 @@ export function* prepareReportArrayProjector(
     AnalysisViewRequest,
     {
       readonly kind:
+        | "artifact-comparison"
         | "artifact-extraction"
         | "bundle-comparison"
         | "file-strings"
@@ -211,6 +215,8 @@ export function* prepareReportArrayProjector(
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   switch (view.kind) {
+    case "artifact-comparison":
+      return yield* prepareArtifactComparisonProjector(parent, view);
     case "artifact-extraction": {
       if (parent.operation !== EXTRACT_ARTIFACT_OPERATION) return undefined;
       const result = yield* projectArtifactExtractionViewSteps(parent, view);
