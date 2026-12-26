@@ -125,7 +125,6 @@ export const erlangBeamSchema = z.strictObject({
   atoms: z.array(atomSchema).nullable(),
   atom_encoding: z.enum(["latin1", "utf8"]).nullable(),
   exports: z.array(functionEntrySchema).nullable(),
-  // Reports predating LocT inspection carry no locals fact.
   locals: z.array(functionEntrySchema).nullable().optional(),
   imports: z.array(importSchema).nullable(),
   lambdas: z.array(lambdaSchema).nullable(),
