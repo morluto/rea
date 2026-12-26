@@ -1,6 +1,7 @@
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidComponentsViewRequestSchema } from "../android/androidPackageQuery.js";
 import { createEvidence } from "../evidence.js";
 import { immutableJsonSnapshotMember } from "../immutableJson.js";
@@ -369,3 +370,85 @@ it("refuses an admitted one-MiB source plus summary context without truncation a
   });
   expect(parent.normalizedResult).toEqual(facts);
 });
+
+it("preserves superclass and interfaces in class summary views when recorded", () => {
+  const facts = {
+    ...classReport(),
+    superclass: "android.app.Activity",
+    interfaces: ["android.view.View$OnClickListener"],
+  };
+  const { parent } = fixture("inspect_android_class", facts);
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  const view = androidClassSummaryViewResultSchema.parse(result.value);
+  expect(view.summary).toMatchObject({
+    class_name: facts.class_name,
+    superclass: "android.app.Activity",
+    interfaces: ["android.view.View$OnClickListener"],
+  });
+});
+
+it("preserves confirmed absence of superclass and interfaces in class summary views", () => {
+  const facts = {
+    ...classReport(),
+    superclass: null,
+    interfaces: [],
+  };
+  const { parent } = fixture("inspect_android_class", facts);
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  const view = androidClassSummaryViewResultSchema.parse(result.value);
+  expect(Object.hasOwn(view.summary, "superclass")).toBe(true);
+  expect(Object.hasOwn(view.summary, "interfaces")).toBe(true);
+  expect(view.summary.superclass).toBeNull();
+  expect(view.summary.interfaces).toEqual([]);
+});
+
+it("omits superclass and interfaces from historical class summaries when absent", () => {
+  const { parent } = fixture("inspect_android_class", classReport());
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  const view = androidClassSummaryViewResultSchema.parse(result.value);
+  expect(Object.hasOwn(view.summary, "superclass")).toBe(false);
+  expect(Object.hasOwn(view.summary, "interfaces")).toBe(false);
+});
+
+it("refuses an oversized class summary without truncating interfaces and retains complete parent Evidence", () => {
+  const facts = {
+    ...classReport(),
+    superclass: "java.lang.Object",
+    interfaces: Array.from(
+      { length: 20_000 },
+      (_, index) =>
+        `com.example.generated.very.long.InterfaceContractName${String(index).padStart(5, "0")}`,
+    ),
+  };
+  const { parent } = fixture("inspect_android_class", facts);
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: parent.evidenceId,
+        limit_bytes: 1024 * 1024,
+      },
+    },
+  });
+  expect(parent.normalizedResult).toEqual(facts);
+});
+
+it.each([{ superclass: "" }, { interfaces: [""] }])(
+  "rejects empty hierarchy names in retained class Evidence: %o",
+  (invalidHierarchy) => {
+    const malformed = {
+      ...classReport(),
+      ...invalidHierarchy,
+    };
+    expect(
+      androidResultSchemas.inspect_android_class.safeParse(malformed).success,
+    ).toBe(false);
+    const { parent } = fixture("inspect_android_class", malformed);
+    expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(false);
+  },
+);

@@ -15,6 +15,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.*;
 import jadx.api.*;
 import jadx.api.plugins.input.data.annotations.EncodedValue;
 import jadx.api.plugins.input.data.attributes.JadxAttrType;
+import jadx.api.plugins.input.data.IClassData;
 import jadx.api.plugins.input.data.ICodeReader;
 import jadx.api.plugins.input.data.IMethodRef;
 import jadx.api.plugins.input.insns.InsnIndexType;
@@ -56,6 +57,7 @@ class ReaJadxBridge {
   static final String BRIDGE_VERSION = "14";
   private static final int DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES = 4096;
   private static final Gson JSON = new Gson();
+  private static final Gson JSON_WITH_NULLS = new GsonBuilder().serializeNulls().create();
   private final SessionHolder holder;
   private int maxExternalCallerIndexEntries = DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES;
   private JadxSession indexedSession;
@@ -68,7 +70,7 @@ class ReaJadxBridge {
   private record MethodSnapshot(MethodNode methodNode, String name, String rawName, String shortId,
       int overloadIndex, List<String> bodyAbsenceMarkers, Map<String, Object> summary) {}
   private record ClassSnapshot(JavaClass node, List<MethodSnapshot> methods, Map<String, Object> summary,
-      Map<String, Object> summaryWithValues) {}
+      Map<String, Object> summaryWithValues, String hierarchyUnavailableReason) {}
   private record ManifestSnapshot(String text, Map<String, Object> summary) {}
   private record ExternalMethod(MethodInfo info, Map<String, Object> summary) {}
   private record ExternalCallerTarget(ClassSnapshot owner, MethodSnapshot method) {}
@@ -91,6 +93,10 @@ class ReaJadxBridge {
   }
 
   private static CallToolResult json(Object value) { return text(JSON.toJson(value), false); }
+
+  private static CallToolResult jsonWithNulls(Object value) {
+    return text(JSON_WITH_NULLS.toJson(value), false);
+  }
 
   static Object loadResult(Object result) {
     try { ResultKt.throwOnFailure(result); }
@@ -950,6 +956,38 @@ class ReaJadxBridge {
             }
             fields = Collections.unmodifiableList(fields);
           }
+          IClassData clsData = node.getClsData();
+          String hierarchyUnavailableReason = null;
+          String superclass = null;
+          List<String> interfaces = List.of();
+          if (clsData == null) {
+            hierarchyUnavailableReason = "Class definition metadata is unavailable for " + cls.getFullName();
+          } else {
+            String rawSuper = clsData.getSuperType();
+            if (rawSuper != null) {
+              superclass = descriptorToBinaryName(rawSuper);
+              if (superclass == null)
+                hierarchyUnavailableReason = "Invalid superclass descriptor for " + cls.getFullName() + ": " + rawSuper;
+            }
+            if (hierarchyUnavailableReason == null) {
+              List<String> rawInterfaces = clsData.getInterfacesTypes();
+              if (rawInterfaces == null) {
+                hierarchyUnavailableReason = "Declared interface metadata is unavailable for " + cls.getFullName();
+              } else if (!rawInterfaces.isEmpty()) {
+                List<String> interfaceList = new ArrayList<>(rawInterfaces.size());
+                for (String rawIface : rawInterfaces) {
+                  String ifaceName = descriptorToBinaryName(rawIface);
+                  if (ifaceName == null) {
+                    hierarchyUnavailableReason = "Invalid interface descriptor for " + cls.getFullName() + ": " + rawIface;
+                    break;
+                  }
+                  interfaceList.add(ifaceName);
+                }
+                if (hierarchyUnavailableReason == null)
+                  interfaces = Collections.unmodifiableList(interfaceList);
+              }
+            }
+          }
           List<ClassNode> rawInners = node.getInnerClasses();
           List<String> inner;
           List<String> innerRaw;
@@ -966,18 +1004,30 @@ class ReaJadxBridge {
             inner = Collections.unmodifiableList(innerList);
             innerRaw = Collections.unmodifiableList(innerRawList);
           }
-          Map<String, Object> summary = Map.of(
-              "full_name", cls.getFullName(), "raw_name", cls.getRawName(), "name", cls.getName(),
-              "method_count", methods.size(), "field_count", fields.size(),
-              "inner_class_count", inner.size(), "inner_classes", inner, "inner_class_raw_names", innerRaw,
-              "methods", methodSummaries, "fields", fields);
+          Map<String, Object> summaryMap = new LinkedHashMap<>();
+          summaryMap.put("full_name", cls.getFullName());
+          summaryMap.put("raw_name", cls.getRawName());
+          summaryMap.put("name", cls.getName());
+          if (hierarchyUnavailableReason == null) {
+            summaryMap.put("superclass", superclass);
+            summaryMap.put("interfaces", interfaces);
+          }
+          summaryMap.put("method_count", methods.size());
+          summaryMap.put("field_count", fields.size());
+          summaryMap.put("inner_class_count", inner.size());
+          summaryMap.put("inner_classes", inner);
+          summaryMap.put("inner_class_raw_names", innerRaw);
+          summaryMap.put("methods", methodSummaries);
+          summaryMap.put("fields", fields);
+          Map<String, Object> summary = Collections.unmodifiableMap(summaryMap);
           Map<String, Object> summaryWithValues = summary;
           if (valuedFieldsList != null) {
             Map<String, Object> copy = new LinkedHashMap<>(summary);
             copy.put("fields", Collections.unmodifiableList(valuedFieldsList));
             summaryWithValues = Collections.unmodifiableMap(copy);
           }
-          ClassSnapshot snapshot = new ClassSnapshot(cls, methods, summary, summaryWithValues);
+          ClassSnapshot snapshot = new ClassSnapshot(cls, methods, summary, summaryWithValues,
+              hierarchyUnavailableReason);
           orderedList.add(snapshot);
           index.computeIfAbsent(cls.getFullName(), ignored -> new ArrayList<>(1)).add(snapshot);
           if (!cls.getRawName().equals(cls.getFullName()))
@@ -1001,6 +1051,44 @@ class ReaJadxBridge {
     if (candidates.size() != 1) throw new InputFailure("class_name", "Ambiguous metadata class identity: " + name
         + "; raw identities: " + candidates.stream().map(candidate -> candidate.node().getRawName()).toList());
     return candidates.get(0);
+  }
+
+  private static boolean isDexSimpleNameCodePoint(int cp) {
+    return (cp >= 'A' && cp <= 'Z')
+        || (cp >= 'a' && cp <= 'z')
+        || (cp >= '0' && cp <= '9')
+        || cp == '$' || cp == '-' || cp == '_'
+        || cp == 0x0020
+        || (cp >= 0x00a0 && cp <= 0x200a)
+        || (cp >= 0x2010 && cp <= 0x2027)
+        || cp == 0x202f
+        || (cp >= 0x2030 && cp <= 0xd7ff)
+        || (cp >= 0xe000 && cp <= 0xffef)
+        || (cp >= 0x10000 && cp <= 0x10ffff);
+  }
+
+  static String descriptorToBinaryName(String descriptor) {
+    if (descriptor == null) return null;
+    int len = descriptor.length();
+    if (len < 3 || descriptor.charAt(0) != 'L' || descriptor.charAt(len - 1) != ';')
+      return null;
+    StringBuilder binary = new StringBuilder(len - 2);
+    int segmentLength = 0;
+    for (int i = 1; i < len - 1; ) {
+      int cp = descriptor.codePointAt(i);
+      int count = Character.charCount(cp);
+      if (cp == '/') {
+        if (segmentLength == 0) return null;
+        binary.append('.');
+        segmentLength = 0;
+      } else {
+        if (!isDexSimpleNameCodePoint(cp)) return null;
+        binary.appendCodePoint(cp);
+        segmentLength++;
+      }
+      i += count;
+    }
+    return segmentLength == 0 ? null : binary.toString();
   }
 
   private static Map<String, Object> dexStaticValue(FieldNode field) {
@@ -1444,8 +1532,11 @@ class ReaJadxBridge {
       throw new InputFailure("class_name", "External prototypes are only available to method reference queries");
     }
     ClassSnapshot cls = selected(args);
-    if (name.equals("get_class_summary"))
-      return json(flag(args, "dex_static_values") ? cls.summaryWithValues() : cls.summary());
+    if (name.equals("get_class_summary")) {
+      if (cls.hierarchyUnavailableReason() != null)
+        return text(cls.hierarchyUnavailableReason(), true);
+      return jsonWithNulls(flag(args, "dex_static_values") ? cls.summaryWithValues() : cls.summary());
+    }
     if (name.equals("get_method_body")) {
       List<MethodSnapshot> overloads = methods(cls, args);
       int index = integer(args, "overload_index", 0);
@@ -1624,7 +1715,7 @@ class ReaJadxBridge {
       }
       String description = switch (name) {
         case "list_classes" -> "Pages of case-sensitive matching top-level class names; offset and next_offset are inventory positions, limit bounds matching rows. Omitted or empty query inventories all names.";
-        case "get_class_summary" -> "Parsed member metadata for one exact class name; no source generation. Set dex_static_values to include encoded static final field values.";
+        case "get_class_summary" -> "Parsed class and member metadata for one exact class name; no source generation. Set dex_static_values to include encoded static final field values.";
         case "get_method_body" -> "Source for an exact class and stable same-name overload index; static initializers use smali to preserve folded field initialization.";
         case "get_xrefs_to_class", "get_xrefs_to_method" -> "Complete static using-node inventory for an exact class or selected method overload; one node may contain multiple invoke instructions, and source lines are unresolved.";
         default -> throw new IllegalStateException("Unhandled reimplemented tool: " + name);
