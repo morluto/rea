@@ -819,6 +819,63 @@ Keep the provider-specific acceptance path independent from optional
 cross-compilers. Cross-format failures belong to the cross-format lane and must
 not make native host acceptance unavailable.
 
+## macOS VM restore
+
+`REA_MACOS_VM_BASE=<name> npm run verify:macos-vm` checks that two restores of
+one local [Tart](https://tart.run) base image give equal manifests. It also
+checks isolation (a non-admin guest user, no Apple ID, no host shares) and
+deletes every working clone it makes. It is an opt-in lab lane: run it on a
+provisioned Apple-silicon Mac where the person has installed Tart. REA never
+installs Tart. No CI runner is assigned to it, the base image stays on that
+Mac, and the scripts are not part of the published package. Apple's license
+allows at most two macOS VMs per Mac; the verifier runs one at a time.
+
+Build the base once by hand:
+
+1. On a macOS 14 or newer host, run `tart create --from-ipsw latest <name>`.
+2. Boot it with `tart run <name>` and complete Setup Assistant. Skip Apple ID
+   sign-in and leave FileVault off. The first account is always an
+   administrator; use it only for setup. Use throwaway passwords.
+3. Add a second, standard (non-admin) user and turn on automatic login for it.
+   The guest agent starts only once that user is logged in.
+4. Install the [Tart guest agent](https://github.com/cirruslabs/tart-guest-agent#macos)
+   with its `tart-guest-agent.plist` in `/Library/LaunchAgents`. In that file, set
+   `WorkingDirectory` to the standard user's home and the program path to where
+   the agent is installed. Do not run `--run-rpc` or `--run-agent` as a launch
+   daemon: guest commands would run as root and the verifier would fail.
+5. Grant the agent executable Full Disk Access so it can read the TCC databases.
+6. Restart the guest and confirm that `tart exec <name> /usr/bin/id -un` prints
+   the standard user.
+7. Record the macOS build and shut the guest down. Never boot the base again;
+   only clones run.
+
+An interrupted run can leave clones behind. List them with `tart list` and
+delete those named `rea-vm-<run id>-*`.
+
+The run shows that two restores of the base match. It does not change TCC,
+Keychain or quarantine state between them, so it does not show that a restore
+removes changes made in an earlier clone; issue 382 covers contamination checks.
+
+The JSON report records the Tart version, the base name, the macOS build, the
+guest agent version, each restore's manifest SHA-256 and any differences. The
+base snapshot ID is the SHA-256 of the base's `config.json`, `nvram.bin` and
+`disk.img`. Hashing reads the whole disk image, so the run can be quiet for
+several minutes before the first restore. If the restores differ or
+an isolation check fails, the run fails and keeps `report.json`, with both full
+manifests, in the workspace directory named in the error. Attach the passing
+report to issue 381 before closing it. Each manifest holds:
+
+- macOS version, build and architecture
+- guest agent version
+- the guest user and whether it is an admin
+- the number of Apple ID accounts
+- user and system TCC rows
+- the keychain search list and the hash of every file under
+  `~/Library/Keychains`
+- every quarantine attribute under `~/Downloads`, `~/Applications` and
+  `/Applications`
+- virtiofs mounts
+
 ## Native platform baseline in CI
 
 Start with [PR test selection](development/testing.md#pull-request-test-selection)
