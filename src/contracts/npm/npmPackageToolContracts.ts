@@ -18,7 +18,7 @@ export const NPM_PACKAGE_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_npm_package", evidenceEffects),
     kind: "artifact-provider",
     description:
-      "Inspect a local npm package tarball (.tgz) offline without installing or running it. install_scripts lists preinstall, install and postinstall commands of the package and packages bundled in node_modules, plus the node-gyp build npm starts for binding.gyp when no install or preinstall script is declared. Lists name, version, files with installed paths, and dependencies with declared text and source (registry, alias, git, url, path, other). Unreadable package.json returns the file list, a null manifest and a limitation. Registry metadata, which can differ, is not read. Summary covers identity, install scripts, dependencies from outside the registry and coverage. Page with kind evidence-json. See detail on resource_constraint.",
+      "Inspect a local npm package tarball (.tgz) offline without installing or running it. install_scripts lists the preinstall, install and postinstall commands of the package and packages bundled in node_modules, plus the node-gyp build npm starts for binding.gyp. Also lists name, version, files and where each dependency points (registry, alias, git, url, path). Unreadable package.json returns the file list, a null manifest and a limitation. Does not read registry metadata, which can differ. Page with kind evidence-json. See detail on resource_constraint.",
     inputSchema: inspectNpmPackageInputSchema.extend({
       detail: analysisDetailSchema,
     }),
