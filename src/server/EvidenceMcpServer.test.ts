@@ -1,4 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   Client,
   InMemoryTransport,
@@ -224,20 +226,22 @@ describe("Modern protocol error delivery", () => {
     const records = new InvestigationRecords();
     const delivery = createToolResultDelivery(16384);
     const info = { name: "wire-error-recovery", version: "1" };
-    const handler = createMcpHandler(() => {
-      const server = new EvidenceMcpServer(
-        info,
-        { capabilities: {} },
-        (evidence) => records.recordEvidence(evidence),
-        delivery,
-      );
-      server.registerTool(
-        "procedure_pseudo_code",
-        { inputSchema: z.strictObject({ selected: z.string() }) },
-        async () => ({ content: [{ type: "text", text: "valid call" }] }),
-      );
-      return server;
-    });
+    const handler = closedAfterTest(
+      createMcpHandler(() => {
+        const server = new EvidenceMcpServer(
+          info,
+          { capabilities: {} },
+          (evidence) => records.recordEvidence(evidence),
+          delivery,
+        );
+        server.registerTool(
+          "procedure_pseudo_code",
+          { inputSchema: z.strictObject({ selected: z.string() }) },
+          async () => ({ content: [{ type: "text", text: "valid call" }] }),
+        );
+        return server;
+      }),
+    );
     const responses: unknown[] = [];
     const transport = new StreamableHTTPClientTransport(
       new URL("http://rea-test.invalid/mcp"),
@@ -252,79 +256,76 @@ describe("Modern protocol error delivery", () => {
         },
       },
     );
-    const client = new Client(info, {
-      versionNegotiation: {
-        mode: { pin: "2026-07-28" },
+    const client = closedAfterTest(
+      new Client(info, {
+        versionNegotiation: {
+          mode: { pin: "2026-07-28" },
+        },
+      }),
+    );
+    await client.connect(transport);
+    const invalidField = `unexpected_${"x".repeat(5000)}_tail`;
+    const fitting = await client.callTool({
+      name: "procedure_pseudo_code",
+      arguments: { [invalidField]: true },
+    });
+    expect(fitting.isError).toBe(true);
+    expect(JSON.parse(firstText(fitting) ?? "null")).toMatchObject({
+      error: {
+        code: "invalid_request",
+        recovery: {
+          kind: "inspect_input_contract",
+          operation: "procedure_pseudo_code",
+        },
+        details: {
+          issues: [{ message: expect.stringContaining(invalidField) }],
+        },
       },
     });
-    try {
-      await client.connect(transport);
-      const invalidField = `unexpected_${"x".repeat(5000)}_tail`;
-      const fitting = await client.callTool({
-        name: "procedure_pseudo_code",
-        arguments: { [invalidField]: true },
-      });
-      expect(fitting.isError).toBe(true);
-      expect(JSON.parse(firstText(fitting) ?? "null")).toMatchObject({
-        error: {
-          code: "invalid_request",
-          recovery: {
-            kind: "inspect_input_contract",
-            operation: "procedure_pseudo_code",
-          },
-          details: {
-            issues: [{ message: expect.stringContaining(invalidField) }],
+
+    const recovered = await client.callTool({
+      name: "procedure_pseudo_code",
+      arguments: { selected: "value", ["x".repeat(20000)]: true },
+    });
+    expect(recovered.isError).toBe(true);
+    expect(recovered.structuredContent).toBeUndefined();
+    expect(JSON.parse(firstText(recovered) ?? "null")).toMatchObject({
+      error: {
+        code: "resource_constraint",
+        details: {
+          reported_limits: {
+            evidence_reference: { kind: "retained-evidence" },
           },
         },
-      });
+      },
+    });
+    expect(records.exportEvidenceBundle().records).toHaveLength(1);
 
-      const recovered = await client.callTool({
-        name: "procedure_pseudo_code",
-        arguments: { selected: "value", ["x".repeat(20000)]: true },
+    const valid = await client.callTool({
+      name: "procedure_pseudo_code",
+      arguments: { selected: "value" },
+    });
+    expect(firstText(valid)).toBe("valid call");
+    const toolResponse = z.object({
+      result: z.object({ content: z.array(z.unknown()) }).passthrough(),
+    });
+    const toolResults = responses.flatMap((response) => {
+      const parsed = toolResponse.safeParse(response);
+      return parsed.success ? [parsed.data.result] : [];
+    });
+    expect(toolResults).toHaveLength(3);
+    for (const result of toolResults) {
+      expect(result.resultType).toBe("complete");
+      expect(result._meta).toMatchObject({
+        "io.modelcontextprotocol/serverInfo": info,
       });
-      expect(recovered.isError).toBe(true);
-      expect(recovered.structuredContent).toBeUndefined();
-      expect(JSON.parse(firstText(recovered) ?? "null")).toMatchObject({
-        error: {
-          code: "resource_constraint",
-          details: {
-            reported_limits: {
-              evidence_reference: { kind: "retained-evidence" },
-            },
-          },
-        },
-      });
-      expect(records.exportEvidenceBundle().records).toHaveLength(1);
-
-      const valid = await client.callTool({
-        name: "procedure_pseudo_code",
-        arguments: { selected: "value" },
-      });
-      expect(firstText(valid)).toBe("valid call");
-      const toolResponse = z.object({
-        result: z.object({ content: z.array(z.unknown()) }).passthrough(),
-      });
-      const toolResults = responses.flatMap((response) => {
-        const parsed = toolResponse.safeParse(response);
-        return parsed.success ? [parsed.data.result] : [];
-      });
-      expect(toolResults).toHaveLength(3);
-      for (const result of toolResults) {
-        expect(result.resultType).toBe("complete");
-        expect(result._meta).toMatchObject({
-          "io.modelcontextprotocol/serverInfo": info,
-        });
-      }
-      expect(Buffer.byteLength(JSON.stringify(toolResults[1]))).toBeLessThan(
-        16384,
-      );
-      expect(toolResults[1]?._meta).toMatchObject({
-        provenance: { untrusted_content: true, source: "analysis_target" },
-      });
-    } finally {
-      await client.close();
-      await handler.close();
     }
+    expect(Buffer.byteLength(JSON.stringify(toolResults[1]))).toBeLessThan(
+      16384,
+    );
+    expect(toolResults[1]?._meta).toMatchObject({
+      provenance: { untrusted_content: true, source: "analysis_target" },
+    });
   });
 });
 
