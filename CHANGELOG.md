@@ -3012,6 +3012,8 @@
 
 - Avoid unnecessary fragment arrays when reading streamed JSON scalars. [#17905](https://github.com/morluto/rea/pull/17905).
 
+- Dispatch streamed JSON tokens in decoded batches and assemble selected snapshot members directly, preserving memory admission, cancellation, and end-of-file validation.
+
 - Explain screenshot scope refusals using the document type and caller-approved origins. [#16732](https://github.com/morluto/rea/pull/16732). Thanks @Abhaii11.
 
 - Preserve large sets of repeated DNS questions and addresses in packet inspection when raw DNS bytes are missing, and report attribution as incomplete. [#19787](https://github.com/morluto/rea/pull/19787). Thanks @ShuaixinHuang.
