@@ -1,5 +1,5 @@
 import { mkdir, lstat, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, sep } from "node:path";
 import {
   absoluteCallerPath,
   appendCallerPath,
@@ -10,6 +10,7 @@ import {
   AnalysisInputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
@@ -63,6 +64,13 @@ export const runBatchCommand = async (input: {
     });
   const directory =
     options.out === undefined ? undefined : absoluteCallerPath(options.out);
+  if (
+    options.snapshot !== undefined &&
+    isDirectoryPathForm(options.snapshot.replaceAll(sep, "/"))
+  )
+    throw new EvidenceFileError("write", "not-file", {
+      path: options.snapshot,
+    });
   const snapshot =
     options.snapshot === undefined
       ? undefined
@@ -144,8 +152,6 @@ const preflightSnapshot = async (
   path: string,
   directory: string | undefined,
 ) => {
-  if (path.endsWith("/"))
-    throw new EvidenceFileError("write", "not-file", { path });
   await requireUnused(path);
   const snapshot = await destination(path);
   const output =
