@@ -105,8 +105,13 @@ describe("compact advertised output schema", () => {
     expect(schemaDepth(schema)).toBe(8);
     expect(presentation).toBe("inline");
     const validate = ajv.compile(schema);
-    for (const child of [null, 1, "text", { nested: true }])
-      expect(validate({ deep: { child: { child: { child } } } })).toBe(true);
+    for (const value of [null, 1, "text", false, [], { nested: true }]) {
+      let deep: unknown = value;
+      for (let depth = 0; depth <= 3; depth++) {
+        expect(validate({ deep }), JSON.stringify({ deep })).toBe(true);
+        deep = { child: deep };
+      }
+    }
   });
 
   it("drops nested annotation prose while keeping the root guidance and validation", () => {
