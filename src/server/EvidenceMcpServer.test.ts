@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   Client,
@@ -29,7 +30,6 @@ import { TargetContentTransport } from "./environment/targetContentTransport.js"
 import { TARGET_CONTENT_RESULT_META } from "./toolResultEncoding.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import { ok } from "../domain/result.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import {
   phaseArrival,
   phaseGate,
@@ -148,21 +148,12 @@ const connectStdio = async (
 };
 
 const holdTool = (server: EvidenceMcpServer, inputSchema?: z.ZodObject) => {
-  const handler = phaseGate();
-  const observed = createDeferred<unknown>();
-  const finished = createDeferred<void>();
-  let started = false;
+  const handler = phaseGate<AbortSignal>();
+  let finished: Promise<void> | undefined;
   const run = async (signal: AbortSignal) => {
-    signal.addEventListener("abort", () => observed.resolve(signal.reason), {
-      once: true,
-    });
-    started = true;
-    try {
-      await handler.hold();
-      return { content: [{ type: "text" as const, text: "finished" }] };
-    } finally {
-      finished.resolve();
-    }
+    finished = handler.hold(signal);
+    await finished;
+    return { content: [{ type: "text" as const, text: "finished" }] };
   };
   if (inputSchema === undefined)
     server.registerTool("held", {}, (context) => run(context.mcpReq.signal));
@@ -172,9 +163,9 @@ const holdTool = (server: EvidenceMcpServer, inputSchema?: z.ZodObject) => {
     );
   onTestFinished(async () => {
     handler.release();
-    if (started) await finished.promise;
+    await finished;
   });
-  return { handler, observed: observed.promise };
+  return handler;
 };
 
 it.each([
@@ -184,21 +175,21 @@ it.each([
   "aborts a running tool %s an input schema with a caller abort that keeps the client's reason",
   async (_name, inputSchema) => {
     const server = evidenceServer();
-    const { handler, observed } = holdTool(server, inputSchema);
+    const handler = holdTool(server, inputSchema);
     const { client } = await connectStdio(server, MODERN);
     const controller = new AbortController();
     const pending = client.callTool(
       { name: "held" },
       { signal: controller.signal },
     );
-    const rejected = expect(pending).rejects.toMatchObject({
+    const signal = await handler.reached(pending, "held tool handler entry");
+    controller.abort("user stopped");
+    await expect(pending).rejects.toMatchObject({
       code: SdkErrorCode.RequestTimeout,
       message: "user stopped",
     });
-    await handler.reached(pending, "held tool handler entry");
-    controller.abort("user stopped");
-    await rejected;
-    const reason = await observed;
+    if (!signal.aborted) await once(signal, "abort");
+    const reason: unknown = signal.reason;
     expect(reason).toBeInstanceOf(CallerAbort);
     expect(reason).toMatchObject({
       kind: "request-cancelled",
@@ -210,12 +201,12 @@ it.each([
 
 it("reports owner shutdown to the handler when transport close invokes onclose", async () => {
   const server = evidenceServer();
-  const { handler, observed } = holdTool(server, z.strictObject({}));
+  const handler = holdTool(server, z.strictObject({}));
   const { client } = await connectStdio(server, MODERN);
   const pending = client.callTool({ name: "held" }).catch(() => undefined);
-  await handler.reached(pending, "held tool handler entry");
+  const signal = await handler.reached(pending, "held tool handler entry");
   await server.close();
-  expect(await observed).toBe(OwnerCancellation.ownerClosed);
+  expect(signal.reason).toBe(OwnerCancellation.ownerClosed);
   await pending;
 });
 
@@ -785,13 +776,14 @@ const connectRaw = async (
 ) => {
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const received: unknown[] = [];
+  const received: JSONRPCMessage[] = [];
   clientTransport.onmessage = (message) => received.push(message);
   holdReply?.(serverTransport);
   const serving = serveStdio(() => server, { transport: serverTransport });
-  const lifetime = createDeferred<void>();
+  const lifetime = new Promise<void>((resolve) => {
+    clientTransport.onclose = resolve;
+  });
   onTestFinished(async () => {
-    lifetime.resolve();
     await Promise.all([clientTransport.close(), serving.close()]);
   });
   await clientTransport.start();
@@ -836,7 +828,7 @@ const connectRaw = async (
         params: { requestId, reason },
       });
     },
-    lifetime: lifetime.promise,
+    lifetime,
   };
 };
 
@@ -868,10 +860,28 @@ const holdResultSend = (
   return gate;
 };
 
+const registerCompletion = (
+  server: EvidenceMcpServer,
+  complete: (signal: AbortSignal, value: string) => Promise<string[]>,
+) => {
+  server.registerCanonicalPrompt(
+    "held",
+    {
+      argsSchema: z.object({
+        topic: completable(z.string(), async (value) => {
+          const signal = currentMcpRequestSignal();
+          if (!signal) throw new Error("missing completion signal");
+          return complete(signal, value);
+        }),
+      }),
+    },
+    async () => ({ messages: [] }),
+  );
+};
+
 describe("duplicate in-flight request IDs", () => {
   it("rejects duplicate in-flight tools/call request IDs without orphaning BinarySession admission", async () => {
-    const records = new InvestigationRecords();
-    const server = evidenceServer({ records });
+    const server = evidenceServer({ records: new InvestigationRecords() });
     const handler = phaseGate();
     const calls = new Set<Promise<unknown>>();
     const session = {
@@ -929,30 +939,21 @@ describe("duplicate in-flight request IDs", () => {
     clientTransport.onmessage = (m) => receivedByClient.push(m);
     await Promise.all([clientTransport.start(), wrapped.start()]);
     try {
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "tools/call",
-        params: { name: "a", arguments: {} },
-      });
-      await clientTransport.send({
-        jsonrpc: "2.0",
-        id: 7,
-        method: "tools/call",
-        params: { name: "b", arguments: {} },
-      });
+      for (const name of ["a", "b"])
+        await clientTransport.send({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: { name, arguments: {} },
+        });
       await expect.poll(() => receivedByServer.length).toBe(2);
 
-      await wrapped.send({
-        jsonrpc: "2.0",
-        id: 7,
-        result: { content: [{ type: "text", text: "first" }] },
-      });
-      await wrapped.send({
-        jsonrpc: "2.0",
-        id: 7,
-        result: { content: [{ type: "text", text: "second" }] },
-      });
+      for (const text of ["first", "second"])
+        await wrapped.send({
+          jsonrpc: "2.0",
+          id: 7,
+          result: { content: [{ type: "text", text }] },
+        });
       await expect.poll(() => receivedByClient.length).toBe(2);
       for (const message of receivedByClient) {
         expect(isJSONRPCResultResponse(message as never)).toBe(true);
@@ -967,8 +968,7 @@ describe("duplicate in-flight request IDs", () => {
   });
 
   it("rejects a tools/call that reuses an in-flight prompts/get id", async () => {
-    const records = new InvestigationRecords();
-    const server = evidenceServer({ records });
+    const server = evidenceServer({ records: new InvestigationRecords() });
     const promptGate = phaseGate();
     let invocations = 0;
     server.registerCanonicalPrompt(
@@ -1006,17 +1006,18 @@ describe("duplicate in-flight request IDs", () => {
     expect(invocations).toBe(0);
 
     promptGate.release();
+    const promptReply = {
+      jsonrpc: "2.0",
+      id: 11,
+      result: {
+        messages: [
+          { role: "user", content: { type: "text", text: "prompt-ok" } },
+        ],
+      },
+    };
     await expect
       .poll(() => responseFor(received, 11, "result"))
-      .toMatchObject({
-        jsonrpc: "2.0",
-        id: 11,
-        result: {
-          messages: [
-            { role: "user", content: { type: "text", text: "prompt-ok" } },
-          ],
-        },
-      });
+      .toMatchObject(promptReply);
     expect(invocations).toBe(0);
 
     await callTool(11);
@@ -1024,53 +1025,27 @@ describe("duplicate in-flight request IDs", () => {
       .poll(() =>
         received.filter(
           (message) =>
-            typeof message === "object" &&
-            message !== null &&
-            "result" in message &&
-            "id" in message &&
-            message.id === 11,
+            "result" in message && "id" in message && message.id === 11,
         ),
       )
       .toEqual([
-        expect.objectContaining({
-          result: {
-            messages: [
-              { role: "user", content: { type: "text", text: "prompt-ok" } },
-            ],
-          },
-        }),
+        expect.objectContaining(promptReply),
         expect.objectContaining({
           result: { content: [{ type: "text", text: "tool-ok" }] },
         }),
       ]);
     expect(invocations).toBe(1);
   });
+});
 
+describe("completion request cancellation", () => {
   it("drops a completion reply cancelled during recovery before the raw write", async () => {
     const server = evidenceServer({ records: new InvestigationRecords() });
     const completions: { signal: AbortSignal; abortedAtEntry: boolean }[] = [];
-    server.registerCanonicalPrompt(
-      "held",
-      {
-        argsSchema: z.object({
-          topic: completable(z.string(), async (value) => {
-            const signal = currentMcpRequestSignal();
-            if (signal === undefined)
-              throw new Error("missing completion signal");
-            completions.push({ signal, abortedAtEntry: signal.aborted });
-            return [value];
-          }),
-        }),
-      },
-      async () => ({
-        messages: [
-          {
-            role: "user",
-            content: { type: "text", text: "unused" },
-          },
-        ],
-      }),
-    );
+    registerCompletion(server, async (signal, value) => {
+      completions.push({ signal, abortedAtEntry: signal.aborted });
+      return [value];
+    });
     const { received, complete, cancel, lifetime } = await connectRaw(server);
     const offered = phaseArrival<{
       publication: Promise<void>;
@@ -1120,33 +1095,14 @@ describe("duplicate in-flight request IDs", () => {
   });
 
   it("keeps a completion id reserved until the in-flight reply settles", async () => {
-    const records = new InvestigationRecords();
-    const server = evidenceServer({ records });
+    const server = evidenceServer({ records: new InvestigationRecords() });
     const signals: AbortSignal[] = [];
     const handler = phaseGate();
-    server.registerCanonicalPrompt(
-      "held",
-      {
-        argsSchema: z.object({
-          topic: completable(z.string(), async () => {
-            const signal = currentMcpRequestSignal();
-            if (signal === undefined)
-              throw new Error("missing completion signal");
-            signals.push(signal);
-            if (signals.length > 1) await handler.hold();
-            return ["value"];
-          }),
-        }),
-      },
-      async () => ({
-        messages: [
-          {
-            role: "user",
-            content: { type: "text", text: "unused" },
-          },
-        ],
-      }),
-    );
+    registerCompletion(server, async (signal) => {
+      signals.push(signal);
+      if (signals.length > 1) await handler.hold();
+      return ["value"];
+    });
     let replyGate: PhaseGate | undefined;
     const { received, complete, cancel, lifetime } = await connectRaw(
       server,
@@ -1195,34 +1151,15 @@ describe("duplicate in-flight request IDs", () => {
   });
 
   it("releases a completion id when cancellation arrives before the reply", async () => {
-    const records = new InvestigationRecords();
-    const server = evidenceServer({ records });
+    const server = evidenceServer({ records: new InvestigationRecords() });
     const signals: AbortSignal[] = [];
     const first = phaseGate();
     const second = phaseGate();
-    server.registerCanonicalPrompt(
-      "held",
-      {
-        argsSchema: z.object({
-          topic: completable(z.string(), async () => {
-            const signal = currentMcpRequestSignal();
-            if (signal === undefined)
-              throw new Error("missing completion signal");
-            signals.push(signal);
-            await (signals.length === 1 ? first : second).hold();
-            return ["value"];
-          }),
-        }),
-      },
-      async () => ({
-        messages: [
-          {
-            role: "user",
-            content: { type: "text", text: "unused" },
-          },
-        ],
-      }),
-    );
+    registerCompletion(server, async (signal) => {
+      signals.push(signal);
+      await (signals.length === 1 ? first : second).hold();
+      return ["value"];
+    });
     const { received, complete, cancel, lifetime } = await connectRaw(server);
     onTestFinished(() => {
       first.release();
