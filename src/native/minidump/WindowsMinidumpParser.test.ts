@@ -144,6 +144,36 @@ describe("offline Windows minidump parsing", () => {
     );
   });
 
+  it.each([0, 12])(
+    "measures %i available bytes from the Memory64 payload",
+    async (availableBytes) => {
+      const { bytes, memory64Rva } = windowsMinidumpFixture();
+      await expect(
+        parse(bytes.subarray(0, memory64Rva + availableBytes)),
+      ).rejects.toMatchObject({
+        failure: {
+          kind: "truncated",
+          offset: memory64Rva,
+          extent: { availableBytes, requiredBytes: 13 },
+        },
+      });
+    },
+  );
+
+  it.each([8, 24])(
+    "keeps the descriptor site for an unsafe Memory64 word at +%i",
+    async (relative) => {
+      const { bytes, streams } = windowsMinidumpFixture();
+      const at = streams.get(9)!.offset;
+      bytes.writeBigUInt64LE((1n << 53n) + 1n, at + relative);
+      const result = parse(bytes);
+      await expect(result).rejects.toMatchObject({
+        failure: { kind: "truncated", offset: at + 16 },
+      });
+      await expect(result).rejects.not.toHaveProperty("failure.extent");
+    },
+  );
+
   it("rejects a stream RVA beyond the file", async () => {
     const { bytes, directoryRva } = windowsMinidumpFixture();
     bytes.writeUInt32LE(bytes.length, directoryRva + 12 + 8);

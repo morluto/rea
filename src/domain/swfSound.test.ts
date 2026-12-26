@@ -17,7 +17,12 @@ it("separates the event sound format from the low four playback bits", () => {
       ...(format === 2 ? [0xfe, 0xff] : []),
     );
     const result = readSwfSound(Buffer.concat([header, payload]), 16, 18);
-    if (defined.has(format)) {
+    if (flags >= 0x20 && flags <= 0x23) {
+      expect(result).toEqual({
+        ok: false,
+        error: "SWF DefineSound cannot select the 5.5 kHz rate for MP3.",
+      });
+    } else if (defined.has(format)) {
       if (!result.ok) throw new Error(result.error);
       expect(result.value.bytes).toEqual(payload);
       expect(result.value.metadata).toMatchObject({

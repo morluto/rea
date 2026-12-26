@@ -7,9 +7,10 @@ import * as artifactSession from "../../src/composition/artifactSession.js";
 import { parseConfig } from "../../src/config/parseConfig.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { createServer } from "../../src/server/createServer.js";
+import type { RequestTrackingMcpServer } from "../../src/server/RequestTrackingMcpServer.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../fixtures/zipNames.js";
-import { phaseGate } from "../support/lifecycleHarness.js";
+import { phaseGate, settledCause } from "../support/lifecycleHarness.js";
 import { ownArtifactSession } from "../support/mcp/artifactSession.js";
 import { mcpTest as it } from "../support/mcp/mcpFixture.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
@@ -35,6 +36,7 @@ it("skips path classification for an already cancelled artifact request", async 
 });
 
 const holdClassification = async (path: string) => {
+  const controller = new AbortController();
   const gate = phaseGate();
   const { stat } = await vi.importActual<typeof fs>("node:fs/promises");
   let classified = false;
@@ -49,9 +51,16 @@ const holdClassification = async (path: string) => {
       return metadata;
     });
   return {
+    controller,
     gate,
-    restore: () => {
+    finish: async (
+      pending: Promise<unknown>,
+      server?: RequestTrackingMcpServer,
+    ) => {
+      controller.abort();
       gate.release();
+      await settledCause(pending);
+      await server?.drainRequests();
       classification.mockRestore();
     },
   };
@@ -71,11 +80,11 @@ it.for(["zip", "directory"] as const)(
 
     const session = await artifactSession.createArtifactBinarySession({});
     ownArtifactSession(session, onTestFinished);
-    const client = await mcp.connect(
-      createServer({ kind: "session", session }),
-    );
+    const server = createServer({ kind: "session", session });
+    server.enableRequestTracking();
+    const client = await mcp.connect(server);
     const before = session.recordsForAnalysis().length;
-    const { gate, restore } = await holdClassification(path);
+    const { controller, gate, finish } = await holdClassification(path);
     const createPathInspection = artifactSession.createArtifactPathInspection;
     const beginInspection = vi.fn<(format: "zip" | "directory") => void>();
     const factory = vi
@@ -98,7 +107,6 @@ it.for(["zip", "directory"] as const)(
       name: "inspect_artifact",
       arguments: { path, detail: "complete" },
     };
-    const controller = new AbortController();
     const observed = observeToolCall(request.name, { kind: "none" });
     const outcome = client
       .callTool(request, { signal: controller.signal })
@@ -106,14 +114,13 @@ it.for(["zip", "directory"] as const)(
         () => "completed",
         () => "cancelled",
       );
-    const waiting = new Promise<never>(() => undefined);
     try {
       await gate.reached(outcome, "selected artifact path classification");
       controller.abort();
-      await observed.cancelled(waiting, request.name);
+      await observed.cancelled(server.drainRequests(), request.name);
       gate.release();
+      await observed.settled(server.drainRequests(), request.name);
       await expect(outcome).resolves.toBe("cancelled");
-      await observed.settled(waiting, request.name);
       expect(beginInspection).not.toHaveBeenCalled();
       expect(observed.replies).toEqual([]);
       expect(session.recordsForAnalysis()).toHaveLength(before);
@@ -126,7 +133,7 @@ it.for(["zip", "directory"] as const)(
       expect(retried.subject.root_format).toBe(format);
       expect(beginInspection).toHaveBeenCalledExactlyOnceWith(format);
     } finally {
-      restore();
+      await finish(outcome, server);
       observed.restore();
       factory.mockRestore();
       await mcp.close();
@@ -144,8 +151,7 @@ it("stops direct analysis after classifying a cancelled directory path", async (
   const unexpectedSession = () => {
     throw new Error("Expected the artifact session");
   };
-  const controller = new AbortController();
-  const { gate, restore } = await holdClassification(path);
+  const { controller, gate, finish } = await holdClassification(path);
   const outcome = runProviderAnalysis(
     {
       ...inspection,
@@ -173,6 +179,6 @@ it("stops direct analysis after classifying a cancelled directory path", async (
       error: { _tag: "AnalysisCancelledError", operation: "inspect_artifact" },
     });
   } finally {
-    restore();
+    await finish(outcome);
   }
 });

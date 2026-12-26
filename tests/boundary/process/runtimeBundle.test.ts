@@ -45,12 +45,14 @@ describe("CLI and MCP runtime bundles", () => {
         "dist/provider/probe λ.js": `
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import imported from 'external-probe';
 globalThis.effects ??= [];
 globalThis.effects.push('provider');
 export const facts = {
   url: import.meta.url,
   resource: readFileSync(new URL('../../bridge/resource.txt', import.meta.url), 'utf8'),
   external: createRequire(import.meta.url)('external-probe'),
+  imported,
   worker: import.meta.resolve('#javascript-analysis-worker')
 };`,
         "dist/lazy.js": `
@@ -125,6 +127,7 @@ export const run = async () => {
       expect(bundled).toMatchObject({
         resource: "bridge resource\n",
         external: "external",
+        imported: "external",
         beforeLazy: ["provider", "main"],
         afterLazy: ["provider", "main", "lazy"],
         workerOutput: "worker-entry",
@@ -140,8 +143,15 @@ export const run = async () => {
         "dist/generatedPackageMetadata.js",
         'export const generatedPackageMetadata = { version: "0.0.0" };',
       );
+      await workspace.write(
+        "node_modules/external-probe/index.cjs",
+        'module.exports = "replacement";',
+      );
       const previousRelease = await invoke("dist/main.js");
-      expect(previousRelease).toMatchObject({ version: "0.0.0" });
+      expect(previousRelease).toMatchObject({
+        version: "0.0.0",
+        imported: "replacement",
+      });
       expect(await invoke("dist/mcp/main.js")).toEqual(previousRelease);
       expect(await invoke("dist/cli-runtime/cli.js")).toEqual(previousRelease);
     },

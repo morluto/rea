@@ -173,15 +173,9 @@ const inputElementRecovery = (
 
 export const mcpInputElementRefusal = (
   tool: string,
-  diagnostic: string | undefined,
   maximumInputElements: number,
   lookup: McpEvidenceInputLookup,
 ) => {
-  if (
-    diagnostic !==
-    `Invalid arguments for tool ${tool}: arguments contain more than the maximum of ${String(maximumInputElements)} elements`
-  )
-    return undefined;
   const limit = mcpInputElementLimit(maximumInputElements);
   return {
     operation: tool,

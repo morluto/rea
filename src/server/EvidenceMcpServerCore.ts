@@ -69,7 +69,7 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
-import type { DisabledToolReason } from "./mcpToolLookupRefusal.js";
+import type { ToolLookupFailure } from "./mcpToolLookupRefusal.js";
 import type {
   AdvertisedToolCatalog,
   AdvertisedToolDescriptor,
@@ -254,7 +254,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           }
         },
         delivery: () => this.delivery,
-        disabledReason: (name) => this.disabledToolReason(name),
+        maximumInputElements: this.maximumInputElements,
+        lookupFailure: (name) => this.toolLookupFailure(name),
       },
     );
     this.discoveryTool = adapter;
@@ -601,10 +602,17 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     );
   }
 
-  private disabledToolReason(name: string): DisabledToolReason | undefined {
+  private toolLookupFailure(name: string): ToolLookupFailure | undefined {
+    const tool =
+      this.registrations.get(name) ??
+      (name === DISCOVER_TOOLS.name ? this.discoveryTool : undefined);
+    if (tool === undefined)
+      return this.registrations.size === 0 && this.discoveryTool === undefined
+        ? undefined
+        : { kind: "unknown" };
+    if (tool.enabled) return undefined;
     if (this.discoveryAvailable() && this.progressiveCatalog?.isUnloaded(name))
       return { kind: "unloaded" };
-    if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
     const selected = this.advertisedToolFamilies;
     return family !== undefined &&
@@ -643,13 +651,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
-          disabledReason: (name) => this.disabledToolReason(name),
+          lookupFailure: (name) => this.toolLookupFailure(name),
           canReferenceEvidence: (name) =>
             this.evidenceReferenceAlternatives.has(name),
           importAvailability: () => {
             const name = "import_evidence_bundle";
             if (this.registrations.get(name)?.enabled === true) return "loaded";
-            return this.disabledToolReason(name)?.kind === "unloaded"
+            return this.toolLookupFailure(name)?.kind === "unloaded"
               ? "unloaded"
               : undefined;
           },

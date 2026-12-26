@@ -9,7 +9,8 @@ import {
   inspectAnalysisView,
   summarizeOverBudgetEvidence,
 } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { cliAnalysisFailure } from "../../../src/cliLogging.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliDeliveredEvidence,
   withCliResultControls,
@@ -28,12 +29,11 @@ import {
 } from "../../../src/domain/analysisResourceLimits.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
-import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { retainedEvidenceUri } from "../../../src/server/retainedEvidenceResource.js";
 import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -224,6 +224,7 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
 
 const cancelPartial = async (
   client: Client,
+  server: ReturnType<typeof createServer>,
   toolCall: {
     readonly name: string;
     readonly arguments: { readonly path: string };
@@ -231,26 +232,25 @@ const cancelPartial = async (
   gate: PhaseGate<AbortSignal | void>,
 ) => {
   const controller = new AbortController();
-  const observed = observeToolCall(toolCall.name, { kind: "none" });
+  const observed = observeTrackedToolCall(server, toolCall.name);
   const request = client.callTool(toolCall, { signal: controller.signal }).then(
     () => "fulfilled",
     () => "cancelled",
   );
-  const waiting = new Promise<never>(() => undefined);
   try {
     const signal = await gate.reached(request, "partial observation ready");
     controller.abort();
-    await observed.cancelled(waiting, "partial observation cancellation");
+    await observed.cancelled("partial observation cancellation");
     if (signal !== undefined) expect(signal.aborted).toBe(true);
     gate.release();
     await expect(request).resolves.toBe("cancelled");
-    await observed.settled(waiting, "cancelled partial observation settled");
+    await observed.settled("cancelled partial observation settled");
     expect(observed.replies).toEqual([]);
   } finally {
     controller.abort();
     gate.release();
     await request;
-    observed.restore();
+    await observed.restore();
   }
 };
 
@@ -281,7 +281,7 @@ it("retains partial Evidence without summarizing a cancelled MCP error", async (
   ).withDefaultEvidenceSummary(summarize);
   const gate = phaseGate<AbortSignal>();
   let hold = true;
-  const { client, session, target } = await connectBudgetedLayout(
+  const { client, server, session, target } = await connectBudgetedLayout(
     "cancelled-partial-observation",
     async (_layout, signal) => {
       if (hold) {
@@ -296,7 +296,7 @@ it("retains partial Evidence without summarizing a cancelled MCP error", async (
   await setAgentBudget(client, MINIMUM_AGENT_RESULT_BUDGET_BYTES);
   expect(session.evidenceById(partial.evidence_id)).toBeUndefined();
   const toolCall = { name: "inspect_binary_layout", arguments: target };
-  await cancelPartial(client, toolCall, gate);
+  await cancelPartial(client, server, toolCall, gate);
   expect(summarize).not.toHaveBeenCalled();
   expect(
     session.recordsForAnalysis().map((evidence) => evidence.evidence_id),
@@ -345,12 +345,8 @@ mcpTest(
     const delivery = new ToolResultDelivery(
       MINIMUM_RESPONSE_BYTES,
     ).withDefaultEvidenceSummary(summarize);
-    const client = await mcp.connect(
-      createServer({ kind: "session", session }, { delivery }),
-      undefined,
-      undefined,
-      "budgeted",
-    );
+    const server = createServer({ kind: "session", session }, { delivery });
+    const client = await mcp.connect(server, undefined, undefined, "budgeted");
     await setAgentBudget(client, MINIMUM_AGENT_RESULT_BUDGET_BYTES);
     const toolCall = { name: "inspect_artifact", arguments: { path } };
     const gate = phaseGate();
@@ -362,7 +358,7 @@ mcpTest(
         await close.call(this);
       });
     try {
-      await cancelPartial(client, toolCall, gate);
+      await cancelPartial(client, server, toolCall, gate);
     } finally {
       cleanup.mockRestore();
     }
@@ -516,13 +512,10 @@ it.each(["partial observation", "failure report"] as const)(
 it("delivers an over-budget partial observation as its summary on the CLI, with the bundle or the rerun arguments", async () => {
   const large = await entropyEvidence(1024 * 1024);
   const publish = (partial: Evidence, evidenceOutput?: string) =>
-    publishCliAnalysisEvidence(
-      {
-        ok: false,
-        error: projectAnalysisError(
-          stoppedWith(partial, "inspect_byte_entropy"),
-        ) as unknown as JsonValue,
-      },
+    publishCliEvidenceOutcome(
+      cliAnalysisFailure(
+        projectAnalysisError(stoppedWith(partial, "inspect_byte_entropy")),
+      ),
       {
         operation: "inspect_byte_entropy",
         signal: new AbortController().signal,
@@ -601,13 +594,10 @@ it("keeps the paging call when a summarized partial's bundle commits but its cle
   let failure: Failure;
   try {
     failure = (
-      await publishCliAnalysisEvidence(
-        {
-          ok: false,
-          error: projectAnalysisError(
-            stoppedWith(large, "inspect_byte_entropy"),
-          ) as unknown as JsonValue,
-        },
+      await publishCliEvidenceOutcome(
+        cliAnalysisFailure(
+          projectAnalysisError(stoppedWith(large, "inspect_byte_entropy")),
+        ),
         {
           operation: "inspect_byte_entropy",
           signal: new AbortController().signal,
