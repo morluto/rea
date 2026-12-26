@@ -637,6 +637,46 @@ it.each([
   },
 );
 
+const fixtureLifecycleLanes = {
+  apple: true,
+  binary_layout: true,
+  evm: true,
+  apk_signature: true,
+  javascript_recovery: true,
+  recorded_crash: true,
+  ghidra_bridge: true,
+  packet_capture: true,
+  signal_recording: true,
+  web_network: true,
+  agentenv: true,
+  go_binary: true,
+  android_cli_mcp: true,
+};
+
+it.each([
+  ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
+  ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
+  [
+    "scripts/lib/verifier-cleanup.mjs",
+    {
+      ...fixtureLifecycleLanes,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
+  ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
+  ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
+  ["scripts/lib/fixture-download.mjs", { apple: false }],
+])(
+  "routes hosted artifact and fixture verifiers for %s",
+  async (path, expected) => {
+    const plan = await classifyPaths([path]);
+    expect(plan).toMatchObject(expected);
+    if (expected.apple) expect(plan.appleSuites).toContain("formats");
+  },
+);
+
 it.each([
   ["src/resources/AnalysisCleanupLease.ts", true],
   ["scripts/lib/verifier-cleanup.mjs", true],
