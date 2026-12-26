@@ -7,6 +7,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../../tests/support/testWait.js";
 
@@ -58,37 +60,35 @@ const write = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-tar-", name, bytes);
 
 const read = async (bytes: Buffer, options: { expanded?: number } = {}) => {
-  const reader = new TarArtifactReader(
-    await write("archive.tar", bytes),
-    undefined,
-    options.expanded,
+  const reader = closedAfterTest(
+    new TarArtifactReader(
+      await write("archive.tar", bytes),
+      undefined,
+      options.expanded,
+    ),
   );
   const coverage: ArtifactReaderTraversal[] = [];
   const omissions: ArtifactTraversalOmission[] = [];
   const entries: ArtifactEntry[] = [];
   const contents = new Map<string, string>();
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-      onOmission: (value) => omissions.push(value),
-    }))
-      entries.push(entry);
-    for (const entry of entries)
-      if (entry.kind === "file")
-        contents.set(
-          entry.path,
-          (await buffer(await reader.open(entry))).toString("utf8"),
-        );
-    return {
-      entries,
-      coverage,
-      omissions,
-      contents,
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+    onOmission: (value) => omissions.push(value),
+  }))
+    entries.push(entry);
+  for (const entry of entries)
+    if (entry.kind === "file")
+      contents.set(
+        entry.path,
+        (await buffer(await reader.open(entry))).toString("utf8"),
+      );
+  return {
+    entries,
+    coverage,
+    omissions,
+    contents,
+    metadata: reader.formatMetadata(),
+  };
 };
 
 it("reads adjacent stored headers in bounded groups and skips a large payload", async () => {
@@ -352,7 +352,91 @@ describe.each([
       { path: "sparse", kind: "unsupported" },
       { path: "partly-cleared", kind: "unsupported" },
       { path: "sparse-again", kind: "unsupported" },
-      { path: "local-sparse", kind: "unsupported" },
+      { path: "sparse-file", kind: "unsupported" },
+    ]);
+    expect(result.coverage[0]?.status).toBe("complete");
+  });
+
+  it("names a sparse member by its recorded path, not its placeholder", async () => {
+    const sparse = (name: string) => ({
+      "GNU.sparse.major": "1",
+      "GNU.sparse.minor": "0",
+      "GNU.sparse.name": name,
+      "GNU.sparse.realsize": "1048576",
+    });
+    const result = await read(
+      build([
+        {
+          name: "disk/GNUSparseFile.377/image.raw",
+          pax: sparse("./disk/image.raw"),
+          data: "1\n524288\n4\ndata",
+        },
+        {
+          name: "short",
+          pax: {
+            ...sparse("disk/long.raw"),
+            path: "disk/GNUSparseFile.377/long.raw",
+          },
+        },
+        { name: "disk/GNUSparseFile.377/plain", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "disk/GNUSparseFile.377/plain",
+    ]);
+    expect(result.omissions).toEqual([
+      { path: "disk/image.raw", kind: "unsupported" },
+      { path: "disk/long.raw", kind: "unsupported" },
+    ]);
+  });
+
+  it("reports sparse data even when the recorded name resembles the archive root", async () => {
+    const result = await read(
+      build([
+        { name: "./", type: "5" },
+        {
+          name: "GNUSparseFile.7/data",
+          type: "\0",
+          pax: { "GNU.sparse.name": "./" },
+          data: "data",
+        },
+        { name: "after", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["after"]);
+    expect(result.omissions).toEqual([{ path: "./", kind: "unsupported" }]);
+  });
+
+  it("keeps the stored name in charge of a sparse member's data", async () => {
+    const result = await read(
+      build([
+        {
+          name: "disk/GNUSparseFile.9/x",
+          type: "\0",
+          pax: { "GNU.sparse.name": "disk/x/" },
+          data: "data",
+        },
+        {
+          name: "PaxHeaders/caf",
+          type: "x",
+          data: Buffer.from("28 GNU.sparse.name=caf\xe9.raw\n", "latin1"),
+        },
+        { name: "disk/GNUSparseFile.9/caf" },
+        {
+          name: "disk/GNUSparseFile.9/utf8",
+          pax: { "GNU.sparse.name": "caf\u00e9.raw" },
+        },
+        { name: "after", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["after"]);
+    expect(result.omissions.map(({ path }) => path)).toEqual([
+      "disk/x",
+      "caf\xe9.raw",
+      "caf\u00e9.raw",
+    ]);
+    expect(result.coverage[0]?.limitations).toEqual([
+      "tar pax GNU.sparse.name is not UTF-8 without hdrcharset=BINARY; decoded as Latin-1; raw hex: 636166e92e726177.",
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
   });
@@ -804,19 +888,12 @@ describe("gzip expansion", () => {
         { name: "b.txt", data: "second" },
       ]),
     );
-    const reader = new TarArtifactReader(path);
-    try {
-      const entries: ArtifactEntry[] = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const second = await buffer(await reader.open(entries[1]!));
-      const first = await buffer(await reader.open(entries[0]!));
-      expect([first.toString(), second.toString()]).toEqual([
-        "first",
-        "second",
-      ]);
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new TarArtifactReader(path));
+    const entries: ArtifactEntry[] = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const second = await buffer(await reader.open(entries[1]!));
+    const first = await buffer(await reader.open(entries[0]!));
+    expect([first.toString(), second.toString()]).toEqual(["first", "second"]);
   });
 });
 
@@ -1036,7 +1113,9 @@ describe("tar header edge cases", () => {
       Buffer.from([0x1f, 0x8b, 0x08, 0x08, 0, 0, 0, 0, 0, 0xff]),
       Buffer.alloc(1024 * 1024, 0x61),
     ]);
-    const handle = await open(await write("endless-name.tar.gz", carrier), "r");
+    const handle = closedAfterTest(
+      await open(await write("endless-name.tar.gz", carrier), "r"),
+    );
     const original = handle.read.bind(handle) as (
       target: Buffer,
       offset: number,
@@ -1057,12 +1136,8 @@ describe("tar header edge cases", () => {
     }) as typeof handle.read;
     stream = new GzipTarStream(handle, carrier.length, () => undefined);
     for (let turn = 0; turn < 64; turn += 1) await setImmediate();
-    try {
-      expect(reads).toBeLessThanOrEqual(2);
-      expect((await stream.read(1)).length).toBe(0);
-    } finally {
-      await handle.close();
-    }
+    expect(reads).toBeLessThanOrEqual(2);
+    expect((await stream.read(1)).length).toBe(0);
   });
 
   it("does not retry a short gzip read after the stream closes", async () => {
@@ -1159,28 +1234,26 @@ describe("tar header edge cases", () => {
         Buffer.alloc((512 - (pax.length % 512)) % 512),
       );
     }
-    const reader = new TarArtifactReader(
-      await write("global-pax-budget.tar", Buffer.concat(pieces)),
-      undefined,
-      undefined,
-      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
+    const reader = closedAfterTest(
+      new TarArtifactReader(
+        await write("global-pax-budget.tar", Buffer.concat(pieces)),
+        undefined,
+        undefined,
+        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
+      ),
     );
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "memory",
-        readerLimit: {
-          parameter: "artifact_limits.tar.metadata_bytes",
-          effective_value: metadataBytes,
-          unit: "bytes",
-          can_increase: true,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+      readerLimit: {
+        parameter: "artifact_limits.tar.metadata_bytes",
+        effective_value: metadataBytes,
+        unit: "bytes",
+        can_increase: true,
+      },
+    });
   });
 
   it("charges retained pax owner names across members", async () => {
@@ -1282,26 +1355,24 @@ describe("tar header edge cases", () => {
       Buffer.alloc((512 - (pax.length % 512)) % 512),
     ]);
     const count = Math.floor(metadataBytes / (2 * 8_000)) + 2;
-    const reader = new TarArtifactReader(
-      await write(
-        "global-pax-binary-budget.tar",
-        Buffer.concat(Array.from({ length: count }, () => header)),
+    const reader = closedAfterTest(
+      new TarArtifactReader(
+        await write(
+          "global-pax-binary-budget.tar",
+          Buffer.concat(Array.from({ length: count }, () => header)),
+        ),
+        undefined,
+        undefined,
+        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
       ),
-      undefined,
-      undefined,
-      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
     );
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "memory",
-        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
   });
 
   it("refunds hdrcharset=BINARY warnings that no inventoried member keeps", async () => {
@@ -1350,6 +1421,52 @@ describe("tar header edge cases", () => {
       ),
     );
     expect(kept.omissions).toHaveLength(count);
+    expect(kept.coverage[0]?.limitations).toEqual([]);
+    const sparse = (data: Buffer) =>
+      tarMembers([
+        { name: "PaxHeader", type: "x", data },
+        { name: "GNUSparseFile.9/file" },
+      ]);
+    const utf8 = sparse(
+      paxRecords({ "GNU.sparse.name": "\u00e9".repeat(6000) }),
+    );
+    expect((await walk("utf8-names.tar", [utf8, utf8])).omissions).toHaveLength(
+      2,
+    );
+    const binary = sparse(
+      Buffer.concat([
+        Buffer.from("6022 GNU.sparse.name="),
+        Buffer.alloc(6000, 0xe9),
+        Buffer.from("\n"),
+      ]),
+    );
+    await expect(
+      walk("omitted-names.tar", [binary, binary]),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
+    const prefix = "./".repeat(20_000);
+    const prefixedSparse = sparse(paxRecords({ "GNU.sparse.name": prefix }));
+    const prefixedMember = tarMembers([
+      {
+        name: "PaxHeader",
+        type: "x",
+        data: paxRecords({ path: `${prefix}kept` }),
+      },
+      { name: "kept" },
+    ]);
+    const single = await walk("one-prefixed-name.tar", [prefixedMember]);
+    expect(single.coverage[0]?.status).toBe("complete");
+    for (const pieces of [
+      [prefixedSparse, prefixedSparse],
+      [prefixedMember, prefixedSparse],
+      [prefixedMember, prefixedMember],
+    ])
+      await expect(walk("prefixed-names.tar", pieces)).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
     const repeated = await walk("local-pax-binary-repeated.tar", [
       ...Array.from({ length: count }, () => local),
       fifo(0),

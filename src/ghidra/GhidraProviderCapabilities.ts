@@ -75,7 +75,7 @@ export const ghidraHealthLimitations = (
       : healthLimitations(cancelGrace);
 
 const stringInventoryLimitation =
-  "Only Ghidra-defined string Data is observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
+  "Only Ghidra-defined string Data and, in Borland programs, referenced Delphi string literals are observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
 
 const searchLimitation =
   "Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.";
@@ -89,6 +89,10 @@ export const ghidraEmptyXrefsLimitation =
 
 export const ghidraEmptyIncomingReferencesLimitation =
   "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
+
+export const ghidraEmptyRangeReferencesLimitation =
+  "Ghidra's ReferenceManager returned no actionable references into this byte range in this session. An empty list reflects what this analysis resolved, not proof that the range is unreferenced; synthetic entry-point references are omitted. " +
   UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyDossierIncomingLimitation =
@@ -263,7 +267,7 @@ export const ghidraOperationLimitations = (
       ];
     case "procedure_references":
       return [
-        "References cover the complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
+        "For a function, references cover its complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
         "Reference kinds are direct Ghidra ReferenceManager observations; unresolved computed flows without a target are absent and remain unknown.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",
       ];

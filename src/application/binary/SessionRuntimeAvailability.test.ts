@@ -59,29 +59,39 @@ it.each([undefined, "Restore the fixture runtime."])(
   },
 );
 
-it("records the repair a runtime refusal publishes", () => {
-  const availability = new SessionRuntimeAvailability();
-  const remediation = "Restart Kuna from a host that provides its SDK.";
-  const changed = availability.observe(
-    availability.dispatch(),
-    inspect,
-    [inspect],
-    err(
-      new AnalysisCapabilityUnavailableError(
-        "kuna",
-        "list_strings",
-        "the selected provider is unavailable",
-        { remediationAction: remediation },
+it.each([false, true])(
+  "separates the repair from the runtime reason when a user message is present: %s",
+  (includeMessage) => {
+    const availability = new SessionRuntimeAvailability();
+    const remediation = "Restart Kuna from a host that provides its SDK.";
+    const changed = availability.observe(
+      availability.dispatch(),
+      inspect,
+      [inspect],
+      err(
+        new AnalysisCapabilityUnavailableError(
+          "kuna",
+          "list_strings",
+          "the selected provider is unavailable",
+          {
+            remediationAction: remediation,
+            ...(includeMessage
+              ? {
+                  userMessage: `The selected provider is unavailable. ${remediation}`,
+                }
+              : {}),
+          },
+        ),
       ),
-    ),
-  );
-  expect(changed).toBe(true);
-  expect(availability.entries.get("list_strings")).toEqual({
-    reason:
-      "Provider kuna cannot execute list_strings: the selected provider is unavailable",
-    remediation,
-  });
-});
+    );
+    expect(changed).toBe(true);
+    expect(availability.entries.get("list_strings")).toEqual({
+      reason:
+        "Provider kuna cannot execute list_strings: the selected provider is unavailable",
+      remediation,
+    });
+  },
+);
 
 it.each([
   { activeRepair: "repair one", incomingRepair: "repair two" },
@@ -129,27 +139,3 @@ it.each([
     });
   },
 );
-
-it("keeps the repair out of the recorded reason", () => {
-  const availability = new SessionRuntimeAvailability();
-  const remediation = "Restart Kuna from a host that provides its SDK.";
-  availability.observe(
-    availability.dispatch(),
-    inspect,
-    [inspect],
-    err(
-      new AnalysisCapabilityUnavailableError(
-        "kuna",
-        "list_strings",
-        "the selected provider is unavailable",
-        {
-          userMessage: `The selected provider is unavailable. ${remediation}`,
-          remediationAction: remediation,
-        },
-      ),
-    ),
-  );
-  const entry = availability.entries.get("list_strings");
-  expect(entry?.remediation).toBe(remediation);
-  expect(entry?.reason).not.toContain(remediation);
-});

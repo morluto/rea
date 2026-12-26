@@ -4,7 +4,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { toolContract } from "../dist/contracts/toolContracts.js";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
 import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
@@ -15,6 +14,7 @@ import {
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 
 const options = parseArguments(process.argv.slice(2));
 if (options.help) {
@@ -51,26 +51,27 @@ Object.assign(environment, {
 const client = completeEvidenceClient(
   new Client({ name: "flutter-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
 const execute = promisify(execFile);
-rootFixture.releaseAfter(async () => {
-  await closeVerifierResources([
-    () => client.close(),
-    () => transport.close(),
-    () => resources.close(),
-  ]);
-  assert.deepEqual(
-    await readdir(root),
-    [],
-    `Provider snapshots remain under ${root}`,
-  );
-});
 await withVerifierFixture(rootFixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  rootFixture.releaseAfter(async () => {
+    await closeVerifierResources([
+      () => client.close(),
+      () => transport.close(),
+      () => resources.close(),
+    ]);
+    assert.deepEqual(
+      await readdir(root),
+      [],
+      `Provider snapshots remain under ${root}`,
+    );
+  });
   await client.connect(transport);
   const apk = resolve(options.apk);
   const identity = await hashVerifierFile(apk, resources);

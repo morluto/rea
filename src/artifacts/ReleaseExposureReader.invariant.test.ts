@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { buildBinary } from "plist";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   InternalInvariantError,
   invariantViolation,
@@ -41,14 +43,10 @@ afterEach(() => {
 });
 
 const scan = async (path: string) => {
-  const reader = new ReleaseExposureReader();
-  try {
-    const result = await reader.inspect({ path }, undefined, () => undefined);
-    if (!result.ok) throw result.error;
-    return result.value.text_members;
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ReleaseExposureReader());
+  const result = await reader.inspect({ path }, undefined, () => undefined);
+  if (!result.ok) throw result.error;
+  return result.value.text_members;
 };
 
 it("rethrows an invariant violation instead of scanning the plist's raw bytes", async () => {

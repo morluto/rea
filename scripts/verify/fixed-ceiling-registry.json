@@ -339,6 +339,13 @@
       "reason": "The fixed-ceiling helpers themselves; each caller names its own allowance."
     }
   },
+  "src/domain/native/nativeAotPe.ts": {
+    "\"The NativeAOT summary\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The NativeAOT parser caps serialized summary JSON at 4 MiB. Callers have no per-request control for this report allowance."
+    }
+  },
   "src/domain/native/nativeDeadlines.ts": {
     "allowance": {
       "class": "forwarding",
@@ -557,6 +564,13 @@
       "class": "pending",
       "issue": 14235,
       "reason": "Native reader structural, text and inventory allowances are resource policies without a per-call control."
+    }
+  },
+  "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Provisioning profile structural, text and inventory allowances are resource policies without a per-call control."
     }
   },
   "src/native/dwarf/DwarfUnitsProvider.ts": {

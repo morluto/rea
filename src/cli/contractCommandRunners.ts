@@ -1,6 +1,6 @@
 import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import {
-  cliOutcomeFromProjection,
+  cliOutcomeFromResult,
   CliOutcome,
   cliAnalysisFailure,
   cliFailureOutcome,
@@ -114,7 +114,7 @@ export const inspectWithService =
       context.operation,
       context.signal,
       spellings.others,
-    ).then(cliOutcomeFromProjection);
+    ).then(cliOutcomeFromResult);
   };
 
 export const runOnSessionTarget =
@@ -310,7 +310,7 @@ export const analyzeWithService =
       providerId,
       context.operation,
       context.signal,
-    ).then(cliOutcomeFromProjection);
+    ).then(cliOutcomeFromResult);
   };
 
 export const deliverWithService =

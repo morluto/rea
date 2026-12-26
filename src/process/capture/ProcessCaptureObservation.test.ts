@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { setImmediate } from "node:timers/promises";
 import { sep } from "node:path";
 
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
@@ -20,11 +21,7 @@ import { TerminalRenderer } from "./TerminalRenderer.js";
 import { processScenarioSchema } from "../../domain/process/processScenario.js";
 import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
 import type { ProcessFilesystemSnapshot } from "../../domain/process/processCapture.js";
-import type { ProcessCapture } from "../../domain/process/processCaptureParsing.js";
-import type {
-  FilesystemCoverage,
-  ProcessCaptureTruncationDetails,
-} from "../../domain/process/processCaptureCoverage.js";
+import type { FilesystemCoverage } from "../../domain/process/processCaptureCoverage.js";
 import { emptyProcessCapture as emptyCapture } from "../../domain/process/processCapture.fixture.js";
 
 const base = {
@@ -35,49 +32,35 @@ const base = {
 const emptyFilesystemCoverage = () =>
   emptyCapture().truncation_details.filesystem_before;
 
-const truncationDetails = (
-  frames: readonly ProcessCapture["frames"][number][],
-  renderedFrames: readonly ProcessCapture["rendered_frames"][number][],
-  samples: readonly ProcessCapture["process_samples"][number][],
-): ProcessCaptureTruncationDetails => {
-  const emptyDetails = emptyCapture().truncation_details;
-  const rawBytes = frames.reduce(
-    (total, frame) => total + Buffer.byteLength(frame.raw_data ?? frame.data),
-    0,
-  );
-  const renderedBytes = renderedFrames.reduce(
-    (total, frame) =>
-      frame.lines.reduce(
-        (sum, line) => sum + Buffer.byteLength(line),
-        total + Buffer.byteLength(frame.serialized_state),
-      ),
-    0,
-  );
+const captureOptions = (): Parameters<typeof buildCaptureResult>[0] => {
+  const capture = emptyCapture();
+  const { state, elapsed_ms } = capture.settlement;
+  const snapshot = (coverage: FilesystemCoverage) => ({
+    files: [],
+    truncated: false,
+    completeRoots: [],
+    coverage,
+  });
   return {
-    raw_terminal: {
-      ...emptyDetails.raw_terminal,
-      observed_bytes: rawBytes,
-      retained_bytes: rawBytes,
-      observed_frames: frames.length,
-      retained_frames: frames.length,
-    },
-    rendered_terminal: {
-      ...emptyDetails.rendered_terminal,
-      observed_bytes: renderedBytes,
-      retained_bytes: renderedBytes,
-      observed_frames: renderedFrames.length,
-      retained_frames: renderedFrames.length,
-    },
-    filesystem_before: emptyDetails.filesystem_before,
-    filesystem_after: emptyDetails.filesystem_after,
-    process: {
-      ...emptyDetails.process,
-      retained_samples: samples.length,
-    },
+    frames: [],
+    exit: { exitCode: 0, reason: "exited" },
+    samples: [],
+    before: snapshot(capture.truncation_details.filesystem_before),
+    after: snapshot(capture.truncation_details.filesystem_after),
+    truncationDetails: capture.truncation_details,
+    scenario: processScenarioSchema.parse(base),
+    rootPid: 1,
+    samplingPartial: false,
+    renderedFrames: [],
+    interactions: [],
+    checkpoints: capture.filesystem_checkpoints,
+    settlement: { state, elapsed_ms },
+    manifest: capture.manifest,
+    eventJournal: [],
   };
 };
 
-it("returns detached terminal observations", async () => {
+it("keeps detached rendered frames in observation order through capture", async () => {
   const observed: string[] = [];
   const renderer = new TerminalRenderer({
     columns: 40,
@@ -93,14 +76,18 @@ it("returns detached terminal observations", async () => {
     recordEvent: (collection, index) =>
       observed.push(`${collection}:${String(index)}`),
   });
+  onTestFinished(() => renderer.dispose());
   renderer.write("A", 20);
   renderer.resize(40, 12, 10);
-  for (let index = 0; index < 20; index += 1)
-    renderer.resize(40, 12, 11 + index);
+  renderer.write("B", 11);
   const frames = await renderer.frames();
-  expect(frames).toHaveLength(22);
-  expect(frames.slice(0, 2).map(({ at_ms }) => at_ms)).toEqual([20, 10]);
-  expect(observed).toHaveLength(22);
+  expect(frames).toHaveLength(3);
+  expect(frames.map((frame) => frame.lines[0])).toEqual(["A", "A", "AB"]);
+  expect(observed).toEqual([
+    "rendered_frames:0",
+    "rendered_frames:1",
+    "rendered_frames:2",
+  ]);
   const frame = frames[0];
   if (frame === undefined) throw new Error("expected observed frame");
   const originalCursor = frame.cursor_x;
@@ -108,95 +95,29 @@ it("returns detached terminal observations", async () => {
   const reread = await renderer.frames();
   expect(reread).toHaveLength(frames.length);
   expect(reread[0]?.cursor_x).toBe(originalCursor);
-  await renderer.dispose();
-});
-
-it("preserves rendered observation order instead of timestamp sorting", () => {
-  const capture = emptyCapture();
-  const renderedFrames: ProcessCapture["rendered_frames"] = [
-    {
-      sequence: 0,
-      at_ms: 20,
-      columns: 1,
-      rows: 1,
-      cursor_x: 0,
-      cursor_y: 0,
-      active_buffer: "normal",
-      lines: ["first"],
-      serialized_state: "first",
-    },
-    {
-      sequence: 1,
-      at_ms: 10,
-      columns: 1,
-      rows: 1,
-      cursor_x: 0,
-      cursor_y: 0,
-      active_buffer: "normal",
-      lines: ["second"],
-      serialized_state: "second",
-    },
-  ];
+  const expected = structuredClone(reread);
+  const options = captureOptions();
   const result = buildCaptureResult({
-    frames: [],
-    exit: { exitCode: 0, reason: "exited" },
-    samples: [],
-    before: {
-      files: [],
-      truncated: false,
-      completeRoots: [],
-      coverage: emptyFilesystemCoverage(),
+    ...options,
+    renderedFrames: reread,
+    truncationDetails: {
+      ...options.truncationDetails,
+      rendered_terminal: renderer.retention(),
     },
-    after: {
-      files: [],
-      truncated: false,
-      completeRoots: [],
-      coverage: emptyFilesystemCoverage(),
-    },
-    truncationDetails: truncationDetails([], renderedFrames, []),
-    scenario: processScenarioSchema.parse(base),
-    rootPid: 1,
-    samplingPartial: false,
-    renderedFrames,
-    interactions: [],
-    checkpoints: capture.filesystem_checkpoints,
-    settlement: {
-      state: capture.settlement.state,
-      elapsed_ms: capture.settlement.elapsed_ms,
-    },
-    manifest: capture.manifest,
-    eventJournal: [],
   });
-
-  expect(result.rendered_frames).toEqual(renderedFrames);
+  expect(result.rendered_frames.map((frame) => frame.at_ms)).toEqual([
+    20, 10, 11,
+  ]);
+  expect(result.rendered_frames).toEqual(expected);
 });
 
 it("marks redacted scripted input as an interaction unknown", () => {
-  const capture = emptyCapture();
   const result = buildCaptureResult({
-    frames: [],
-    exit: { exitCode: 0, reason: "exited" },
-    samples: [],
-    before: {
-      files: [],
-      truncated: false,
-      completeRoots: [],
-      coverage: emptyFilesystemCoverage(),
-    },
-    after: {
-      files: [],
-      truncated: false,
-      completeRoots: [],
-      coverage: emptyFilesystemCoverage(),
-    },
-    truncationDetails: truncationDetails([], [], []),
+    ...captureOptions(),
     scenario: processScenarioSchema.parse({
       ...base,
       events: [{ type: "input", at_ms: 0, data: "secret", sensitive: true }],
     }),
-    rootPid: 1,
-    samplingPartial: false,
-    renderedFrames: [],
     interactions: [
       {
         sequence: 0,
@@ -209,21 +130,15 @@ it("marks redacted scripted input as an interaction unknown", () => {
         outcome: "dispatched",
       },
     ],
-    checkpoints: capture.filesystem_checkpoints,
-    settlement: {
-      state: capture.settlement.state,
-      elapsed_ms: capture.settlement.elapsed_ms,
-    },
-    manifest: capture.manifest,
-    eventJournal: [],
   });
 
-  expect(result.residual_unknowns).toContainEqual({
-    scope: "interaction",
-    reason: expect.stringMatching(
-      /sensitive scripted input.*terminal echoes.*redacted.*terminal states.*redacted stream.*private display effects.*transformed values.*unknown/iu,
-    ),
-  });
+  for (const scope of ["interaction", "terminal"])
+    expect(result.residual_unknowns).toContainEqual({
+      scope,
+      reason: expect.stringMatching(
+        /sensitive scripted input.*terminal echoes.*redacted.*terminal states.*redacted stream.*private display effects.*transformed values.*unknown/iu,
+      ),
+    });
 });
 
 it("collects and deduplicates children from every Linux thread", async () => {
@@ -279,7 +194,7 @@ it("cancels filesystem snapshots before traversing declared roots", async () => 
 it.each(["symlink_not_followed", "observer_owned"] as const)(
   "projects %s subtree coverage into Evidence limitations and residual unknowns",
   (reason) => {
-    const capture = emptyCapture();
+    const options = captureOptions();
     const build = (coverage: FilesystemCoverage) => {
       const snapshot = {
         files: [],
@@ -288,13 +203,11 @@ it.each(["symlink_not_followed", "observer_owned"] as const)(
         coverage,
       };
       return buildCaptureResult({
-        frames: [],
-        exit: { exitCode: 0, reason: "exited" },
-        samples: [],
+        ...options,
         before: snapshot,
         after: snapshot,
         truncationDetails: {
-          ...truncationDetails([], [], []),
+          ...options.truncationDetails,
           filesystem_before: coverage,
           filesystem_after: coverage,
         },
@@ -302,17 +215,6 @@ it.each(["symlink_not_followed", "observer_owned"] as const)(
           ...base,
           filesystem_observation_paths: ["/selected"],
         }),
-        rootPid: 1,
-        samplingPartial: false,
-        renderedFrames: [],
-        interactions: [],
-        checkpoints: capture.filesystem_checkpoints,
-        settlement: {
-          state: capture.settlement.state,
-          elapsed_ms: capture.settlement.elapsed_ms,
-        },
-        manifest: capture.manifest,
-        eventJournal: [],
       });
     };
     const complete = { ...emptyFilesystemCoverage(), unobserved_subtrees: [] };
@@ -400,37 +302,11 @@ it.each(["before", "after"] as const)(
 );
 
 it("records the PTY session-leader SIGHUP limitation on POSIX captures only", () => {
-  const capture = emptyCapture();
+  const options = captureOptions();
   const buildForPlatform = (platform: string) =>
     buildCaptureResult({
-      frames: [],
-      exit: { exitCode: 0, reason: "exited" },
-      samples: [],
-      before: {
-        files: [],
-        truncated: false,
-        completeRoots: [],
-        coverage: emptyFilesystemCoverage(),
-      },
-      after: {
-        files: [],
-        truncated: false,
-        completeRoots: [],
-        coverage: emptyFilesystemCoverage(),
-      },
-      truncationDetails: truncationDetails([], [], []),
-      scenario: processScenarioSchema.parse(base),
-      rootPid: 1,
-      samplingPartial: false,
-      renderedFrames: [],
-      interactions: [],
-      checkpoints: capture.filesystem_checkpoints,
-      settlement: {
-        state: capture.settlement.state,
-        elapsed_ms: capture.settlement.elapsed_ms,
-      },
-      manifest: { ...capture.manifest, platform },
-      eventJournal: [],
+      ...options,
+      manifest: { ...options.manifest, platform },
     });
 
   expect(POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION).toMatch(
@@ -468,9 +344,8 @@ describe("readLinuxOpenFiles", () => {
           maxActive = Math.max(maxActive, active);
           try {
             const index = Number(descriptor);
-            await new Promise((resolve) =>
-              setTimeout(resolve, index % 2 === 0 ? 4 : 1),
-            );
+            if (index % 2 === 0) await setImmediate();
+            else await Promise.resolve();
             if (index === 1) return "socket:[1234]";
             if (index === 2) return "/tmp/removed.log (deleted)";
             return `/var/log/fd-${descriptor}`;
@@ -507,7 +382,7 @@ describe("readLinuxOpenFiles", () => {
           if (descriptor === "1")
             throw Object.assign(new Error("closed"), { code: "ENOENT" });
           if (descriptor === "2") {
-            await new Promise((resolve) => setTimeout(resolve, 10));
+            await setImmediate();
             throw Object.assign(new Error("denied"), { code: "EACCES" });
           }
           if (descriptor === "3")
@@ -538,7 +413,7 @@ describe("readLinuxOpenFiles", () => {
       descriptors: () => Promise.resolve(descriptors),
       readlink: async (_pid, descriptor) => {
         seen.push(descriptor);
-        await new Promise((resolve) => setTimeout(resolve, 2));
+        await setImmediate();
         if (descriptor === "0") controller.abort({ reason: "stop" });
         settledInFirstBatch += 1;
         return `/tmp/file-${descriptor}`;
@@ -561,7 +436,7 @@ describe("readLinuxOpenFiles", () => {
           descriptors: () => Promise.resolve(["0", "1"]),
           readlink: async (_pid, descriptor) => {
             if (descriptor === "0") throw file.failure;
-            await new Promise((resolve) => setTimeout(resolve, 5));
+            await setImmediate();
             peerSettled = true;
             return "/tmp/ok";
           },

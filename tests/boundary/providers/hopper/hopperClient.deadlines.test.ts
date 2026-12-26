@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { access } from "node:fs/promises";
+import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 
 import {
   HopperFixtureLauncher,
@@ -11,22 +12,31 @@ describe("HopperClient request deadlines", () => {
   it("propagates deadlines through the socket client and accepts late replies safely", async () => {
     const launcher = new HopperFixtureLauncher();
     const client = await startHopperFixtureClient(launcher);
-    const settled = vi.fn();
-    const pending = client
-      .callTool("echo", { gate: "deadline" }, { timeoutMs: 100 })
-      .then(settled);
+    const pending = client.callTool(
+      "echo",
+      { gate: "deadline" },
+      { timeoutMs: 100 },
+    );
     const request = await launcher.waitForRequest("echo", "deadline");
     try {
-      await waitFor(() =>
-        expect(settled).toHaveBeenCalledWith({
-          ok: false,
-          error: expect.objectContaining({
-            _tag: "HopperTimeoutError",
-            timeoutMs: 100,
-            operation: "echo",
-          }),
-        }),
-      );
+      const result = await pending;
+      if (result.ok) throw new Error("Expected the sent request to time out");
+      expect(result.error._tag).toBe("HopperTimeoutError");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "provider_timeout",
+        category: "timeout",
+        retryable: false,
+        retry_class: "unknown_outcome",
+        details: {
+          stage: "analysis",
+          operation: "echo",
+          request_id: request.id,
+          timeout_ms: 100,
+          provider_state: "busy",
+          retry_action: "wait",
+          outcome: "unknown",
+        },
+      });
       expect(client.requestActivity()).toMatchObject({
         callerState: "timed_out",
         operation: "echo",
@@ -41,7 +51,9 @@ describe("HopperClient request deadlines", () => {
       ok: true,
       value: { value: "alive" },
     });
-    expect(settled).toHaveBeenCalledTimes(1);
+    expect(
+      launcher.requests.filter(({ params }) => params?.gate === "deadline"),
+    ).toEqual([request]);
     expect(client.requestActivity()).toBeNull();
   });
 
@@ -51,11 +63,23 @@ describe("HopperClient request deadlines", () => {
     const active = client.callTool("echo", { gate: "hold-active" });
     const request = await launcher.waitForRequest("echo", "hold-active");
     try {
-      await expect(
-        client.callTool("echo", { value: "expired" }, { timeoutMs: 25 }),
-      ).resolves.toMatchObject({
-        ok: false,
-        error: { _tag: "HopperTimeoutError" },
+      const expired = await client.callTool(
+        "echo",
+        { value: "expired" },
+        { timeoutMs: 25 },
+      );
+      if (expired.ok)
+        throw new Error("Expected the queued request to time out");
+      expect(expired.error._tag).toBe("HopperTimeoutError");
+      expect(projectAnalysisError(expired.error)).toMatchObject({
+        code: "provider_timeout",
+        retryable: true,
+        retry_class: "same_call",
+        details: {
+          provider_state: "not_started",
+          retry_action: "retry",
+          timeout_ms: 25,
+        },
       });
       expect(
         launcher.requests.some(({ params }) => params?.value === "expired"),

@@ -31,7 +31,7 @@ import {
 import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { artifactFileAdmissionFailure } from "./ArtifactFileAdmission.js";
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
-import { artifactReaderLimitFailure } from "./index.js";
+import { artifactReaderLimitFailure, readAdmittedRange } from "./index.js";
 import { targetDigestChangedFailure } from "./withArtifactTargetIdentity.js";
 import {
   malformedInput,
@@ -50,6 +50,12 @@ const projectSelectedArtifactFailure = (operation: string, cause: unknown) =>
   projectAnalysisError(
     translateArtifactFailure(operation, "/selected/artifact", cause),
   );
+
+const withFailedClose = (failure: ArtifactReaderFailure) =>
+  ArtifactReaderFailure.withCleanup(failure, {
+    reason: "close failed",
+    resources: ["handle"],
+  });
 
 it("projects a Zstandard frame-cap as an adjustable artifact limit", () => {
   expect(
@@ -331,10 +337,7 @@ it.each(["capacity", "file-size", "memory"] as const)(
       message: failure.message,
       details: { boundary, detail: failure.message },
     });
-    const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-      reason: "close failed",
-      resources: ["handle"],
-    });
+    const wrapped = withFailedClose(failure);
     expect(
       projectSelectedArtifactFailure("inventory_artifact", wrapped),
     ).toMatchObject({
@@ -348,10 +351,7 @@ it("reports a parser limit even when artifact cleanup also fails", () => {
   const failure = new ArtifactReaderFailure("limit", "Plist decode limit", {
     parserLimit: { name: "plist-decode-bytes", maximum: 512 },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   expect(
     projectSelectedArtifactFailure("inspect_keyed_archive", wrapped),
   ).toMatchObject({
@@ -390,10 +390,7 @@ it("keeps a fixed reader ceiling's refusal through cleanup wrapping and public p
     message: failure.message,
     details: { refusal },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   const projected = projectSelectedArtifactFailure("inspect_artifact", wrapped);
   expect(projected).toMatchObject({
     code: "cleanup_incomplete",
@@ -457,10 +454,7 @@ it("names the failed integrity check through cleanup wrapping and public project
   ).toMatchObject({
     details: { reason: "integrity", integrity_check: "container-identity" },
   });
-  const wrapped = ArtifactReaderFailure.withCleanup(failure, {
-    reason: "close failed",
-    resources: ["handle"],
-  });
+  const wrapped = withFailedClose(failure);
   expect(
     projectSelectedArtifactFailure("inventory_artifact", wrapped),
   ).toMatchObject({
@@ -500,14 +494,46 @@ it("keeps the named integrity check through descriptor cleanup", async () => {
       },
     ),
   );
-  expect(
-    projectSelectedArtifactFailure("extract_artifact", wrapped),
-  ).toMatchObject({
+  const error = translateArtifactFailure("extract_artifact", path, wrapped);
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "cleanup_incomplete",
     details: { integrity_check: "read-coverage", resources: [path] },
   });
   await scope.close();
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(projectAnalysisError(error)).toMatchObject({
+    details: { reason: "integrity", integrity_check: "read-coverage" },
+  });
 });
+
+it.each([
+  [1, "1 byte"],
+  [5, "5 bytes"],
+] as const)(
+  "reports the actual count when a four-byte read returns %i",
+  async (received, count) => {
+    const result = await readAdmittedRange(
+      "Metadata",
+      { readRange: async () => Buffer.alloc(received) },
+      10,
+      4,
+    ).catch((cause: unknown) => {
+      if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+      return projectAnalysisError(
+        readerIntegrityFailure("inspect_artifact", "/artifacts/data", cause),
+      );
+    });
+    expect(result).toMatchObject({
+      code: "artifact_changed",
+      retry_class: "same_call",
+      details: {
+        path: "/artifacts/data",
+        integrity_check: "read-coverage",
+        reason: `Metadata read at byte offset 10 returned ${count} instead of 4.`,
+      },
+    });
+  },
+);
 
 it("reports a reader integrity failure as changed only for a changed check", () => {
   const failure = new ArtifactReaderFailure("integrity", "container moved", {

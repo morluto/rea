@@ -120,7 +120,8 @@ it("preserves the verified application subject in both trace workflows", async (
 });
 
 it("does not attribute a multi-source reconciliation graph to its envelope subject", () => {
-  const original = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right;
+  const original =
+    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right;
   const reconciliation = createEvidence(
     { path: "/other/artifact", sha256: "f".repeat(64), format: "file" },
     original.provider,
@@ -174,7 +175,8 @@ it("resolves feature native arrays without changing source identity or unknowns"
 });
 
 it("preserves native Evidence on each side while resolving a shared ID once", () => {
-  const { left, right } = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
+  const { left, right } =
+    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input;
   const leftNative = nativeObservation("0x1100");
   const rightNative = nativeObservation("0x1200");
   const inline = compareApplicationVersionsEvidence({
