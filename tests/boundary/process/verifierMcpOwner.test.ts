@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, type Transport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect, it, vi, type MockInstance } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
@@ -106,38 +106,45 @@ it.each([
   },
 );
 
-it("preserves the failed request when fixture cleanup also needs a retry", async () => {
+it("keeps the discovery failure and retries only the failed client close", async () => {
   const fixture = await VerifierFixture.open({
     prefix: "rea-verifier-retry-",
     private: false,
   });
-  let attempts = 0;
-  const failure = await withVerifierFixture(fixture, () =>
-    withFixtureMcpClient(
+  let clientClose: MockInstance<Client["close"]> | undefined;
+  let transportClose: MockInstance<Transport["close"]> | undefined;
+  await withVerifierFixture(fixture, async () => {
+    const options = verifierOptions(fixture.path, "discovery");
+    const failure = await withFixtureMcpClient(
       {
-        ...verifierOptions(fixture.path, "discovery"),
-        fixture: {
-          closeEarly: (tasks) =>
-            fixture.closeEarly([
-              ...tasks,
-              () => {
-                if (++attempts === 1) throw new Error("auxiliary close failed");
-              },
-            ]),
-        },
+        ...options,
+        fixture,
         command: process.execPath,
         args: [verifierMcpFailure],
       },
       async (client) => {
+        const transport = client.transport;
+        if (transport === undefined)
+          throw new Error("Expected a connected transport");
+        clientClose = vi
+          .spyOn(client, "close")
+          .mockRejectedValueOnce(new Error("client close failed"));
+        transportClose = vi.spyOn(transport, "close");
         await client.listTools();
       },
-    ),
-  ).catch((cause: unknown) => cause);
-  expect(verifierFailureReasons(failure)).toEqual([
-    "intentional discovery failure",
-    "auxiliary close failed",
-  ]);
-  expect(attempts).toBe(2);
+    ).catch((cause: unknown) => cause);
+    expect(verifierFailureReasons(failure)).toEqual([
+      "intentional discovery failure",
+      "client close failed",
+    ]);
+    expect(clientClose).toHaveBeenCalledTimes(1);
+    expect(transportClose).toHaveBeenCalledTimes(1);
+    expect(await readFile(options.env.REA_TEST_EXIT_MARKER, "utf8")).toBe(
+      "exited",
+    );
+  });
+  expect(clientClose).toHaveBeenCalledTimes(2);
+  expect(transportClose).toHaveBeenCalledTimes(1);
   expect(fixture.released).toBe(true);
 });
 
