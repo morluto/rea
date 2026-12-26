@@ -25,8 +25,8 @@ it("advertises selected firmware mapping verification in CLI help and the MCP ca
   const description = (name: string) =>
     tools.find((tool) => tool.name === name)?.description ?? "";
   const mcpDescription = description("inspect_native_load_image");
-  expect(description("open_binary")).toMatch(
-    /inspect_native_load_image.*Reset/u,
+  expect(description("open_binary")).toContain(
+    "For a *-program format, first run inspect_artifact",
   );
   expect(mcpDescription).not.toContain(
     "other formats retain observations with unsupported verification",
