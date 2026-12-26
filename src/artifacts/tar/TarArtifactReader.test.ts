@@ -1639,6 +1639,42 @@ describe("tar header edge cases", () => {
     expect(result.coverage[0]?.status).toBe("unknown");
   });
 
+  it("honors a local deletion of an invalid global pax number for one member", async () => {
+    const available = tarMembers([
+      { name: "ordinary.txt" },
+      {
+        name: "GlobalHead",
+        type: "g",
+        data: paxRecords({ uid: "bad", gid: "bad", mtime: "-12.75" }),
+      },
+      {
+        name: "masked.txt",
+        data: "payload",
+        pax: { uid: "", gid: "1234" },
+      },
+    ]);
+    const result = await read(
+      Buffer.concat([available, tarMembers([{ name: "invalid.txt" }]), end]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      "ordinary.txt",
+      "masked.txt",
+    ]);
+    expect(result.entries[1]?.formatMetadata).toMatchObject({
+      uid: 1000,
+      gid: 1234,
+      mtime: -12,
+    });
+    expect(result.contents.get("masked.txt")).toBe("payload");
+    expect(result.metadata).toMatchObject({
+      end_state: "malformed",
+      end_offset: available.length,
+    });
+    expect(result.coverage[0]?.limitations).toContainEqual(
+      expect.stringContaining("Tar pax record uid is not a valid number"),
+    );
+  });
+
   it("recognizes a gzip tar whose header carries a comment longer than the probe bound", async () => {
     const tar = tarFixture([{ name: "a.txt", data: "a" }]);
     const trailer = Buffer.alloc(8);
