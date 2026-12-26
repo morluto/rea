@@ -83,6 +83,54 @@ export function rejectMalformedBinary(message: string): never {
 export const safeUnsignedBinaryNumber = (value: bigint): number | null =>
   value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
 
+export const requireBinaryFileOffset = (
+  fileSize: number,
+  offset: bigint,
+  format: string,
+  field: string,
+): number => {
+  const start = Number(offset);
+  if (offset < 0n || offset > BigInt(fileSize))
+    throw new BinaryFormatFailure(
+      "malformed",
+      `${field} range is outside the file`,
+      {
+        format,
+        field,
+        ...(Number.isSafeInteger(start) ? { offset: start } : {}),
+      },
+    );
+  return start;
+};
+
+export const truncatedBinaryFileRange = (
+  fileSize: number,
+  size: bigint,
+  {
+    format,
+    field,
+    offset,
+  }: {
+    readonly format: string;
+    readonly field: string;
+    readonly offset: number;
+  },
+): BinaryFormatFailure => {
+  const requiredBytes = safeUnsignedBinaryNumber(size);
+  return new BinaryFormatFailure(
+    "truncated",
+    `${field} range is outside the file`,
+    {
+      format,
+      field,
+      offset,
+      ...(requiredBytes === null
+        ? {}
+        : { extent: { availableBytes: fileSize - offset, requiredBytes } }),
+    },
+  );
+};
+
 export const exactBinaryNumber = (value: bigint, label: string): number =>
   safeUnsignedBinaryNumber(value) ??
   rejectMalformedBinary(`${label} exceeds exact host precision`);
@@ -489,42 +537,16 @@ export class BinaryReader {
   }
 
   fileRange(offset: bigint, size: bigint, label: string): FileMapping {
-    const length = BigInt(this.bytes.length);
-    if (offset < 0n || offset > length)
-      throw new BinaryFormatFailure(
-        "malformed",
-        `${label} range is outside the file`,
-        {
-          format: this.format,
-          field: label,
-          ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
-          offset <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? { offset: Number(offset) }
-            : {}),
-        },
-      );
-    if (size > length - offset) {
-      const requiredBytes = safeUnsignedBinaryNumber(size);
-      throw new BinaryFormatFailure(
-        "truncated",
-        `${label} range is outside the file`,
-        {
-          format: this.format,
-          offset: Number(offset),
-          field: label,
-          ...(requiredBytes === null
-            ? {}
-            : {
-                extent: {
-                  availableBytes: Number(length - offset),
-                  requiredBytes,
-                },
-              }),
-        },
-      );
-    }
-    const result = { address: 0n, offset: Number(offset), size: Number(size) };
-    this.range(result.offset, result.size, label);
+    const length = this.bytes.length;
+    const start = requireBinaryFileOffset(length, offset, this.format, label);
+    if (size > BigInt(length - start))
+      throw truncatedBinaryFileRange(length, size, {
+        format: this.format,
+        field: label,
+        offset: start,
+      });
+    const result = { address: 0n, offset: start, size: Number(size) };
+    this.#checkRange(result.offset, result.size, label);
     return result;
   }
 

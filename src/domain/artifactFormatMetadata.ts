@@ -149,6 +149,7 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import { javaCardCapMetadataSchema } from "./formatMetadata/javaCardCapMetadata.js";
 import {
   renpyArchiveEntryMetadataSchema,
   renpyArchiveMetadataSchema,
@@ -274,6 +275,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  javaCardCapMetadataSchema,
   renpyArchiveEntryMetadataSchema,
   renpyArchiveMetadataSchema,
   anvilRegionMetadataSchema,
@@ -542,6 +544,8 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "java-card-cap":
+    "Its identities and component list come from ZIP directory and member bytes, which content comparison covers.",
   "renpy-archive":
     "Its header and index facts come from the archive's own bytes, which content comparison covers.",
   "renpy-archive-entry":

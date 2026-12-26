@@ -277,7 +277,10 @@ export const ext4DescriptorOffset = (
   const index = Math.floor(group / perBlock);
   const within = (group % perBlock) * descriptorBytes;
   if (!superblock.features.has("meta_bg") || index < superblock.firstMetaGroup)
-    return (firstDataBlock + 1 + index) * blockSize + within;
+    return (
+      (Math.floor(SUPERBLOCK_OFFSET / blockSize) + 1 + index) * blockSize +
+      within
+    );
   const first = index * perBlock;
   const reserved =
     (groupHasSuperblock(superblock, first) ? 1 : 0) +
@@ -331,6 +334,10 @@ export const parseExt4Inode = (
   const sectors = bytes.u32(0x1c) + bytes.u16(0x74) * 2 ** 32;
   const attributeSectors =
     bytes.u32(0x68) + bytes.u16(0x76) === 0 ? 0 : blockSize / 512;
+  const shortTargetMayUseBlocks =
+    !features.has("bigalloc") &&
+    !features.has("ea_inode") &&
+    sectors > attributeSectors;
   const epoch =
     stored.length >= 0x8c && bytes.u16(0x80) >= 0x0c ? bytes.u32(0x88) & 3 : 0;
   return {
@@ -351,7 +358,7 @@ export const parseExt4Inode = (
       size < EXT4_INLINE_MAP_BYTES &&
       !usesExtents &&
       !inlineData &&
-      sectors <= attributeSectors,
+      !shortTargetMayUseBlocks,
     map: Buffer.from(stored.subarray(0x28, 0x28 + EXT4_INLINE_MAP_BYTES)),
   };
 };
