@@ -851,9 +851,15 @@ Build the base once by hand:
 An interrupted run can leave clones behind. List them with `tart list` and
 delete those named `rea-vm-<run id>-*`.
 
-The JSON report records the Tart version, the base name and the SHA-256 of its
-`config.json` (the base snapshot ID), the macOS build, the guest agent version,
-each restore's manifest SHA-256 and any differences. If the restores differ or
+The run shows that two restores of the base match. It does not change TCC,
+Keychain or quarantine state between them, so it does not show that a restore
+removes changes made in an earlier clone; issue 382 covers contamination checks.
+
+The JSON report records the Tart version, the base name, the macOS build, the
+guest agent version, each restore's manifest SHA-256 and any differences. The
+base snapshot ID is the SHA-256 of the base's `config.json`, `nvram.bin` and
+`disk.img`. Hashing reads the whole disk image, so the run can be quiet for
+several minutes before the first restore. If the restores differ or
 an isolation check fails, the run fails and keeps `report.json`, with both full
 manifests, in the workspace directory named in the error. Attach the passing
 report to issue 381 before closing it. Each manifest holds:

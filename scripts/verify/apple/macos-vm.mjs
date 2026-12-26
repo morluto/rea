@@ -120,14 +120,14 @@ try {
     throw new Error(
       `Base VM ${base} must be local and stopped; observed ${JSON.stringify(entry ?? null)}`,
     );
-  const configSha256 = await sha256File(
-    join(
-      process.env.TART_HOME ?? join(homedir(), ".tart"),
-      "vms",
-      base,
-      "config.json",
-    ),
+  const baseDirectory = join(
+    process.env.TART_HOME ?? join(homedir(), ".tart"),
+    "vms",
+    base,
   );
+  const baseSha256 = {};
+  for (const file of ["config.json", "nvram.bin", "disk.img"])
+    baseSha256[file] = await sha256File(join(baseDirectory, file));
   const restores = [await restore(1), await restore(2)];
   const differences = manifestDifferences(
     comparableManifest(restores[0].manifest),
@@ -136,7 +136,7 @@ try {
   const { macos, guest_agent_version } = restores[0].manifest;
   report = {
     tart_version: tartVersion,
-    base: { name: base, config_sha256: configSha256 },
+    base: { name: base, sha256: baseSha256 },
     macos,
     guest_agent_version,
     restores: restores.map(({ clone, manifest }) => ({
