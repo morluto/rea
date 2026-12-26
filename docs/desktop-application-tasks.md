@@ -97,9 +97,17 @@ operation `describe_desktop_application_task` and predicate type
   role `document`, or of the app's own state files when no document changed,
   excluding locks the export leaves out of the seed. App state files ending
   in `.log` remain eligible for checks.
+  When a file remains after an edit and all its suggested checks would
+  pass if it were missing, the draft adds `file_present`. For example,
+  removing a line from a list requires keeping the list itself.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
-  holding a letter whose count changed; a new line holding an XML attribute
+  holding a letter whose count changed. If a new line containing a letter
+  appears more than once, a complete pair of views lets the draft suggest
+  its exact count. For example, two identical expenses in a CSV file must
+  both be present. When the ten-check limit leaves too little room for
+  individual counts, the remaining lines share a presence check.
+  A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as
   `<node TEXT="Water filter" ID="`, at the end's number, where both views
@@ -561,6 +569,9 @@ The rules both evaluators follow:
   every check but `file_present` and `file_absent`. Line checks need a text
   view, row checks a SQLite view and text checks an XML view, in a file or an
   archive entry; another format fails.
+- Pointer checks fail if the file is read as plain text. For example, if an
+  incomplete save leaves a JSON file readable only as text, `value_absent`
+  cannot establish that a key was removed.
 - Equality is JSON equality: numbers by value, never a boolean for a number,
   objects by their keys whatever their order, arrays in order.
 - Pointers follow RFC 6901 (`~1` for `/`, `~0` for `~`) and must start with

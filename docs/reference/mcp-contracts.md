@@ -2564,8 +2564,11 @@ A JAR manifest CRC32 failure stops inspection by default. With
 `hash_status=unavailable` and no artifact ID. The JAR reports
 `status=unreadable` and `multi_release=null` for a single manifest in a
 complete directory. Use the same policy and an intact entry's occurrence ID
-with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
-failures on other ZIP entries still stop inspection.
+with `extract_artifact`. The damaged manifest cannot be extracted. Java Card
+CAP Header and Applet CRC32 failures follow the same policy. A damaged
+component has `hash_status=unavailable` and its CAP status is `unreadable` in a
+complete directory. Applet recovery requires a Header file listed in the same
+directory. Other ZIP CRC32 failures still stop inspection.
 
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the

@@ -1672,6 +1672,70 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
   }
 });
 
+it("runs real Android CLI and MCP on x64 only when the Android verifier lane is selected", async () => {
+  const { jobs } = await workflow();
+  const call = z
+    .object({ if: z.string(), with: z.object({ verify_x64: z.string() }) })
+    .parse(jobs.android_metadata);
+  expect(jobs.changes?.outputs).toMatchObject({
+    android_cli_mcp: "${{ steps.plan.outputs.android_cli_mcp }}",
+  });
+  const android = await workflow("real-android-metadata.yml");
+  expect(android.on.workflow_call).toMatchObject({
+    inputs: { verify_x64: { type: "boolean", default: false } },
+  });
+  const metadata = z
+    .object({
+      env: z.object({ VERIFY_REA: z.string() }),
+      steps: stepsSchema,
+      strategy: z.object({
+        matrix: z.object({
+          include: z.array(
+            z.object({ os: z.string(), architecture: z.string() }),
+          ),
+        }),
+      }),
+    })
+    .parse(android.jobs["android-metadata"]);
+  const verify = metadata.steps.find(
+    (step) => step.run === "npm run verify:android",
+  );
+  const nativeBuild = z
+    .object({ if: z.string() })
+    .parse(android.jobs["windows-native"]);
+  for (const [android_metadata, android_cli_mcp, starts] of [
+    ["true", "false", true],
+    ["false", "true", true],
+    ["false", "false", false],
+  ] as const) {
+    const context = {
+      needs: { changes: { outputs: { android_metadata, android_cli_mcp } } },
+    };
+    expect(conditionValue(call.if, context)).toBe(starts);
+    const verifyX64 = conditionValue(call.with.verify_x64, context);
+    const inputs = {
+      verify_arm: false,
+      verify_x64: verifyX64,
+      verify_additional_x64: false,
+    };
+    expect(conditionValue(nativeBuild.if, { inputs })).toBe(verifyX64);
+    const hosts = metadata.strategy.matrix.include.filter((matrix) =>
+      stepConditionValue(verify?.if, {
+        env: {
+          VERIFY_REA: String(
+            conditionValue(metadata.env.VERIFY_REA, { inputs, matrix }),
+          ),
+        },
+        matrix,
+        runner: { os: matrix.os.startsWith("windows-") ? "Windows" : "Linux" },
+      }),
+    );
+    expect(hosts.map(({ os }) => os)).toEqual(
+      android_cli_mcp === "true" ? ["ubuntu-24.04", "windows-2025"] : [],
+    );
+  }
+});
+
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
   const { jobs, needs } = await requiredNeeds();
   const CI_FLAGS = await scopeFlags();
@@ -1701,6 +1765,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       full: ["reverse-tools-quality"],
     },
     sqlite: { fast: ["sqlite-runtime"], full: ["sqlite-runtime"] },
+    android_cli_mcp: { fast: ["android_metadata"], full: ["android_metadata"] },
     ...Object.fromEntries(
       [
         "packet_capture",
@@ -1724,7 +1789,12 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
       ].map((name) => [name, { fast: [name], full: [name] }]),
     ),
   };
-  const sharedJobs = new Set(["static", "build", "windows-native-build"]);
+  const sharedJobs = new Set([
+    "static",
+    "build",
+    "windows-native-build",
+    "android_metadata",
+  ]);
   const flags = Object.keys(expected);
   expect(Object.keys(CI_LANES).sort()).toEqual([...flags].sort());
   const plan = (
