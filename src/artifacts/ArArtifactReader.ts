@@ -153,22 +153,23 @@ export class ArArtifactReader extends PositionalArtifactReader<
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
         else if (step.error.kind === "inline-name-bounds") {
-          if (step.error.length <= step.error.available)
-            limit("name_bytes", step.error.length);
+          const {
+            offset: nameOffset,
+            availableBytes,
+            requiredBytes,
+          } = step.error.range;
+          if (requiredBytes <= availableBytes)
+            limit("name_bytes", requiredBytes);
           else
             limitations.push(
-              `Truncated ar member name at byte ${String(offset + AR_HEADER_BYTES)}: the header declares ${String(step.error.length)} byte(s) of inline name, but only ${String(step.error.available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+              `Truncated ar member name at byte ${String(nameOffset)}: the header declares ${String(requiredBytes)} byte(s) of inline name, but only ${String(availableBytes)} byte(s) are available in the ${String(fileSize)}-byte file.`,
             );
         } else if (step.error.kind === "truncated-header") {
+          const { range } = step.error;
           terminalFailure = truncatedArtifact(
             this.format,
-            `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
-            {
-              offset,
-              field: "header",
-              availableBytes: fileSize - offset,
-              requiredBytes: AR_HEADER_BYTES,
-            },
+            `ar member header at byte ${String(range.offset)} needs ${String(range.requiredBytes)} bytes; the file holds ${String(range.availableBytes)}.`,
+            { field: "header", ...range },
           );
           limitations.push(terminalFailure.message);
         } else
