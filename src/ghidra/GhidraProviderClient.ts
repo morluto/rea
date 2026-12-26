@@ -133,6 +133,10 @@ import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
   ghidraXtensaCall0Failure,
   ghidraXtensaCall0Limitations,
+  GHIDRA_XTENSA_LOOPS,
+  ghidraXtensaLoopFailure,
+  ghidraXtensaLoopLimitations,
+  isGhidraXtensaTarget,
   ghidraXtensaExistingProjectLimitations,
   isGhidraXtensaCall0Target,
 } from "./GhidraXtensaProfile.js";
@@ -207,6 +211,7 @@ export type GhidraProviderClientFactory = (
   Partial<
     Pick<
       GhidraClient,
+      | "awaitingStart"
       | "callToolIfReady"
       | "cancellationResets"
       | "checkpointRestore"
@@ -561,6 +566,19 @@ export const createGhidraProviderClient = (input: {
       }),
     );
   const call0 = project === undefined && isGhidraXtensaCall0Target(target);
+  const xtensaLoops = project === undefined && isGhidraXtensaTarget(target);
+  if (
+    xtensaLoops !==
+    (committedProfile.parameters.xtensa_hardware_loops === GHIDRA_XTENSA_LOOPS)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the Xtensa hardware-loop policy into the analysis profile before opening the session.",
+        },
+      }),
+    );
   if (
     call0 !==
     (committedProfile.parameters.xtensa_calling_convention ===
@@ -689,6 +707,7 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsSoftFloatLimitations(softFloat),
   ];
   const call0Limitations: string[] = [...ghidraXtensaCall0Limitations(call0)];
+  const loopLimitations: string[] = [];
   const riscvPolicyLimitations: string[] = [
     ...ghidraRiscvLoadPreparationLimitations(riscvLoadPreparation),
     ...ghidraRiscvCallingConventionLimitations(riscvCallingConvention),
@@ -873,6 +892,7 @@ export const createGhidraProviderClient = (input: {
       ...(analysisThreads === undefined ? {} : { analysisThreads }),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
+      ...(xtensaLoops ? { xtensaLoops: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
       ...(riscvCallingConvention === undefined
         ? {}
@@ -1135,7 +1155,8 @@ export const createGhidraProviderClient = (input: {
           riscvCallingConvention,
           info.riscv_calling_convention,
         ) ??
-        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention);
+        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention) ??
+        ghidraXtensaLoopFailure(xtensaLoops, info.xtensa_hardware_loops);
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -1173,6 +1194,12 @@ export const createGhidraProviderClient = (input: {
             softFloat,
             info.mips_soft_float_storage,
           ),
+        );
+      if (extensionFailure === undefined)
+        loopLimitations.splice(
+          0,
+          loopLimitations.length,
+          ...ghidraXtensaLoopLimitations(info.xtensa_hardware_loops),
         );
       if (extensionFailure === undefined)
         call0Limitations.splice(
@@ -1266,6 +1293,7 @@ export const createGhidraProviderClient = (input: {
       ...softFloatLimitations,
       ...riscvPolicyLimitations,
       ...call0Limitations,
+      ...loopLimitations,
       ...ghidraExtensionLimitations(extensions),
       ...seedLimitations,
       ...disabledAnalyzerLimitations,
@@ -1664,6 +1692,10 @@ export const createGhidraProviderClient = (input: {
       if (called === undefined) return undefined;
       return inventoryExecution(operation, called);
     },
+    reuseReadiness: () =>
+      extensionFailure === undefined && client.awaitingStart === true
+        ? "ready"
+        : "unknown",
     operationHealthSnapshot: () => client.operationHealthSnapshot?.(),
     unsavedCloseReport: () => client.unsavedCloseReport?.() ?? null,
     sessionResets: () => {

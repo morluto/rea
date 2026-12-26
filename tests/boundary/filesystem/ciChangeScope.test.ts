@@ -611,6 +611,7 @@ it.each([
   [
     "scripts/lib/canonical-output-schema.mjs",
     [
+      "android_cli_mcp",
       "apple",
       "packet_capture",
       "signal_recording",
@@ -620,7 +621,10 @@ it.each([
       "go_binary",
     ],
   ],
-  ["scripts/lib/artifact-e2e.mjs", ["apple", "browser", "go_binary"]],
+  [
+    "scripts/lib/artifact-e2e.mjs",
+    ["android_cli_mcp", "apple", "browser", "go_binary"],
+  ],
 ])(
   "selects hosted consumers of shared verifier input %s",
   async (path, lanes) => {
@@ -1749,6 +1753,34 @@ it("fails classification rather than treating an invalid Git comparison as a sco
   expect(await readFile(join(directory, "scope-output"), "utf8")).toBe("");
 });
 
+it.each([
+  "scripts/lib/verifier-command-owner.mts",
+  "scripts/lib/verifier-fixture.mjs",
+  "scripts/lib/verifier-source-loader.mjs",
+])("retains runtime and AgentEnv coverage for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    agentenv: true,
+    runtime: true,
+  });
+});
+
+it.each([
+  ["scripts/lib/npm-invocation.mjs", true],
+  ["scripts/lib/package-command-owner.mts", true],
+  ["scripts/lib/verify-package-commands.mjs", true],
+  ["scripts/lib/verify-package-listing.mjs", false],
+])("selects direct package verifier consumers for %s", async (path, shared) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    apple: shared,
+    browser: shared,
+    web_source_map: shared,
+    agentenv: shared,
+  });
+});
+
 it("retains native Inspector verification on every documented package host", async () => {
   const stepSchema = z.object({
     run: z.string().optional(),
@@ -1816,6 +1848,39 @@ it("retains native Inspector verification on every documented package host", asy
 
 const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
   paths.map((path): [string, Record<string, boolean>] => [path, expected]);
+
+it.each([
+  ...scopeCases(
+    { android_metadata: true, android_cli_mcp: false },
+    "scripts/lib/fixture-download.mjs",
+    "scripts/lib/verifier-file-sha256.mjs",
+    "tests/conformance/android/ReaJadxMetadataRegression.java",
+  ),
+  ...scopeCases(
+    { android_cli_mcp: true },
+    "scripts/verify/android/analysis.mjs",
+    "scripts/verify/android/windows-lifecycle.mjs",
+    "src/android/JadxConfiguration.ts",
+    "src/cli/androidCommands.ts",
+    "src/composition/android.ts",
+    "scripts/lib/jadx-configuration-inspection.mjs",
+    "scripts/lib/mcp-verifier-results.mjs",
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "bridge/android/ReaJadxBridge.java",
+  ),
+  ...scopeCases(
+    { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "scripts/lib/verifier-source-loader.mjs",
+    "scripts/lib/verify-commands.mjs",
+    "scripts/lib/verifier-command-owner.mts",
+  ),
+  [
+    "scripts/verify/jvm/outputs.mjs",
+    { android_metadata: false, android_cli_mcp: false },
+  ],
+])("routes real Android checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
 
 it.each([
   ["src/browser/CdpCaptureEventHandlers.ts", { web_runtime: true }],
@@ -2016,6 +2081,14 @@ it.each([
     },
   ],
   [
+    "scripts/lib/verify-package-core.mjs",
+    { package: true, recorded_crash: true },
+  ],
+  [
+    "scripts/lib/verify-package-listing.mjs",
+    { package: true, recorded_crash: false },
+  ],
+  [
     "src/process/RegularFileRead.ts",
     {
       code: true,
@@ -2034,12 +2107,25 @@ it.each([
       browser: true,
       agentenv: true,
       go_binary: false,
+      web_network: true,
     },
     "src/domain/analysisView/recordedExchangeBody.ts",
     "src/domain/analysisView/recordedMediaType.ts",
     "src/domain/analysisView/recordedResponseBody.ts",
     "src/domain/analysisView/webNetworkRouteTemplates.ts",
+    "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
   ),
+  [
+    "src/domain/analysisView/scenarioCaptureRecords.ts",
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+    },
+  ],
   [
     "src/application/FirmwareAnalysisService.ts",
     { code: true, runtime: true, agentenv: false },
@@ -2154,6 +2240,7 @@ it.each([
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
   ],
+  ["tests/conformance/binary-ninja/probe_headless_api.py", { python: true }],
   [
     ".github/actions/prepare-provider-verification/action.yml",
     {
@@ -2177,6 +2264,17 @@ it.each([
     },
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
+  ),
+  ...scopeCases(
+    {
+      code: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "scripts/lib/browser-process-startup.mts",
+    "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
   ...scopeCases(
     {
@@ -2397,6 +2495,17 @@ it.each<[string, string, string, Record<string, boolean>]>([
     verifyEvm,
     `${verifyEvm} && npm run compile`,
     { ...noHosts, runtime: true },
+  ],
+  [
+    "verify:android",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs --verbose",
+    {
+      code: true,
+      android_metadata: false,
+      android_cli_mcp: true,
+      runtime: false,
+    },
   ],
   [
     "verify:keyed-archive",
@@ -2869,11 +2978,19 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   expect(
     [
       "scripts/lib/mcp-verifier-results.mjs",
+      "scripts/lib/complete-evidence.mjs",
+      "scripts/lib/verifier-cleanup.mjs",
+      "scripts/lib/verifier-fixture.mjs",
       "scripts/lib/verifier-run.mjs",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
   ).toBe(true);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/release-package-canary.mjs", path),
+    ),
+  ).toBe(false);
 });
 
 it("selects native MCP registration for production CLI and stdio entry point changes", async () => {

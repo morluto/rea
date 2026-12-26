@@ -104,16 +104,6 @@ type ArtifactReplay = Pick<
   "status" | "left_manifest_id" | "right_manifest_id"
 >;
 
-export const verifyReconstruction = (
-  specificationInput: unknown,
-  bundleInput: unknown,
-): ReconstructionVerificationResult => {
-  const steps = verifyReconstructionSteps(specificationInput, bundleInput);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 export function* verifyReconstructionSteps(
   specificationInput: unknown,
   bundleInput: unknown,

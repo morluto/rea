@@ -283,6 +283,11 @@ it("aligns the GGUF data section after an empty tensor directory", async () => {
   expect(report.tensors).toEqual([]);
   expect(report.tensor_data_offset).toBe(dataOffset);
   expect(report.artifact.header_length).toBe(base.header.length);
+  expect(await readFixtureHeader(base.header)).toMatchObject({
+    tensors: [],
+    tensor_data_offset: base.header.length,
+    artifact: { header_length: base.header.length },
+  });
 });
 
 it.each([0, 1, 2, 4, 12])(
@@ -326,19 +331,17 @@ it.each([
   },
 );
 
-it("accepts standardized GGUF metadata keys containing numeric hierarchy components", async () => {
-  const base = ggufFixture();
-  const fixture = ggufFixture({
-    metadata: [
-      { key: "general.base_model.0.name", type: 8, value: base.text("parent") },
-    ],
-  });
-  const report = await readFixtureHeader(fixture.bytes);
-  expect(report.metadata[0]).toMatchObject({
-    key: "general.base_model.0.name",
-    value: "parent",
-  });
-});
+it.each(["general.base_model.0.name", "gpt-oss.name", "wavtokenizer-dec.name"])(
+  "accepts standardized GGUF metadata key %s",
+  async (key) => {
+    const { text } = ggufFixture();
+    const fixture = ggufFixture({
+      metadata: [{ key, type: 8, value: text("parent") }],
+    });
+    const report = await readFixtureHeader(fixture.bytes);
+    expect(report.metadata[0]).toMatchObject({ key, value: "parent" });
+  },
+);
 
 it.each([67_324_752, 67_324_760, 99_999_993, 100_000_000])(
   "admits safetensors declared header length %s before its independent representation limit",
@@ -484,15 +487,25 @@ it("preserves safetensors scalar, empty and packed tensor declarations and raw s
     JSON.stringify({
       scalar: { dtype: "F4", shape: [2], data_offsets: [0, 1] },
       empty: { dtype: "F32", shape: [0], data_offsets: [0, 0] },
-    }),
+    }).replace(
+      '"shape":[0]',
+      '"shape":[18446744073709551615,0,9007199254740992]',
+    ),
     Buffer.alloc(1),
   );
   await writeFile(path, packed.bytes);
   const checked = await provider.inspect({ path, hash: "full" });
   if (!checked.ok) throw checked.error;
-  expect(checked.value.totals).toMatchObject({
-    parameter_count: "2",
-    tensor_bytes: 1,
+  expect(checked.value).toMatchObject({
+    tensors: expect.arrayContaining([
+      expect.objectContaining({
+        name: "empty",
+        shape: ["18446744073709551615", "0", "9007199254740992"],
+        parameter_count: "0",
+        storage_validation: "consistent",
+      }),
+    ]),
+    totals: { parameter_count: "2", tensor_bytes: 1 },
   });
 });
 
