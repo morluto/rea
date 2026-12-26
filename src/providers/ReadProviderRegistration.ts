@@ -173,7 +173,9 @@ export const readProviderRegistration = <Value>(
           if (!parsed.ok)
             return err(
               configurationError(
-                `${format.setting} must contain valid UTF-8 JSON.`,
+                parsed.cause instanceof SyntaxError
+                  ? `${format.setting} must point to a readable JSON file. Check its syntax.`
+                  : `${format.setting} must contain valid UTF-8 JSON.`,
               ),
             );
           return ok(parsed.value);

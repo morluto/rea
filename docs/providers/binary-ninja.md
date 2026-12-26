@@ -42,7 +42,7 @@ rea function 'C:\samples\program.exe' main --json
 
 Select the provider once through `REA_ANALYSIS_PROVIDER`, the CLI's `--provider binary-ninja`, or MCP's `open_binary.provider_id`. Without `REA_BINARY_NINJA_MCP_CONFIG` the provider reports `not_configured`, so `auto` selection is unaffected. `rea doctor --provider binary-ninja --json` validates the registration without connecting; server availability and the open file are checked when analysis starts.
 
-Registration reads require a regular JSON file no larger than 64 KiB. They follow REA's provider inspection cancellation and retained-resource contracts. One inspection shares its registration with profile resolution; the resulting client factory binds those settings to that exact target and profile. A later inspection rereads the file, so repairing a registration or rotating its credentials does not require restarting REA. Header values stay outside the serialized profile commitment.
+Use a regular UTF-8 JSON file no larger than 64 KiB. One optional byte order mark at the start counts toward this limit. Registration reads follow REA's provider inspection cancellation and retained-resource contracts. One inspection shares its registration with profile resolution; the resulting client factory binds those settings to that exact target and profile. A later inspection rereads the file, so repairing a registration or rotating its credentials does not require restarting REA. Header values stay outside the serialized profile commitment.
 
 To use it from an agent, add the registration path to REA's own MCP entry, keeping the token in the separate file:
 

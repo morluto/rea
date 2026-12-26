@@ -169,19 +169,38 @@ describe("Binary Ninja registration ownership", () => {
     });
   });
 
-  it("bounds the descriptor read and rejects non-regular inputs", async () => {
-    const { root, path, registration } = await fixture();
-    await writeFile(path, registration.padEnd(65_536));
-    expect(
-      (await readBinaryNinjaConfiguration(path, { resourceScope })).ok,
-    ).toBe(true);
-    await writeFile(path, registration.padEnd(65_537));
-    expect(
-      await readBinaryNinjaConfiguration(path, { resourceScope }),
-    ).toMatchObject({
-      ok: false,
-      error: { message: expect.stringContaining("64 KiB") },
-    });
+  it.each(["", "\uFEFF"])(
+    "bounds registration bytes including the prefix %j",
+    async (prefix) => {
+      const { path, registration } = await fixture();
+      const input = prefix + registration;
+      const atLimit = input + " ".repeat(65_536 - Buffer.byteLength(input));
+      await writeFile(path, atLimit);
+      expect(
+        (await readBinaryNinjaConfiguration(path, { resourceScope })).ok,
+      ).toBe(true);
+      await writeFile(path, atLimit + " ");
+      expect(
+        await readBinaryNinjaConfiguration(path, { resourceScope }),
+      ).toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining("64 KiB") },
+      });
+    },
+  );
+
+  it("rejects repeated or misplaced UTF-8 signatures", async () => {
+    const { path, registration } = await fixture();
+    for (const prefix of ["\uFEFF\uFEFF", " \uFEFF"]) {
+      await writeFile(path, prefix + registration);
+      expect(
+        await readBinaryNinjaConfiguration(path, { resourceScope }),
+      ).toMatchObject({ ok: false, error: { _tag: "ConfigurationError" } });
+    }
+  });
+
+  it("rejects non-regular inputs", async () => {
+    const { root } = await fixture();
     expect(
       await readBinaryNinjaConfiguration(root, { resourceScope }),
     ).toMatchObject({
