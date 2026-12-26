@@ -949,6 +949,117 @@ it.each([
 );
 
 it.each([
+  { gap: "zero padding", padding: Buffer.alloc(512) },
+  { gap: "no padding", padding: Buffer.alloc(0) },
+])(
+  "keeps package members and reports bytes after a gzip stream with $gap",
+  async ({ padding }) => {
+    const archive = gzipSync(
+      buildCpioOdc([
+        { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+      ]),
+    );
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: Buffer.concat([archive, padding]) },
+          {
+            path: "Scripts",
+            bytes: Buffer.concat([archive, padding, Buffer.from("tail")]),
+          },
+        ],
+      }),
+      "gzip-tail.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(archive.length + padding.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reads a Payload split across concatenated gzip members", () => {
+  const archive = buildCpioOdc([
+    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+  ]);
+  const split = Buffer.concat([
+    gzipSync(archive.subarray(0, 90)),
+    gzipSync(archive.subarray(90)),
+  ]);
+  const parsed = inventoryCompressedArchive(split);
+  expect(parsed.ok && parsed.value).toMatchObject({
+    members: [{ name: "preinstall" }],
+    decodedBytes: archive.length,
+  });
+});
+
+it("names an empty gzip cpio archive by its contents", async () => {
+  const { reader, coverage, entries } = await entriesOf(
+    buildXar({
+      files: [{ path: "Scripts", bytes: gzipSync(buildCpioOdc([])) }],
+    }),
+    "gzip-empty.pkg",
+  );
+  try {
+    expect(entries.map((entry) => entry.path)).toEqual(["Scripts.cpio.gz"]);
+    expect(reader.formatMetadata()?.refusals).toEqual([]);
+    expect(coverage).toMatchObject([{ status: "complete" }]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each([
+  {
+    cut: "after a member",
+    at: (archive: Buffer) => archive.indexOf("070707", 1),
+    paths: ["Scripts.cpio.gz", "Scripts/preinstall"],
+  },
+  { cut: "inside the first member", at: () => 40, paths: ["Scripts"] },
+])(
+  "reports a damaged second gzip member with the cpio cut $cut",
+  async ({ at, paths }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const first = gzipSync(archive.subarray(0, at(archive)));
+    const second = gzipSync(archive.subarray(at(archive)));
+    second[1] = 0x8a;
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [{ path: "Scripts", bytes: Buffer.concat([first, second]) }],
+      }),
+      "gzip-second-member.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(paths);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({ code: "cpio-malformed", path: "Scripts" }),
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(first.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it.each([
   { name: "stored", wrap: (bytes: Buffer) => bytes },
   { name: "gzip", wrap: gzipSync },
 ])(

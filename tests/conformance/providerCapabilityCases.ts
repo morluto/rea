@@ -134,6 +134,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/jvmMcp.test.ts",
     ],
   },
+  jvmDebugMetadata: {
+    cases: ["tests/acceptance/jvmDebugMetadataCli.test.ts"],
+  },
   kernelBuildConfig: {
     cases: ["tests/acceptance/kernelBuildConfigCli.test.ts"],
   },

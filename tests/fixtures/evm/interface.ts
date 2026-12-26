@@ -4,9 +4,20 @@ import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js"
 import type { EvmInterfaceExecution } from "../../../src/ports/evm/EvmInterfacePort.js";
 import type { EvmInterface } from "../../../src/domain/evm/evmInterface.js";
 
+type ConcreteEvmFixture = Omit<
+  EvmInterface,
+  "bytecode" | "compiler_artifact" | "inference_status"
+> & {
+  bytecode: Omit<EvmInterface["bytecode"], "sha256" | "bytes" | "hex"> & {
+    sha256: string;
+    bytes: number;
+    hex: string;
+  };
+};
+
 export const evmInterfaceFixture = (
   path = "/artifacts/source-owned.hex",
-): EvmInterface => ({
+): ConcreteEvmFixture => ({
   artifact: { path, sha256: "a".repeat(64), bytes: 10, encoding: "hex" },
   bytecode: {
     sha256: createHash("sha256")
@@ -29,7 +40,7 @@ export const evmInterfaceFixture = (
 });
 
 export const evmInterfaceExecution = (
-  value = evmInterfaceFixture(),
+  value: EvmInterface = evmInterfaceFixture(),
 ): EvmInterfaceExecution => {
   return createAnalysisExecution(
     value,

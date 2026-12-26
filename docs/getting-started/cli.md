@@ -1192,7 +1192,8 @@ return and do not establish.
 ## Build an environment bundle
 
 `rea environment-build <capture> [dir] [--name <name>] [--template-rule <rule> ...]
-[--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>] [--dry-run]` builds the bundle
+[--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>]
+[--max-projection-bytes <bytes>] [--dry-run]` builds the bundle
 `environment-export` writes from one recorded capture: a `.har` file, which it
 inspects as `inspect-web-network-capture` does, or capture Evidence JSON from
 `inspect-web-network-capture` (HAR) or `capture-browser-scenario`. It projects

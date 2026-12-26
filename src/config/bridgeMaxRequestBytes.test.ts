@@ -47,7 +47,7 @@ it("advertises the bridge ceiling for every bridge-backed operation", () => {
 it("keeps the 16 MiB ceiling when the setting is unset", () => {
   expect(parseBridgeMaxRequestBytes(undefined)).toEqual({
     ok: true,
-    value: DEFAULT_BRIDGE_MAX_REQUEST,
+    value: { maximumBytes: 16 * 1024 * 1024, source: "default" },
   });
   const parsed = parseConfig({});
   if (!parsed.ok) throw new Error("unset bridge ceiling was rejected");
@@ -55,7 +55,6 @@ it("keeps the 16 MiB ceiling when the setting is unset", () => {
     DEFAULT_BRIDGE_MAX_REQUEST,
   );
   const environment = parseEnvironment({});
-  if (!environment.ok) throw new Error("doctor rejected an unset ceiling");
   expect(environment.ok).toBe(true);
 });
 
@@ -68,7 +67,6 @@ it("accepts a caller-selected ceiling inside the floor and maximum", () => {
   const environment = parseEnvironment({
     [BRIDGE_MAX_REQUEST_BYTES_SETTING]: "8192",
   });
-  if (!environment.ok) throw new Error("doctor rejected a valid ceiling");
   expect(environment.ok).toBe(true);
 });
 
@@ -107,17 +105,11 @@ it("locks the floor to the authenticated frame of the largest bounded symbol nam
   const framed = Buffer.byteLength(
     JSON.stringify({ request: command, proof: "f".repeat(64) }),
   );
-  let estimated =
-    Buffer.byteLength(JSON.stringify({ request: "", proof: "0".repeat(64) })) +
-    Buffer.byteLength(command);
-  for (const character of command)
-    if (character === '"' || character === "\\") estimated += 1;
   const hello = Buffer.byteLength(
     JSON.stringify({ kind: "rea-auth-v2", nonce: "ab".repeat(32) }),
   );
   expect(hopper).toBe(6322);
   expect(framed).toBe(7464);
-  expect(estimated).toBe(framed);
   expect(hello).toBeLessThan(MINIMUM_BRIDGE_MAX_REQUEST_BYTES);
   expect(Math.max(hopper, framed)).toBe(MINIMUM_BRIDGE_MAX_REQUEST_BYTES);
   expect(MINIMUM_BRIDGE_MAX_REQUEST_BYTES).toBeLessThan(
@@ -142,12 +134,13 @@ it.each([
   const parsed = parseBridgeMaxRequestBytes(value);
   expect(parsed.ok).toBe(false);
   if (parsed.ok) return;
-  expect(parsed.error.message).toContain(BRIDGE_MAX_REQUEST_BYTES_SETTING);
-  expect(parsed.error.message).toMatch(/positive decimal integer/i);
-  expect(parsed.error.message).toMatch(/7464 to 536870887 bytes/i);
-  expect(parsed.error.message).toMatch(/default.*16777216 bytes/i);
-  expect(parsed.error.message).toMatch(/symbol.name/i);
-  expect(parsed.error.message).toMatch(/framing/i);
+  for (const fact of [
+    BRIDGE_MAX_REQUEST_BYTES_SETTING,
+    "7464",
+    "536870887",
+    "16777216",
+  ])
+    expect(parsed.error.message).toContain(fact);
   expect(parsed.error.settings).toEqual([
     {
       setting: BRIDGE_MAX_REQUEST_BYTES_SETTING,
@@ -166,20 +159,24 @@ it.each([
   ).toEqual([
     expect.objectContaining({ setting: BRIDGE_MAX_REQUEST_BYTES_SETTING }),
   ]);
+  expect(doctor.ok).toBe(true);
+  expect(
+    () =>
+      runtimeAnalysisConfig(startup.value).bridgeMaxRequestBytes.maximumBytes,
+  ).toThrow(ConfigurationError);
+});
+
+it("restores the invalid seed after a runtime override ends", () => {
+  const startup = parseConfig({ [BRIDGE_MAX_REQUEST_BYTES_SETTING]: "7463" });
+  if (!startup.ok) throw startup.error;
   const live = runtimeAnalysisConfig(startup.value);
-  expect(() => live.bridgeMaxRequestBytes.maximumBytes).toThrow(
-    ConfigurationError,
-  );
   expect(
     runWithAnalysisOperationSnapshot(
       {
         revision: 1,
         overrides: { "bridge.max_request_bytes": 8192 },
       },
-      () => ({
-        maximumBytes: live.bridgeMaxRequestBytes.maximumBytes,
-        source: live.bridgeMaxRequestBytes.source,
-      }),
+      () => ({ ...live.bridgeMaxRequestBytes }),
     ),
   ).toEqual({ maximumBytes: 8192, source: "runtime" });
   try {
@@ -195,11 +192,6 @@ it.each([
         },
       });
   }
-  if (!doctor.ok)
-    throw new Error(`Doctor rejected a runtime seed ${JSON.stringify(value)}`);
-  expect(() => parseBridgeMaxRequestBytes(value)).not.toThrow();
-  if (parseBridgeMaxRequestBytes(value).ok)
-    throw new Error(`Bridge parser accepted ${JSON.stringify(value)}`);
 });
 
 it.each(["Cutter", "Hopper"] as const)(

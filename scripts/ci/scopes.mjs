@@ -70,6 +70,7 @@ const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
 const HOST_APT_PACKAGES_ACTION =
   ".github/actions/host-apt-packages/action.{yml,yaml}";
+const BROWSER_FIXTURE_STARTUP = "scripts/lib/browser-process-startup.mts";
 const CHROME_VERIFICATION_ACTIONS = [
   PROVIDER_VERIFICATION_PREPARE_ACTION,
   ".github/actions/prepare-google-chrome/action.{yml,yaml}",
@@ -115,6 +116,7 @@ const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 const PATH_SCOPES = {
   python: [
     "bridge/**/*.py",
+    "tests/conformance/binary-ninja/*.py",
     "tests/support/analysis-efficiency/**",
     "scripts/run-python-tests.py",
   ],
@@ -624,6 +626,7 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-browser.yml",
     ...CHROME_VERIFICATION_ACTIONS,
+    BROWSER_FIXTURE_STARTUP,
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
@@ -746,6 +749,10 @@ const PATH_SCOPES = {
     OWNERSHIP_PS_TRACE,
     "scripts/verify-solidity-metadata.mjs",
     "scripts/verify-solidity-source-map.mjs",
+    "scripts/verify-solc-artifacts.mjs",
+    "scripts/lib/evm-verifier-cancellation.mjs",
+    "scripts/fixtures/solidity/**",
+    "src/domain/analysisView/evmInterfaceView.ts",
     "scripts/verify-solidity-abi.mjs",
     "scripts/fixtures/evm-interface.sol",
     "scripts/fixtures/solidity-source-map.sol",
@@ -880,6 +887,7 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-runtime.yml",
     ...CHROME_VERIFICATION_ACTIONS,
+    BROWSER_FIXTURE_STARTUP,
     "scripts/verify-browser-runtime.mjs",
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-runtime-*.mjs",
@@ -916,6 +924,7 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-source-map.yml",
     ...CHROME_VERIFICATION_ACTIONS,
+    BROWSER_FIXTURE_STARTUP,
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
