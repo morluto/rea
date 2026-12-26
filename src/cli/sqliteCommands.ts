@@ -43,6 +43,10 @@ export const registerSqliteCommands = (
           description:
             "Compact inventory by default, or selected-table details when table is supplied; database requests full schema",
         },
+        include_index_terms: {
+          description:
+            "Include ordered index terms from pragma_index_xinfo for indexes in the requested schema scope",
+        },
         row_limit: {
           description:
             "Positive safe integer row count; default 20; requires table",

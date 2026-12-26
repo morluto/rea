@@ -67,6 +67,12 @@ export const sqliteTableSelectionSchema = requirePresence(
       .describe(
         "Default: compact inventory without a table, or detailed selected-table schema with a table. selected_table requires table. Database explicitly expands all stored declarations and supported columns.",
       ),
+    include_index_terms: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include ordered index terms from pragma_index_xinfo for indexes in the requested schema scope; default false.",
+      ),
     row_limit: z
       .int()
       .min(1)
@@ -136,6 +142,21 @@ export const sqliteValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("blob"), hex }),
 ]);
 
+export const sqliteIndexTermSchema = z.strictObject({
+  seqno: nonnegative,
+  cid: z
+    .int()
+    .min(-2)
+    .describe("Table column cid, -1 for rowid, or -2 for an expression term."),
+  name: z
+    .string()
+    .nullable()
+    .describe("Column name, or null for rowid and expression terms."),
+  desc: z.boolean(),
+  collation: z.string(),
+  key: z.boolean(),
+});
+
 export const sqliteDatabaseSchema = z.strictObject({
   artifact: artifactSchema,
   wal: artifactSchema.nullable(),
@@ -197,6 +218,7 @@ export const sqliteDatabaseSchema = z.strictObject({
         table: z.string(),
         sql: z.string().nullable().optional(),
         root_page: nonnegative,
+        terms: z.array(sqliteIndexTermSchema).optional(),
       }),
     ),
     views: z.array(
@@ -274,6 +296,9 @@ export const sqliteInspectionParameters = (
   ...(input.schema_scope === undefined
     ? {}
     : { schema_scope: input.schema_scope }),
+  ...(input.include_index_terms === undefined
+    ? {}
+    : { include_index_terms: input.include_index_terms }),
   ...(input.row_limit === undefined ? {} : { row_limit: input.row_limit }),
   ...(input.row_offset === undefined ? {} : { row_offset: input.row_offset }),
   ...(input.producer_limits === undefined
