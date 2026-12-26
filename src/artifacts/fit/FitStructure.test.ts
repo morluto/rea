@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -371,6 +373,36 @@ describe("FIT hashes", () => {
     ]);
   });
 
+  it.each([
+    ["sha256", 1],
+    ["Xsha256", 0],
+    ["\uFEFFsha256", 0],
+  ])("verifies the exact algorithm %j %i time(s)", (algo, verified) => {
+    const [image] = read(
+      fitFixture({
+        images: [
+          {
+            ...kernel(),
+            children: [
+              {
+                name: "hash-1",
+                properties: {
+                  algo: dtString(algo),
+                  value: createHash("sha256").update(FIT_KERNEL).digest(),
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ).images;
+    expect(image?.metadata).toMatchObject({
+      hash_algorithms: [algo],
+      hashes_verified: verified,
+      hashes_unverified: 1 - verified,
+    });
+  });
+
   it("fails a supported hash whose value has the wrong length", () => {
     expect(
       failureOf(
@@ -447,6 +479,46 @@ describe("FIT configurations", () => {
       ],
     });
     expect(structure.limitations).toEqual([]);
+  });
+
+  it("counts signatures whose algorithm is missing or malformed", () => {
+    const children = [
+      { name: "signature-missing", properties: {} },
+      {
+        name: "signature-malformed",
+        properties: { algo: Buffer.from([0xff, 0]) },
+      },
+    ];
+    const structure = read(
+      fitFixture({
+        images: [
+          { name: "plain", data: Buffer.from("plain") },
+          { name: "signed", data: Buffer.from("signed"), children },
+        ],
+        configurations: {
+          name: "configurations",
+          children: [{ name: "conf", children }],
+        },
+      }),
+    );
+    const [plain, signed] = structure.images;
+    expect(plain?.metadata).toMatchObject({
+      signature_count: 0,
+      signatures_unreadable: 0,
+    });
+    const unreadable = {
+      signature_count: 2,
+      signatures_unreadable: 2,
+      signature_algorithms: [],
+    };
+    expect(signed?.metadata).toMatchObject(unreadable);
+    expect(structure.metadata.configurations).toMatchObject([unreadable]);
+    for (const { name } of children) {
+      expect(signed?.limitations.join("\n")).toContain(name);
+      expect(structure.limitations.join("\n")).toContain(
+        `/configurations/conf/${name}`,
+      );
+    }
   });
 
   it("reports missing references and a missing default as limitations", () => {
