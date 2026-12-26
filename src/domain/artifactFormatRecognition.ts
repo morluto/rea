@@ -32,10 +32,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
-import {
-  endsInsideGodotPckMagic,
-  hasGodotPckHeader,
-} from "./godotPckFormat.js";
+import { observeGodotPckHeader } from "./godotPckFormat.js";
 import { hasVpkHeader } from "./vpk.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
@@ -75,11 +72,7 @@ import {
   parseNroHeader,
   parseNsoHeader,
 } from "./switchExecutable.js";
-import {
-  hasUnityFsHeader,
-  hasUnityFsHeaderPrefix,
-  UNITYFS_SIGNATURE,
-} from "./unityfsFormat.js";
+import { observeUnityFsHeader, unityFsBundleExtent } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
@@ -280,16 +273,22 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  ({ prefix, fileSize }) =>
-    hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
+  ({ prefix, fileSize }) => {
+    const header = observeGodotPckHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete"
       ? { state: "recognized", format: "godot-pck" }
-      : undefined,
+      : { state: "signature", format: "godot-pck" };
+  },
   when("vpk", hasVpkHeader),
-  ({ prefix, fileSize }) =>
-    hasUnityFsHeader(prefix) ||
-    (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
+  ({ prefix, fileSize }) => {
+    const header = observeUnityFsHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete" &&
+      unityFsBundleExtent(header.facts, fileSize).ok
       ? { state: "recognized", format: "unityfs" }
-      : undefined,
+      : { state: "signature", format: "unityfs" };
+  },
   ({ prefix, fileSize }) =>
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }
