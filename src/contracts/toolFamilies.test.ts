@@ -17,9 +17,9 @@ import type {
   enhancedOutputSchemas,
   nativeOutputSchemas,
   artifactOutputSchemas,
-  managedOutputSchemas,
-  managedWorkflowOutputSchemas,
 } from "./toolOutputSchemaGroups.js";
+import type { managedOutputSchemas } from "./managed/managedToolContracts.js";
+import type { managedWorkflowOutputSchemas } from "./managed/managedWorkflowToolContracts.js";
 
 expectTypeOf(
   toolContract("inspect_native_instruction").outputSchema,

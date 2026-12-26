@@ -90,6 +90,31 @@ const enumerate = async (reader: ZipArtifactReader): Promise<number> => {
   return files;
 };
 
+it("lists entries for selected reads without charging unrelated expanded bytes", async () => {
+  const directory = await createTestTempDirectory("rea-zip-selection-budget-");
+  const path = join(directory, "classes.jar");
+  const zip = new ZipWriter(new Uint8ArrayWriter());
+  await zip.add("chosen.txt", new TextReader("chosen"));
+  await zip.add("unrelated.txt", new TextReader("x".repeat(256)));
+  await writeFile(path, await zip.close());
+  const inventory = closedAfterTest(
+    new ZipArtifactReader(path, "jar", { expandedBytes: 64 }),
+  );
+  const selection = closedAfterTest(
+    new ZipArtifactReader(path, "jar", { expandedBytes: 64 }),
+  );
+  await expect(enumerate(inventory)).rejects.toMatchObject({ reason: "limit" });
+  const entries: ArtifactEntry[] = [];
+  for await (const entry of selection.entriesForMemberSelection())
+    entries.push(entry);
+  expect(entries.map(({ path }) => path)).toEqual([
+    "chosen.txt",
+    "unrelated.txt",
+  ]);
+  const selectedBytes = await buffer(await selection.open(entries[0]!));
+  expect(selectedBytes.equals(Buffer.from("chosen"))).toBe(true);
+});
+
 const holdZipProducerSettlement = (failure?: Error) => {
   const gate = phaseGate();
   const original = ZipReader.prototype.getEntriesGenerator;
