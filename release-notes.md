@@ -2596,6 +2596,7 @@
 * **website:** refresh cached GitHub stars after a clock rollback ([#21777](https://github.com/morluto/rea/issues/21777)) ([fa28edb](https://github.com/morluto/rea/commit/fa28edb8bcaa88c8e4a1b0fb5a80460076f01362))
 * **website:** refresh GitHub release evidence between link audits ([#22286](https://github.com/morluto/rea/issues/22286)) ([610ad84](https://github.com/morluto/rea/commit/610ad8492a7a8ad961b2bda8ce8e20c41b5af414))
 * **website:** refresh GitHub stars without AbortSignal.timeout ([#22168](https://github.com/morluto/rea/issues/22168)) ([a96af0f](https://github.com/morluto/rea/commit/a96af0f8a9ca8fb2f56c279763f79b091a0fc7b2))
+* **website:** refresh guide search translation references ([#25289](https://github.com/morluto/rea/issues/25289)) ([19dc5a9](https://github.com/morluto/rea/commit/19dc5a9a2c621080b2563acb0a94cf025e86cd11))
 * **website:** refresh home navigation when disclosures shift sections ([#21923](https://github.com/morluto/rea/issues/21923)) ([d6bb3a8](https://github.com/morluto/rea/commit/d6bb3a80050b5c2636f807ad18cee550ac1f8d40))
 * **website:** refresh home navigation when sections resize in place ([#22336](https://github.com/morluto/rea/issues/22336)) ([7d15846](https://github.com/morluto/rea/commit/7d15846d05fc55f47cc8c8e8f8e53bbce38f782e))
 * **website:** refresh reading progress when page content expands ([#21758](https://github.com/morluto/rea/issues/21758)) ([2147a96](https://github.com/morluto/rea/commit/2147a96589a16e0736f48505de195b26030218bc))
