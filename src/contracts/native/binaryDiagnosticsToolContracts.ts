@@ -51,6 +51,8 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
+import { inspectRawInventoryInputSchema } from "../../domain/native/rawInventory.js";
+import { rawInventoryOutputSchema } from "./rawInventoryOutputSchema.js";
 import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
 import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
@@ -171,6 +173,9 @@ export const inspectByteEntropyRequestSchema =
 
 export const inspectFileStringsRequestSchema =
   inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
+
+export const inspectRawInventoryRequestSchema =
+  inspectRawInventoryInputSchema.extend({ detail: analysisDetailSchema });
 
 export const FIRMWARE_VECTOR_TABLE_DESCRIPTION =
   "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, Atmel AVR, or Motorola 68000 interrupt/exception vector table from local firmware without opening a session or executing code. AVR base, slot and target addresses are in bytes.";
@@ -566,7 +571,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_byte_entropy", evidenceEffects),
     kind: "native-provider",
     description:
-      'Inspect Shannon byte entropy for one explicit local file offline, without execution, extraction or external tools. Returns file-wide SHA-256 and entropy, fixed-block entropy for an optional offset/length window, and adjacent high (>=7.2) and low (<=1.0) runs with exact file offsets. Block size is a power of two from 256 to 65536 (default 4096). Complete Evidence has one row per selected block; omitted detail returns it only within the agent result budget and otherwise the retained summary: file entropy, block and run counts, the first 64 runs in offset order and the ten longest. inspect_analysis_view view {kind:"byte-entropy",collection:"blocks" or "runs",offset,limit} pages the retained series by index. The selected window is limited to 32,768 output blocks. Entropy cannot distinguish compression from encryption. The entire file is read even for a window.',
+      'Inspect Shannon byte entropy for one explicit local file offline, without execution, extraction or external tools. Returns file-wide SHA-256 and entropy, fixed-block entropy for an optional offset/length window, and adjacent high (>=7.2) and low (<=1.0) runs with exact file offsets. Block size is a power of two from 256 to 65536 (default 4096). Complete Evidence has one row per selected block; a summary keeps file entropy, block and run counts, the first 64 runs in offset order and the ten longest. inspect_analysis_view view {kind:"byte-entropy",collection:"blocks" or "runs",offset,limit} pages the retained series by index. The selected window is limited to 32,768 output blocks. Entropy cannot distinguish compression from encryption. The entire file is read even for a window.',
     inputSchema: inspectByteEntropyRequestSchema,
     outputSchema: byteEntropyOutputSchema,
     examples: [
@@ -581,6 +586,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           offset: 4096,
           length: 65536,
           block_size: 4096,
+          detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_raw_inventory",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_raw_inventory", evidenceEffects),
+    kind: "native-provider",
+    description:
+      'Map one explicit local file offline without executing or extracting it: embedded PE, ELF, Mach-O, DXBC, SPIR-V, PNG, DDS, Ogg, gzip, zstd and LZ4 signatures, zero padding, unexplained ranges with entropy, the format verdict and next probes. gzip, zstd and zlib streams are decoded within the two probe budgets (0 disables) to verify exact extents; only extent "decoded" marks a verified stream, and other candidates are signature matches, not identifications. Raw deflate is not searched. offset/length selects a window; continue from examined.next_offset (4096-candidate cap) or probing.next_offset. Copy an embedded image to its own file before a native tool opens it. Page a summary with inspect_analysis_view view {kind:"raw-inventory",collection:"candidates" or "ranges",offset,limit}.',
+    inputSchema: inspectRawInventoryRequestSchema,
+    outputSchema: rawInventoryOutputSchema,
+    examples: [
+      {
+        title: "Map an unrecognized file",
+        input: { path: "/artifacts/blob.bin" },
+      },
+      {
+        title: "Continue from a later offset",
+        input: {
+          path: "/artifacts/blob.bin",
+          offset: 1048576,
           detail: "summary",
         },
       },
@@ -698,7 +728,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_resources", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, coverage, directory/resource/icon-group counts and resource counts by type and language; inspect_analysis_view kind evidence-json pages the complete record.",
+      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required. A summary keeps image identity, coverage, directory/resource/icon-group counts and resource counts by type and language; inspect_analysis_view kind evidence-json pages the complete record.",
     inputSchema: inspectPeResourcesInputSchema.extend({
       detail: analysisDetailSchema,
     }),

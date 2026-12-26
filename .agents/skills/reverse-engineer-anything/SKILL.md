@@ -373,7 +373,11 @@ If the refusal includes `details.file_bytes` and `details.leading_bytes` because
 REA could not recognize the format, continue with read-only inspection.
 
 1. Compare the observed leading bytes with published format specifications.
-2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
+2. Run `inspect_raw_inventory` to map embedded signatures, zero padding and
+   unexplained ranges; a candidate is a signature match, not an identification,
+   and only `extent: "decoded"` marks a verified compressed stream.
+   Copy an embedded image to its own file before a native tool can open it.
+   Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
    ranges, as places to inspect. Entropy measures byte distribution only: it
    does not establish plaintext, compression or encryption.
    Run `inspect_file_strings` for printable UTF-8 and UTF-16 strings with

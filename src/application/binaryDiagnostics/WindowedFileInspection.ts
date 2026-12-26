@@ -50,8 +50,14 @@ export interface FileWindow {
   readonly size: number;
 }
 
+export type FileRangeReader = (
+  offset: number,
+  length: number,
+) => Promise<Buffer>;
+
 export interface WindowedFileScan<Report> {
   readonly chunk: (bytes: Buffer, position: number, selected: boolean) => void;
+  readonly readRanges?: (read: FileRangeReader) => Promise<void>;
   readonly finish: (sha256: string) => Report;
 }
 
@@ -261,6 +267,24 @@ export class WindowedFileInspection<
             ),
           );
           const hash = createHash("sha256");
+          const fill = async (
+            target: Buffer,
+            length: number,
+            from: number,
+          ): Promise<void> => {
+            let filled = 0;
+            while (filled < length) {
+              assertArtifactReadActive(options?.signal);
+              const { bytesRead } = await file.read(
+                target,
+                filled,
+                length - filled,
+                from + filled,
+              );
+              if (bytesRead === 0) throw changed();
+              filled += bytesRead;
+            }
+          };
           let position = 0;
           while (position < size) {
             assertArtifactReadActive(options?.signal);
@@ -271,23 +295,17 @@ export class WindowedFileInspection<
               selected ? SELECTED_READ_BYTES : buffer.length,
               boundary - position,
             );
-            let filled = 0;
-            while (filled < wanted) {
-              assertArtifactReadActive(options?.signal);
-              const { bytesRead } = await file.read(
-                buffer,
-                filled,
-                wanted - filled,
-                position + filled,
-              );
-              if (bytesRead === 0) throw changed();
-              filled += bytesRead;
-            }
-            const bytes = buffer.subarray(0, filled);
+            await fill(buffer, wanted, position);
+            const bytes = buffer.subarray(0, wanted);
             hash.update(bytes);
             scan.chunk(bytes, position, selected);
-            position += filled;
+            position += wanted;
           }
+          await scan.readRanges?.(async (offset, length) => {
+            const owned = Buffer.alloc(length);
+            await fill(owned, length, offset);
+            return owned;
+          });
           if (
             !sameRegularFileState(initial, await file.stat({ bigint: true })) ||
             !sameRegularFileState(

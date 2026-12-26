@@ -13,6 +13,7 @@ import {
 } from "../parameterBudget.js";
 import { malformedInput, truncatedInput } from "../parseFailure.js";
 import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
+import type { PeImage, PeImageSection } from "./peImage.js";
 import {
   admitPeSecurityDirectory,
   PE_SECURITY_DIRECTORY_DEFECTS,
@@ -471,6 +472,34 @@ export const computePeOverlay = (
     ],
   };
 };
+
+function* overlaySections(
+  sections: readonly PeImageSection[],
+): Generator<PeOverlaySectionInput, void, undefined> {
+  for (const [index, section] of sections.entries())
+    yield {
+      index,
+      name: section.name,
+      pointerToRawData: section.raw_offset,
+      sizeOfRawData: section.raw_size,
+      characteristics: section.characteristics,
+    };
+}
+
+export const computePeImageOverlay = (
+  image: PeImage,
+  fileSize: number,
+): PeOverlayLayout =>
+  computePeOverlay(
+    {
+      sizeOfHeaders: image.pe_size_of_headers,
+      sectionAlignment: image.pe_section_alignment,
+      fileAlignment: image.pe_file_alignment,
+      sections: overlaySections(image.sections),
+    },
+    fileSize,
+    image.pe_data_directories[4],
+  );
 
 const coverageMatches = ({ sections, section_coverage }: PeOverlay): boolean =>
   section_coverage.reported === sections.length &&

@@ -129,6 +129,13 @@ call. The full total is unknown because collection stops at the first excess.
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
 continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
+`inspect_raw_inventory` accepts `max_probe_encoded_bytes` (default 256 MiB) and
+`max_probe_decoded_bytes` (default 1 GiB), shared by every compressed-stream
+probe of the call; `0` in either turns probing off. Running out does not refuse
+the call: `probing.limit` records the parameter and `probing.next_offset` the
+`offset` to continue from. See the
+[raw inventory guide](../guides/native/binary-diagnostics.md#raw-inventory).
+
 `inspect_nettrace` counts every event but lists at most `max_events` (default
 and maximum 20,000, which bounds retained Evidence) from the zero-based
 `offset`. `page.next_offset` continues. It lists at most 10,000 event types,
