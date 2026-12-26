@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-25)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-26)
 
 
 ### ⚠ BREAKING CHANGES
@@ -1127,6 +1127,7 @@
 * **evidence:** preserve recovery options when a reader rejects a bundle ([#22969](https://github.com/morluto/rea/issues/22969)) ([f888533](https://github.com/morluto/rea/commit/f888533623329134ff14836de1232a3818de5fba))
 * **evidence:** retain sources before cancelled comparisons ([#24590](https://github.com/morluto/rea/issues/24590)) ([e0c1300](https://github.com/morluto/rea/commit/e0c1300d9f893a0ed4a3e9440cc0e51b0fdbdffd))
 * **evidence:** stop cancelled bundle comparison hashing ([#24509](https://github.com/morluto/rea/issues/24509)) ([f11e2a7](https://github.com/morluto/rea/commit/f11e2a72ca4c0cb090feb7c3f72d0b910fcdcd19))
+* **evidence:** stop cancelled investigation source traversal ([#24709](https://github.com/morluto/rea/issues/24709)) ([d1d4de8](https://github.com/morluto/rea/commit/d1d4de816f781a5cb26abbb72c16e36bbc54fb5b))
 * **evidence:** stop cancelled retained snapshots ([#24694](https://github.com/morluto/rea/issues/24694)) ([466fb9b](https://github.com/morluto/rea/commit/466fb9b2e06d2456e6b5e5df3758f9e3be9cf2f9))
 * **evidence:** stop retained link inspection on cancellation ([#24392](https://github.com/morluto/rea/issues/24392)) ([a9e291c](https://github.com/morluto/rea/commit/a9e291c9ec76a76abe04ed9bded1585c8dd21f7b))
 * **evm:** bound retained interface function pages by bytes ([#19089](https://github.com/morluto/rea/issues/19089)) ([4764adb](https://github.com/morluto/rea/commit/4764adb798e986f5f7a67a9cb9ad5ba8ce2dd126))
@@ -1879,6 +1880,7 @@
 * **swf:** read AVM2 stack swaps ([#23871](https://github.com/morluto/rea/issues/23871)) ([f755c4b](https://github.com/morluto/rea/commit/f755c4b3b3806fc9853bedcc7f69d6517ab26936))
 * **swf:** read debug records around class exports and catch setup ([#23801](https://github.com/morluto/rea/issues/23801)) ([591ba28](https://github.com/morluto/rea/commit/591ba28e7037c9bf6d0953e950ff0ad803df02e7))
 * **swf:** read DefineButton records that carry filters ([#24282](https://github.com/morluto/rea/issues/24282)) ([5dea41b](https://github.com/morluto/rea/commit/5dea41b2ef0720d217d8ee29565bfa43fc9026b4))
+* **swf:** read E4X escape and filter operations ([#24718](https://github.com/morluto/rea/issues/24718)) ([82f7bd2](https://github.com/morluto/rea/commit/82f7bd26151bb86112cec5590216244b86a18b08))
 * **swf:** read image placements that carry a class name ([#23866](https://github.com/morluto/rea/issues/23866)) ([e690994](https://github.com/morluto/rea/commit/e690994a16617d823592f86c7e62db8ac9aa77f4))
 * **swf:** read movies followed by extra bytes ([#24039](https://github.com/morluto/rea/issues/24039)) ([992c7a6](https://github.com/morluto/rea/commit/992c7a65d83624537b6036c1d466a753538b2be8))
 * **swf:** read movies whose DefineButton has no actions ([#23830](https://github.com/morluto/rea/issues/23830)) ([05e9699](https://github.com/morluto/rea/commit/05e9699c1828aafd7b2b887760ba6e0b474cab3d))
@@ -5386,6 +5388,7 @@
 * **setup:** share OpenCode system registration fixtures ([#18501](https://github.com/morluto/rea/issues/18501)) ([5f2cd22](https://github.com/morluto/rea/commit/5f2cd22733646b23fff0352210838465bdc9c062))
 * **setup:** share skill manifest and descriptor retry checks ([#18549](https://github.com/morluto/rea/issues/18549)) ([760e1f6](https://github.com/morluto/rea/commit/760e1f6df8eb994785dfa350615c694ef7d330e1))
 * **setup:** share stale launcher refresh checks ([#18534](https://github.com/morluto/rea/issues/18534)) ([784b521](https://github.com/morluto/rea/commit/784b521d36dd61253a1cb98ea7c8c3afc4c677a2))
+* **setup:** share the cleanup ownership test setup ([#24724](https://github.com/morluto/rea/issues/24724)) ([d752fd1](https://github.com/morluto/rea/commit/d752fd18e11e069dbdd79786cabdb30ff5b8f174))
 * **setup:** share the configuration failure projection fixture ([#18524](https://github.com/morluto/rea/issues/18524)) ([bd37852](https://github.com/morluto/rea/commit/bd37852b2a3b012e66fed987b046c1b2d01872a4))
 * **setup:** share the Cursor JSON registration fixture ([#18596](https://github.com/morluto/rea/issues/18596)) ([a2ffda6](https://github.com/morluto/rea/commit/a2ffda6c83566873a88997286d92f14e915801a6))
 * **setup:** share the DeepSeek Harness file setup ([#24702](https://github.com/morluto/rea/issues/24702)) ([084a2ac](https://github.com/morluto/rea/commit/084a2ac0c556f1b64b941ae160b80f021738c69a))
