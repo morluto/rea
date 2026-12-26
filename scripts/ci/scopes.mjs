@@ -949,6 +949,8 @@ const PATH_SCOPES = {
     "src/browser/CdpCapture*.ts",
     "src/browser/assets/**",
     "src/domain/webScriptExport*.ts",
+    ...VERIFIER_COMMAND_INPUTS,
+    OWNED_MCP_STDIO,
     "scripts/lib/browser-worker-e2e.mjs",
     "scripts/fixtures/browser-worker-site.mjs",
     "src/browser/CdpWorkerCapture.ts",
