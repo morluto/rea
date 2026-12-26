@@ -7,7 +7,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import { readUint32At } from "../domain/binaryContainer.js";
+import { matchesMagic, readUint32At } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isAbortOf } from "../process/SignalAbort.js";
@@ -76,10 +76,19 @@ export const replaceXzBindingForTests = (
   override = binding;
 };
 
-export const hasXzMagic = (bytes: Uint8Array, offset = 0): boolean => {
-  if (offset < 0 || offset + XZ_MAGIC.length > bytes.length) return false;
-  for (let i = 0; i < XZ_MAGIC.length; i++)
-    if (bytes[offset + i] !== XZ_MAGIC[i]) return false;
+export const hasXzMagic = (bytes: Uint8Array): boolean =>
+  matchesMagic(bytes, XZ_MAGIC);
+
+const isValidXzHeaderPrefix = (bytes: Uint8Array): boolean => {
+  if (bytes.length < XZ_MAGIC.length)
+    return bytes.length > 0 && XZ_MAGIC.subarray(0, bytes.length).equals(bytes);
+  if (!hasXzMagic(bytes)) return false;
+  if (bytes.length >= 7 && bytes[6] !== 0x00) return false;
+  if (bytes.length >= 8 && checkSizeForFlags(bytes[7]!) === null) return false;
+  if (bytes.length <= 8) return true;
+  const expected = crc32(bytes.subarray(6, 8));
+  for (let i = 8; i < Math.min(bytes.length, XZ_HEADER_SIZE); i++)
+    if (bytes[i] !== ((expected >>> ((i - 8) * 8)) & 0xff)) return false;
   return true;
 };
 
@@ -182,16 +191,6 @@ const xzStreamEnd = (
   return end;
 };
 
-const xzFooterPresent = (bytes: Uint8Array): boolean => {
-  const end = xzStreamEnd(bytes);
-  return (
-    end >= XZ_HEADER_SIZE + XZ_FOOTER_SIZE &&
-    hasXzMagic(bytes) &&
-    bytes[end - 2] === 0x59 &&
-    bytes[end - 1] === 0x5a
-  );
-};
-
 interface XzPreflight {
   readonly declaredUncompressed: number;
   readonly maxDictionaryBytes: number;
@@ -201,14 +200,14 @@ const inspectXzStreams = (
   bytes: Uint8Array,
   maxUncompressed?: number,
 ): Result<XzPreflight, XzDecodeFailure> => {
-  if (bytes.length < XZ_HEADER_SIZE + XZ_FOOTER_SIZE)
+  if (!isValidXzHeaderPrefix(bytes)) return err({ kind: "malformed" });
+  const lastStreamEnd = xzStreamEnd(bytes);
+  if (lastStreamEnd < XZ_HEADER_SIZE + XZ_FOOTER_SIZE)
     return err({ kind: "truncated" });
-  if (!hasXzMagic(bytes)) return err({ kind: "malformed" });
-  let streamEnd = xzStreamEnd(bytes);
-  if (streamEnd < XZ_HEADER_SIZE + XZ_FOOTER_SIZE)
-    return err({ kind: xzFooterPresent(bytes) ? "malformed" : "truncated" });
 
+  let streamEnd = lastStreamEnd;
   let totalUncompressed = 0;
+  let scannedUncompressed = 0;
   let maxDictionaryBytes = 0;
 
   while (streamEnd > 0) {
@@ -217,7 +216,7 @@ const inspectXzStreams = (
     const footer = streamEnd - XZ_FOOTER_SIZE;
     if (bytes[footer + 10] !== 0x59 || bytes[footer + 11] !== 0x5a)
       return err({
-        kind: streamEnd === xzStreamEnd(bytes) ? "truncated" : "malformed",
+        kind: streamEnd === lastStreamEnd ? "truncated" : "malformed",
       });
     if (
       readUint32At(bytes, footer, true) !==
@@ -285,22 +284,19 @@ const inspectXzStreams = (
       if (index[i] !== 0) return err({ kind: "malformed" });
 
     const streamHeaderStart = indexStart - totalBlocksPadded - XZ_HEADER_SIZE;
-    if (streamHeaderStart < 0 || !hasXzMagic(bytes, streamHeaderStart))
-      return err({ kind: "malformed" });
     if (
+      streamHeaderStart < 0 ||
+      (streamHeaderStart !== 0 &&
+        !isValidXzHeaderPrefix(
+          bytes.subarray(streamHeaderStart, streamHeaderStart + XZ_HEADER_SIZE),
+        )) ||
       bytes[streamHeaderStart + 6] !== flags0 ||
       bytes[streamHeaderStart + 7] !== flags1
-    )
-      return err({ kind: "malformed" });
-    if (
-      readUint32At(bytes, streamHeaderStart + 8, true) !==
-      crc32(bytes.subarray(streamHeaderStart + 6, streamHeaderStart + 8))
     )
       return err({ kind: "malformed" });
 
     let blockOffset = streamHeaderStart + XZ_HEADER_SIZE;
     let recordCursor = records.next;
-    let scannedUncompressed = 0;
     for (let n = 0; n < records.value; n++) {
       const unpadded = readMbInt(index, recordCursor, indexBodyEnd);
       if (unpadded === null) return err({ kind: "malformed" });
@@ -495,7 +491,7 @@ export const decodeXz = async (
     await reader.cancel().catch(() => {});
     if (cause instanceof AnalysisCancelledError) throw cause;
     if (isAbortOf(cause, signal)) throw cancelledBy(OPERATION, signal);
-    if (!hasXzMagic(bytes) || bytes.length < 32 || isTruncatedXzError(cause))
+    if (bytes.length < 32 || isTruncatedXzError(cause))
       return err({ kind: "truncated" });
     return err({ kind: "malformed", cause });
   } finally {

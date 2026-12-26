@@ -401,26 +401,36 @@ it("decodes xz data after reading gzip control", async () => {
   ]);
 });
 
-it("refuses a truncated xz control member", async () => {
-  const error = await expectFailure(
-    () =>
-      parse(
-        debPackageFixture({
-          controlCompression: "xz",
-          controlMemberBytes: xzStub(),
-        }),
-      ),
-    DebPackageFormatFailure,
-  );
-  expect(error.kind).toBe("truncated");
-  expect(error.message).toMatch(/truncated xz/u);
-  expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
-    "debian-binary",
-    "control.tar.xz",
-    "data.tar.gz",
-  ]);
-  expect(error.partial?.control).toBeNull();
-});
+it.each([
+  ["truncated", xzStub(), /truncated xz/u],
+  [
+    "malformed",
+    Buffer.concat([xzStub(), Buffer.from([0])]),
+    /not a readable xz/u,
+  ],
+] as const)(
+  "reports a %s xz control member with its package inventory",
+  async (kind, controlMemberBytes, message) => {
+    const error = await expectFailure(
+      () =>
+        parse(
+          debPackageFixture({
+            controlCompression: "xz",
+            controlMemberBytes,
+          }),
+        ),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe(kind);
+    expect(error.message).toMatch(message);
+    expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
+      "debian-binary",
+      "control.tar.xz",
+      "data.tar.gz",
+    ]);
+    expect(error.partial?.control).toBeNull();
+  },
+);
 
 it.each(["gzip", "zstd"] as const)(
   "refuses a truncated %s control member",
