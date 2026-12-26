@@ -1330,8 +1330,12 @@ describe("inspectAnalysisView", () => {
         expect(result.error._tag).toBe("AnalysisCancelledError");
         expect(result.error.cause).toBe(reason);
       } finally {
-        reader?.release();
-        if (reader) vi.restoreAllMocks();
+        if (reader) {
+          controller.abort(reason);
+          reader.release();
+          await Promise.allSettled([running]);
+          vi.restoreAllMocks();
+        }
       }
     },
   );
