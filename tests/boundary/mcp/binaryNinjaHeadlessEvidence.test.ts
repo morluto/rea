@@ -117,7 +117,7 @@ workspaceCliTest(
         {
           address: "0x3010",
           value: "wide",
-          string: { encoding: "utf-16", byte_length: 10 },
+          string: { encoding: "utf-16-le", byte_length: 10 },
         },
         undecodable,
       ]);

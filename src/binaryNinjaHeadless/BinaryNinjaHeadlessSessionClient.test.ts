@@ -281,7 +281,7 @@ describe("Binary Ninja headless inventories", () => {
           address: "0x14000a010",
           value: "wörld",
           string: {
-            encoding: "utf-16",
+            encoding: "utf-16-le",
             encoding_status: "observed",
             termination: "present_or_not_required",
             byte_length: 10,

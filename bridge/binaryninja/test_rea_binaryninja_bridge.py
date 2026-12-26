@@ -138,7 +138,7 @@ class FakeView:
         self.functions = [helper, main]
         self.strings = [
             StringRef(0x3000, "hello"),
-            StringRef(0x3010, "wide", "Utf16String", "wide".encode("utf-16")),
+            StringRef(0x3010, "wide", "Utf16String", "\ufeffwide".encode("utf-16-le")),
         ]
         self._callees = {0x1004: [0x2000], 0x1008: []}
         self._code_refs = {0x2000: [Site(0x1004, main)]}
@@ -914,6 +914,62 @@ class ServeTest(unittest.TestCase):
             {**invalid, "source_address": "0x1004"},
         )
 
+    def test_wide_strings_follow_bom_then_view_order_in_inventory_and_references(self):
+        text = "AΩ\U0001f680"
+        for bits in (16, 32):
+            kind = f"Utf{bits}String"
+            for order, suffix in (("BigEndian", "be"), ("LittleEndian", "le")):
+                encoding = f"utf-{bits}-{suffix}"
+                opposite = "LittleEndian" if suffix == "be" else "BigEndian"
+                for target, marked in ((order, False), (opposite, True), (None, True)):
+                    with self.subTest(encoding=encoding, target=target, marked=marked):
+                        view = FakeView()
+                        if target is None:
+                            del view.endianness
+                        else:
+                            view.endianness = Enum(target)
+                        raw = (("\ufeff" if marked else "") + text).encode(encoding)
+                        view.strings = [StringRef(0x3000, text, kind, raw)]
+                        _, frames, _ = run(
+                            [
+                                OPEN,
+                                {"id": 2, "op": "strings"},
+                                {
+                                    "id": 3,
+                                    "op": "function",
+                                    "params": {"procedure": "main", "facets": ["strings_names"]},
+                                },
+                            ],
+                            lambda _: view,
+                        )
+                        self.assertTrue(frames[1]["ok"], frames[1])
+                        item = frames[2]["result"][0]
+                        self.assertEqual(item["value"], text)
+                        self.assertEqual(item["encoding"], encoding)
+                        self.assertEqual(item["byte_length"], len(raw))
+                        self.assertNotIn("decoding_failure", item)
+                        self.assertEqual(
+                            frames[3]["result"]["referenced_strings"],
+                            [{**item, "source_address": "0x1004"}],
+                        )
+
+    def test_wide_strings_with_no_order_or_malformed_units_retain_every_byte(self):
+        for order, raw in (("Unknown", b"\x00A"), (None, b"\x00A"), ("BigEndian", b"\xfe\xffA")):
+            with self.subTest(order=order):
+                view = FakeView()
+                if order is None:
+                    del view.endianness
+                else:
+                    view.endianness = Enum(order)
+                view.strings = [StringRef(0x3000, "A", "Utf16String", raw)]
+                _, frames, _ = run([OPEN, {"id": 2, "op": "strings"}], lambda _: view)
+                self.assertTrue(frames[1]["ok"], frames[1])
+                item = frames[2]["result"][0]
+                self.assertEqual(item["value"], raw.decode("latin-1"))
+                self.assertEqual(item["byte_length"], len(raw))
+                self.assertIn("decoding_failure", item)
+                self.assertEqual(item["encoding"], "utf-16-be" if order == "BigEndian" else None)
+
     def test_detected_length_must_match_the_bytes_returned_by_the_view(self):
         view = FakeView()
         view.strings[0].raw = b"he"
@@ -945,7 +1001,7 @@ class ServeTest(unittest.TestCase):
                 {
                     "address": "0x3010",
                     "type": "Utf16String",
-                    "encoding": "utf-16",
+                    "encoding": "utf-16-le",
                     "byte_length": 10,
                     "value": "wide",
                 }

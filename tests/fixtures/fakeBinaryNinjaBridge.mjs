@@ -91,7 +91,7 @@ const strings = [
   {
     address: "0x14000a010",
     type: "Utf16String",
-    encoding: "utf-16",
+    encoding: "utf-16-le",
     byte_length: 10,
     value: "wörld",
   },

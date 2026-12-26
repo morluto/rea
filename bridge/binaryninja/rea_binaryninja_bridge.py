@@ -1,3 +1,4 @@
+import codecs
 import hashlib
 import importlib.util
 import json
@@ -28,6 +29,11 @@ STRING_ENCODINGS = {
     "Utf8String": ("utf-8", 1),
     "Utf16String": ("utf-16", 2),
     "Utf32String": ("utf-32", 4),
+}
+
+WIDE_STRING_MARKS = {
+    "utf-16": ((codecs.BOM_UTF16_LE, "le"), (codecs.BOM_UTF16_BE, "be")),
+    "utf-32": ((codecs.BOM_UTF32_LE, "le"), (codecs.BOM_UTF32_BE, "be")),
 }
 
 FUNCTION_FACETS = (
@@ -316,7 +322,7 @@ class Session:
             "end": hex_address(view.end),
             "length": view.length,
             "address_size": view.address_size,
-            "endianness": _enum_name(view.endianness),
+            "endianness": _view_endianness(view),
             "analysis_state": _analysis_state_name(self.bn, info.state),
             "function_count": len(view.functions),
             "segment_count": len(view.segments),
@@ -886,6 +892,9 @@ class Session:
                     "observed_bytes": len(raw),
                 },
             )
+        offset = 0
+        if encoding in WIDE_STRING_MARKS:
+            encoding, offset = _wide_string_codec(encoding, raw, self.require_view())
         item: Dict[str, Any] = {
             "address": hex_address(string.start),
             "type": string_type,
@@ -893,10 +902,18 @@ class Session:
             "byte_length": length,
         }
         if encoding is None:
-            item["decoding_failure"] = "Unrecognized string type"
+            item["decoding_failure"] = (
+                "Unknown byte order for a wide string without a byte-order mark"
+                if unit_bytes > 1
+                else "Unrecognized string type"
+            )
         else:
             try:
-                item["value"] = raw.decode(encoding)
+                item["value"] = (
+                    codecs.decode(memoryview(raw)[offset:], encoding)
+                    if offset
+                    else raw.decode(encoding)
+                )
                 return item
             except UnicodeError as cause:
                 item["decoding_failure"] = str(cause)
@@ -907,6 +924,19 @@ class Session:
 def _enum_name(value: Any) -> str:
     name = getattr(value, "name", None)
     return name if isinstance(name, str) else str(value)
+
+
+def _view_endianness(view: Any) -> str:
+    return _enum_name(getattr(view, "endianness", "Unknown"))
+
+
+def _wide_string_codec(encoding: str, raw: bytes, view: Any) -> Tuple[Optional[str], int]:
+    for mark, suffix in WIDE_STRING_MARKS[encoding]:
+        if raw.startswith(mark):
+            return f"{encoding}-{suffix}", len(mark)
+    order = _view_endianness(view)
+    suffix = {"LittleEndian": "le", "BigEndian": "be"}.get(order)
+    return (f"{encoding}-{suffix}" if suffix else None), 0
 
 
 def _analysis_state_name(bn: Any, value: Any) -> str:
