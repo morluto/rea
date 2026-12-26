@@ -1749,6 +1749,34 @@ it("fails classification rather than treating an invalid Git comparison as a sco
   expect(await readFile(join(directory, "scope-output"), "utf8")).toBe("");
 });
 
+it.each([
+  "scripts/lib/verifier-command-owner.mts",
+  "scripts/lib/verifier-fixture.mjs",
+  "scripts/lib/verifier-source-loader.mjs",
+])("retains runtime and AgentEnv coverage for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    agentenv: true,
+    runtime: true,
+  });
+});
+
+it.each([
+  ["scripts/lib/npm-invocation.mjs", true],
+  ["scripts/lib/package-command-owner.mts", true],
+  ["scripts/lib/verify-package-commands.mjs", true],
+  ["scripts/lib/verify-package-listing.mjs", false],
+])("selects direct package verifier consumers for %s", async (path, shared) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    apple: shared,
+    browser: shared,
+    web_source_map: shared,
+    agentenv: shared,
+  });
+});
+
 it("retains native Inspector verification on every documented package host", async () => {
   const stepSchema = z.object({
     run: z.string().optional(),
@@ -2012,6 +2040,14 @@ it.each([
       web_network: true,
       package: false,
     },
+  ],
+  [
+    "scripts/lib/verify-package-core.mjs",
+    { package: true, recorded_crash: true },
+  ],
+  [
+    "scripts/lib/verify-package-listing.mjs",
+    { package: true, recorded_crash: false },
   ],
   [
     "src/process/RegularFileRead.ts",

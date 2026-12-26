@@ -905,6 +905,7 @@ def main():
     translations.add_argument("--strict", action="store_true", help="Fail on missing or fuzzy translations")
     serve = commands.add_parser("serve", help="Prepare and preview the static site")
     serve.add_argument("--port", type=int, default=4173)
+    serve.add_argument("--reuse-build", action="store_true", help="Serve the existing website/_site without rebuilding")
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
@@ -968,13 +969,20 @@ def main():
         else:
             if not 0 <= args.port <= 65535:
                 parser.error("--port must be between 0 and 65535")
+            site = root / "website/_site"
+            if args.reuse_build:
+                if not (site / "index.html").is_file():
+                    raise ValueError("No built website/_site/index.html. Run python3 scripts/website.py serve first.")
             prefix = args.base_path
-            handler = preview_handler(root / "website/_site", prefix)
+            handler = preview_handler(site, prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
-                preview_syncing = True
-                sync_pages(root)
-                preview_syncing = False
-                run_script(root, "prepare-website.py")
+                if args.reuse_build:
+                    print("Serving the existing website/_site; source changes are not rebuilt.", flush=True)
+                else:
+                    preview_syncing = True
+                    sync_pages(root)
+                    preview_syncing = False
+                    run_script(root, "prepare-website.py")
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
                 try:
                     server.serve_forever()
