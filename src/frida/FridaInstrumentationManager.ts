@@ -74,6 +74,7 @@ const isFridaDeviceLookupTimeout = (cause: unknown): boolean =>
 
 interface ScriptMessageCapture {
   readonly messages: FifoQueue<JsonValue>;
+  received: number;
   truncated: boolean;
 }
 
@@ -122,7 +123,9 @@ interface ManagedSession extends ManagedRemoteConnection {
   readonly scriptCaptures: Map<string, ScriptMessageCapture>;
   phase: FridaSessionPhase;
   targetResumeObserved: boolean;
+  readonly captureStartedAt: number;
   capturedBytes: number;
+  messagesReceived: number;
   messagesTruncated: boolean;
 }
 
@@ -378,7 +381,9 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         scriptCaptures: new Map(),
         phase: { phase: "attached" },
         targetResumeObserved: false,
+        captureStartedAt: performance.now(),
         capturedBytes: 0,
+        messagesReceived: 0,
         messagesTruncated: false,
       };
       session.detached.connect((reason, crash) => {
@@ -494,6 +499,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     const scriptId = randomUUID();
     const capture: ScriptMessageCapture = {
       messages: new FifoQueue(),
+      received: 0,
       truncated: false,
     };
     managed.scriptCaptures.set(scriptId, capture);
@@ -546,6 +552,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       sourceSha256,
       ...(sourceRepresentation === undefined ? {} : { sourceRepresentation }),
       messages: capture.messages.toArray(),
+      messagesReceived: capture.received,
       messagesTruncated: capture.truncated,
     };
     if (cancellation !== undefined) {
@@ -765,6 +772,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       messages: managed.messages
         .toArray()
         .map(({ observation }) => observation),
+      messagesReceived: managed.messagesReceived,
       messagesTruncated: managed.messagesTruncated,
     };
   }
@@ -1103,7 +1111,15 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     message: FridaMessage,
     data: Buffer | null,
   ): void {
-    const built = buildCapturedObservation(managed, scriptId, message, data);
+    const receipt = {
+      scriptId,
+      sequence: managed.messagesReceived,
+      elapsedMs: Math.floor(performance.now() - managed.captureStartedAt),
+    };
+    managed.messagesReceived += 1;
+    const scriptCapture = managed.scriptCaptures.get(scriptId);
+    if (scriptCapture !== undefined) scriptCapture.received += 1;
+    const built = buildCapturedObservation(managed, receipt, message, data);
     if (built.binaryTruncated) markMessageTruncated(managed, scriptId);
     const { observation, charge } = built;
     if (charge > managed.captureLimits.session_bytes) {
@@ -1126,7 +1142,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       }
     }
     managed.messages.push({ observation, scriptId, charge });
-    managed.scriptCaptures.get(scriptId)?.messages.push(observation);
+    scriptCapture?.messages.push(observation);
     managed.capturedBytes += charge;
   }
 

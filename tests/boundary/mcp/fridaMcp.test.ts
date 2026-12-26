@@ -114,6 +114,7 @@ const createFridaTestProvider = (
         sourcePath: null,
         sourceSha256: "a".repeat(64),
         messages: [],
+        messagesReceived: 0,
         messagesTruncated: false,
       },
     };
@@ -135,6 +136,7 @@ const createFridaTestProvider = (
       targetResumeObserved: false,
       scripts: [],
       messages: [],
+      messagesReceived: 0,
       messagesTruncated: false,
     };
   },
@@ -195,6 +197,7 @@ it("delivers Frida status summaries with complete retained Evidence for both tru
             targetResumeObserved: false,
             scripts: [],
             messages,
+            messagesReceived: messages.length,
             messagesTruncated: statusTruncated,
           };
         },
@@ -256,6 +259,7 @@ it("delivers Frida status summaries with complete retained Evidence for both tru
         session_id: id,
         state: "running",
         scripts: [],
+        messages_received: 1,
         messages_retained: 1,
         messages_truncated: truncated,
       },
@@ -699,6 +703,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
           sourcePath: null,
           sourceSha256: "a".repeat(64),
           messages: [{ type: "send", payload: "cancel-observed" }],
+          messagesReceived: 1,
           messagesTruncated: false,
         },
       };
@@ -714,6 +719,7 @@ it("retains cancellation Evidence after the MCP client stops waiting", async () 
         targetResumeObserved: false,
         scripts: [],
         messages: [{ type: "send", payload: "cancel-observed" }],
+        messagesReceived: 1,
         messagesTruncated: false,
       };
     },

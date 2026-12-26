@@ -39,6 +39,7 @@ it.each([
         sourcePath: null,
         sourceSha256: "a".repeat(64),
         messages: [{ type: "send", payload: "completed" }],
+        messagesReceived: 1,
         messagesTruncated: false,
       });
     provider.closeSession = async () => ok({ targetResumeObserved: false });

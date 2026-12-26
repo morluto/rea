@@ -79,6 +79,7 @@ const scriptOutput = z.strictObject({
   source_path: z.string().nullable(),
   source_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   messages: z.array(z.unknown()),
+  messages_received: z.number().int().nonnegative().optional(),
   messages_truncated: z.boolean(),
 });
 

@@ -735,6 +735,7 @@ const callPartialFridaLoadError = async (
     sourcePath: null,
     sourceSha256: "a".repeat(64),
     messages: [{ type: "send", payload: "partial" }],
+    messagesReceived: 1,
     messagesTruncated: false,
   };
   const failure =

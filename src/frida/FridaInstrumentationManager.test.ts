@@ -2062,6 +2062,8 @@ it.each([{}, { session_bytes: 12345 }, { session_bytes: -1 }])(
 );
 
 it("accounts exact JSON byte charges across unicode, surrogates, control chars, and binary data", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  onTestFinished(() => clock.mockRestore());
   const token = "secret-tok";
   const bindings = new FakeDeviceManager();
   const manager = new FridaInstrumentationManager({ deviceManager: bindings });
@@ -2126,22 +2128,32 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
     },
     Buffer.from([1, 2, 3, 4]),
   );
-  const paddedObserved = manager.status(started.value.sessionId)?.messages[2];
-  const paddedCharge = Buffer.byteLength(JSON.stringify(paddedObserved));
-  const secondMessageCharge = Buffer.byteLength(
-    JSON.stringify({
-      script_id: loaded.value.scriptId,
-      type: "send",
-      payload: "ok",
-    }),
-  );
-  const copies = 9;
-  const exactFit = loadedCharge + copies * paddedCharge + secondMessageCharge;
+  const paddedObserved = manager.status(started.value.sessionId)
+    ?.messages[2] as Record<string, unknown>;
+  const copies = 12;
+  const elapsedAt = (sequence: number) => sequence * 100;
+  const chargeAt = (message: Record<string, unknown>, sequence: number) =>
+    Buffer.byteLength(
+      JSON.stringify({
+        ...message,
+        sequence,
+        received_elapsed_ms: elapsedAt(sequence),
+      }),
+    );
+  let exactFit =
+    loadedCharge +
+    chargeAt(
+      { script_id: loaded.value.scriptId, type: "send", payload: "ok" },
+      copies + 1,
+    );
+  for (let sequence = 1; sequence <= copies; sequence += 1)
+    exactFit += chargeAt(paddedObserved, sequence);
 
   for (const [sessionBytes, expectedCount, expectedTruncated] of [
     [exactFit, copies + 2, false],
     [exactFit - 1, copies + 1, true],
   ] as const) {
+    clock.mockReturnValue(0);
     const tightBindings = new FakeDeviceManager();
     const tightManager = new FridaInstrumentationManager({
       deviceManager: tightBindings,
@@ -2163,7 +2175,8 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
     );
     if (!tightLoad.ok) throw tightLoad.error;
     const tightScript = tightBindings.device.session.scripts[0]!;
-    for (let i = 0; i < copies; i += 1) {
+    for (let sequence = 1; sequence <= copies; sequence += 1) {
+      clock.mockReturnValue(elapsedAt(sequence));
       tightScript.message.emit(
         {
           type: "error",
@@ -2177,6 +2190,7 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
         Buffer.from([1, 2, 3, 4]),
       );
     }
+    clock.mockReturnValue(elapsedAt(copies + 1));
     tightScript.message.emit({ type: "send", payload: "ok" }, null);
     const tightStatus = tightManager.status(tightSession.value.sessionId)!;
     expect(tightStatus.messages).toHaveLength(expectedCount);
@@ -2222,4 +2236,59 @@ it("evicts at exact session_bytes charge parity with Buffer.byteLength(JSON.stri
   );
   expect(totalJsonBytes).toBeLessThanOrEqual(65_536);
   expect(totalJsonBytes).toBeGreaterThan(60_000);
+});
+
+it("orders messages across scripts and counts those it could not retain", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+  onTestFinished(() => clock.mockRestore());
+  const bindings = new FakeDeviceManager();
+  const manager = new FridaInstrumentationManager({ deviceManager: bindings });
+  onTestFinished(() => manager.closeAll());
+  const started = await manager.startSession({
+    mode: "attach",
+    pid: 512,
+    captureLimits: { session_bytes: 65_536 },
+  });
+  if (!started.ok) throw started.error;
+  const load = () =>
+    manager.loadScript(started.value.sessionId, {
+      sourceKind: "inline",
+      source: "send('loaded');",
+    });
+  const first = await load();
+  if (!first.ok) throw first.error;
+  clock.mockReturnValue(1_012.9);
+  const second = await load();
+  if (!second.ok) throw second.error;
+
+  expect(first.value.messagesReceived).toBe(1);
+  expect(second.value.messagesReceived).toBe(1);
+  expect(second.value.messages).toEqual([
+    expect.objectContaining({ sequence: 1, received_elapsed_ms: 12 }),
+  ]);
+
+  const text = "x".repeat(32_000);
+  bindings.device.session.scripts[0]!.message.emit(
+    { type: "error", description: text, stack: text, fileName: text },
+    null,
+  );
+  const status = manager.status(started.value.sessionId)!;
+  expect(status.messages).toEqual([
+    expect.objectContaining({ sequence: 0, received_elapsed_ms: 0 }),
+    expect.objectContaining({ sequence: 1, received_elapsed_ms: 12 }),
+  ]);
+  expect(status.messagesReceived).toBe(3);
+  expect(status.messagesTruncated).toBe(true);
+
+  for (let index = 0; index < 3; index += 1)
+    bindings.device.session.scripts[1]!.message.emit(
+      { type: "error", description: text },
+      null,
+    );
+  const evicted = manager.status(started.value.sessionId)!;
+  expect(evicted.messages).toEqual([
+    expect.objectContaining({ sequence: 4 }),
+    expect.objectContaining({ sequence: 5 }),
+  ]);
+  expect(evicted.messagesReceived).toBe(6);
 });
