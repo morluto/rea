@@ -24,7 +24,7 @@ export const rawInventoryViewRequestSchema = z.strictObject({
   collection: z
     .enum(["candidates", "ranges"])
     .describe(
-      "candidates: signature matches in offset order. ranges: the partition of the examined range into candidate, zero and unexplained ranges.",
+      "candidates: signature matches and verified compressed streams in offset order. ranges: the partition of the examined range into candidate, zero and unexplained ranges.",
     ),
   offset: z
     .int()

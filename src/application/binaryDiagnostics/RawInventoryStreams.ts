@@ -16,7 +16,7 @@ import {
 } from "./CompressedStreamProbe.js";
 import type { FileRangeReader, FileWindow } from "./WindowedFileInspection.js";
 
-const SEARCH_CHUNK_BYTES = 65_536;
+const SEARCH_CHUNK_BYTES = 16_384;
 const PRECHECK_INPUT_BYTES = 512;
 const PRECHECK_OUTPUT_BYTES = 16_384;
 

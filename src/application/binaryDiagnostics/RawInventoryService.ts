@@ -227,7 +227,7 @@ const inventoryLimitations = (
     minimumZeroRun,
   }: { readonly nextOffset: number | null; readonly minimumZeroRun: number },
 ): string[] => [
-  "Candidates are signature matches, not identifications.",
+  'Candidates are signature matches, not identifications; only extent "decoded" marks a verified compressed stream.',
   "PE images whose header is more than 65,536 bytes after MZ are not searched.",
   "A candidate's length is given only when its header declares one or its stream was decoded to its end; a signature with an unknown extent stays inside an unexplained range.",
   "Entropy covers each whole unexplained range and does not separate compression from encryption.",

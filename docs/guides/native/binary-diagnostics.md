@@ -603,11 +603,12 @@ Complete Evidence includes `artifact` (original path, byte size and SHA-256),
 (`recognised`, `refused` with a reason, or `unrecognised`), `examined`,
 `probing`, `candidates`, `ranges`, `next_probes` and `limitations`.
 
-- `candidates` are signature matches for PE, ELF, thin Mach-O, DXBC, SPIR-V,
-  PNG, DDS, Ogg, gzip, zstd and LZ4 at any file offset. They are not
-  identifications. `length` is set only when the header declares one that fits
-  the file (`extent: "declared"`). A PE length covers its sections and, when
-  listed, its certificate table.
+- `candidates` are verified compressed streams and signature matches for PE, ELF,
+  thin Mach-O, DXBC, SPIR-V, PNG, DDS, Ogg, gzip, zstd and LZ4 at any file
+  offset. Only `extent: "decoded"` marks a verified stream; the others are not
+  identifications, and have a `length` only when the header declares one that
+  fits the file (`extent: "declared"`). A PE length covers its sections and,
+  when listed, its certificate table.
 - gzip and zstd candidates are decoded to check them. One that ends cleanly has
   its exact encoded `length`, `extent: "decoded"` and `decoded_length`; any other
   has no length and a `probe` reason such as `invalid` or `truncated`. Each covers

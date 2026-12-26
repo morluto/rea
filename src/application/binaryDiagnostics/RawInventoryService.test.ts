@@ -203,7 +203,7 @@ it("maps adjacent compressed streams without gaps", async () => {
   ]);
 });
 
-it.each([65_534, 65_535, 65_536])(
+it.each([16_382, 16_383, 16_384])(
   "finds a zlib header at offset %i across the search reads",
   async (offset) => {
     const stream = deflateSync("across the read ".repeat(100));
@@ -288,6 +288,17 @@ it.each([
     expect((await inspect(bytes)).candidates).toEqual(streams);
   },
 );
+
+it("charges rejected zlib headers to the encoded budget", async () => {
+  const report = await inspect(Buffer.alloc(64 * 1024, "789c", "hex"), {
+    max_probe_encoded_bytes: 100_000,
+  });
+  expect(report.probing).toMatchObject({
+    status: "partial",
+    limit: { parameter: "max_probe_encoded_bytes" },
+  });
+  expect(report.candidates).toEqual([]);
+});
 
 it.each(["max_probe_encoded_bytes", "max_probe_decoded_bytes"] as const)(
   "disables probing when %s is zero",
