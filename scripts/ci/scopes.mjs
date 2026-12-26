@@ -77,6 +77,12 @@ const CHROME_VERIFICATION_ACTIONS = [
   HOST_APT_PACKAGES_ACTION,
 ];
 
+const CHROME_CDP_INPUTS = [
+  "src/browser/CdpBrowserProvider.ts",
+  "src/browser/CdpConnection.ts",
+  "src/domain/browserObservation.ts",
+];
+
 const BROWSER_OBSERVATION_INPUTS = [
   "src/application/BrowserObservationService.ts",
   "src/cli/browserCommands.ts",
@@ -890,8 +896,8 @@ const PATH_SCOPES = {
     "src/process/ProviderProcess.ts",
     "src/process/ProcessOwnership*.ts",
     "scripts/fixtures/browser-runtime-site.mjs",
+    ...CHROME_CDP_INPUTS,
     "src/browser/execution/**",
-    "src/browser/CdpConnection.ts",
     "src/browser/CdpEndpoint.ts",
     "src/browser/CdpTarget*.ts",
     "src/browser/CdpCaptureValues.ts",
@@ -928,6 +934,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/browser-source-map-site.mjs",
     "scripts/fixtures/web-source-map-toolchain/**",
     "src/javascript/sourceMaps/**",
+    ...CHROME_CDP_INPUTS,
     "src/browser/assets/**",
     "src/domain/sourceMapLimits.ts",
     "src/domain/webSource*.ts",

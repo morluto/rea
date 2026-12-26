@@ -2380,6 +2380,26 @@ it.each<[string[], object]>([
   expect(await classifyPaths(paths)).toMatchObject(expected);
 });
 
+it.each([
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "src/browser/CdpBrowserProvider.ts",
+    "src/browser/CdpConnection.ts",
+    "src/domain/browserObservation.ts",
+  ),
+  [
+    "scripts/verify-web-network-captures.mjs",
+    { web_runtime: false, web_source_map: false, web_network: true },
+  ],
+])("routes real Chrome verifiers for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
 const verifyEvm = "node scripts/verify-evm-interface.mjs";
 const hostChecks = { code: true, runtime: true, package: true };
 const noHosts = { code: true, package: false, evm: false, browser: false };
