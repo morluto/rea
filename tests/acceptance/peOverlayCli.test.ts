@@ -73,6 +73,44 @@ cliTest("reports PE overlay ranges through the CLI", async ({ cli }) => {
   expect(JSON.stringify(past.json)).toContain("section index 1");
 });
 
+cliTest.for([
+  {
+    size: 1,
+    failureKind: "truncated",
+    reason: "WIN_CERTIFICATE header is truncated.",
+  },
+  {
+    size: 9,
+    failureKind: "malformed",
+    reason: "WIN_CERTIFICATE dwLength exceeds the certificate table.",
+  },
+] as const)(
+  "reports a $failureKind certificate directory through the CLI",
+  async ({ size, failureKind, reason }, { cli }) => {
+    const root = await createTestTempDirectory("rea-pe-certificate-cli-");
+    const path = join(root, "archive.exe");
+    await writeFile(
+      path,
+      peOverlayImage({
+        trailing: ZIP_LOCAL_HEADER,
+        security: { offset: 0x400, size },
+      }),
+    );
+    const certificates = await cli.run({
+      arguments: ["inspect-pe-certificates", path, "--json"],
+    });
+    expect(certificates.exitCode).toBe(1);
+    expect(certificates.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        format: "pe-certificate-table",
+        failure_kind: failureKind,
+        reason,
+      },
+    });
+  },
+);
+
 cliTest(
   "reads a PE overlay through packaged MCP and refuses oversized or relative paths",
   async ({ cli }) => {
