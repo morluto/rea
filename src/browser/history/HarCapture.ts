@@ -38,8 +38,8 @@ export const decodeHarCapture = (
   const raw = parseCaptureJson(text, "HAR");
   const adaptations = validateHarDocument(raw);
   const ipv6Adaptation = adaptations.bracketedIpv6;
-  const timingAdaptation = adaptations.failedRequests;
-  const failedRequests = new Set(timingAdaptation?.entries);
+  const { unmeasuredTimings } = adaptations;
+  const unmeasuredTimingEntries = new Set(unmeasuredTimings?.entries);
   const adaptedIpv6Entries = new Set(ipv6Adaptation?.entries);
   const emptyAddressAdaptation = adaptations.emptyServerAddress;
   const emptyAddressEntries = new Set(emptyAddressAdaptation?.entries);
@@ -141,9 +141,9 @@ export const decodeHarCapture = (
               `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
             ]
           : []),
-        ...(timingAdaptation !== null && failedRequests.has(ordinal)
+        ...(unmeasuredTimings !== null && unmeasuredTimingEntries.has(ordinal)
           ? [
-              `This capture declares ${timingAdaptation.producer} and records a failed request with unavailable timings (-1). The original failure and timing sentinels are retained; only the validation copy substitutes nonnegative timings. Producer declarations are not authenticated.`,
+              `This capture declares ${unmeasuredTimings.producer} and reports unavailable timings (-1) in one or more of time, timings.send, timings.wait or timings.receive. Its HAR writer leaves -1 where it measured nothing, such as for a failed or unfinished request, a WebSocket or an open event stream. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, and the entry time can leave out parts that were not measured. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(recordsExcluded

@@ -6,6 +6,7 @@ import {
   countComparison,
   type CountCheck,
   type DesktopTaskCheck,
+  type DesktopTaskCheckInput,
   type PointerCheck,
 } from "./appTask.js";
 import type { DesktopStatePath } from "./desktopState.js";
@@ -532,6 +533,10 @@ const verdict = (
       return memberVerdict(check, entry, shown);
   }
 };
+
+export const passesWithoutFile = (check: DesktopTaskCheckInput): boolean =>
+  check.kind !== "screen_judge" &&
+  verdict({ ...check, id: "draft" }, undefined, () => "").passed;
 
 export const evaluateTaskChecks = (
   checks: readonly DesktopTaskCheck[],
