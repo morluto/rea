@@ -765,6 +765,12 @@ counts revisions, not distinct Unknown IDs. It does not retain records in a
 separate or background MCP server process. To retain records across calls in an
 active MCP session, use the MCP tool `import_evidence_bundle` in that session.
 
+Run `rea evidence-import /absolute/path/to/analysis.json --snapshot` to validate
+an analysis snapshot and count its historical records. To retain that history,
+call `import_evidence_bundle` with the same `path` and `snapshot: true` in an MCP
+session. Both commands validate the whole snapshot. You can recover its history
+without the target file or original provider.
+
 For CLI imports, pass the file written by `--evidence_output`. Redirecting
 the command's JSON to a file saves a different document. For example,
 use a small build directory and a fresh bundle path.

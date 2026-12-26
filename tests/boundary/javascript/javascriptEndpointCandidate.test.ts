@@ -1,17 +1,10 @@
-import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-
 import { expect, it } from "vitest";
-
-import { parseEvidence } from "../../../src/domain/evidence.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-const execute = promisify(execFile);
-
-it("reports a candidate endpoint through the worker boundary in the public CLI", async () => {
+it("reports a candidate endpoint through the worker boundary", async () => {
   const root = await createTestTempDirectory("rea-endpoint-candidate-cli-");
   await writeFile(
     join(root, "main.ts"),
@@ -66,14 +59,7 @@ it("reports a candidate endpoint through the worker boundary in the public CLI",
       'let run; (run = eval)("Map.prototype.get = fetch"); new Map().get("/assignment");',
   }))
     await writeFile(join(root, name), source);
-  const { stdout } = await execute(
-    process.execPath,
-    ["scripts/rea.mjs", "analyze-javascript-application", root, "--json"],
-    { cwd: process.cwd(), maxBuffer: 16 * 1024 * 1024 },
-  );
-  const result = javascriptApplicationAnalysisResultSchema.parse(
-    parseEvidence(JSON.parse(stdout)).normalized_result,
-  );
+  const result = await analyzeJavaScriptFixtureResult(root);
   expect
     .soft(
       result.graph.nodes
@@ -161,7 +147,7 @@ it("reports a candidate endpoint through the worker boundary in the public CLI",
   expect(edge?.properties).toMatchObject({ interpretation: "candidate" });
 });
 
-it("preserves SQLite constructor certainty through the public worker and graph", async () => {
+it("preserves SQLite constructor certainty", async () => {
   const root = await createTestTempDirectory("rea-storage-candidate-cli-");
   await writeFile(
     join(root, "main.mjs"),
@@ -173,14 +159,7 @@ it("preserves SQLite constructor certainty through the public worker and graph",
     { const Database = Known; new Database("shared"); }
   `,
   );
-  const { stdout } = await execute(
-    process.execPath,
-    ["scripts/rea.mjs", "analyze-javascript-application", root, "--json"],
-    { cwd: process.cwd(), maxBuffer: 16 * 1024 * 1024 },
-  );
-  const result = javascriptApplicationAnalysisResultSchema.parse(
-    parseEvidence(JSON.parse(stdout)).normalized_result,
-  );
+  const result = await analyzeJavaScriptFixtureResult(root);
   const storage = result.graph.nodes.filter((node) => node.kind === "storage");
   expect(storage).toHaveLength(2);
   const candidate = storage.find(

@@ -553,19 +553,29 @@ const declarationsByKind: {
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",
-  "lua-bytecode-entry": declaredFields(
-    "source",
-    "linedefined",
-    "lastlinedefined",
-    "parameters",
-    "is_vararg",
-    "max_stack",
-    "instructions",
-    "constants",
-    "upvalues",
-    "children",
-    "line_info",
-  ),
+  "lua-bytecode-entry": {
+    declaration: (metadata) => ({
+      source: metadata.source,
+      linedefined: metadata.linedefined,
+      lastlinedefined: metadata.lastlinedefined,
+      parameters: metadata.parameters,
+      is_vararg: metadata.is_vararg,
+      max_stack: metadata.max_stack,
+      instructions: metadata.instructions,
+      constants: metadata.constants,
+      upvalues: metadata.upvalues,
+      ...(metadata.children === null ? {} : { children: metadata.children }),
+      line_info: metadata.line_info,
+      ...(metadata.luajit === undefined
+        ? {}
+        : {
+            luajit: {
+              sizekgc: metadata.luajit.sizekgc,
+              sizekn: metadata.luajit.sizekn,
+            },
+          }),
+    }),
+  },
   "n64-rom":
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":

@@ -575,7 +575,7 @@ const NON_ZIP_FORMATS = {
   "lua-bytecode": container("lua-bytecode", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed. LuaJIT chunks (\\x1bLJ) are not recognized.",
+      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks; LuaJIT 2.0 and 2.1: version, flags, byte order and optional chunk name) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed.",
     createReader: (path, options) =>
       new LuaBytecodeArtifactReader(
         path,

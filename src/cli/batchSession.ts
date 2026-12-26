@@ -24,7 +24,7 @@ import { createServer } from "../server/createServer.js";
 import { createToolResultDelivery } from "../server/toolResult.js";
 import type { BatchCall, BatchRecord } from "./batchCalls.js";
 import type { BatchOptions } from "./batchCommands.js";
-import type { OwnBatchResource } from "./batchResources.js";
+import type { BatchCompletion, OwnBatchResource } from "./batchResources.js";
 
 type BatchResponse = Omit<BatchRecord, "duration_ms">;
 
@@ -36,7 +36,7 @@ export const runBatchSession = async (input: {
   readonly signal: AbortSignal;
   readonly emit: (record: BatchRecord) => Promise<void>;
   readonly own: OwnBatchResource;
-}): Promise<boolean> => {
+}): Promise<BatchCompletion> => {
   const { calls, options, logger, signal, emit, own } = input;
   const environment = snapshotEnvironment(
     {
@@ -100,11 +100,10 @@ export const runBatchSession = async (input: {
         config.value.hopperStartupTimeoutMs,
       ),
   });
-  if (options.snapshot !== undefined && !signal.aborted) {
-    const saved = await session.closeWithSnapshot(options.snapshot, false);
-    if (!saved.ok) throw saved.error;
-  }
-  return failed;
+  if (options.snapshot === undefined || signal.aborted) return { failed };
+  const saved = await session.closeWithSnapshot(options.snapshot, false);
+  if (!saved.ok) throw saved.error;
+  return { failed, publishedSnapshotPath: saved.value.path };
 };
 
 export const runOrderedBatchCalls = async (input: {

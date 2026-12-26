@@ -1,18 +1,13 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
-
-import { parseEvidence } from "../../../src/domain/evidence.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 import { findSourceModule } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-const verify = (value: unknown) => {
-  const result = javascriptApplicationAnalysisResultSchema.parse(
-    parseEvidence(value).normalized_result,
-  );
+const verify = (
+  result: Awaited<ReturnType<typeof analyzeJavaScriptFixtureResult>>,
+) => {
   expect(result.statistics).toMatchObject({
     parsed_javascript_files: 6,
     skipped_javascript_files: 0,
@@ -85,15 +80,11 @@ const verify = (value: unknown) => {
   );
 };
 
-cliTest(
-  "retains static facts and possible prototype effects across a recursive alias web in CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-returned-reference-cycles-",
-    );
-    await writeFile(
-      join(root, "cycles.js"),
-      `function local() { return {}; }
+it("retains static facts and possible prototype effects across a recursive alias web", async () => {
+  const root = await createTestTempDirectory("rea-returned-reference-cycles-");
+  await writeFile(
+    join(root, "cycles.js"),
+    `function local() { return {}; }
 function exposed() { return Map.prototype; }
 let a = local, b = exposed;
 function patch(flag) {
@@ -104,65 +95,47 @@ function patch(flag) {
 }
 fetch("/preserved");
 new Map().get("/possibly-patched");`,
-    );
-    await writeFile(
-      join(root, "independent.js"),
-      'const records = new Map(); records.get("/intrinsic");',
-    );
-    await writeFile(
-      join(root, "growing.js"),
-      `function expose() { return Map.prototype; }
+  );
+  await writeFile(
+    join(root, "independent.js"),
+    'const records = new Map(); records.get("/intrinsic");',
+  );
+  await writeFile(
+    join(root, "growing.js"),
+    `function expose() { return Map.prototype; }
 let cursor = { target: expose };
 function walk(flag) {
   while (flag) cursor = cursor.next;
   patch(cursor.target());
 }
 new Map().get("/growing");`,
-    );
-    await writeFile(
-      join(root, "copied-factory.cjs"),
-      `let box={make:()=>module};
+  );
+  await writeFile(
+    join(root, "copied-factory.cjs"),
+    `let box={make:()=>module};
 while(flag) box={...box};
 box.make().require("./possible.cjs");
 fetch("/copied-factory");`,
-    );
-    await writeFile(
-      join(root, "copied-module.cjs"),
-      `let box={loader:module};
+  );
+  await writeFile(
+    join(root, "copied-module.cjs"),
+    `let box={loader:module};
 while(flag) box={...box};
 box.loader.require("./possible.cjs");
 fetch("/copied-module");`,
-    );
-    await writeFile(
-      join(root, "lazy.js"),
-      `export const lazy = () => import("./independent.js");
+  );
+  await writeFile(
+    join(root, "lazy.js"),
+    `export const lazy = () => import("./independent.js");
 export function countdown(n) { return n > 0 ? countdown(n - 1) : 0; }
 const settings = {};
 settings.debug = true;
 fetch("/health");`,
-    );
-    const response = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--max-heap-mb",
-        "256",
-        "--analysis-timeout-ms",
-        "30000",
-        "--format",
-        "json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    verify(response.json);
-
-    const { call } = await connectLocalToolsMcp();
-    const analyzed = await call("analyze_javascript_application", {
-      input_path: root,
+  );
+  verify(
+    await analyzeJavaScriptFixtureResult(root, {
       max_heap_mb: 256,
       analysis_timeout_ms: 30_000,
-    });
-    expect(analyzed.isError, JSON.stringify(analyzed.content)).not.toBe(true);
-    verify(analyzed.structuredContent);
-  },
-);
+    }),
+  );
+});

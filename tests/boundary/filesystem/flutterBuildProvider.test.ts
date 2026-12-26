@@ -20,10 +20,12 @@ import {
   appendElfRanges,
   engineFixtureImage,
   buildElf64Image,
+  mixedAotFixtureImage,
   REFERENCE_HASH,
   snapshotSection,
   unifiedAotFixtureImage,
 } from "../../../src/flutter/FlutterBuild.fixture.js";
+import { gnuBuildIdNote } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { FlutterBuildProvider } from "../../../src/flutter/FlutterBuildProvider.js";
 import { createFlutterBuildAnalysisService } from "../../../src/application/ProviderOperationServices.js";
 import { finishAnalysisCommand } from "../../../src/cli/finishAnalysisCommand.js";
@@ -174,6 +176,125 @@ it.each([
     expect(report.string_pool.package_uris).toEqual([
       "package:app/unified.dart",
     ]);
+  },
+);
+
+it.each([
+  {
+    name: "aliased unified symbols",
+    image: () => unifiedAotFixtureImage({ aliases: true }),
+    facts: ["complete", "unified", 1, REFERENCE_HASH],
+    pool: ["package:app/unified.dart"],
+  },
+  {
+    name: "both profiles",
+    image: () => mixedAotFixtureImage(),
+    facts: ["partial", null, 3, null],
+    pool: [],
+  },
+  {
+    name: "a malformed unified profile",
+    image: () => mixedAotFixtureImage("unified"),
+    facts: ["partial", "legacy-split", 2, REFERENCE_HASH],
+    pool: [
+      "package:adaptive_breakpoints/src/adaptive_breakpoints.dart",
+      "package:animations/src/fade_scale_transition.dart",
+    ],
+    malformed: { name: "_kDartSnapshotData", size: 4, kind: null },
+  },
+  {
+    name: "a malformed split profile",
+    image: () => mixedAotFixtureImage("legacy-split"),
+    facts: ["partial", "unified", 1, "a".repeat(32)],
+    pool: ["package:app/mixed.dart"],
+    malformed: { name: "_kDartIsolateSnapshotData", magic_valid: false },
+  },
+])(
+  "keeps every snapshot section and qualifies its hash for $name",
+  async ({ image, facts, pool, malformed }) => {
+    const result = await analyzeImage(image(), "inspect_dart_aot");
+    const { libapp, string_pool } = flutterResultSchemas.inspect_dart_aot.parse(
+      result.result,
+    );
+    expect([
+      libapp.coverage,
+      libapp.snapshot_profile,
+      libapp.snapshot_hash_sources,
+      libapp.snapshot_hash,
+    ]).toEqual(facts);
+    expect(libapp.sections).toHaveLength(6);
+    expect(string_pool.package_uris).toEqual(pool);
+    if (malformed !== undefined) {
+      expect(libapp.sections).toContainEqual(
+        expect.objectContaining(malformed),
+      );
+      expect(string_pool.coverage).toBe("complete");
+    }
+  },
+);
+
+it("keeps an unsupported snapshot kind as partial evidence", async () => {
+  const image = aotFixtureImage();
+  for (const offset of [0x1000, 0x2000])
+    image.writeBigUInt64LE(4n, offset + 12);
+  const result = await analyzeImage(image, "inspect_dart_aot");
+  const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+  expect(report).toMatchObject({
+    coverage: "partial",
+    libapp: { coverage: "partial", snapshot_hash: REFERENCE_HASH },
+    string_pool: { coverage: "complete" },
+  });
+  expect(
+    report.libapp.sections
+      .filter((section) => section.name.endsWith("Data"))
+      .map((section) => section.kind),
+  ).toEqual([4, 4]);
+});
+
+it.each([false, true])(
+  "drops a section only when its load mapping conflicts (conflict: %s)",
+  async (conflict) => {
+    const image = appendElfRanges(aotFixtureImage(), "program", [
+      {
+        type: 1,
+        address: 0x2010,
+        offset: conflict ? 0x1010 : 0x2010,
+        size: 4,
+      },
+    ]);
+    const result = await analyzeImage(image, "inspect_dart_aot");
+    const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+    const coverage = conflict ? "partial" : "complete";
+    expect(report).toMatchObject({ coverage, string_pool: { coverage } });
+    expect(report.libapp.sections).toHaveLength(conflict ? 3 : 4);
+    expect(report.string_pool.package_uris.length > 0).toBe(!conflict);
+    expect(result.limitations.join("\n").includes("conflicting PT_LOAD")).toBe(
+      conflict,
+    );
+  },
+);
+
+it.each([0, 1, 2, 3, 64, 65])(
+  "projects a %i-byte GNU build ID only within 1 to 64 bytes",
+  async (bytes) => {
+    const hex = "ab".repeat(bytes);
+    const result = await analyzeImage(
+      aotFixtureImage(),
+      "identify_flutter_build",
+      engineFixtureImage({ notes: gnuBuildIdNote(hex) }),
+    );
+    const report = flutterResultSchemas.identify_flutter_build.parse(
+      result.result,
+    );
+    const admitted = bytes > 0 && bytes <= 64;
+    expect(report.abis[0]?.libflutter).toMatchObject({
+      build_id: admitted ? hex : null,
+      build_id_candidates: admitted ? [hex] : [],
+    });
+    expect(report.coverage).toBe(admitted ? "complete" : "partial");
+    expect(result.limitations.join("\n").includes("1–64 byte projection")).toBe(
+      !admitted,
+    );
   },
 );
 

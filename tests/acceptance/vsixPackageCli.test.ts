@@ -158,6 +158,44 @@ cliTest(
 );
 
 cliTest(
+  "reports and applies the VSIX manifest budget through the CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-vsix-manifest-budget-");
+    const path = join(root, "pkg.vsix");
+    await writeFile(path, await vsixPackageFixture());
+    const run = (maximum: number) =>
+      cli.run({
+        arguments: [
+          "inspect-vsix-package",
+          path,
+          "--max-manifest-bytes",
+          String(maximum),
+          "--json",
+        ],
+      });
+    const refused = await run(64);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: { boundary: "max_manifest_bytes", maximum: 64 },
+        limit: {
+          parameter: "max_manifest_bytes",
+          cli_flag: "--max-manifest-bytes",
+          effective_value: 64,
+        },
+      },
+    });
+    const retried = await run(4096);
+    expect(retried.exitCode, retried.stderr).toBe(0);
+    expect(completeVsixEvidenceSchema.parse(retried.json).parameters).toEqual({
+      path,
+      max_manifest_bytes: 4096,
+    });
+  },
+);
+
+cliTest(
   "preserves selected budgets through CLI, MCP and retained views",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-vsix-provenance-");

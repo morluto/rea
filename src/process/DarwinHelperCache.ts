@@ -81,30 +81,36 @@ const settleAll = async <Values extends readonly unknown[]>(pending: {
   return result;
 };
 
+interface DarwinToolchainSelection {
+  readonly xcrun: string;
+  readonly environment: Readonly<NodeJS.ProcessEnv>;
+}
+
+export const darwinToolchainPath = async (
+  options: DarwinToolchainSelection,
+  arguments_: readonly string[],
+  signal?: AbortSignal,
+): Promise<string> => {
+  const { stdout } = await execFileOutput(options.xcrun, arguments_, {
+    env: options.environment,
+    timeout: TOOLCHAIN_LOOKUP_TIMEOUT_MS,
+    maxBuffer: 64 * 1024,
+    stopSignal: "SIGTERM",
+    ...(signal === undefined ? {} : { signal }),
+  });
+  const path = stdout.trim();
+  if (!isAbsolute(path))
+    throw new Error(`xcrun ${arguments_.join(" ")} returned no path`);
+  return path;
+};
+
 export const resolveDarwinToolchain = async (
-  options: {
-    readonly xcrun: string;
-    readonly environment: Readonly<NodeJS.ProcessEnv>;
-  },
+  options: DarwinToolchainSelection,
   signal?: AbortSignal,
 ) => {
-  const xcrun = async (arguments_: readonly string[]): Promise<string> => {
-    const { stdout } = await execFileOutput(options.xcrun, arguments_, {
-      env: options.environment,
-      timeout: TOOLCHAIN_LOOKUP_TIMEOUT_MS,
-      maxBuffer: 64 * 1024,
-      stopSignal: "SIGTERM",
-      ...(signal === undefined ? {} : { signal }),
-    });
-    const path = stdout.trim();
-    if (!isAbsolute(path))
-      throw new Error(`xcrun ${arguments_.join(" ")} returned no path`);
-    return path;
-  };
-
   const [compilerPath, sdkPath] = await settleAll<[string, string]>([
-    xcrun(["--find", "swiftc"]),
-    xcrun(["--show-sdk-path"]),
+    darwinToolchainPath(options, ["--find", "swiftc"], signal),
+    darwinToolchainPath(options, ["--show-sdk-path"], signal),
   ]);
   return { compilerPath, sdkPath };
 };

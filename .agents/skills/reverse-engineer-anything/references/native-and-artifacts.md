@@ -502,11 +502,12 @@ not verified. Missing optional fields stay null. See
 
 ## Erlang BEAM files
 
-Use `inspect_erlang_beam` for an explicit local `FOR1`/`BEAM` file when the
+Use `inspect_erlang_beam` for an explicit local `FOR1`/`BEAM` file, plain or
+gzip-compressed, when the
 question concerns IFF chunks, atom names, exports, imports, lambdas, or the
 Code header. No `open_binary`, Erlang installation, or bytecode execution is
 required. The CLI equivalent is `inspect-erlang-beam PATH`. Preserve artifact
-SHA-256, chunk file ranges, 1-based atom indices, and original atom spellings.
+SHA-256, chunk byte ranges, 1-based atom indices, and original atom spellings.
 Missing optional tables stay null. For a few facts, use `detail: "summary"` with
 a `beam` view selecting a collection, exact names/indices and fields; read later
 pages from `parent_evidence_id` or the complete Evidence bundle. Same-name

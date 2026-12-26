@@ -25,7 +25,16 @@ const command = "inspect-jvm-debug-metadata";
 const inspectBoth = async (
   cli: TestCli,
   path: string,
-  jarClass?: { readonly internal_name: string; readonly java_release: number },
+  {
+    jarClass,
+    rowLimit,
+  }: {
+    readonly jarClass?: {
+      readonly internal_name: string;
+      readonly java_release: number;
+    };
+    readonly rowLimit?: number;
+  } = {},
 ) => {
   const local = await cli.run({
     arguments: [
@@ -35,6 +44,7 @@ const inspectBoth = async (
       ...(jarClass === undefined
         ? []
         : ["--jar-class", JSON.stringify(jarClass)]),
+      ...(rowLimit === undefined ? [] : ["--row-limit", String(rowLimit)]),
     ],
   });
   expect(local.exitCode, local.stdout + local.stderr).toBe(0);
@@ -42,6 +52,7 @@ const inspectBoth = async (
   const reply = await call("inspect_jvm_debug_metadata", {
     path,
     ...(jarClass === undefined ? {} : { jar_class: jarClass }),
+    ...(rowLimit === undefined ? {} : { row_limit: rowLimit }),
   });
   expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
   const evidence = contract.outputSchema.parse(local.json);
@@ -80,8 +91,7 @@ cliTest(
       [17, 11, "META-INF/versions/11/Example.class", effective],
     ] as const) {
       const report = await inspectBoth(cli, path, {
-        internal_name: "Example",
-        java_release,
+        jarClass: { internal_name: "Example", java_release },
       });
       expect(report.artifact).toEqual({
         path,
@@ -187,6 +197,65 @@ cliTest(
   },
 );
 
+for (const { boundary, startPc, length, scope, presence, state } of [
+  {
+    boundary: "unaligned start",
+    startPc: 1,
+    length: 1,
+    scope: "misaligned",
+    presence: "malformed",
+    state: "malformed",
+  },
+  {
+    boundary: "unaligned end",
+    startPc: 0,
+    length: 1,
+    scope: "misaligned",
+    presence: "malformed",
+    state: "malformed",
+  },
+  {
+    boundary: "aligned scope",
+    startPc: 2,
+    length: 2,
+    scope: "aligned",
+    presence: "present",
+    state: "partial",
+  },
+]) {
+  cliTest(
+    `reports a JVM local type with ${boundary} in a paged debug table`,
+    async ({ cli }) => {
+      const bytes = jvmDebugClass({
+        code: [0x10, 0x00, 0x57, 0xb1],
+        locals: [
+          { startPc: 0, length: 2, slot: 0, descriptor: "L" },
+          { startPc: 2, length: 2, slot: 0, descriptor: "L" },
+        ],
+        typedLocals: [{ startPc, length, slot: 0, descriptor: "L" }],
+      });
+      const path = await createTestTempFile(
+        "rea-jvm-debug-scope-",
+        "Example.class",
+        bytes,
+      );
+      const report = await inspectBoth(cli, path, { rowLimit: 1 });
+      expect(report.methods[0]).toMatchObject({
+        state,
+        local_variable_table: {
+          presence: "present",
+          coverage: "partial",
+          next_row_offset: 1,
+        },
+        local_variable_type_table: {
+          presence,
+          rows: [{ start_pc: startPc, length, scope }],
+        },
+      });
+    },
+  );
+}
+
 cliTest(
   "reads compiler-emitted JVM debug metadata from loose classes through CLI and stdio MCP",
   async ({ cli }) => {
@@ -261,8 +330,7 @@ cliTest.skipIf(real_root === undefined)(
   async ({ cli }) => {
     if (real_root === undefined) throw new Error("Missing JDK fixture root");
     const jar = await inspectBoth(cli, join(real_root, "library.jar"), {
-      internal_name: "example/Version",
-      java_release: 17,
+      jarClass: { internal_name: "example/Version", java_release: 17 },
     });
     const effective = await readFile(join(real_root, "17.class"));
     expect(jar.selected_entry).toEqual({

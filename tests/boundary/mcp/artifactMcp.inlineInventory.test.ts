@@ -19,6 +19,7 @@ import { z } from "zod";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import {
   createDeferred,
   createTestBinarySession,
@@ -50,6 +51,127 @@ import {
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
+
+mcpTest(
+  "stops retained inventory and inspection summaries when the MCP caller cancels",
+  async ({ mcp, onTestFinished }) => {
+    const root = await createTestTempDirectory("rea-inventory-summary-cancel-");
+    const archive = join(root, "summary.zip");
+    const files = 1_056;
+    await writeOrderedZip(
+      archive,
+      Array.from({ length: files }, (_, index) => `item-${String(index)}.txt`),
+    );
+    const session = createTestBinarySession(new ArtifactProvider(process.env));
+    ownArtifactSession(session, onTestFinished);
+    const client = await mcp.connect(
+      createServer(
+        { kind: "session", session },
+        {
+          environment: {
+            ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
+            REA_MCP_MAX_RESPONSE_BYTES: "10485760",
+            REA_AGENT_RESULT_BUDGET_BYTES: "unbudgeted",
+          },
+        },
+      ),
+      { name: "inventory-summary-cancel", version: "1" },
+      schemaValidation,
+    );
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: archive },
+    });
+    expect(opened.isError).not.toBe(true);
+    const inspected = await client.callTool({
+      name: "inspect_artifact",
+      arguments: { detail: "complete" },
+    });
+    expect(inspected.isError).not.toBe(true);
+    const inspection = parseEvidence(inspected.structuredContent);
+    const { substeps } = artifactInspectionResultSchema.parse(
+      inspection.normalized_result,
+    );
+    const inventory = substeps[0]?.evidence;
+    if (inventory === undefined) throw new Error("Missing inventory Evidence");
+    expect(session.recordEvidence(inventory).ok).toBe(true);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    for (const parent of [inventory, inspection]) {
+      const request = {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { kind: "summary" },
+        },
+      };
+      const originalIds = recordIds();
+      const controller = new AbortController();
+      const reachedCancellation = createDeferred<void>();
+      const resolveSource = evidenceInputResolver.resolveEvidenceInput;
+      const resolution = vi
+        .spyOn(evidenceInputResolver, "resolveEvidenceInput")
+        .mockImplementationOnce((...args) => {
+          const result = resolveSource(...args);
+          if (result.ok && result.value.evidence_id === parent.evidence_id)
+            setImmediate(() => {
+              controller.abort();
+              reachedCancellation.resolve();
+            });
+          return result;
+        });
+      const observed = observeToolCall(request.name, { kind: "none" });
+      try {
+        const outcome = await client
+          .callTool(request, { signal: controller.signal })
+          .then(
+            () => "replied",
+            () => "cancelled",
+          );
+        expect(resolution).toHaveBeenCalledTimes(1);
+        expect(resolution.mock.results[0]?.value).toMatchObject({
+          ok: true,
+          value: { evidence_id: parent.evidence_id },
+        });
+        await reachedCancellation.promise;
+        await observed.settled(
+          new Promise<never>(() => undefined),
+          request.name,
+        );
+        expect.soft(outcome, parent.operation).toBe("cancelled");
+        expect.soft(observed.replies, parent.operation).toHaveLength(0);
+        expect.soft(recordIds(), parent.operation).toEqual(originalIds);
+      } finally {
+        controller.abort();
+        observed.restore();
+        resolution.mockRestore();
+      }
+      expect(session.evidenceById(parent.evidence_id)?.evidence_id).toBe(
+        parent.evidence_id,
+      );
+      await expect(client.ping()).resolves.toEqual({});
+      const retry = await client.callTool(request);
+      expect(retry.isError).not.toBe(true);
+      expect(parseEvidence(retry.structuredContent)).toMatchObject({
+        evidence_links: [parent.evidence_id],
+        normalized_result: {
+          kind: "summary",
+          parent_evidence_id: parent.evidence_id,
+          parent_operation: parent.operation,
+          summary: {
+            available_counts: { occurrences: files + 1 },
+            observed_entry_kind_counts: { file: files + 1 },
+            inventory_evidence_ids: [inventory.evidence_id],
+            source_complete: true,
+          },
+        },
+      });
+    }
+  },
+);
 
 for (const rowBytes of [1_100_000, 6_000_000]) {
   mcpTest(

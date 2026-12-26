@@ -233,6 +233,8 @@ const readDebugTables = (
   };
   const legalName = ({ name }: LocalRow): boolean =>
     name !== null && isLegalFieldName(name, major);
+  const legalScope = ({ scope }: LocalRow): boolean =>
+    scope === "aligned" || scope === "in-code";
   const localCost = (reader: BinaryReader, at: number): number =>
     192 +
     pool.debugUtf8MaxJsonBytes(reader.u16(at + 4)) +
@@ -269,7 +271,7 @@ const readDebugTables = (
       };
     },
     (row) =>
-      (row.scope === "aligned" || row.scope === "in-code") &&
+      legalScope(row) &&
       legalName(row) &&
       row.descriptor !== null &&
       isLegalFieldDescriptor(row.descriptor, major) &&
@@ -294,10 +296,9 @@ const readDebugTables = (
       };
     },
     (row) =>
+      legalScope(row) &&
       legalName(row) &&
       row.signature !== null &&
-      row.scope !== "out-of-range" &&
-      row.scope !== "unknown" &&
       row.slot < code.max_locals,
     localCost,
   );

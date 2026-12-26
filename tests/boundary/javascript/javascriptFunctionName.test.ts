@@ -1,15 +1,8 @@
-import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-
 import { expect, it } from "vitest";
-
-import { parseEvidence } from "../../../src/domain/evidence.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const execute = promisify(execFile);
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 it.each([
   [
@@ -30,18 +23,11 @@ it.each([
     2,
   ],
 ])(
-  "keeps named expression %s calls distinct in the public CLI",
+  "keeps named expression %s calls distinct",
   async (name, source, callLine, targetLine) => {
     const root = await createTestTempDirectory("rea-function-name-cli-");
     await writeFile(join(root, "app.js"), source);
-    const { stdout } = await execute(
-      process.execPath,
-      ["scripts/rea.mjs", "analyze-javascript-application", root, "--json"],
-      { cwd: process.cwd(), maxBuffer: 16 * 1024 * 1024 },
-    );
-    const result = javascriptApplicationAnalysisResultSchema.parse(
-      parseEvidence(JSON.parse(stdout)).normalized_result,
-    );
+    const result = await analyzeJavaScriptFixtureResult(root);
     const graph = result.semantic_graph;
     const calls = graph.nodes.filter(
       ({ kind, identity }) =>

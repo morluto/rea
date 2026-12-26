@@ -317,6 +317,10 @@ export const parseCpioOdcPrefix = (
         truncatedInput(MACOS_PKG_FORMAT, "cpio odc header is truncated", {
           field: "cpio",
           offset: cursor,
+          extent: {
+            availableBytes: bytes.length - cursor,
+            requiredBytes: CPIO_ODC_HEADER_BYTES,
+          },
         }),
       );
     const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
@@ -357,6 +361,10 @@ export const parseCpioOdcPrefix = (
         truncatedInput(MACOS_PKG_FORMAT, "cpio odc name is truncated", {
           field: "name",
           offset: cursor,
+          extent: {
+            availableBytes: bytes.length - cursor,
+            requiredBytes: namesize.value,
+          },
         }),
       );
     const nameBytes = bytes.subarray(cursor, cursor + namesize.value);
@@ -405,7 +413,14 @@ export const parseCpioOdcPrefix = (
         truncatedInput(
           MACOS_PKG_FORMAT,
           `cpio odc member ${name} is truncated`,
-          { field: "filesize", offset: cursor },
+          {
+            field: "filesize",
+            offset: cursor,
+            extent: {
+              availableBytes: bytes.length - cursor,
+              requiredBytes: filesize.value,
+            },
+          },
         ),
       );
     if (members.length >= memberLimit)

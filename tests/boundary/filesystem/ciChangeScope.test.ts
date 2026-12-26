@@ -637,6 +637,46 @@ it.each([
   },
 );
 
+const fixtureLifecycleLanes = {
+  apple: true,
+  binary_layout: true,
+  evm: true,
+  apk_signature: true,
+  javascript_recovery: true,
+  recorded_crash: true,
+  ghidra_bridge: true,
+  packet_capture: true,
+  signal_recording: true,
+  web_network: true,
+  agentenv: true,
+  go_binary: true,
+  android_cli_mcp: true,
+};
+
+it.each([
+  ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
+  ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
+  [
+    "scripts/lib/verifier-cleanup.mjs",
+    {
+      ...fixtureLifecycleLanes,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
+  ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
+  ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
+  ["scripts/lib/fixture-download.mjs", { apple: false }],
+])(
+  "routes hosted artifact and fixture verifiers for %s",
+  async (path, expected) => {
+    const plan = await classifyPaths([path]);
+    expect(plan).toMatchObject(expected);
+    if (expected.apple) expect(plan.appleSuites).toContain("formats");
+  },
+);
+
 it.each([
   ["src/resources/AnalysisCleanupLease.ts", true],
   ["scripts/lib/verifier-cleanup.mjs", true],
@@ -881,6 +921,37 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
   });
 });
 
+it.each([
+  ["tshark-stub.cmd", true],
+  ["capinfos-stub.cmd", true],
+  ["tshark-stub.sh", false],
+  ["capinfos-stub.sh", false],
+] as const)("routes %s changes to its test host", async (stub, windows) => {
+  const { directory } = await fixture();
+  const suites = [
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ];
+  const path = "tests/fixtures/pcap/" + stub;
+  for (const suite of suites)
+    await change(
+      directory,
+      [suite],
+      await readFile(join(repositoryRoot, suite), "utf8"),
+    );
+  const base = await change(directory, [path]);
+  const head = await change(directory, [path], "updated fixture");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    windowsTestFiles: windows ? suites : [],
+    ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
+  });
+  if (windows)
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      confirmed: { mode: "selected", files: suites, shards: 1 },
+    });
+});
+
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
 
@@ -1112,15 +1183,19 @@ it.for([
     "src/resources/AsarHeader.ts",
     ["tests/boundary/filesystem/zipDetection.test.ts"],
   ],
+  [
+    "src/domain/firmware/devicetreeParser.ts",
+    ["tests/acceptance/devicetreeCli.test.ts"],
+  ],
 ] as const)(
-  "keeps container inventory consumers selected when %s changes",
+  "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
     const { directory } = await fixture();
-    const producer = "tests/boundary/filesystem/containerProducer.test.ts";
+    const producer = "tests/boundary/filesystem/explicitOwnerProducer.test.ts";
     const module = input.replace(/\.ts$/u, ".js");
     await change(directory, [producer], `import "../../../${module}";\n`);
     const base = await change(directory, [input, ...consumers]);
-    const head = await change(directory, [input], "Container reader update\n");
+    const head = await change(directory, [input], "Producer update\n");
     expect(await runPlanScript(directory, base, head)).toMatchObject({
       testSelection: {
         mode: "selected",
@@ -1766,13 +1841,40 @@ it("fails classification rather than treating an invalid Git comparison as a sco
 
 it.each([
   "scripts/lib/verifier-command-owner.mts",
-  "scripts/lib/verifier-fixture.mjs",
   "scripts/lib/verifier-source-loader.mjs",
 ])("retains runtime and AgentEnv coverage for %s", async (path) => {
   expect(await classifyPaths([path])).toMatchObject({
     agentenv: true,
     runtime: true,
   });
+});
+
+it.each([
+  [
+    "scripts/lib/verifier-fixture.mjs",
+    {
+      packet_capture: true,
+      signal_recording: true,
+      web_network: true,
+      runtime: true,
+      package: true,
+      agentenv: true,
+      go_binary: true,
+      android_cli_mcp: true,
+    },
+  ],
+  [
+    "scripts/lib/verifier-file-sha256.mjs",
+    {
+      packet_capture: true,
+      signal_recording: false,
+      web_network: true,
+      android_metadata: true,
+      android_cli_mcp: false,
+    },
+  ],
+] as const)("selects real capture checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
 });
 
 it.each([
@@ -1864,7 +1966,6 @@ it.each([
   ...scopeCases(
     { android_metadata: true, android_cli_mcp: false },
     "scripts/lib/fixture-download.mjs",
-    "scripts/lib/verifier-file-sha256.mjs",
     "tests/conformance/android/ReaJadxMetadataRegression.java",
   ),
   ...scopeCases(
@@ -1979,6 +2080,10 @@ it.each([
     "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
     { code: true, sqlite: true, runtime: false },
   ],
+  [
+    "src/composition/capabilityServices.ts",
+    { code: true, runtime: true, sqlite: true },
+  ],
   ...scopeCases(
     {
       code: true,
@@ -2051,7 +2156,7 @@ it.each([
       go_binary: true,
       android_metadata: false,
       web_network: false,
-      web_runtime: false,
+      web_runtime: true,
       web_source_map: sourceMap,
       apk_signature: false,
       website: false,
@@ -2126,6 +2231,17 @@ it.each([
   [
     "scripts/lib/verify-package-listing.mjs",
     { package: true, recorded_crash: false },
+  ],
+  [
+    "src/domain/portableBundleName.ts",
+    {
+      code: true,
+      runtime: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+      package: false,
+    },
   ],
   [
     "src/process/RegularFileRead.ts",
@@ -2386,13 +2502,6 @@ it.each([
     },
   ],
   [
-    "src/domain/sourceMapLimits.ts",
-    {
-      web_source_map: true,
-      web_runtime: false,
-    },
-  ],
-  [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
       browser: true,
@@ -2430,6 +2539,9 @@ it.each([
   ],
   ...scopeCases(
     { javascript_recovery: true },
+    "src/application/javascript/JavaScriptApplicationService.ts",
+    "src/application/javascript/JavaScriptArtifactAnalysis.ts",
+    "src/application/javascript/JavaScriptArtifactReconstruction.ts",
     "src/server/javascriptRecoveryToolBindings.ts",
     "src/cli/javascriptRecoveryCommands.ts",
   ),
@@ -2543,6 +2655,24 @@ it.each([
     "src/browser/CdpConnection.ts",
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
+  ),
+  ...scopeCases(
+    { web_source_map: true, web_runtime: false, web_network: false },
+    "src/domain/decodedSourceMap.ts",
+    "src/domain/sourceMapEnvelope.ts",
+    "src/domain/sourceMapFormat.ts",
+    "src/domain/sourceMapLimits.ts",
+  ),
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: false,
+      web_network: false,
+    },
+    "scripts/fixtures/browser-network-site.mjs",
+    "scripts/fixtures/browser-request-site.mjs",
+    "scripts/lib/verifier-http-server.mjs",
   ),
   [
     "scripts/verify-web-network-captures.mjs",
@@ -2946,7 +3076,7 @@ it.each([
       go_binary: true,
       android_metadata: false,
       agentenv: false,
-      web_runtime: false,
+      web_runtime: true,
       web_source_map: false,
     },
   ],
@@ -3062,7 +3192,7 @@ const stepRuns = z.object({
   ),
 });
 
-it("selects the JVM source workflow when its shared verifier helpers change", async () => {
+it("selects the JVM source workflow when its shared verification inputs change", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
@@ -3072,6 +3202,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   );
   expect(
     [
+      ".github/actions/windows-cross-compiler/action.yml",
       "scripts/lib/owned-mcp-stdio.mjs",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
@@ -3080,6 +3211,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
       "scripts/lib/verifier-run.mjs",
       "scripts/lib/verify-commands.mjs",
       "scripts/lib/verifier-command-owner.mts",
+      "scripts/lib/windows-owned-command.mjs",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
@@ -3091,7 +3223,25 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   ).toBe(false);
 });
 
-it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
+it.each([
+  ["src/windows/WindowsNativeLoader.ts", true],
+  ["src/windows/WindowsOwnedProcess.ts", true],
+  ["native/windows/src/process.cc", true],
+  ["src/windows/WindowsOwnedProcess.test.ts", false],
+] as const)(
+  "checks the JVM source workflow's Windows input %s",
+  async (file, selected) => {
+    const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+    const { pull_request } = z
+      .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+      .parse(workflow.on);
+    expect(pull_request.paths.some((path) => matchesGlob(file, path))).toBe(
+      selected,
+    );
+  },
+);
+
+it("selects native MCP registration for Windows build and production entry point changes", async () => {
   const workflow = stepRuns.parse(
     await workflowFile("real-client-registration.yml"),
   );
@@ -3099,6 +3249,7 @@ it("selects native MCP registration for production CLI and stdio entry point cha
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
   for (const [path, expected] of [
+    [".github/actions/windows-cross-compiler/action.yml", true],
     ["src/cli.ts", true],
     ["src/cliOneShot.ts", true],
     ["src/main.ts", true],
@@ -3291,6 +3442,31 @@ it.each(["typescript", "tsrs"])(
     });
   },
 );
+
+it("lists every path when a Git tree exceeds one MiB of names", async () => {
+  const { directory, base } = await fixture();
+  const blob = await git(directory, ["rev-parse", base + ":README.md"]);
+  const paths = Array.from(
+    { length: 6000 },
+    (_, index) =>
+      String(index).padStart(4, "0") + "-" + "a".repeat(170) + ".ts",
+  );
+  const entries = paths.map((name) =>
+    Buffer.concat([
+      Buffer.from("100644 " + name + "\0"),
+      Buffer.from(blob, "hex"),
+    ]),
+  );
+  await writeFile(join(directory, "large-tree"), Buffer.concat(entries));
+  const tree = await git(directory, [
+    "hash-object",
+    "-w",
+    "-t",
+    "tree",
+    "large-tree",
+  ]);
+  expect(gitRepository(directory).listFiles(tree, [])).toEqual(paths);
+});
 
 it("reads blobs at the requested revision with tabs and newlines in their paths", async ({
   skip,

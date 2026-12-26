@@ -200,6 +200,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/filesystem/ciRequiredLanes.test.ts",
     "tests/boundary/filesystem/workflowActionPinning.test.ts",
   ].map((owner) => [".github/workflows/pr-title.yml", owner]),
+  ...[
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ].map((owner) => ["tests/fixtures/pcap/{tshark,capinfos}-stub.cmd", owner]),
   [
     "tests/fixtures/cli-parity/*.txt",
     "tests/boundary/cli/cliParityGoldens.test.ts",
@@ -211,6 +215,10 @@ const EXPLICIT_TEST_OWNERS = [
   [
     "tests/support/targetFailure/readers/*.ts",
     "tests/acceptance/targetFailureConformance.test.ts",
+  ],
+  [
+    "src/domain/firmware/devicetreeParser.ts",
+    "tests/acceptance/devicetreeCli.test.ts",
   ],
   [
     "src/domain/managed/managedMemberPointers.ts",

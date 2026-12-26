@@ -2,17 +2,21 @@
 
 `inspect-artifact` and `extract-artifact` read a Lua precompiled chunk
 (`.luac`, or any file name) written by the reference `luac` for Lua 5.1, 5.2,
-5.3 or 5.4. The chunk is inventoried as a container. Each function prototype
-in it is a member holding that prototype's instruction array, so the code of
-one function can be hashed and extracted on its own. Nothing is executed and
-no Lua installation is needed.
+5.3 or 5.4, or by LuaJIT 2.0 or 2.1. The chunk is inventoried as a container.
+Each function prototype in it is a member holding that prototype's instruction
+array, so the code of one function can be hashed and extracted on its own.
+Nothing is executed and no Lua installation is needed.
 
-The four-byte signature `\x1bLua` (`1b 4c 75 61`) selects this reader.
-LuaJIT chunks (`\x1bLJ`) use a different signature. If the chunk ends
-after the signature, the reader reports a truncated version byte at
-offset 4. A version outside `0x51`-`0x54` is refused as unsupported.
+The four-byte signature `\x1bLua` (`1b 4c 75 61`) selects PUC-Rio Lua 5.1-5.4.
+If the chunk ends after the signature, the reader reports a truncated version
+byte at offset 4. A version outside `0x51`-`0x54` is refused as unsupported.
 For a supported version, a missing format byte at offset 5 is reported
 as truncated and a nonzero one as malformed.
+
+The three-byte signature `\x1bLJ` (`1b 4c 4a`) selects LuaJIT 2.0 (`0x01`) or
+2.1 (`0x02`). If the chunk ends after `\x1bLJ`, the reader reports a truncated
+version byte at offset 3. Any other LuaJIT version byte is refused as
+unsupported.
 
 ## Header
 
@@ -20,24 +24,30 @@ as truncated and a nonzero one as malformed.
 header declares:
 
 - `version` and `version_byte`.
-- `format_byte`, normally `0x00`.
+- `format_byte`, normally `0x00` for Lua 5.1-5.4, and `null` for LuaJIT.
 - `endianness`. Lua 5.1 and 5.2 declare it in a header byte. Lua 5.3 and 5.4
   do not: the reader takes the byte order from the `LUAC_INT` conversion
-  check, so a chunk whose check does not match either order is refused.
-- `header_bytes`: 12 for 5.1, 18 for 5.2, 33 for 5.3 and 31 for 5.4.
+  check, so a chunk whose check does not match either order is refused. LuaJIT
+  declares it via the `BCDUMP_F_BE` flag (`0x01`).
+- `header_bytes`: 12 for 5.1, 18 for 5.2, 33 for 5.3 and 31 for 5.4; for
+  LuaJIT, the offset immediately after the header flags and optional chunk name.
 - `sizes`: the `int`, `size_t`, `instruction`, `integer` and `number` widths
   the chunk declares. A version that writes none of a field reports `null`
   there. `instruction` is always 4.
 - `checks`: whether `LUAC_DATA`, `LUAC_INT` and `LUAC_NUM` matched. The three
   are `null` for a version that writes no such check.
 - `integral_numbers` is `false` for accepted 5.1 and 5.2 chunks and `null`
-  for later versions. A nonzero flag at offset 11 declares integral
+  for later versions and LuaJIT. A nonzero flag at offset 11 declares integral
   `lua_Number` values and is refused as unsupported.
 - `main_upvalues`: the main chunk's declared upvalue count, 5.3 and 5.4 only.
-- `prototype_count`, `max_depth` and `source`, the last from the main
-  prototype's source name.
-- `trailing_bytes`: bytes after the main prototype the reader did not
-  consume.
+- `prototype_count`, `max_depth` and `source`. LuaJIT leaves `max_depth` as
+  `null` and takes the source name from the unstripped chunk header. PUC-Rio
+  Lua takes it from the main prototype.
+- `trailing_bytes`: bytes after the main prototype (or after the `0x00` end
+  sentinel in LuaJIT) the reader did not consume.
+- `luajit`: present only on LuaJIT chunks, carrying `flags`, `big_endian`,
+  `stripped`, `ffi`, and `fr2`. Unknown flag bits (outside `0x07` for 2.0 or
+  `0x0f` for 2.1) are refused as unsupported.
 
 A declared size the reader cannot honour is a refusal that names the field and
 its header byte, not a silent guess: `instruction` other than 4, `int` other
@@ -50,26 +60,31 @@ of them would call a valid chunk malformed.
 
 Every prototype is one member at `prototypes/NNNN/code.bin`, numbered in
 the order the chunk writes them, with the index padded with zeros to at least
-four digits: the main chunk is `prototypes/0000/code.bin`, then its children
-in file order, depth first. `source_location` is the file range of that
+four digits. PUC-Rio Lua starts with the main prototype, then visits its
+children depth first. LuaJIT puts children before their parent.
+`source_location` is the file range of that
 prototype's instruction array, so extraction writes those bytes unchanged.
 
 `kind: "lua-bytecode-entry"` on a member reports:
 
-- `prototype`, `parent` and `depth`. The main chunk has `parent: null`.
+- `prototype`, `parent` and `depth`. In PUC-Rio Lua the main prototype has
+  `parent: null` and depth 0. In LuaJIT only the file order is known.
 - `source`, `linedefined`, `lastlinedefined`, `parameters`, `is_vararg` and
   `max_stack`. In Lua 5.1, 5.3 and 5.4, a missing source name inherits the
   enclosing prototype's name. A declared name that the reader cannot
   retain gives `null` in every version.
 - `instructions`, the declared code length in instructions, and `code`, the
   byte range those instructions occupy. Every instruction is 4 bytes.
-- `constants`, `upvalues` and `children`: the counts the prototype declares.
-- `line_info`: whether the chunk kept a line table for this prototype. Debug
-  names, local names and upvalue names are counted but not decoded.
+- `constants`, `upvalues` and `children`. LuaJIT leaves `children` as `null`.
+- `line_info`: whether PUC-Rio Lua kept a line table or LuaJIT declares a
+  nonempty debug block. PUC-Rio Lua counts debug names without decoding their
+  text.
+- `luajit`: present only on LuaJIT prototype entries, carrying the prototype
+  header's raw `flags`, `framesize`, `sizekgc`, `sizekn`, `sizedbg`,
+  `firstline`, and `numline`.
 
-Constant values are not decoded into the report. A constant's tag decides how
-many bytes it occupies, and the reader uses that to find the next one. String
-constants are skipped without being decoded, so an undecodable string constant
+For PUC-Rio Lua, the reader uses each constant's tag to skip its value.
+String constants are skipped without being decoded, so an undecodable string constant
 is not a limitation. A tag outside the set the version writes is refused as
 malformed.
 
@@ -100,6 +115,26 @@ extractions produce the same 12 bytes in `prototypes/0000/code.bin`.
 Keep the original chunks for a version-aware reader that can resolve the
 constant referenced by an instruction.
 
+## LuaJIT 2.0 and 2.1 layout
+
+LuaJIT chunks follow `lj_bcdump.h`: `\x1bLJ`, a version byte (`0x01` for
+`"luajit-2.0"`, `0x02` for `"luajit-2.1"`), unsigned LEB128 flags
+(`BCDUMP_F_BE`, `BCDUMP_F_STRIP`, `BCDUMP_F_FFI`, and `BCDUMP_F_FR2` in 2.1),
+an optional chunk name when unstripped, a sequence of ULEB128-sized prototype
+blocks written bottom-up (children before their parent), and a `0x00` end
+sentinel.
+
+Each prototype header gives `flags`, `numparams`, `framesize`, `sizeuv`,
+`sizekgc`, `sizekn`, `sizebc`, and (when unstripped) `sizedbg` plus `firstline`
+and `numline` when `sizedbg > 0`. The `sizebc` four-byte instructions start
+immediately after the prototype header and are exposed as
+`prototypes/NNNN/code.bin` in file order. The reader skips the constant payloads
+and reports `parent`, `children`, `depth`, and `max_depth` as `null` because
+it has not established the prototype hierarchy. `constants` reports
+`sizekgc + sizekn`, `linedefined` reports
+`firstline` (or `0`), and `lastlinedefined` reports `firstline + numline` (or
+`0`). ULEB128 values must fit within 5 bytes and an unsigned 32-bit integer.
+
 ## Layout differences
 
 The four versions differ in the ways the reference `lundump.c` differs, and
@@ -119,8 +154,10 @@ the reader follows each one:
 
 ## Coverage
 
-Coverage is `complete` when the chunk is read to its end with no limitation.
-Otherwise coverage is `unknown` and a limitation names the problem:
+Coverage is `complete` when the prototype and instruction inventory reaches
+the end without a limitation. LuaJIT coverage does not include the contents
+of constant or debug payloads. When coverage is `unknown`, a limitation
+names the problem:
 
 - Bytes after the main prototype that the parser did not consume. The chunk
   is still read up to that point, and `trailing_bytes` reports the remainder.
@@ -139,8 +176,8 @@ is refused as malformed.
 
 Exceeding the prototype count, nesting or path allowance returns
 `resource_constraint` with `details.refusal.kind` set to `fixed_ceiling`.
-The main prototype starts at depth 0. A chain reaching depth 64 fits the
-nesting allowance, while depth 65 exceeds it. Raising
+For PUC-Rio Lua, a chain reaching depth 64 fits the nesting allowance,
+while depth 65 exceeds it. Raising
 `artifact_limits.expanded_bytes` cannot change these ceilings. Select another
 complete chunk within the allowance if it can answer the same question.
 

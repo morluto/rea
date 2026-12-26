@@ -257,7 +257,7 @@ export class GoBinaryProvider implements GoBinaryPort {
     const structureBytes =
       input.max_structure_bytes ?? NATIVE_STRUCTURE_BYTES.default_value;
     try {
-      return await this.#resources.run(async () => {
+      const inspect = async () => {
         const parsedData = await withStableArtifactHandle<GoBinary>(
           input.path,
           budgets.max_input_bytes,
@@ -344,7 +344,8 @@ export class GoBinaryProvider implements GoBinaryPort {
           },
         );
         return ok(parsedData);
-      });
+      };
+      return await this.#resources.run(inspect, options?.signal);
     } catch (cause: unknown) {
       return err(failureFor(cause, input.path, budgets, snapshot, completed));
     }
