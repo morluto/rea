@@ -229,15 +229,11 @@ it("lists the selected document without starting target analysis", async () => {
     { project: "hang" },
   );
   const client = open();
-  try {
-    expect((await run(client, "list_documents")).result).toEqual([target.path]);
-    expect(
-      (await fakeKunaCalls(kuna)).every(({ argv }) => argv[0] === "--version"),
-    ).toBe(true);
-    await expect(readdir(cacheRoot)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await client.close();
-  }
+  expect((await run(client, "list_documents")).result).toEqual([target.path]);
+  expect(
+    (await fakeKunaCalls(kuna)).every(({ argv }) => argv[0] === "--version"),
+  ).toBe(true);
+  await expect(readdir(cacheRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("qualifies only parallel project pseudocode, including dossier results", async () => {
@@ -548,44 +544,40 @@ it("rejects oversized cached text before buffering while retaining its full expo
     cPadding: KUNA_FUNCTION_TEXT_BYTES,
   });
   const client = open();
-  try {
-    await run(client, "procedure_assembly", { procedure: "main" });
-    for (const operation of [
-      "procedure_pseudo_code",
-      "analyze_function",
-    ] as const) {
-      const result = await client.execute(operation, { procedure: "main" });
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisResourceConstraintError",
-          resource: "capacity",
-          reportedLimits: { limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
-        });
-        expect(projectAnalysisError(result.error)).toMatchObject({
-          retryable: false,
-          remediation: {
-            action: expect.stringContaining("Read the complete export locally"),
+  await run(client, "procedure_assembly", { procedure: "main" });
+  for (const operation of [
+    "procedure_pseudo_code",
+    "analyze_function",
+  ] as const) {
+    const result = await client.execute(operation, { procedure: "main" });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        resource: "capacity",
+        reportedLimits: { limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
+      });
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        retryable: false,
+        remediation: {
+          action: expect.stringContaining("Read the complete export locally"),
+        },
+        details: {
+          refusal: {
+            kind: "fixed_ceiling",
+            operation,
+            limit: KUNA_FUNCTION_TEXT_BYTES,
+            unit: "bytes",
           },
-          details: {
-            refusal: {
-              kind: "fixed_ceiling",
-              operation,
-              limit: KUNA_FUNCTION_TEXT_BYTES,
-              unit: "bytes",
-            },
-          },
-        });
-      }
+        },
+      });
     }
-    const [key] = await readdir(join(cacheRoot, "projects"));
-    const bytes = await readFile(
-      join(cacheRoot, "projects", key ?? "", "project", "program.c"),
-    );
-    expect(bytes.length).toBeGreaterThan(KUNA_FUNCTION_TEXT_BYTES);
-  } finally {
-    await client.close();
   }
+  const [key] = await readdir(join(cacheRoot, "projects"));
+  const bytes = await readFile(
+    join(cacheRoot, "projects", key ?? "", "project", "program.c"),
+  );
+  expect(bytes.length).toBeGreaterThan(KUNA_FUNCTION_TEXT_BYTES);
 });
 
 it("can recover a standalone output overflow from a completed project", async () => {
@@ -1239,37 +1231,33 @@ it.each([
       environment,
     );
     const client = open();
-    try {
-      for (const operation of [
-        "procedure_assembly",
-        "analyze_function",
-      ] as const) {
-        const result = await client.execute(operation, { procedure: "main" });
-        if (result.ok) throw new Error(`${operation} unexpectedly succeeded`);
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisCapabilityUnavailableError",
-          retryable: false,
-        });
-        expect(result.error.userMessage?.endsWith(next)).toBe(true);
-        const failure = result.error.cause as AnalysisError;
-        expect(failure._tag).toBe(cause);
-        const exported = projectAnalysisError(failure);
-        const projected = projectAnalysisError(result.error);
-        expect(projected).toMatchObject({
-          code: "capability_unavailable",
-          retryable: false,
-          details: {
-            diagnostics: {
-              export_error: cause,
-              export_code: exported.code,
-              export_details: exported.details,
-            },
+    for (const operation of [
+      "procedure_assembly",
+      "analyze_function",
+    ] as const) {
+      const result = await client.execute(operation, { procedure: "main" });
+      if (result.ok) throw new Error(`${operation} unexpectedly succeeded`);
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        retryable: false,
+      });
+      expect(result.error.userMessage?.endsWith(next)).toBe(true);
+      const failure = result.error.cause as AnalysisError;
+      expect(failure._tag).toBe(cause);
+      const exported = projectAnalysisError(failure);
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
+        code: "capability_unavailable",
+        retryable: false,
+        details: {
+          diagnostics: {
+            export_error: cause,
+            export_code: exported.code,
+            export_details: exported.details,
           },
-        });
-        expect(exported.details).toMatchObject(details);
-      }
-    } finally {
-      expect(await client.close()).toEqual({ ok: true, value: null });
+        },
+      });
+      expect(exported.details).toMatchObject(details);
     }
   },
 );
@@ -1290,46 +1278,42 @@ it("retains the producing project deadline after its runtime override is reset",
       return { client, first };
     },
   );
-  try {
-    const later = await runWithAnalysisOperationSnapshot(
-      { revision: 2, overrides: {} },
-      () => client.execute("analyze_function", { procedure: "main" }),
-    );
-    for (const result of [first, later]) {
-      expect(result.ok).toBe(false);
-      if (result.ok) continue;
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisCapabilityUnavailableError",
-        cause: {
-          _tag: "AnalysisTimeoutError",
-          timeoutMs: 300,
-          limit: {
-            setting: "kuna.project_timeout_ms",
-            effective_value: 300,
-            source: "runtime",
-          },
-        },
-      });
-    }
-    const fallback = await runWithAnalysisOperationSnapshot(
-      { revision: 2, overrides: {} },
-      () => client.execute("procedure_pseudo_code", { procedure: "main" }),
-    );
-    expect(fallback).toMatchObject({
-      ok: true,
-      value: {
-        siblingUnavailability: {
-          cause: {
-            _tag: "AnalysisTimeoutError",
-            timeoutMs: 300,
-            limit: { setting: "kuna.project_timeout_ms", source: "runtime" },
-          },
+  const later = await runWithAnalysisOperationSnapshot(
+    { revision: 2, overrides: {} },
+    () => client.execute("analyze_function", { procedure: "main" }),
+  );
+  for (const result of [first, later]) {
+    expect(result.ok).toBe(false);
+    if (result.ok) continue;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      cause: {
+        _tag: "AnalysisTimeoutError",
+        timeoutMs: 300,
+        limit: {
+          setting: "kuna.project_timeout_ms",
+          effective_value: 300,
+          source: "runtime",
         },
       },
     });
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
   }
+  const fallback = await runWithAnalysisOperationSnapshot(
+    { revision: 2, overrides: {} },
+    () => client.execute("procedure_pseudo_code", { procedure: "main" }),
+  );
+  expect(fallback).toMatchObject({
+    ok: true,
+    value: {
+      siblingUnavailability: {
+        cause: {
+          _tag: "AnalysisTimeoutError",
+          timeoutMs: 300,
+          limit: { setting: "kuna.project_timeout_ms", source: "runtime" },
+        },
+      },
+    },
+  });
 });
 
 it("lets one caller stop waiting for the shared inventory without failing another", async () => {

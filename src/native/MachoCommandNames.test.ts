@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createHash } from "node:crypto";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
@@ -204,6 +206,8 @@ it("projects options only for admitted modern dylib command layouts", async () =
   new DataView(nearMarker.buffer).setUint32(12, marker + 1, true);
   const image = machoImage({
     commands: [
+      dylibUseCommand(LC.LOAD_DYLIB, "marked", 0x0a),
+      dylibUseCommand(LC.LOAD_WEAK_DYLIB, "marked", 0x05),
       dylibUseCommand(LC.REEXPORT_DYLIB, "marked", 0x0a),
       dylibUseCommand(LC.LOAD_UPWARD_DYLIB, "marked", 0x05),
       early,
@@ -215,7 +219,7 @@ it("projects options only for admitted modern dylib command layouts", async () =
     readerOf(image),
     image.length,
     128,
-    5,
+    7,
   );
   expect(
     projectMachoBinary(binary).commands.map(({ kind, fields }) => [
@@ -225,8 +229,10 @@ it("projects options only for admitted modern dylib command layouts", async () =
       fields["time stamp"],
     ]),
   ).toEqual([
-    ["LC_REEXPORT_DYLIB", "marked (offset 28)", 0x0a, undefined],
-    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_LOAD_DYLIB", "marked (offset 28)", 0x0a, undefined],
+    ["LC_LOAD_WEAK_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_REEXPORT_DYLIB", "marked (offset 28)", undefined, marker],
+    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 24)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 32)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 28)", undefined, marker + 1],
@@ -593,37 +599,33 @@ it.skipIf(process.platform !== "darwin")(
       code,
       `-Wl,-sectcreate,__DATA,x\naddr 0x1,${payload}`,
     ]);
-    const handle = await open(image, "r");
-    try {
-      const stat = await handle.stat();
-      const result = await readMachoCommandNames(
-        async (offset, size) => {
-          const bytes = Buffer.alloc(size);
-          const read = await handle.read(bytes, 0, size, offset);
-          return bytes.subarray(0, read.bytesRead);
-        },
-        stat.size,
-        1024,
-        10000,
-      );
-      expect(
-        result.commands
-          .flatMap((command) => command.sections ?? [])
-          .some(
-            (section) =>
-              Buffer.from(section.name).subarray(0, 10).toString() ===
-              "x\naddr 0x1",
-          ),
-      ).toBe(true);
-      const parsed = projectMachoBinary(result);
-      expect(
-        parsed.segments
-          .flatMap((segment) => segment.sections)
-          .some((section) => section.name === "x\naddr 0x1"),
-      ).toBe(true);
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(image, "r"));
+    const stat = await handle.stat();
+    const result = await readMachoCommandNames(
+      async (offset, size) => {
+        const bytes = Buffer.alloc(size);
+        const read = await handle.read(bytes, 0, size, offset);
+        return bytes.subarray(0, read.bytesRead);
+      },
+      stat.size,
+      1024,
+      10000,
+    );
+    expect(
+      result.commands
+        .flatMap((command) => command.sections ?? [])
+        .some(
+          (section) =>
+            Buffer.from(section.name).subarray(0, 10).toString() ===
+            "x\naddr 0x1",
+        ),
+    ).toBe(true);
+    const parsed = projectMachoBinary(result);
+    expect(
+      parsed.segments
+        .flatMap((segment) => segment.sections)
+        .some((section) => section.name === "x\naddr 0x1"),
+    ).toBe(true);
   },
 );
 

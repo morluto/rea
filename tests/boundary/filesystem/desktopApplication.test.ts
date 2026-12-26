@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFile as put } from "../../support/workspace/writeFixtureFiles.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -1140,39 +1142,35 @@ it("preserves the selected root alias and directs follow-ups to the admitted phy
     alias,
     process.platform === "win32" ? "junction" : "dir",
   );
-  const service = new DesktopApplicationService(
-    new DesktopApplicationReader((path) => {
-      const reader = new DirectoryArtifactReader(path);
-      const entries = reader.entries.bind(reader);
-      reader.entries = async function* (...args: Parameters<typeof entries>) {
-        await unlink(alias);
-        await symlink(
-          replacement,
-          alias,
-          process.platform === "win32" ? "junction" : "dir",
-        );
-        yield* entries(...args);
-      };
-      return reader;
-    }),
+  const service = closedAfterTest(
+    new DesktopApplicationService(
+      new DesktopApplicationReader((path) => {
+        const reader = new DirectoryArtifactReader(path);
+        const entries = reader.entries.bind(reader);
+        reader.entries = async function* (...args: Parameters<typeof entries>) {
+          await unlink(alias);
+          await symlink(
+            replacement,
+            alias,
+            process.platform === "win32" ? "junction" : "dir",
+          );
+          yield* entries(...args);
+        };
+        return reader;
+      }),
+    ),
   );
-  try {
-    const result = await service.inspect({ path: alias });
-    if (!result.ok) throw result.error;
-    const report = desktopApplicationSchema.parse(
-      result.value.normalized_result,
-    );
-    expect(report.root.path).toBe(alias);
-    expect(report.root.canonical_path).toBe(await realpath(admitted));
-    expect(report.candidates.map((candidate) => candidate.family)).toEqual([
-      "electron",
-    ]);
-    expect(report.next_probes[0]?.path).toBe(
-      join(await realpath(admitted), "resources", "app.asar"),
-    );
-  } finally {
-    await service.close();
-  }
+  const result = await service.inspect({ path: alias });
+  if (!result.ok) throw result.error;
+  const report = desktopApplicationSchema.parse(result.value.normalized_result);
+  expect(report.root.path).toBe(alias);
+  expect(report.root.canonical_path).toBe(await realpath(admitted));
+  expect(report.candidates.map((candidate) => candidate.family)).toEqual([
+    "electron",
+  ]);
+  expect(report.next_probes[0]?.path).toBe(
+    join(await realpath(admitted), "resources", "app.asar"),
+  );
 });
 
 it.each(
@@ -1605,66 +1603,64 @@ it("yields between reference-name batches so accepted cancellation precedes insp
   let completed = false;
   let completedWhenCancelled: boolean | undefined;
   let scheduled = false;
-  const service = new DesktopApplicationService(
-    new DesktopApplicationReader((path) => {
-      const reader = new DirectoryArtifactReader(path);
-      const inspectFile = reader.inspectFile.bind(reader);
-      reader.inspectFile = (entry, inspection, signal) =>
-        inspectFile(
-          entry,
-          async (file) => {
-            const observed = new Proxy(file, {
-              get(target, property, receiver) {
-                if (property !== "read")
-                  return Reflect.get(target, property, receiver);
-                return async (...args: unknown[]) => {
-                  const result: unknown = await Reflect.apply(
-                    target.read,
-                    target,
-                    args,
-                  );
-                  const buffer = args[0];
-                  if (
-                    !scheduled &&
-                    Buffer.isBuffer(buffer) &&
-                    buffer.subarray(0, 4).equals(Buffer.from("BSJB"))
-                  ) {
-                    scheduled = true;
-                    setImmediate(() =>
-                      setImmediate(() => {
-                        completedWhenCancelled = completed;
-                        controller.abort(reason);
-                      }),
+  const service = closedAfterTest(
+    new DesktopApplicationService(
+      new DesktopApplicationReader((path) => {
+        const reader = new DirectoryArtifactReader(path);
+        const inspectFile = reader.inspectFile.bind(reader);
+        reader.inspectFile = (entry, inspection, signal) =>
+          inspectFile(
+            entry,
+            async (file) => {
+              const observed = new Proxy(file, {
+                get(target, property, receiver) {
+                  if (property !== "read")
+                    return Reflect.get(target, property, receiver);
+                  return async (...args: unknown[]) => {
+                    const result: unknown = await Reflect.apply(
+                      target.read,
+                      target,
+                      args,
                     );
-                  }
-                  return result;
-                };
-              },
-            });
-            try {
-              return await inspection(observed);
-            } finally {
-              completed = true;
-            }
-          },
-          signal,
-        );
-      return reader;
-    }),
+                    const buffer = args[0];
+                    if (
+                      !scheduled &&
+                      Buffer.isBuffer(buffer) &&
+                      buffer.subarray(0, 4).equals(Buffer.from("BSJB"))
+                    ) {
+                      scheduled = true;
+                      setImmediate(() =>
+                        setImmediate(() => {
+                          completedWhenCancelled = completed;
+                          controller.abort(reason);
+                        }),
+                      );
+                    }
+                    return result;
+                  };
+                },
+              });
+              try {
+                return await inspection(observed);
+              } finally {
+                completed = true;
+              }
+            },
+            signal,
+          );
+        return reader;
+      }),
+    ),
   );
-  try {
-    const result = await service.inspect(
-      { path: root },
-      { signal: controller.signal },
-    );
-    if (result.ok)
-      throw new Error("Expected cancellation while examining references");
-    expect(scheduled).toBe(true);
-    expect(completedWhenCancelled).toBe(false);
-    expect(result.error).toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    await service.close();
-  }
+  const result = await service.inspect(
+    { path: root },
+    { signal: controller.signal },
+  );
+  if (result.ok)
+    throw new Error("Expected cancellation while examining references");
+  expect(scheduled).toBe(true);
+  expect(completedWhenCancelled).toBe(false);
+  expect(result.error).toMatchObject({ reason: "cancelled", cause: reason });
 });
 
 it.each([

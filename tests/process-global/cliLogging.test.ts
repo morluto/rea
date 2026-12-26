@@ -5,11 +5,7 @@ import { ArtifactOperationError } from "../../src/domain/artifactOperationError.
 import { ConfigurationError } from "../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
-import {
-  logCliResult,
-  cliOperationFailurePayload,
-  logCliCommand,
-} from "../../src/cliLogging.js";
+import { logCliResult, logCliCommand } from "../../src/cliLogging.js";
 import { silentLogger } from "../../src/logger.js";
 import { runSetup } from "../../src/application/Setup.js";
 import {
@@ -20,7 +16,7 @@ import {
   FakeSetupHost,
   options as setupOptions,
 } from "../../src/application/Setup.fixture.js";
-import { err } from "../../src/domain/result.js";
+import { err, ok } from "../../src/domain/result.js";
 import { runUpdate, type UpdateHost } from "../../src/application/Update.js";
 import { isUpdateFailure } from "../../src/application/UpdateFailure.js";
 import {
@@ -84,12 +80,29 @@ it("keeps independent verdicts when commands share an object", async () => {
   expect(failed.failurePayload).toBe(success.value);
 });
 
-it("does not classify nested Evidence as command failure", () => {
-  expect(
-    cliOperationFailurePayload({
-      result: projectAnalysisError(new ConfigurationError("source setting")),
-    }),
-  ).toBeUndefined();
+it("uses the typed result when successful data contains a complete failure", async () => {
+  const projection = projectAnalysisError(
+    new ConfigurationError("source setting"),
+  );
+  const value = { healthy: false, error: projection, result: projection };
+  const success = await logCliResult(
+    silentLogger,
+    "fixture",
+    undefined,
+    async () => ok(value),
+  );
+  expect(success.value).toBe(value);
+  expect(success.failure).toBeUndefined();
+  expect(process.exitCode).toBeUndefined();
+
+  const failure = await logCliResult(
+    silentLogger,
+    "fixture",
+    undefined,
+    async () => err(projection),
+  );
+  expect(failure.failurePayload).toBe(projection);
+  expect(process.exitCode).toBe(1);
 });
 
 describe("CLI command outcome classification", () => {

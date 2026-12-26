@@ -9,6 +9,8 @@ import { Socket } from "node:net";
 import pino from "pino";
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { HopperProcessError } from "./HopperErrors.js";
 import { err, ok } from "../domain/result.js";
@@ -109,7 +111,9 @@ it.each(["throw", "reject"] as const)(
     const parent = await createTestTempDirectory(
       "rea-hopper-progress-cleanup-",
     );
-    const runtimeRoot = await PrivateRuntimeRoot.create({ parent });
+    const runtimeRoot = closedAfterTest(
+      await PrivateRuntimeRoot.create({ parent }),
+    );
     const backingPath = join(runtimeRoot.path, "image.macho");
     await writeFile(backingPath, "owned backing bytes");
     const resources = externalApplicationResources();
@@ -124,29 +128,25 @@ it.each(["throw", "reject"] as const)(
     const request = vi.fn(async () =>
       ok({ shutdown: true, analysis_stopped: true, document_closed: true }),
     );
-    try {
-      const result = await cleanUp({
-        resources,
-        progress: {
-          report: () => {
-            const cause = new Error("observer failed");
-            if (failureMode === "throw") throw cause;
-            return Promise.reject(cause);
-          },
+    const result = await cleanUp({
+      resources,
+      progress: {
+        report: () => {
+          const cause = new Error("observer failed");
+          if (failureMode === "throw") throw cause;
+          return Promise.reject(cause);
         },
-        request,
-      });
-      expect(result).toEqual(ok(null));
-      expect(request).toHaveBeenCalledExactlyOnceWith("shutdown_document");
-      await expect(access(backingPath)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      expect(releaseLease).toHaveBeenCalledOnce();
-      expect(resources.runtimeRoot).toBeUndefined();
-      expect(resources.launch).toBeUndefined();
-    } finally {
-      await runtimeRoot.close();
-    }
+      },
+      request,
+    });
+    expect(result).toEqual(ok(null));
+    expect(request).toHaveBeenCalledExactlyOnceWith("shutdown_document");
+    await expect(access(backingPath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(releaseLease).toHaveBeenCalledOnce();
+    expect(resources.runtimeRoot).toBeUndefined();
+    expect(resources.launch).toBeUndefined();
   },
 );
 
@@ -452,39 +452,37 @@ it("retains a private runtime after failed removal and retries only that cleanup
 
 it("keeps a prepared backing image when native document closure cannot be confirmed", async () => {
   const parent = await createTestTempDirectory("rea-hopper-backing-lifetime-");
-  const runtimeRoot = await PrivateRuntimeRoot.create({ parent });
+  const runtimeRoot = closedAfterTest(
+    await PrivateRuntimeRoot.create({ parent }),
+  );
   const preparedImagePath = join(runtimeRoot.path, "image.macho");
   await writeFile(preparedImagePath, "owned backing bytes");
   const { logger } = loggerHarness();
-  try {
-    const launch = {
-      ...processCleanupLaunch(),
-      preparedImagePath,
-      shutdownMode: "bridge-request" as const,
-      providerLifetime: "external-application" as const,
-    };
-    const result = await cleanUp({
-      resources: hopperResources({
-        launch,
-        runtimeRoot,
-      }),
-      retainDocument: true,
-      logger,
-      request: () => Promise.reject(failure("document closure unobserved")),
-    });
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        cleanupResources: expect.arrayContaining([
-          "hopper-document",
-          runtimeRoot.path,
-        ]),
-      },
-    });
-    await expect(access(preparedImagePath)).resolves.toBeUndefined();
-  } finally {
-    await runtimeRoot.close();
-  }
+  const launch = {
+    ...processCleanupLaunch(),
+    preparedImagePath,
+    shutdownMode: "bridge-request" as const,
+    providerLifetime: "external-application" as const,
+  };
+  const result = await cleanUp({
+    resources: hopperResources({
+      launch,
+      runtimeRoot,
+    }),
+    retainDocument: true,
+    logger,
+    request: () => Promise.reject(failure("document closure unobserved")),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      cleanupResources: expect.arrayContaining([
+        "hopper-document",
+        runtimeRoot.path,
+      ]),
+    },
+  });
+  await expect(access(preparedImagePath)).resolves.toBeUndefined();
 });
 
 it("tells an ended invocation that Hopper is still working, and a continuing caller how to retry", async () => {

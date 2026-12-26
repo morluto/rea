@@ -3,6 +3,8 @@ import { symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -28,19 +30,17 @@ describe("native export stable filesystem boundary", () => {
     });
     bytes.write("DLL.Target\0", 0x5fc, "latin1");
     await writeFile(path, bytes);
-    const service = createNativeExportsService();
-    try {
-      const result = await service.inspect({ path });
-      if (!result.ok) throw new Error(JSON.stringify(result.error));
-      const evidence = parseEvidence(result.value);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expect(evidence.subject).toMatchObject({
-        local_path: path,
-        identity: { sha256 },
-      });
-      expect(
-        nativeExportsSchema.parse(evidence.normalized_result),
-      ).toMatchObject({
+    const service = closedAfterTest(createNativeExportsService());
+    const result = await service.inspect({ path });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const evidence = parseEvidence(result.value);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(evidence.subject).toMatchObject({
+      local_path: path,
+      identity: { sha256 },
+    });
+    expect(nativeExportsSchema.parse(evidence.normalized_result)).toMatchObject(
+      {
         artifact: { path, sha256, bytes: bytes.length },
         exports: [{ name: "Kept", ordinal: 2 }],
         issues: [
@@ -51,49 +51,43 @@ describe("native export stable filesystem boundary", () => {
           },
         ],
         coverage: { status: "partial", examined_entries: 2, exports: 1 },
-      });
-    } finally {
-      await service.close();
-    }
+      },
+    );
   });
 
   it("bounds retained PE aliases before interpreting their target", async () => {
     const root = await createTestTempDirectory("rea-native-export-aliases-");
-    const service = createNativeExportsService();
-    try {
-      for (const target of [0x3000, 0x1080, 0]) {
-        const path = join(root, `aliases-${String(target)}.dll`);
-        const bytes = peRepeatedExportNamesImage(target);
-        expect(bytes.length).toBeLessThan(32_000);
-        await writeFile(path, bytes);
-        const result = await service.inspect({ path });
-        if (target === 0) {
-          if (!result.ok) throw new Error(JSON.stringify(result.error));
-          expect(result.value.normalized_result).toMatchObject({
-            exports: [],
-            issues: [],
-            coverage: { status: "complete", examined_entries: 1, exports: 0 },
-          });
-        } else {
-          if (result.ok) throw new Error("Expected retained-text refusal");
-          expect(result.error).toMatchObject({
-            _tag: "AnalysisResourceConstraintError",
-            resource: "capacity",
-            reportedLimits: { boundary: "retained_text", maximum: 16777216 },
-            limit: {
-              control_kind: "parameter",
-              parameter: "max_text_bytes",
-              effective_value: 16777216,
-              unit: "bytes",
-            },
-          });
-          expect(
-            "limit" in result.error ? result.error.limit : undefined,
-          ).not.toHaveProperty("required_value");
-        }
+    const service = closedAfterTest(createNativeExportsService());
+    for (const target of [0x3000, 0x1080, 0]) {
+      const path = join(root, `aliases-${String(target)}.dll`);
+      const bytes = peRepeatedExportNamesImage(target);
+      expect(bytes.length).toBeLessThan(32_000);
+      await writeFile(path, bytes);
+      const result = await service.inspect({ path });
+      if (target === 0) {
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+        expect(result.value.normalized_result).toMatchObject({
+          exports: [],
+          issues: [],
+          coverage: { status: "complete", examined_entries: 1, exports: 0 },
+        });
+      } else {
+        if (result.ok) throw new Error("Expected retained-text refusal");
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisResourceConstraintError",
+          resource: "capacity",
+          reportedLimits: { boundary: "retained_text", maximum: 16777216 },
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_text_bytes",
+            effective_value: 16777216,
+            unit: "bytes",
+          },
+        });
+        expect(
+          "limit" in result.error ? result.error.limit : undefined,
+        ).not.toHaveProperty("required_value");
       }
-    } finally {
-      await service.close();
     }
   });
 
@@ -196,122 +190,110 @@ describe("native export text capacity", () => {
       symbols: [{ name: "n".repeat(65_536) }, { name: "kept" }],
     });
     await writeFile(path, bytes);
-    const service = createNativeExportsService();
-    try {
-      const result = await service.inspect({ path });
-      if (!result.ok) throw result.error;
-      const evidence = parseEvidence(result.value);
-      const report = nativeExportsSchema.parse(evidence.normalized_result);
-      expect(evidence.subject).toMatchObject({
-        local_path: path,
-        identity: { sha256: createHash("sha256").update(bytes).digest("hex") },
-      });
-      expect(report).toMatchObject({
-        exports: [expect.objectContaining({ name: "kept" })],
-        coverage: { status: "partial" },
-        issues: expect.arrayContaining([
-          expect.objectContaining({
-            code: "name_unreadable",
-            message: expect.stringContaining("65536-byte read allowance"),
-          }),
-        ]),
-      });
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createNativeExportsService());
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    const evidence = parseEvidence(result.value);
+    const report = nativeExportsSchema.parse(evidence.normalized_result);
+    expect(evidence.subject).toMatchObject({
+      local_path: path,
+      identity: { sha256: createHash("sha256").update(bytes).digest("hex") },
+    });
+    expect(report).toMatchObject({
+      exports: [expect.objectContaining({ name: "kept" })],
+      coverage: { status: "partial" },
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          code: "name_unreadable",
+          message: expect.stringContaining("65536-byte read allowance"),
+        }),
+      ]),
+    });
   });
 
   it.each(["symbol", "version"] as const)(
     "bounds UTF-8 bytes of retained ELF %s text and its exact-byte spelling",
     async (kind) => {
       const root = await createTestTempDirectory("rea-native-export-text-");
-      const service = createNativeExportsService();
+      const service = closedAfterTest(createNativeExportsService());
       const text = "€".repeat(20_000);
       const rawName = Buffer.from(text, "utf8").toString("latin1");
-      try {
-        for (const count of [119, 160]) {
-          const path = join(root, `${kind}-${String(count)}.so`);
-          const bytes = elfExportImage({
-            symbols: Array.from({ length: count }, () =>
-              kind === "symbol" ? { name: rawName } : { name: "a", version: 2 },
-            ),
-            ...(kind === "version"
-              ? { versionDefinitions: ["lib.so", rawName] }
-              : {}),
+      for (const count of [119, 160]) {
+        const path = join(root, `${kind}-${String(count)}.so`);
+        const bytes = elfExportImage({
+          symbols: Array.from({ length: count }, () =>
+            kind === "symbol" ? { name: rawName } : { name: "a", version: 2 },
+          ),
+          ...(kind === "version"
+            ? { versionDefinitions: ["lib.so", rawName] }
+            : {}),
+        });
+        expect(bytes.length).toBeLessThan(70_000);
+        await writeFile(path, bytes);
+        const result = await service.inspect({ path });
+        if (count === 160) {
+          expect(result).toMatchObject({
+            ok: false,
+            error: { _tag: "AnalysisResourceConstraintError" },
           });
-          expect(bytes.length).toBeLessThan(70_000);
-          await writeFile(path, bytes);
-          const result = await service.inspect({ path });
-          if (count === 160) {
-            expect(result).toMatchObject({
-              ok: false,
-              error: { _tag: "AnalysisResourceConstraintError" },
-            });
-            continue;
-          }
-          if (!result.ok) throw new Error(JSON.stringify(result.error));
-          const report = nativeExportsSchema.parse(
-            result.value.normalized_result,
-          );
-          if (report.format !== "elf") throw new Error("Expected ELF report");
-          expect(report.coverage).toMatchObject({
-            status: "complete",
-            exports: count,
-          });
-          const row = report.exports[0]!;
-          const name = kind === "symbol" ? row : row.version;
-          expect(name).toMatchObject({
-            name: text,
-            name_bytes_base64: Buffer.from(text, "utf8").toString("base64"),
-            name_utf8_decodable: true,
-          });
+          continue;
         }
-      } finally {
-        await service.close();
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+        const report = nativeExportsSchema.parse(
+          result.value.normalized_result,
+        );
+        if (report.format !== "elf") throw new Error("Expected ELF report");
+        expect(report.coverage).toMatchObject({
+          status: "complete",
+          exports: count,
+        });
+        const row = report.exports[0]!;
+        const name = kind === "symbol" ? row : row.version;
+        expect(name).toMatchObject({
+          name: text,
+          name_bytes_base64: Buffer.from(text, "utf8").toString("base64"),
+          name_utf8_decodable: true,
+        });
       }
     },
   );
 
   it("bounds intermediate ELF version names even when no symbols use them", async () => {
     const root = await createTestTempDirectory("rea-native-export-versions-");
-    const service = createNativeExportsService();
-    try {
-      for (const count of [279, 280]) {
-        const path = join(root, `versions-${String(count)}.so`);
-        const bytes = elfExportImage({
-          symbols: [],
-          versionDefinitions: Array<string>(count).fill("v".repeat(60_000)),
-          ...(count === 279
-            ? {
-                versionRequirements: Array.from(
-                  { length: count },
-                  (_, index) => ({
-                    index: index + 1,
-                    name: "w".repeat(60_000),
-                  }),
-                ),
-              }
-            : {}),
+    const service = closedAfterTest(createNativeExportsService());
+    for (const count of [279, 280]) {
+      const path = join(root, `versions-${String(count)}.so`);
+      const bytes = elfExportImage({
+        symbols: [],
+        versionDefinitions: Array<string>(count).fill("v".repeat(60_000)),
+        ...(count === 279
+          ? {
+              versionRequirements: Array.from(
+                { length: count },
+                (_, index) => ({
+                  index: index + 1,
+                  name: "w".repeat(60_000),
+                }),
+              ),
+            }
+          : {}),
+      });
+      expect(bytes.length).toBeLessThan(140_000);
+      await writeFile(path, bytes);
+      const result = await service.inspect({ path });
+      if (count === 280)
+        expect(result).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisResourceConstraintError" },
         });
-        expect(bytes.length).toBeLessThan(140_000);
-        await writeFile(path, bytes);
-        const result = await service.inspect({ path });
-        if (count === 280)
-          expect(result).toMatchObject({
-            ok: false,
-            error: { _tag: "AnalysisResourceConstraintError" },
-          });
-        else {
-          if (!result.ok) throw new Error(JSON.stringify(result.error));
-          expect(result.value.normalized_result).toMatchObject({
-            exports: [],
-            issues: [],
-            coverage: { status: "complete", exports: 0 },
-          });
-        }
+      else {
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+        expect(result.value.normalized_result).toMatchObject({
+          exports: [],
+          issues: [],
+          coverage: { status: "complete", exports: 0 },
+        });
       }
-    } finally {
-      await service.close();
     }
   });
 });
@@ -321,32 +303,28 @@ describe("native export entry allowance", () => {
     const root = await createTestTempDirectory("rea-native-export-structure-");
     const path = join(root, "structure.so");
     await writeFile(path, elfExportImage({ symbols: [{ name: "exported" }] }));
-    const service = createNativeExportsService();
-    try {
-      const refused = await service.inspect({ path, max_structure_bytes: 64 });
-      if (refused.ok) throw new Error("Expected a max_structure_bytes refusal");
-      expect(projectAnalysisError(refused.error)).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_structure_bytes",
-            effective_value: 64,
-          },
-          refusal: {
-            kind: "adjustable_budget",
-            control: "max_structure_bytes",
-          },
+    const service = closedAfterTest(createNativeExportsService());
+    const refused = await service.inspect({ path, max_structure_bytes: 64 });
+    if (refused.ok) throw new Error("Expected a max_structure_bytes refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_structure_bytes",
+          effective_value: 64,
         },
-      });
-      const admitted = await service.inspect({
-        path,
-        max_structure_bytes: 65536,
-      });
-      if (!admitted.ok) throw admitted.error;
-    } finally {
-      await service.close();
-    }
+        refusal: {
+          kind: "adjustable_budget",
+          control: "max_structure_bytes",
+        },
+      },
+    });
+    const admitted = await service.inspect({
+      path,
+      max_structure_bytes: 65536,
+    });
+    if (!admitted.ok) throw admitted.error;
   });
 
   it.each([false, true])(
@@ -361,39 +339,35 @@ describe("native export entry allowance", () => {
       const path = join(root, "rows.so");
       await writeFile(path, bytes);
       if (stored) await truncate(path, bytes.length + size);
-      const service = createNativeExportsService();
-      try {
-        const result = await service.inspect({ path });
-        if (result.ok) throw new Error("Expected a symbol-table refusal");
-        const projected = projectAnalysisError(result.error);
-        if (stored)
-          expect(projected).toMatchObject({
-            code: "resource_constraint",
-            details: {
-              reported_limits: {
-                boundary: "rows",
-                maximum: DEFAULT_NATIVE_EXPORT_ROWS,
-              },
-              limit: {
-                parameter: "max_entries",
-                required_value: DEFAULT_NATIVE_EXPORT_ROWS + 1,
-              },
+      const service = closedAfterTest(createNativeExportsService());
+      const result = await service.inspect({ path });
+      if (result.ok) throw new Error("Expected a symbol-table refusal");
+      const projected = projectAnalysisError(result.error);
+      if (stored)
+        expect(projected).toMatchObject({
+          code: "resource_constraint",
+          details: {
+            reported_limits: {
+              boundary: "rows",
+              maximum: DEFAULT_NATIVE_EXPORT_ROWS,
             },
-          });
-        else
-          expect(projected).toMatchObject({
-            code: "unsupported_target",
-            category: "unsupported_target",
-            details: {
-              path,
-              reason: expect.stringContaining(
-                "ELF dynamic symbols range is outside the file",
-              ),
+            limit: {
+              parameter: "max_entries",
+              required_value: DEFAULT_NATIVE_EXPORT_ROWS + 1,
             },
-          });
-      } finally {
-        await service.close();
-      }
+          },
+        });
+      else
+        expect(projected).toMatchObject({
+          code: "unsupported_target",
+          category: "unsupported_target",
+          details: {
+            path,
+            reason: expect.stringContaining(
+              "ELF dynamic symbols range is outside the file",
+            ),
+          },
+        });
     },
   );
 
@@ -409,41 +383,37 @@ describe("native export entry allowance", () => {
       const root = await createTestTempDirectory("rea-native-export-rows-");
       const path = join(root, "rows.dll");
       await writeFile(path, image());
-      const service = createNativeExportsService();
-      try {
-        const result = await service.inspect({ path });
-        if (result.ok) throw new Error("Expected entry allowance refusal");
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisResourceConstraintError",
-          resource: "capacity",
-          reportedLimits: {
-            boundary: "rows",
-            maximum: DEFAULT_NATIVE_EXPORT_ROWS,
-          },
-          retryable: false,
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_entries",
-            effective_value: DEFAULT_NATIVE_EXPORT_ROWS,
-            default_value: DEFAULT_NATIVE_EXPORT_ROWS,
-            required_value: 0x40001,
-            applies_at: "next_call",
-          },
+      const service = closedAfterTest(createNativeExportsService());
+      const result = await service.inspect({ path });
+      if (result.ok) throw new Error("Expected entry allowance refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        resource: "capacity",
+        reportedLimits: {
+          boundary: "rows",
+          maximum: DEFAULT_NATIVE_EXPORT_ROWS,
+        },
+        retryable: false,
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_entries",
+          effective_value: DEFAULT_NATIVE_EXPORT_ROWS,
+          default_value: DEFAULT_NATIVE_EXPORT_ROWS,
+          required_value: 0x40001,
+          applies_at: "next_call",
+        },
+      });
+      const raised = await service.inspect({ path, max_entries: 0x40001 });
+      if (caseName === "stored") {
+        if (!raised.ok) throw raised.error;
+        expect(raised.value.normalized_result).toMatchObject({
+          format: "pe",
+          exports: expect.any(Array),
         });
-        const raised = await service.inspect({ path, max_entries: 0x40001 });
-        if (caseName === "stored") {
-          if (!raised.ok) throw raised.error;
-          expect(raised.value.normalized_result).toMatchObject({
-            format: "pe",
-            exports: expect.any(Array),
-          });
-        } else {
-          expect(raised.ok).toBe(false);
-          if (raised.ok) throw new Error("Expected truncated export failure");
-          expect(raised.error._tag).toBe("AnalysisTargetFailureError");
-        }
-      } finally {
-        await service.close();
+      } else {
+        expect(raised.ok).toBe(false);
+        if (raised.ok) throw new Error("Expected truncated export failure");
+        expect(raised.error._tag).toBe("AnalysisTargetFailureError");
       }
     },
   );
@@ -508,23 +478,19 @@ describe("native export encoding and failures", () => {
     const bytes = 512 * 1024 * 1024 + 3;
     await writeFile(path, "");
     await truncate(path, bytes);
-    const service = createNativeExportsService();
-    try {
-      const result = await service.inspect({ path, max_file_bytes: 64 });
-      if (result.ok) throw new Error("Expected a whole-file refusal");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          resource: "file-size",
-          reported_limits: { max_file_bytes: 64, observed_file_bytes: bytes },
-          refusal: { kind: "fixed_ceiling", limit: 512 * 1024 * 1024 },
-        },
-      });
-      expect(result.error.limit).toBeUndefined();
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createNativeExportsService());
+    const result = await service.inspect({ path, max_file_bytes: 64 });
+    if (result.ok) throw new Error("Expected a whole-file refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "file-size",
+        reported_limits: { max_file_bytes: 64, observed_file_bytes: bytes },
+        refusal: { kind: "fixed_ceiling", limit: 512 * 1024 * 1024 },
+      },
+    });
+    expect(result.error.limit).toBeUndefined();
   });
 
   it("returns typed input, unsupported, budget and cancellation failures", async () => {

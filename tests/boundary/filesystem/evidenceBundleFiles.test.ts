@@ -51,7 +51,7 @@ import {
   isImmutableEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { analysisViewLayoutEvidence } from "../../fixtures/analysisView.js";
-import { cliFailureFromDocument } from "../../../src/cliLogging.js";
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   publishCliAnalysisEvidence,
   publishCliEvidenceOutcome,
@@ -207,7 +207,7 @@ it("preserves tagged refusal JSON without interpreting Evidence-shaped fields", 
     normalized_result: { partial: true },
   };
   const { value: delivered } = await publishCliEvidenceOutcome(
-    cliFailureFromDocument(refusal),
+    new CliOutcome(refusal, { kind: "command" }),
     {
       operation: "inspect_artifact",
       signal: new AbortController().signal,
