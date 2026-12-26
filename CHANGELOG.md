@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. The notice appears in `limitations`.
+
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
