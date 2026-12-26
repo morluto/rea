@@ -70,7 +70,7 @@ it("gives an optional provider the settings updated by the preceding batch call"
     ],
     emitted,
   );
-  expect(result).toMatchObject({ ok: true, value: false });
+  expect(result).toMatchObject({ ok: true, value: { failed: false } });
   expect(emitted.map((record) => record.status)).toEqual(["ok", "ok"]);
   expect(observed).toEqual([33554432]);
 });

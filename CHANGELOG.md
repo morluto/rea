@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report the saved snapshot path when a batch is cancelled after publication.
+
 - Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
 - Run real JVM source verification when its fixture, cleanup, complete Evidence, or Windows process ownership helper changes. [#740](https://github.com/morluto/rea/issues/740).

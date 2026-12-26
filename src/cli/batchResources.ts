@@ -15,9 +15,14 @@ export type OwnBatchResource = (
   close: () => Promise<void>,
 ) => void;
 
+export interface BatchCompletion {
+  readonly failed: boolean;
+  readonly publishedSnapshotPath?: string;
+}
+
 export const withBatchResources = async (
   signal: AbortSignal,
-  run: (own: OwnBatchResource) => Promise<boolean>,
+  run: (own: OwnBatchResource) => Promise<BatchCompletion>,
 ) => {
   const scope = new ArtifactResourceScope();
   const resources = scope.forCloseOwners();
@@ -48,7 +53,12 @@ export const withBatchResources = async (
       providerId: "rea-batch",
       operation: "batch",
       signal,
-      diagnostics: (failed) => ({ batch_failed: failed }),
+      diagnostics: ({ failed, publishedSnapshotPath }) => ({
+        batch_failed: failed,
+        ...(publishedSnapshotPath === undefined
+          ? {}
+          : { published_path: publishedSnapshotPath }),
+      }),
       close: async () => {
         try {
           await scope.close();
