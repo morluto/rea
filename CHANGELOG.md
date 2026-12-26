@@ -28,6 +28,8 @@
 
 - Report missing or invalid MCP tool output as `unreadable_output` with the tool name and a recovery action. [#18939](https://github.com/morluto/rea/issues/18939)
 
+- Add `views` to a custom MCP tool selection to page saved results without loading the entire application family. Existing packs keep the same tools. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
 
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
