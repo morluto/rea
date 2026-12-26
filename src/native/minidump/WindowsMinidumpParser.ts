@@ -1,5 +1,8 @@
 import { setImmediate } from "node:timers/promises";
-import { BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  BinaryReader,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import {
   decodeLimit,
   malformedInput,
@@ -320,13 +323,15 @@ export const parseWindowsMinidump = async (
       await tick(index);
       const at = memory64.offset + 16 + index * MEMORY_BYTES;
       const size = reader.word(at + 8, 64);
-      if (rva + size > BigInt(bytes.length))
+      const offset = safeUnsignedBinaryNumber(rva);
+      const length = safeUnsignedBinaryNumber(size);
+      if (offset === null || length === null)
         throw truncatedInput(
           FORMAT,
           `Memory64 range ${String(index)} is truncated or incomplete in the file.`,
           { offset: at },
         );
-      const content = { offset: Number(rva), bytes: Number(size) };
+      const content = require(offset, length, `Memory64 payload ${String(index)}`);
       memoryContents.push({ range: content, what: "memory64 content" });
       memory.push({
         source: "memory64-list",
