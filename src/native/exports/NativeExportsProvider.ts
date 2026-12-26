@@ -4,10 +4,13 @@ import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
   closeArtifactScope,
+  readAdmittedRange,
   withStableArtifactHandle,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
+  type StableArtifactFileSystem,
+  type StableArtifactHandle,
 } from "../../resources/index.js";
 import type { NativeExportsPort } from "../../ports/binaryDiagnostics/NativeExportsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -40,6 +43,11 @@ const HEADER_PREFIX_BYTES = 4096;
 export class NativeExportsProvider implements NativeExportsPort {
   readonly identity = NATIVE_EXPORTS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
+  readonly #fileSystem: StableArtifactFileSystem | undefined;
+
+  constructor(options?: { readonly fileSystem?: StableArtifactFileSystem }) {
+    this.#fileSystem = options?.fileSystem;
+  }
 
   close(): Promise<void> {
     return closeArtifactScope(
@@ -68,13 +76,29 @@ export class NativeExportsProvider implements NativeExportsPort {
             signal,
             resourceScope: this.#resources,
             retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
+            ...(this.#fileSystem === undefined
+              ? {}
+              : { fileSystem: this.#fileSystem }),
             onIdentity: (identity) => {
               snapshot = identity;
             },
           },
-          (handle) =>
-            parseNativeExportsFromHandle(
-              handle,
+          (handle) => {
+            const coveredHandle: StableArtifactHandle = {
+              ...handle,
+              readRange: (offset, length) =>
+                Number.isSafeInteger(offset) &&
+                Number.isSafeInteger(length) &&
+                offset >= 0 &&
+                length >= 0 &&
+                offset + length <= handle.prefix.length
+                  ? Promise.resolve(
+                      handle.prefix.subarray(offset, offset + length),
+                    )
+                  : readAdmittedRange("Native exports", handle, offset, length),
+            };
+            return parseNativeExportsFromHandle(
+              coveredHandle,
               { path: input.path, sha256: handle.sha256, bytes: handle.size },
               () => yieldArtifactRead(signal),
               {
@@ -83,7 +107,8 @@ export class NativeExportsProvider implements NativeExportsPort {
                 structureBytes:
                   input.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
               },
-            ),
+            );
+          },
         );
         assertArtifactReadActive(signal);
         return ok(report);
