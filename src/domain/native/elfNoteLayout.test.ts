@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readElfNoteHeader } from "./elfNoteLayout.js";
+import { readElfNoteFrame, readElfNoteHeader } from "./elfNoteLayout.js";
 
 it("keeps byte order and view offsets independent across repeated reads", () => {
   const backing = new Uint8Array(13);
@@ -52,7 +52,8 @@ it.each([false, true])(
       ).toEqual({
         ok: false,
         error: {
-          kind: "malformed",
+          kind: "truncated",
+          extent: { availableBytes: observed, requiredBytes: 12 },
           message: expect.stringContaining("truncated"),
         },
       });
@@ -74,9 +75,51 @@ it.each([false, true])(
     expect(readElfNoteHeader(table, littleEndian, 24)).toEqual({
       ok: false,
       error: {
-        kind: "malformed",
+        kind: "truncated",
+        extent: { availableBytes: 8, requiredBytes: 12 },
         message: expect.stringContaining("truncated"),
       },
     });
   },
 );
+
+it("distinguishes an invalid offset from an empty note at the end of the view", () => {
+  const bytes = Buffer.alloc(16);
+  for (const offset of [-1, 0.5, NaN, 17])
+    expect(readElfNoteHeader(bytes, true, offset)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed", message: expect.stringContaining("offset") },
+    });
+  expect(readElfNoteHeader(bytes, true, 16)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      extent: { availableBytes: 0, requiredBytes: 12 },
+    },
+  });
+});
+
+it("bounds the note header by both the table and its read window", () => {
+  const bytes = Buffer.alloc(32);
+  for (const remaining of [-1, 0.5, NaN])
+    expect(readElfNoteFrame(bytes, false, 4, remaining)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed", message: expect.stringContaining("length") },
+    });
+  for (const [offset, remaining, availableBytes] of [
+    [8, 9, 9],
+    [25, 30, 7],
+    [8, 0, 0],
+  ] as const)
+    expect(readElfNoteFrame(bytes, false, 4, remaining, offset)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: { availableBytes, requiredBytes: 12 },
+      },
+    });
+  expect(readElfNoteFrame(bytes, false, 4, 12, 8)).toMatchObject({
+    ok: true,
+    value: { next: 12, framing: "complete" },
+  });
+});
