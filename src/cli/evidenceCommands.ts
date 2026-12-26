@@ -15,6 +15,7 @@ import {
   compareEvidenceBundlesCommand,
   exportEvidenceBundleCommand,
   importEvidenceBundleCommand,
+  writeEvidenceReportCommand,
 } from "../application/EvidenceBundleCommands.js";
 import { clusterArtifactEvidenceCommand } from "../application/artifacts/ArtifactFamilyClusteringCommand.js";
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
@@ -26,6 +27,7 @@ import { logCliResult, cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
+import { shellQuote } from "../domain/desktop/shellQuote.js";
 
 export const registerEvidenceCommands = (
   cli: CliInstance,
@@ -141,6 +143,32 @@ export const registerEvidenceCommands = (
       });
     },
   );
+  registerCliCommand(cli, CLI_COMMANDS.evidenceReport, {
+    description:
+      "Write a Markdown report of an Evidence bundle for people to read: targets, findings by confidence, open questions and record summaries",
+    reportFormats: CLI_SINGLE_REPORT_FORMATS,
+    args: z.object({
+      source: localPathStringSchema.describe(
+        "Existing evidence bundle JSON path",
+      ),
+      output: localPathStringSchema.describe("Markdown report output path"),
+    }),
+    options: z.object({
+      overwrite: z.boolean().default(false).describe("Replace output file"),
+    }),
+    run: ({ args, options }) =>
+      withCommandCancellation((signal) =>
+        logCliResult(logger, "evidence-report", "Analysis failed", () =>
+          writeEvidenceReportCommand({
+            sourcePath: args.source,
+            outputPath: args.output,
+            overwrite: options.overwrite,
+            presentation: evidenceReportPresentation,
+            signal,
+          }),
+        ),
+      ),
+  });
   registerCliCommand(
     cli,
     CLI_COMMANDS.compare,
@@ -204,3 +232,14 @@ export const registerEvidenceCommands = (
     },
   );
 };
+
+const evidenceReportPresentation = (bundlePath: string) => ({
+  generatedBy: `rea ${CLI_COMMANDS.evidenceReport}`,
+  recordCommand: `rea ${CLI_COMMANDS.inspectEvidenceBundle} ${shellQuote(
+    JSON.stringify({
+      path: bundlePath,
+      detail: "records",
+      filters: { evidence_id: "<evidence ID>" },
+    }),
+  )} --json`,
+});
