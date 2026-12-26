@@ -436,7 +436,9 @@ const modules = {
     ({ options }) =>
       options.mavenGradleMetadata ?? createMavenGradleMetadataService(),
   ),
-  jvmDebugMetadata: service(() => createJvmDebugMetadataService()),
+  jvmDebugMetadata: service(({ environment }) =>
+    createJvmDebugMetadataService(environment),
+  ),
   modelArtifact: service(() => createModelArtifactService()),
   gpuCodeObjects: service(() => createGpuCodeObjectsService()),
   il2cppMetadata: service(

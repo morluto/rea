@@ -4,13 +4,13 @@ import type { JvmRequest } from "../domain/jvm/jvmAnalysis.js";
 import { createJvmAnalysisService } from "../application/ProviderOperationServices.js";
 import { createJvmAnalysisProvider } from "../composition/jvm.js";
 import { JVM_TOOL_CONTRACTS } from "../contracts/jvm/jvmToolContracts.js";
-import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import {
   analyzeWithService,
   bindProviderInspection,
+  inspectProviderPath,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -54,19 +54,6 @@ export const registerJvmCommands = (
         class_prefix: { name: "class-prefix" },
       },
     },
-    (input, { operation, signal, delivery }) => {
-      if (delivery === undefined)
-        throw new Error(`${operation} does not declare evidenceDelivery`);
-      const owned = run("decompile_jvm_artifact")();
-      return deliverCliAnalysisEvidence({
-        callerInputPath: input.path,
-        run: () => owned.inspect(input, { signal }),
-        service: owned,
-        providerId: "vineflower",
-        operation,
-        signal,
-        ...delivery,
-      });
-    },
+    inspectProviderPath(run("decompile_jvm_artifact"), "vineflower"),
   );
 };

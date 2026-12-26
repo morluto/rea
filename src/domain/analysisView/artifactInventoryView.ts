@@ -1,4 +1,5 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -263,6 +264,11 @@ interface InventorySource {
   byId?: ReadonlyMap<string, number>;
   byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
   counts?: InventoryCounts;
+  lastOrderedOccurrences?: {
+    readonly key: string;
+    readonly candidateIndices: readonly number[];
+    readonly total: number;
+  };
 }
 
 const checkedSources = new WeakMap<
@@ -583,26 +589,18 @@ function* projectArtifactInventoryViewSteps(
     return inventoryPage(fallback, matchingTotal);
   };
   if (view.collection === "occurrences") {
-    const rows = inventory.occurrences;
-    const { candidateIndices, matches } = yield* occurrenceSelectionSteps(
+    const selection = yield* occurrenceSelectionSteps(
       source,
       view,
       cooperative,
     );
-    if (cooperative) yield;
-    const total = candidateIndices?.length ?? rows.length;
-    const indices =
-      view.order_by === undefined
-        ? candidateIndices
-        : sizeOrder(rows, candidateIndices, view.order_by, total, view);
-    if (cooperative) yield;
     const { fields } = view;
     return yield* deliverRows(
-      rows,
+      inventory.occurrences,
       (row) => selectOccurrenceFields(row, fields),
-      indices,
-      matches,
-      view.order_by === undefined ? undefined : total,
+      selection.candidateIndices,
+      selection.matches,
+      selection.total,
     );
   }
   if (view.collection === "nodes") {
@@ -679,8 +677,9 @@ function* occurrenceSelectionSteps(
 ): Generator<
   void,
   {
-    readonly candidateIndices?: number[];
+    readonly candidateIndices?: readonly number[];
     readonly matches?: (row: ArtifactOccurrence) => boolean;
+    readonly total?: number;
   }
 > {
   const selectors = [
@@ -690,6 +689,57 @@ function* occurrenceSelectionSteps(
     view.artifact_kinds,
     view.path_globs,
   ];
+  const order = view.order_by;
+  const key =
+    order === undefined
+      ? undefined
+      : sha256Hex(JSON.stringify([selectors, order.field, order.direction]));
+  const cached = source.lastOrderedOccurrences;
+  if (
+    cached !== undefined &&
+    cached.key === key &&
+    (view.offset >= cached.total ||
+      cached.candidateIndices.length >=
+        Math.min(cached.total, view.offset + view.limit))
+  ) {
+    if (cooperative) yield;
+    return cached;
+  }
+  const selected = yield* matchingOccurrenceSteps(
+    source,
+    view,
+    selectors,
+    cooperative,
+  );
+  if (cooperative) yield;
+  if (order === undefined || key === undefined) return selected;
+  const rows = source.inventory.occurrences;
+  const total = selected.candidateIndices?.length ?? rows.length;
+  const candidateIndices = sizeOrder(
+    rows,
+    selected.candidateIndices,
+    order,
+    total,
+    view,
+  );
+  if (cooperative) yield;
+  const ranked = { key, candidateIndices, total };
+  source.lastOrderedOccurrences = ranked;
+  return ranked;
+}
+
+function* matchingOccurrenceSteps(
+  source: InventorySource,
+  view: OccurrenceView,
+  selectors: readonly (readonly string[] | undefined)[],
+  cooperative: boolean,
+): Generator<
+  void,
+  {
+    readonly candidateIndices?: number[];
+    readonly matches?: (row: ArtifactOccurrence) => boolean;
+  }
+> {
   if (selectors.every((selector) => selector === undefined)) return {};
   if (selectors.some((selector) => selector?.length === 0))
     return { candidateIndices: [] };
@@ -719,9 +769,20 @@ function* occurrenceSelectionSteps(
 }
 
 const indicesForValues = <Value>(
-  values: readonly Value[] | undefined,
+  values: readonly Value[],
   index: ReadonlyMap<Value, number | readonly number[]>,
-): number[] => [...new Set(values)].flatMap((value) => index.get(value) ?? []);
+): readonly number[] => {
+  const targets = new Set(values);
+  const indices: number[] = [];
+  for (const value of targets) {
+    const matches = index.get(value);
+    if (matches === undefined) continue;
+    if (typeof matches === "number") indices.push(matches);
+    else if (targets.size === 1) return matches;
+    else for (const ordinal of matches) indices.push(ordinal);
+  }
+  return indices;
+};
 
 const identityIndex = <Row>(
   rows: readonly Row[],
@@ -768,7 +829,7 @@ const indicesForOrderedValues = <Key extends string>(
 const exactCandidates = (
   source: InventorySource,
   view: OccurrenceView,
-): number[] | undefined => {
+): readonly number[] | undefined => {
   const rows = source.inventory.occurrences;
   if (view.occurrence_ids !== undefined) {
     source.byId ??= identityIndex(rows, (row) => row.occurrence_id);
