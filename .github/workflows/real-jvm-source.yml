@@ -8,6 +8,9 @@ on:
       - scripts/lib/mcp-verifier-results.mjs
       - scripts/lib/verifier-run.mjs
       - scripts/verify/jvm/**
+      - scripts/lib/complete-evidence.mjs
+      - scripts/lib/verifier-cleanup.mjs
+      - scripts/lib/verifier-fixture.mjs
       - src/jvm/**
       - src/domain/jvm/**
       - src/contracts/jvm/**
