@@ -1,104 +1,28 @@
 import { expect, it } from "vitest";
 
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import type { DebPackage } from "../../domain/deb/debPackage.js";
+import { inspectDebPackageInputSchema } from "../../domain/deb/debPackage.js";
 import { ok } from "../../domain/result.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import { DebPackageService } from "./DebPackageService.js";
+import { debPackageFixture } from "../../deb/DebPackage.fixture.js";
+import { parseDebPackage } from "../../deb/DebPackageParser.js";
+import { DEB_PACKAGE_PROVIDER_IDENTITY as identity } from "../../deb/DebPackageProviderIdentity.js";
 
-const identity = {
-  id: "rea-deb-package",
-  name: "Source-owned Debian package reader seam",
-  version: "1",
-};
-
-const report: DebPackage = {
-  artifact: {
-    path: "/artifacts/hello.deb",
-    sha256: "a".repeat(64),
-    bytes: 128,
-  },
-  ar: {
-    magic: "!<arch>\n",
-    format_version: "2.0",
-    members: [
-      {
-        name: "debian-binary",
-        role: "debian-binary",
-        size: 4,
-        offset: 8,
-        compression: null,
-      },
-    ],
-    extra_member_names: [],
-  },
-  control: {
-    package: "hello",
-    version: { raw: "1:2.03-1", epoch: 1, upstream: "2.03", revision: "1" },
-    architecture: "all",
-    maintainer: "Alice <alice@example.com>",
-    installed_size: 12,
-    section: "misc",
-    priority: "optional",
-    homepage: "https://example.invalid/hello",
-    description_summary: "greeting tool",
-    source: "hello",
-    multi_arch: "foreign",
-    essential: false,
-    relationships: {
-      depends: [
-        [
-          {
-            name: "libc6",
-            arch_qualifier: null,
-            operator: ">=",
-            version: "2.34",
-            arch_restriction: null,
-          },
-        ],
-      ],
-      pre_depends: null,
-      recommends: null,
-      suggests: null,
-      conflicts: null,
-      breaks: null,
-      replaces: null,
-      provides: null,
-      enhances: null,
-    },
-    conffiles: { present: true, count: 1 },
-    md5sums: { present: true, count: 1 },
-    maintainer_scripts: [
-      { name: "preinst", interpreter: "/bin/sh", bytes: 17 },
-    ],
-  },
-  data_entries: [],
-  md5sums_cross_check: {
-    listed: 1,
-    present: 1,
-    missing_from_inventory: 0,
-    missing_from_md5sums: 0,
-  },
-  issues: [],
-  coverage: {
-    status: "complete",
-    ar_members: 1,
-    control_entries: 1,
-    data_entries: 0,
-    examined_control_bytes: 64,
-    examined_data_bytes: 0,
-  },
-  limitations: [
-    "This workflow reads the .deb ar container and its control/data tars without installing the package or running maintainer scripts.",
-  ],
-};
+const path = "/artifacts/hello.deb";
+const bytes = debPackageFixture();
+const report = await parseDebPackage(
+  bytes,
+  { path, sha256: "a".repeat(64), bytes: bytes.length },
+  inspectDebPackageInputSchema.parse({ path }),
+);
 
 const serviceFor = (
   inspect: DebPackagePort["inspect"] = () => Promise.resolve(ok(report)),
 ) => new DebPackageService({ close: async () => {}, identity, inspect });
 
 it("records the selected artifact as observed Evidence", async () => {
-  const result = await serviceFor().inspect({ path: report.artifact.path });
+  const result = await serviceFor().inspect({ path });
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
@@ -106,23 +30,33 @@ it("records the selected artifact as observed Evidence", async () => {
     normalized_result: report,
   });
   expect(result.value.locations).toEqual([
-    { kind: "artifact-path", path: report.artifact.path },
+    { kind: "artifact-path", path },
     { kind: "file-offset-range", start: 0, end: report.artifact.bytes },
   ]);
-  expect(result.value.parameters).toEqual({ path: report.artifact.path });
+  expect(result.value.parameters).toEqual({ path });
 });
 
-it("records only the budgets the caller selected", async () => {
-  const result = await serviceFor().inspect({
-    path: report.artifact.path,
-    max_data_entries: 8,
-  });
-  if (!result.ok) throw result.error;
-  expect(result.value.parameters).toEqual({
-    path: report.artifact.path,
-    max_data_entries: 8,
-  });
-});
+it.each(
+  Object.entries({
+    max_file_bytes: bytes.length,
+    max_ar_members: report.coverage.ar_members,
+    max_control_entries: report.coverage.control_entries,
+    max_data_entries: report.coverage.data_entries,
+  }),
+)(
+  "records only the caller's %s and rejects excess usage",
+  async (name, limit) => {
+    const service = serviceFor();
+    const selected = { path, [name]: limit };
+    const result = await service.inspect({ ...selected });
+    if (!result.ok) throw result.error;
+    expect(result.value.parameters).toEqual(selected);
+    expect(await service.inspect({ path, [name]: limit - 1 })).toMatchObject({
+      ok: false,
+      error: expect.any(AnalysisOutputError),
+    });
+  },
+);
 
 it("preserves malformed provider output instead of relabeling it as a late abort", async () => {
   const controller = new AbortController();
@@ -133,10 +67,7 @@ it("preserves malformed provider output instead of relabeling it as a late abort
       artifact: { ...report.artifact, path: "/different.deb" },
     });
   });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
+  const result = await service.inspect({ path }, { signal: controller.signal });
   if (result.ok) throw new Error("Expected output failure");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
   expect(result.error.partialObservation).toBeUndefined();
