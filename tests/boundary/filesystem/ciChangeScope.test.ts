@@ -3211,6 +3211,24 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   ).toBe(false);
 });
 
+it.each([
+  ["src/windows/WindowsNativeLoader.ts", true],
+  ["src/windows/WindowsOwnedProcess.ts", true],
+  ["native/windows/src/process.cc", true],
+  ["src/windows/WindowsOwnedProcess.test.ts", false],
+] as const)(
+  "checks the JVM source workflow's Windows input %s",
+  async (file, selected) => {
+    const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+    const { pull_request } = z
+      .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+      .parse(workflow.on);
+    expect(pull_request.paths.some((path) => matchesGlob(file, path))).toBe(
+      selected,
+    );
+  },
+);
+
 it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
   const workflow = stepRuns.parse(
     await workflowFile("real-client-registration.yml"),
