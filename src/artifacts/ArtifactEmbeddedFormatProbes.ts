@@ -53,6 +53,7 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly denoStandalone?: DenoStandaloneProbe;
   readonly godotPck?: GodotPckLocation | null;
   readonly qtResources?: readonly QtResourceCollection[];
+  readonly qtResourceRecognitionFailure?: ArtifactReaderFailure;
   readonly nodeSea?: NodeSeaLocation | null;
   readonly nodeSeaRecognitionFailure?: ArtifactReaderFailure;
   readonly dotnetBundleHeaderOffset?: number | null;
@@ -87,6 +88,7 @@ export class ArtifactEmbeddedFormatProbes {
       const {
         bunStandalone: _bun,
         qtResources: _qt,
+        qtResourceRecognitionFailure: _qtLimit,
         nodeSea: _sea,
         nodeSeaRecognitionFailure: _seaLimit,
         ...facts
@@ -119,17 +121,32 @@ export class ArtifactEmbeddedFormatProbes {
   async qtResources(): Promise<readonly QtResourceCollection[]> {
     abortIfNeeded(this.signal);
     if (this.#facts.qtResources !== undefined) return this.#facts.qtResources;
-    const qtResources = await locateEmbeddedQtResources(
-      artifactFileByteSource(
-        this.source.handle,
-        this.source.initial.size,
+    try {
+      const qtResources = await locateEmbeddedQtResources(
+        artifactFileByteSource(
+          this.source.handle,
+          this.source.initial.size,
+          this.signal,
+        ),
+        this.limits.qt_rcc,
         this.signal,
-      ),
-      this.limits.qt_rcc,
-      this.signal,
-    );
-    this.#facts = { ...this.#facts, qtResources };
-    return qtResources;
+      );
+      this.#facts = { ...this.#facts, qtResources };
+      return qtResources;
+    } catch (cause: unknown) {
+      if (
+        !(cause instanceof ArtifactReaderFailure) ||
+        cause.readerLimit === undefined
+      )
+        throw cause;
+      abortIfNeeded(this.signal);
+      this.#facts = {
+        ...this.#facts,
+        qtResources: [],
+        qtResourceRecognitionFailure: cause,
+      };
+      return [];
+    }
   }
 
   async nodeSea(): Promise<NodeSeaLocation | undefined> {
@@ -259,7 +276,11 @@ export class ArtifactEmbeddedFormatProbes {
   }
 
   recognitionLimitations(): string[] {
-    const { bunStandalone, nodeSeaRecognitionFailure } = this.#facts;
+    const {
+      bunStandalone,
+      nodeSeaRecognitionFailure,
+      qtResourceRecognitionFailure,
+    } = this.#facts;
     return [
       ...(bunStandalone?.status === "limited"
         ? [
@@ -270,6 +291,11 @@ export class ArtifactEmbeddedFormatProbes {
         ? []
         : [
             `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
+          ]),
+      ...(qtResourceRecognitionFailure === undefined
+        ? []
+        : [
+            `Qt resource recognition remains unknown: ${qtResourceRecognitionFailure.message}`,
           ]),
     ];
   }

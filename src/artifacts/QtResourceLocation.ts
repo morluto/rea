@@ -25,10 +25,9 @@ const YIELD_BYTES = 16 * SCAN_CHUNK_BYTES;
 const TREE_WINDOW_BYTES = 64 * 1024;
 const MAXIMUM_GAP_BYTES = 63;
 const TABLE_ALIGNMENT = 16;
-const LONGEST_NAME_UNITS = 1024;
+const LONGEST_NAME_UNITS = 0xffff;
 const NAME_PREFIX_BYTES = 6;
 const LONGEST_NAME_BYTES = NAME_PREFIX_BYTES + LONGEST_NAME_UNITS * 2;
-const LAST_ENTRY_SEARCH_BYTES = 64 * 1024 * 1024;
 const ENTRY_PREFIX_BYTES = 10;
 const ROOT_BYTES = 14;
 const ROOT_ANCHOR_OFFSET = 5;
@@ -128,10 +127,16 @@ const locateNames = async (
     tree.start - windowStart,
   );
   const reader = new BinaryReader(before, false, "qt-rcc");
-  for (let gap = 0; gap <= MAXIMUM_GAP_BYTES; gap++) {
-    const end = before.length - gap;
-    if (!isZero(before.subarray(end))) break;
-    for (let units = 1; units <= LONGEST_NAME_UNITS; units++) {
+  let gaps = 0;
+  while (
+    gaps < MAXIMUM_GAP_BYTES &&
+    gaps < before.length &&
+    reader.u8(before.length - gaps - 1) === 0
+  )
+    gaps += 1;
+  for (let units = 1; units <= LONGEST_NAME_UNITS; units++) {
+    for (let gap = 0; gap <= gaps; gap++) {
+      const end = before.length - gap;
       const lastName = end - NAME_PREFIX_BYTES - units * 2;
       if (lastName < last) break;
       if (reader.u16(lastName) !== units) continue;
@@ -246,11 +251,7 @@ const dataBeforeNames = async (
   floor: number,
 ): Promise<number | null> => {
   const last = entries.at(-1)!.offset;
-  const lowest = Math.max(
-    floor + last,
-    names.start - LAST_ENTRY_SEARCH_BYTES,
-    0,
-  );
+  const lowest = floor + last;
   const found: number[] = [];
   const maximumGap = Math.min(MAXIMUM_GAP_BYTES, lowestBit(names.start) - 1);
   for (let end = names.start; end - 4 >= lowest;) {
@@ -262,7 +263,6 @@ const dataBeforeNames = async (
     );
     for (let offset = end - start - 4; offset >= 0; offset--) {
       const entry = start + offset;
-      if ((entry - last) % 4 !== 0) continue;
       const entryEnd = entry + 4 + reader.u32(offset);
       const gap = names.start - entryEnd;
       if (gap < 0 || gap > maximumGap) continue;
@@ -283,22 +283,27 @@ const dataBeforeNames = async (
   return aligned.length === 1 ? aligned[0]! : null;
 };
 
+interface SearchBudgets {
+  readonly directory: Budget;
+  readonly entries: Budget;
+}
+
 const treeAt = async (
   source: ByteSource,
   offset: number,
   nodeBytes: QtResourceNodeBytes,
-  maximumNodes: number,
+  entries: Budget,
 ): Promise<readonly QtResourceNode[] | undefined> => {
   let window = TREE_WINDOW_BYTES;
   for (;;) {
     const bytes = await readByteSourceSlice(source, offset, window);
-    const read = readQtResourceTree(bytes, nodeBytes, maximumNodes);
+    const read = readQtResourceTree(bytes, nodeBytes, entries.remaining);
     if (read.state === "limit")
       throw artifactReaderLimitFailure(
         "artifact_limits.qt_rcc.entry_count",
-        maximumNodes,
+        entries.maximum,
         "count",
-        { lowerBound: BigInt(maximumNodes) + 1n },
+        { lowerBound: BigInt(entries.maximum) + 1n },
         "capacity",
       );
     if (read.state === "tree") return read.nodes;
@@ -316,11 +321,10 @@ const collectionAt = async (
   source: ByteSource,
   offset: number,
   floor: number,
-  maximumNodes: number,
-  directory: Budget,
+  { directory, entries: entryBudget }: SearchBudgets,
 ): Promise<{ collection: QtResourceCollection; end: number } | undefined> => {
   for (const nodeBytes of QT_RESOURCE_NODE_BYTES) {
-    const nodes = await treeAt(source, offset, nodeBytes, maximumNodes);
+    const nodes = await treeAt(source, offset, nodeBytes, entryBudget);
     if (nodes === undefined) continue;
     const tree = { start: offset, end: offset + nodes.length * nodeBytes };
     const mark = directory.used;
@@ -333,6 +337,7 @@ const collectionAt = async (
     directory.restore(mark);
     if (names === undefined) continue;
     chargeDirectory(directory, tree.end - tree.start + names.end - names.start);
+    entryBudget.tryCharge(nodes.length);
     const entries = storedEntries(nodes);
     const dataOffset =
       entries[0]?.offset !== 0
@@ -382,7 +387,10 @@ export const locateEmbeddedQtResources = async (
   signal?: AbortSignal,
 ): Promise<readonly QtResourceCollection[]> => {
   const collections: QtResourceCollection[] = [];
-  const directory = new Budget(limits.directory_bytes);
+  const budgets = {
+    directory: new Budget(limits.directory_bytes),
+    entries: new Budget(limits.entry_count),
+  };
   const window = Buffer.alloc(
     Math.min(source.size, SCAN_CHUNK_BYTES + ROOT_BYTES - 1),
   );
@@ -402,13 +410,7 @@ export const locateEmbeddedQtResources = async (
     for (const index of rootOffsets(chunk)) {
       const offset = start + index;
       if (offset < floor) continue;
-      const found = await collectionAt(
-        source,
-        offset,
-        floor,
-        limits.entry_count,
-        directory,
-      );
+      const found = await collectionAt(source, offset, floor, budgets);
       assertArtifactReadActive(signal);
       if (found === undefined) continue;
       collections.push(found.collection);
