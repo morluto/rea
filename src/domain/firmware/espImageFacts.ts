@@ -31,6 +31,8 @@ import {
 } from "./espImageStructures.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
+const ESP32_RESERVED_HEADER_OFFSET = 19;
+const ESP32_RESERVED_HEADER_BYTES = 4;
 const SIGNATURE_SLOTS = 3;
 
 export interface EspImageSegment {
@@ -211,6 +213,17 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
       ),
     );
   const coverageAccumulator = imageCoverage(observed, limitations);
+  const reserved = observed.header.subarray(
+    ESP32_RESERVED_HEADER_OFFSET,
+    ESP32_RESERVED_HEADER_OFFSET + ESP32_RESERVED_HEADER_BYTES,
+  );
+  const firstNonzeroReserved = reserved.findIndex((byte) => byte !== 0);
+  if (firstNonzeroReserved >= 0) {
+    const offset = ESP32_RESERVED_HEADER_OFFSET + firstNonzeroReserved;
+    const detail = `The first nonzero reserved byte in the ESP image header is at file offset ${offsetText(offset)}.`;
+    limitations.push(detail);
+    coverageAccumulator.recordUnknown(detail);
+  }
   if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
   if (!imageComplete(observed))
     coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
@@ -225,7 +238,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   return {
     metadata: {
       kind: "esp-image",
-      header: headerFacts(observed.header),
+      header: headerFacts(observed.header, reserved),
       chip:
         chip === undefined
           ? null
@@ -334,7 +347,10 @@ const commonHeaderFacts = (
   entry_addr: u32(header, 4),
 });
 
-const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
+const headerFacts = (
+  header: Uint8Array,
+  reserved: Uint8Array,
+): EspImageMetadata["header"] => ({
   ...commonHeaderFacts(header),
   wp_pin: header[8] ?? 0,
   spi_pin_drv: hex(header.subarray(9, 12)),
@@ -342,7 +358,7 @@ const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
   min_chip_rev: header[14] ?? 0,
   min_chip_rev_full: u16(header, 15),
   max_chip_rev_full: u16(header, 17),
-  reserved: hex(header.subarray(19, 23)),
+  reserved: hex(reserved),
   hash_appended: header[23] === 1,
 });
 
