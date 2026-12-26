@@ -48,6 +48,7 @@ import {
   globalReferenceNamespace,
   isIntrinsicGlobalReference,
 } from "./javascriptSemanticGlobalReference.js";
+import { isImportMetaProperty } from "./javascriptStaticAnalysisHelpers.js";
 import { readSemanticRequireLoader } from "./javascriptSemanticRequireOriginSlot.js";
 import { semanticArrayIteratorPrototypePath } from "./javascriptSemanticArrayLayout.js";
 import {
@@ -1560,7 +1561,10 @@ export function* indexJavaScriptAmbientWritesSteps(
         retainSemanticAmbientEffect(state, "write", prototype, node);
     }
   }
-  const resolverReceivers: typeof escapes = [];
+  const resolverReceivers: {
+    effect: (typeof escapes)[number];
+    importMeta: boolean;
+  }[] = [];
   for (const effect of escapes) {
     yield;
     const { node, target } = effect;
@@ -1568,22 +1572,27 @@ export function* indexJavaScriptAmbientWritesSteps(
       t.isCallExpression(node) || t.isOptionalCallExpression(node)
         ? unwrapJavaScriptExpression(node.callee).node
         : undefined;
+    const importMeta = isImportMetaProperty(callee, "resolve");
     if (
       (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
       callee.object === target &&
-      t.isIdentifier(target, { name: "require" }) &&
-      isUnshadowedGlobal(target, state, "require") &&
-      semanticStaticPropertyKey(callee.property, callee.computed) === "resolve"
+      (importMeta ||
+        (t.isIdentifier(target, { name: "require" }) &&
+          isUnshadowedGlobal(target, state, "require") &&
+          semanticStaticPropertyKey(callee.property, callee.computed) ===
+            "resolve"))
     ) {
-      resolverReceivers.push(effect);
+      resolverReceivers.push({ effect, importMeta });
       continue;
     }
     retainEscapeEffect(effect);
   }
-  for (const effect of resolverReceivers) {
+  for (const { effect, importMeta } of resolverReceivers) {
     yield;
     const { node } = effect;
-    const selected = ["global", "require", "resolve"];
+    const selected = importMeta
+      ? ["import-meta", "resolve"]
+      : ["global", "require", "resolve"];
     const mayAffectResolver = (
       effects: typeof state.ambientWriteEffects,
       covered: boolean,
@@ -1609,7 +1618,8 @@ export function* indexJavaScriptAmbientWritesSteps(
         state.ambientEscapeEffects,
         state.ambientEscapes.covers(selected),
       ) &&
-      readSemanticRequireLoader(node, state, new Set()) === "commonjs-loader"
+      (importMeta ||
+        readSemanticRequireLoader(node, state, new Set()) === "commonjs-loader")
     )
       continue;
     retainEscapeEffect(effect);

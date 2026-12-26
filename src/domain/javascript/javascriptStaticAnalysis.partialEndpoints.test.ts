@@ -630,3 +630,18 @@ it("redacts a transport credential split after a mixed-separator authority", () 
     ),
   ]);
 });
+
+it("keeps a resolved EventSource URL when removing userinfo", () => {
+  expect(
+    endpoints(`
+      const target = "https://fixture:placeholder@api.example.test/events";
+      new EventSource(target);
+    `),
+  ).toEqual([
+    expectedNetworkEndpoint(
+      "https://api.example.test/events",
+      "call:EventSource",
+      undefined,
+    ),
+  ]);
+});

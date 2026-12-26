@@ -4,8 +4,10 @@ import {
 } from "./javascriptSemanticPrecision.js";
 import type {
   JavaScriptSemanticPrimitive,
+  JavaScriptSemanticProperty,
   JavaScriptSemanticValue,
 } from "./javascriptSemanticValueTypes.js";
+import { stripRecordedTransportUrlUserInfo } from "../recordedTransportUrl.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticPrimitiveKey } from "./javascriptSemanticProvenance.js";
 import {
@@ -67,3 +69,52 @@ export const semanticPrimitiveCandidates = (
     : value.status === "union"
       ? value.values
       : null;
+
+const hasUrlCredentials = (value: JavaScriptSemanticPrimitive): boolean =>
+  typeof value === "string" &&
+  stripRecordedTransportUrlUserInfo(value) !== value;
+
+const retainedContainers = new WeakMap<
+  JavaScriptSemanticValue,
+  JavaScriptSemanticValue
+>();
+
+export const semanticValueForEvidence = (
+  value: JavaScriptSemanticValue,
+): JavaScriptSemanticValue => {
+  if (value.status === "object" || value.status === "array") {
+    const cached = retainedContainers.get(value);
+    if (cached !== undefined) return cached;
+    const slots = value.status === "object" ? value.properties : value.items;
+    let changed: JavaScriptSemanticProperty[] | undefined;
+    for (const [index, slot] of slots.entries()) {
+      const retained = semanticValueForEvidence(slot.value);
+      if (retained === slot.value) continue;
+      changed ??= [...slots];
+      changed[index] = { ...slot, value: retained };
+    }
+    const retained =
+      changed === undefined
+        ? value
+        : value.status === "object"
+          ? { ...value, properties: changed }
+          : { ...value, items: changed };
+    retainedContainers.set(value, retained);
+    return retained;
+  }
+  if (
+    (value.status === "literal" && hasUrlCredentials(value.value)) ||
+    (value.status === "union" && value.values.some(hasUrlCredentials))
+  )
+    return {
+      status: "unknown",
+      reason: "URL credentials cannot be retained as exact literal evidence.",
+    };
+  return value;
+};
+
+export const semanticLiteralEvidence = (
+  literal: JavaScriptSemanticPrimitive,
+  precision: JavaScriptSemanticPrecision,
+): JavaScriptSemanticValue =>
+  semanticValueForEvidence(semanticPrimitiveSet([literal], precision));

@@ -25,6 +25,7 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { evaluateSemanticExpression } from "./javascriptSemanticValues.js";
+import { semanticValueForEvidence } from "./javascriptSemanticPrimitives.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import { semanticReturnCoverage } from "./javascriptSemanticCoverage.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
@@ -71,7 +72,9 @@ export const collectSemanticReturns = (
         value:
           expression.node === null
             ? { status: "unknown", reason: "Return has no value." }
-            : evaluateSemanticExpression(expression.node, state),
+            : semanticValueForEvidence(
+                evaluateSemanticExpression(expression.node, state),
+              ),
       });
     }
     return {

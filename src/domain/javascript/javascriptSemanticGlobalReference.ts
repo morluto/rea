@@ -6,6 +6,7 @@ import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.
 import { isImportMetaProperty } from "./javascriptStaticAnalysisHelpers.js";
 import {
   ambientPathMayHaveChanged,
+  ambientPathMayObserveAt,
   opaqueCodeMayChangeGlobalRead,
 } from "./javascriptSemanticEffectLog.js";
 
@@ -65,10 +66,14 @@ export const isIntrinsicGlobalReference = (
 export const isUnmodifiedImportMetaProperty = (
   node: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
-  property: "url" | "dirname" | "filename",
-): boolean =>
-  isImportMetaProperty(node, property) &&
-  !ambientPathMayHaveChanged(state, ["import-meta", property]);
+  property: "url" | "dirname" | "filename" | "resolve",
+): boolean => {
+  if (!node || !isImportMetaProperty(node, property)) return false;
+  const path = ["import-meta", property];
+  return property === "resolve"
+    ? !ambientPathMayObserveAt(state, node, path, "contents")
+    : !ambientPathMayHaveChanged(state, path);
+};
 
 export const isUnmodifiedImportMetaUrl = (
   node: t.Node | undefined,
