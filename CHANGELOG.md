@@ -1313,6 +1313,8 @@
 
 - Keep the website theme switch usable when a page has no theme-color metadata. [#21501](https://github.com/morluto/rea/pull/21501). Thanks @XiaoBinGan.
 
+- Report nonzero padding after known Android vbmeta descriptor fields while retaining the decoded values. [#24893](https://github.com/morluto/rea/pull/24893). Thanks @XiaoBinGan.
+
 - Recognize an Android vbmeta image cut inside its four-byte `AVB0` magic and report its header as truncated with the available and required byte counts. Thanks @Plastic-time.
 
 - Dismiss the website's language suggestion when another tab saves a choice and restore focus when needed. [#21433](https://github.com/morluto/rea/pull/21433). Thanks @2SinceJuly.
