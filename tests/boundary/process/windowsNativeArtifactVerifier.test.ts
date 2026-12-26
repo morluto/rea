@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import { parse } from "@babel/parser";
 import { expect } from "vitest";
 import {
@@ -166,6 +167,62 @@ const prepareVerifier = async (
 
 for (const mode of ["preinstall source", "packed source-free"] as const) {
   processTest(
+    `reports recovery and the filesystem cause for a missing addon from ${mode}`,
+    async ({ processes }) => {
+      const { run, manifestPath, manifest } = await prepareVerifier(
+        mode,
+        processes,
+      );
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      const missing = await run();
+      expect(missing.exitCode).not.toBe(0);
+      expect(missing.stdout).toBe("");
+      expect(missing.stderr).toContain(
+        `native/windows/build/${manifest.artifact}`,
+      );
+      expect(missing.stderr).toContain("npm run build:windows-native");
+      expect(missing.stderr).toContain("[cause]:");
+      expect(missing.stderr).toContain("code: 'ENOENT'");
+      expect(missing.stderr).toContain("syscall: 'open'");
+      expect(missing.stderr).toContain(
+        `path: ${inspect(join(dirname(manifestPath), manifest.artifact))}`,
+      );
+    },
+  );
+
+  processTest(
+    `preserves malformed manifest failures from ${mode}`,
+    async ({ processes }) => {
+      const { run, manifestPath } = await prepareVerifier(mode, processes);
+      await writeFile(manifestPath, "{");
+      const malformed = await run();
+      expect(malformed.exitCode).not.toBe(0);
+      expect(malformed.stdout).toBe("");
+      expect(malformed.stderr).toContain("SyntaxError:");
+      expect(malformed.stderr).not.toContain("npm run build:windows-native");
+      expect(malformed.stderr).not.toContain("[cause]:");
+    },
+  );
+
+  processTest.skipIf(process.platform === "freebsd")(
+    `preserves non-ENOENT read failures from ${mode}`,
+    async ({ processes }) => {
+      const { run, manifestPath, manifest } = await prepareVerifier(
+        mode,
+        processes,
+      );
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      await mkdir(join(dirname(manifestPath), manifest.artifact));
+      const unreadable = await run();
+      expect(unreadable.exitCode).not.toBe(0);
+      expect(unreadable.stdout).toBe("");
+      expect(unreadable.stderr).toContain("code: 'EISDIR'");
+      expect(unreadable.stderr).not.toContain("npm run build:windows-native");
+      expect(unreadable.stderr).not.toContain("[cause]:");
+    },
+  );
+
+  processTest(
     `compares a rebuilt addon with a separate release manifest from ${mode}`,
     async ({ processes }) => {
       const {
@@ -180,7 +237,13 @@ for (const mode of ["preinstall source", "packed source-free"] as const) {
       } = await prepareVerifier(mode, processes);
       const missing = await run();
       expect(missing.exitCode).not.toBe(0);
+      expect(missing.stdout).toBe("");
+      expect(missing.stderr).toContain("native/windows/build/manifest.json");
       expect(missing.stderr).toContain("npm run build:windows-native");
+      expect(missing.stderr).toContain("[cause]:");
+      expect(missing.stderr).toContain("code: 'ENOENT'");
+      expect(missing.stderr).toContain("syscall: 'open'");
+      expect(missing.stderr).toContain(`path: ${inspect(manifestPath)}`);
       await writeArtifact();
       const valid = await run();
       expect(valid.exitCode, valid.stderr).toBe(0);
