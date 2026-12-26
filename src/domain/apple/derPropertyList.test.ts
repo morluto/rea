@@ -40,15 +40,34 @@ it("requires minimal definite lengths at every level of a DER dictionary", () =>
   }
 });
 
-it("requires canonical BOOLEAN and minimal INTEGER encodings", () => {
-  for (const [raw, message] of [
-    [tlv(0x01, Uint8Array.of(1)), /BOOLEAN/u],
-    [tlv(0x02, Uint8Array.of(0x00, 0x01)), /INTEGER/u],
-    [tlv(0x02, Uint8Array.of(0xff, 0x80)), /INTEGER/u],
-  ] as const)
-    expect(() =>
-      decodeDerPropertyList(derDictionary({ value: { raw } })),
-    ).toThrow(message);
+it.each([
+  ["noncanonical true", 0x01, [0x01]],
+  ["extra boolean byte", 0x01, [0xff, 0xff]],
+  ["redundant positive sign", 0x02, [0x00, 0x7f]],
+  ["redundant negative sign", 0x02, [0xff, 0x80]],
+] as const)("points to the property with a %s", (_label, tag, content) => {
+  const raw = tlv(tag, Uint8Array.from(content));
+  const bytes = derDictionary({ value: { raw } });
+  expect(() => decodeDerPropertyList(bytes)).toThrowError(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "malformed",
+        format: "der-property-list",
+        offset: bytes.length - raw.length,
+      }),
+    }),
+  );
+});
+
+it("preserves required sign octets on either side of the signed byte range", () => {
+  expect(
+    decodeDerPropertyList(
+      derDictionary({
+        positive: { raw: tlv(0x02, Uint8Array.of(0x00, 0x80)) },
+        negative: { raw: tlv(0x02, Uint8Array.of(0xff, 0x7f)) },
+      }),
+    ),
+  ).toEqual({ positive: 128, negative: -129 });
 });
 
 it("decodes the value types a DER profile uses", () => {

@@ -1,4 +1,9 @@
-import { Asn1BerReader, type Asn1BerNode } from "../asn1Ber.js";
+import {
+  Asn1BerReader,
+  hasRedundantAsn1IntegerSign,
+  isCanonicalDerBoolean,
+  type Asn1BerNode,
+} from "../asn1Ber.js";
 import { decodeAsn1Time, isAsn1TimeTag } from "../asn1Time.js";
 import { bufferView } from "../binaryContainer.js";
 import { malformedInput, unsupportedInput } from "../parseFailure.js";
@@ -61,15 +66,8 @@ const dictionary = (node: Asn1BerNode): Record<string, unknown> => {
 
 const integer = (node: Asn1BerNode): number | bigint => {
   if (node.content.length === 0) throw malformed("INTEGER is empty", node);
-  if (node.content.length > 1) {
-    const first = node.content[0]!;
-    const second = node.content[1]!;
-    if (
-      (first === 0x00 && (second & 0x80) === 0) ||
-      (first === 0xff && (second & 0x80) !== 0)
-    )
-      throw malformed("INTEGER is not minimally encoded", node);
-  }
+  if (hasRedundantAsn1IntegerSign(node.content))
+    throw malformed("INTEGER is not minimally encoded", node);
   const value = BigInt.asIntN(
     node.content.length * 8,
     BigInt(`0x${node.content.toString("hex")}`),
@@ -87,10 +85,7 @@ const propertyListValue = (node: Asn1BerNode): unknown => {
   }
   switch (node.tag) {
     case TAG.boolean:
-      if (
-        node.content.length !== 1 ||
-        (node.content[0] !== 0 && node.content[0] !== 0xff)
-      )
+      if (!isCanonicalDerBoolean(node.content))
         throw malformed("BOOLEAN is not a canonical one-byte value", node);
       return node.content[0] !== 0;
     case TAG.integer:
