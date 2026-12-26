@@ -458,27 +458,24 @@ it("reads ESP8266 root metadata through the reader it names", async () => {
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
   const path = await writeImage(APP);
-  const reader = new EspImageArtifactReader(path);
-  try {
-    const [entry] = await collectEntries(reader);
-    if (entry === undefined) throw new Error("Missing segment");
-    await expect(
-      reader.open({ ...entry, declaredSize: 1 }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open({ ...entry, byteOffset: 0 }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open({ ...entry, adapterKey: "esp-image:segment:9" }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await writeFile(path, APP.subarray(0, 300));
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-    await reader.close();
-  }
+  const reader = closedAfterTest(new EspImageArtifactReader(path));
+  const [entry] = await collectEntries(reader);
+  if (entry === undefined) throw new Error("Missing segment");
+  await expect(
+    reader.open({ ...entry, declaredSize: 1 }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await expect(reader.open({ ...entry, byteOffset: 0 })).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  await expect(
+    reader.open({ ...entry, adapterKey: "esp-image:segment:9" }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await writeFile(path, APP.subarray(0, 300));
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  await reader.close();
+  await reader.close();
 });
 
 it("refuses to complete inventory closed after its final entry", async () => {

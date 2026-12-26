@@ -1,8 +1,9 @@
 # CLI and Evidence
 
 Use the CLI for a direct inspection or a script. It uses the same application
-workflows and evidence contracts as REA's MCP server. Each CLI invocation is a
-separate process; save results when you want to use them in a later command.
+workflows and evidence contracts as REA's MCP server. Each invocation starts a
+separate process. Use [batch](#run-several-calls-in-one-session) to share a
+session within one invocation. Save results for use in a later process.
 For a pinned, noninteractive workflow with retained reports, see
 [static analysis in GitHub Actions](../ci-analysis.md).
 
@@ -61,6 +62,57 @@ jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
 `command_ms` measures dispatch and result delivery. Unmeasured stages are
 omitted. Version-only reporting does not dispatch a command.
 
+## Run several calls in one session
+
+Use `rea batch` when several queries need the same open file or earlier Evidence.
+A single inspection usually starts faster as a direct CLI command. Batch loads
+the local tool registry once, then runs the calls in order. It opens no network
+listener.
+
+Save this array as `calls.json` to list unresolved questions and view the current
+session.
+
+```json
+[
+  { "id": "questions", "tool": "list_unknowns", "arguments": {} },
+  { "id": "session", "tool": "binary_session", "arguments": {} }
+]
+```
+
+```sh
+rea batch calls.json
+rea batch - --out results < calls.json
+```
+
+Use tool names and argument objects from the MCP contracts. The input is one
+JSON array, including when `-` reads stdin. For more than 8 MiB, use a file.
+Each ID must be a unique nonempty string or safe integer. The CLI checks the
+list structure and destination names before starting the session. Individual
+tools validate their own arguments when called.
+
+- `--target PATH` adds an initial `open_binary` call with the reserved ID
+  `batch-open`. Use `--provider ID` to choose a provider. Use `--snapshot PATH`
+  to save the [analysis snapshot](#save-and-reuse-analysis-snapshots) before
+  closing. Pick a new filename in an existing directory or in the directory
+  created by `--out`. Use a different name from every call result.
+- Stdout uses JSONL by default. `--jsonl` and `--format jsonl` make that choice
+  explicit. Each line carries `id`, `tool`, `status` and `duration_ms`. A successful
+  call includes its structured `result` once, plus any `_meta` and supplementary
+  `content`. A tool failure preserves the tool response under `result`. A request
+  failure carries `error`. Batch failures use `id: null` and `tool: "batch"`.
+- `--out DIR` writes one `<id>.json` file per call and never overwrites a file.
+  Use distinct portable filenames, even after ignoring case. Batch failures
+  still go to stdout. Remove other output controls such as `--json` and
+  `--filter-output`. To narrow the answer, select the appropriate arguments on
+  each call.
+- If you interrupt the batch with `SIGINT` or `SIGTERM`, check stderr for the
+  cancellation record. REA stops writing to stdout, which may end with a
+  partial line. Keep the complete records you already received.
+- The first failed call stops the batch unless you pass `--continue`. Either
+  way, a failure gives a nonzero exit status. `--timeout-ms N` limits each
+  request. The CLI waits for its handler to finish cleanup before moving on.
+  Check earlier records and any `published_path` before retrying a write.
+
 ## JSON Lines record output
 
 Use `--format jsonl` to write a collection one record per line. This example
@@ -80,6 +132,11 @@ such as `--filter-output normalized_result.rows`. Scalars, arbitrary nested
 arrays, and columnar results are
 refused with `invalid_request` (`invalid_input`) before writing rows.
 Use `--format json` for a complete report or scalar.
+
+For `compare-artifacts`, JSON Lines emits one record per change from
+`normalized_result.changes`. Use `--filter-output 'normalized_result.changes[0,20]'`
+to export the first 20 changes. The final metadata record preserves the
+comparison summary and Evidence references, even when there are no changes.
 
 A top-level array emits its elements in order, with no metadata. An object
 collection ends with a metadata record, even if empty. Here is an abbreviated
@@ -1095,140 +1152,63 @@ entry keep stdio.
 
 ## Serve an environment manifest
 
-`rea environment-serve <manifest.json> --evidence <capture.json>
-[--replay-only] [--host H] [--port N]` serves an environment manifest
-projected by `inspect-analysis-view` as an agent environment: an MCP server at
-`/mcp`, the environment card at `/.well-known/agent-env.json`, and a
-`/agentenv` data plane. The manifest's `parent_evidence_id` must equal the
-evidence file's `evidence_id`; otherwise the command refuses with
-`invalid_request` before binding. Before binding it derives the
-`environment-state` view of the capture with the manifest's `template_rules`,
-as `inspect-analysis-view` would, and serves from it: read tools whose views
-are state-backed answer from a live state, write tools are served only where
-the capture's later reads confirmed their effect, and
-`/agentenv` serves `data/reset`, `data/add` and `data/get`. When the state
-cannot be derived, or its catalog exceeds the discovery reservation, it logs a
-warning with the error code and message and serves replay; `--replay-only` serves replay without deriving. In replay every
-manifest tool replays the retained capture records it cites and `/agentenv`
-answers every method with JSON-RPC `-32601`. The stopped document's `state`
-member is `{"served": true, "evidence_id": …}`,
-`{"served": false, "reason": "replay-only"}` or
-`{"served": false, "reason": "unavailable", "code": …, "message": …}`; see
-[serve from the state](../agent-environments.md#serve-from-the-state).
-
 ```sh
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
 
-`--host` and `--port` resolve like `rea mcp --http`: flags, then `MCP_HOST` and
-`MCP_PORT`, then `127.0.0.1` and an ephemeral port. A non-loopback bind requires
-`MCP_ALLOWED_HOSTS` with the same hostname rules and Host/Origin gates as above.
-`environment-serve` uses this environment setting; `--allowed-hosts` belongs to
-`rea mcp --http`. For example:
+Use the Evidence file named by the manifest's `parent_evidence_id`. REA
+validates the pair before listening. It serves MCP at `/mcp`, a card at
+`/.well-known/agent-env.json`, and the data plane at `/agentenv`. It serves
+from derived state when available and falls back to replay with a warning.
+Use `--replay-only` to select replay. See
+[serve a manifest](../agent-environments.md#serve-a-manifest) and
+[state-backed serving](../agent-environments.md#serve-from-the-state).
 
-```sh
-MCP_ALLOWED_HOSTS=127.0.0.1,rea.lan rea environment-serve manifest.json --evidence capture.json --host 0.0.0.0
-```
-
-`ENVIRONMENT_NAME` renames
-the served environment; set but blank, it is refused as `configuration_invalid`
-like a blank `MCP_HOST`. The admitted client URL is written to stderr as one JSON log line
-(`"msg":"MCP transport listening"`). See
-[agent environments](../agent-environments.md) for what the state and replay
-return and do not establish.
+The default address is loopback with an ephemeral port. `--host` and
+`--port` override `MCP_HOST` and `MCP_PORT`. A non-loopback bind requires
+`MCP_ALLOWED_HOSTS`. Set `ENVIRONMENT_NAME` to rename the environment.
+Read the listening URL from the JSON log on stderr.
 
 ## Build an environment bundle
-
-`rea environment-build <capture> [dir] [--name <name>] [--template-rule <rule> ...]
-[--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>] [--dry-run]` builds the bundle
-`environment-export` writes from one recorded capture: a `.har` file, which it
-inspects as `inspect-web-network-capture` does, or capture Evidence JSON from
-`inspect-web-network-capture` (HAR) or `capture-browser-scenario`. It projects
-the environment manifest from the in-memory Evidence with the opt-in rules
-`after-uid-literal`, `opaque-token`, `sibling-variance` and `prefix-variance`
-unless `--template-rule` or `--format-rules-only` selects others, prepares the
-state, and writes the bundle; every file is byte-identical to the three-step
-path's when that path lists the same rules in the views' order and exports
-under the build's name. A loopback or IP-literal capture is named after its file unless `--name`
-is given. It prints one JSON report: the capture and manifest identities, the
-state, a `coverage` summary of which tools answer from the state, which replay
-and why each write is withheld with a hint, the files, warnings and the next
-command. `--dry-run` writes nothing and may omit the directory.
 
 ```sh
 rea environment-build grafana.har ./grafana --json
 ```
 
-See [agent environments](../agent-environments.md#build-a-bundle-in-one-step)
-for the report, the hints and what the bundle ships.
+Provide a HAR file or saved capture Evidence. REA derives the manifest and
+state and exports the bundle in one command. Use `--dry-run` to preview
+without writing. See the
+[bundle workflow](../agent-environments.md#build-a-bundle-in-one-step) for
+template rules, `--max-projection-bytes`, and the coverage report.
 
 ## Export an environment bundle
-
-`rea environment-export <manifest.json> --evidence <capture.json> <dir>
-[--package-tarball <path>] [--name <override>]` writes the same manifest and
-capture pair as a bundle folder the agentenv framework runs with
-`agent-env run <dir>`. It reads each file once, authenticates and cross-checks
-the pair with the same checks as `environment-serve`, checks the bundle name,
-then prepares the state under that name as the bundle's server will at startup
-to predict what the bundle serves (replay when the state is unavailable),
-copies the bytes it authenticated, refuses to write into a directory that
-exists and is not empty, and never overwrites a file.
 
 ```sh
 rea environment-export manifest.json --evidence capture.json ./grafana-example --json
 ```
 
-The folder holds a `README.md` with the bundle's provenance, an env folder
-`envs/<name>/` with a `Dockerfile` that installs this exact `rea-agents`
-version and serves the copied `manifest.json` and `evidence.json` (written
-with mode `0600` on POSIX; Windows retains inherited ACLs) with
-`environment-serve` (from the state by default), a Python verifier under
-`artifacts/check_<name>/` that checks the served tool count and one served
-answer, and the smoke task `tasks/smoke.json`. `--package-tarball` copies a packed `rea-agents`
-tarball into the env folder and installs it instead of the registry package,
-which is how the hosted lane proves a checkout rather than a release. `--name`
-replaces the manifest's kebab-case name as the env folder and env id; a device
-name Windows reserves (`con`, `nul`, `com1` and the like) is refused. The
-command prints one JSON document listing the written files with their sizes,
-the pinned package source, the served `tool_count`, and `state` in the shape
-of the serve command's stopped document. See
-[agent environments](../agent-environments.md#export-a-bundle) for the folder
-layout and what the smoke task checks.
+Export a previously derived manifest and its matching capture. Use a new or
+empty output directory. The report lists files, the pinned package source,
+and whether the bundle will serve from state. The
+[export guide](../agent-environments.md#export-a-bundle) explains the layout,
+`--package-tarball`, and the smoke task.
 
-`rea environment-export` prints the written files and exits `0` on success.
-Input-pair refusals, an occupied destination, a missing package tarball, and
-invalid labels fail before writing output. Host permission failures identify
-whether reading or writing was denied and retain the affected path.
-
-A failure during writing, before the bundle is published, attempts to remove
-the partial folder. When that removal is verified the destination can be
-retried; when it cannot be verified the error reports the incomplete cleanup,
-and the destination must be inspected before retrying because a non-empty
-destination is refused. When one file caused the failure, the diagnostic
-names that file. A folder-sync failure can report only its cause.
-
-If `details.partial_observation.kind` is `environment-bundle-publication`, the
-bundle was already published. Its `directory` and `files` record the committed
-output, even when a later identity check or cleanup failed. Inspect that bundle
-and resolve the reported failure before using or replacing it; the receipt is
-not an instruction to delete published output. Cleanup resources remain a
-separate obligation.
+If an error includes
+`details.partial_observation.kind: "environment-bundle-publication"`, inspect
+the published output at the reported `directory` before retrying. Resolve
+any reported cleanup first.
 
 ## Compare an environment with its application
-
-`rea environment-compare <manifest.json> --evidence <capture.json> --probe <probe.json> [--probe <probe.json> ...]`
-compares the environment the pair serves with probe captures of the application it came from. Each probe is capture
-Evidence of one call sequence recorded against the application after a reset; the environment's state is reset before
-each probe, every request to the application's origin is answered as the served environment answers it, and the
-answer is compared with the application's after ids are mapped and clocks and generated values are normalised. The command reads files only and
-makes no network call. It prints the report and exits `0`, or prints a structured `invalid_request` error and exits `1`
-for the same pair refusals as `environment-serve`, a probe that is not capture Evidence, or a browser probe captured
-without response bodies, or without the request bodies its writes need. See
-[agent environments](../agent-environments.md#measure-fidelity-against-the-application) for the report.
 
 ```sh
 rea environment-compare manifest.json --evidence capture.json --probe probe.json --json
 ```
+
+Compare the environment with saved probes of its source application. Repeat
+`--probe` for each capture. The comparison reads local files and needs the
+response bodies, plus request bodies for any writes. See
+[fidelity checks](../agent-environments.md#measure-fidelity-against-the-application)
+for probe preparation and report interpretation.
 
 ## Report version and runtime
 

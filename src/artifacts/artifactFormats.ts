@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
@@ -549,6 +550,17 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "renpy-archive": container("renpy-archive", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Ren'Py archive inventory reads version 2.0 and 3.0 indexes as pickle data without executing them and serves members stored as one byte range. Members split over several ranges or partly held in the index are listed without bytes, and compiled scripts are not decompiled.",
+    createReader: (path, options) =>
+      new RenpyArchiveArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   "anvil-region": container("anvil-region", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -802,6 +814,8 @@ const NON_ZIP_FORMATS = {
   }),
   "python-pyc": described("python-pyc", plain),
   "delphi-map": described("delphi-map", plain),
+  "maven-pom": described("maven-pom", plain),
+  "openapi-json": described("openapi-json", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", {
     ...headerOnly,
@@ -1018,16 +1032,20 @@ const NON_ZIP_FORMATS = {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
-    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic.`,
+    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic. Set artifact_limits.auditd_log.file_bytes to change the file-size allowance.`,
     createReader: (path, options) =>
-      new AuditdLogArtifactReader(path, sourceOf(options)),
+      new AuditdLogArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.auditd_log,
+      ),
   }),
   "kubernetes-audit-log": described("kubernetes-audit-log", {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
     readerLimitation:
-      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
+      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance and file_bytes to change the file-size allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
     createReader: (path, options) =>
       new KubernetesAuditLogArtifactReader(
         path,

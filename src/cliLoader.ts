@@ -1,4 +1,5 @@
 import {
+  isCliOutputSwitch,
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "./cliBuiltinArguments.js";
@@ -13,15 +14,6 @@ import {
 import { PRODUCT_IDENTITY } from "./identity.js";
 import type { CliResultOutput } from "./cli/cliResultOutput.js";
 import type { CliCompletionInput, CliInstance } from "./cli/types.js";
-
-const COMMAND_OUTPUT_FLAGS: ReadonlySet<string> = new Set([
-  "--json",
-  "--full-output",
-  "--token-count",
-  "--timings",
-  "--no-timings",
-  "--no-retain",
-]);
 
 const COMMAND_DISCOVERY_FLAGS: ReadonlySet<string> = new Set([
   "--help",
@@ -53,11 +45,7 @@ const selectCliRegistrations = (
     if (command.length === 0 && flags.size === 1 && flags.has("--version"))
       return [];
     for (const flag of flags)
-      if (
-        !COMMAND_OUTPUT_FLAGS.has(flag) &&
-        !COMMAND_DISCOVERY_FLAGS.has(flag) &&
-        !flag.startsWith("--timings=")
-      )
+      if (!isCliOutputSwitch(flag) && !COMMAND_DISCOVERY_FLAGS.has(flag))
         return undefined;
     name = command[0];
     needsIndex = flags.has("--llms") || flags.has("--llms-full");

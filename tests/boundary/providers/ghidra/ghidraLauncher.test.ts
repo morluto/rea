@@ -704,6 +704,39 @@ describe("Ghidra RISC-V load preparation arguments", () => {
   });
 });
 
+describe("Ghidra Xtensa hardware loops", () => {
+  it("connects loops after analysis and before the call0 prototype", () => {
+    const base = {
+      platform: "linux" as const,
+      ...importFiles,
+      targetPath: "/tmp/target",
+    };
+    const loops = "/package/bridge/ReaGhidraXtensaLoops.java";
+    expect(ghidraHeadlessArguments(base)).not.toContain(loops);
+    const arguments_ = ghidraHeadlessArguments({
+      ...base,
+      xtensaLoops: true,
+      xtensaCall0: true,
+    });
+    const at = arguments_.indexOf(loops);
+    expect(arguments_.slice(at - 1, at + 2)).toEqual([
+      "-postScript",
+      loops,
+      "loop-back-v1",
+    ]);
+    expect(at).toBeLessThan(
+      arguments_.indexOf("/package/bridge/ReaGhidraXtensaCall0.java"),
+    );
+    expect(
+      ghidraHeadlessArguments({
+        ...base,
+        xtensaLoops: true,
+        packedProgramPath: "/tmp/runtime/restored-program.gzf",
+      }),
+    ).not.toContain(loops);
+  });
+});
+
 describe("Ghidra configured import language and seeds", () => {
   const base = {
     platform: "darwin" as const,
@@ -1035,6 +1068,7 @@ describe("Ghidra existing project", () => {
       "existing_project_riscv_load_preparation",
     ],
     [{ xtensaCall0: true as const }, "existing_project_xtensa_call0"],
+    [{ xtensaLoops: true as const }, "existing_project_xtensa_loops"],
     [{ elfImageBase: "0" }, "existing_project_elf_image_base"],
     [{ seedPath: "/tmp/runtime/seeds/seeds.tsv" }, "existing_project_analysis"],
     [

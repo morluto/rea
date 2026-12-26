@@ -144,7 +144,11 @@ const memberFitsIndex = (
 };
 
 type WxapkgMemberExtentFailure<Member> =
-  | { readonly _tag: "TruncatedRows" }
+  | {
+      readonly _tag: "TruncatedRows";
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
   | { readonly _tag: "MemberOutsideDataRegion"; readonly member: Member }
   | { readonly _tag: "ConflictingMemberExtents" };
 
@@ -158,7 +162,15 @@ export const admitWxapkgMemberExtents = <
   const candidates = layouts.filter(
     (layout) => layout.tableBytes >= consumedRowBytes,
   );
-  if (candidates.length === 0) return err({ _tag: "TruncatedRows" });
+  if (candidates.length === 0)
+    return err({
+      _tag: "TruncatedRows",
+      availableBytes: layouts.reduce(
+        (max, layout) => Math.max(max, layout.tableBytes),
+        0,
+      ),
+      requiredBytes: consumedRowBytes,
+    });
   if (
     candidates.some((layout) =>
       members.every((member) => memberFitsIndex(layout, member)),

@@ -273,6 +273,14 @@ def index_guide(site, edition, path, main, indexes):
         if owners.setdefault(identifier, heading.parent) is not heading.parent:
             raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
         sections.setdefault(identifier, [label, quote(identifier, safe="")])
+    if parts in {("get-started",), ("faq",)}:
+        for summary in main.select("details[id] > summary:not([hidden], [hidden] *)"):
+            identifier = summary.parent["id"]
+            if not identifier or not (label := label_text(summary, visible_only=True)):
+                continue
+            if owners.setdefault(identifier, summary.parent) is not summary.parent:
+                raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
+            sections.setdefault(identifier, [label, quote(identifier, safe="")])
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": list(sections.values()),
     })

@@ -274,6 +274,7 @@ export const signedDataBlock = (options: {
   readonly certificates: readonly Uint8Array[];
   readonly signerInfos: readonly Uint8Array[];
   readonly contentType?: string;
+  readonly encapsulatedContentType?: Uint8Array;
   readonly encapsulatedContent?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
   readonly versionBytes?: Uint8Array;
@@ -289,7 +290,7 @@ export const signedDataBlock = (options: {
         tlv(0x31, tlv(0x30, options.digestAlgorithmOid ?? oid(OID_SHA256))),
         tlv(
           0x30,
-          oid("1.2.840.113549.1.7.1"),
+          options.encapsulatedContentType ?? oid("1.2.840.113549.1.7.1"),
           ...(options.encapsulatedContent === undefined
             ? []
             : [tlv(0xa0, options.encapsulatedContent)]),

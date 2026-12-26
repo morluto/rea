@@ -1,8 +1,4 @@
-import {
-  CliOutcome,
-  cliAnalysisFailure,
-  cliOutcomeFromResult,
-} from "../cliLogging.js";
+import { CliOutcome, cliAnalysisFailure } from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
@@ -219,18 +215,17 @@ const registerEvidenceJsonCommand = ({
       ...(omit === undefined ? {} : { omit }),
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (input, { signal, frame, cliOptions }) => {
-      const result = await runEvidenceInputCommand(
+    (input, context) =>
+      runEvidenceInputCommand(
         input,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup) => {
           const workflow = await loadWorkflow();
-          const selected = workflow(input, lookup, { signal });
+          const selected = workflow(input, lookup, { signal: context.signal });
           return selected.ok
             ? { ok: true, value: selected.value.evidence }
             : selected;
         },
-      );
-      return cliOutcomeFromResult(result, "Application workflow failed");
-    },
+        "Application workflow failed",
+      ),
   );

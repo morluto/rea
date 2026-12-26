@@ -432,32 +432,29 @@ describe("ESP flash layout coverage and selection", () => {
 describe("ESP flash layout reader identity", () => {
   it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
     const path = await writeDump(DUMP);
-    const reader = new EspFlashImageArtifactReader(path);
-    try {
-      const entry = (await collectEntries(reader)).find(
-        ({ path: name }) => name === "partitions/nvs.bin",
-      );
-      if (entry === undefined) throw new Error("Missing nvs partition");
-      await expect(
-        reader.open({ ...entry, declaredSize: 1 }),
-      ).rejects.toMatchObject({ reason: "integrity" });
-      await expect(
-        reader.open({ ...entry, byteOffset: 0 }),
-      ).rejects.toMatchObject({ reason: "integrity" });
-      await expect(
-        reader.open({
-          ...entry,
-          adapterKey: "esp-flash-image:partitions/x.bin",
-        }),
-      ).rejects.toMatchObject({ reason: "integrity" });
-      await writeFile(path, DUMP.subarray(0, 0x1_0000));
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        reason: "integrity",
-      });
-    } finally {
-      await reader.close();
-      await reader.close();
-    }
+    const reader = closedAfterTest(new EspFlashImageArtifactReader(path));
+    const entry = (await collectEntries(reader)).find(
+      ({ path: name }) => name === "partitions/nvs.bin",
+    );
+    if (entry === undefined) throw new Error("Missing nvs partition");
+    await expect(
+      reader.open({ ...entry, declaredSize: 1 }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.open({ ...entry, byteOffset: 0 }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.open({
+        ...entry,
+        adapterKey: "esp-flash-image:partitions/x.bin",
+      }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await writeFile(path, DUMP.subarray(0, 0x1_0000));
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      reason: "integrity",
+    });
+    await reader.close();
+    await reader.close();
   });
 
   it("opens a partition past the end as the empty range at the end of the file", async () => {

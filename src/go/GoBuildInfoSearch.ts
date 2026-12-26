@@ -1,6 +1,7 @@
 import type { FileMapping } from "../domain/virtualFileMapping.js";
 import {
   BinaryFormatFailure,
+  safeUnsignedBinaryNumber,
   mappedFileOffset,
   type BinaryContainer,
 } from "../domain/binaryContainer.js";
@@ -39,12 +40,26 @@ const buildInfoSectionRange = (
       offset: Number(offset),
       field: label,
     });
-  if (size > length - offset)
+  if (size > length - offset) {
+    const requiredBytes = safeUnsignedBinaryNumber(size);
     throw new BinaryFormatFailure(
       "truncated",
       `${label} range is outside the file`,
-      { format, offset: Number(offset), field: label },
+      {
+        format,
+        offset: Number(offset),
+        field: label,
+        ...(requiredBytes === null
+          ? {}
+          : {
+              extent: {
+                availableBytes: fileSize - Number(offset),
+                requiredBytes,
+              },
+            }),
+      },
     );
+  }
   return { address, offset: Number(offset), size: Number(size) };
 };
 

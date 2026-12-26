@@ -87,6 +87,7 @@ import {
   inspectGhidraPspExtension,
   type GhidraPspExtension,
 } from "./GhidraPspExtension.js";
+import { GHIDRA_XTENSA_LOOPS } from "./GhidraXtensaProfile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface GhidraLaunchSession {
@@ -287,6 +288,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly pspExtension?: GhidraPspExtension;
   readonly mipsSoftFloat?: true;
   readonly xtensaCall0?: true;
+  readonly xtensaLoops?: true;
   readonly elfImageBase?: string;
   readonly riscvCallingConvention?: GhidraRiscvCallingConvention;
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
@@ -530,6 +532,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.xtensaCall0 === undefined
           ? {}
           : { xtensaCall0: this.options.xtensaCall0 }),
+        ...(this.options.xtensaLoops === undefined
+          ? {}
+          : { xtensaLoops: this.options.xtensaLoops }),
         ...(this.options.riscvCallingConvention === undefined
           ? {}
           : {
@@ -943,6 +948,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly psp?: true;
   readonly mipsSoftFloat?: true;
   readonly xtensaCall0?: true;
+  readonly xtensaLoops?: true;
   readonly riscvCallingConvention?: GhidraRiscvCallingConvention;
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
   readonly dosMz?: true;
@@ -971,6 +977,7 @@ type ExistingProjectOptions = Pick<
   | "languageOverride"
   | "mipsSoftFloat"
   | "xtensaCall0"
+  | "xtensaLoops"
   | "riscvCallingConvention"
   | "riscvLoadPreparation"
   | "elfImageBase"
@@ -1012,6 +1019,8 @@ const validateExistingProjectOptions = (
       throw new GhidraAdmissionError("existing_project_riscv_load_preparation");
     if (options.xtensaCall0 === true)
       throw new GhidraAdmissionError("existing_project_xtensa_call0");
+    if (options.xtensaLoops === true)
+      throw new GhidraAdmissionError("existing_project_xtensa_loops");
     if (options.elfImageBase !== undefined)
       throw new GhidraAdmissionError("existing_project_elf_image_base");
     if (
@@ -1301,6 +1310,13 @@ export const ghidraHeadlessArguments = (
       ? [
           "-postScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.mipsSoftFloat),
+        ]
+      : []),
+    ...(options.xtensaLoops === true && options.packedProgramPath === undefined
+      ? [
+          "-postScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.xtensaLoops),
+          GHIDRA_XTENSA_LOOPS,
         ]
       : []),
     ...(options.xtensaCall0 === true && options.packedProgramPath === undefined

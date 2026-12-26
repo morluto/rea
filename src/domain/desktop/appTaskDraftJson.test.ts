@@ -93,6 +93,30 @@ describe("defaults for an added JSON record", () => {
 });
 
 describe("draftTaskFiles for a root JSON array of records", () => {
+  it("retains the original ID spelling and ignores unrelated words ending in id", () => {
+    const before = [
+      { paid: "yes", ID: "a", done: false },
+      { paid: "no", ID: "b", done: false },
+    ];
+    const after = [before[1]!, { ...before[0]!, done: true }];
+    const { suggested } = drafted(before, after);
+    expect(suggested).toEqual([expectedValueCheck("/[ID=a]/done", true)]);
+    expect(passing(after.toReversed(), suggested)).toEqual([true]);
+    expect(
+      pairRecordsById([{ paid: "yes", valid: "yes" }], []),
+    ).toBeUndefined();
+  });
+
+  it("keeps distinct id and ID fields when both are present", () => {
+    const before = [{ ID: "draft", id: "one", account_id: "old" }];
+    const after = [{ ID: "final", id: "one", account_id: "new" }];
+    const { suggested } = drafted(before, after);
+    expect(suggested).toEqual([
+      expectedValueCheck("/[id=one]/ID", "final"),
+      expectedValueCheck("/[id=one]/account_id", "new"),
+    ]);
+  });
+
   it("counts additions to a root array and guards edits to its named members", () => {
     const before = [
       { name: "one", done: false },
@@ -268,6 +292,18 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 });
 
 describe("draftTaskFiles generated record ids", () => {
+  it.each(["ID", "Uuid", "UID"])(
+    "accepts a new generated %s on the next save",
+    (field) => {
+      const notes = (id: string, title: string) => ({
+        notes: [{ [field]: id, data: { title } }],
+      });
+      const { suggested } = drafted({ notes: [] }, notes(GUNS[0], "Meeting"));
+      expect(passing(notes(SPQR[0], "Meeting"), suggested)).toEqual([true]);
+      expect(passing(notes(SPQR[0], "Other"), suggested)).toEqual([false]);
+    },
+  );
+
   it("checks an account reference while omitting only the chosen generated record id", () => {
     const oldId = "550e8400-e29b-41d4-a716-446655440000";
     const selected = "550e8400-e29b-41d4-a716-446655440001";

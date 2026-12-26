@@ -1,5 +1,5 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type {
@@ -110,18 +110,15 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
       throw denoFormatFailure("no Deno compile section");
     if ("failure" in probe) throw probe.failure;
     const location = probe.location;
+    const read = createExactArtifactRead(
+      this.format,
+      source.handle,
+      source.initial.size,
+      () => this.assertOpen(signal),
+    );
     const section = await parseDenoSection(
       location.length,
-      async (offset, length) => {
-        const bytes = await readFileHandleRange(
-          source.handle,
-          location.offset + offset,
-          length,
-          () => assertArtifactReadActive(signal),
-        );
-        assertArtifactReadActive(signal);
-        return bytes;
-      },
+      (offset, length) => read(location.offset + offset, length),
       signal,
       this.limits,
     );

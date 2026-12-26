@@ -6,6 +6,8 @@ import {
   Asn1BerFailure,
   Asn1BerReader,
   hasNonMinimalAsn1Length,
+  hasRedundantAsn1IntegerSign,
+  isCanonicalDerBoolean,
   readAsn1BerHeader,
   type Asn1BerHeader,
   type Asn1BerNode,
@@ -380,16 +382,6 @@ const parseDer = (
   }
 };
 
-const isNonMinimalInteger = (bytes: Uint8Array): boolean => {
-  if (bytes.length <= 1) return false;
-  const first = bytes[0] ?? 0;
-  const second = bytes[1] ?? 0;
-  return (
-    (first === 0x00 && (second & 0x80) === 0) ||
-    (first === 0xff && (second & 0x80) !== 0)
-  );
-};
-
 const noteStructure = (node: Asn1BerNode, notes: Notes, base: number): void => {
   const offset = base + node.start;
   if (node.lengthForm === "indefinite")
@@ -398,16 +390,18 @@ const noteStructure = (node: Asn1BerNode, notes: Notes, base: number): void => {
     notes.add(`Image4 value at offset ${offset} uses a non-minimal length.`);
   noteConstructedString(node, notes, offset);
   const universal = node.tagClass === "universal";
-  if (universal && node.tagNumber === UNIVERSAL.boolean && !node.constructed) {
-    const byte = node.content[0];
-    if (node.content.length !== 1 || (byte !== 0x00 && byte !== 0xff))
-      notes.add(`Image4 boolean at offset ${offset} is not canonical.`);
-  }
+  if (
+    universal &&
+    node.tagNumber === UNIVERSAL.boolean &&
+    !node.constructed &&
+    !isCanonicalDerBoolean(node.content)
+  )
+    notes.add(`Image4 boolean at offset ${offset} is not canonical.`);
   if (
     universal &&
     node.tagNumber === UNIVERSAL.integer &&
     !node.constructed &&
-    isNonMinimalInteger(node.content)
+    hasRedundantAsn1IntegerSign(node.content)
   )
     notes.add(`Image4 integer at offset ${offset} is not minimally encoded.`);
   for (const child of node.children) noteStructure(child, notes, base);

@@ -4,6 +4,8 @@ import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlEleme
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { sha256 as digestOf } from "../../tests/support/sha256.js";
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
@@ -1019,17 +1021,13 @@ it("reports a deep vsixmanifest as the XML element-depth ceiling", async () => {
       vsixmanifest: `<PackageManifest>${"<a>".repeat(nested)}x${"</a>".repeat(nested)}</PackageManifest>`,
     }),
   );
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({ path }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expectXmlElementDepthRefusal(result.error);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new VsixPackageProvider());
+  const result = await provider.inspect(
+    inspectVsixPackageInputSchema.parse({ path }),
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expectXmlElementDepthRefusal(result.error);
 });
 
 it("lists an oversize interesting member without a digest", async () => {

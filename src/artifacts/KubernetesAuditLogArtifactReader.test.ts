@@ -1467,3 +1467,34 @@ it("keeps kubernetesAuditLogMetadataSchema compatible with saved metadata lackin
   };
   expect(kubernetesAuditLogMetadataSchema.parse(legacy)).toEqual(legacy);
 });
+
+it("refuses a log above the selected file size and reads it at the measured size", async () => {
+  const text = `${auditEvent()}\n`;
+  const path = await writeLog("audit.log", text);
+  const size = Buffer.byteLength(text);
+  const inspect = async (file_bytes: number) => {
+    const reader = new KubernetesAuditLogArtifactReader(path, undefined, {
+      file_bytes,
+      line_bytes: 4 * 1024 * 1024,
+    });
+    try {
+      await collectEntriesWithCoverage(reader);
+      return reader.formatMetadata();
+    } finally {
+      await reader.close();
+    }
+  };
+  await expect(inspect(size - 1)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "file-size",
+    readerLimit: {
+      parameter: "artifact_limits.kubernetes_audit_log.file_bytes",
+      effective_value: size - 1,
+      required_value: size,
+      maximum: Number.MAX_SAFE_INTEGER,
+      applies_at: "next_operation",
+      can_increase: true,
+    },
+  });
+  expect(await inspect(size)).toMatchObject({ line_count: 1 });
+});

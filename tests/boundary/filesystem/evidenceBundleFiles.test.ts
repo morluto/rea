@@ -1108,7 +1108,9 @@ it.each([true, false])(
 );
 
 describe("evidence bundle filesystem adapter", () => {
-  it.skipIf(process.platform === "win32").each(["/", "/."])(
+  const suffixes = ["/", "/.", "/missing/.."];
+  if (process.platform === "win32") suffixes.push("\\", "\\.", "\\missing\\..");
+  it.each(suffixes)(
     "preserves the directory requirement of a missing output ending in %s",
     async (suffix) => {
       const directory = await createTestTempDirectory(
@@ -1117,9 +1119,31 @@ describe("evidence bundle filesystem adapter", () => {
       const selected = `${join(directory, "report.json")}${suffix}`;
       expect(await writeBundle(bundle(), selected, false)).toMatchObject({
         ok: false,
-        error: { _tag: "EvidenceFileError", reason: "not-file" },
+        error: {
+          _tag: "EvidenceFileError",
+          reason: "not-file",
+          path: selected,
+        },
       });
       expect(await readdir(directory)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "writes a literal trailing backslash on POSIX",
+    async () => {
+      const directory = await createTestTempDirectory(
+        "rea-evidence-backslash-",
+      );
+      const selected = join(directory, "report.json\\");
+      const value = bundle();
+      expect(await writeBundle(value, selected, false)).toMatchObject({
+        ok: true,
+        value: { path: selected },
+      });
+      expect(await readFile(selected, "utf8")).toBe(
+        serializeEvidenceBundle(value),
+      );
     },
   );
 

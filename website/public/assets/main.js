@@ -215,11 +215,16 @@ async function initializeWebsite() {
     window.addEventListener("hashchange", () =>
       revealTarget(window.location.hash),
     );
-    document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", (event) => {
-        if (isPlainFragmentClick(event)) revealTarget(link.hash);
-      });
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest("a[href]");
+      if (
+        link instanceof HTMLAnchorElement &&
+        isPlainFragmentClick(event, link)
+      )
+        revealTarget(link.hash);
     });
+
     revealTarget(window.location.hash);
   }
 
@@ -267,8 +272,7 @@ async function initializeWebsite() {
   return stars;
 }
 
-function isPlainFragmentClick(event) {
-  const link = event.currentTarget;
+function isPlainFragmentClick(event, link = event.currentTarget) {
   const target =
     link.getAttribute("target") ||
     document.querySelector("base[target]")?.target;

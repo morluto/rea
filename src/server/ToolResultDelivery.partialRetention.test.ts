@@ -58,37 +58,37 @@ it.each(["missing", "refused"] as const)(
   },
 );
 
-const deliver = async (recorded: ReturnType<typeof refusal>) => {
-  const result = await new ToolResultDelivery(
-    1024 * 1024,
-  ).toPartialErrorToolResult(primary(), false, (_record: Evidence) =>
-    err(recorded),
-  );
-  return (
-    result.structuredContent as { error: { details: Record<string, unknown> } }
-  ).error.details;
-};
+const unretained = { kind: "unretained-evidence", evidence } as const;
+const retained = {
+  kind: "retained-evidence",
+  evidence_id: evidence.evidence_id,
+} as const;
+const unknown = {
+  kind: "inline-evidence",
+  retention: "unknown",
+  evidence,
+} as const;
 
 it.each([
+  ["unretained", unretained, unretained],
+  ["already retained", retained, retained],
+  ["silent about retention", undefined, unknown],
   [
-    "unretained",
-    { kind: "unretained-evidence", evidence },
-    { kind: "unretained-evidence", evidence },
-  ],
-  [
-    "already retained",
-    { kind: "retained-evidence", evidence_id: evidence.evidence_id },
-    { kind: "retained-evidence", evidence_id: evidence.evidence_id },
-  ],
-  [
-    "silent about retention",
-    undefined,
-    { kind: "inline-evidence", retention: "unknown", evidence },
+    "named a different record",
+    { kind: "retained-evidence", evidence_id: "ev_other" },
+    unknown,
   ],
 ] as const)(
   "keeps the ledger's refusal with a completed partial observation (%s)",
   async (_case, fact, expected) => {
-    const details = await deliver(refusal(fact));
+    const result = await new ToolResultDelivery(
+      1024 * 1024,
+    ).toPartialErrorToolResult(primary(), false, () => err(refusal(fact)));
+    const details = (
+      result.structuredContent as {
+        error: { details: Record<string, unknown> };
+      }
+    ).error.details;
     expect(details.partial_observation).toEqual(expected);
     expect(details.retention_error).toMatchObject({
       code: "unreadable_output",
@@ -99,16 +99,6 @@ it.each([
     ).not.toHaveProperty("partial_observation");
   },
 );
-
-it("does not reference a retained record the ledger did not name", async () => {
-  const details = await deliver(
-    refusal({ kind: "retained-evidence", evidence_id: "ev_other" }),
-  );
-  expect(details.partial_observation).toMatchObject({
-    kind: "inline-evidence",
-    retention: "unknown",
-  });
-});
 
 const trackedInlineObservation = (bodyLength: number) => {
   let reads = 0;
@@ -133,40 +123,43 @@ const trackedInlineObservation = (bodyLength: number) => {
 };
 
 describe("error delivery omission worklist", () => {
-  it("does not measure omission candidates when the initial error fits", async () => {
-    const partial = trackedInlineObservation(64);
-    const completed = trackedInlineObservation(128);
+  const deliver = async (
+    budget: number,
+    details: Record<string, JsonValue>,
+  ) => {
     const result = await new ToolResultDelivery(
-      1024 * 1024,
+      budget,
     ).toDetailedErrorToolResult(
-      new AnalysisOutputError("observe", "fitting failure"),
-      {
-        partial_observation: partial.observation,
-        completed_observation: completed.observation,
-      },
+      new AnalysisOutputError("observe", "observation failure"),
+      details,
       false,
     );
     expect(result.content).toHaveLength(1);
+    return (
+      result.structuredContent as {
+        error: { details: Record<string, unknown> };
+      }
+    ).error.details;
+  };
+
+  it("does not measure omission candidates when the initial error fits", async () => {
+    const partial = trackedInlineObservation(64);
+    const completed = trackedInlineObservation(128);
+    await deliver(1024 * 1024, {
+      partial_observation: partial.observation,
+      completed_observation: completed.observation,
+    });
     expect(partial.reads()).toBe(1);
     expect(completed.reads()).toBe(1);
   });
 
   it("skips candidate sizing when an oversized error has a single unretained candidate", async () => {
     const partial = trackedInlineObservation(4096);
-    const result = await new ToolResultDelivery(4096).toDetailedErrorToolResult(
-      new AnalysisOutputError("observe", "oversized single-candidate failure"),
-      { partial_observation: partial.observation },
-      false,
-    );
-    expect(result.content).toHaveLength(1);
+    const details = await deliver(4096, {
+      partial_observation: partial.observation,
+    });
     expect(partial.reads()).toBe(1);
-    expect(
-      (
-        result.structuredContent as {
-          error: { details: Record<string, unknown> };
-        }
-      ).error.details,
-    ).toMatchObject({
+    expect(details).toMatchObject({
       partial_observation_omitted: {
         reason: "mcp-response-limit",
         retention: "unknown",
@@ -178,23 +171,12 @@ describe("error delivery omission worklist", () => {
   it("sizes multiple oversized candidates once and omits the largest first", async () => {
     const smaller = trackedInlineObservation(512);
     const larger = trackedInlineObservation(4096);
-    const result = await new ToolResultDelivery(4096).toDetailedErrorToolResult(
-      new AnalysisOutputError("observe", "oversized multi-candidate failure"),
-      {
-        partial_observation: smaller.observation,
-        completed_observation: larger.observation,
-      },
-      false,
-    );
-    expect(result.content).toHaveLength(1);
+    const details = await deliver(4096, {
+      partial_observation: smaller.observation,
+      completed_observation: larger.observation,
+    });
     expect(larger.reads()).toBe(2);
-    expect(
-      (
-        result.structuredContent as {
-          error: { details: Record<string, unknown> };
-        }
-      ).error.details,
-    ).toMatchObject({
+    expect(details).toMatchObject({
       partial_observation: {
         kind: "inline-evidence",
         retention: "unknown",
@@ -211,24 +193,13 @@ describe("error delivery omission worklist", () => {
   it("omits multiple oversized candidates across iterations without re-measuring sizes", async () => {
     const first = trackedInlineObservation(1600);
     const second = trackedInlineObservation(1800);
-    const result = await new ToolResultDelivery(3072).toDetailedErrorToolResult(
-      new AnalysisOutputError("observe", "multi-iteration failure"),
-      {
-        partial_observation: first.observation,
-        completed_observation: second.observation,
-      },
-      false,
-    );
-    expect(result.content).toHaveLength(1);
+    const details = await deliver(3072, {
+      partial_observation: first.observation,
+      completed_observation: second.observation,
+    });
     expect(first.reads()).toBe(3);
     expect(second.reads()).toBe(2);
-    expect(
-      (
-        result.structuredContent as {
-          error: { details: Record<string, unknown> };
-        }
-      ).error.details,
-    ).toMatchObject({
+    expect(details).toMatchObject({
       partial_observation_omitted: {
         reason: "mcp-response-limit",
         retention: "unknown",

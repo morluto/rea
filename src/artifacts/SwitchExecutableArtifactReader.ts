@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { Budget } from "../domain/budget.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import type { Budget } from "../domain/budget.js";
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
@@ -38,6 +37,7 @@ import {
   artifactParseFailure,
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
+  createArtifactExpansionBudget,
   malformedArtifactFor,
   truncatedArtifactFor,
   unsupportedArtifact,
@@ -223,9 +223,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const expansion = {
-      budget: new Budget(
-        this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
-      ),
+      budget: createArtifactExpansionBudget(fileSize, this.#expandedBytes),
       required: header.segments.reduce(
         (total, segment) =>
           segment.compression === "lz4" && !segment.truncated
@@ -339,10 +337,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
       );
-    for (const { offset, size } of header.nonzeroReservedHeaderRanges)
-      limitations.push(
-        `NSO reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
-      );
+    limitations.push(...reservedHeaderLimitations(header));
     const mod0Offset =
       textPrefix === undefined ? null : parseTextMod0Offset(textPrefix);
     return executableReport(header, entries, limitations, {
@@ -446,7 +441,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     const parsed = parseNroHeader(headerBytes, fileSize);
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
-    const limitations: string[] = [];
+    const limitations = reservedHeaderLimitations(header);
+    if (header.additionalHeaderOffset !== 0)
+      limitations.push(
+        `The NRO header records an additional header at byte offset ${String(header.additionalHeaderOffset)}; REA does not interpret it or any compression it describes.`,
+      );
     const entries: SwitchEntry[] = [];
     const add = (
       role: SwitchExecutableEntryMetadata["role"],
@@ -592,6 +591,12 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     });
   }
 }
+
+const reservedHeaderLimitations = (header: NsoHeader | NroHeader): string[] =>
+  header.nonzeroReservedHeaderRanges.map(
+    ({ offset, size }) =>
+      `${header.format.toUpperCase()} reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
+  );
 
 const executableReport = (
   header: NsoHeader | NroHeader,

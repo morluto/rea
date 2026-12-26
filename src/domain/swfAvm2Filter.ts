@@ -93,13 +93,12 @@ export class Avm2FilterScope {
   }
 
   #branch(op: number, input: AbcCursor) {
-    const branch = new AbcCursor(input.reader);
-    branch.offset = input.offset;
-    const delta = branch.signed24();
-    if (branch.offset + delta !== this.end - 1) return this.#decline();
+    const probe = new AbcCursor(input.reader);
+    probe.offset = input.offset;
+    if (probe.branchTarget() !== this.end - 1) return this.#decline();
     if (op !== 0x10) return false;
     if (this.locals.stackDepth) return this.#decline();
-    input.offset = branch.offset;
+    input.offset = probe.offset;
     this.#skipWrite = true;
     return true;
   }

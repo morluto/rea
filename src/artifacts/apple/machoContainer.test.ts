@@ -9,7 +9,7 @@ import {
 } from "./MachoImage.fixture.js";
 import { readMachoImage } from "../../domain/apple/machoLoadCommandReader.js";
 import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
-import { classifyArtifactBytes } from "../inventory/ArtifactGraphConstruction.js";
+import { classifyArtifactHeader } from "../inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
 import { isJvmClassFile } from "../../domain/java/jvmClassFile.js";
@@ -156,39 +156,32 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
   const header = readFatContainerHeader(bytes, bytes.length);
   if (header.state !== "parsed") throw new Error("Expected FAT header");
   const offset = header.slices[0]!.offset;
-  const unknown = new Map([
+  const unknownSlice = new Map([
     [offset, readMachoHeaderPrefixFacts(Buffer.alloc(0))],
   ]);
   expect(classifyFatContainerEvidence(header, bytes, new Map())).toEqual({
     state: "mach-o",
   });
-  expect(classifyFatContainerEvidence(header, bytes, unknown)).toEqual({
+  expect(classifyFatContainerEvidence(header, bytes, unknownSlice)).toEqual({
     state: "needs-slice-header",
     offsets: [offset],
   });
   const probe = createArtifactClassificationProbe();
   probe.write(bytes);
   const evidence = probe.finish(bytes.length);
-  expect(
-    classifyArtifactBytes(
-      {
-        ...evidence,
-        fatHeader: header,
-        fatSliceHeadersByOffset: new Map(),
-      },
+  const inventoryHeader = (fatSliceHeadersByOffset: typeof unknownSlice) =>
+    classifyArtifactHeader(
+      { ...evidence, fatHeader: header, fatSliceHeadersByOffset },
       bytes.length,
-    ),
-  ).toBe("mach-o-universal");
-  expect(
-    classifyArtifactBytes(
-      {
-        ...evidence,
-        fatHeader: header,
-        fatSliceHeadersByOffset: unknown,
-      },
-      bytes.length,
-    ),
-  ).toBe("unknown");
+    );
+  expect(inventoryHeader(new Map())).toEqual({
+    format: "mach-o-universal",
+    architecture: null,
+  });
+  expect(inventoryHeader(unknownSlice)).toEqual({
+    format: "unknown",
+    architecture: null,
+  });
   const native = parseExecutableHeader(
     bytes,
     "arm64",
@@ -196,7 +189,7 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
     undefined,
     {
       header,
-      sliceHeadersByOffset: unknown,
+      sliceHeadersByOffset: unknownSlice,
     },
   );
   expect(native).toEqual({

@@ -3,7 +3,10 @@ import {
   DEFAULT_ISO9660_READER_LIMITS,
   type ArtifactReaderLimitParameter,
 } from "../artifactReaderLimits.js";
-import { decodeIso9660RecordDate } from "./iso9660Dates.js";
+import {
+  createIso9660RecordingDateReader,
+  decodeIso9660RecordDate,
+} from "./iso9660Dates.js";
 import type { Result } from "../result.js";
 import {
   captureParseFailure,
@@ -183,12 +186,13 @@ export const iso9660DirectoryRecordAt = (
   at: number,
   base: number,
   limit: number,
-  fixedExtent?: {
-    readonly extent: number;
+  options?: {
+    readonly extent?: number;
     readonly identifierLength?: number;
+    readonly recordingDateAt?: (at: number) => string | null;
   },
 ): Iso9660DirectoryRecord => {
-  const length = fixedExtent?.extent ?? bytes[at] ?? 0;
+  const length = options?.extent ?? bytes[at] ?? 0;
   if (length < ISO9660_DIRECTORY_RECORD_HEADER_BYTES + 1)
     throw iso9660Malformed(
       `directory record length ${String(length)} is shorter than its fixed fields`,
@@ -201,7 +205,7 @@ export const iso9660DirectoryRecordAt = (
       base + at,
       "length",
     );
-  const identifierLength = fixedExtent?.identifierLength ?? bytes[at + 32] ?? 0;
+  const identifierLength = options?.identifierLength ?? bytes[at + 32] ?? 0;
   const padded = identifierLength % 2 === 0;
   const identifierEnd =
     at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + identifierLength;
@@ -273,7 +277,10 @@ export const iso9660DirectoryRecordAt = (
     dataLength: dataLength.value,
     dataLengthBigEndian:
       dataLength.copy === dataLength.value ? null : dataLength.copy,
-    recordingDate: decodeIso9660RecordDate(bytes, at + 18),
+    recordingDate:
+      options?.recordingDateAt === undefined
+        ? decodeIso9660RecordDate(bytes, at + 18)
+        : options.recordingDateAt(at + 18),
     flags,
     fileUnitSize,
     interleaveGapSize,
@@ -371,6 +378,7 @@ export function* parseIso9660DirectoryExtent(
   volume: Iso9660VolumeSetMember,
   links: Iso9660DirectoryLinks,
 ): Generator<Iso9660DirectoryStep> {
+  const options = { recordingDateAt: createIso9660RecordingDateReader(bytes) };
   let at = 0;
   let index = 0;
   while (at < bytes.length) {
@@ -400,7 +408,13 @@ export function* parseIso9660DirectoryExtent(
       continue;
     }
     charge();
-    const record = iso9660DirectoryRecordAt(bytes, at, base, sectorEnd);
+    const record = iso9660DirectoryRecordAt(
+      bytes,
+      at,
+      base,
+      sectorEnd,
+      options,
+    );
     if (
       index < ISO9660_MANDATORY_RECORDS &&
       (record.identifier.length !== 1 ||

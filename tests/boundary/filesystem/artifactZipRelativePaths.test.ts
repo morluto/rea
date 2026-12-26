@@ -37,7 +37,7 @@ it("retains distinct occurrences when ZIP paths normalize to the same child", as
     { source_path: undefined, limitations: [] },
   ]);
   expect(inventory.limitations).toContain(
-    "1 ZIP member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.",
+    `1 ZIP member name(s) have empty or "." folder segments, such as a leading ./, omitted from their logical paths; each occurrence's source_path keeps the recorded name.`,
   );
   expect(inventory.coverage.status).toBe("complete");
 });
@@ -94,6 +94,19 @@ it("rejects traversal after removing harmless leading current-directory prefixes
     message: 'Artifact path is not normalized: "../escape.txt"',
   });
 });
+
+it.each(["a/.", "a/./..//b", "a//../b", "//a/b"])(
+  "still rejects the ZIP file name %s",
+  async (name) => {
+    const root = await createTestTempDirectory("rea-zip-inner-traversal-");
+    const path = join(root, "inner.zip");
+    await writeOrderedZip(path, [name]);
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "path",
+    });
+  },
+);
 
 it("skips a POSIX root directory marker (/) and inventories the other members", async () => {
   const root = await createTestTempDirectory("rea-zip-posix-root-");
@@ -214,9 +227,34 @@ it("omits a current-directory prefix written with a backslash", async () => {
   ]);
   expect(limitations).toEqual([
     expect.stringContaining(
-      "1 ZIP member name(s) have a leading current-directory prefix (.\\) omitted",
+      `1 ZIP member name(s) have empty or "." folder segments, such as a leading .\\, omitted`,
     ),
     `1 ${BACKSLASH_LIMITATION}`,
+  ]);
+});
+
+it("drops empty and dot folders inside a ZIP member name", async () => {
+  const names = [
+    "src/./a.txt",
+    "src//b.txt",
+    ".//src/c.txt",
+    "src\\.\\\\d.txt",
+    "src/a.txt",
+  ];
+  const { members, limitations } = await memberPaths(await writeHostZip(names));
+  expect(
+    members.map(({ logical_path, source_path }) => [logical_path, source_path]),
+  ).toEqual([
+    ["src/a.txt", "src/./a.txt"],
+    ["src/a.txt", undefined],
+    ["src/b.txt", "src//b.txt"],
+    ["src/c.txt", ".//src/c.txt"],
+    ["src/d.txt", "src\\.\\\\d.txt"],
+  ]);
+  expect(limitations).toEqual([
+    expect.stringMatching(/^1 ZIP member name.*leading \.\\, omitted/u),
+    `1 ${BACKSLASH_LIMITATION}`,
+    expect.stringMatching(/^3 ZIP member name.*leading \.\/, omitted/u),
   ]);
 });
 
@@ -228,10 +266,10 @@ it("counts each recorded ZIP prefix once when both spellings lead to the same me
   ).toEqual(names.map((name) => ["sub/data.txt", name]));
   expect(limitations).toEqual([
     expect.stringContaining(
-      "1 ZIP member name(s) have a leading current-directory prefix (./) omitted",
+      `1 ZIP member name(s) have empty or "." folder segments, such as a leading ./, omitted`,
     ),
     expect.stringContaining(
-      "1 ZIP member name(s) have a leading current-directory prefix (.\\) omitted",
+      `1 ZIP member name(s) have empty or "." folder segments, such as a leading .\\, omitted`,
     ),
     `2 ${BACKSLASH_LIMITATION}`,
   ]);
@@ -243,7 +281,8 @@ it.each([
   { name: "a\\b.txt", host: FAT_HOST, file: "library.jar" },
   { name: "a/b\\c.txt", host: FAT_HOST, file: "mixed.zip" },
   { name: "..\\escape.txt", host: FAT_HOST, file: "traversal.zip" },
-  { name: "a\\.\\b.txt", host: FAT_HOST, file: "dot.zip" },
+  { name: "a\\.", host: FAT_HOST, file: "dot.zip" },
+  { name: ".\\\\C:\\x.txt", host: FAT_HOST, file: "drive.zip" },
   { name: "\\root.txt", host: FAT_HOST, file: "root.zip" },
 ])("keeps the backslash in $name of $file", async ({ name, host, file }) => {
   const { members, limitations } = await memberPaths(
@@ -273,7 +312,9 @@ it("counts only the prefix of a name that keeps its backslash", async () => {
       entry_kind: "file",
     },
   ]);
-  expect(limitations).toEqual([expect.stringMatching(/^1 ZIP .* prefix/u)]);
+  expect(limitations).toEqual([
+    expect.stringMatching(/^1 ZIP .* folder segments/u),
+  ]);
 });
 
 it("refuses a backslash name that needs a folder where a member is a file", async () => {

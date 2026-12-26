@@ -206,6 +206,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_mfc_classes"),
+    callerPathHelp(
+      "List the MFC runtime classes in a Windows program and where each one is serialized",
+      "Local x86, x64 or ARM64 PE image",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/mfcClasses.js")
+        ).createMfcClassesService(),
+      "rea-mfc-classes",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_macho_function_starts"),
     {
       description:
@@ -265,6 +281,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/provisioningProfile.js")
         ).createProvisioningProfileService(),
       "rea-provisioning-profile",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_privacy_manifests"),
+    callerPathHelp(
+      "Check an app's privacy manifests and compare them with the APIs its code imports",
+      "Local .app directory, IPA, or ZIP that holds an app",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/privacyManifest.js")
+        ).createPrivacyManifestService(),
+      "rea-privacy-manifest",
     ),
   );
   registerContractCommand(

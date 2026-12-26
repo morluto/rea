@@ -155,6 +155,13 @@ export default defineConfig({
     hookTimeout: TEST_DEADLINE_MS.source,
     expect: { poll: pollPolicy(TEST_DEADLINE_MS.source) },
     provide: { testDeadlineScale: DEADLINE_SCALE },
+    server: {
+      deps: {
+        external: [
+          /\/dist\/(?:cli|cli\/(?:argvParser|commandRegistry|coreBinaryCommands))\.js$/,
+        ],
+      },
+    },
     tags: [
       {
         name: "long-running",

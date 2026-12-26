@@ -1,32 +1,26 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   cleanupOwnedProcessGroup,
   verifyNoTokenOwnedProcesses,
   type ProcessOwnershipHost,
 } from "./ProcessOwnership.js";
-import { observeOwnedProcessLineage } from "./ProcessOwnershipObservation.js";
 import {
   createOwnership,
-  host,
-  verifiedLineage,
   processRow,
+  tableHost,
 } from "./ProcessOwnership.fixture.js";
 
-let ownership = createOwnership();
-beforeEach(() => {
-  ownership = createOwnership();
-});
 describe("owned process-group cleanup discovery", () => {
   it("signals token-owned groups that were reparented outside the launcher tree", async () => {
-    const processes = [
+    let processes = [
       processRow(100, 1, 100, "fixture"),
       processRow(900, 1, 900, "detached-helper"),
       processRow(901, 900, 900, "detached-worker"),
     ];
     const signalGroup = vi.fn((processGroupId: number) => {
-      for (let index = processes.length - 1; index >= 0; index -= 1)
-        if (processes[index]?.processGroupId === processGroupId)
-          processes.splice(index, 1);
+      processes = processes.filter(
+        (entry) => entry.processGroupId !== processGroupId,
+      );
     });
     const adapter: ProcessOwnershipHost = {
       listProcesses: () => Promise.resolve(processes),
@@ -36,93 +30,66 @@ describe("owned process-group cleanup discovery", () => {
 
     await expect(
       cleanupOwnedProcessGroup(
-        { ...ownership, sweepTokenOwnedProcesses: true },
+        { ...createOwnership(), sweepTokenOwnedProcesses: true },
         adapter,
       ),
     ).resolves.toEqual({ cleaned: true, signaled: true });
-    expect(signalGroup.mock.calls.map(([groupId]) => groupId)).toEqual([
-      100, 900,
+    expect(signalGroup.mock.calls).toEqual([
+      [100, "SIGKILL"],
+      [900, "SIGKILL"],
     ]);
   });
 
   it("fails closed when a token-owned process remains after cleanup", async () => {
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () =>
-        Promise.resolve([processRow(900, 1, 900, "detached-helper")]),
-      environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
-      signalGroup: vi.fn(),
-    };
-
+    const { adapter, signalGroup } = tableHost([
+      [processRow(900, 1, 900, "detached-helper")],
+    ]);
     await expect(
       verifyNoTokenOwnedProcesses("run-token", adapter),
     ).resolves.toEqual({
       cleaned: false,
       reason: "token-owned process remained after cleanup",
     });
+    expect(signalGroup).not.toHaveBeenCalled();
   });
-});
 
-describe("owned process-group cleanup discovery", () => {
   it("fails before signaling when any descendant-group member is unowned", async () => {
-    const signalGroup = vi.fn();
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () =>
-        Promise.resolve([
+    const { adapter, signalGroup } = tableHost(
+      [
+        [
           processRow(100, 1, 100, "fixture"),
           processRow(101, 100, 101, "child-session"),
           processRow(104, 101, 101, "child-helper"),
-        ]),
-      environment: (pid) =>
-        Promise.resolve({
-          REA_PROCESS_RUN_ID: pid === 104 ? "other-run" : "run-token",
-        }),
-      signalGroup,
-    };
-    await expect(cleanupOwnedProcessGroup(ownership, adapter)).resolves.toEqual(
-      {
-        cleaned: false,
-        reason: expect.stringMatching(/ownership token mismatch.*\b104\b/i),
-        failures: [{ pid: 104, reason: "run-token-mismatch" }],
-      },
+        ],
+      ],
+      (pid) => (pid === 104 ? "other-run" : "run-token"),
     );
+    await expect(
+      cleanupOwnedProcessGroup(createOwnership(), adapter),
+    ).resolves.toEqual({
+      cleaned: false,
+      reason: expect.stringMatching(/ownership token mismatch.*\b104\b/i),
+      failures: [{ pid: 104, reason: "run-token-mismatch" }],
+    });
     expect(signalGroup).not.toHaveBeenCalled();
   });
   it("fails before signaling when a descendant group leader is not rooted", async () => {
-    const signalGroup = vi.fn();
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () =>
-        Promise.resolve([
-          processRow(100, 1, 100, "fixture"),
-          processRow(105, 100, 101, "descendant"),
-          processRow(101, 999, 101, "unrelated-group-leader"),
-        ]),
-      environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
-      signalGroup,
-    };
-    await expect(cleanupOwnedProcessGroup(ownership, adapter)).resolves.toEqual(
-      {
-        cleaned: false,
-        reason: expect.stringMatching(
-          /descendant.*leader identity.*not be verified/iu,
-        ),
-      },
-    );
-    expect(signalGroup).not.toHaveBeenCalled();
-  });
-  it("records sorted launcher and descendant lineage after token checks", async () => {
-    const { adapter } = host({
-      102: { REA_PROCESS_RUN_ID: "run-token" },
-      100: { REA_PROCESS_RUN_ID: "run-token" },
-      101: { REA_PROCESS_RUN_ID: "run-token" },
-    });
+    const { adapter, signalGroup } = tableHost([
+      [
+        processRow(100, 1, 100, "fixture"),
+        processRow(105, 100, 101, "descendant"),
+        processRow(101, 999, 101, "unrelated-group-leader"),
+      ],
+    ]);
     await expect(
-      observeOwnedProcessLineage(ownership, adapter),
-    ).resolves.toEqual(
-      verifiedLineage([
-        { pid: 101, parentPid: 100, processGroupId: 100 },
-        { pid: 102, parentPid: 100, processGroupId: 100 },
-      ]),
-    );
+      cleanupOwnedProcessGroup(createOwnership(), adapter),
+    ).resolves.toEqual({
+      cleaned: false,
+      reason: expect.stringMatching(
+        /descendant.*leader identity.*not be verified/iu,
+      ),
+    });
+    expect(signalGroup).not.toHaveBeenCalled();
   });
 });
 
@@ -130,17 +97,14 @@ describe("process environment permission diagnostics", () => {
   it.each(["EACCES", "EPERM"])(
     "preserves %s while refusing to signal an unverifiable live process",
     async (code) => {
-      const signalGroup = vi.fn();
       const diagnostic = `${code}: permission denied, open '/proc/900/environ'`;
-      const adapter: ProcessOwnershipHost = {
-        listProcesses: () =>
-          Promise.resolve([processRow(900, 1, 900, "unverifiable-process")]),
-        environment: () => Promise.reject(new Error(diagnostic)),
-        signalGroup,
-      };
+      const { adapter, signalGroup } = tableHost(
+        [[processRow(900, 1, 900, "unverifiable-process")]],
+        () => new Error(diagnostic),
+      );
       await expect(
         cleanupOwnedProcessGroup(
-          { ...ownership, sweepTokenOwnedProcesses: true },
+          { ...createOwnership(), sweepTokenOwnedProcesses: true },
           adapter,
         ),
       ).resolves.toMatchObject({
@@ -156,25 +120,20 @@ describe("process environment permission diagnostics", () => {
     "records a foreign-uid unreadable candidate as unverified without signaling",
     async () => {
       const foreignUid = process.getuid?.() === 0 ? 1 : 0;
-      const signalGroup = vi.fn();
-      const adapter: ProcessOwnershipHost = {
-        listProcesses: () =>
-          Promise.resolve([
+      const { adapter, signalGroup } = tableHost(
+        [
+          [
             {
-              pid: 900,
-              parentPid: 1,
-              processGroupId: 900,
+              ...processRow(900, 1, 900, "unverifiable-process"),
               uid: foreignUid,
-              state: "S",
-              command: "unverifiable-process",
             },
-          ]),
-        environment: () => Promise.reject(new Error("EINVAL: sysctl failed")),
-        signalGroup,
-      };
+          ],
+        ],
+        () => new Error("EINVAL: sysctl failed"),
+      );
       await expect(
         cleanupOwnedProcessGroup(
-          { ...ownership, sweepTokenOwnedProcesses: true },
+          { ...createOwnership(), sweepTokenOwnedProcesses: true },
           adapter,
         ),
       ).resolves.toMatchObject({

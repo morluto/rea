@@ -22,9 +22,7 @@ const connect = async (
   });
   const { call, reply } = await listedEvidenceCaller(client);
   const page = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   return { call, reply, page };

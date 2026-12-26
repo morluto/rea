@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,9 +9,7 @@ import {
 } from "../../../scripts/lib/swf-preview.mjs";
 import { swfMovie } from "../../fixtures/swfMovie.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const sha256 = (bytes: Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
+import { sha256 } from "../../support/sha256.js";
 
 const playback = async () => {
   const root = await createTestTempDirectory("rea-swf-playback-");
@@ -166,6 +163,35 @@ it("discards the frame if cancellation arrives while closing the browser", async
   };
   await expect(run()).rejects.toThrow("during shutdown");
   expect(steps.at(-1)).toBe("closed");
+  expect(await readdir(root)).toEqual([]);
+});
+
+it("waits for the shutdown started by cancellation during capture", async () => {
+  const { run, controller, page, browser, root } = await playback();
+  const cancelled = new Error("cancelled");
+  const shutdown = new Error("shutdown failed");
+  browser.close = vi.fn(async () => {
+    throw shutdown;
+  });
+  page.screenshot = async () => {
+    controller.abort(cancelled);
+    expect(browser.close).toHaveBeenCalledOnce();
+    return Buffer.alloc(0);
+  };
+  await expect(run()).rejects.toMatchObject({
+    errors: [cancelled, shutdown],
+  });
+  expect(browser.close).toHaveBeenCalledOnce();
+  expect(await readdir(root)).toEqual([]);
+});
+
+it("rejects a captured frame when only browser shutdown fails", async () => {
+  const { run, browser, root } = await playback();
+  const shutdown = new Error("shutdown failed");
+  browser.close = async () => {
+    throw shutdown;
+  };
+  await expect(run()).rejects.toBe(shutdown);
   expect(await readdir(root)).toEqual([]);
 });
 

@@ -56,9 +56,9 @@ import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysis
 import {
   AGENT_RESULT_BUDGET_SETTING,
   agentBudgetDelivery,
-  budgetedSummaryBytes,
+  budgetedSummaryBytesSteps,
   currentAgentResultBudget,
-  failureEnvelopeBytes,
+  failureEnvelope,
   PARTIAL_OBSERVATION_DELIVERY,
   type AgentBudgetDelivery,
 } from "../domain/agentResultBudget.js";
@@ -78,6 +78,7 @@ import {
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 
 export const mcpResponseOverflowProjection = (input: {
   readonly completed: boolean;
@@ -265,26 +266,44 @@ type EvidenceSummarizer = (
   evidence: Evidence,
 ) => Result<Evidence, AnalysisError>;
 
+interface DeliveryOptions {
+  readonly nativeContinuation?:
+    | ((
+        evidence: Evidence,
+        selected?: JsonValue,
+        viewSource?: JsonValue,
+      ) => Readonly<Record<string, JsonValue>>)
+    | undefined;
+  readonly channel?: "mcp" | "local";
+  readonly noTargetRecovery?: string;
+  readonly retainedRecoveryTools?: RetainedRecoveryTools;
+  readonly agentBudgetSeed?: string | undefined;
+  readonly summarizeEvidence?: EvidenceSummarizer | undefined;
+}
+
+const structuredResult = (
+  value: JsonValue,
+  content: CallToolResult["content"],
+  targetContent: boolean,
+): CallToolResult => ({
+  content,
+  structuredContent: value,
+  ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
+});
+
 export class ToolResultDelivery {
   readonly maximumResponseBytes: number;
   readonly resultBudgetBytes: number;
   readonly canPageRetainedEvidence: boolean;
+  private readonly retainedRecoveryTools: RetainedRecoveryTools;
+  private readonly options: DeliveryOptions;
   private readonly resolveEvidenceSummary: (
     fallback?: EvidenceSummarizer,
   ) => EvidenceSummarizer | undefined;
 
-  constructor(
-    maximumResponseBytes: number,
-    private readonly nativeContinuation: (
-      evidence: Evidence,
-      selected?: JsonValue,
-      viewSource?: JsonValue,
-    ) => Readonly<Record<string, JsonValue>> = () => ({}),
-    private readonly noTargetRecovery?: string,
-    readonly agentBudgetSeed?: string,
-    summarizeEvidence?: EvidenceSummarizer,
-    private readonly retainedRecoveryTools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
-  ) {
+  constructor(maximumResponseBytes: number, options: DeliveryOptions = {}) {
+    const { summarizeEvidence, ...policy } = options;
+    this.options = Object.freeze(policy);
     let selectedSummary = summarizeEvidence;
     this.resolveEvidenceSummary = (fallback) => {
       selectedSummary ??= fallback;
@@ -292,32 +311,35 @@ export class ToolResultDelivery {
     };
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
+    this.retainedRecoveryTools =
+      options.retainedRecoveryTools ?? DEFAULT_RETAINED_RECOVERY_TOOLS;
     this.canPageRetainedEvidence = canPageRetainedEvidence(
-      retainedRecoveryTools,
+      this.retainedRecoveryTools,
     );
     Object.freeze(this);
   }
 
+  get agentBudgetSeed(): string | undefined {
+    return this.options.agentBudgetSeed;
+  }
+
   withNoTargetRecovery(recovery: string): ToolResultDelivery {
-    return new ToolResultDelivery(
-      this.maximumResponseBytes,
-      this.nativeContinuation,
-      recovery,
-      this.agentBudgetSeed,
-      this.resolveEvidenceSummary(),
-      this.retainedRecoveryTools,
-    );
+    return new ToolResultDelivery(this.maximumResponseBytes, {
+      ...this.options,
+      noTargetRecovery: recovery,
+      summarizeEvidence: this.resolveEvidenceSummary(),
+    });
   }
 
   withRetainedRecoveryTools(tools: RetainedRecoveryTools): ToolResultDelivery {
-    return new ToolResultDelivery(
-      this.maximumResponseBytes,
-      tools.page ? this.nativeContinuation : undefined,
-      this.noTargetRecovery,
-      this.agentBudgetSeed,
-      this.resolveEvidenceSummary(),
-      tools,
-    );
+    return new ToolResultDelivery(this.maximumResponseBytes, {
+      ...this.options,
+      nativeContinuation: tools.page
+        ? this.options.nativeContinuation
+        : undefined,
+      retainedRecoveryTools: tools,
+      summarizeEvidence: this.resolveEvidenceSummary(),
+    });
   }
 
   withMaximumInputElements(maximumInputElements: number): ToolResultDelivery {
@@ -333,7 +355,7 @@ export class ToolResultDelivery {
     viewSource?: JsonValue,
   ): Readonly<Record<string, JsonValue>> {
     const { continuation, fallback_continuation, ...facts } =
-      this.nativeContinuation(evidence, selected, viewSource);
+      this.options.nativeContinuation?.(evidence, selected, viewSource) ?? {};
     const fits = (candidate: JsonValue | undefined) =>
       isRecord(candidate) &&
       isRecord(candidate.arguments) &&
@@ -416,6 +438,7 @@ export class ToolResultDelivery {
       ...(forwarded as CallToolResult["content"]),
     ];
     const combined = { ...delivered, content };
+    if (this.options.channel === "local") return combined;
     const measured = measureMcpResultWithinBudget(
       combined,
       this.resultBudgetBytes,
@@ -522,7 +545,7 @@ export class ToolResultDelivery {
     recorded: Result<unknown, AnalysisError> | undefined,
     viewSource?: JsonValue | (() => JsonValue | undefined),
   ): Promise<CallToolResult> {
-    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    const refusal = this.deliveryRefusal(contract, recorded);
     if (refusal !== undefined) return refusal;
     const recovery = (): OverflowRecovery => {
       const resolvedViewSource =
@@ -649,7 +672,7 @@ export class ToolResultDelivery {
         contract.returnsTargetContent,
       );
     }
-    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    const refusal = this.deliveryRefusal(contract, recorded);
     if (refusal !== undefined) return refusal;
     return this.successResult(
       view,
@@ -668,9 +691,9 @@ export class ToolResultDelivery {
     );
   }
 
-  private evidenceDeliveryRefusal(
+  private deliveryRefusal(
     contract: ToolContract,
-    recorded: Result<unknown, AnalysisError> | undefined,
+    recorded?: Result<unknown, AnalysisError> | undefined,
   ): Promise<CallToolResult> | undefined {
     if (recorded !== undefined && !recorded.ok)
       return this.toErrorToolResult(
@@ -742,13 +765,13 @@ export class ToolResultDelivery {
         : { ...base, details: { ...base.details, ...details } };
     if (
       error instanceof NoBinaryOpenError &&
-      this.noTargetRecovery !== undefined
+      this.options.noTargetRecovery !== undefined
     )
       return this.projectedErrorResult(
         {
           ...projected,
-          message: this.noTargetRecovery,
-          remediation: { action: this.noTargetRecovery },
+          message: this.options.noTargetRecovery,
+          remediation: { action: this.options.noTargetRecovery },
         },
         targetContent,
       );
@@ -822,27 +845,34 @@ export class ToolResultDelivery {
   ): Promise<CallToolResult> {
     const signal = currentMcpToolRequest()?.cancellation.signal;
     const observation = retained ?? inlinePartialObservation(input);
-    if (observation !== undefined && isAborted(signal)) {
-      const { partial, record } = observation;
-      const recorded = retained !== undefined || record?.(partial).ok;
-      const error = recorded ? withRetainedPartial(input, partial) : input;
-      return unencodedError({ error }, targetContent);
+    let budgeted: BudgetedPartialObservation | undefined;
+    if (observation !== undefined) {
+      try {
+        budgeted = await budgetedPartialObservation(input, {
+          ...observation,
+          agentBudgetSeed: this.agentBudgetSeed,
+          retained: retained !== undefined,
+          summarizeEvidence: this.resolveEvidenceSummary(),
+          signal,
+        });
+      } catch (cause: unknown) {
+        if (!isAborted(signal) || cause !== signal.reason) throw cause;
+        const { partial, record } = observation;
+        const recorded = retained !== undefined || record?.(partial).ok;
+        const error = recorded ? withRetainedPartial(input, partial) : input;
+        return unencodedError({ error }, targetContent);
+      }
     }
-    const budgeted =
-      observation === undefined
-        ? undefined
-        : budgetedPartialObservation(input, {
-            ...observation,
-            agentBudgetSeed: this.agentBudgetSeed,
-            retained: retained !== undefined,
-            summarizeEvidence: this.resolveEvidenceSummary(),
-          });
     const selected =
       budgeted?.projected ??
       (retained === undefined
         ? input
         : withRetainedPartial(input, retained.partial));
-    const failure = budgetedFailure(selected, this.agentBudgetSeed);
+    const failure = await budgetedFailure(
+      selected,
+      this.agentBudgetSeed,
+      signal,
+    );
     const projected = failure?.projected ?? selected;
     const link =
       failure === undefined && budgeted === undefined
@@ -975,10 +1005,19 @@ export class ToolResultDelivery {
     ) => Iterable<JsonValue>,
     supplement?: ResourceLink | ExampleText,
   ): Promise<CallToolResult> {
+    if (this.options.channel === "local")
+      return (
+        this.deliveryRefusal(contract) ??
+        structuredResult(
+          value,
+          supplement === undefined ? [] : [supplement],
+          contract.returnsTargetContent,
+        )
+      );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
     const reservedBytes =
       supplement?.type === "resource_link" ? contentBlockBytes(supplement) : 0;
     const budgetBytes = this.resultBudgetBytes - reservedBytes;
-    const signal = currentMcpToolRequest()?.cancellation.signal;
     const encode = (candidate: JsonValue) =>
       encodeSuccessToolResult(
         candidate,
@@ -1019,13 +1058,7 @@ export class ToolResultDelivery {
             Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT))
       )
         content.push(supplement);
-      return {
-        content,
-        structuredContent: value,
-        ...(contract.returnsTargetContent
-          ? { _meta: TARGET_CONTENT_RESULT_META }
-          : {}),
-      };
+      return structuredResult(value, content, contract.returnsTargetContent);
     }
     const overflow = typeof recovery === "function" ? recovery() : recovery;
     const nextStep = overflowNextStep(overflow, contract);
@@ -1061,6 +1094,27 @@ export class ToolResultDelivery {
   }
 }
 
+const measureBudgetedSummary = async (
+  input: Parameters<typeof budgetedSummaryBytesSteps>[0],
+  signal: AbortSignal | undefined,
+): Promise<number | undefined> => {
+  signal?.throwIfAborted();
+  const steps = budgetedSummaryBytesSteps(input, signal !== undefined);
+  try {
+    for (;;) {
+      const step = steps.next();
+      if (step.done && step.value === undefined) return undefined;
+      if (signal !== undefined) {
+        await dispatchQueuedInterrupts();
+        signal.throwIfAborted();
+      }
+      if (step.done) return step.value;
+    }
+  } finally {
+    steps.return(undefined);
+  }
+};
+
 const overBudgetSummary = async (
   evidence: Evidence,
   contract: ToolContract,
@@ -1090,13 +1144,16 @@ const overBudgetSummary = async (
   const selection = currentMcpToolRequest()?.deliverySelection;
   if (selection === undefined) return undefined;
   const budget = currentAgentResultBudget(limits.agentBudgetSeed);
-  const completeBytes = budgetedSummaryBytes({
-    detail: selection.detail,
-    evidence,
-    budget,
-    retained: true,
-    pageable: selection.pageable,
-  });
+  const completeBytes = await measureBudgetedSummary(
+    {
+      detail: selection.detail,
+      evidence,
+      budget,
+      retained: true,
+      pageable: selection.pageable,
+    },
+    limits.signal,
+  );
   if (completeBytes === undefined || budget === undefined) return undefined;
   const summary = limits.summarizeEvidence?.(evidence);
   if (
@@ -1243,7 +1300,7 @@ interface BudgetedPartialObservation {
   readonly completeBytes: number;
 }
 
-const budgetedPartialObservation = (
+const budgetedPartialObservation = async (
   projected: AnalysisErrorProjection,
   {
     partial,
@@ -1251,25 +1308,35 @@ const budgetedPartialObservation = (
     agentBudgetSeed,
     retained,
     summarizeEvidence,
+    signal,
   }: PartialObservation & {
     readonly agentBudgetSeed: string | undefined;
     readonly retained: boolean;
     readonly summarizeEvidence: EvidenceSummarizer | undefined;
+    readonly signal: AbortSignal | undefined;
   },
-): BudgetedPartialObservation | undefined => {
+): Promise<BudgetedPartialObservation | undefined> => {
+  signal?.throwIfAborted();
   const selection = currentMcpToolRequest()?.deliverySelection;
   if (selection === undefined || record === undefined) return undefined;
   const budget = currentAgentResultBudget(agentBudgetSeed);
-  const completeBytes = budgetedSummaryBytes({
-    detail: selection.detail,
-    evidence: partial,
-    budget,
-    retained: true,
-    pageable: selection.pageable,
-    envelopeBytes: failureEnvelopeBytes(projected) + ERROR_WRAPPER_BYTES,
-  });
+  const completeBytes = await measureBudgetedSummary(
+    {
+      detail: selection.detail,
+      evidence: partial,
+      budget,
+      retained: true,
+      pageable: selection.pageable,
+      envelope: {
+        value: failureEnvelope(projected),
+        framingBytes: ERROR_WRAPPER_BYTES,
+      },
+    },
+    signal,
+  );
   if (completeBytes === undefined || budget === undefined) return undefined;
   const summary = summarizeEvidence?.(partial);
+  signal?.throwIfAborted();
   if (summary?.ok !== true) return undefined;
   if (!retained && !record(partial).ok) return undefined;
   if (!record(summary.value).ok) return undefined;
@@ -1314,15 +1381,17 @@ const isRefusedEvidenceCapacityFailure = (
   );
 };
 
-const budgetedFailure = (
+const budgetedFailure = async (
   projected: AnalysisErrorProjection,
   agentBudgetSeed: string | undefined,
-):
+  signal: AbortSignal | undefined,
+): Promise<
   | {
       readonly projected: AnalysisErrorProjection;
       readonly evidence: Evidence;
     }
-  | undefined => {
+  | undefined
+> => {
   const request = currentMcpToolRequest();
   const selection = request?.deliverySelection;
   if (
@@ -1334,27 +1403,39 @@ const budgetedFailure = (
     return undefined;
   const budget = currentAgentResultBudget(agentBudgetSeed);
   if (budget === undefined) return undefined;
-  const wire = { error: projected } as unknown as JsonValue;
-  if (jsonValueByteLength(wire, budget.bytes + 1) <= budget.bytes)
-    return undefined;
   if (isRefusedEvidenceCapacityFailure(projected)) return undefined;
+  const wire = { error: projected } as unknown as JsonValue;
+  const completeBytes = await measureBudgetedSummary(
+    {
+      detail: undefined,
+      evidence: wire,
+      budget,
+      retained: true,
+      pageable: true,
+    },
+    signal,
+  ).catch((cause: unknown) => {
+    if (isAborted(signal) && cause === signal.reason) return undefined;
+    throw cause;
+  });
+  if (completeBytes === undefined) return undefined;
   const evidence = failureEvidence("mcp", request.tool, wire);
-  if (!selection.record(evidence).ok) return undefined;
-  return {
-    evidence,
-    projected: boundedFailureSummary(
-      projected,
-      budget.bytes - ERROR_WRAPPER_BYTES,
-      agentBudgetDelivery({
-        operation: evidence.operation,
-        evidenceId: evidence.evidence_id,
-        completeBytes: jsonValueByteLength(wire),
-        budget,
-        recovery: { kind: "session" },
-        failure: { tool: request.tool },
-      }),
-    ),
-  };
+  const summary = boundedFailureSummary(
+    projected,
+    budget.bytes - ERROR_WRAPPER_BYTES,
+    agentBudgetDelivery({
+      operation: evidence.operation,
+      evidenceId: evidence.evidence_id,
+      completeBytes,
+      budget,
+      recovery: { kind: "session" },
+      failure: { tool: request.tool },
+    }),
+  );
+  if (signal !== undefined) await dispatchQueuedInterrupts();
+  if (signal?.aborted === true || !selection.record(evidence).ok)
+    return undefined;
+  return { evidence, projected: summary };
 };
 
 const inlinePartialObservation = (

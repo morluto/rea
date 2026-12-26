@@ -22,16 +22,19 @@ import { artifactCloseFailureDialect } from "./artifactCloseFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
 describe("classifyProviderFailure close phase", () => {
+  const closeDialect = artifactCloseFailureDialect(
+    "fixture",
+    "close",
+    "worker",
+  );
+
   it("retains a launch denial as cleanup only at a rejected close boundary", () => {
     const cause = Object.assign(new Error("spawn /bin/ps EPERM"), {
       code: "EPERM",
       syscall: "spawn /bin/ps",
       path: "/bin/ps",
     });
-    const close = classifyProviderFailure(
-      cause,
-      artifactCloseFailureDialect("fixture", "close", "worker"),
-    );
+    const close = classifyProviderFailure(cause, closeDialect);
     expect(close).toBeInstanceOf(ProviderCleanupError);
     expect(close.cleanupIncomplete).toBe(true);
     expect(close.cleanupResources).toEqual(["worker"]);
@@ -48,22 +51,14 @@ describe("classifyProviderFailure close phase", () => {
 
   it("does not interpret a reader error without cleanup as confirmed release", () => {
     const cause = new ArtifactReaderFailure("unavailable", "hook refused");
-    const error = classifyProviderFailure(
-      cause,
-      artifactCloseFailureDialect("fixture", "close", "worker"),
-    );
+    const error = classifyProviderFailure(cause, closeDialect);
     expect(error.cleanupIncomplete).toBe(true);
     expect(error.cleanupResources).toEqual(["worker"]);
   });
 
   it("preserves already typed failures at a rejected close boundary", () => {
     const cause = new AnalysisOutputError("close", "hook failed");
-    expect(
-      classifyProviderFailure(
-        cause,
-        artifactCloseFailureDialect("fixture", "close", "worker"),
-      ),
-    ).toBe(cause);
+    expect(classifyProviderFailure(cause, closeDialect)).toBe(cause);
   });
 });
 
@@ -153,36 +148,16 @@ describe("classifyProviderFailure cancelled reads", () => {
   const unclassified = (cause: unknown) =>
     new AnalysisOutputError("read", String(cause), { cause });
 
-  it("keeps the read's partial observation and the provider's diagnostics", () => {
-    const reason = { caller: "stop" };
-    const failure = classifyProviderFailure(
-      new ArtifactReaderFailure("cancelled", "read cancelled", {
-        cause: reason,
-        partialObservation: partial,
-      }),
-      {
-        providerId: "fixture",
-        operation: "read",
-        diagnostics: { path: "/selected" },
-        unclassified,
-      },
-    );
-    expect(failure).toMatchObject({
-      _tag: "AnalysisCancelledError",
-      partialObservation: partial,
-      diagnostics: { path: "/selected" },
-    });
-  });
-
-  it("keeps them on the primary of a cancelled read whose cleanup failed", () => {
-    let primary: unknown;
-    classifyProviderFailure(
-      new ArtifactReaderFailure("cancelled", "read cancelled", {
+  it.each([undefined, { reason: "close failed", resources: ["/selected"] }])(
+    "keeps the primary observation and diagnostics with cleanup %j",
+    (cleanup) => {
+      const cause = new ArtifactReaderFailure("cancelled", "read cancelled", {
         cause: { caller: "stop" },
         partialObservation: partial,
-        cleanup: { reason: "close failed", resources: ["/selected"] },
-      }),
-      {
+        ...(cleanup && { cleanup }),
+      });
+      let primary: unknown;
+      const failure = classifyProviderFailure(cause, {
         providerId: "fixture",
         operation: "read",
         diagnostics: { path: "/selected" },
@@ -191,14 +166,14 @@ describe("classifyProviderFailure cancelled reads", () => {
           return new AnalysisOutputError("read", read.message);
         },
         unclassified,
-      },
-    );
-    expect(primary).toMatchObject({
-      _tag: "AnalysisCancelledError",
-      partialObservation: partial,
-      diagnostics: { path: "/selected" },
-    });
-  });
+      });
+      expect(cleanup ? primary : failure).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        partialObservation: partial,
+        diagnostics: { path: "/selected" },
+      });
+    },
+  );
 });
 
 describe("projectOfflineArtifactFailure observations", () => {

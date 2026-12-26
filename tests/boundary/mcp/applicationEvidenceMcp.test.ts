@@ -201,15 +201,17 @@ async function runInlineWorkflowScenarios(
   const comparedInline = await harness.client.callTool({
     name: "compare_application_versions",
     arguments: {
-      ...JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+      ...JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
     },
   });
   expect(comparedInline).toMatchObject({
     structuredContent: {
       normalized_result: {
         evidence_links: expect.arrayContaining([
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
+            .evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right
+            .evidence_id,
         ]),
       },
     },
@@ -219,9 +221,11 @@ async function runInlineWorkflowScenarios(
     name: "compare_application_versions",
     arguments: {
       left_evidence_id:
-        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
+        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
+          .evidence_id,
       right_evidence_id:
-        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right
+          .evidence_id,
     },
   });
   expect(idsRejected.isError).toBe(true);

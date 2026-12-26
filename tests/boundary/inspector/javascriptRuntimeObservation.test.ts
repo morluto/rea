@@ -80,9 +80,7 @@ test("reports browser origin scope mismatch at the caller parameter path", async
   const browser = closedAfterTest(await startFakeCdpBrowser());
   const provider = new CdpBrowserProvider();
   const input = inspectWebPageInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   });
   const observed = await provider.inspectPage(input);

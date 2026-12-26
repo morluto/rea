@@ -1,17 +1,17 @@
-import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
-import { err, ok, type Result } from "../result.js";
+import { err, type Result } from "../result.js";
 
-export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
-  Number.isSafeInteger(size) && size >= 0 && size <= maxBytes
-    ? undefined
-    : err<RegionDecodeFailure>({
-        kind: "limit",
-        message: `file is ${String(size)} bytes, exceeding the fixed ${String(maxBytes)}-byte (${String(maxBytes / 1024 ** 3)} GiB) ceiling`,
-        boundary: "file-size",
-      });
+export interface AuditLogDecodeFailure {
+  readonly kind: "malformed" | "truncated";
+  readonly message: string;
+}
+
+export interface AuditLogDecoder<Inventory> {
+  write(chunk: Uint8Array): void;
+  finish(): Result<Inventory, AuditLogDecodeFailure>;
+}
 
 export const malformedAuditLog = (message: string) =>
-  err<RegionDecodeFailure>({ kind: "malformed", message });
+  err<AuditLogDecodeFailure>({ kind: "malformed", message });
 
 export abstract class AuditLogLines {
   readonly #segments: Buffer[] = [];
@@ -35,7 +35,7 @@ export abstract class AuditLogLines {
   protected abstract acceptLine(line: Buffer, offset: number): void;
   protected abstract skipOversizedLine(length: number): void;
 
-  write(chunk: Uint8Array): Result<void, never> {
+  write(chunk: Uint8Array): void {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     let start = 0;
     for (
@@ -47,7 +47,6 @@ export abstract class AuditLogLines {
       start = end + 1;
     }
     if (start < bytes.length) this.#append(bytes.subarray(start));
-    return ok(undefined);
   }
 
   protected finishPendingLine(): void {
