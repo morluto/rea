@@ -28,6 +28,8 @@ import {
   ghidraXtensaLoopLimitations,
   type GhidraXtensaCall0Report,
   type GhidraXtensaLoopReport,
+  ghidraXtensaRuleReportSchema,
+  type GhidraXtensaRuleReport,
 } from "./GhidraXtensaProfile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
@@ -222,6 +224,12 @@ const LOOP_REPORT: GhidraXtensaLoopReport = {
   repeating: 12,
 };
 
+const RULE_REPORT: GhidraXtensaRuleReport = {
+  policy: "convert-v1",
+  corrected: ["ceil.s", "floor.s", "nsa", "round.s", "trunc.s", "utrunc.s"],
+  unrecognized: [],
+};
+
 const session = (
   reported: GhidraXtensaCall0Report | undefined,
   existingProject = false,
@@ -264,6 +272,9 @@ const call0Session = async (
   looped: { readonly report: GhidraXtensaLoopReport | undefined } = {
     report: LOOP_REPORT,
   },
+  ruled: { readonly report: GhidraXtensaRuleReport | undefined } = {
+    report: RULE_REPORT,
+  },
 ) => {
   const counts = { starts: 0, calls: 0, closes: 0 };
   const launches: GhidraClientOptions[] = [];
@@ -279,6 +290,7 @@ const call0Session = async (
             ...(existingProject
               ? {}
               : { xtensa_hardware_loops: looped.report }),
+            xtensa_instruction_rules: ruled.report,
           }),
         );
       },
@@ -512,5 +524,82 @@ describe("Ghidra Xtensa hardware loops", () => {
     expect(
       ghidraXtensaLoopLimitations({ ...LOOP_REPORT, repeating: 11 }),
     ).toEqual([expect.stringMatching(/11 of 12 loops.*one of those says so/u)]);
+  });
+});
+
+describe("Ghidra Xtensa instruction rules", () => {
+  it("commits the corrected rules and hands them to the session", async () => {
+    const { client, launches, profile } = await call0Session(
+      target(),
+      undefined,
+    );
+    expect(profile.parameters).toMatchObject({
+      xtensa_instruction_rules: "convert-v1",
+    });
+    await delivered(client);
+    expect(launches[0]?.launcher).toHaveProperty("options.xtensaRules", true);
+  });
+
+  it("refuses a profile from before the corrected rules", async () => {
+    const { profile, client } = await call0Session(target(), undefined);
+    await client.close();
+    const { xtensa_instruction_rules: _, ...parameters } = profile.parameters;
+    expect(_).toBe("convert-v1");
+    const stale = ghidra().createClient(target(), { ...profile, parameters });
+    const failed = await stale.execute("health", {});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok)
+      expect(JSON.stringify(projectAnalysisError(failed.error))).toContain(
+        "Xtensa instruction rules",
+      );
+  });
+
+  it.each(["fresh import", "existing project"])(
+    "rejects a session on a %s that reports no corrected rules",
+    async (mode) => {
+      const root = await createTestTempDirectory("rea-xtensa-rules-");
+      await mkdir(join(root, "selected.rep"));
+      await writeFile(join(root, "selected.gpr"), "marker");
+      const { counts, client } = await call0Session(
+        target(),
+        undefined,
+        target(),
+        mode === "fresh import"
+          ? {}
+          : { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+        { report: LOOP_REPORT },
+        { report: undefined },
+      );
+      const failed = await client.execute("list_procedures", {});
+      expect(failed.ok).toBe(false);
+      expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
+    },
+  );
+
+  it.each([
+    [[], []],
+    [["nsa"], ["nsa"]],
+    [RULE_REPORT.corrected, ["nsa"]],
+  ])(
+    "rejects a report that does not name each rule once",
+    (corrected, unrecognized) => {
+      expect(
+        ghidraXtensaRuleReportSchema.safeParse({
+          ...RULE_REPORT,
+          corrected,
+          unrecognized,
+        }).success,
+      ).toBe(false);
+    },
+  );
+
+  it("accepts a rule that REA left alone", () => {
+    expect(
+      ghidraXtensaRuleReportSchema.safeParse({
+        ...RULE_REPORT,
+        corrected: RULE_REPORT.corrected.filter((name) => name !== "nsa"),
+        unrecognized: ["nsa"],
+      }).success,
+    ).toBe(true);
   });
 });

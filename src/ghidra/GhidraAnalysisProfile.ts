@@ -39,6 +39,7 @@ import {
 import {
   ghidraXtensaLanguageUnsupportedReason,
   ghidraXtensaProfileParameters,
+  ghidraXtensaRuleParameters,
 } from "./GhidraXtensaProfile.js";
 import {
   ghidraPowerPcLanguage,
@@ -605,6 +606,7 @@ export const existingGhidraAnalysisProfile = (
     target_format: target.format,
     architecture: target.architecture ?? null,
     ...(mipsElf === undefined ? {} : { mips_elf: mipsElf }),
+    ...ghidraXtensaRuleParameters(target),
     import_mode: "existing-project-private-copy",
     ...sharedAnalysisSemantics(),
     selected_project_relationship_coverage: "prior-analysis-unknown",

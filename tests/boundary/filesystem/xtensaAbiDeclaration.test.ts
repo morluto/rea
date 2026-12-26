@@ -168,12 +168,14 @@ describe("Xtensa ELF target resolution", () => {
     expect(isGhidraXtensaCall0Target(target)).toBe(true);
     expect(ghidraXtensaProfileParameters(target)).toEqual({
       xtensa_hardware_loops: "loop-back-v1",
+      xtensa_instruction_rules: "convert-v1",
       xtensa_calling_convention: "call0-prototype-v1",
     });
     const windowed = await resolveFixture(xtensaElf());
     expect(isGhidraXtensaCall0Target(windowed)).toBe(false);
     expect(ghidraXtensaProfileParameters(windowed)).toEqual({
       xtensa_hardware_loops: "loop-back-v1",
+      xtensa_instruction_rules: "convert-v1",
     });
   });
 

@@ -19,6 +19,7 @@ import {
 import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
   GHIDRA_XTENSA_LOOPS,
+  ghidraXtensaRuleReportSchema,
 } from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -124,6 +125,7 @@ const sessionInfoSchema = z
       })
       .refine(({ loops, repeating }) => repeating <= loops)
       .optional(),
+    xtensa_instruction_rules: ghidraXtensaRuleReportSchema.optional(),
     xtensa_calling_convention: z
       .object({
         policy: z.literal(GHIDRA_XTENSA_CALL0_PROTOTYPE),

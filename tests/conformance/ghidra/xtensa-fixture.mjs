@@ -92,17 +92,62 @@ export const XTENSA_LOOP_FIXTURE_LEFT_ALONE = {
   rea_xtensa_absolute: BASE + 0x23,
 };
 
+const convertFunctions = [
+  ["rea_xtensa_trunc", "5002fa" + "00209a"],
+  ["rea_xtensa_trunc_eighths", "5002fa" + "30209a"],
+  ["rea_xtensa_round", "5002fa" + "00208a"],
+  ["rea_xtensa_floor", "5002fa" + "0020aa"],
+  ["rea_xtensa_ceil", "5002fa" + "0020ba"],
+  ["rea_xtensa_utrunc", "5002fa" + "0020ea"],
+  ["rea_xtensa_utrunc_largest_scale", "5002fa" + "f020ea"],
+  ["rea_xtensa_sign_bits", "20e240"],
+];
+const CONVERT_STRIDE = 16;
+const convertText = (function_) =>
+  Buffer.concat(
+    convertFunctions.map(([, body]) => {
+      const padded = Buffer.alloc(CONVERT_STRIDE);
+      Buffer.from(function_(body), "hex").copy(padded);
+      return padded;
+    }),
+  );
+const bigEndianFields = (body) => body.replace(/(.)(.)/gu, "$2$1");
+export const XTENSA_CONVERT_FIXTURE_TEXT = convertText(
+  (body) => `364100${body}1df0`,
+);
+export const XTENSA_CONVERT_BIG_ENDIAN_FIXTURE_TEXT = convertText(
+  (body) => `6c1004${bigEndianFields(body)}d10f`,
+);
+export const XTENSA_CONVERT_FIXTURE_SYMBOLS = Object.fromEntries(
+  convertFunctions.map(([name, body], index) => [
+    name,
+    {
+      address: BASE + index * CONVERT_STRIDE,
+      size: 5 + body.length / 2,
+      type: "FUNC",
+    },
+  ]),
+);
+
 const TEXT_OFFSET = 0x1000;
 const descriptorText = (abi) => `USE_ABSOLUTE_LITERALS=0\nABI=${abi}\n`;
 
-const xtensaInfo = (abi) => {
+const writer =
+  (bytes, size, bigEndian = false) =>
+  (value, at) =>
+    bigEndian
+      ? bytes.writeUIntBE(value, at, size)
+      : bytes.writeUIntLE(value, at, size);
+
+const xtensaInfo = (abi, bigEndian) => {
   const name = Buffer.from("Xtensa_Info\0", "latin1");
   const descriptor = Buffer.alloc(32);
   descriptor.write(descriptorText(abi), "latin1");
   const header = Buffer.alloc(12);
-  header.writeUInt32LE(name.length, 0);
-  header.writeUInt32LE(descriptor.length, 4);
-  header.writeUInt32LE(1, 8);
+  const word = writer(header, 4, bigEndian);
+  word(name.length, 0);
+  word(descriptor.length, 4);
+  word(1, 8);
   return Buffer.concat([header, name, descriptor]);
 };
 
@@ -144,6 +189,14 @@ const LOOP = {
   abi: "0",
 };
 
+const CONVERT = {
+  text: XTENSA_CONVERT_FIXTURE_TEXT,
+  base: BASE,
+  symbols: XTENSA_CONVERT_FIXTURE_SYMBOLS,
+  entry: "rea_xtensa_trunc",
+  abi: "0",
+};
+
 export function xtensaFixtureBytes() {
   return layoutFixture(WINDOWED);
 }
@@ -152,8 +205,8 @@ export function xtensaCall0FixtureBytes() {
   return layoutFixture(CALL0);
 }
 
-function layoutFixture({ text, base, symbols, entry, abi }) {
-  const info = xtensaInfo(abi);
+function layoutFixture({ text, base, symbols, entry, abi, bigEndian }) {
+  const info = xtensaInfo(abi, bigEndian);
   const symbolNames = Object.keys(symbols);
   const strtab = strings(symbolNames);
   const shstrtab = strings([
@@ -164,14 +217,16 @@ function layoutFixture({ text, base, symbols, entry, abi }) {
     ".shstrtab",
   ]);
   const symtab = Buffer.alloc(16 * (symbolNames.length + 1));
+  const symbolWord = writer(symtab, 4, bigEndian);
+  const symbolHalf = writer(symtab, 2, bigEndian);
   symbolNames.forEach((name, index) => {
     const { address, size, type } = symbols[name];
     const at = 16 * (index + 1);
-    symtab.writeUInt32LE(strtab.offsets[name], at);
-    symtab.writeUInt32LE(address, at + 4);
-    symtab.writeUInt32LE(size, at + 8);
+    symbolWord(strtab.offsets[name], at);
+    symbolWord(address, at + 4);
+    symbolWord(size, at + 8);
     symtab[at + 12] = (1 << 4) | (type === "FUNC" ? 2 : 1); // STB_GLOBAL
-    symtab.writeUInt16LE(1, at + 14);
+    symbolHalf(1, at + 14);
   });
   const infoOffset = TEXT_OFFSET + text.length;
   const symtabOffset = align(infoOffset + info.length, 4);
@@ -187,20 +242,22 @@ function layoutFixture({ text, base, symbols, entry, abi }) {
     [".shstrtab", 3, 0, 0, shstrtabOffset, shstrtab.bytes.length, 0, 0, 1, 0],
   ];
   const bytes = Buffer.alloc(sectionOffset + 40 * sections.length);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
-  bytes.writeUInt16LE(2, 16); // ET_EXEC
-  bytes.writeUInt16LE(94, 18); // EM_XTENSA
-  bytes.writeUInt32LE(1, 20);
-  bytes.writeUInt32LE(symbols[entry].address, 24);
-  bytes.writeUInt32LE(52, 28);
-  bytes.writeUInt32LE(sectionOffset, 32);
-  bytes.writeUInt32LE(0x300, 36); // EF_XTENSA_XT_INSN | EF_XTENSA_XT_LIT
-  bytes.writeUInt16LE(52, 40);
-  bytes.writeUInt16LE(32, 42);
-  bytes.writeUInt16LE(1, 44);
-  bytes.writeUInt16LE(40, 46);
-  bytes.writeUInt16LE(sections.length, 48);
-  bytes.writeUInt16LE(sections.length - 1, 50);
+  const word = writer(bytes, 4, bigEndian);
+  const half = writer(bytes, 2, bigEndian);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, bigEndian === true ? 2 : 1, 1]);
+  half(2, 16); // ET_EXEC
+  half(94, 18); // EM_XTENSA
+  word(1, 20);
+  word(symbols[entry].address, 24);
+  word(52, 28);
+  word(sectionOffset, 32);
+  word(0x300, 36); // EF_XTENSA_XT_INSN | EF_XTENSA_XT_LIT
+  half(52, 40);
+  half(32, 42);
+  half(1, 44);
+  half(40, 46);
+  half(sections.length, 48);
+  half(sections.length - 1, 50);
   for (const [index, value] of [
     1,
     TEXT_OFFSET,
@@ -211,7 +268,7 @@ function layoutFixture({ text, base, symbols, entry, abi }) {
     5,
     0x1000,
   ].entries())
-    bytes.writeUInt32LE(value, 52 + 4 * index);
+    word(value, 52 + 4 * index);
   text.copy(bytes, TEXT_OFFSET);
   info.copy(bytes, infoOffset);
   symtab.copy(bytes, symtabOffset);
@@ -219,12 +276,10 @@ function layoutFixture({ text, base, symbols, entry, abi }) {
   shstrtab.bytes.copy(bytes, shstrtabOffset);
   sections.forEach((section, index) => {
     if (section === null) return;
-    const [name, ...words] = section;
+    const [name, ...fields] = section;
     const at = sectionOffset + 40 * index;
-    bytes.writeUInt32LE(shstrtab.offsets[name], at);
-    words.forEach((word, field) =>
-      bytes.writeUInt32LE(word, at + 4 * (field + 1)),
-    );
+    word(shstrtab.offsets[name], at);
+    fields.forEach((value, field) => word(value, at + 4 * (field + 1)));
   });
   return bytes;
 }
@@ -277,6 +332,22 @@ export function writeXtensaFixture(directory) {
 
 export function writeXtensaLoopFixture(directory) {
   return writeFixture(directory, "xtensa-loop.elf", layoutFixture(LOOP));
+}
+
+export function writeXtensaConvertFixture(directory) {
+  return writeFixture(directory, "xtensa-convert.elf", layoutFixture(CONVERT));
+}
+
+export function writeXtensaConvertBigEndianFixture(directory) {
+  return writeFixture(
+    directory,
+    "xtensa-convert-big-endian.elf",
+    layoutFixture({
+      ...CONVERT,
+      text: XTENSA_CONVERT_BIG_ENDIAN_FIXTURE_TEXT,
+      bigEndian: true,
+    }),
+  );
 }
 
 export function writeXtensaCall0Fixture(directory) {
