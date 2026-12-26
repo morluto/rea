@@ -165,7 +165,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     let unsafeNames = 0;
     let directoryBodies = 0;
     let absoluteNames = 0;
-    let prefixedNames = 0;
+    let redundantNames = 0;
     let ambiguousLinkGroups = 0;
     let unresolvedLinkGroups = 0;
     let hardLinks = new Map<string, HardLinkGroup>();
@@ -223,6 +223,15 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         position += chunk.length;
       }
       return true;
+    };
+
+    let firstNonzeroPadding: number | undefined;
+    const checkPadding = async (from: number, to: number): Promise<void> => {
+      if (firstNonzeroPadding !== undefined || to <= from) return;
+      const index = (await read(from, to - from)).findIndex(
+        (byte) => byte !== 0,
+      );
+      if (index !== -1) firstNonzeroPadding = from + index;
     };
 
     const readName = async (
@@ -369,6 +378,8 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         break;
       }
       const next = Math.min(cpioAligned(dataEnd), fileSize);
+      await checkPadding(nameOffset + header.namesize, dataOffset);
+      await checkPadding(dataEnd, next);
 
       if (
         name.kind === "name" &&
@@ -437,7 +448,9 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         continue;
       }
       if (sourcePath.startsWith("/")) absoluteNames += 1;
-      else if (sourcePath.startsWith("./")) prefixedNames += 1;
+      const relativeName = sourcePath.replace(/^\/+/u, "");
+      if (withoutRedundantSegments(relativeName) !== relativeName)
+        redundantNames += 1;
 
       const symlink = fileType === "symlink";
       if (symlink && header.filesize > this.limits.path_bytes) {
@@ -542,11 +555,15 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(absoluteNames)} cpio member name(s) are absolute; each logical path drops the leading "/" and each occurrence's source_path keeps the stored name.`,
       );
-    if (prefixedNames > 0)
-      limitations.push(redundantSegmentsLimitation("cpio", prefixedNames));
+    if (redundantNames > 0)
+      limitations.push(redundantSegmentsLimitation("cpio", redundantNames));
     if (directoryBodies > 0)
       limitations.push(
         `${String(directoryBodies)} cpio directory record(s) declare file bytes; those bytes were not read.`,
+      );
+    if (firstNonzeroPadding !== undefined)
+      limitations.push(
+        `The first nonzero byte in cpio alignment padding is at byte ${String(firstNonzeroPadding)}. It is outside the declared member names and file data.`,
       );
     if (unsafeNames > 0)
       limitations.push(
@@ -562,7 +579,8 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           endState === "trailer" &&
           unsafeNames === 0 &&
           directoryBodies === 0 &&
-          ambiguousLinkGroups === 0
+          ambiguousLinkGroups === 0 &&
+          firstNonzeroPadding === undefined
             ? "complete"
             : "unknown",
         limitations,

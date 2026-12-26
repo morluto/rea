@@ -20,8 +20,9 @@ stored target bytes, with UTF-8 text when the target decodes strictly. Device
 nodes, FIFOs and sockets, such as `dev/console`, are reported as omissions and
 are not listed as occurrences.
 
-Logical paths drop a leading `/` or `./`, as the kernel's initramfs unpacker
-and `cpio -i` place `/init` and `init` at the same location. Each occurrence's
+Logical paths drop a leading `/` and empty or `.` folder segments, such as a
+leading `./` or the `usr/./` in `usr/./lib`, as the kernel's initramfs unpacker
+and `cpio -i` place `/init`, `./init` and `init` at the same location. Each occurrence's
 `source_path` keeps the stored name, and a reader-level limitation counts the
 renamed members. The archive root (`.`) directory is not listed. A name that
 is not strict UTF-8 or that is not a safe relative path, such as
@@ -34,7 +35,10 @@ A name is the bytes before the first NUL in its name field, as the kernel reads
 it. Writers can pad the field with extra NUL bytes so that file data is
 aligned; the padding is accepted, and the data offset still follows the whole
 field. A name field with other bytes after its first NUL is counted with the
-names that are not safe paths.
+names that are not safe paths. The zero bytes that align file data and the
+next header to four bytes are checked too. When one of them is not zero, the
+members are still listed, a limitation gives the offset of the first such
+byte, and coverage is `unknown`.
 
 ## Hard links
 

@@ -148,6 +148,32 @@ it("drops leading slashes from logical paths and keeps the stored name", async (
   expect(result.coverage[0]?.status).toBe("complete");
 });
 
+it("drops empty and dot folder segments inside member names", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "usr", mode: CPIO_MODES.directory },
+      { name: "usr//lib", mode: CPIO_MODES.directory },
+      { name: "usr/./lib/libc.so", mode: CPIO_MODES.file, data: "elf" },
+      { name: "/./init", mode: CPIO_MODES.executable, data: "x" },
+    ]),
+  );
+  expect(
+    result.entries.map(({ path, sourcePath }) => ({ path, sourcePath })),
+  ).toEqual([
+    { path: "usr", sourcePath: undefined },
+    { path: "usr/lib", sourcePath: "usr//lib" },
+    { path: "usr/lib/libc.so", sourcePath: "usr/./lib/libc.so" },
+    { path: "init", sourcePath: "/./init" },
+  ]);
+  expect(result.coverage[0]?.limitations).toEqual([
+    expect.stringContaining("1 cpio member name(s) are absolute"),
+    expect.stringContaining(
+      '3 cpio member name(s) have empty or "." folder segments',
+    ),
+  ]);
+  expect(result.coverage[0]?.status).toBe("complete");
+});
+
 it("reports device nodes and FIFOs as omissions", async () => {
   const result = await inspect(
     cpioArchive([
@@ -412,6 +438,29 @@ it("counts names that are not safe paths and leaves coverage unknown", async () 
     },
   ]);
 });
+
+it.each([
+  ["after a member name", { name: "ab", data: "abcd" }, 114],
+  ["after file data", { name: "a", data: "x" }, 115],
+])(
+  "keeps members and reports unknown coverage for nonzero alignment padding %s",
+  async (_gap, first, nonzero) => {
+    const bytes = cpioArchive([
+      { ...first, mode: CPIO_MODES.file },
+      { name: "init", mode: CPIO_MODES.executable, data: "#!/bin/sh" },
+    ]);
+    bytes[nonzero] = 0x41;
+    const result = await inspect(bytes);
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      first.name,
+      "init",
+    ]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations).toContain(
+      `The first nonzero byte in cpio alignment padding is at byte ${String(nonzero)}. It is outside the declared member names and file data.`,
+    );
+  },
+);
 
 it("reports crc checksums as stored without verifying them", async () => {
   const result = await inspect(
