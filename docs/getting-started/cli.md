@@ -1701,6 +1701,11 @@ available fields, and read limits.
 See [PE overlay](../guides/native/pe-overlay.md) for the command and how it
 reports bytes after a PE image.
 
+### PDB files
+
+See [PDB files](../guides/native/pdb.md) for `inspect-pdb`, how it compares a PDB
+with an image and what it does not read.
+
 ### Binary hardening
 
 See [binary hardening](../binary-hardening.md) for the command and how to
