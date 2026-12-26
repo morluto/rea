@@ -553,8 +553,8 @@ it.skipIf(process.platform !== "darwin")(
       ...(universal
         ? [selectedArchitecture, selectedArchitecture, selectedArchitecture]
         : [null, null, null]),
-      ...(universal && target.availableArchitectures.length > 1
-        ? target.availableArchitectures.map(toolName)
+      ...(universal && names.length > 1
+        ? names.map((name) => (name === "arm64e.x1" ? "16777228,12" : name))
         : []),
     ]);
     expect(parsed.provenance.every(({ exit }) => exit.code === 1)).toBe(true);
@@ -690,6 +690,10 @@ it.skipIf(process.platform !== "darwin")(
     const target = admitted.value;
     if (target.kind !== "executable")
       throw new Error("Expected the copied system executable");
+    const slices =
+      target.format === "mach-o-universal"
+        ? (target.universalSlices ?? [])
+        : [];
     const real = realXcrunRunner();
     let capturedPath: string | undefined;
     const runner: NativeCommandRunner = {
@@ -726,12 +730,7 @@ it.skipIf(process.platform !== "darwin")(
     ).toEqual(
       Array.from(
         {
-          length:
-            3 +
-            (target.format === "mach-o-universal" &&
-            target.availableArchitectures.length > 1
-              ? target.availableArchitectures.length
-              : 0),
+          length: 3 + (slices.length > 1 ? slices.length : 0),
         },
         () => "$ARTIFACT",
       ),

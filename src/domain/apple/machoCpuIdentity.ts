@@ -79,6 +79,19 @@ export const machoKnownX86_64Subtype = (
   }
 };
 
+export const machoKnownArchitectureName = (
+  cpuType: number,
+  cpuSubtype: number,
+): string | undefined => {
+  if (cpuType === 0x0100000c) return machoKnownArm64Subtype(cpuSubtype);
+  if (cpuType === 0x01000007) return machoKnownX86_64Subtype(cpuSubtype);
+  if (cpuType === 12) return machoKnownArm32Subtype(cpuSubtype);
+  const base = machoCpuSubtypeBase(cpuSubtype);
+  if (cpuType === 7 && base === 3) return "i386";
+  if (cpuType === 0x0200000c && base === 1) return "arm64_32";
+  return undefined;
+};
+
 /**
  * Display known byte-header identities without inferring pointer-auth ABI names.
  * Subtype 12: llvm-project b8007a8e4020b8bca2b12e941660e10bf5bf6716,

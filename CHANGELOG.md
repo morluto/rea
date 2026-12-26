@@ -261,6 +261,8 @@
 
 - Reject DER property lists with indefinite lengths or extra length octets, including inside a dictionary entry. [#24846](https://github.com/morluto/rea/pull/24846). Thanks @XiaoBinGan.
 
+- Read the signing state of known Mach-O slices such as `arm64e.x1`, `arm64v8`, `x86_64h` and 32-bit Arm variants. Report unknown and shadowed slices as incomplete. [#24108](https://github.com/morluto/rea/pull/24108). Thanks @Lew1sWong.
+
 - Keep the parsed Apple IPS report and flag incomplete Mach-O reads as integrity failures instead of reporting an unreadable image.
 
 - Report a capacity limit when declared artifact member sizes exceed the expansion allowance. Keep memory limits for decoded copies and inflation. [#16518](https://github.com/morluto/rea/issues/16518).

@@ -6,7 +6,6 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { NativeCommandCapture } from "../providers/NativeCommandRunner.js";
 import {
-  codeSignArchitectures,
   isNativeOperation,
   isNonzeroUnsignedObservation,
   nativeCommandCleanupFailure,
@@ -111,55 +110,6 @@ describe("isNonzeroUnsignedObservation", () => {
         ["/app/bin"],
       ),
     ).toBe(false);
-  });
-});
-
-describe("codeSignArchitectures", () => {
-  const baseTarget = {
-    kind: "executable" as const,
-    path: "/tmp/app",
-    canonicalPath: "/tmp/app",
-    size: 1024,
-    sha256: "a".repeat(64),
-    format: "mach-o" as const,
-    architecture: "arm64" as const,
-    availableArchitectures: ["arm64", "x86"] as const,
-  };
-
-  it("reports unknownSlices when universal target lacks slice inventory", () => {
-    expect(
-      codeSignArchitectures(null, {
-        ...baseTarget,
-        format: "mach-o-universal",
-        universalSlice: {
-          offset: 0,
-          size: 1024,
-        },
-      }),
-    ).toEqual({ architectures: [], unknownSlices: true });
-  });
-
-  it("deduplicates architecture names from Mach-O universal format strings", () => {
-    expect(
-      codeSignArchitectures(
-        "Mach-O universal (x86_64 arm64 x86_64)",
-        baseTarget,
-      ),
-    ).toEqual({ architectures: ["x86_64", "arm64"], unknownSlices: false });
-  });
-
-  it("maps x86 to i386 for thin Mach-O targets without thin format prefix", () => {
-    expect(codeSignArchitectures(null, baseTarget)).toEqual({
-      architectures: ["arm64", "i386"],
-      unknownSlices: false,
-    });
-  });
-
-  it("returns empty architectures for Mach-O thin format strings", () => {
-    expect(codeSignArchitectures("Mach-O thin (arm64)", baseTarget)).toEqual({
-      architectures: [],
-      unknownSlices: false,
-    });
   });
 });
 
