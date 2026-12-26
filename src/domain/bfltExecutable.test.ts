@@ -160,21 +160,30 @@ it("accepts rev 2 with its stored-entry caveat", () => {
   ]);
 });
 
-it("reads a rev 2 body as stored even when gzip flag bits are set", () => {
-  const bytes = bfltFile({ text: TEXT, data: DATA, revision: 2, flags: 0x01 });
-  bytes.writeUInt32BE(0x0d, 36);
-  const image = parsed(bytes);
-  expect(image.complete).toBe(true);
-  expect(image.metadata).toMatchObject({
-    flag_names: ["ram", "gzip", "gzdata"],
-    compression: "none",
-    inflated_bytes: null,
-  });
-  expect(image.segments.map((s) => [s.path, s.fileOffset])).toEqual([
-    ["text.bin", 0],
-    ["data.bin", 80],
-  ]);
-});
+it.each([0, 0x4000])(
+  "reads a rev 2 body as stored with extra flags %i",
+  (unknownFlags) => {
+    const bytes = bfltFile({
+      text: TEXT,
+      data: DATA,
+      revision: 2,
+      flags: 0x01,
+    });
+    bytes.writeUInt32BE(0x0d | unknownFlags, 36);
+    const image = parsed(bytes);
+    expect(image.complete).toBe(true);
+    expect(image.metadata).toMatchObject({
+      flag_names: ["ram", "gzip", "gzdata"],
+      unknown_flags: unknownFlags,
+      compression: "none",
+      inflated_bytes: null,
+    });
+    expect(image.segments.map((s) => [s.path, s.fileOffset])).toEqual([
+      ["text.bin", 0],
+      ["data.bin", 80],
+    ]);
+  },
+);
 
 it("reports build_date only where the revision 4 header defines it", () => {
   const fields = (revision: number) =>
