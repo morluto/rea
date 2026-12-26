@@ -89,6 +89,28 @@ it("rejects inconsistent v3 SDK ranges", () => {
   });
 });
 
+it.each(["v3", "v3.1"] as const)(
+  "rejects a %s signer whose SDK range ends before it starts",
+  (version) => {
+    const signed = [
+      ...seq([digestElement]),
+      ...seq([CERT_DER]),
+      ...u32(35),
+      ...u32(34),
+      ...seq([]),
+    ];
+    expect(
+      decodeSigners(schemeValue(signed, { min: 35, max: 34 }), version),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed-signer",
+        detail: expect.stringContaining("SDK range"),
+      },
+    });
+  },
+);
+
 it("preserves an unknown unsigned algorithm ID", () => {
   const signed = [
     ...seq([[...u32(0xfedcba98), ...lp(DIGEST)]]),
