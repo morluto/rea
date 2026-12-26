@@ -2745,7 +2745,27 @@ it.each([
   ),
   [
     "scripts/lib/owned-mcp-stdio.mjs",
-    { code: true, readiness: true, runtime: true, package: false },
+    {
+      code: true,
+      runtime: true,
+      package: false,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      apple: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: true,
+      agentenv: false,
+      web_runtime: false,
+      web_source_map: false,
+    },
   ],
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
@@ -2866,6 +2886,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
     .parse(workflow.on);
   expect(
     [
+      "scripts/lib/owned-mcp-stdio.mjs",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/verifier-run.mjs",
     ].every((helper) =>
