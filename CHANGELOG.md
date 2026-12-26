@@ -203,6 +203,8 @@
 
 - Keep MCP tool calls in progress while validating arguments and loading tools, so shutdown waits for active work. Invalid arguments now get field-level guidance directly from the validator. [#18939](https://github.com/morluto/rea/issues/18939)
 
+- Run Chrome browser, runtime, and source-map verification and the JVM source workflow when their verifier source loader changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Cancel Evidence and captured web script exports waiting for earlier file cleanup. Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections can also stop waiting for cleanup. [#740](https://github.com/morluto/rea/issues/740).
 - Report incomplete Cargo manifest coverage when a dependency has an invalid version, path, Git URL type or workspace flag. Keep any usable source and identify the malformed field. [#25312](https://github.com/morluto/rea/pull/25312). Thanks @ShuaixinHuang.
 - Retry cleanup only for bundle resource clients that still need it. Earlier unexpected close errors stop reporting pending cleanup after the retry succeeds. [#740](https://github.com/morluto/rea/issues/740).

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/real-jvm-source.yml
+      - scripts/lib/verifier-source-loader.mjs
       - scripts/verify-jvm.mjs
       - scripts/lib/owned-mcp-stdio.mjs
       - scripts/lib/mcp-verifier-results.mjs
