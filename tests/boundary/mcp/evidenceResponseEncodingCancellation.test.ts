@@ -264,7 +264,10 @@ it("does not restart a cancelled input error during reply recovery", async () =>
   });
 });
 
-it("stops encoding a cancelled comparison error and preserves the normal retry", async () => {
+const checkComparisonErrorCancellation = async (
+  phase: "during encoding" | "at the final chunk",
+) => {
+  const atEnd = phase === "at the final chunk";
   const { session, server, client } = await errorClient();
   const fixture = ARTIFACT_COMPARISON_EXAMPLE.left;
   const inventory = createEvidence(
@@ -276,7 +279,9 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       result: fixture.normalized_result,
       confidence: "observed",
       authority: "shipped-artifact",
-      limitations: Array.from({ length: 640 }, () => "fixture ".repeat(128)),
+      limitations: atEnd
+        ? ["Retained fixture observation."]
+        : Array.from({ length: 640 }, () => "fixture ".repeat(128)),
     },
   );
   expect(session.recordEvidence(inventory).ok).toBe(true);
@@ -286,11 +291,33 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
     arguments: {
       left: { kind: "retained-evidence", evidence_id: inventory.evidence_id },
       right: { kind: "retained-evidence", evidence_id: missing },
+      ...(atEnd ? { detail: "complete" } : {}),
     },
   };
-  await cancelDuringEncoding(server, client, request, (payload) =>
-    Array.isArray(errorDetails(payload)?.argument_observations),
-  );
+  const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+  try {
+    await cancelDuringEncoding(
+      server,
+      client,
+      request,
+      (payload) =>
+        Array.isArray(errorDetails(payload)?.argument_observations) &&
+        (atEnd ? "queued-at-end" : true),
+    );
+    const sent = wire.mock.calls.find(
+      ([message]) => "method" in message && message.method === "tools/call",
+    )?.[0];
+    if (sent === undefined || !("id" in sent))
+      throw new Error("Missing compare_artifacts request");
+    expect(
+      wire.mock.calls.some(
+        ([message]) =>
+          !("method" in message) && "id" in message && message.id === sent.id,
+      ),
+    ).toBe(false);
+  } finally {
+    wire.mockRestore();
+  }
   expect(parseMcpToolError(await client.callTool(request)).error).toMatchObject(
     {
       code: "invalid_request",
@@ -301,7 +328,12 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       },
     },
   );
-});
+};
+
+it.each(["during encoding", "at the final chunk"] as const)(
+  "cancels a comparison error %s and preserves the normal retry",
+  checkComparisonErrorCancellation,
+);
 
 const checkCancelledOmission = async (
   phase: "first candidate" | "last candidate" | "omission retry",
