@@ -318,6 +318,18 @@ registerHooks({
 
 const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
 
+it("warns before work starts when the scoped catalog excludes session records", async () => {
+  const { client } = await connect("legacy", {
+    REA_MCP_TOOL_FAMILIES: "direct,electron,application",
+  });
+  expect(client.getInstructions()).toContain("cannot list Unknowns");
+  for (const name of ["list_unknowns", "export_evidence_bundle"]) {
+    await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(
+      /disabled/u,
+    );
+  }
+});
+
 it.each([
   { name: "deferred", environment: {} },
   {
@@ -373,6 +385,7 @@ it.each([
       nodeArguments,
     );
     const instructions = client.getInstructions();
+    expect(instructions).not.toContain("cannot list Unknowns");
     if (scope !== undefined) {
       expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
       expect(instructions).toContain("#choosing-families-for-common-workflows");

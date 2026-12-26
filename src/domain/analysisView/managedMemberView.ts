@@ -56,6 +56,7 @@ type Selection<C extends MemberCollection, T extends Row, K extends keyof T> = {
   readonly identity: readonly K[];
   readonly name?: keyof T;
   readonly declaringType?: keyof T;
+  readonly namespace?: keyof T;
 };
 
 interface CollectionFilterIndex {
@@ -115,6 +116,7 @@ const collectionPage = (
         rows: report[collection],
         identity: ["token", "row_offset"],
         name: "name",
+        namespace: "namespace",
       });
     case "fields":
     case "methods":
@@ -187,14 +189,48 @@ const sliceMemberRows = <C extends MemberCollection, T extends Row>(
         total: rows.length,
       };
 
-const memberSelectors = (view: ManagedMembersViewRequest) => {
-  const names = filterSet("names" in view ? view.names : undefined);
-  const declaringTypes = filterSet(
-    "declaring_types" in view ? view.declaring_types : undefined,
-  );
-  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
-  const filtering = names !== undefined || declaringTypes !== undefined;
-  return { names, declaringTypes, fields, filtering };
+type MemberFilter<T> = {
+  readonly key: keyof T | undefined;
+  readonly match: string | ReadonlySet<string>;
+};
+
+const memberFilters = <
+  C extends MemberCollection,
+  T extends Row,
+  K extends keyof T,
+>(
+  source: Selection<C, T, K>,
+  view: ManagedMembersViewRequest,
+): MemberFilter<T>[] => {
+  const filters: MemberFilter<T>[] = [];
+  if ("names" in view && view.names !== undefined)
+    filters.push({ key: source.name, match: new Set(view.names) });
+  if ("name_contains" in view && view.name_contains !== undefined)
+    filters.push({ key: source.name, match: view.name_contains });
+  if ("namespaces" in view && view.namespaces !== undefined)
+    filters.push({ key: source.namespace, match: new Set(view.namespaces) });
+  if ("declaring_types" in view && view.declaring_types !== undefined)
+    filters.push({
+      key: source.declaringType,
+      match: new Set(view.declaring_types),
+    });
+  return filters;
+};
+
+const matchesMember = <T extends Row>(
+  row: T,
+  filters: readonly MemberFilter<T>[],
+): boolean | null => {
+  let known = true;
+  for (const { key, match } of filters) {
+    const value = key === undefined ? undefined : row[key];
+    if (typeof value !== "string") known = false;
+    else if (
+      typeof match === "string" ? !value.includes(match) : !match.has(value)
+    )
+      return false;
+  }
+  return known ? true : null;
 };
 
 const selectRows = <
@@ -208,7 +244,9 @@ const selectRows = <
 ) => {
   const rows = source.rows;
   if (rows == null) return null;
-  const { names, declaringTypes, fields, filtering } = memberSelectors(view);
+  const filters = memberFilters(source, view);
+  const filtering = filters.length !== 0;
+  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);
   if (fields !== undefined)
@@ -230,19 +268,18 @@ const selectRows = <
     },
     total: selected.total,
   });
-  if (names?.size === 0 || declaringTypes?.size === 0)
+  if (
+    filters.some(({ match }) => typeof match !== "string" && match.size === 0)
+  )
     return page({ rows: [], total: 0 }, 0);
-
-  const filterKey =
-    declaringTypes === undefined
-      ? source.name
-      : names === undefined
-        ? source.declaringType
-        : undefined;
-  const filter = names ?? declaringTypes;
-  if (filterKey !== undefined && filter?.size === 1) {
-    const index = getCollectionFilterIndex(cacheOwner, rows, filterKey);
-    const value = filter.values().next().value;
+  const only = filters.length === 1 ? filters[0] : undefined;
+  if (
+    only?.key !== undefined &&
+    typeof only.match !== "string" &&
+    only.match.size === 1
+  ) {
+    const index = getCollectionFilterIndex(cacheOwner, rows, only.key);
+    const value = only.match.values().next().value;
     if (index !== undefined && value !== undefined)
       return page(
         selectViewRows(
@@ -259,29 +296,13 @@ const selectRows = <
   let unresolved = 0;
   const matches = filtering
     ? (row: T) => {
-        const name = matchesField(row, source.name, names);
-        const declaringType = matchesField(
-          row,
-          source.declaringType,
-          declaringTypes,
-        );
-        if (name === false || declaringType === false) return false;
-        if (name !== null && declaringType !== null) return true;
+        const matched = matchesMember(row, filters);
+        if (matched !== null) return matched;
         unresolved++;
         return false;
       }
     : undefined;
   return page(selectViewRows(rows, view, matches, project), unresolved);
-};
-
-const matchesField = <T extends Row>(
-  row: T,
-  key: keyof T | undefined,
-  selection: ReadonlySet<string> | undefined,
-): boolean | null => {
-  if (selection === undefined) return true;
-  const value = key === undefined ? undefined : row[key];
-  return typeof value === "string" ? selection.has(value) : null;
 };
 
 const summarizeMembers = (

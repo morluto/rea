@@ -332,6 +332,111 @@ it("counts UTF-16 code units without copying literal text or claiming member cov
   ]);
 });
 
+it("matches recorded namespaces before projecting repeated names and paging", () => {
+  const report = typeFacts(["Lab", "", "Lab.More", "lab", "Lab", ""]);
+  const saved = parent(freezeOwnedJsonTreeSnapshot(report));
+  const read = (namespaces: string[], name_contains?: string, offset = 0) => {
+    const result = projectManagedMemberView(
+      saved,
+      managedMembersViewRequestSchema.parse({
+        kind: "managed-members",
+        collection: "types",
+        namespaces,
+        ...(name_contains === undefined ? {} : { name_contains }),
+        fields: ["namespace"],
+        offset,
+        limit: 1,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  expect(read(["Lab"])).toMatchObject({
+    coverage: { total: 2, next_offset: 1 },
+    page: { source_count: 6, rows: [{ namespace: "Lab", source_index: 0 }] },
+  });
+  expect(read(["Lab", "Lab", ""], "te", 2)).toMatchObject({
+    coverage: { total: 4, next_offset: 3 },
+    page: {
+      rows: [{ namespace: "Lab", source_index: 4, token: "0x02000005" }],
+    },
+  });
+  expect(read([""])).toMatchObject({
+    coverage: { total: 2 },
+    page: { rows: [{ namespace: "", source_index: 1 }] },
+  });
+  expect(read([])).toMatchObject({
+    coverage: { total: 0 },
+    page: { rows: [] },
+  });
+  expect(read(["Lab"], "TE")).toMatchObject({ coverage: { total: 0 } });
+  expect(read(["Lab"], "Lab")).toMatchObject({ coverage: { total: 0 } });
+});
+it("filters exported types by their own namespace even with no matching local TypeDef", () => {
+  const report = typeFacts(["Local"]);
+  report.exported_types = ["Other", "External"].map((namespace, index) => ({
+    token: index === 0 ? "0x27000001" : "0x27000002",
+    row_offset: 160 + index * 14,
+    namespace,
+    name: "Item",
+    flags: 0,
+    forwarder: false,
+    type_def_id: 1,
+    implementation_token: null,
+  }));
+  const request = managedMembersViewRequestSchema.parse({
+    kind: "managed-members",
+    collection: "exported_types",
+    namespaces: ["External"],
+    name_contains: "te",
+    fields: [],
+  });
+  expect(projectManagedMemberView(parent(report), request)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { total: 1 },
+      page: {
+        source_count: 2,
+        rows: [{ source_index: 1, token: "0x27000002", row_offset: 174 }],
+      },
+    },
+  });
+  expect(
+    projectManagedMemberView(
+      parent({ ...report, exported_types: null }),
+      request,
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError" },
+  });
+});
+
+it("intersects a name fragment with exact names without using a weaker cached match", () => {
+  const report = freezeOwnedJsonTreeSnapshot(methodFacts());
+  const find = (options: MethodRequestOptions) => {
+    const result = projectMethodPage(report, options);
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  expect(find({ names: ["Keep"] })).toMatchObject({ coverage: { total: 3 } });
+  expect(find({ names: ["Keep"], name_contains: "kip" })).toMatchObject({
+    coverage: { total: 0 },
+  });
+  expect(
+    find({
+      name_contains: "ee",
+      declaring_types: ["Exact.Type"],
+      fields: [],
+      offset: 1,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    coverage: { total: 2, examined: 1 },
+    page: { source_count: 4, rows: [{ source_index: 3, token: "0x06000004" }] },
+  });
+  expect(find({ names: ["Keep"] })).toMatchObject({ coverage: { total: 3 } });
+});
 it("intersects exact filters before paging and preserves identity while omitting IL", () => {
   const report = methodFacts();
   const before = JSON.stringify(report);
@@ -374,41 +479,44 @@ it("intersects exact filters before paging and preserves identity while omitting
   expect(JSON.stringify(report)).toBe(before);
 });
 
-it("keeps unresolved exact-filter candidates unknown under complete and partial coverage", () => {
-  for (const state of ["complete", "partial"] as const) {
-    const report = methodFacts();
-    report.coverage = { state, issues: [] };
-    const method = report.methods[1];
-    if (method === undefined) throw new Error("Method fixture is missing");
-    report.methods = [
-      method,
-      {
-        ...method,
-        token: "0x06000005",
-        declaring_type: null,
-        declaring_type_token: null,
-      },
-      { ...method, name: "Mismatch", declaring_type: null },
-    ];
-    const result = projectMethodPage(report, {
-      names: ["Keep"],
-      declaring_types: ["Exact.Type"],
-      fields: [],
-    });
-    if (!result.ok) throw result.error;
-    if (!("page" in result.value)) throw new Error("Wrong view");
-    expect(result.value).toMatchObject({
-      source_coverage: { state },
-      coverage: { total: 1 },
-      page: {
-        source_count: 3,
-        unresolved_filter_rows: 1,
-        rows: [{ token: "0x06000002", source_index: 0 }],
-      },
-    });
-    expect(result.value.page.rows[0]).not.toHaveProperty("body");
-  }
-});
+it.each([{ names: ["Keep"] }, { name_contains: "eep" }])(
+  "keeps unresolved declaring types unknown for matching names %j",
+  (selector) => {
+    for (const state of ["complete", "partial"] as const) {
+      const report = methodFacts();
+      report.coverage = { state, issues: [] };
+      const method = report.methods[1];
+      if (method === undefined) throw new Error("Method fixture is missing");
+      report.methods = [
+        method,
+        {
+          ...method,
+          token: "0x06000005",
+          declaring_type: null,
+          declaring_type_token: null,
+        },
+        { ...method, name: "Mismatch", declaring_type: null },
+      ];
+      const result = projectMethodPage(report, {
+        ...selector,
+        declaring_types: ["Exact.Type"],
+        fields: [],
+      });
+      if (!result.ok) throw result.error;
+      if (!("page" in result.value)) throw new Error("Wrong view");
+      expect(result.value).toMatchObject({
+        source_coverage: { state },
+        coverage: { total: 1 },
+        page: {
+          source_count: 3,
+          unresolved_filter_rows: 1,
+          rows: [{ token: "0x06000002", source_index: 0 }],
+        },
+      });
+      expect(result.value.page.rows[0]).not.toHaveProperty("body");
+    }
+  },
+);
 
 it("distinguishes empty selectors from omitted selectors and pages projections without filtering", () => {
   const report = methodFacts();
@@ -439,6 +547,10 @@ it("rejects unsupported selectors and fields instead of silently ignoring caller
   for (const view of [
     { collection: "methods", fields: ["target_name"] },
     { collection: "user_strings", names: ["text"] },
+    { collection: "user_strings", name_contains: "name" },
+    { collection: "methods", name_contains: "" },
+    { collection: "methods", namespaces: ["Lab"] },
+    { collection: "namespace_counts", namespaces: ["Lab"] },
     { collection: "types", declaring_types: ["Outer"] },
     { collection: "namespace_counts", fields: [] },
     { collection: "user_string_lengths", fields: ["value"] },
@@ -562,6 +674,7 @@ it("filters relationship endpoints from recorded facts rather than caller displa
         kind: "managed-members",
         collection,
         names: ["Target"],
+        name_contains: "arg",
         declaring_types: ["Exact.Type"],
         fields: [],
       }),

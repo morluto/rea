@@ -17,15 +17,18 @@ describe("kernel build config stable filesystem boundary", () => {
   it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-kernel-config-budget-");
     const path = join(root, "vmlinux");
-    await writeFile(path, kernelBuildConfigFixture());
+    const bytes = kernelBuildConfigFixture();
+    await writeFile(path, bytes);
     const service = closedAfterTest(createKernelBuildConfigService());
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error).toMatchObject({
+      reportedLimits: { max_file_bytes: 64, observed_file_bytes: bytes.length },
       _tag: "AnalysisResourceConstraintError",
       limit: {
         control_kind: "parameter",
         parameter: "max_file_bytes",
+        required_value: bytes.length,
         effective_value: 64,
         default_value: 67108864,
       },
