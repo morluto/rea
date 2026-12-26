@@ -11,6 +11,7 @@ import type {
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { unattributedResourceConstraint } from "../domain/analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
@@ -35,6 +36,7 @@ export type OfflineArtifactDialectOptions = {
     origin: ArtifactFilePrimaryFacts["origin"],
   ) => AnalysisError | undefined;
   readonly fileSize?: (cause: ArtifactReaderFailure) => AnalysisError;
+  readonly reportedReaderLimits?: Readonly<Record<string, number>>;
   readonly unclassified?: (
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
@@ -43,6 +45,29 @@ export type OfflineArtifactDialectOptions = {
   | { readonly operation: ArtifactOperation; readonly fallbackMessage: string }
   | { readonly operation: string; readonly fallbackMessage?: never }
 );
+
+const recogniseReaderLimit = (
+  failure: unknown,
+  origin: ArtifactFilePrimaryFacts["origin"],
+  { operation, fileSize, reportedReaderLimits }: OfflineArtifactDialectOptions,
+): AnalysisError | undefined => {
+  if (
+    origin !== "owned-or-classified" ||
+    !(failure instanceof ArtifactReaderFailure) ||
+    failure.reason !== "limit"
+  )
+    return undefined;
+  if (failure.boundary === "file-size") return fileSize?.(failure);
+  if (reportedReaderLimits === undefined)
+    return failure.boundary === undefined ? fileSize?.(failure) : undefined;
+  return unattributedResourceConstraint(
+    operation,
+    failure.boundary ?? "memory",
+    failure.message,
+    reportedReaderLimits,
+    failure,
+  );
+};
 
 export const offlineArtifactFailureDialect = (
   facts: ArtifactFilePrimaryFacts,
@@ -55,13 +80,7 @@ export const offlineArtifactFailureDialect = (
     operation,
     recognise: (failure) =>
       options.recognise?.(failure, origin) ??
-      (options.fileSize !== undefined &&
-      origin === "owned-or-classified" &&
-      failure instanceof ArtifactReaderFailure &&
-      failure.reason === "limit" &&
-      (failure.boundary === "file-size" || failure.boundary === undefined)
-        ? options.fileSize(failure)
-        : undefined) ??
+      recogniseReaderLimit(failure, origin, options) ??
       parseFailureAnalysisError(operation, path, failure) ??
       projectOwnedArtifactInputFailure(facts, operation, path, field),
     file: {

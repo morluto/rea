@@ -1,12 +1,16 @@
 import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import {
   MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
   MAX_INSPECT_V8_CODE_CACHE_MIN_STRING_BYTES,
@@ -17,6 +21,44 @@ import {
 } from "../domain/v8/v8CodeCache.js";
 import { v8CodeCacheFixture } from "./V8CodeCache.fixture.js";
 import { V8CodeCacheProvider } from "./V8CodeCacheProvider.js";
+
+it.each([
+  { boundary: "capacity", resource: "capacity" },
+  { boundary: undefined, resource: "memory" },
+] as const)(
+  "preserves a generic reader refusal as $resource without retry guidance",
+  async ({ boundary, resource }) => {
+    const provider = closedAfterTest(new V8CodeCacheProvider());
+    const input = inspectV8CodeCacheInputSchema.parse({
+      path: join(process.cwd(), "module.jsc"),
+    });
+    const injection = vi
+      .spyOn(ArtifactResourceScope.prototype, "run")
+      .mockRejectedValueOnce(
+        new ArtifactReaderFailure(
+          "limit",
+          "reader allowance exhausted",
+          boundary === undefined ? undefined : { boundary },
+        ),
+      );
+    try {
+      const result = await provider.inspect(input);
+      if (result.ok) throw new Error("Expected generic reader refusal");
+      const failure = result.error;
+      if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
+      expect(failure.resource).toBe(resource);
+      expect(failure.reportedLimits).toEqual({
+        max_file_bytes: input.max_file_bytes,
+        max_strings: input.max_strings,
+      });
+      expect(failure.limit).toBeUndefined();
+      expect(failure.retryable).toBeUndefined();
+      expect(failure.remediationAction).toBeUndefined();
+    } finally {
+      injection.mockRestore();
+    }
+  },
+);
 
 it.each([
   {

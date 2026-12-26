@@ -91,6 +91,10 @@ const v8CodeCacheFailure = (
       path: input.path,
       description: "V8 code cache",
       fallbackMessage: "V8 code cache inspection failed.",
+      reportedReaderLimits: {
+        max_file_bytes: input.max_file_bytes,
+        max_strings: input.max_strings,
+      },
       fileSize: (failure) =>
         parameterFileSizeConstraint(
           OPERATION,

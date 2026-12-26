@@ -96,6 +96,7 @@ const beamFailure = (
       path: input.path,
       description: "BEAM file",
       fallbackMessage: "BEAM inspection failed.",
+      reportedReaderLimits: reportedLimits,
       fileSize: (failure) =>
         parameterFileSizeConstraint(
           OPERATION,
