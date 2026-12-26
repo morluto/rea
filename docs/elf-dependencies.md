@@ -104,6 +104,13 @@ with all buckets empty, REA reports `partial` coverage and a
 `table_unavailable` issue for the symbol count. The `needed` array can still
 list every declared library even though the imports remain unknown.
 
+A separate debug file, such as one written by `objcopy --only-keep-debug`,
+declares `PT_DYNAMIC` but keeps none of its bytes. REA then reports `partial`
+coverage and marks both GNU version tables `unreadable`. The empty `needed` and
+`imports` arrays do not describe the program, so inspect the original binary
+instead. The version tables are also `unreadable` when the dynamic table ends
+before `DT_NULL` without declaring them.
+
 A missing `PT_DYNAMIC` is an observed empty load-time dependency inventory. It
 is not proof another overlay or container carried dynamic linking metadata.
 `DT_*` entries are the load-time facts. A section header can locate a table

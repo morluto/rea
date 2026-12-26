@@ -764,6 +764,7 @@ const prepareVersionTable = (
   address: bigint | undefined,
   declaredCount: number | undefined,
   dynamicOffset: number,
+  dynamicComplete: boolean,
   kind: "requirements" | "definitions",
   issues: ElfDependencyIssue[],
 ):
@@ -810,7 +811,10 @@ const prepareVersionTable = (
     return {
       read: false,
       status:
-        address === undefined && section === undefined && !declaresRecords
+        dynamicComplete &&
+        address === undefined &&
+        section === undefined &&
+        !declaresRecords
           ? "absent"
           : "unreadable",
       location: null,
@@ -931,6 +935,7 @@ const parseElfDependenciesCore = function* (
   const zeroFills: ZeroFillMapping[] = [];
   let interp: Range | null = null;
   let dynamic: Range | null = null;
+  let dynamicMemoryBytes = 0n;
   for (const batch of elfHeaderTableBatches(programs)) {
     if (batch.index !== 0) yield { kind: "yield" };
     const programHeaders = yield* readElfRange(
@@ -959,6 +964,7 @@ const parseElfDependenciesCore = function* (
         if (dynamic !== null)
           fail("Multiple PT_DYNAMIC segments are ambiguous");
         dynamic = fileRange(program.offset, program.fileSize, "PT_DYNAMIC");
+        dynamicMemoryBytes = program.memorySize;
         continue;
       }
       if (program.type !== PT_LOAD) continue;
@@ -1029,13 +1035,20 @@ const parseElfDependenciesCore = function* (
         : walked.error.error,
     );
   const { terminatorOffset, trailingBytes } = walked.value;
-  if (trailingBytes !== 0)
+  const dynamicComplete = terminatorOffset !== null;
+  if (dynamic.bytes === 0 && dynamicMemoryBytes > 0n)
+    issues.push({
+      code: "table_unavailable",
+      location: hex(dynamic.offset),
+      message: `PT_DYNAMIC declares ${String(dynamicMemoryBytes)} bytes in memory but none in this file, as in a separate debug file. Inspect the original binary for its dependencies`,
+    });
+  else if (trailingBytes !== 0)
     issues.push({
       code: "malformed_entry",
       location: hex(dynamic.offset + dynamic.bytes - trailingBytes),
       message: "ELF PT_DYNAMIC size is not a whole number of entries",
     });
-  else if (terminatorOffset === null)
+  else if (!dynamicComplete)
     issues.push({
       code: "malformed_entry",
       location: hex(dynamic.offset),
@@ -1215,6 +1228,7 @@ const parseElfDependenciesCore = function* (
     addresses.get(DT_VERNEED),
     unique.get(DT_VERNEEDNUM) ?? verneedSection?.info,
     dynamic.offset,
+    dynamicComplete,
     issues,
     versionNames,
     chargeVersion,
@@ -1227,6 +1241,7 @@ const parseElfDependenciesCore = function* (
     addresses.get(DT_VERDEF),
     unique.get(DT_VERDEFNUM) ?? verdefSection?.info,
     dynamic.offset,
+    dynamicComplete,
     issues,
     chargeVersion,
   );
@@ -1641,6 +1656,7 @@ const parseVerneed = function* (
   address: bigint | undefined,
   declaredCount: number | undefined,
   dynamicOffset: number,
+  dynamicComplete: boolean,
   issues: ElfDependencyIssue[],
   versionNames: Map<number, { name: string | null; file: string | null }>,
   chargeVersion: () => void,
@@ -1652,6 +1668,7 @@ const parseVerneed = function* (
     address,
     declaredCount,
     dynamicOffset,
+    dynamicComplete,
     "requirements",
     issues,
   );
@@ -1765,6 +1782,7 @@ const parseVerdef = function* (
   address: bigint | undefined,
   declaredCount: number | undefined,
   dynamicOffset: number,
+  dynamicComplete: boolean,
   issues: ElfDependencyIssue[],
   chargeVersion: () => void,
 ): ElfDependencySteps<ElfDependencies["version_definitions"]> {
@@ -1775,6 +1793,7 @@ const parseVerdef = function* (
     address,
     declaredCount,
     dynamicOffset,
+    dynamicComplete,
     "definitions",
     issues,
   );
