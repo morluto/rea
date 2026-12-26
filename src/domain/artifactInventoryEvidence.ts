@@ -377,12 +377,6 @@ const validateInspectionSubject = (
     );
 };
 
-export const parseArtifactInventoryResult = (
-  input: unknown,
-  subject: Evidence["subject"] | undefined,
-): InventorySet =>
-  finishInventorySteps(parseArtifactInventoryResultSteps(input, subject));
-
 export function* parseArtifactInventoryResultSteps(
   input: unknown,
   subject: Evidence["subject"] | undefined,
