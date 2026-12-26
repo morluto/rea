@@ -6,6 +6,10 @@ import {
   type AnalysisOperationPort,
 } from "../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../tests/support/expectResultValue.js";
 import { EnhancedTools } from "./EnhancedTools.js";
 import {
   objcSwiftMetadataSchema,
@@ -190,6 +194,22 @@ const createPort = (
   },
 });
 
+const listClasses = async (port: AnalysisOperationPort, pattern = "") =>
+  expectResultValue(
+    await new EnhancedTools(port).executeValidated(objcClassesRequest(pattern)),
+  );
+
+const listClassesError = async (
+  port: AnalysisOperationPort,
+  signal?: AbortSignal,
+) =>
+  expectResultError(
+    await new EnhancedTools(port).executeValidated(
+      objcClassesRequest(""),
+      signal,
+    ),
+  );
+
 it.each([
   ["list_names", "omitted"],
   ["list_names", "unbound"],
@@ -198,29 +218,24 @@ it.each([
 ] as const)(
   "retains class candidates when %s subject is %s",
   async (operation, state) => {
-    const port = createPort();
-    const tools = new EnhancedTools({
+    const { execute } = createPort();
+    const port: AnalysisOperationPort = {
       execute: async (...args) => {
-        const result = await port.execute(...args);
+        const result = await execute(...args);
         if (!result.ok || args[0] !== operation) return result;
         const value = { ...result.value };
         if (state === "omitted") delete value.subject;
         else value.subject = null;
         return ok(value);
       },
-    });
-    await expect(
-      tools.executeValidated(objcClassesRequest("")),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 2,
-        classes: [
-          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-          { address: "0x1000", name: "OBJC_CLASS_$_Document" },
-        ],
-        identity_coverage: { status: "unknown" },
-      },
+    };
+    expect(await listClasses(port)).toMatchObject({
+      count: 2,
+      classes: [
+        { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+        { address: "0x1000", name: "OBJC_CLASS_$_Document" },
+      ],
+      identity_coverage: { status: "unknown" },
     });
   },
 );
@@ -235,24 +250,15 @@ it("reports no applicable identity scan when names contain no owned class labels
       ],
     }).execute,
   );
-  const tools = new EnhancedTools({ execute });
-  await expect(
-    tools.executeValidated({
-      name: "get_objc_classes",
-      input: { pattern: "" },
-    }),
-  ).resolves.toEqual({
-    ok: true,
-    value: {
-      count: 0,
-      classes: [],
-      identity_coverage: { status: "not_applicable", reason: null },
-      class_list_coverage: {
-        status: "complete",
-        reason: null,
-        examined: 0,
-        decoded: 0,
-      },
+  expect(await listClasses({ execute })).toEqual({
+    count: 0,
+    classes: [],
+    identity_coverage: { status: "not_applicable", reason: null },
+    class_list_coverage: {
+      status: "complete",
+      reason: null,
+      examined: 0,
+      decoded: 0,
     },
   });
   expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
@@ -265,118 +271,78 @@ describe("Objective-C classes decoded from binary metadata", () => {
   const swiftClass = "_TtC4Expo19ExpoModulesProvider";
 
   it("lists a Swift @objc class that no class label names", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "0x3000", value: "_main" }],
-        bindings: [],
-        classes: [
-          { name: swiftClass, address: "0x100008000" },
-          { name: swiftClass, address: "0x100008028", meta: true },
-          { name: "AppDelegate", address: "0x100008050" },
-        ],
-      }),
-    );
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "ExpoModulesProvider" },
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      value: {
-        count: 1,
-        classes: [{ address: "0x100008000", name: swiftClass }],
-        identity_coverage: { status: "not_applicable", reason: null },
-        class_list_coverage: {
-          status: "complete",
-          reason: null,
-          examined: 3,
-          decoded: 2,
-        },
+    const port = createPort({
+      names: [{ address: "0x3000", value: "_main" }],
+      bindings: [],
+      classes: [
+        { name: swiftClass, address: "0x100008000" },
+        { name: swiftClass, address: "0x100008028", meta: true },
+        { name: "AppDelegate", address: "0x100008050" },
+      ],
+    });
+    expect(await listClasses(port, "ExpoModulesProvider")).toEqual({
+      count: 1,
+      classes: [{ address: "0x100008000", name: swiftClass }],
+      identity_coverage: { status: "not_applicable", reason: null },
+      class_list_coverage: {
+        status: "complete",
+        reason: null,
+        examined: 3,
+        decoded: 2,
       },
     });
   });
 
   it("lists decoded classes when the names profile proves no slice selection", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "0x3000", value: "_main" }],
-        nameProfile: false,
-        bindings: [],
-        classes: [{ name: swiftClass, address: "0x100008000" }],
-      }),
-    );
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      value: {
-        count: 1,
-        classes: [{ address: "0x100008000", name: swiftClass }],
-        identity_coverage: { status: "not_applicable", reason: null },
-        class_list_coverage: {
-          status: "complete",
-          reason: null,
-          examined: 1,
-          decoded: 1,
-        },
+    const port = createPort({
+      names: [{ address: "0x3000", value: "_main" }],
+      nameProfile: false,
+      bindings: [],
+      classes: [{ name: swiftClass, address: "0x100008000" }],
+    });
+    expect(await listClasses(port)).toEqual({
+      count: 1,
+      classes: [{ address: "0x100008000", name: swiftClass }],
+      identity_coverage: { status: "not_applicable", reason: null },
+      class_list_coverage: {
+        status: "complete",
+        reason: null,
+        examined: 1,
+        decoded: 1,
       },
     });
   });
 
   it("keeps a decoded class whose label names another address space", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "overlay:0x1000", value: "OBJC_CLASS_$_Document" }],
-        bindings: [],
-        classes: [{ name: "Document", address: "0x1000" }],
-      }),
-    );
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 2,
-        classes: [
-          { address: "overlay:0x1000", name: "OBJC_CLASS_$_Document" },
-          { address: "0x1000", name: "Document" },
-        ],
-      },
+    const port = createPort({
+      names: [{ address: "overlay:0x1000", value: "OBJC_CLASS_$_Document" }],
+      bindings: [],
+      classes: [{ name: "Document", address: "0x1000" }],
+    });
+    expect(await listClasses(port)).toMatchObject({
+      count: 2,
+      classes: [
+        { address: "overlay:0x1000", name: "OBJC_CLASS_$_Document" },
+        { address: "0x1000", name: "Document" },
+      ],
     });
   });
 
   it("does not repeat a decoded class that a label already names", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "0x00001000", value: "OBJC_CLASS_$_Document" }],
-        bindings: [],
-        classes: [
-          { name: "Document", address: "0x1000" },
-          { name: "Viewer", address: "0x2000" },
-        ],
-      }),
-    );
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 2,
-        classes: [
-          { address: "0x00001000", name: "OBJC_CLASS_$_Document" },
-          { address: "0x2000", name: "Viewer" },
-        ],
-      },
+    const port = createPort({
+      names: [{ address: "0x00001000", value: "OBJC_CLASS_$_Document" }],
+      bindings: [],
+      classes: [
+        { name: "Document", address: "0x1000" },
+        { name: "Viewer", address: "0x2000" },
+      ],
+    });
+    expect(await listClasses(port)).toMatchObject({
+      count: 2,
+      classes: [
+        { address: "0x00001000", name: "OBJC_CLASS_$_Document" },
+        { address: "0x2000", name: "Viewer" },
+      ],
     });
   });
 
@@ -392,12 +358,7 @@ describe("Objective-C classes decoded from binary metadata", () => {
           : result;
       },
     );
-    await expect(
-      new EnhancedTools({ execute }).executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
-    ).resolves.toMatchObject({ ok: true, value: { count: 0 } });
+    expect(await listClasses({ execute })).toMatchObject({ count: 0 });
     expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
       "list_names",
     ]);
@@ -417,32 +378,23 @@ describe("Objective-C class addresses without a proven program mapping", () => {
   };
 
   it("keeps decoded classes apart at file-declared addresses", async () => {
-    const tools = new EnhancedTools(createPort(rebased));
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      value: {
-        count: 1,
-        classes: [{ address: "0x100008000", name: "OBJC_CLASS_$_Other" }],
-        identity_coverage: {
-          status: "unknown",
-          reason: expect.any(String),
-        },
-        class_list_coverage: {
-          status: "complete",
-          reason: null,
-          examined: 2,
-          decoded: 2,
-        },
-        file_declared_classes: [
-          { name: "Document", file_declared_address: "0x100008000" },
-          { name: "Viewer", file_declared_address: "0x100008050" },
-        ],
+    expect(await listClasses(createPort(rebased))).toEqual({
+      count: 1,
+      classes: [{ address: "0x100008000", name: "OBJC_CLASS_$_Other" }],
+      identity_coverage: {
+        status: "unknown",
+        reason: expect.any(String),
       },
+      class_list_coverage: {
+        status: "complete",
+        reason: null,
+        examined: 2,
+        decoded: 2,
+      },
+      file_declared_classes: [
+        { name: "Document", file_declared_address: "0x100008000" },
+        { name: "Viewer", file_declared_address: "0x100008050" },
+      ],
     });
   });
 
@@ -460,7 +412,7 @@ describe("Objective-C class addresses without a proven program mapping", () => {
     cpu_type: fat.cpu_type,
     cpu_subtype: fat.cpu_subtype,
   };
-  const universalTools = (
+  const universalPort = (
     overrides: Parameters<typeof createPort>[0],
     admitted: typeof admittedSlice = admittedSlice,
   ) => {
@@ -475,30 +427,21 @@ describe("Objective-C class addresses without a proven program mapping", () => {
       format: "mach-o-universal" as const,
       selection: admitted,
     };
-    return new EnhancedTools({
-      execute: async (...call) => {
-        const result = await port.execute(...call);
-        return result.ok ? ok({ ...result.value, subject: universal }) : result;
-      },
-    });
+    const execute: AnalysisOperationPort["execute"] = async (...call) => {
+      const result = await port.execute(...call);
+      return result.ok ? ok({ ...result.value, subject: universal }) : result;
+    };
+    return { execute };
   };
 
   it("keeps the selected universal slice's classes apart without the names provider's slice selection", async () => {
-    await expect(
-      universalTools({}).executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "Viewer" },
-      }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 0,
-        classes: [],
-        class_list_coverage: { status: "complete" },
-        file_declared_classes: [
-          { name: "Viewer", file_declared_address: "0x100008050" },
-        ],
-      },
+    expect(await listClasses(universalPort({}), "Viewer")).toMatchObject({
+      count: 0,
+      classes: [],
+      class_list_coverage: { status: "complete" },
+      file_declared_classes: [
+        { name: "Viewer", file_declared_address: "0x100008050" },
+      ],
     });
   });
 
@@ -525,83 +468,58 @@ describe("Objective-C class addresses without a proven program mapping", () => {
   ] as const)(
     "leaves the class list unknown when %s",
     async (_case, overrides, admitted) => {
-      const response = await universalTools(
-        overrides,
-        admitted as typeof admittedSlice,
-      ).executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "Viewer" },
-      });
-      expect(response).toMatchObject({
-        ok: true,
-        value: {
-          count: 0,
-          classes: [],
-          class_list_coverage: {
-            status: "unknown",
-            reason: expect.stringContaining("universal slice"),
-          },
+      const value = await listClasses(
+        universalPort(overrides, admitted as typeof admittedSlice),
+        "Viewer",
+      );
+      expect(value).toMatchObject({
+        count: 0,
+        classes: [],
+        class_list_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("universal slice"),
         },
       });
-      expect(response.ok && response.value).not.toHaveProperty(
-        "file_declared_classes",
-      );
+      expect(value).not.toHaveProperty("file_declared_classes");
     },
   );
 });
 
 describe("Objective-C class-list discovery coverage", () => {
   it("keeps the reader's truncation beside a pattern that selects nothing", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "0x3000", value: "_main" }],
-        bindings: [],
-        classes: [{ name: "AppDelegate", address: "0x100008000" }],
-        classListCoverage: {
-          status: "partial",
-          reason: "max_records_reached",
-          examined: 1,
-          decoded: 1,
-        },
-      }),
-    );
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "ExpoModulesProvider" },
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      value: {
-        count: 0,
-        classes: [],
-        identity_coverage: { status: "not_applicable", reason: null },
-        class_list_coverage: {
-          status: "partial",
-          reason: "max_records_reached",
-          examined: 1,
-          decoded: 1,
-        },
+    const port = createPort({
+      names: [{ address: "0x3000", value: "_main" }],
+      bindings: [],
+      classes: [{ name: "AppDelegate", address: "0x100008000" }],
+      classListCoverage: {
+        status: "partial",
+        reason: "max_records_reached",
+        examined: 1,
+        decoded: 1,
+      },
+    });
+    expect(await listClasses(port, "ExpoModulesProvider")).toEqual({
+      count: 0,
+      classes: [],
+      identity_coverage: { status: "not_applicable", reason: null },
+      class_list_coverage: {
+        status: "partial",
+        reason: "max_records_reached",
+        examined: 1,
+        decoded: 1,
       },
     });
   });
 
   it("leaves class-list coverage unknown when the reader reports none", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "0x3000", value: "_main" }],
-        bindings: [],
-        classListCoverage: null,
-      }),
-    );
-    await expect(
-      tools.executeValidated({
-        name: "get_objc_classes",
-        input: { pattern: "" },
-      }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: { count: 0, class_list_coverage: { status: "unknown" } },
+    const port = createPort({
+      names: [{ address: "0x3000", value: "_main" }],
+      bindings: [],
+      classListCoverage: null,
+    });
+    expect(await listClasses(port)).toMatchObject({
+      count: 0,
+      class_list_coverage: { status: "unknown" },
     });
   });
 });
@@ -624,30 +542,19 @@ describe("Objective-C classes when the class-list read is refused", () => {
     );
 
   it("returns labels with an unread class list and its recovery", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [{ address: "0x2000", value: "OBJC_CLASS_$_Document" }],
-        metadataFailure: oversized(),
-      }),
-    );
-    const result = await tools.executeValidated({
-      name: "get_objc_classes",
-      input: { pattern: "" },
+    const port = createPort({
+      names: [{ address: "0x2000", value: "OBJC_CLASS_$_Document" }],
+      metadataFailure: oversized(),
     });
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        count: 1,
-        classes: [{ address: "0x2000", name: "OBJC_CLASS_$_Document" }],
-        identity_coverage: { status: "unknown" },
-        class_list_coverage: {
-          status: "unknown",
-          failure: {
-            code: "resource_constraint",
-            remediation: {
-              action: expect.stringContaining("max_input_bytes"),
-            },
-          },
+    expect(await listClasses(port)).toMatchObject({
+      count: 1,
+      classes: [{ address: "0x2000", name: "OBJC_CLASS_$_Document" }],
+      identity_coverage: { status: "unknown" },
+      class_list_coverage: {
+        status: "unknown",
+        failure: {
+          code: "resource_constraint",
+          remediation: { action: expect.stringContaining("max_input_bytes") },
         },
       },
     });
@@ -680,20 +587,15 @@ describe("Objective-C classes when the class-list read is refused", () => {
       "inspect_native_dispatch_metadata",
       { cause: "caller" },
     );
-    for (const failure of [cancelled, oversized(true)]) {
-      const tools = new EnhancedTools(
-        createPort({
-          names: [{ address: "0x3000", value: "_main" }],
-          metadataFailure: failure,
-        }),
-      );
-      await expect(
-        tools.executeValidated({
-          name: "get_objc_classes",
-          input: { pattern: "" },
-        }),
-      ).resolves.toEqual({ ok: false, error: failure });
-    }
+    for (const metadataFailure of [cancelled, oversized(true)])
+      expect(
+        await listClassesError(
+          createPort({
+            names: [{ address: "0x3000", value: "_main" }],
+            metadataFailure,
+          }),
+        ),
+      ).toBe(metadataFailure);
   });
 });
 
@@ -709,50 +611,39 @@ describe("Objective-C class import identity composition", () => {
         ],
       }).execute,
     );
-    const tools = new EnhancedTools({ execute });
-    await expect(
-      tools.executeValidated(objcClassesRequest("")),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 2,
-        classes: [
-          {
-            address: "0x1000",
-            name: "OBJC_CLASS_$_Document",
-            binding_identity: {
-              symbol: "_OBJC_CLASS_$_Document",
-              slot_addresses: ["0x1000"],
-            },
+    expect(await listClasses({ execute })).toMatchObject({
+      count: 2,
+      classes: [
+        {
+          address: "0x1000",
+          name: "OBJC_CLASS_$_Document",
+          binding_identity: {
+            symbol: "_OBJC_CLASS_$_Document",
+            slot_addresses: ["0x1000"],
           },
-          { address: "0x2000", name: "OBJC_CLASS_$_Other" },
-        ],
-        identity_coverage: { status: "complete", reason: null },
-      },
+        },
+        { address: "0x2000", name: "OBJC_CLASS_$_Other" },
+      ],
+      identity_coverage: { status: "complete", reason: null },
     });
-    await expect(
-      tools.executeValidated(objcClassesRequest("$GOT")),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 1,
-        classes: [
-          {
-            address: "0x1000",
-            name: "OBJC_CLASS_$_Document$GOT",
-            binding_identity: {
-              symbol: "_OBJC_CLASS_$_Document",
-              binding_source: "chained",
-              library_ordinal: 1,
-              library: "/System/Library/Frameworks/AppKit.framework/AppKit",
-              weak: false,
-              addend: "0",
-              slot_addresses: ["0x1000"],
-            },
+    expect(await listClasses({ execute }, "$GOT")).toMatchObject({
+      count: 1,
+      classes: [
+        {
+          address: "0x1000",
+          name: "OBJC_CLASS_$_Document$GOT",
+          binding_identity: {
+            symbol: "_OBJC_CLASS_$_Document",
+            binding_source: "chained",
+            library_ordinal: 1,
+            library: "/System/Library/Frameworks/AppKit.framework/AppKit",
+            weak: false,
+            addend: "0",
+            slot_addresses: ["0x1000"],
           },
-        ],
-        identity_coverage: { status: "complete", reason: null },
-      },
+        },
+      ],
+      identity_coverage: { status: "complete", reason: null },
     });
     expect(
       execute.mock.calls.flatMap(([operation, input]) =>
@@ -773,19 +664,15 @@ describe("Objective-C class import identity composition", () => {
   });
 
   it("keeps rows unjoined when the native observation has a different subject", async () => {
-    const tools = new EnhancedTools(createPort({ sha256: "b".repeat(64) }));
-    await expect(
-      tools.executeValidated(objcClassesRequest("")),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 2,
-        classes: [
-          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-          { address: "0x1000", name: "OBJC_CLASS_$_Document" },
-        ],
-        identity_coverage: { status: "unknown" },
-      },
+    expect(
+      await listClasses(createPort({ sha256: "b".repeat(64) })),
+    ).toMatchObject({
+      count: 2,
+      classes: [
+        { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+        { address: "0x1000", name: "OBJC_CLASS_$_Document" },
+      ],
+      identity_coverage: { status: "unknown" },
     });
   });
 
@@ -805,12 +692,9 @@ describe("Objective-C class import identity composition", () => {
       },
     ];
     for (const overrides of cases) {
-      const tools = new EnhancedTools(createPort(overrides));
-      await expect(
-        tools.executeValidated(objcClassesRequest("")),
-      ).resolves.toMatchObject({
-        ok: true,
-        value: { count: 2, identity_coverage: { status: "unknown" } },
+      expect(await listClasses(createPort(overrides))).toMatchObject({
+        count: 2,
+        identity_coverage: { status: "unknown" },
       });
     }
   });
@@ -859,76 +743,59 @@ describe("Objective-C class import coverage and failures", () => {
   ])(
     "preserves candidates without bindings when $label differs",
     async ({ overrides, classListCoverage }) => {
-      const tools = new EnhancedTools(createPort(overrides));
-      await expect(
-        tools.executeValidated(objcClassesRequest("")),
-      ).resolves.toEqual({
-        ok: true,
-        value: {
-          count: 2,
-          classes: [
-            { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-            { address: "0x1000", name: "OBJC_CLASS_$_Document" },
-          ],
-          identity_coverage: {
-            status: "unknown",
-            reason: expect.stringContaining("producer identity"),
-          },
-          class_list_coverage: classListCoverage,
+      const port = createPort(overrides);
+      expect(await listClasses(port)).toEqual({
+        count: 2,
+        classes: [
+          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+          { address: "0x1000", name: "OBJC_CLASS_$_Document" },
+        ],
+        identity_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("producer identity"),
         },
+        class_list_coverage: classListCoverage,
       });
     },
   );
 
   it("marks identity coverage partial when the selected names inventory is limited", async () => {
-    const tools = new EnhancedTools(
-      createPort({ nameLimitations: ["provider capped the name inventory"] }),
-    );
-    await expect(
-      tools.executeValidated(objcClassesRequest("")),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 1,
-        identity_coverage: {
-          status: "partial",
-          reason: "list_names: provider capped the name inventory",
-        },
+    const port = createPort({
+      nameLimitations: ["provider capped the name inventory"],
+    });
+    expect(await listClasses(port)).toMatchObject({
+      count: 1,
+      identity_coverage: {
+        status: "partial",
+        reason: "list_names: provider capped the name inventory",
       },
     });
   });
 
   it("keeps names with unknown identity when binding inspection is unavailable", async () => {
-    const tools = new EnhancedTools(
-      createPort({
-        names: [
-          { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
-          { address: "0x1000", value: "OBJC_CLASS_$_Document" },
-          { address: "0x2000", value: "OBJC_CLASS_$_Document" },
-          { address: "0x2000", value: "OBJC_CLASS_$_Document" },
-        ],
-        metadataFailure: new AnalysisCapabilityUnavailableError(
-          provider.id,
-          "inspect_native_dispatch_metadata",
-          "No static Mach-O reader",
-        ),
-      }),
-    );
-    await expect(
-      tools.executeValidated(objcClassesRequest("")),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        count: 3,
-        classes: [
-          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
-          { address: "0x1000", name: "OBJC_CLASS_$_Document" },
-          { address: "0x2000", name: "OBJC_CLASS_$_Document" },
-        ],
-        identity_coverage: {
-          status: "unknown",
-          reason: "No static Mach-O reader",
-        },
+    const port = createPort({
+      names: [
+        { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
+        { address: "0x1000", value: "OBJC_CLASS_$_Document" },
+        { address: "0x2000", value: "OBJC_CLASS_$_Document" },
+        { address: "0x2000", value: "OBJC_CLASS_$_Document" },
+      ],
+      metadataFailure: new AnalysisCapabilityUnavailableError(
+        provider.id,
+        "inspect_native_dispatch_metadata",
+        "No static Mach-O reader",
+      ),
+    });
+    expect(await listClasses(port)).toMatchObject({
+      count: 3,
+      classes: [
+        { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+        { address: "0x1000", name: "OBJC_CLASS_$_Document" },
+        { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+      ],
+      identity_coverage: {
+        status: "unknown",
+        reason: "No static Mach-O reader",
       },
     });
   });
@@ -938,13 +805,9 @@ describe("Objective-C class import coverage and failures", () => {
       "inspect_native_dispatch_metadata",
       "fixture failed",
     );
-    const tools = new EnhancedTools(createPort({ metadataFailure: failure }));
-    await expect(
-      tools.executeValidated(objcClassesRequest("")),
-    ).resolves.toEqual({
-      ok: false,
-      error: failure,
-    });
+    expect(
+      await listClassesError(createPort({ metadataFailure: failure })),
+    ).toBe(failure);
   });
 });
 
@@ -965,26 +828,19 @@ it("preserves same-named rows with different exact import identities", async () 
     address: requested_address,
     value: name,
   }));
-  const tools = new EnhancedTools(
-    createPort({
-      names: [...rows, { address: "0x1000", value: name }],
-      bindings,
-    }),
-  );
+  const port = createPort({
+    names: [...rows, { address: "0x1000", value: name }],
+    bindings,
+  });
 
-  await expect(
-    tools.executeValidated(objcClassesRequest("")),
-  ).resolves.toMatchObject({
-    ok: true,
-    value: {
-      count: 5,
-      classes: bindings.map(({ requested_address, ...identity }) => ({
-        address: requested_address,
-        name,
-        binding_identity: { ...identity, slot_addresses: [requested_address] },
-      })),
-      identity_coverage: { status: "complete", reason: null },
-    },
+  expect(await listClasses(port)).toMatchObject({
+    count: 5,
+    classes: bindings.map(({ requested_address, ...identity }) => ({
+      address: requested_address,
+      name,
+      binding_identity: { ...identity, slot_addresses: [requested_address] },
+    })),
+    identity_coverage: { status: "complete", reason: null },
   });
 });
 
@@ -994,59 +850,48 @@ describe("EnhancedTools cancellation ownership", () => {
     const controller = new AbortController();
     controller.abort(reason);
     const execute = vi.fn(createPort().execute);
-    const tools = new EnhancedTools({ execute });
-
-    const result = await tools.executeValidated(
-      objcClassesRequest(""),
-      controller.signal,
-    );
-
-    if (result.ok) throw new Error("Pre-cancelled observation was accepted");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
+    const error = await listClassesError({ execute }, controller.signal);
+    expect(error).toBeInstanceOf(AnalysisCancelledError);
+    expect(error.cause).toBe(reason);
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it("preserves a post-success caller reason without replacing provider failures", async () => {
+  it("preserves a caller reason that arrives after provider success", async () => {
     const reason = { request: "cancel-after-provider-success" };
     const controller = new AbortController();
-    const successfulPort = createPort();
-    const successTools = new EnhancedTools({
-      execute: async (...args) => {
-        const result = await successfulPort.execute(...args);
-        if (args[0] === "list_names" && result.ok) controller.abort(reason);
-        return result;
+    const { execute } = createPort();
+    const error = await listClassesError(
+      {
+        execute: async (...args) => {
+          const result = await execute(...args);
+          if (args[0] === "list_names" && result.ok) controller.abort(reason);
+          return result;
+        },
       },
-    });
-
-    const cancelled = await successTools.executeValidated(
-      objcClassesRequest(""),
       controller.signal,
     );
-    expect(cancelled.ok).toBe(false);
-    if (cancelled.ok)
-      throw new Error("Post-cancelled observation was accepted");
-    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(cancelled.error.cause).toBe(reason);
+    expect(error).toBeInstanceOf(AnalysisCancelledError);
+    expect(error.cause).toBe(reason);
+  });
 
-    const physicalFailure = new AnalysisOutputError(
+  it("keeps a provider failure when the caller aborts at the same time", async () => {
+    const controller = new AbortController();
+    const failure = new AnalysisOutputError(
       "list_names",
       "fixture read failed",
     );
-    const failingController = new AbortController();
-    const failureTools = new EnhancedTools({
-      execute: async (...args) => {
-        if (args[0] === "list_names") {
-          failingController.abort(reason);
-          return err(physicalFailure);
-        }
-        return successfulPort.execute(...args);
-      },
-    });
-    const failed = await failureTools.executeValidated(
-      objcClassesRequest(""),
-      failingController.signal,
-    );
-    expect(failed).toEqual({ ok: false, error: physicalFailure });
+    const { execute } = createPort();
+    expect(
+      await listClassesError(
+        {
+          execute: async (...args) => {
+            if (args[0] !== "list_names") return execute(...args);
+            controller.abort("caller");
+            return err(failure);
+          },
+        },
+        controller.signal,
+      ),
+    ).toBe(failure);
   });
 });
