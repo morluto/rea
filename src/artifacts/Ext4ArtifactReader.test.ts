@@ -52,6 +52,7 @@ const layouts: readonly (Ext4FixtureOptions & { readonly name: string })[] = [
   { name: "ext2 block maps", mapping: "blocks" },
   { name: "4 KiB blocks", blockSize: 4096, blocks: 64 },
   { name: "64-byte group descriptors", descriptorBytes: 64 },
+  { name: "1 KiB blocks counted from block 0", firstDataBlock: 0 },
 ];
 
 it.each(layouts)("lists and reads files stored with $name", async (options) => {

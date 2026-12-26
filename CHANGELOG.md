@@ -48,6 +48,8 @@
 
 - Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
 
+- Open ext4 images that combine `bigalloc` with 1 KiB blocks. REA took a wrong block for the group descriptors and refused the image. Thanks @Plastic-time.
+
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep Unicode characters intact when shortening an MCP error preview, including when only a smaller preview fits the response budget. [#18939](https://github.com/morluto/rea/issues/18939).
