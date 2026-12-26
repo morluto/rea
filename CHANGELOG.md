@@ -2288,6 +2288,8 @@
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
+- Point to `extract_firmware` when `inspect_artifact` lists a ZIP or TAR that holds a likely firmware image, and when no reader recognizes a file. Router and camera downloads used to end at the archive listing.
+
 - Keep malformed header lines and their continuations out of the preceding Python wheel metadata field. [#20480](https://github.com/morluto/rea/pull/20480). Thanks @2SinceJuly.
 
 - Report a Python wheel that ends inside its ZIP signature as truncated, with the available and required byte counts. [#21720](https://github.com/morluto/rea/pull/21720). Thanks @XiaoBinGan.
