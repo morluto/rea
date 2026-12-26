@@ -30,8 +30,14 @@ import {
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
-import { hasMatterOtaIdentifier } from "./firmware/matterOta.js";
-import { hasZigbeeOtaIdentifier } from "./firmware/zigbeeOta.js";
+import {
+  hasMatterOtaIdentifier,
+  parseMatterOtaPrefix,
+} from "./firmware/matterOta.js";
+import {
+  hasZigbeeOtaIdentifier,
+  parseZigbeeOtaHeader,
+} from "./firmware/zigbeeOta.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
 import {
@@ -356,8 +362,20 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
-  when("zigbee-ota", hasZigbeeOtaIdentifier),
-  when("matter-ota", hasMatterOtaIdentifier),
+  ({ prefix, fileSize }) => {
+    if (!hasZigbeeOtaIdentifier(prefix)) return undefined;
+    const header = parseZigbeeOtaHeader(prefix);
+    return header.ok && header.value.totalImageSize <= fileSize
+      ? { state: "recognized", format: "zigbee-ota" }
+      : { state: "signature", format: "zigbee-ota" };
+  },
+  ({ prefix, fileSize }) => {
+    if (!hasMatterOtaIdentifier(prefix)) return undefined;
+    const file = parseMatterOtaPrefix(prefix);
+    return file.ok && file.value.totalSize <= fileSize
+      ? { state: "recognized", format: "matter-ota" }
+      : { state: "signature", format: "matter-ota" };
+  },
   ({ prefix, fileSize }) => {
     if (!hasNsoMagic(prefix, fileSize)) return undefined;
     const header = parseNsoHeader(prefix, fileSize);
