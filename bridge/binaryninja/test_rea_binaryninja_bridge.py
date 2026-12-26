@@ -283,6 +283,9 @@ def fixture_api(package_file):
                 time.sleep(0.02)
         view = FakeView("ELF", Path(path).read_bytes())
         view.platform.name = "linux-x86_64"
+        if (log.parent / "shared-name").exists():
+            for function in view.functions:
+                function.symbol.raw_name = "shared"
         view.strings.append(StringRef(0x3020, "bad\ufffd", "Utf8String", b"bad\xff"))
         close = view.file.close
 

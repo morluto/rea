@@ -110,6 +110,30 @@ const importTarget = {
 
 const functionResult = (selector, facets) => {
   if (
+    ["shared", "repeated", "invalid-candidate", "missing-procedure"].includes(
+      selector,
+    )
+  ) {
+    const other =
+      selector === "repeated"
+        ? main.address
+        : selector === "invalid-candidate"
+          ? "unknown"
+          : importTarget.address;
+    return {
+      ok: false,
+      error: {
+        code: "function_ambiguous",
+        message:
+          "Several Binary Ninja entries share this name. Select an address.",
+        details: {
+          ...(selector === "missing-procedure" ? {} : { procedure: selector }),
+          candidates: [main.address, other],
+        },
+      },
+    };
+  }
+  if (
     facets.length === 1 &&
     facets[0] === "callers" &&
     (selector === importTarget.name || selector === importTarget.address)

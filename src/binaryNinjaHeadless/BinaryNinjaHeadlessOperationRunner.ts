@@ -17,6 +17,7 @@ import {
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
+import { nativeAddressSchema } from "../domain/native/nativeAddress.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
@@ -26,6 +27,7 @@ import type {
   BinaryNinjaHeadlessBridgeProcess,
 } from "./BinaryNinjaHeadlessBridgeProcess.js";
 import {
+  bridgeAddressSchema,
   bridgeCallersSchema,
   bridgeContainingSchema,
   bridgeFunctionIdentitySchema,
@@ -129,18 +131,25 @@ const calleeCoverage = (
       };
 };
 
+const ambiguousProcedureCandidates = z
+  .array(
+    bridgeAddressSchema
+      .max("0xffffffffffffffff".length)
+      .pipe(nativeAddressSchema),
+  )
+  .min(2)
+  .refine((values) => new Set(values).size === values.length);
+
 export const binaryNinjaRequestFailure = (
   operation: string,
   cause: BinaryNinjaBridgeRequestError,
   options: ExecutionOptions | undefined,
 ): AnalysisError => {
-  const selectorPaths: Record<string, "procedure" | "address"> = {
-    function_not_found: "procedure",
-    function_ambiguous: "procedure",
-    invalid_address: "address",
-  };
-  const path = selectorPaths[cause.code];
-  if (path === undefined)
+  if (
+    cause.code !== "function_not_found" &&
+    cause.code !== "function_ambiguous" &&
+    cause.code !== "invalid_address"
+  )
     return new ProviderAdapterError(
       BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY.id,
       operation,
@@ -155,17 +164,77 @@ export const binaryNinjaRequestFailure = (
       `Binary Ninja could not resolve a provider-reported selector: ${cause.message}`,
       { cause, diagnostics: cause.details },
     );
-  const selected = cause.details[path];
-  return new AnalysisInputError(operation, { cause }, [
+  if (cause.code === "invalid_address") {
+    const address = cause.details.address;
+    return new AnalysisInputError(operation, { cause }, [
+      {
+        path: ["address"],
+        reason: "invalid_value",
+        message:
+          typeof address === "string"
+            ? `${cause.message}: ${address}`
+            : cause.message,
+      },
+    ]);
+  }
+  const procedure = cause.details.procedure;
+  const candidates =
+    cause.code === "function_ambiguous"
+      ? ambiguousProcedureCandidates.safeParse(cause.details.candidates)
+      : undefined;
+  if (
+    cause.op !== "function" ||
+    typeof procedure !== "string" ||
+    procedure.length === 0 ||
+    candidates?.success === false
+  )
+    return new AnalysisProtocolError(
+      "Binary Ninja returned inconsistent procedure lookup details.",
+      {
+        cause,
+        diagnostics: cause.details,
+      },
+    );
+
+  const message = `${cause.message} (${JSON.stringify(procedure)})`;
+  return new AnalysisInputError(
+    operation,
     {
-      path: [path],
-      reason: "invalid_value",
-      message:
-        typeof selected === "string"
-          ? `${cause.message}: ${selected}`
-          : cause.message,
+      cause,
+      userMessage: message,
+      conformsToInputContract: true,
+      ...(candidates === undefined
+        ? {
+            related: { operations: ["list_procedures", "search_procedures"] },
+            selectorRecovery: [
+              {
+                kind: "text",
+                text: "Choose an observed name or address from the current Binary Ninja inventory. ",
+              },
+              {
+                kind: "operations",
+                names: ["search_procedures", "list_procedures"],
+                prefix: "Use ",
+                suffix: " to inspect the available entries.",
+              },
+            ],
+          }
+        : {
+            ambiguousSelector: {
+              field: ["procedure"],
+              candidates: candidates.data,
+            },
+          }),
     },
-  ]);
+    [
+      {
+        path: ["procedure"],
+        reason: "invalid_value",
+        message,
+        observed: { procedure },
+      },
+    ],
+  );
 };
 
 export class BinaryNinjaHeadlessOperationRunner {

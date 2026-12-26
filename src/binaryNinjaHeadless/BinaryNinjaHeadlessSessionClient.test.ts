@@ -669,11 +669,35 @@ describe("Binary Ninja headless caller mistakes", () => {
         await client.execute("procedure_pseudo_code", { procedure: "nope" }),
         AnalysisInputError,
       );
+      expect(unknown.conformsToInputContract).toBe(true);
+      expect(unknown.related?.operations).toEqual([
+        "list_procedures",
+        "search_procedures",
+      ]);
       expect(unknown.issues[0]).toMatchObject({
+        observed: { procedure: "nope" },
         path: ["procedure"],
         reason: "invalid_value",
         message: expect.stringContaining("nope"),
       });
+      const ambiguous = expectFailure(
+        await client.execute("procedure_callers", { procedure: "shared" }),
+        AnalysisInputError,
+      );
+      expect(ambiguous.conformsToInputContract).toBe(true);
+      expect(ambiguous.ambiguousSelector).toEqual({
+        field: ["procedure"],
+        candidates: ["0x140001000", "0x14000a298"],
+      });
+      for (const procedure of [
+        "repeated",
+        "invalid-candidate",
+        "missing-procedure",
+      ])
+        expectFailure(
+          await client.execute("procedure_callers", { procedure }),
+          AnalysisProtocolError,
+        );
       const providerSelector = await client.execute(
         "procedure_pseudo_code",
         { procedure: "nope" },

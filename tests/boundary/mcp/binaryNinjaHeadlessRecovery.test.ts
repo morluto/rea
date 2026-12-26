@@ -15,6 +15,78 @@ import { waitForTestPidFile } from "../../support/process/pidFile.js";
 import { testWaitDeadline, waitFor } from "../../support/testWait.js";
 
 workspaceCliTest(
+  "keeps valid missing and ambiguous procedures actionable in CLI and MCP",
+  async ({ cli, processes, workspace }) => {
+    const fixture = await createBinaryNinjaHeadlessFixture(
+      workspace,
+      processes,
+    );
+    await workspace.write("Binary Ninja/shared-name", "");
+    const provider = "binary-ninja-headless";
+    const cleanups: (() => Promise<void>)[] = [];
+    await withVerifierCleanup(async () => {
+      const { call } = await connectLocalToolsMcp(
+        fixture.environment,
+        (cleanup) => cleanups.push(cleanup),
+      );
+      const opened = await call("open_binary", {
+        path: fixture.target,
+        provider_id: provider,
+      });
+      expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+      for (const procedure of ["missing", "shared"]) {
+        const direct = await cli.run({
+          arguments: [
+            "decompile",
+            fixture.target,
+            procedure,
+            "--provider",
+            provider,
+            "--json",
+          ],
+          environment: fixture.environment,
+          freshProcess: true,
+        });
+        expect(direct.exitCode, direct.stderr).toBe(1);
+        const { error } = parseMcpToolError(
+          await call("procedure_pseudo_code", { procedure }),
+        );
+        for (const refusal of [direct.json, error]) {
+          expect(refusal).toMatchObject({ code: "invalid_request" });
+          expect(refusal).not.toHaveProperty(
+            "recovery.kind",
+            "inspect_input_contract",
+          );
+          if (procedure === "shared") {
+            expect(refusal).toMatchObject({
+              details: {
+                refusal: {
+                  kind: "ambiguous_selector",
+                  field: ["procedure"],
+                  candidates: ["0x1000", "0x2000"],
+                },
+              },
+            });
+          } else {
+            expect(refusal).toMatchObject({
+              message: expect.stringContaining("missing"),
+              remediation: { action: expect.stringContaining("inventory") },
+            });
+          }
+        }
+      }
+      const corrected = await call("procedure_pseudo_code", {
+        procedure: "0x1000",
+      });
+      expect(corrected.isError, JSON.stringify(corrected.content)).not.toBe(
+        true,
+      );
+      expect((await call("close_binary", {})).isError).not.toBe(true);
+    }, cleanups);
+  },
+);
+
+workspaceCliTest(
   "reports headless initialization failure after import and retries without reopening the MCP session",
   async ({ cli, processes, workspace }) => {
     const fixture = await createBinaryNinjaHeadlessFixture(
