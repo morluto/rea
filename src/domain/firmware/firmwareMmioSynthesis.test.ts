@@ -509,6 +509,73 @@ describe("CMSIS-SVD peripherals", () => {
     ).toMatchObject(LIMIT);
   });
 
+  it("expands register arrays in every peripheral instance and keeps invalid arrays as skipped", () => {
+    const svd = svdMap(`
+      <device><peripherals>
+        <peripheral>
+          <dim>2</dim><dimIncrement>0x10000</dimIncrement>
+          <name>DMA%s</name><baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register>
+              <dim>3</dim><dimIncrement>0x800</dimIncrement><dimIndex>A,B,C</dimIndex>
+              <name>CH%s_CFG</name><addressOffset>0x10</addressOffset><size>32</size>
+            </register>
+            <register><name>STATUS</name><addressOffset>0x4</addressOffset></register>
+            <register>
+              <dim>2</dim>
+              <name>BAD[%s]</name><addressOffset>0x20</addressOffset>
+            </register>
+          </registers>
+        </peripheral>
+        <peripheral derivedFrom="DMA0"><name>DMA9</name><baseAddress>0x40090000</baseAddress></peripheral>
+      </peripherals></device>
+    `);
+    const registerAt = (address: bigint) => {
+      const match = matchSvdAddress(svd.peripherals, address);
+      return match && `${match.peripheralName}.${match.registerName}`;
+    };
+    expect(
+      [
+        0x4000_0004n,
+        0x4000_0010n,
+        0x4000_0810n,
+        0x4000_1010n,
+        0x4001_0810n,
+        0x4009_1010n,
+        0x4000_0020n,
+      ].map(registerAt),
+    ).toEqual([
+      "DMA0.STATUS",
+      "DMA0.CHA_CFG",
+      "DMA0.CHB_CFG",
+      "DMA0.CHC_CFG",
+      "DMA1.CHB_CFG",
+      "DMA9.CHC_CFG",
+      "DMA0.null",
+    ]);
+    expect(svd.skipped).toEqual([
+      "Skipped CMSIS-SVD <register> array BAD[%s] in DMA%s without a valid positive <dim> and <dimIncrement>.",
+    ]);
+  });
+
+  it("charges each register array instance and stops arrays at the end of the address space", () => {
+    const arrayOf = (dim: string, offset: string) =>
+      `<device><peripherals><peripheral><name>P</name><baseAddress>0</baseAddress><registers><register><dim>${dim}</dim><dimIncrement>4</dimIncrement><name>R[%s]</name><addressOffset>${offset}</addressOffset></register></registers></peripheral></peripherals></device>`;
+    expect(parseSvdPeripheralMap(arrayOf("4294967295", "0"))).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "limit", limit: { name: "max_svd_expanded_chars" } },
+      },
+    });
+    const edge = parseSvdPeripheralMap(arrayOf("4", "0xfffffffffffffff8"));
+    expect(edge.ok).toBe(true);
+    if (!edge.ok) return;
+    expect([...edge.value.peripherals[0]!.registers]).toEqual([
+      [0xffff_ffff_ffff_fff8n, { name: "R[0]", sizeBits: null }],
+      [0xffff_ffff_ffff_fffcn, { name: "R[1]", sizeBits: null }],
+    ]);
+  });
+
   it("expands peripheral arrays, resolves derivedFrom by the array name, skips invalid arrays, and charges each instance", () => {
     const svd = svdMap(`
       <device><peripherals>
