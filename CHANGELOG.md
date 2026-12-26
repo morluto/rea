@@ -3046,6 +3046,7 @@
 
 - Refuse Evidence and snapshot overwrites when the destination changes during staging. [#19407](https://github.com/morluto/rea/issues/19407). Thanks @PCTEJA.
 
+- **Tar volume labels:** `inspect-artifact` and `extract-artifact` read archives that start with a GNU `tar -V` volume label, stored or in gzip. [#24678](https://github.com/morluto/rea/pull/24678). Thanks @Plastic-time.
 - Report `none` as the source when `rea config --get` has no provider setting value. [#14040](https://github.com/morluto/rea/pull/14040). Thanks @KrishPatel1905.
 
 - Forward caller cancellation to pending Windows snapshot copies and preserve native error details. [#19790](https://github.com/morluto/rea/pull/19790). Thanks @ShuaixinHuang.

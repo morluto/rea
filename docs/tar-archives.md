@@ -7,7 +7,9 @@ which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
 REA checks file bytes regardless of the file name. A tar inventory starts
-with a 512-byte ustar or GNU header with a valid checksum. A validated
+with a 512-byte ustar or GNU header with a valid checksum. It can also start
+with the volume label that GNU `tar -V` writes. That block has typeflag `V`,
+a valid checksum, no magic and zeros from the magic field to its end. A validated
 header takes precedence over a ZIP, iNES or PlayStation signature in the
 first member name. If bytes in another archive resemble a damaged tar header,
 REA continues checking the other formats before reporting a tar error.
@@ -42,7 +44,7 @@ pax archive may store a body for it.
 The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 - `compression`: `none` or `gzip`.
-- `dialects`: the header magics seen (`ustar`, `gnu`).
+- `dialects`: the header magics seen (`ustar`, `gnu`). A volume label without a magic counts as `gnu`.
 - `pax_headers` counts pax headers separately. `member_count` counts listed members and excludes traversal omissions.
 - `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
@@ -118,7 +120,7 @@ A complete first header with a bad checksum is malformed. Neither failure
 produces an inventory. After the first valid header, the reader keeps what
 it has read and reports `unknown` coverage instead of refusing:
 
-- A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A later header that fails its checksum, has no ustar magic and is not a volume label, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
 - A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
@@ -151,7 +153,8 @@ Hard links, character and block devices, FIFOs, GNU sparse members (typeflag
 `S` or pax `GNU.sparse.*`) and vendor typeflags are reported as traversal
 omissions, which make coverage `unknown`. A GNU volume label and the
 archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
-the ustar magic are unsupported.
+the ustar magic are unsupported. So are the continuation headers
+that start the second and later volumes of a `tar -M` set.
 
 A GNU incremental backup (`tar -g`) also lists the names each folder held: in GNU
 format after a typeflag `D` folder record, in POSIX format in the pax record
