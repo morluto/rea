@@ -22,7 +22,6 @@ import { observedSymlinkTarget } from "../symlinkTarget.js";
 import { unaccountedBytes } from "../unaccountedBytes.js";
 
 export const ROMFS_FORMAT = "romfs" as const;
-export const ROMFS_MAGIC = "-rom1fs-" as const;
 export const ROMFS_SUPERBLOCK_MIN_BYTES = 16 as const;
 export const ROMFS_HEADER_BYTES = 16 as const;
 export const ROMFS_ALIGNMENT = 16 as const;
@@ -374,16 +373,6 @@ export type RomfsParseFailure =
   | ParseFailureError<"malformed">
   | ParseFailureError<"truncated">
   | ParseFailureError<"limit">;
-
-export async function parseRomfsImage(
-  fileSize: number,
-  options: RomfsParseOptions,
-): Promise<Result<RomfsImage, RomfsParseFailure>> {
-  const result = await inventoryRomfsImage(fileSize, options);
-  if (result.ok && result.value.stoppedBy !== undefined)
-    return err(result.value.stoppedBy);
-  return result;
-}
 
 export async function inventoryRomfsImage(
   fileSize: number,

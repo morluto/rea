@@ -28,7 +28,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { verifyReconstruction } from "../../../src/domain/reconstructionVerification.js";
+import { verifyReconstruction } from "../../support/verifyReconstruction.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 const providerNames = [
   "REA process capture",

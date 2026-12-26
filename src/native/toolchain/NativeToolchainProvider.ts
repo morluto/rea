@@ -4,12 +4,11 @@ import {
   yieldArtifactRead,
   ArtifactResourceScope,
 } from "../../resources/index.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { NATIVE_TOOLCHAIN_PROVIDER } from "../../domain/investigationProviders.js";
 import {
@@ -149,21 +148,11 @@ const nativeToolchainFailure = (
           return projectZstandardFrameAllowance(OPERATION, failure);
         return nativeStructureConstraint(OPERATION, failure);
       },
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "native-toolchain",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: nativeToolchainFileLimit(input.max_file_bytes),
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        "native-toolchain",
+        () => nativeToolchainFileLimit(input.max_file_bytes),
+      ),
     },
     snapshot,
   );
