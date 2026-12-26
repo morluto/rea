@@ -20,7 +20,7 @@ import {
   completeWords,
   completionScript,
   formatCompletions,
-  ZSH_FILE_FALLBACK_MARKER,
+  FILE_FALLBACK_MARKER,
   type CompletionCommand,
 } from "./completionProtocol.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
@@ -196,10 +196,10 @@ export const createCliCompletions = (
     if (before.some((word, index) => word === "--" && !isValue(index))) {
       if (shell === "nushell") write("null");
       else if (
-        shell === "zsh" &&
-        environment._COMPLETE_ZSH_FILE_FALLBACK === "1"
+        (shell === "zsh" && environment._COMPLETE_ZSH_FILE_FALLBACK === "1") ||
+        (shell === "fish" && environment._COMPLETE_FISH_FILE_FALLBACK === "1")
       )
-        write(ZSH_FILE_FALLBACK_MARKER);
+        write(FILE_FALLBACK_MARKER);
       return true;
     }
     const previousIsValue = before.length > 0 && isValue(before.length - 1);

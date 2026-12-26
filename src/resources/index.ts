@@ -67,6 +67,10 @@ export {
   artifactReaderLimitFailure,
   zipPackageConstraint,
 } from "./ArtifactReaderLimits.js";
+export {
+  admitArtifactExpansion,
+  chargeArtifactExpansion,
+} from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -151,10 +155,10 @@ export {
   DestinationPathUnrepresentableFailure,
   absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
-  currentDirectoryPrefixLimitation,
+  redundantSegmentsLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
 export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
 export {

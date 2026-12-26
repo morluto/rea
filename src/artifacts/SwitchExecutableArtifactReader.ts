@@ -339,10 +339,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
       );
-    for (const { offset, size } of header.nonzeroReservedHeaderRanges)
-      limitations.push(
-        `NSO reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
-      );
+    limitations.push(...reservedHeaderLimitations(header));
     const mod0Offset =
       textPrefix === undefined ? null : parseTextMod0Offset(textPrefix);
     return executableReport(header, entries, limitations, {
@@ -446,7 +443,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     const parsed = parseNroHeader(headerBytes, fileSize);
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
-    const limitations: string[] = [];
+    const limitations = reservedHeaderLimitations(header);
+    if (header.additionalHeaderOffset !== 0)
+      limitations.push(
+        `The NRO header records an additional header at byte offset ${String(header.additionalHeaderOffset)}; REA does not interpret it or any compression it describes.`,
+      );
     const entries: SwitchEntry[] = [];
     const add = (
       role: SwitchExecutableEntryMetadata["role"],
@@ -592,6 +593,12 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     });
   }
 }
+
+const reservedHeaderLimitations = (header: NsoHeader | NroHeader): string[] =>
+  header.nonzeroReservedHeaderRanges.map(
+    ({ offset, size }) =>
+      `${header.format.toUpperCase()} reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
+  );
 
 const executableReport = (
   header: NsoHeader | NroHeader,

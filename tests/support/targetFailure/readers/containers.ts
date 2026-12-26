@@ -1,3 +1,4 @@
+import { truncatedAfterDebianBinaryBytes } from "../../../../src/deb/DebPackage.fixture.js";
 import { buildAndroidSparseImage } from "../../../../src/domain/firmware/androidSparseImage.fixture.js";
 import { zipArchive } from "../../../../src/domain/desktop/zipArchive.fixture.js";
 import { buildIso9660Image } from "../../../../src/domain/iso9660/iso9660.fixture.js";
@@ -225,5 +226,36 @@ const containerCases: readonly TargetFailureCase[] = [
 ];
 
 export default targetFailureReaders([
+  {
+    operation: "inspect_deb_package",
+    cases: [
+      {
+        name: "deb-ar-magic-cut-short",
+        kind: "truncated",
+        bytes: () => Buffer.from("!<arch>"),
+        facts: {
+          format: "deb",
+          field: "magic",
+          offset: 0,
+          available_bytes: 7,
+          required_bytes: 8,
+        },
+        identity: true,
+      },
+      {
+        name: "deb-control-member-cut-short",
+        kind: "truncated",
+        bytes: truncatedAfterDebianBinaryBytes,
+        facts: {
+          format: "deb",
+          field: "member_data",
+          offset: 132,
+          available_bytes: 5,
+          required_bytes: 64,
+        },
+        identity: true,
+      },
+    ],
+  },
   { operation: "inspect_artifact", session: true, cases: containerCases },
 ]);
