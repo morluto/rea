@@ -301,3 +301,213 @@ describe("Mach-O unwind ranges", () => {
     });
   });
 });
+
+describe("Mach-O unwind issues", () => {
+  it("flags unsorted, empty and out-of-page function offsets", async () => {
+    const report = await parseFixture({
+      pages: [
+        {
+          kind: "regular",
+          functionOffset: 0x1000,
+          functions: [
+            [0x1040, frame],
+            [0x1000, frame],
+            [0x1080, frame],
+            [0x1080, frame],
+            [0x5000, frame],
+          ],
+        },
+      ],
+      end: 0x1100,
+    });
+    expect(
+      report.functions.map((entry) => [entry.derived_length, entry.issues]),
+    ).toEqual([
+      [null, ["end_before_start"]],
+      [0x80, ["unsorted"]],
+      [0, ["empty_range"]],
+      [0x3f80, []],
+      [null, ["end_before_start", "outside_page", "out_of_text"]],
+    ]);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      functions_with_issues: 4,
+    });
+  });
+
+  it("keeps an entry whose encoding index names no encoding", async () => {
+    const report = await parseFixture({
+      pages: [{ functions: [[0x1000, frame]], encodingSlot: 9 }],
+      end: 0x1100,
+    });
+    expect(report.functions).toMatchObject([
+      {
+        derived_length: 0x100,
+        encoding: null,
+        mode: null,
+        has_lsda: null,
+        issues: ["encoding_unresolved"],
+      },
+    ]);
+  });
+
+  it("flags encodings that disagree with the tables they name", async () => {
+    const report = await parseFixture({
+      personalities: [0x3f00],
+      pages: [
+        {
+          functions: [
+            [0x1000, 0x24000000],
+            [0x1010, 0x44000000],
+            [0x1020, 0x04000000],
+            [0x1030, 0x03000100],
+            [0x1040, 0x01000000],
+          ],
+          lsda: [
+            [0x1020, 0x3800],
+            [0x1028, 0x3808],
+          ],
+        },
+      ],
+      end: 0x1100,
+    });
+    expect(report.functions.map((entry) => entry.issues)).toEqual([
+      ["personality_unresolved"],
+      ["lsda_missing"],
+      ["lsda_unflagged"],
+      ["fde_outside_eh_frame"],
+      ["mode_unknown"],
+    ]);
+    expect(report.functions[0]?.personality).toEqual({
+      index: 2,
+      pointer_offset: null,
+    });
+    expect(report.coverage).toMatchObject({
+      total_lsda_entries: 2,
+      unmatched_lsda_entries: 1,
+      unsorted_lsda_entries: 0,
+    });
+  });
+
+  it("counts LSDA entries that are out of order", async () => {
+    const report = await parseFixture({
+      ...ARM64_UNWIND,
+      pages: [
+        {
+          functions: [
+            [0x1000, 0x44000000],
+            [0x1040, 0x44000000],
+          ],
+          lsda: [
+            [0x1040, 0x3808],
+            [0x1000, 0x3800],
+          ],
+        },
+      ],
+    });
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      unsorted_lsda_entries: 1,
+      unmatched_lsda_entries: 0,
+    });
+    expect(report.functions.map((entry) => entry.lsda_offset)).toEqual([
+      "0x3800",
+      "0x3808",
+    ]);
+  });
+
+  it("keeps readable pages beside an unknown kind and a missing page", async () => {
+    const report = await parseFixture(
+      {
+        pages: [
+          { functions: [[0x1000, frame]], rawKind: 7, lsda: [[0x1000, 1]] },
+          { functions: [[0x1100, frame]], missing: true },
+          { functions: [[0x1200, frame]] },
+        ],
+        end: 0x1300,
+      },
+      { kind: "pages" },
+    );
+    expect(report.pages.map((page) => [page.kind, page.issues])).toEqual([
+      ["unknown", ["unknown_kind"]],
+      ["missing", ["missing_page"]],
+      ["compressed", []],
+      ["sentinel", []],
+    ]);
+    expect(report.pages[0]?.raw_kind).toBe(7);
+    expect(report.pages[2]?.first_function_index).toBe(0);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      total_functions: 1,
+      undecoded_pages: 2,
+      pages_with_issues: 2,
+      unmatched_lsda_entries: 1,
+    });
+  });
+
+  it("flags out-of-order index entries and a sentinel that names a page", async () => {
+    const image = patched(
+      {
+        pages: [
+          { functions: [[0x1100, frame]] },
+          { functions: [[0x1000, frame]] },
+        ],
+        end: 0x1200,
+      },
+      (section) => section.writeUInt32LE(0x40, 28 + 2 * 12 + 4),
+    );
+    const report = await parse(image, { kind: "pages" });
+    expect(report.pages.map((page) => page.issues)).toEqual([
+      [],
+      ["out_of_order"],
+      ["sentinel_has_page"],
+    ]);
+    const { functions } = await parse(image);
+    expect(functions.map((entry) => entry.derived_length)).toEqual([
+      null,
+      0x200,
+    ]);
+  });
+
+  it("flags pages that share bytes with each other or with the header arrays", async () => {
+    const same = patched({ pages: simplePages, end: 0x1200 }, (section) =>
+      section.writeUInt32LE(section.readUInt32LE(28 + 4), 28 + 12 + 4),
+    );
+    const report = await parse(same, { kind: "pages" });
+    expect(report.pages.map((page) => page.issues)).toEqual([
+      ["overlaps"],
+      ["overlaps"],
+      [],
+    ]);
+    expect(report.coverage.overlapping_header_arrays).toBe(0);
+
+    const headers = patched(
+      { common: [frame], pages: simplePages, end: 0x1200 },
+      (section) => section.writeUInt32LE(24, 4),
+    );
+    expect((await parse(headers)).coverage.overlapping_header_arrays).toBe(1);
+  });
+
+  it("flags a page whose entry array covers its encodings", async () => {
+    const report = await parseFixture(
+      {
+        pages: [
+          {
+            functions: [
+              [0x1000, frame],
+              [0x1040, frame],
+            ],
+            entryCount: 3,
+          },
+        ],
+        end: 0x1200,
+      },
+      { kind: "pages" },
+    );
+    expect(report.pages[0]).toMatchObject({
+      function_count: 3,
+      issues: ["arrays_overlap"],
+    });
+    expect(report.coverage.total_functions).toBe(3);
+  });
+});
