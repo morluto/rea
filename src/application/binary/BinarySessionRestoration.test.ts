@@ -1,3 +1,4 @@
+import { createSessionExecutable } from "../../../tests/fixtures/sessionExecutable.js";
 import { expect, it, onTestFinished } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -132,10 +133,11 @@ const restorationSession = async () => {
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
   );
+  const executable = await createSessionExecutable();
   onTestFinished(async () => {
     await session.close();
   });
-  const target = await session.resolveTarget(process.execPath);
+  const target = await session.resolveTarget(executable);
   if (!target.ok) throw target.error;
   return {
     session,
@@ -258,23 +260,18 @@ it.each([
       open: false,
       cleanup_pending: false,
     });
-    expect(projectAnalysisError(result.error).code).toBe(
-      cancelled ? "cancelled" : "unreadable_output",
-    );
     expect(result.selection).toEqual({ kind: "none" });
     expect(projectAnalysisError(result.error)).toMatchObject({
+      code: cancelled ? "cancelled" : "unreadable_output",
       details: {
         diagnostics: {
           restoration_error: projectAnalysisError(restorationFailure),
         },
       },
     });
-    if (cancelled) {
-      const primary = result.error.cleanupPrimary ?? result.error;
-      expect(primary).toBeInstanceOf(AnalysisCancelledError);
-    } else {
-      expect(result.error.cleanupPrimary ?? result.error).toBe(switchFailure);
-    }
+    const primary = result.error.cleanupPrimary ?? result.error;
+    if (cancelled) expect(primary).toBeInstanceOf(AnalysisCancelledError);
+    else expect(primary).toBe(switchFailure);
   },
 );
 

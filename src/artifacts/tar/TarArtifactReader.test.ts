@@ -352,7 +352,91 @@ describe.each([
       { path: "sparse", kind: "unsupported" },
       { path: "partly-cleared", kind: "unsupported" },
       { path: "sparse-again", kind: "unsupported" },
-      { path: "local-sparse", kind: "unsupported" },
+      { path: "sparse-file", kind: "unsupported" },
+    ]);
+    expect(result.coverage[0]?.status).toBe("complete");
+  });
+
+  it("names a sparse member by its recorded path, not its placeholder", async () => {
+    const sparse = (name: string) => ({
+      "GNU.sparse.major": "1",
+      "GNU.sparse.minor": "0",
+      "GNU.sparse.name": name,
+      "GNU.sparse.realsize": "1048576",
+    });
+    const result = await read(
+      build([
+        {
+          name: "disk/GNUSparseFile.377/image.raw",
+          pax: sparse("./disk/image.raw"),
+          data: "1\n524288\n4\ndata",
+        },
+        {
+          name: "short",
+          pax: {
+            ...sparse("disk/long.raw"),
+            path: "disk/GNUSparseFile.377/long.raw",
+          },
+        },
+        { name: "disk/GNUSparseFile.377/plain", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "disk/GNUSparseFile.377/plain",
+    ]);
+    expect(result.omissions).toEqual([
+      { path: "disk/image.raw", kind: "unsupported" },
+      { path: "disk/long.raw", kind: "unsupported" },
+    ]);
+  });
+
+  it("reports sparse data even when the recorded name resembles the archive root", async () => {
+    const result = await read(
+      build([
+        { name: "./", type: "5" },
+        {
+          name: "GNUSparseFile.7/data",
+          type: "\0",
+          pax: { "GNU.sparse.name": "./" },
+          data: "data",
+        },
+        { name: "after", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["after"]);
+    expect(result.omissions).toEqual([{ path: "./", kind: "unsupported" }]);
+  });
+
+  it("keeps the stored name in charge of a sparse member's data", async () => {
+    const result = await read(
+      build([
+        {
+          name: "disk/GNUSparseFile.9/x",
+          type: "\0",
+          pax: { "GNU.sparse.name": "disk/x/" },
+          data: "data",
+        },
+        {
+          name: "PaxHeaders/caf",
+          type: "x",
+          data: Buffer.from("28 GNU.sparse.name=caf\xe9.raw\n", "latin1"),
+        },
+        { name: "disk/GNUSparseFile.9/caf" },
+        {
+          name: "disk/GNUSparseFile.9/utf8",
+          pax: { "GNU.sparse.name": "caf\u00e9.raw" },
+        },
+        { name: "after", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["after"]);
+    expect(result.omissions.map(({ path }) => path)).toEqual([
+      "disk/x",
+      "caf\xe9.raw",
+      "caf\u00e9.raw",
+    ]);
+    expect(result.coverage[0]?.limitations).toEqual([
+      "tar pax GNU.sparse.name is not UTF-8 without hdrcharset=BINARY; decoded as Latin-1; raw hex: 636166e92e726177.",
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
   });
@@ -1337,6 +1421,52 @@ describe("tar header edge cases", () => {
       ),
     );
     expect(kept.omissions).toHaveLength(count);
+    expect(kept.coverage[0]?.limitations).toEqual([]);
+    const sparse = (data: Buffer) =>
+      tarMembers([
+        { name: "PaxHeader", type: "x", data },
+        { name: "GNUSparseFile.9/file" },
+      ]);
+    const utf8 = sparse(
+      paxRecords({ "GNU.sparse.name": "\u00e9".repeat(6000) }),
+    );
+    expect((await walk("utf8-names.tar", [utf8, utf8])).omissions).toHaveLength(
+      2,
+    );
+    const binary = sparse(
+      Buffer.concat([
+        Buffer.from("6022 GNU.sparse.name="),
+        Buffer.alloc(6000, 0xe9),
+        Buffer.from("\n"),
+      ]),
+    );
+    await expect(
+      walk("omitted-names.tar", [binary, binary]),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
+    const prefix = "./".repeat(20_000);
+    const prefixedSparse = sparse(paxRecords({ "GNU.sparse.name": prefix }));
+    const prefixedMember = tarMembers([
+      {
+        name: "PaxHeader",
+        type: "x",
+        data: paxRecords({ path: `${prefix}kept` }),
+      },
+      { name: "kept" },
+    ]);
+    const single = await walk("one-prefixed-name.tar", [prefixedMember]);
+    expect(single.coverage[0]?.status).toBe("complete");
+    for (const pieces of [
+      [prefixedSparse, prefixedSparse],
+      [prefixedMember, prefixedSparse],
+      [prefixedMember, prefixedMember],
+    ])
+      await expect(walk("prefixed-names.tar", pieces)).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
     const repeated = await walk("local-pax-binary-repeated.tar", [
       ...Array.from({ length: count }, () => local),
       fifo(0),

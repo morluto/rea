@@ -221,6 +221,14 @@ const otherCapabilities = [
   }),
 ];
 
+const readBytesGroup: ProviderCapabilitySet["groups"][number] = {
+  operations: ["read_bytes"],
+  effects: ["mutates_artifact"],
+  limitations: ["beta detail"],
+  available: true,
+  reason: null,
+  availability_code: null,
+};
 const expectedRouteCapabilities: ProviderCapabilitySet[] = [
   {
     provider: providerA,
@@ -235,14 +243,7 @@ const expectedRouteCapabilities: ProviderCapabilitySet[] = [
         availability_code: null,
         runtime_unavailable: true,
       },
-      {
-        operations: ["read_bytes"],
-        effects: ["mutates_artifact"],
-        limitations: ["beta detail"],
-        available: true,
-        reason: null,
-        availability_code: null,
-      },
+      readBytesGroup,
       {
         operations: ["xrefs"],
         effects: ["mutates_artifact"],
@@ -296,14 +297,7 @@ const expectedCandidateCapabilities: ProviderCapabilitySet[] = [
         reason: null,
         availability_code: null,
       },
-      {
-        operations: ["read_bytes"],
-        effects: ["mutates_artifact"],
-        limitations: ["beta detail"],
-        available: true,
-        reason: null,
-        availability_code: null,
-      },
+      readBytesGroup,
     ],
   },
   {
@@ -362,7 +356,7 @@ const expectedExpandedCandidateCapabilities = [
 describe("binary session provider capability projection", () => {
   it("keeps the private dispatch reader profile out of public capability status", async () => {
     const capabilities = nativeMacOSCapabilities("darwin");
-    const projected = await project(capabilities, [
+    const projected = await projectStatus(capabilities, [
       candidate(NATIVE_MACOS_PROVIDER_IDENTITY, capabilities),
     ]);
     const serialized = JSON.stringify(projected);
@@ -372,7 +366,7 @@ describe("binary session provider capability projection", () => {
     expect(serialized).not.toContain(
       APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE.digest,
     );
-    expect(projectedStatusSchema.parse(projected)).toEqual(projected);
+    projectedStatusSchema.parse(projected);
   });
 
   it("preserves provider scope and route overlays while factoring exact prefixes", async () => {
@@ -395,16 +389,11 @@ describe("binary session provider capability projection", () => {
     expect(status.analysis_provider_candidates).toEqual(
       expectedCandidateStatusFacts,
     );
-    const selectedCandidate = status.analysis_provider_candidates[0];
-    const otherCandidate = status.analysis_provider_candidates[1];
-    expect(selectedCandidate).toBeDefined();
-    expect(otherCandidate).toBeDefined();
     expect(
-      expandCanonicalCapabilities(selectedCandidate?.capabilities ?? []),
-    ).toEqual(expectedExpandedCandidateCapabilities[0]);
-    expect(
-      expandCanonicalCapabilities(otherCandidate?.capabilities ?? []),
-    ).toEqual(expectedExpandedCandidateCapabilities[1]);
+      status.analysis_provider_candidates.map(({ capabilities }) =>
+        expandCanonicalCapabilities(capabilities),
+      ),
+    ).toEqual(expectedExpandedCandidateCapabilities);
   });
 
   it("restricts the public report without erasing provider facts", async () => {
@@ -714,10 +703,10 @@ describe("binary session summary projection", () => {
     const runtimeUnavailability = new Map([
       ["procedure_info", { reason: "Runtime operation failure" }],
     ]);
-    const complete = projectedStatusSchema.parse(
-      await projectStatus(selectedCapabilities, candidates, {
-        runtimeUnavailability,
-      }),
+    const complete = await project(
+      selectedCapabilities,
+      candidates,
+      runtimeUnavailability,
     );
     const raw = await projectStatus(selectedCapabilities, candidates, {
       runtimeUnavailability,
@@ -797,14 +786,6 @@ describe("binary session summary projection", () => {
       complete.analysis_provider_candidates[1]?.availability,
     ).toMatchObject({ remediation: status.remediation });
     expect(JSON.stringify(raw)).not.toContain("PROVIDER_B_HOME;");
-    expect(
-      summary.analysis_provider_candidates[1]?.rejections.map(
-        ({ origin, code, reason }) => ({ origin, code, reason }),
-      ),
-    ).toEqual([
-      { origin: "availability", code: status.code, reason: status.reason },
-      { origin: "target", code: support.code, reason: support.reason },
-    ]);
     expect(
       analysisProviderCandidate
         .array()

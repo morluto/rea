@@ -1,3 +1,4 @@
+import { jsonObjectSchema } from "../domain/jsonValue.js";
 import type { ToolExample } from "./toolContractTypes.js";
 
 export const deferredToolExample = <
@@ -15,3 +16,12 @@ export const deferredToolExample = <
     },
   } as const satisfies ToolExample;
 };
+
+export const requestExamples = (
+  name: string,
+  build: () => Readonly<Record<string, unknown>>,
+): readonly ToolExample[] => [
+  deferredToolExample(`Example ${name.replaceAll("_", " ")} request`, () =>
+    jsonObjectSchema.parse(build()),
+  ),
+];

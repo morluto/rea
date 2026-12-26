@@ -2,9 +2,11 @@ import { expect, it, vi } from "vitest";
 import {
   createJsonValueByteSizer,
   jsonValueByteLength,
+  jsonValueByteLengthSteps,
   rememberJsonValueByteLength,
 } from "./jsonValueByteLength.js";
 import type { JsonValue } from "./jsonValue.js";
+import { freezeJsonSnapshot } from "./immutableJson.js";
 
 it("matches native UTF-8 serialization for keys, repeated values and nested JSON", () => {
   const text = '雪🧪"\\\n\u0001\ud800';
@@ -69,6 +71,27 @@ it("rejects oversized strings and row keys without encoding a prefix", () => {
     expect(sizeRow(value, exact - 1)).toBeGreaterThan(exact - 1);
     expect(sizeRow(value, exact)).toBe(exact);
   }
+});
+
+it("yields during exact sizing and reuses the completed immutable size", () => {
+  const text = '雪🧪"\\\n\u0001\ud800';
+  const root = freezeJsonSnapshot({
+    rows: Array.from({ length: 768 }, (_, index) => ({ index, text })),
+    payload: text.repeat(16 * 1024),
+  });
+  const exact = Buffer.byteLength(JSON.stringify(root));
+  const interrupted = jsonValueByteLengthSteps(root);
+  expect(interrupted.next().done).toBe(false);
+  interrupted.return(0);
+  const steps = jsonValueByteLengthSteps(root);
+  let step = steps.next();
+  expect(step.done).toBe(false);
+  while (!step.done) step = steps.next();
+  expect(step.value).toBe(exact);
+  expect(jsonValueByteLengthSteps(root).next()).toEqual({
+    done: true,
+    value: exact,
+  });
 });
 
 it("returns a remembered root's size without walking it, and looks up only the root", () => {

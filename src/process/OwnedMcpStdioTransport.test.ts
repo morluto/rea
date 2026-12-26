@@ -263,3 +263,25 @@ it("rejects sends when the owned child exited before transport adoption", async 
     await owned.close();
   }
 });
+
+it("keeps the last stderr bytes when verifier diagnostics exceed the allowance", async () => {
+  const { child, exit, close, launch } = protocolChild();
+  const owned = new OwnedMcpStdioTransport(
+    { command: "/fixture/server", arguments: [] },
+    {
+      provider: "fixture",
+      label: "Fixture MCP",
+      maxFrameBytes: 4096,
+      maxDiagnosticBytes: { stdout: 0, stderr: 8 },
+      diagnosticRetention: "tail",
+    },
+    launch,
+  );
+  await owned.start();
+  child.stderr.push("0123456789abcdef");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(owned.diagnostics()?.stderr).toBe("89abcdef");
+  exit();
+  close();
+  await owned.close();
+});

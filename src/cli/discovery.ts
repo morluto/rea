@@ -96,7 +96,7 @@ const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
 const rootPage = (cli: CliInstance, invocation: Invocation): string =>
   formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
 
-export const recordedRootPage = (
+export const recordedDiscoveryPage = (
   global: CliGlobalArguments,
   controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
@@ -104,9 +104,16 @@ export const recordedRootPage = (
   const commands = recordedCliRootCommands();
   if (commands === undefined) return undefined;
   const name = PRODUCT_IDENTITY.cliBinary;
-  const page = global.flags.has("--llms")
-    ? llmsPage(name, { recorded: commands.toSorted(byCommandName) }, controls)
-    : answer(formatRootHelp(name, commands));
+  let page: DiscoveryAnswer;
+  if (global.flags.has("--llms")) {
+    const scope = llmsScope(global.command, name);
+    const recorded =
+      scope === undefined
+        ? commands.toSorted(byCommandName)
+        : commands.filter((row) => row.name === scope);
+    if (recorded.length === 0) return undefined;
+    page = llmsPage(name, { recorded }, controls);
+  } else page = answer(formatRootHelp(name, commands));
   return {
     text: presentDiscoveryAnswer(page, controls, stdoutIsTerminal),
     exitCode: page.exitCode,
@@ -267,6 +274,21 @@ const llmsPage = (
     : discoveryDocument(content, controls.format, controls);
 };
 
+const llmsScope = (
+  command: readonly string[],
+  cliName: string,
+): string | undefined => {
+  const name = command[0];
+  if (
+    name === undefined ||
+    name.startsWith("-") ||
+    integrationIndex(command, cliName, "mcp") >= 0 ||
+    integrationIndex(command, cliName, "completions") >= 0
+  )
+    return undefined;
+  return name;
+};
+
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -275,14 +297,9 @@ const llmsAnswer = (
   const controls = readCliOutputArguments(global);
   if (!controls.validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(controls.validation), 1);
-  const name = global.command[0];
+  const name = llmsScope(global.command, cli.name);
   const full = global.flags.has("--llms-full");
-  if (
-    name !== undefined &&
-    !name.startsWith("-") &&
-    integrationIndex(global.command, cli.name, "mcp") < 0 &&
-    integrationIndex(global.command, cli.name, "completions") < 0
-  ) {
+  if (name !== undefined) {
     const scoped = cliCommand(cli, name);
     if (scoped === undefined)
       return unknownCommandAnswer(cli, global, invocation);
@@ -508,9 +525,15 @@ const discoveryAnswer = (
   const mcp = integrationIndex(command, cli.name, "mcp");
   if (mcp >= 0) {
     const subcommand = command[mcp + 1];
-    if (!subcommand)
+    if (!subcommand) {
+      const name = `${cli.name} mcp`;
+      if (flags.has("--schema") && !help)
+        return discoveryFailureAnswer(name, global, invocation, {
+          code: "PARSE_ERROR",
+          message: `--schema requires a subcommand. Use '${name} add --schema' for the registration schema or '${name} --help' for available commands.`,
+        });
       return answer(
-        formatCommandListHelp(`${cli.name} mcp`, {
+        formatCommandListHelp(name, {
           description: MCP_GROUP_DESCRIPTION,
           commands: [...MCP_SUBCOMMANDS].map(([name, { description }]) => ({
             name,
@@ -519,6 +542,7 @@ const discoveryAnswer = (
           globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
         }),
       );
+    }
     return help && subcommand === "doctor"
       ? answer(
           formatCommandHelp(`${cli.name} mcp doctor`, {

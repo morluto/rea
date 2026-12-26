@@ -1,14 +1,7 @@
-import { createHash } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  symlink,
-  truncate,
-  writeFile,
-} from "node:fs/promises";
+import { expectedFileSnapshot } from "../../../tests/support/expectedFileSnapshot.js";
+import { readFile, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-
 import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import {
@@ -61,6 +54,7 @@ it("fits filtered OpenAPI operations to the page budget and resumes at the first
   const evidence = imported.value;
   const report = apiContractSchema.parse(evidence.normalized_result);
   const expected = report.operations.filter((row) => row.method === "GET");
+  expect(expected).toHaveLength(3200);
   const parent = {
     evidenceId: evidence.evidence_id,
     operation: evidence.operation,
@@ -124,18 +118,13 @@ it("binds the published source bytes to complete Evidence independently of reply
       resources,
     ),
   ]);
-  for (const result of results) expect(result.ok).toBe(true);
   const [summary, complete, page] = results;
   if (!summary?.ok || !complete?.ok || !page?.ok)
     throw new Error("Expected verified imports");
   expect(summary.value.evidence_id).toBe(complete.value.evidence_id);
   expect(page.value.evidence_id).toBe(complete.value.evidence_id);
   const value = apiContractSchema.parse(complete.value.normalized_result);
-  expect(value.artifact).toEqual({
-    path,
-    bytes: bytes.length,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  });
+  expect(value.artifact).toEqual(expectedFileSnapshot(path, bytes));
   expect(value.summary.declared).toBe(19);
   expect(complete.value.operation).toBe("inspect_api_contract");
   expect(complete.value.parameters).not.toHaveProperty("detail");
@@ -159,9 +148,7 @@ it.each([
       expect(JSON.stringify(result.error)).toContain(reason);
       expect(result.error.partialObservation).toEqual({
         kind: "file-snapshot-hash",
-        path,
-        bytes: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
+        ...expectedFileSnapshot(path, bytes),
       });
     }
     expect((await readFile(path)).equals(bytes)).toBe(true);
@@ -282,11 +269,13 @@ it("bounds nesting even in schema regions omitted from the inventory", async () 
 });
 
 it("rejects relative, missing and non-regular selections at the input owner", async () => {
-  const { root } = await inputFile("{}");
-  const directory = join(root, "directory");
-  await mkdir(directory);
+  const directory = await createTestTempDirectory("rea-api-contract-");
   const resources = closedAfterTest(new ArtifactResourceScope());
-  for (const path of ["relative.json", join(root, "missing.json"), directory]) {
+  for (const path of [
+    "relative.json",
+    join(directory, "missing.json"),
+    directory,
+  ]) {
     const result = await inspectApiContractEvidence({ path }, resources);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
@@ -337,9 +326,7 @@ it("keeps native JSON source excerpts internal while preserving the failure caus
   expect(JSON.stringify(result.error)).not.toContain("u:p@h");
   expect(result.error.partialObservation).toEqual({
     kind: "file-snapshot-hash",
-    path,
-    bytes: Buffer.byteLength(bytes),
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    ...expectedFileSnapshot(path, bytes),
   });
 });
 
@@ -378,7 +365,7 @@ it.each([
   async (document, tag) => {
     const bytes = JSON.stringify(document);
     const { path } = await inputFile(bytes);
-    const resources = new ArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const controller = new AbortController();
     const realParse = parser.parseApiContractSteps;
     const scheduled = vi
@@ -399,13 +386,10 @@ it.each([
       expect(result.error._tag).toBe(tag);
       expect(result.error.partialObservation).toEqual({
         kind: "file-snapshot-hash",
-        path,
-        bytes: Buffer.byteLength(bytes),
-        sha256: createHash("sha256").update(bytes).digest("hex"),
+        ...expectedFileSnapshot(path, bytes),
       });
     } finally {
       scheduled.mockRestore();
-      await resources.close();
     }
   },
 );
@@ -429,7 +413,7 @@ it("retains the snapshot and opaque reason when already cancelled before decodin
       controller.abort(reason);
       return loaded;
     });
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   try {
     const result = await inspectApiContractEvidence({ path }, resources, {
       signal: controller.signal,
@@ -440,9 +424,7 @@ it("retains the snapshot and opaque reason when already cancelled before decodin
       expect(result.error.cause).toBe(reason);
       expect(result.error.partialObservation).toEqual({
         kind: "file-snapshot-hash",
-        path,
-        bytes: Buffer.byteLength(bytes),
-        sha256: createHash("sha256").update(bytes).digest("hex"),
+        ...expectedFileSnapshot(path, bytes),
       });
     }
     expect(decode).not.toHaveBeenCalled();
@@ -450,7 +432,6 @@ it("retains the snapshot and opaque reason when already cancelled before decodin
   } finally {
     decode.mockRestore();
     scheduled.mockRestore();
-    await resources.close();
   }
 });
 
@@ -570,11 +551,7 @@ it.each(["path-admission", "invalid-paths"] as const)(
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     const evidence = parseEvidence(result.error.partialObservation);
     const retained = apiContractSchema.parse(evidence.normalized_result);
-    expect(retained.artifact).toEqual({
-      path,
-      bytes: Buffer.byteLength(bytes),
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    });
+    expect(retained.artifact).toEqual(expectedFileSnapshot(path, bytes));
     expect(retained.source_coverage).toMatchObject({
       status: "partial",
       paths_state: stage === "invalid-paths" ? "malformed" : "object",
