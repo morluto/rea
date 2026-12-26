@@ -1051,3 +1051,106 @@ it.each(pointerMappingCases)(
     });
   },
 );
+
+it("uses a retained prefix for Go build info and rejects extra bytes from an admitted read", async () => {
+  const { bytes, headerOffset } = createGoSplitElfFixture({
+    sectionless: true,
+    encoding: "pointer",
+  });
+  const read = (prefix: Buffer) =>
+    readGoBinaryImageFromHandle(
+      {
+        size: bytes.length,
+        prefix,
+        readRange: async (offset, length) => {
+          const part = bytes.subarray(offset, offset + length);
+          return offset === headerOffset
+            ? Buffer.concat([part, Buffer.alloc(1)])
+            : part;
+        },
+      },
+      undefined,
+      async () => {},
+    );
+  await expect(read(bytes)).resolves.toMatchObject({
+    build_info: { header_offset: headerOffset, go_version: "go1.26.0" },
+  });
+  await expect(read(bytes.subarray(0, 512))).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+});
+
+it.each(["search", "header", "version", "module"] as const)(
+  "rejects an incomplete Go build-info %s read as an integrity failure",
+  async (part) => {
+    const { bytes, headerOffset, versionOffset, moduleOffset } =
+      createGoSplitElfFixture({ sectionless: true, encoding: "pointer" });
+    const target = {
+      search: headerOffset,
+      header: headerOffset,
+      version: versionOffset,
+      module: moduleOffset,
+    }[part];
+    await expect(
+      readGoBinaryImageFromHandle(
+        {
+          size: bytes.length,
+          prefix: bytes.subarray(0, 512),
+          readRange: async (offset, length) => {
+            if (offset !== target)
+              return bytes.subarray(offset, offset + length);
+            const cut = {
+              search: length > 32,
+              header: length === 32,
+              version: true,
+              module: true,
+            }[part];
+            return bytes.subarray(offset, offset + length - (cut ? 1 : 0));
+          },
+        },
+        undefined,
+        async () => {},
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);
+
+it.each([
+  ["elf", 256 + 2 * 64 + 32, "ELF build-info section"],
+  ["macho", 32 + 72 + 40, "Mach-O build-info section"],
+] as const)(
+  "measures the declared %s build-info section past EOF",
+  async (format, sizeAt, field) => {
+    const { bytes, headerOffset } = createGoBinaryFixture({ format });
+    const availableBytes = bytes.length - headerOffset;
+    const requiredBytes = availableBytes + 1;
+    bytes.writeBigUInt64LE(BigInt(requiredBytes), sizeAt);
+    await expect(readGoFixture(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format,
+        field,
+        offset: headerOffset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  },
+);
+
+it("omits a build-info section width that would round during projection", async () => {
+  const { bytes, headerOffset } = createGoBinaryFixture();
+  bytes.writeBigUInt64LE((1n << 53n) + 1n, 256 + 2 * 64 + 32);
+  const result = readGoFixture(bytes);
+  await expect(result).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      field: "ELF build-info section",
+      offset: headerOffset,
+    },
+  });
+  await expect(result).rejects.not.toHaveProperty("failure.extent");
+});

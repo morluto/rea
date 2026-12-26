@@ -190,16 +190,6 @@ function* getFactsIndexSteps(
   return index;
 }
 
-const getFactsIndex = (
-  nodes: readonly ApplicationNode[],
-  cacheOwner: object | undefined,
-): FactsIndex | undefined => {
-  const steps = getFactsIndexSteps(nodes, cacheOwner);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 const projectFactProperties = (
   properties: FactRow["properties"],
   keys: readonly string[],
@@ -540,12 +530,13 @@ function* scanMatchingFactSteps(
   }
 }
 
-export const projectJavaScriptFacts = (
+export function* projectJavaScriptFactSteps(
   nodes: readonly ApplicationNode[],
   view: FactRequest,
   cacheOwner?: object,
   pageEnvelope?: JsonValue,
-): { readonly rows: FactRow[]; readonly total: number } => {
+  cooperative = false,
+): Generator<void, { readonly rows: FactRow[]; readonly total: number }> {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
@@ -553,7 +544,7 @@ export const projectJavaScriptFacts = (
     pageEnvelope === undefined
       ? undefined
       : createRowByteBudget(pageEnvelope, "retain");
-  const index = getFactsIndex(nodes, cacheOwner);
+  const index = yield* getFactsIndexSteps(nodes, cacheOwner, cooperative);
   if (index !== undefined && selection.properties === null)
     return projectIndexedFacts(
       index,
@@ -565,25 +556,31 @@ export const projectJavaScriptFacts = (
     );
   const rows: FactRow[] = [];
   let total = 0;
-  scanMatchingFactSteps(nodes, index, selection, (node, observation) => {
-    total += 1;
-    if (
-      total <= view.offset ||
-      rows.length >= view.limit ||
-      (budget !== undefined && !budget.canAdmitMore())
-    )
-      return;
-    const row = buildFactRow(
-      node,
-      observation,
-      keys,
-      view.include_available_property_keys,
-    );
-    if (budget === undefined || budget.admit(row as unknown as JsonValue))
-      rows.push(row);
-  }).next();
+  yield* scanMatchingFactSteps(
+    nodes,
+    index,
+    selection,
+    (node, observation) => {
+      total += 1;
+      if (
+        total <= view.offset ||
+        rows.length >= view.limit ||
+        (budget !== undefined && !budget.canAdmitMore())
+      )
+        return;
+      const row = buildFactRow(
+        node,
+        observation,
+        keys,
+        view.include_available_property_keys,
+      );
+      if (budget === undefined || budget.admit(row as unknown as JsonValue))
+        rows.push(row);
+    },
+    cooperative,
+  );
   return { rows, total };
-};
+}
 
 const factGroupPage = <Group>(
   groups: ReadonlyMap<string, Group>,

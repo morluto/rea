@@ -23,6 +23,35 @@ const aliasChain = (root: string, length: number): string =>
       `const ${root}${String(index + 1)} = ${index === 0 ? root : `${root}${String(index)}`};`,
   ).join(" ");
 
+it.each([
+  ["unrelated", "const other = { set selected(value) {} };", "", "literal"],
+  [
+    "reachable",
+    "",
+    "set selected(value) { unknown(this.watched); },",
+    "unknown",
+  ],
+])(
+  "preserves receiver effects for repeated writes when the setter is %s",
+  (_name, declaration, setter, status) => {
+    const { ir, value } = analyze(`
+      ${declaration}
+      const watched = { number: 7 };
+      const base = { ${setter} watched };
+      const holder = { value: base };
+      const alias = holder.value;
+      alias[n] = 1;
+      alias[n] = 2;
+      alias[n] = 3;
+      return watched.number;
+    `);
+    expect(ir.coverage.status).toBe("complete");
+    expect(value).toMatchObject(
+      status === "literal" ? { status, value: 7 } : { status },
+    );
+  },
+);
+
 describe("a member-mutation query that outgrows its state budget", () => {
   it("completes with a disclosed bound instead of refusing the source", () => {
     const { ir, value } = analyze(

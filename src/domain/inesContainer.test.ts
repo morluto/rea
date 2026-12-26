@@ -183,6 +183,49 @@ it.each([
 );
 
 it.each([
+  [8, 2],
+  [9, 1],
+  [10, 2],
+  [11, 1],
+])("admits classic iNES with nonzero header byte %i", (index, value) => {
+  const bytes = header();
+  bytes[6] = 0x30;
+  bytes[7] = 0x40;
+  bytes[index] = value;
+  const parsed = layout(bytes, 16_400);
+  expect(parsed.header).toMatchObject({
+    format: "ines",
+    header_hex: bytes.toString("hex"),
+    mapper: 0x43,
+  });
+  expect(parsed.regions).toEqual([
+    { path: "header.bin", offset: 0, length: 16 },
+    { path: "prg/000.bin", offset: 16, length: 16_384 },
+  ]);
+});
+
+it.each([12, 13, 14, 15])(
+  "reports the first nonzero classic reserved header byte at %i",
+  (index) => {
+    const bytes = header();
+    bytes[index] = 1;
+    bytes[15] = 2;
+    expect(parseInesLayout(bytes, 16_400)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed",
+        format: "ines",
+        detail: expect.stringContaining(
+          `reserved header byte ${String(index)} is nonzero`,
+        ),
+        offset: index,
+        field: "bytes 12..15",
+      },
+    });
+  },
+);
+
+it.each([
   {
     label: "short header",
     modify: (bytes: Buffer) => bytes.subarray(0, 8),
@@ -202,16 +245,6 @@ it.each([
     offset: 0,
     field: "payload",
     extent: { availableBytes: 16, requiredBytes: 16_400 },
-  },
-  {
-    label: "dirty legacy header",
-    modify: (bytes: Buffer) => {
-      bytes[12] = 1;
-      return bytes;
-    },
-    size: 16_400,
-    reason: "ambiguous iNES mapper",
-    kind: "malformed",
   },
   {
     label: "empty PRG",

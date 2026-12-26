@@ -1,8 +1,8 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import {
-  reserve,
   mediaLimit,
+  reserve,
   stoppedBy,
   type SwfMediaBudgets,
 } from "./swfMedia.js";
@@ -10,24 +10,37 @@ import type { SwfShapeMetadata } from "./formatMetadata/swfMetadata.js";
 import { appendToMapList } from "./appendToMapList.js";
 
 export interface SwfShapeRecord {
-  readonly code: 2 | 22 | 32 | 83;
+  readonly code: SwfShapeMetadata["tag_code"];
   readonly tagOffset: number;
   readonly payloadOffset: number;
   readonly bytes: Buffer;
 }
 
-class ShapeStop extends Error {
+export class ShapeStop extends Error {
   constructor(readonly reason: "unsupported" | "malformed") {
     super(reason);
   }
 }
 
-class ShapeReader {
-  #bit = 16;
+export class ShapeReader {
+  #bit: number;
   constructor(
     readonly source: BinaryReader,
     readonly code: SwfShapeRecord["code"],
-  ) {}
+    start = 2,
+  ) {
+    this.#bit = start * 8;
+  }
+
+  get offset() {
+    return this.#bit / 8;
+  }
+
+  long() {
+    const value = this.source.u32(this.offset);
+    this.#bit += 32;
+    return value;
+  }
 
   align() {
     this.#bit = Math.ceil(this.#bit / 8) * 8;
@@ -99,10 +112,9 @@ class ShapeReader {
     return first === 255 && this.code !== 2 ? this.short() : first;
   }
 
-  finish() {
+  finish(end = this.source.bytes.length) {
     this.align();
-    if (this.#bit !== this.source.bytes.length * 8)
-      throw new ShapeStop("malformed");
+    if (this.offset !== end) throw new ShapeStop("malformed");
   }
 }
 
@@ -112,7 +124,7 @@ interface Edge {
   readonly control: string | undefined;
 }
 
-interface Paint {
+export interface Paint {
   readonly attrs: string;
   readonly define?: (add: Append) => void;
   readonly noClose?: boolean;
@@ -120,6 +132,72 @@ interface Paint {
 }
 
 type Append = (chunk: string) => void;
+
+export class ShapeGradient {
+  readonly #matrix: string;
+  readonly #stops: { ratio: number; color: string }[] = [];
+
+  constructor(
+    input: ShapeReader,
+    readonly id: string,
+    readonly kind: number,
+  ) {
+    this.#matrix = input.matrix();
+  }
+
+  readStop(input: ShapeReader) {
+    const ratio = input.bits(8);
+    if (ratio < (this.#stops.at(-1)?.ratio ?? -1))
+      throw new ShapeStop("malformed");
+    this.#stops.push({ ratio, color: input.color("stop") });
+  }
+
+  paint(
+    attribute: "fill" | "stroke",
+    spread: string,
+    interpolation: string,
+    focal = 0,
+  ): Paint {
+    const { id } = this;
+    return {
+      attrs: `${attribute}="url(#${id})"`,
+      edges: [],
+      define: (add) => this.#write(add, spread, interpolation, focal),
+    };
+  }
+
+  #write(add: Append, spread: string, interpolation: string, focal: number) {
+    const { id, kind } = this;
+    const matrix = this.#matrix;
+    const tag = kind === 0x10 ? "linearGradient" : "radialGradient";
+    const geometry =
+      kind === 0x10
+        ? 'x1="-16384" y1="0" x2="16384" y2="0"'
+        : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
+    add(
+      `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
+    );
+    for (const stop of this.#stops)
+      add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
+    add(`  </${tag}></defs>\n`);
+  }
+}
+
+export const readGradientHeader = (input: ShapeReader, kind: number) => {
+  const spread = ["pad", "reflect", "repeat"][input.bits(2)];
+  const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
+  const count = input.bits(4);
+  const legacy = input.code === 2 || input.code === 22 || input.code === 32;
+  if (
+    !spread ||
+    !interpolation ||
+    !count ||
+    (input.code !== 83 && (count > 8 || kind === 0x13)) ||
+    (legacy && (spread !== "pad" || interpolation !== "sRGB"))
+  )
+    throw new ShapeStop("malformed");
+  return { spread, interpolation, count };
+};
 
 const paintStyle = (
   input: ShapeReader,
@@ -132,48 +210,13 @@ const paintStyle = (
   const id = attribute + String(index + 1);
   if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
     throw new ShapeStop("unsupported");
-  const matrix = input.matrix();
-  const spread = ["pad", "reflect", "repeat"][input.bits(2)];
-  const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
-  const count = input.bits(4);
-  if (
-    !count ||
-    !spread ||
-    !interpolation ||
-    (input.code !== 83 &&
-      (kind === 0x13 ||
-        count > 8 ||
-        spread !== "pad" ||
-        interpolation !== "sRGB"))
-  )
-    throw new ShapeStop("malformed");
+  const gradient = new ShapeGradient(input, id, kind);
+  const { spread, interpolation, count } = readGradientHeader(input, kind);
   reserve(work, count);
-  let previous = -1;
-  const stops = Array.from({ length: count }, () => {
-    const ratio = input.bits(8);
-    if (ratio < previous) throw new ShapeStop("malformed");
-    previous = ratio;
-    return { ratio, color: input.color("stop") };
-  });
+  for (let i = 0; i < count; i++) gradient.readStop(input);
   const focal = kind === 0x13 ? input.short(true) : 0;
   if (Math.abs(focal) > 256) throw new ShapeStop("malformed");
-  const tag = kind === 0x10 ? "linearGradient" : "radialGradient";
-  const geometry =
-    kind === 0x10
-      ? 'x1="-16384" y1="0" x2="16384" y2="0"'
-      : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
-  return {
-    attrs: `${attribute}="url(#${id})"`,
-    edges: [],
-    define(add) {
-      add(
-        `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
-      );
-      for (const stop of stops)
-        add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
-      add(`  </${tag}></defs>\n`);
-    },
-  };
+  return gradient.paint(attribute, spread, interpolation, focal);
 };
 
 const strokeStyle = (
@@ -183,6 +226,15 @@ const strokeStyle = (
 ): Paint => {
   const width = input.short();
   const flags = input.code === 83 ? input.bits(16) : 0;
+  const stroke = readStroke(input, flags);
+  const paint =
+    flags & 0x800
+      ? paintStyle(input, work, "stroke", index)
+      : { attrs: input.color("stroke"), edges: [] };
+  return stroke(width, paint);
+};
+
+export const readStroke = (input: ShapeReader, flags: number) => {
   const caps = ["round", "butt", "square"];
   const cap = caps[flags >>> 14];
   const end = caps[flags & 3];
@@ -194,18 +246,16 @@ const strokeStyle = (
   const miter = join === "miter" ? input.short() / 256 : undefined;
   if (miter !== undefined && miter < 1) throw new ShapeStop("unsupported");
   const limit = miter === undefined ? "" : ` stroke-miterlimit="${miter}"`;
-  const paint =
-    flags & 0x800
-      ? paintStyle(input, work, "stroke", index)
-      : { attrs: input.color("stroke"), edges: [] };
-  const thickness =
-    width && scaling === 0
-      ? `stroke-width="${width}"`
-      : `stroke-width="${width ? width / 20 : 1}" vector-effect="non-scaling-stroke"`;
-  return {
-    ...paint,
-    attrs: `fill="none" ${paint.attrs} ${thickness} stroke-linejoin="${join}" stroke-linecap="${cap}"${limit}`,
-    noClose: Boolean(flags & 4),
+  return (width: number, paint: Paint): Paint => {
+    const thickness =
+      width && scaling === 0
+        ? `stroke-width="${width}"`
+        : `stroke-width="${width ? width / 20 : 1}" vector-effect="non-scaling-stroke"`;
+    return {
+      ...paint,
+      attrs: `fill="none" ${paint.attrs} ${thickness} stroke-linejoin="${join}" stroke-linecap="${cap}"${limit}`,
+      noClose: Boolean(flags & 4),
+    };
   };
 };
 
@@ -231,6 +281,66 @@ const select = (styles: Paint[], index: number) => {
   return paint;
 };
 
+export class ShapePath {
+  #x = 0;
+  #y = 0;
+  #left: Paint | undefined;
+  #right: Paint | undefined;
+  #line: Paint | undefined;
+  move(input: ShapeReader) {
+    const width = input.bits(5);
+    this.#x = input.signed(width);
+    this.#y = input.signed(width);
+  }
+
+  styles(
+    fills: Paint[],
+    strokes: Paint[],
+    left: number,
+    right: number,
+    line: number,
+  ) {
+    this.#left = select(fills, left);
+    this.#right = select(fills, right);
+    this.#line = select(strokes, line);
+  }
+
+  edge(input: ShapeReader) {
+    let x = this.#x,
+      y = this.#y;
+    const from = `${x} ${y}`;
+    const straight = input.bits(1) === 1;
+    const width = input.bits(4) + 2;
+    let control: string | undefined;
+    if (!straight) {
+      x += input.signed(width);
+      y += input.signed(width);
+      control = `${x} ${y}`;
+    }
+    const bothAxes = !straight || input.bits(1) === 1;
+    if (bothAxes) {
+      x += input.signed(width);
+      y += input.signed(width);
+    } else {
+      const vertical = input.bits(1) === 1;
+      const delta = input.signed(width);
+      if (vertical) y += delta;
+      else x += delta;
+    }
+    const to = `${x} ${y}`;
+    this.#x = x;
+    this.#y = y;
+    const left = this.#left,
+      right = this.#right,
+      line = this.#line;
+    if (left !== right) {
+      left?.edges.push({ from: to, to: from, control });
+      right?.edges.push({ from, to, control });
+    }
+    line?.edges.push({ from, to, control });
+  }
+}
+
 function* layers(input: ShapeReader, work: Budget) {
   let fills = styles(input, work, false, 0);
   let strokes = styles(input, work, true, 0);
@@ -241,21 +351,13 @@ function* layers(input: ShapeReader, work: Budget) {
   let leftId = 0,
     rightId = 0,
     lineId = 0;
-  let x = 0,
-    y = 0;
-  let left: Paint | undefined,
-    right: Paint | undefined,
-    line: Paint | undefined;
+  const path = new ShapePath();
   while (true) {
     reserve(work);
     if (!input.bits(1)) {
       const flags = input.bits(5);
       if (!flags) break;
-      if (flags & 1) {
-        const width = input.bits(5);
-        x = input.signed(width);
-        y = input.signed(width);
-      }
+      if (flags & 1) path.move(input);
       if (flags & 2) leftId = input.bits(fillBits);
       if (flags & 4) rightId = input.bits(fillBits);
       if (flags & 8) lineId = input.bits(lineBits);
@@ -270,32 +372,10 @@ function* layers(input: ShapeReader, work: Budget) {
         fillBits = input.bits(4);
         lineBits = input.bits(4);
       }
-      left = select(fills, leftId);
-      right = select(fills, rightId);
-      line = select(strokes, lineId);
+      path.styles(fills, strokes, leftId, rightId, lineId);
       continue;
     }
-    const from = `${x} ${y}`;
-    const straight = input.bits(1);
-    const width = input.bits(4) + 2;
-    let control: string | undefined;
-    if (!straight) {
-      x += input.signed(width);
-      y += input.signed(width);
-      control = `${x} ${y}`;
-      x += input.signed(width);
-      y += input.signed(width);
-    } else if (input.bits(1)) {
-      x += input.signed(width);
-      y += input.signed(width);
-    } else if (input.bits(1)) y += input.signed(width);
-    else x += input.signed(width);
-    const to = `${x} ${y}`;
-    if (left !== right) {
-      left?.edges.push({ from: to, to: from, control });
-      right?.edges.push({ from, to, control });
-    }
-    line?.edges.push({ from, to, control });
+    path.edge(input);
   }
   input.finish();
   yield { fills, strokes };
@@ -338,16 +418,18 @@ function* lines(edges: Edge[], noClose = false) {
   }
 }
 
-const svg = (input: ShapeReader, work: Budget, output: Budget) => {
-  const { x, y, w, h } = input.rect();
-  if (w <= 0 || h <= 0) throw new ShapeStop("unsupported");
-  let nonzero = false;
-  if (input.code === 83) {
-    input.rect();
-    const flags = input.bits(8);
-    if (flags & 0xf8) throw new ShapeStop("malformed");
-    nonzero = Boolean(flags & 4);
-  }
+export interface ShapeLayer {
+  fills: Paint[];
+  strokes: Paint[];
+}
+
+export const renderSvg = (
+  bounds: ReturnType<ShapeReader["rect"]>,
+  nonzero: boolean,
+  output: Budget,
+  drawLayers: Iterable<ShapeLayer>,
+) => {
+  const { x, y, w, h } = bounds;
   const chunks: string[] = [];
   const add = (ascii: string) => {
     reserve(output, ascii.length, mediaLimit);
@@ -364,7 +446,7 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
       add('"/>\n');
     }
   };
-  for (const { fills, strokes } of layers(input, work)) {
+  for (const { fills, strokes } of drawLayers) {
     for (const group of [fills, strokes]) {
       for (const paint of group) if (paint.edges.length) paint.define?.(add);
     }
@@ -375,10 +457,34 @@ const svg = (input: ShapeReader, work: Budget, output: Budget) => {
   return Buffer.from(chunks.join(""));
 };
 
+const svg = (input: ShapeReader, work: Budget, output: Budget) => {
+  const bounds = input.rect();
+  const { w, h } = bounds;
+  if (w <= 0 || h <= 0) throw new ShapeStop("unsupported");
+  let nonzero = false;
+  if (input.code === 83) {
+    input.rect();
+    const flags = input.bits(8);
+    if (flags & 0xf8) throw new ShapeStop("malformed");
+    nonzero = Boolean(flags & 4);
+  }
+  return renderSvg(bounds, nonzero, output, layers(input, work));
+};
+
+export interface SwfShape {
+  readonly bytes: Buffer;
+  readonly metadata: SwfShapeMetadata;
+}
+
 export const exportSwfShape = (
   tag: SwfShapeRecord,
   budgets: SwfMediaBudgets,
-) => {
+  convert: (
+    input: ShapeReader,
+    work: Budget,
+    output: Budget,
+  ) => Buffer | readonly [Buffer, Buffer] = svg,
+): SwfShape[] => {
   const { work, output } = budgets;
   const { code, tagOffset, payloadOffset, bytes } = tag;
   const source = new BinaryReader(bytes, true, "swf");
@@ -386,8 +492,9 @@ export const exportSwfShape = (
   const result = (
     conversion: SwfShapeMetadata["conversion"],
     value: Buffer = bytes,
+    endpoint?: "start" | "end",
     limits?: SwfShapeMetadata["conversion_limits"],
-  ) => ({
+  ): SwfShape => ({
     bytes: value,
     metadata: {
       kind: "swf-shape",
@@ -397,18 +504,20 @@ export const exportSwfShape = (
       normalized_payload_offset: payloadOffset,
       conversion,
       ...(limits ? { conversion_limits: limits } : {}),
-    } satisfies SwfShapeMetadata,
+      ...(endpoint ? { morph_endpoint: endpoint } : {}),
+    },
   });
-  if (!id) return result("malformed");
+  if (!id) return [result("malformed")];
   const mark = output.used;
   try {
-    return result("svg", svg(new ShapeReader(source, code), work, output));
+    const images = convert(new ShapeReader(source, code), work, output);
+    return Buffer.isBuffer(images)
+      ? [result("svg", images)]
+      : [result("svg", images[0], "start"), result("svg", images[1], "end")];
   } catch (error) {
     output.restore(mark);
-    if (error instanceof ShapeStop) return result(error.reason);
-    if (error instanceof BinaryFormatFailure) return result("malformed");
-    return result("limited", bytes, stoppedBy(error, budgets));
+    if (error instanceof ShapeStop) return [result(error.reason)];
+    if (error instanceof BinaryFormatFailure) return [result("malformed")];
+    return [result("limited", bytes, undefined, stoppedBy(error, budgets))];
   }
 };
-
-export type SwfShape = ReturnType<typeof exportSwfShape>;

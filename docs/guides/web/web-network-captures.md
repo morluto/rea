@@ -167,6 +167,13 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
+The same writer can report a negative `timings.wait`, or a negative
+`timings.blocked` other than `-1`, for an internal redirect, a cached response
+or a request without a response. It calculates both values from clock readings
+without a lower bound. REA retains finite negative values in reported Evidence
+and replaces them only in its validation copy for this declared producer. The
+record's `limitations` say that a negative time is not a measurement. The rules
+for other timings and other producers stay the same.
 Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
 `expires` as `""` for a response cookie without an expiry date:
 [the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)
@@ -191,6 +198,39 @@ A request can fail after the headers arrive. For example, a Playwright
 transfer as complete or counting the receive time as zero. With an empty
 failure string, the same timing fails validation at
 `/log/entries/0/timings/receive` for the first entry.
+
+Firefox DevTools exports leave out some values that HAR 1.2 requires. After a
+`304` response, `cache.afterRequest` has Firefox's own fields, such as
+`lastFetched` and `fetchCount`, instead of `lastAccess` and `hitCount`. Its
+`expires` can be a number of seconds written as text. A request that Firefox
+answered from its own cache can have an empty `timings` object with a `time` of
+0, a null `request.headersSize`, or no `response.headersSize` or
+`content.size`. REA accepts these omissions from Firefox 76 and later, where
+[the HAR writer](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_146_0_RELEASE/devtools/client/netmonitor/src/har/har-builder.js)
+began to write its own cache fields as text. The reported values stay as recorded, the
+changes apply only to the validation copy, and the record's `limitations` say
+which values can be unknown. Other missing or malformed fields remain validation
+failures.
+
+Exports from Proxyman 2.5.3, 4.14.0 and 6.7.0 report `-1` for `timings.send`,
+`timings.wait` and `timings.receive`, and can report `serverIPAddress` as `""`.
+HAR allows `-1` only for the optional timings. REA accepts both from these
+observed versions. The reported values stay as recorded, the changes apply only
+to the validation copy, and the record's `limitations` say that the times or
+the server address are unknown. In the observed exports `timings.connect` is
+always `1`, and `time` can be `0` for a request that received a body, so do not
+read either value as a measured duration. Other negative times and other
+Proxyman versions stay validation failures.
+
+Exports from Reqable 2.8.2, 2.33.12, 3.0.38 and 3.2.23 report the same `-1`
+timings and can have the same empty address. REA accepts them in the same way.
+They also leave out `response.content.mimeType` when a response declares no
+content type. A request without a recorded response can have a
+`response.status` of `0`, no `response.statusText` and an entry `time` of `-1`.
+REA fills in these fields only in the validation copy, and the record's
+`limitations` say which facts are unknown. A missing `statusText` or a negative
+`time` on a response with another status, and other Reqable versions, stay
+validation failures.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -239,6 +279,8 @@ XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
 gRPC message bytes. Missing members remain null, distinct from empty bodies.
 A zero-byte `_c.txt` or `_s.txt` member, which Fiddler writes for a session
 without that message, is also null and adds a record limitation.
+Request URLs keep one character per stored byte. A URL sent with an unescaped
+`é` is reported with `Ã©`, one character for each of its two UTF-8 bytes.
 See Telerik's [SAZ format reference](https://www.telerik.com/fiddler/fiddler-everywhere/documentation/knowledge-base/fiddler-archives).
 
 ## Protobuf and gRPC bodies
@@ -633,7 +675,8 @@ and `content_issues` relative to the file's JSON root; those locations do not
 refer to the request's `source.path` string.
 The envelope clone, hash scratch and capture clone stay charged during grouping.
 Temporary URL/path/MIME/query work and retained state must
-fit together within a 96 MiB projection representation budget. A whole group or
+fit together within the projection representation budget: 96 MiB by default,
+or `view.max_projection_bytes` (1 byte to 1 GiB) for this call. A whole group or
 merge is admitted before allocating its retained sets, map entries or array
 values. Fixed group storage, distinct text, exclusions and limitations count as
 well as matched segments. Per-record reservations are released after each
@@ -646,7 +689,11 @@ changing a group. Repeated names within a request retain that ordinal once.
 The representation budget uses conservative storage and worst-case JSON-escaping
 allowances; it is not an enforced V8 heap or process-memory limit. It is separate
 from the decoder's actual reply-byte limit and MCP transport admission. Exceeding
-it returns `resource_constraint` without a partial view. Limitations on the
+it returns `resource_constraint` without a partial view, and `details.limit`
+names `view.max_projection_bytes`. Projection stops at the first excess, so the
+refusal carries no `required_value`; raise the field, or for an inline source
+pass the capture as an `evidence-file`. The selected value is echoed in the
+result's `view`. Limitations on the
 parent envelope, capture and examined records are deduplicated onto the view.
 Portable captures must retain unique ordinals within their declared total;
 caller-selected subsets can preserve any requested ordinal order.
@@ -733,12 +780,14 @@ Source-specific limitations remain accessible on the linked source Evidence;
 the comparison reports their counts without copying unrelated source text.
 Query strings, fragments, headers and bodies are not projected. Sensitive-parent
 refusals are the same as API-surface. Sources, grouping, whole-path witnesses
-and derived rows share its 96 MiB representation allowance. No URL is contacted,
+and derived rows share one representation allowance, `max_projection_bytes`
+(96 MiB by default, 1 byte to 1 GiB); a refusal names it in `details.limit`.
+Raising it changes neither the facts nor `comparison_id`. No URL is contacted,
 and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
-`application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags.
+`application`, `capture` and optional `origin` and `max_projection_bytes` in the
+input JSON; delivery uses flags.
 
 On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
@@ -872,8 +921,8 @@ The manifest accumulator shares the api-surface admission model: the capture
 clone, the inline envelope (for an inline source), record pointers, groups, every route part, observed
 values, query names and body-shape keys are admitted before allocation, and each
 recorded body is charged as temporary bytes before it is parsed. Retained state and
-temporary work must fit together within the 96 MiB projection representation
-budget; exceeding it returns `resource_constraint` without a partial manifest.
+temporary work must fit together within the same `view.max_projection_bytes`
+budget, 96 MiB by default; exceeding it returns `resource_constraint` without a partial manifest.
 Name a large capture with `{"kind": "evidence-file", "path": "/abs/capture.json"}`
 rather than inline: response bodies the manifest never reads are then charged
 once per value in the capture clone, not per character. A
@@ -1288,7 +1337,7 @@ computes responses or derived values, and write effects only as modelled from
 recorded calls. The state
 accumulator charges the manifest's admission and grouping, every record line,
 each body as temporary bytes before it is decoded and parsed, and every value
-it keeps, within the same 96 MiB budget. Documents hold whole recorded response
+it keeps, within the same `view.max_projection_bytes` budget. Documents hold whole recorded response
 values whose recorded text and rendered JSON are each at most 256 KiB, so a
 capture with many read-only paths yields a correspondingly larger state result.
 The view performs no network activity and serves nothing; `rea environment-serve`

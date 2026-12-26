@@ -48,6 +48,7 @@ import {
   pyInstallerMetadataSchema,
   unityFsEntryMetadataSchema,
   unityFsMetadataSchema,
+  jimageMetadataSchema,
   wxapkgEntryMetadataSchema,
   wxapkgMetadataSchema,
   tarMetadataSchema,
@@ -87,6 +88,10 @@ import {
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
+  erofsMetadataSchema,
+  erofsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -143,6 +148,10 @@ import {
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
 import {
+  renpyArchiveEntryMetadataSchema,
+  renpyArchiveMetadataSchema,
+} from "./formatMetadata/renpyArchiveMetadata.js";
+import {
   anvilChunkMetadataSchema,
   anvilRegionMetadataSchema,
 } from "./formatMetadata/anvilRegionMetadata.js";
@@ -152,10 +161,15 @@ import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jvmClassMetadataSchema,
+  z.strictObject({
+    kind: z.literal("document-header"),
+    leading_bytes: z.string().regex(/^(?:[0-9a-f]{2}){1,16}$/u),
+  }),
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
+  jimageMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
@@ -196,6 +210,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
+  erofsMetadataSchema,
+  erofsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -252,6 +270,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  renpyArchiveEntryMetadataSchema,
+  renpyArchiveMetadataSchema,
   anvilRegionMetadataSchema,
   anvilChunkMetadataSchema,
   ndsMetadataSchema,
@@ -298,6 +318,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "document-header":
+    "The leading bytes are part of the document covered by content comparison.",
   "jvm-class":
     "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
@@ -307,6 +329,8 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
+  jimage:
+    "Its fields come from the image's own bytes, which content comparison covers.",
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
@@ -416,6 +440,11 @@ const declarationsByKind: {
     "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
   romfs:
     "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  ext4: "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "ext4-entry": declaredFields("mode", "uid", "gid"),
+  erofs:
+    "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "erofs-entry": declaredFields("mode", "uid", "gid"),
   "romfs-entry": {
     declaration: (metadata) =>
       metadata.entry_type === "hardlink"
@@ -509,6 +538,10 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "renpy-archive":
+    "Its header and index facts come from the archive's own bytes, which content comparison covers.",
+  "renpy-archive-entry":
+    "index and segment count are layout, and the stored name restates the entry's path; member bytes are compared by content when they can be read.",
   "anvil-region":
     "Its table facts come from the region file's own bytes, which content comparison covers.",
   "anvil-chunk":
@@ -591,15 +624,20 @@ const declarationsByKind: {
   },
   "swf-binary-data": declaredFields("symbol_names"),
   "swf-image": {
-    declaration: ({ tag_code, character_id, deblock_raw }) => ({
+    declaration: ({ tag_code, character_id, deblock_raw, bitmap_format }) => ({
       tag_code,
       character_id,
       ...(tag_code === 90 ? { deblock_raw: deblock_raw ?? null } : {}),
+      ...(tag_code === 20 || tag_code === 36
+        ? { bitmap_format: bitmap_format ?? null }
+        : {}),
     }),
-    unreadable: ({ character_id, tag_code, deblock_raw }) => {
+    unreadable: ({ character_id, tag_code, deblock_raw, bitmap_format }) => {
       const fields = character_id === null ? ["character_id"] : [];
       if (tag_code === 90 && deblock_raw === undefined)
         fields.push("deblock_raw");
+      if ((tag_code === 20 || tag_code === 36) && bitmap_format === undefined)
+        fields.push("bitmap_format");
       return fields;
     },
   },

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { access, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
 import { tsImport } from "tsx/esm/api";
@@ -11,6 +9,7 @@ import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { createEvidenceBundle } from "../dist/domain/evidenceBundle.js";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 
@@ -34,7 +33,7 @@ const [
   ),
 );
 
-const execute = promisify(execFile);
+const CLI_PROBE_TIMEOUT_MS = 120_000;
 const root = process.cwd();
 const nativePath = resolve(root, "build/conformance/c");
 const fixtureRoot = resolve(root, "tests/conformance/readiness");
@@ -44,27 +43,34 @@ const environment = {
   ...process.env,
 };
 await access(nativePath);
-const nativeEvidence = await runCli([
-  "inspect-artifact",
-  nativePath,
-  "--detail",
-  "complete",
-  "--json",
-]);
-const javascriptCliEvidence = await runCli([
-  "analyze-javascript-application",
-  javascriptPath,
-  "--detail",
-  "complete",
-  "--json",
-]);
-const electronCliEvidence = await runCli([
-  "analyze-javascript-application",
-  electronPath,
-  "--detail",
-  "complete",
-  "--json",
-]);
+const commands = await createVerifierCommands();
+const [nativeEvidence, javascriptCliEvidence, electronCliEvidence] =
+  await withVerifierCleanup(
+    async () => [
+      await runCli([
+        "inspect-artifact",
+        nativePath,
+        "--detail",
+        "complete",
+        "--json",
+      ]),
+      await runCli([
+        "analyze-javascript-application",
+        javascriptPath,
+        "--detail",
+        "complete",
+        "--json",
+      ]),
+      await runCli([
+        "analyze-javascript-application",
+        electronPath,
+        "--detail",
+        "complete",
+        "--json",
+      ]),
+    ],
+    [() => commands.close()],
+  );
 
 const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
@@ -189,12 +195,13 @@ process.stdout.write(
 );
 
 async function runCli(arguments_) {
-  const { stdout } = await execute(
+  const { stdout } = await commands.exec(
     process.execPath,
     ["scripts/rea.mjs", ...arguments_],
     {
       cwd: root,
       env: environment,
+      timeout: CLI_PROBE_TIMEOUT_MS,
       maxBuffer: 64 * 1_024 * 1_024,
     },
   );

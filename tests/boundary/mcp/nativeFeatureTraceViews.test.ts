@@ -1,6 +1,8 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -11,6 +13,8 @@ import { ok } from "../../../src/domain/result.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { minimalElfImage } from "../../fixtures/nativeHeaders.js";
+import { noStringInteriorReferences } from "../../fixtures/noStringInteriorReferences.js";
 import { fakeGhidraStringItem } from "../../fixtures/fakeGhidraReplies.mjs";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -21,7 +25,10 @@ import {
   createApplicationMcpHarness,
 } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../fixtures/temporaryDirectory.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
 
 const traceFixture = () => ({
@@ -47,6 +54,11 @@ const recoverTrace = async (
   sources: string[],
   query = "goal",
 ) => {
+  const targetPath = await createTestTempFile(
+    "rea-native-trace-overflow-",
+    "target.elf",
+    minimalElfImage(),
+  );
   const { mcp, calls, close } = await connectGhidraMcp(
     "retained-trace-overflow",
     async (operation, input) => {
@@ -64,11 +76,19 @@ const recoverTrace = async (
             procedure: null,
             reason: "not_in_procedure",
           });
+        case "procedure_references":
+          return ok({
+            value: noStringInteriorReferences(
+              z.string().parse(input.procedure),
+              z.number().parse(input.size),
+            ),
+            limitations: [],
+          });
         default:
           throw new Error(`Unexpected call: ${operation}`);
       }
     },
-    { delivery: createToolResultDelivery(128 * 1024) },
+    { targetPath, delivery: createToolResultDelivery(128 * 1024) },
   );
   onTestFinished(close);
   const reply = await mcp.callTool({
@@ -444,15 +464,11 @@ it.each(["compact"] as const)(
     } finally {
       await first.close();
     }
-    const second = await setup();
-    try {
-      await callStructured(second.client, "import_evidence_bundle", { path });
-      expect(await view(second.client, "references", 2, 1)).toMatchObject({
-        parent_evidence_id: parent.evidence_id,
-        items: { rows: [{ source_index: 2, value: result.references[2] }] },
-      });
-    } finally {
-      await second.close();
-    }
+    const second = closedAfterTest(await setup());
+    await callStructured(second.client, "import_evidence_bundle", { path });
+    expect(await view(second.client, "references", 2, 1)).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: { rows: [{ source_index: 2, value: result.references[2] }] },
+    });
   },
 );

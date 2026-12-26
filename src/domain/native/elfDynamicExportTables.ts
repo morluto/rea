@@ -14,6 +14,7 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   BinaryFormatFailure,
+  safeUnsignedBinaryNumber,
   rejectMalformedBinary as malformed,
   BinaryReader,
   exactBinaryNumber as exact,
@@ -163,7 +164,10 @@ function* readDynamicEntries(
       bits,
       little,
     );
-    if (!parsed.ok) return malformed(parsed.error.message);
+    if (!parsed.ok)
+      throw new BinaryFormatFailure(parsed.error.kind, parsed.error.message, {
+        extent: parsed.error.extent,
+      });
     const { tag, value } = parsed.value;
     if (tag === DT_NULL) {
       terminated = true;
@@ -395,7 +399,8 @@ export const requireElfExportFileRange = (
         field: label,
       },
     );
-  if (size < 0n || size > BigInt(fileSize) - offset)
+  if (size < 0n || size > BigInt(fileSize) - offset) {
+    const requiredBytes = safeUnsignedBinaryNumber(size);
     throw new BinaryFormatFailure(
       "truncated",
       `${label} range is outside the file`,
@@ -403,8 +408,17 @@ export const requireElfExportFileRange = (
         format: "elf",
         field: label,
         offset: Number(offset),
+        ...(requiredBytes === null
+          ? {}
+          : {
+              extent: {
+                availableBytes: fileSize - Number(offset),
+                requiredBytes,
+              },
+            }),
       },
     );
+  }
   return { offset: Number(offset), size: Number(size) };
 };
 

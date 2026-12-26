@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { once } from "node:events";
 import {
   Client,
@@ -158,13 +159,14 @@ const waitForSocketClose = async (socket: Socket) => {
     });
 };
 
+const jsonHeaders = {
+  accept: "application/json, text/event-stream",
+  "content-type": "application/json",
+};
 const initializeRequest = (): Request =>
   new Request("http://127.0.0.1/mcp", {
     method: "POST",
-    headers: {
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-    },
+    headers: jsonHeaders,
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
@@ -181,8 +183,7 @@ const sessionPost = (sessionId: string, body: unknown): Request =>
   new Request("http://127.0.0.1/mcp", {
     method: "POST",
     headers: {
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
+      ...jsonHeaders,
       "mcp-session-id": sessionId,
     },
     body: JSON.stringify(body),
@@ -397,7 +398,7 @@ it("refuses an unknown session id without waiting for a session drain", async ()
         matched = true;
         return response;
       });
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(matched).toBe(false);
     drainHold.release();
     expect((await matching).status).toBe(404);
@@ -460,6 +461,12 @@ it("refuses a non-loopback bind without an operator host allowlist as a typed li
   });
 });
 
+const probeRoute = {
+  method: "GET",
+  path: "/probe",
+  handle: () => Response.json({ allowed: true }),
+} as const;
+
 it.each([
   ["REA.LAN", "rea.lan"],
   ["rea.lan.", "rea.lan."],
@@ -472,13 +479,7 @@ it.each([
   const { served } = await start({
     host: "0.0.0.0",
     allowedHosts: mcpAllowedHostsTextSchema.parse(name),
-    routes: [
-      {
-        method: "GET",
-        path: "/probe",
-        handle: () => Response.json({ allowed: true }),
-      },
-    ],
+    routes: [probeRoute],
   });
   const url = new URL(served.url);
   url.hostname = "127.0.0.1";
@@ -511,13 +512,7 @@ it("serves every declared repeated host while refusing undeclared hosts and orig
   const { served } = await start({
     host: "0.0.0.0",
     allowedHosts: parsed.allowedHosts,
-    routes: [
-      {
-        method: "GET",
-        path: "/probe",
-        handle: () => Response.json({ allowed: true }),
-      },
-    ],
+    routes: [probeRoute],
   });
   const url = new URL(served.url);
   url.hostname = "127.0.0.1";
@@ -546,13 +541,7 @@ it("admits declared hosts on a loopback bind alongside the loopback names", asyn
   const { served } = await start({
     host: "127.0.0.1",
     allowedHosts: mcpAllowedHostsTextSchema.parse("rea.lan"),
-    routes: [
-      {
-        method: "GET",
-        path: "/probe",
-        handle: () => Response.json({ allowed: true }),
-      },
-    ],
+    routes: [probeRoute],
   });
   const url = new URL(served.url);
   expect(url.hostname).toBe("127.0.0.1");
@@ -884,6 +873,70 @@ it("does not arm a replacement after its HTTP client leaves during session drain
   }
 });
 
+it("skips the drain retry for an initialize cancelled while queued", async () => {
+  const server = createEchoServer(() => undefined);
+  const firstDrain = phaseGate<void, boolean>();
+  const drain = server.drainRequests.bind(server);
+  const drainRequests = vi
+    .spyOn(server, "drainRequests")
+    .mockImplementationOnce(() => firstDrain.hold())
+    .mockResolvedValue(false);
+  const slot = new McpSessionSlot(server, undefined);
+  const caller = new AbortController();
+  let first: Promise<Response> | undefined;
+  let cancelled: Promise<Response> | undefined;
+  try {
+    const open = await slot.handle(initializeRequest());
+    await initializationResult(open);
+    first = slot.handle(initializeRequest());
+    await firstDrain.reached(first, "first replacement drain");
+
+    const request = new Request(initializeRequest(), { signal: caller.signal });
+    const probe = request.clone();
+    const body = probe.body;
+    if (body === null) throw new Error("Expected an initialize request body");
+    const classified = phaseArrival();
+    const cancelProbe = body.cancel.bind(body);
+    vi.spyOn(body, "cancel").mockImplementation((reason) => {
+      classified.arrive();
+      return cancelProbe(reason);
+    });
+    vi.spyOn(request, "clone").mockReturnValue(probe);
+    cancelled = slot.handle(request);
+    await classified.reached(cancelled, "queued replacement classification");
+    await nextTurn();
+    caller.abort(new CallerAbort("client-disconnected"));
+    firstDrain.release(false);
+
+    expect((await first).status).toBe(503);
+    const abandoned = await cancelled;
+    expect({
+      status: abandoned.status,
+      drains: drainRequests.mock.calls.length,
+    }).toEqual({ status: 400, drains: 1 });
+    await expect(abandoned.json()).resolves.toMatchObject({
+      error: { code: -32000, message: "HTTP request cancelled" },
+    });
+
+    drainRequests.mockImplementation(drain);
+    const next = await slot.handle(initializeRequest());
+    expect(next.status).toBe(200);
+    await expect(initializationResult(next)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    expect(drainRequests).toHaveBeenCalledTimes(2);
+    expect(next.headers.get("mcp-session-id")).not.toBe(
+      open.headers.get("mcp-session-id"),
+    );
+  } finally {
+    caller.abort();
+    firstDrain.release(false);
+    await Promise.allSettled([first, cancelled]);
+    drainRequests.mockRestore();
+    await slot.close();
+  }
+});
+
 it("does not dispatch initialize after its HTTP client leaves during transport connect", async () => {
   const server = createEchoServer(() => undefined);
   const connectHold = phaseGate();
@@ -1138,10 +1191,7 @@ it("refuses initialize batches before the first session and during a live sessio
   const assertRefused = async (messages: readonly unknown[]) => {
     const refused = await rawHttpRequest(url, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
+      headers: jsonHeaders,
       body: JSON.stringify(messages),
     });
     expect(refused.status).toBe(400);
@@ -1284,7 +1334,7 @@ it.each(["replacement", "DELETE"])(
         return value;
       });
       await toolAbort.reached(replacement, "tool cancellation");
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(connections).toBe(1);
       expect(connected).toBe(false);
       expect(state).toBe("initial");
@@ -1412,7 +1462,7 @@ it.each(["open stream", "late response"])(
         closed = true;
       });
       await bodyCancel.reached(closing, "body cancellation");
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(closed).toBe(false);
       expect(shutdownHooks()).toBe(0);
       bodyCancel.release();
@@ -1482,7 +1532,7 @@ it.each(["chunk", "headers"])(
       closing = served.prepareShutdown().then(() => {
         closed = true;
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(closed).toBe(false);
       expect(shutdownHooks()).toBe(0);
       responseCleanup.release();
@@ -1522,7 +1572,7 @@ it("keeps HEAD delivery prompt while joining a retained tee's cleanup on shutdow
     closed = true;
   });
   try {
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(closed).toBe(false);
     expect(sourceClosed).toBe(false);
     expect(shutdownHooks()).toBe(0);
@@ -1806,7 +1856,7 @@ it.each(["prepareShutdown", "close"] as const)(
         closed = true;
       });
       await routeFinalizer.reached(closing, "route finalizer");
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(closed).toBe(false);
       expect(shutdownHooks()).toBe(0);
       routeFinalizer.release();
@@ -1964,8 +2014,7 @@ it.each([
       { highWaterMark: 0 },
     );
     const requestHeaders = new Headers({
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
+      ...jsonHeaders,
       "mcp-session-id": sessionId,
     });
     for (const [name, value] of Object.entries(headers))
@@ -1980,23 +2029,10 @@ it.each([
         } as RequestInit),
       );
       expect(refused.status).toBe(status);
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(cancelled).toHaveBeenCalledTimes(1);
       const live = await slot.handle(
-        new Request("http://127.0.0.1/mcp", {
-          method: "POST",
-          headers: {
-            accept: "application/json, text/event-stream",
-            "content-type": "application/json",
-            "mcp-session-id": sessionId,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 3,
-            method: "tools/call",
-            params: { name: "echo", arguments: { text: "kept" } },
-          }),
-        }),
+        sessionPost(sessionId, { ...echoCall, id: 3 }),
       );
       expect(live.status).toBe(200);
       expect(live.headers.get("mcp-session-id")).toBe(sessionId);
@@ -2012,10 +2048,23 @@ it.each(["DELETE", "shutdown"])(
   async (ending) => {
     const { served, shutdownHooks } = await start();
     const first = await connect(served.url);
-    const entered = vi.spyOn(
-      WebStandardStreamableHTTPServerTransport.prototype,
-      "handleRequest",
-    );
+    const admitted = phaseArrival();
+    const prototype = WebStandardStreamableHTTPServerTransport.prototype;
+    const handle = prototype.handleRequest;
+    const entered = vi
+      .spyOn(prototype, "handleRequest")
+      .mockImplementation(function (
+        this: WebStandardStreamableHTTPServerTransport,
+        request,
+        options,
+      ) {
+        if (
+          request.method === "POST" &&
+          request.headers.get("mcp-session-id") === first.transport.sessionId
+        )
+          admitted.arrive();
+        return handle.call(this, request, options);
+      });
     let next: Awaited<ReturnType<typeof connect>> | undefined;
     let upload!: ReturnType<typeof httpRequest>;
     const response = new Promise<number | undefined>((resolve, reject) => {
@@ -2024,8 +2073,7 @@ it.each(["DELETE", "shutdown"])(
         {
           method: "POST",
           headers: {
-            accept: "application/json, text/event-stream",
-            "content-type": "application/json",
+            ...jsonHeaders,
             "mcp-session-id": first.transport.sessionId ?? "",
           },
         },
@@ -2042,16 +2090,7 @@ it.each(["DELETE", "shutdown"])(
       upload.write('{"jsonrpc":"2.0","id":2,"method":"tools/call",');
     });
     try {
-      await waitFor(() => {
-        expect(
-          entered.mock.calls.some(
-            ([request]) =>
-              request.method === "POST" &&
-              request.headers.get("mcp-session-id") ===
-                first.transport.sessionId,
-          ),
-        ).toBe(true);
-      });
+      await admitted.reached(response, "unfinished session upload");
       if (ending === "DELETE") {
         await first.transport.terminateSession();
         expect(await response).toBe(404);
@@ -2074,6 +2113,13 @@ it.each(["DELETE", "shutdown"])(
   },
 );
 
+const recordCall = {
+  jsonrpc: "2.0",
+  id: 2,
+  method: "tools/call",
+  params: { name: "record", arguments: {} },
+};
+
 it.each(["replacement", "DELETE", "shutdown"])(
   "refuses an old session's tool body that finishes reading after %s",
   async (ending) => {
@@ -2090,14 +2136,7 @@ it.each(["replacement", "DELETE", "shutdown"])(
         async pull(controller) {
           await requestBodyRead.hold();
           controller.enqueue(
-            new TextEncoder().encode(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: 2,
-                method: "tools/call",
-                params: { name: "record", arguments: {} },
-              }),
-            ),
+            new TextEncoder().encode(JSON.stringify(recordCall)),
           );
           controller.close();
         },
@@ -2108,8 +2147,7 @@ it.each(["replacement", "DELETE", "shutdown"])(
       new Request("http://127.0.0.1/mcp", {
         method: "POST",
         headers: {
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
+          ...jsonHeaders,
           "mcp-session-id": sessionId ?? "",
         },
         body,
@@ -2168,22 +2206,9 @@ it.each(["replacement", "shutdown"])(
       });
       const slot = new McpSessionSlot(server, undefined);
       const opened = await slot.handle(initializeRequest());
-      const pending = slot.handle(
-        new Request("http://127.0.0.1/mcp", {
-          method: "POST",
-          headers: {
-            accept: "application/json, text/event-stream",
-            "content-type": "application/json",
-            "mcp-session-id": opened.headers.get("mcp-session-id") ?? "",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 2,
-            method: "tools/call",
-            params: { name: "record", arguments: {} },
-          }),
-        }),
-      );
+      const sessionId = opened.headers.get("mcp-session-id");
+      if (!sessionId) throw new Error("Missing live session ID");
+      const pending = slot.handle(sessionPost(sessionId, recordCall));
       try {
         for (let step = 0; step < offset; step += 1) await Promise.resolve();
         if (ending === "replacement") {
@@ -2194,7 +2219,7 @@ it.each(["replacement", "shutdown"])(
         }
         const response = await pending;
         await response.body?.cancel();
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await nextTurn();
       } finally {
         await slot.close();
       }
@@ -2238,10 +2263,7 @@ it.each(["after timeout", "during drain"])(
       await toolStart.reached(request, "tool start");
       replacement = fetch(served.url, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
+        headers: jsonHeaders,
         body: await initializeRequest().text(),
       }).catch((cause: unknown) => {
         if (shutdownTiming === "during drain") return undefined;
@@ -2256,7 +2278,7 @@ it.each(["after timeout", "during drain"])(
       const closing = (pendingClose ?? served.close()).then(() => {
         closed = true;
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await nextTurn();
       expect(closed).toBe(false);
       expect(shutdowns).toBe(0);
       toolStart.release();

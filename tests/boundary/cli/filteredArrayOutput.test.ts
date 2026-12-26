@@ -8,6 +8,7 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
+import { decode as decodeToon } from "@toon-format/toon";
 import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
 import { parseAllDocuments } from "yaml";
@@ -76,6 +77,21 @@ const runFilteredCli = (
     ],
     expectedExitCode,
   );
+
+it.each([
+  [9007199254740993n, "9007199254740993"],
+  [-9007199254740993n, "-9007199254740993"],
+  [9007199254740991n, Number.MAX_SAFE_INTEGER],
+] as const)(
+  "preserves TOON integer %s when selecting a single field",
+  async (count, expected) => {
+    const result = { count };
+    const complete = await runFilteredCli(result, "toon");
+    const selected = await runFilteredCli(result, "toon", "count");
+    expect(decodeToon(complete)).toEqual({ count: expected });
+    expect(decodeToon(selected)).toBe(expected);
+  },
+);
 
 it.each([
   "report\n",
@@ -221,6 +237,11 @@ it.each([
   ["rows[1,].name", ["second", "third"]],
   ["rows[-1,].name", ["third"]],
   ["rows[,2].name", ["first", "second"]],
+  ["rows[0,1.99999999999999999].name", ["first"]],
+  ["rows[1.99999999999999999,].name", ["second", "third"]],
+  ["rows[-1.99999999999999999,].name", ["third"]],
+  ["rows[ -.99999999999999999 , 1. ].name", ["first"]],
+  ["rows[.9,-.9].name", []],
   ["rows[-9,2].name", ["first", "second"]],
   ["rows[2,1].name", []],
   ["rows[].name", ["first", "second", "third"]],
@@ -655,6 +676,29 @@ it("finishes JSONL after a bounded large record before a missing selection", asy
   expect(output.failed).toBe(false);
 });
 
+it("keeps single fields wrapped inside slices even when the root would unwrap them", async () => {
+  const rows = freezeRecursively([
+    { ["__proto__"]: 0, extra: true },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  const root = await runFilteredCli(rows, "json", "__proto__");
+  const sliced = await runFilteredCli(rows, "json", "[0,].__proto__");
+  expect(JSON.parse(root)).toEqual([
+    0,
+    null,
+    null,
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  expect(JSON.parse(sliced)).toEqual([
+    { ["__proto__"]: 0 },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+});
+
 it("does not invent selected JSON members from the object prototype", async () => {
   const value = freezeRecursively({ selected: { present: 7 } });
   const output = await runFilteredCli(value, "json", "selected.__proto__");
@@ -744,6 +788,16 @@ it("expires whole-row and field selections at shared boundaries and skips gaps",
       ],
     });
   }
+});
+
+it.each([
+  "values[0,1][0,1].value,values[0,1].1.value",
+  "values[0,1].1.value,values[0,1][0,1].value",
+])("unions a nested slice with a numeric cell path: %s", async (filter) => {
+  const values = [[{ value: "left", type: "text" }, { value: "right" }, {}]];
+  expect(JSON.parse(await runFilteredCli({ values }, "json", filter))).toEqual({
+    values: [[{ value: "left" }, { value: "right" }]],
+  });
 });
 
 it("reports conflicting nested properties in selector order even when their slices start later", async () => {
@@ -977,6 +1031,31 @@ it.each(["[0,1][0,1].left,right", "right,[0,1][0,1].left"])(
     expect(JSON.parse(await runFilteredCli(value, "json", filter))).toEqual([
       [{ left: 1, right: 2 }, { right: 4 }],
       [[{ right: 6 }]],
+    ]);
+  },
+);
+
+it.each(["id,[1,4].name", "[1,4].name,id"])(
+  "keeps gaps and nested runs when merging implicit fields for %s",
+  async (filter) => {
+    const rows = freezeRecursively([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      { name: "skip" },
+      [{ id: 6 }, { id: 7 }, {}, { id: 8 }],
+      { id: 9 },
+    ]);
+    expect(JSON.parse(await runFilteredCli(rows, "json", filter))).toEqual([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      [{ id: 6 }, { id: 7 }, { id: 8 }],
+      { id: 9 },
     ]);
   },
 );

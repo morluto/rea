@@ -1,3 +1,4 @@
+import { androidJnaSymbols } from "../domain/android/androidJnaBindings.js";
 import { addAbortListener } from "node:events";
 import { throwIfJadxInterrupted } from "./JadxInterruption.js";
 import { OwnedMcpClient } from "../process/OwnedMcpClient.js";
@@ -255,10 +256,12 @@ export class JadxSession {
                     this.#nativeInventory = inventory;
                   return inventory;
                 },
-                libraries: async () => {
+                libraries: async (inventory) => {
+                  const jnaSymbols = androidJnaSymbols(inventory);
                   const key = JSON.stringify({
                     abis: request.input.abis,
                     library_paths: request.input.library_paths,
+                    jna_symbols: [...jnaSymbols],
                   });
                   if (this.#nativeLibraries?.key === key) {
                     if (this.#jniObservation !== undefined)
@@ -273,6 +276,7 @@ export class JadxSession {
                     snapshot,
                     apkSha256: target.sha256,
                     selection: request.input,
+                    jnaSymbols,
                     resources: context.resources,
                     signal,
                     environment: this.zipEnvironment,

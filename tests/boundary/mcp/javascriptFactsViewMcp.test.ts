@@ -15,8 +15,14 @@ import {
 } from "../../fixtures/analysisView.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
+import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
+import * as mapLists from "../../../src/domain/appendToMapList.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   analysisViewResultSchema,
@@ -395,88 +401,221 @@ it("uses exact evidence locations without normalizing display properties or drop
   });
 });
 
+const connectWideFacts = async (indexState: "cold" | "warm") => {
+  const base = analysisViewJavaScriptAnalysis();
+  const template = base.graph.nodes[0]!;
+  const observation = template.observations[0]!;
+  const path = "wide.js";
+  const observationCount = 2_049;
+  const sha256 = "9".repeat(64);
+  const node = createJavaScriptApplicationNode({
+    kind: "javascript-asset",
+    identity: {
+      strategy: "content-digest",
+      stability: "global-exact",
+      sha256,
+    },
+    observations: Array.from({ length: observationCount }, (_, index) => ({
+      label: `Observation ${String(index)}`,
+      properties: {
+        groupTag: index % 2 === 0 ? "even" : "odd",
+        index,
+      },
+      evidence: {
+        ...observation.evidence,
+        artifact: { available: true, artifact_id: `art_${sha256}`, sha256 },
+        location: { available: true, value: { kind: "artifact-path", path } },
+      },
+    })),
+  });
+  const graph = createJavaScriptApplicationGraph({
+    schema: "JavaScriptApplicationGraph",
+    root_node_ids: [template.node_id],
+    nodes: [template, node],
+    edges: [],
+    coverage: base.graph.coverage,
+    limitations: [],
+  });
+  const parent = analysisViewJavaScriptEvidence(
+    analysisViewBindJavaScriptGraphs(base, graph),
+  );
+  const session = createTestBinarySession(() => {
+    throw new Error("Reading retained facts must not start a provider");
+  });
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const server = createServer(
+    { kind: "session", session },
+    { environment: {} },
+  );
+  const client = await linkFixtureClient(server, {
+    name: "wide-fact-cancellation",
+    version: "1",
+  });
+  const controller = new AbortController();
+  onTestFinished(async () => {
+    controller.abort();
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: parent.evidence_id,
+  };
+  const where = { paths: [path] };
+  const name = "inspect_analysis_view";
+  if (indexState === "warm") {
+    const warm = await client.callTool({
+      name,
+      arguments: {
+        source,
+        view: {
+          kind: "javascript-facts",
+          where,
+          property_keys: [],
+          limit: 1,
+        },
+      },
+    });
+    expect(warm.isError).not.toBe(true);
+  }
+  const retainedBefore = session.investigationStatistics().evidence_records;
+  expect(retainedBefore).toBeGreaterThan(0);
+  return {
+    client,
+    session,
+    server,
+    controller,
+    source,
+    where,
+    name,
+    retainedBefore,
+    observationCount,
+    observations: node.observations,
+  };
+};
+
+it.each(["cold", "warm"] as const)(
+  "stops a cancelled MCP JavaScript facts page with a %s index",
+  async (indexState) => {
+    const {
+      client,
+      session,
+      server,
+      controller,
+      source,
+      where,
+      name,
+      retainedBefore,
+      observationCount,
+      observations,
+    } = await connectWideFacts(indexState);
+    const view = {
+      kind: "javascript-facts",
+      where: { ...where, properties: [{ key: "groupTag", values: ["even"] }] },
+      property_keys: ["index"],
+      limit: 1,
+    };
+    const request = { name, arguments: { source, view } };
+    const reachedCancellation = createDeferred<void>();
+    const reason = new Error("stop reading retained observations");
+    const originalResolve = evidenceInputResolver.resolveEvidenceInput;
+    const resolve = vi
+      .spyOn(evidenceInputResolver, "resolveEvidenceInput")
+      .mockImplementationOnce((...args) => {
+        const result = originalResolve(...args);
+        if (result.ok && result.value.evidence_id === source.evidence_id) {
+          setImmediate(() => {
+            controller.abort(reason);
+            reachedCancellation.resolve();
+          });
+        }
+        return result;
+      });
+    const indexing = vi.spyOn(mapLists, "appendToMapList");
+    const observed = observeToolCall(name, { kind: "none" });
+    try {
+      const call = client.callTool(request, { signal: controller.signal });
+      const outcome = await call.then(
+        () => ({ status: "fulfilled" as const }),
+        (error: unknown) => ({ status: "rejected" as const, error }),
+      );
+      expect(resolve.mock.results[0]?.value).toMatchObject({
+        ok: true,
+        value: { evidence_id: source.evidence_id },
+      });
+      await reachedCancellation.promise;
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        error: {
+          code: "REQUEST_TIMEOUT",
+          message: expect.stringContaining(reason.message),
+        },
+      });
+      await observed.cancelled(
+        new Promise<never>(() => undefined),
+        "retained facts scan",
+      );
+      expect(await server.drainRequests()).toBe(true);
+      expect(observed.replies).toEqual([]);
+      expect(session.investigationStatistics().evidence_records).toBe(
+        retainedBefore,
+      );
+      const pathWrites = indexing.mock.calls.filter(
+        ([, key]) => key === where.paths[0],
+      ).length;
+      if (indexState === "cold") {
+        expect(pathWrites).toBeGreaterThan(0);
+        expect(pathWrites).toBeLessThan(observationCount * 2);
+      } else {
+        expect(pathWrites).toBe(0);
+      }
+    } finally {
+      controller.abort();
+      observed.restore();
+      indexing.mockRestore();
+      resolve.mockRestore();
+    }
+
+    await expect(client.ping()).resolves.toEqual({});
+    const expected = observations.filter(
+      ({ properties }) => properties.groupTag === "even",
+    );
+    expect(expected).toHaveLength(1_025);
+    for (const offset of [0, expected.length - 1]) {
+      const reply = await client.callTool({
+        name,
+        arguments: { source, view: { ...view, offset } },
+      });
+      expect(
+        parseEvidence(reply.structuredContent).normalized_result,
+      ).toMatchObject({
+        rows: [
+          {
+            observation_id: expected[offset]?.observation_id,
+            properties: { index: expected[offset]?.properties.index },
+          },
+        ],
+        coverage: { total: 1_025, next_offset: offset === 0 ? 1 : null },
+      });
+    }
+  },
+);
+
 it.each(["cold", "warm"] as const)(
   "stops a cancelled MCP JavaScript fact-group scan with a %s index",
   async (indexState) => {
-    const base = analysisViewJavaScriptAnalysis();
-    const template = base.graph.nodes[0]!;
-    const observation = template.observations[0]!;
-    const path = "wide.js";
-    const observationCount = 2_049;
-    const sha256 = "9".repeat(64);
-    const node = createJavaScriptApplicationNode({
-      kind: "javascript-asset",
-      identity: {
-        strategy: "content-digest",
-        stability: "global-exact",
-        sha256,
-      },
-      observations: Array.from({ length: observationCount }, (_, index) => ({
-        label: `Observation ${String(index)}`,
-        properties: {
-          groupTag: index % 2 === 0 ? "even" : "odd",
-          index,
-        },
-        evidence: {
-          ...observation.evidence,
-          artifact: { available: true, artifact_id: `art_${sha256}`, sha256 },
-          location: { available: true, value: { kind: "artifact-path", path } },
-        },
-      })),
-    });
-    const graph = createJavaScriptApplicationGraph({
-      schema: "JavaScriptApplicationGraph",
-      root_node_ids: [template.node_id],
-      nodes: [template, node],
-      edges: [],
-      coverage: base.graph.coverage,
-      limitations: [],
-    });
-    const parent = analysisViewJavaScriptEvidence(
-      analysisViewBindJavaScriptGraphs(base, graph),
-    );
-    const session = createTestBinarySession(() => {
-      throw new Error("Reading retained fact groups must not start a provider");
-    });
-    expect(session.recordEvidence(parent).ok).toBe(true);
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {} },
-    );
-    const client = await linkFixtureClient(server, {
-      name: "fact-group-cancellation",
-      version: "1",
-    });
-    const controller = new AbortController();
-    onTestFinished(async () => {
-      controller.abort();
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const source = {
-      kind: "retained-evidence",
-      evidence_id: parent.evidence_id,
-    };
-    const where = { paths: [path] };
-    const name = "inspect_analysis_view";
-    if (indexState === "warm") {
-      const warm = await client.callTool({
-        name,
-        arguments: {
-          source,
-          view: {
-            kind: "javascript-facts",
-            where,
-            property_keys: [],
-            limit: 1,
-          },
-        },
-      });
-      expect(warm.isError).not.toBe(true);
-    }
-    const retainedBefore = session.investigationStatistics().evidence_records;
-    expect(retainedBefore).toBeGreaterThan(0);
+    const {
+      client,
+      session,
+      server,
+      controller,
+      source,
+      where,
+      name,
+      retainedBefore,
+      observationCount,
+    } = await connectWideFacts(indexState);
     const view = {
       kind: "javascript-fact-groups",
       where,

@@ -32,7 +32,10 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { buildErofsImage } from "../fixtures/erofsImage.js";
+import { buildExt4Image } from "../fixtures/ext4Image.js";
 import { buildGodotPck } from "../fixtures/godotPck.js";
+import { buildJimage } from "../fixtures/jimage.js";
 import { buildWxapkg } from "../fixtures/wxapkg.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
 
@@ -173,6 +176,27 @@ const readers: readonly ReaderCase[] = [
     value: 1,
   },
   {
+    format: "jimage",
+    expansionBytes: 9,
+    create: () =>
+      buildJimage(
+        [
+          { module: "java.base", path: "A.class", data: "class" },
+          {
+            module: "java.base",
+            path: "B.class",
+            data: "more",
+            decompressor: "zip",
+          },
+        ],
+        { tree: true },
+      ),
+    lower: { jimage: { index_bytes: 1 } },
+    raised: { jimage: { index_bytes: 4096 } },
+    parameter: "artifact_limits.jimage.index_bytes",
+    value: 1,
+  },
+  {
     format: "iso9660",
     expansionBytes: 25,
     create: () =>
@@ -186,6 +210,36 @@ const readers: readonly ReaderCase[] = [
     lower: { iso9660: { directory_bytes: 1 } },
     raised: { iso9660: { directory_bytes: 4096 } },
     parameter: "artifact_limits.iso9660.directory_bytes",
+    value: 1,
+  },
+  {
+    format: "ext4",
+    expansionBytes: 25,
+    create: () =>
+      buildExt4Image([
+        { path: "first.bin", data: Buffer.alloc(5) },
+        { path: "second.bin", data: Buffer.alloc(7) },
+        { path: "dir", directory: true },
+        { path: "dir/last.bin", data: Buffer.alloc(13) },
+      ]).bytes,
+    lower: { ext4: { directory_bytes: 1 } },
+    raised: { ext4: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.ext4.directory_bytes",
+    value: 1,
+  },
+  {
+    format: "erofs",
+    expansionBytes: 25,
+    create: () =>
+      buildErofsImage([
+        { path: "first.bin", data: Buffer.alloc(5) },
+        { path: "second.bin", data: Buffer.alloc(7) },
+        { path: "dir", directory: true },
+        { path: "dir/last.bin", data: Buffer.alloc(13) },
+      ]).bytes,
+    lower: { erofs: { directory_bytes: 1 } },
+    raised: { erofs: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.erofs.directory_bytes",
     value: 1,
   },
   {
@@ -264,6 +318,11 @@ for (const { format, create, expansionBytes } of expansionCases) {
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
+      remediation: {
+        action: expect.stringContaining(
+          "artifact_limits.expanded_bytes (in --artifact-limits)",
+        ),
+      },
       details: {
         boundary: "capacity",
         reader_limit: {

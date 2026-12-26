@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createHash } from "node:crypto";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
@@ -204,6 +206,8 @@ it("projects options only for admitted modern dylib command layouts", async () =
   new DataView(nearMarker.buffer).setUint32(12, marker + 1, true);
   const image = machoImage({
     commands: [
+      dylibUseCommand(LC.LOAD_DYLIB, "marked", 0x0a),
+      dylibUseCommand(LC.LOAD_WEAK_DYLIB, "marked", 0x05),
       dylibUseCommand(LC.REEXPORT_DYLIB, "marked", 0x0a),
       dylibUseCommand(LC.LOAD_UPWARD_DYLIB, "marked", 0x05),
       early,
@@ -215,7 +219,7 @@ it("projects options only for admitted modern dylib command layouts", async () =
     readerOf(image),
     image.length,
     128,
-    5,
+    7,
   );
   expect(
     projectMachoBinary(binary).commands.map(({ kind, fields }) => [
@@ -225,8 +229,10 @@ it("projects options only for admitted modern dylib command layouts", async () =
       fields["time stamp"],
     ]),
   ).toEqual([
-    ["LC_REEXPORT_DYLIB", "marked (offset 28)", 0x0a, undefined],
-    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_LOAD_DYLIB", "marked (offset 28)", 0x0a, undefined],
+    ["LC_LOAD_WEAK_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_REEXPORT_DYLIB", "marked (offset 28)", undefined, marker],
+    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 24)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 32)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 28)", undefined, marker + 1],
@@ -593,37 +599,33 @@ it.skipIf(process.platform !== "darwin")(
       code,
       `-Wl,-sectcreate,__DATA,x\naddr 0x1,${payload}`,
     ]);
-    const handle = await open(image, "r");
-    try {
-      const stat = await handle.stat();
-      const result = await readMachoCommandNames(
-        async (offset, size) => {
-          const bytes = Buffer.alloc(size);
-          const read = await handle.read(bytes, 0, size, offset);
-          return bytes.subarray(0, read.bytesRead);
-        },
-        stat.size,
-        1024,
-        10000,
-      );
-      expect(
-        result.commands
-          .flatMap((command) => command.sections ?? [])
-          .some(
-            (section) =>
-              Buffer.from(section.name).subarray(0, 10).toString() ===
-              "x\naddr 0x1",
-          ),
-      ).toBe(true);
-      const parsed = projectMachoBinary(result);
-      expect(
-        parsed.segments
-          .flatMap((segment) => segment.sections)
-          .some((section) => section.name === "x\naddr 0x1"),
-      ).toBe(true);
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(image, "r"));
+    const stat = await handle.stat();
+    const result = await readMachoCommandNames(
+      async (offset, size) => {
+        const bytes = Buffer.alloc(size);
+        const read = await handle.read(bytes, 0, size, offset);
+        return bytes.subarray(0, read.bytesRead);
+      },
+      stat.size,
+      1024,
+      10000,
+    );
+    expect(
+      result.commands
+        .flatMap((command) => command.sections ?? [])
+        .some(
+          (section) =>
+            Buffer.from(section.name).subarray(0, 10).toString() ===
+            "x\naddr 0x1",
+        ),
+    ).toBe(true);
+    const parsed = projectMachoBinary(result);
+    expect(
+      parsed.segments
+        .flatMap((segment) => segment.sections)
+        .some((section) => section.name === "x\naddr 0x1"),
+    ).toBe(true);
   },
 );
 
@@ -715,3 +717,87 @@ it("reads both LC_MAIN words from a big-endian command subview", async () => {
     readMachoCommandNames(read, image.length - 1, 0, 1),
   ).rejects.toMatchObject({ kind: "malformed" });
 });
+
+const uuidImage = (size: number) => {
+  const command = Buffer.alloc(size);
+  command.writeUInt32LE(LC.UUID, 0);
+  command.writeUInt32LE(size, 4);
+  return machoImage({ commands: [command] });
+};
+
+it("identifies an undersized UUID command in a complete image", async () => {
+  const shortUuid = uuidImage(16);
+  await expect(
+    readMachoCommandNames(readerOf(shortUuid), shortUuid.length, 64, 4),
+  ).rejects.toMatchObject({
+    kind: "malformed",
+    failure: {
+      kind: "malformed",
+      format: "macho",
+      offset: 32,
+      field: "UUID command",
+    },
+  });
+});
+
+it.each([
+  { at: 0, requiredBytes: 32, field: "Mach-O header" },
+  { at: 32, requiredBytes: 8, field: "load command range" },
+  { at: 40, requiredBytes: 16, field: "load command range" },
+])(
+  "reports the exact extent of a short read at $at",
+  async ({ at, requiredBytes, field }) => {
+    const valid = uuidImage(24);
+    await expect(
+      readMachoCommandNames(
+        async (offset, size) =>
+          valid.subarray(offset, offset + size - (offset === at ? 1 : 0)),
+        valid.length,
+        64,
+        4,
+      ),
+    ).rejects.toMatchObject({
+      kind: "truncated",
+      failure: {
+        kind: "truncated",
+        format: "macho",
+        offset: at,
+        field,
+        extent: { availableBytes: requiredBytes - 1, requiredBytes },
+      },
+    });
+  },
+);
+
+it("keeps oversized reader responses out of file truncation diagnostics", async () => {
+  const valid = uuidImage(24);
+  await expect(
+    readMachoCommandNames(
+      async (offset, size) => valid.subarray(offset, offset + size + 1),
+      valid.length,
+      64,
+      4,
+    ),
+  ).rejects.toMatchObject({ _tag: "InternalInvariantError" });
+});
+
+it.each([LC.LOADFVMLIB, LC.IDFVMLIB, LC.PREBOUND_DYLIB, LC.FVMFILE, LC.RPATH])(
+  "reports the command start when the string offset for command %i is invalid",
+  async (code) => {
+    const command = Buffer.alloc(16);
+    command.writeUInt32LE(code, 0);
+    command.writeUInt32LE(command.length, 4);
+    command.writeUInt32LE(11, 8);
+    const image = machoImage({ commands: [command] });
+    await expect(
+      readMachoCommandNames(readerOf(image), image.length, 64, 4),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        format: "macho",
+        offset: 32,
+        field: "command string offset",
+      },
+    });
+  },
+);

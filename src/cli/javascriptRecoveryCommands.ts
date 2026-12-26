@@ -6,7 +6,7 @@ import { JAVASCRIPT_RECOVERY_TOOL_CONTRACTS } from "../contracts/javascript/java
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { CliInstance } from "./types.js";
 
 export const registerJavaScriptRecoveryCommands = (
@@ -37,6 +37,6 @@ export const registerJavaScriptRecoveryCommands = (
         "wakaru",
         operation,
         signal,
-      ).then(cliOutcomeFromProjection),
+      ).then(cliOutcomeFromResult),
   );
 };

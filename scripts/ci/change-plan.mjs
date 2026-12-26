@@ -341,6 +341,7 @@ export function planChanges(request, repository) {
         file,
       ) ||
       file.startsWith("docs/") ||
+      file === "scripts/documentation-routes.mjs" ||
       file === "scripts/verify-documentation-routes.mjs" ||
       file.startsWith(".github/ISSUE_TEMPLATE/")
     ) {

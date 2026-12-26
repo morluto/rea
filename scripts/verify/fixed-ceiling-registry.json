@@ -15,23 +15,6 @@
       "reason": "Bounds the reply to `adb version`, a short fixed-format banner; no analysis input passes through it."
     }
   },
-  "src/android/AndroidMappingFile.ts": {
-    "\"The Android mapping file byte allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 64 MiB caller-selected mapping snapshot is a resource policy without a per-call control."
-    },
-    "\"The Android mapping index allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The retained ProGuard mapping index allowance is a resource policy without a per-call control."
-    },
-    "\"The Android mapping projection allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The retained per-class ProGuard mapping projection allowance is a resource policy without a per-call control."
-    }
-  },
   "src/android/JadxAnalysis.ts": {
     "\"The Android JNI relationship report allowance\"": {
       "class": "pending",
@@ -90,26 +73,6 @@
       "reason": "Forwards each Android boot or sparse parser's own named ceiling and reported maximum."
     }
   },
-  "src/artifacts/AuditLogArtifactReader.ts": {
-    "{ ...this.#decoding.fixedAllowance }": {
-      "class": "forwarding",
-      "reason": "Forwards the audit reader's independently registered file-size allowance."
-    }
-  },
-  "src/artifacts/AuditdLogArtifactReader.ts": {
-    "\"The auditd log file-size ceiling\"": {
-      "class": "pending",
-      "issue": 11345,
-      "reason": "The 4 GiB auditd log admission is a resource policy; issue #11345 tracks giving it a control as the reader grows past step 1."
-    }
-  },
-  "src/artifacts/KubernetesAuditLogArtifactReader.ts": {
-    "\"The Kubernetes audit log file-size ceiling\"": {
-      "class": "pending",
-      "issue": 11352,
-      "reason": "The 4 GiB Kubernetes audit log admission is a resource policy; issue #11352 tracks giving it a control as the reader grows past step 1."
-    }
-  },
   "src/artifacts/Image4ArtifactReader.ts": {
     "\"The Image4 DER depth allowance\"": {
       "class": "representation",
@@ -158,6 +121,20 @@
     "\"The Nintendo DS ROM expanded path allowance\"": {
       "class": "representation",
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
+    }
+  },
+  "src/artifacts/RenpyArchiveArtifactReader.ts": {
+    "\"The Ren'Py archive index byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the stored and decompressed pickle index (64 MiB) so a small archive cannot expand into an unbounded index."
+    },
+    "\"The Ren'Py archive index memory allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the estimated memory of parsed pickle objects (256 MiB) so an index of a few kilobytes cannot expand into gigabytes of discarded lists, calls or memo entries."
+    },
+    "\"The Ren'Py archive index step allowance\"": {
+      "class": "representation",
+      "reason": "Bounds pickle instructions and memo entries (4,194,304) so a compact index cannot build an unbounded object tree."
     }
   },
   "src/artifacts/PositionalArtifactReader.ts": {
@@ -291,13 +268,6 @@
       "reason": "Copies a declared fixed allowance while redacting its text; declares no ceiling."
     }
   },
-  "src/domain/analysisView/WebNetworkProjectionAccumulator.ts": {
-    "\"The analysis-view projection allowance\"": {
-      "class": "pending",
-      "issue": 14236,
-      "reason": "The analysis-view projection allowance is a resource policy."
-    }
-  },
   "src/domain/analysisView/analysisViewErrors.ts": {
     "ANALYSIS_VIEW_PAGE_ALLOWANCE": {
       "class": "protocol",
@@ -320,13 +290,6 @@
       "reason": "Reuses ANALYSIS_VIEW_PAGE_ALLOWANCE declared by analysisViewErrors.ts for recorded-array view pages."
     }
   },
-  "src/domain/apiContract/contractFactAllowance.ts": {
-    "\"The API contract retained-facts allowance\"": {
-      "class": "pending",
-      "issue": 14237,
-      "reason": "The 32 MiB retained-facts budget is a producer resource policy for OpenAPI and GraphQL. It has no caller control yet; reply paging happens after the facts are materialized."
-    }
-  },
   "src/domain/apiContract/GraphqlDocuments.ts": {
     "`The GraphQL AST nesting allowance of ${String(GRAPHQL_CONTRACT_LIMITS.astDepth)} levels`": {
       "class": "representation",
@@ -337,6 +300,13 @@
     "allowance": {
       "class": "forwarding",
       "reason": "The fixed-ceiling helpers themselves; each caller names its own allowance."
+    }
+  },
+  "src/domain/native/nativeAotPe.ts": {
+    "\"The NativeAOT summary\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The NativeAOT parser caps serialized summary JSON at 4 MiB. Callers have no per-request control for this report allowance."
     }
   },
   "src/domain/native/nativeDeadlines.ts": {
@@ -356,6 +326,13 @@
     "XML_ELEMENT_DEPTH_ALLOWANCE.name": {
       "class": "representation",
       "reason": "saxes walks the open-element stack for every start tag. 1024 is above the desktop XML view cap of 494 and the plist nesting cap of 128, so those later guards still see a document they accept. This release has no runtime override."
+    }
+  },
+  "src/evm/EvmoleFailures.ts": {
+    "`Compiler JSON limits of ${SOLC_JSON_LIMITS.inputBytes} input bytes, ${SOLC_JSON_LIMITS.depth} nesting levels and ${SOLC_JSON_LIMITS.nodes} AST nodes (no runtime override)`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Compiler-output JSON input, nesting and node counts are resource policies without a per-call control."
     }
   },
   "src/flutter/FlutterBuildProvider.ts": {
@@ -458,10 +435,9 @@
     }
   },
   "src/jvm/VineflowerFailure.ts": {
-    "\"The Vineflower diagnostic capture\"": {
-      "class": "pending",
-      "issue": 14237,
-      "reason": "The 4 MiB Vineflower command diagnostic capture is a producer budget without a per-call control. Java source files are published separately."
+    "\"The Vineflower version-output capture allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds the reply to `--help`, a short fixed-format banner that identifies the Vineflower version; no analysis input passes through it, and decompilation reports producer_limits.diagnostic_bytes instead."
     }
   },
   "src/jvm/VineflowerFiles.ts": {
@@ -515,6 +491,17 @@
       "reason": "Model header, report, representation, exact-offset and nesting allowances are REA resource policies without a per-call control."
     }
   },
+  "src/model/PytorchArtifactReader.ts": {
+    "\"The PyTorch ZIP expansion allowance (derived from the archive size)\"": {
+      "class": "derived",
+      "reason": "The PyTorch reader derives the ZIP expansion allowance from the admitted archive size."
+    },
+    "\"The PyTorch ZIP metadata read allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "PyTorch ZIP metadata reads share the model report byte allowance and have no independent control."
+    }
+  },
   "src/native/LldbCallTracer.ts": {
     "\"The combined LLDB result representation ceiling\"": {
       "class": "representation",
@@ -546,6 +533,13 @@
       "class": "pending",
       "issue": 14235,
       "reason": "Native reader structural, text and inventory allowances are resource policies without a per-call control."
+    }
+  },
+  "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Provisioning profile structural, text and inventory allowances are resource policies without a per-call control."
     }
   },
   "src/native/dwarf/DwarfUnitsProvider.ts": {

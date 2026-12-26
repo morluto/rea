@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   advertiseToolOutput,
@@ -16,43 +16,28 @@ const canonical = {
   additionalProperties: false,
 } as const;
 
-const recordedSchema = {
-  type: "object",
-  properties: {
-    value: { type: "string", description: "kept for a recorded tool" },
-  },
-  required: ["value"],
-  additionalProperties: false,
-};
-
 const presentation: RecordedOutputAdvertisement = {
   recordedTools: new Set(["search_guidance"]),
   live: { budgetBytes: COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES },
 };
 
-describe("advertiseToolOutput", () => {
-  it("serves a recorded schema unchanged and compacts a live tool", () => {
-    expect(
-      advertiseToolOutput(recordedSchema, presentation, "search_guidance"),
-    ).toBe(recordedSchema);
-    expect(
-      advertiseToolOutput({ ...canonical }, presentation, "discover_tools"),
-    ).toEqual({
-      type: "object",
-      description: "root stays",
-      properties: { value: { type: "string" } },
-      required: ["value"],
-      additionalProperties: false,
-    });
-  });
-
-  it("compacts a schema that is not named as recorded", () => {
-    expect(advertiseToolOutput({ ...canonical }, presentation)).toEqual({
-      type: "object",
-      description: "root stays",
-      properties: { value: { type: "string" } },
-      required: ["value"],
-      additionalProperties: false,
-    });
-  });
+it("keeps recorded output intact even after compacting the same schema for a live tool", () => {
+  const expected = {
+    type: "object",
+    description: "root stays",
+    properties: { value: { type: "string" } },
+    required: ["value"],
+    additionalProperties: false,
+  };
+  expect(advertiseToolOutput(canonical, presentation, "search_guidance")).toBe(
+    canonical,
+  );
+  expect(
+    advertiseToolOutput(canonical, presentation, "discover_tools"),
+  ).toEqual(expected);
+  expect(advertiseToolOutput(canonical, presentation, "search_guidance")).toBe(
+    canonical,
+  );
+  expect(canonical.properties.value.description).toBe("nested guidance leaves");
+  expect(advertiseToolOutput({ ...canonical }, presentation)).toEqual(expected);
 });

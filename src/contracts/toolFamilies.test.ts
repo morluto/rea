@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   MCP_TOOL_PACKS,
-  toolPackForFamily,
+  toolPackForFamilies,
   toolPackFamilies,
 } from "./mcpToolPacks.js";
 import { TOOL_FAMILY_DEFINITIONS, toolFamilyId } from "./toolFamilies.js";
@@ -17,9 +17,9 @@ import type {
   enhancedOutputSchemas,
   nativeOutputSchemas,
   artifactOutputSchemas,
-  managedOutputSchemas,
-  managedWorkflowOutputSchemas,
 } from "./toolOutputSchemaGroups.js";
+import type { managedOutputSchemas } from "./managed/managedToolContracts.js";
+import type { managedWorkflowOutputSchemas } from "./managed/managedWorkflowToolContracts.js";
 
 expectTypeOf(
   toolContract("inspect_native_instruction").outputSchema,
@@ -50,10 +50,14 @@ describe("tool families", () => {
       expect(families).toContain("session");
       expect(new Set(families).size).toBe(families.length);
     }
+    expect(toolPackForFamilies(["session"])).toBeUndefined();
+    expect(toolPackForFamilies(["browser", "session"])).toBe("web");
     for (const family of TOOL_FAMILY_IDS) {
       for (const selected of TOOL_FAMILY_IDS) {
         if (selected === family) continue;
-        const pack = toolPackForFamily(family, new Set([selected]));
+        const pack = toolPackForFamilies([selected, family]);
+        if (pack === undefined) continue;
+        expect(pack).not.toBe("all");
         expect(toolPackFamilies(pack).split(",")).toEqual(
           expect.arrayContaining([selected, family]),
         );
@@ -62,12 +66,13 @@ describe("tool families", () => {
   });
 
   it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
-    "recovers the $id pack when its session family was omitted",
+    "recovers the $id pack with each member first or last",
     ({ id, families }) => {
-      const selected = new Set(
-        families.filter((family) => family !== "session"),
-      );
-      expect(toolPackForFamily("session", selected)).toBe(id);
+      for (const family of families) {
+        const rest = families.filter((member) => member !== family);
+        expect(toolPackForFamilies([family, ...rest])).toBe(id);
+        expect(toolPackForFamilies([...rest, family])).toBe(id);
+      }
     },
   );
 
@@ -92,16 +97,14 @@ describe("tool families", () => {
   });
 
   it("covers every contract exactly once", () => {
-    const owners = new Map<string, string[]>();
+    const names: string[] = [];
     for (const { id, contracts } of TOOL_FAMILY_DEFINITIONS)
-      for (const { name } of contracts)
-        owners.set(name, [...(owners.get(name) ?? []), id]);
-    expect([...owners].filter(([, ids]) => ids.length > 1)).toEqual([]);
-    expect([...owners.keys()].sort()).toEqual(
-      TOOL_CONTRACTS.map(({ name }) => name).sort(),
-    );
-    for (const [name, ids] of owners)
-      expect(toolFamilyId(name), name).toBe(ids[0]);
+      for (const { name } of contracts) {
+        expect(toolFamilyId(name), name).toBe(id);
+        names.push(name);
+      }
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.sort()).toEqual(TOOL_CONTRACTS.map(({ name }) => name).sort());
     for (const name of ["inspect_tizen_package", "inspect_webos_package"])
       expect(toolFamilyId(name)).toBe("artifact");
     for (const name of [

@@ -1,4 +1,5 @@
 import { BinaryReader } from "./binaryContainer.js";
+import type { NsoSegmentCompression } from "./formatMetadata/packageAndGameMetadata.js";
 import { ParseFailureError, type ParseFailure } from "./parseFailure.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -10,11 +11,13 @@ const NRO_MAGIC_OFFSET = 0x10;
 export const SWITCH_SEGMENT_NAMES = ["text", "rodata", "data"] as const;
 export type SwitchSegmentName = (typeof SWITCH_SEGMENT_NAMES)[number];
 
-const NSO_KNOWN_FLAGS = 0x3f;
+const NSO_KNOWN_FLAGS = 0xbf;
+const NSO_USE_ZBIC_COMPRESSION = 0x80;
 const NSO_RESERVED_HEADER_RANGES = [
   { offset: 0x08, size: 4 },
   { offset: 0x6c, size: 28 },
 ] as const;
+const NRO_RESERVED_HEADER_RANGES = [{ offset: 0x64, size: 4 }] as const;
 
 const fail = (failure: ParseFailure): Result<never, ParseFailureError> =>
   err(new ParseFailureError(failure));
@@ -30,7 +33,7 @@ export interface NsoSegment {
   readonly memoryOffset: number;
   readonly size: number;
   readonly fileSize: number;
-  readonly compressed: boolean;
+  readonly compression: NsoSegmentCompression;
   readonly hashChecked: boolean;
   readonly sha256: string;
   readonly truncated: boolean;
@@ -44,13 +47,13 @@ interface SwitchModuleHeader<Segment> {
   readonly embedded: SwitchExtent;
   readonly dynstr: SwitchExtent;
   readonly dynsym: SwitchExtent;
+  readonly nonzeroReservedHeaderRanges: readonly SwitchExtent[];
   readonly segments: readonly Segment[];
 }
 
 export interface NsoHeader extends SwitchModuleHeader<NsoSegment> {
   readonly format: "nso";
   readonly unknownFlags: number;
-  readonly nonzeroReservedHeaderRanges: readonly SwitchExtent[];
   readonly moduleName: SwitchExtent;
 }
 
@@ -63,6 +66,7 @@ export interface NroSegment {
 
 export interface NroHeader extends SwitchModuleHeader<NroSegment> {
   readonly format: "nro";
+  readonly additionalHeaderOffset: number;
   readonly size: number;
   readonly mod0Offset: number;
 }
@@ -142,6 +146,16 @@ const extent = (reader: BinaryReader, at: number): SwitchExtent => ({
   size: reader.u32(at + 4),
 });
 
+const nonzeroRanges = (
+  reader: BinaryReader,
+  ranges: readonly SwitchExtent[],
+): readonly SwitchExtent[] =>
+  ranges.filter(({ offset, size }) =>
+    reader
+      .range(offset, size, "reserved header range")
+      .some((byte) => byte !== 0),
+  );
+
 export const parseNsoHeader = (
   bytes: Buffer,
   fileSize: number,
@@ -153,16 +167,21 @@ export const parseNsoHeader = (
   const segments = SWITCH_SEGMENT_NAMES.map((name, index): NsoSegment => {
     const at = 0x10 + index * 0x10;
     const compressed = (flags & (1 << index)) !== 0;
+    const compression = !compressed
+      ? "none"
+      : (flags & NSO_USE_ZBIC_COMPRESSION) !== 0
+        ? "zbic"
+        : "lz4";
     const size = reader.u32(at + 8);
     const fileOffset = reader.u32(at);
-    const stored = compressed ? reader.u32(0x60 + index * 4) : size;
+    const stored = compression === "none" ? size : reader.u32(0x60 + index * 4);
     return {
       name,
       fileOffset,
       memoryOffset: reader.u32(at + 4),
       size,
       fileSize: stored,
-      compressed,
+      compression,
       hashChecked: (flags & (1 << (index + 3))) !== 0,
       sha256: bytes.toString("hex", 0xa0 + index * 0x20, 0xc0 + index * 0x20),
       truncated: fileOffset + stored > fileSize,
@@ -182,11 +201,9 @@ export const parseNsoHeader = (
     version: reader.u32(0x04),
     flags,
     unknownFlags: (flags & ~NSO_KNOWN_FLAGS) >>> 0,
-    nonzeroReservedHeaderRanges: NSO_RESERVED_HEADER_RANGES.filter(
-      ({ offset, size }) =>
-        reader
-          .range(offset, size, "reserved NSO header range")
-          .some((byte) => byte !== 0),
+    nonzeroReservedHeaderRanges: nonzeroRanges(
+      reader,
+      NSO_RESERVED_HEADER_RANGES,
     ),
     moduleName: { offset: reader.u32(0x1c), size: reader.u32(0x2c) },
     moduleId: bytes.toString("hex", 0x40, 0x60),
@@ -244,7 +261,23 @@ export const parseNroHeader = (
     const at = 0x20 + index * 8;
     return nroFileRange(name, reader.u32(at), reader.u32(at + 4), fileSize);
   });
-  for (const [index, segment] of segments.entries())
+  for (const [index, segment] of segments.entries()) {
+    const includesHeader =
+      segment.name === "text" &&
+      segment.fileOffset === 0 &&
+      segment.size >= NRO_HEADER_SIZE;
+    if (
+      segment.size > 0 &&
+      segment.fileOffset < NRO_HEADER_SIZE &&
+      !includesHeader
+    )
+      return fail({
+        kind: "malformed",
+        format: "nro",
+        detail: `NRO ${segment.name} segment offset ${String(segment.fileOffset)} overlaps the header`,
+        offset: 0x20 + index * 8,
+        field: `${segment.name}_segment.file_offset`,
+      });
     if (segment.fileOffset + segment.size > size)
       return fail({
         kind: "malformed",
@@ -253,6 +286,7 @@ export const parseNroHeader = (
         offset: 0x20 + index * 8,
         field: `${segment.name}_segment`,
       });
+  }
   return ok({
     format: "nro",
     version: reader.u32(0x14),
@@ -261,9 +295,14 @@ export const parseNroHeader = (
     mod0Offset: reader.u32(0x04),
     moduleId: bytes.toString("hex", 0x40, 0x60),
     bssSize: reader.u32(0x38),
+    additionalHeaderOffset: reader.u32(0x3c),
     embedded: extent(reader, 0x68),
     dynstr: extent(reader, 0x70),
     dynsym: extent(reader, 0x78),
+    nonzeroReservedHeaderRanges: nonzeroRanges(
+      reader,
+      NRO_RESERVED_HEADER_RANGES,
+    ),
     segments,
   });
 };

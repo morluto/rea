@@ -1,14 +1,9 @@
 import { z } from "zod";
 
 import {
-  findOverlappingFatSlices,
-  readFatContainerHeader,
-  readFatHeaderPrefix,
   readMachoHeaderPrefixFacts,
-  validateFatSlice,
-  type FatSliceDeclaration,
+  type FatSliceRangeFailure,
 } from "./apple/machoContainer.js";
-import { machoCpuSubtypeBase } from "./apple/machoCpuIdentity.js";
 import {
   MachoLoadCommandCursor,
   machoCommandTableIssue,
@@ -43,37 +38,43 @@ export type MachODebugCompanionCommitment = z.infer<
 const UUID_BYTES = 16;
 const MACHO_FORMAT = "mach-o";
 
-export type MachOUuidParseError =
-  | ParseFailureError<"malformed">
-  | ParseFailureError<"truncated">;
+const uuidParseError = (
+  failure: FatSliceRangeFailure,
+  options?: ErrorOptions,
+) => {
+  switch (failure.kind) {
+    case "malformed":
+      return new ParseFailureError<"malformed">(failure, options);
+    case "truncated":
+      return new ParseFailureError<"truncated">(failure, options);
+    case "unsupported":
+      return new ParseFailureError<"unsupported">(failure, options);
+  }
+};
+export type MachOUuidParseError = ReturnType<typeof uuidParseError>;
 
 export const rebaseMachoParseFailure = (
   failure: MachOUuidParseError,
   baseOffset: number,
 ): MachOUuidParseError => {
-  if (baseOffset === 0 || failure.failure.offset === undefined) return failure;
-  const site = {
-    offset: baseOffset + failure.failure.offset,
-    ...(failure.failure.field === undefined
-      ? {}
-      : { field: failure.failure.field }),
-    cause: failure,
-  };
-  return failure.kind === "truncated"
-    ? truncatedInput(failure.failure.format, failure.failure.detail, site)
-    : malformedInput(failure.failure.format, failure.failure.detail, site);
+  const { offset } = failure.failure;
+  if (baseOffset === 0 || offset === undefined) return failure;
+  return uuidParseError(
+    { ...failure.failure, offset: baseOffset + offset },
+    { cause: failure },
+  );
 };
 
 export const fatSliceRangeParseFailure = (
-  slice: Pick<FatSliceDeclaration, "offset" | "size">,
-  fileSize: number,
-  reason: string,
-): MachOUuidParseError => {
-  const site = { offset: slice.offset, field: "fat_arch" };
-  return slice.offset > fileSize || slice.size > fileSize - slice.offset
-    ? truncatedInput(MACHO_FORMAT, reason, site)
-    : malformedInput(MACHO_FORMAT, reason, site);
-};
+  issue: FatSliceRangeFailure,
+  offset: number,
+): MachOUuidParseError =>
+  uuidParseError({
+    ...issue,
+    format: MACHO_FORMAT,
+    field: "fat_arch",
+    ...(Number.isSafeInteger(offset) && offset >= 0 ? { offset } : {}),
+  });
 
 export interface MachOUuidEntry {
   readonly cpuType: number;
@@ -115,6 +116,7 @@ export function* machoUuidReads(
       truncatedInput(MACHO_FORMAT, "Mach-O header is truncated", {
         offset: 0,
         field: "magic",
+        extent: { availableBytes: imageSize, requiredBytes: 4 },
       }),
     );
   const magicBytes = yield { offset: 0, length: 4 };
@@ -123,6 +125,7 @@ export function* machoUuidReads(
       truncatedInput(MACHO_FORMAT, "Mach-O header is truncated", {
         offset: 0,
         field: "magic",
+        extent: { availableBytes: magicBytes.length, requiredBytes: 4 },
       }),
     );
   const prefix = readMachoHeaderPrefixFacts(magicBytes);
@@ -139,7 +142,11 @@ export function* machoUuidReads(
       truncatedInput(
         MACHO_FORMAT,
         "Mach-O header is truncated before its load commands",
-        { offset: 0, field: "mach_header" },
+        {
+          offset: 0,
+          field: "mach_header",
+          extent: { availableBytes: imageSize, requiredBytes: headerSize },
+        },
       ),
     );
   const header = yield { offset: 0, length: headerSize };
@@ -149,6 +156,7 @@ export function* machoUuidReads(
       truncatedInput(MACHO_FORMAT, declarations.error.message, {
         offset: 0,
         field: "mach_header",
+        extent: declarations.error.extent,
       }),
     );
   if (declarations.value === null)
@@ -165,6 +173,10 @@ export function* machoUuidReads(
         ? truncatedInput(MACHO_FORMAT, tableIssue.message, {
             offset: headerSize,
             field: "sizeofcmds",
+            extent: {
+              availableBytes: imageSize - headerSize,
+              requiredBytes: declarations.value.commandBytes,
+            },
           })
         : malformedInput(MACHO_FORMAT, tableIssue.message, {
             offset: 16,
@@ -184,6 +196,7 @@ export function* machoUuidReads(
         truncatedInput(MACHO_FORMAT, "load command header is truncated", {
           offset: commandOffset,
           field: "load_command",
+          extent: { availableBytes: commandHeader.length, requiredBytes: 8 },
         }),
       );
     const frame = commands.read(commandHeader);
@@ -216,6 +229,10 @@ export function* machoUuidReads(
           truncatedInput(MACHO_FORMAT, "LC_UUID load command is truncated", {
             offset: commandOffset + 8,
             field: "LC_UUID",
+            extent: {
+              availableBytes: payload.length,
+              requiredBytes: UUID_BYTES,
+            },
           }),
         );
       observed = formatUuid(payload);
@@ -232,131 +249,10 @@ export function* machoUuidReads(
   return ok({ cpuType, cpuSubtype, uuid: observed });
 }
 
-const readThinImage = (
-  bytes: Buffer,
-  offset: number,
-  end: number,
-): Result<MachOImageUuid, MachOUuidParseError> => {
-  const decoder = machoUuidReads(end - offset);
-  let step = decoder.next();
-  while (!step.done) {
-    const request = step.value;
-    step = decoder.next(
-      bytes.subarray(
-        offset + request.offset,
-        Math.min(end, offset + request.offset + request.length),
-      ),
-    );
-  }
-  return step.value;
-};
-
-const thinEntry = (identity: MachOImageUuid): MachOUuidEntry => ({
-  cpuType: identity.cpuType,
-  cpuSubtypeBase: machoCpuSubtypeBase(identity.cpuSubtype),
-  uuid: identity.uuid,
-});
-
-export const readMachoUuidEntries = (
-  bytes: Buffer,
-): Result<MachOUuidEntry[], MachOUuidParseError> => {
-  const container = readFatContainerHeader(bytes, bytes.length);
-  if (container.state === "not-fat") {
-    const image = readThinImage(bytes, 0, bytes.length);
-    return image.ok ? ok([thinEntry(image.value)]) : image;
-  }
-  if (container.state === "needs-data")
-    return err(
-      truncatedInput(
-        MACHO_FORMAT,
-        "the universal Mach-O container table is truncated",
-        { offset: 0, field: "fat_header" },
-      ),
-    );
-  if (container.state === "truncated")
-    return err(
-      truncatedInput(MACHO_FORMAT, container.reason, {
-        field: "fat_header",
-        extent: container.extent,
-      }),
-    );
-  if (container.state === "malformed") {
-    const site = { offset: 0, field: "fat_header" };
-    return err(
-      readFatHeaderPrefix(bytes).state === "incomplete"
-        ? truncatedInput(MACHO_FORMAT, container.reason, site)
-        : malformedInput(MACHO_FORMAT, container.reason, site),
-    );
-  }
-  for (const declaration of container.slices) {
-    const rangeIssue = validateFatSlice(
-      declaration,
-      bytes.length,
-      container.tableEnd,
-    );
-    if (rangeIssue !== null)
-      return err(
-        fatSliceRangeParseFailure(declaration, bytes.length, rangeIssue),
-      );
-  }
-  const overlap = findOverlappingFatSlices(container.slices);
-  if (overlap !== null)
-    return err(
-      malformedInput(
-        MACHO_FORMAT,
-        `FAT architectures ${overlap[0].index} and ${overlap[1].index} have overlapping slice ranges`,
-        { offset: overlap[1].offset, field: "fat_arch" },
-      ),
-    );
-  const entries: MachOUuidEntry[] = [];
-  for (const declaration of container.slices) {
-    const image = readThinImage(
-      bytes,
-      declaration.offset,
-      declaration.offset + declaration.size,
-    );
-    if (!image.ok)
-      return err(rebaseMachoParseFailure(image.error, declaration.offset));
-    const identityIssue = validateFatSlice(
-      declaration,
-      bytes.length,
-      container.tableEnd,
-      image.value,
-    );
-    if (identityIssue !== null)
-      return err(
-        malformedInput(MACHO_FORMAT, identityIssue, {
-          offset: declaration.offset,
-          field: "fat_arch",
-        }),
-      );
-    entries.push({
-      cpuType: declaration.cpuType,
-      cpuSubtypeBase: machoCpuSubtypeBase(declaration.cpuSubtype),
-      uuid: image.value.uuid,
-    });
-  }
-  return ok(entries);
-};
-
 const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
 
 export const usableMachOUuid = (uuid: string | null): uuid is string =>
   uuid !== null && uuid !== ZERO_UUID;
-
-export const debugCompanionMatches = (input: {
-  readonly executableUuids: readonly string[];
-  readonly companionUuids: readonly string[];
-}): Result<{ readonly uuid: string }, string> => {
-  const executable = input.executableUuids.filter(usableMachOUuid);
-  if (executable.length === 0)
-    return err("the executable declares no LC_UUID to match against");
-  const companions = new Set(input.companionUuids.filter(usableMachOUuid));
-  for (const uuid of executable) if (companions.has(uuid)) return ok({ uuid });
-  return err(
-    "the debug companion's UUID does not match the executable's LC_UUID",
-  );
-};
 
 export type MachOCompanionSliceMatch<Entry> =
   | { readonly status: "matched"; readonly uuid: string; readonly entry: Entry }
