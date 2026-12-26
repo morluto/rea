@@ -69,7 +69,7 @@ it("retains a physical undefined read rejection when the caller also cancels", a
     ).toMatchObject({
       ok: false,
       error: {
-        input: { input_path: path, input_reason: "read-failed" },
+        source: { path, reason: "read-failed" },
         analysis: { _tag: "AnalysisInputError", operation: "test-input" },
       },
     });
@@ -91,7 +91,7 @@ it("keeps a physical rejection when it is the identical object used to abort", a
     ).toMatchObject({
       ok: false,
       error: {
-        input: { input_path: path, input_reason: "read-failed" },
+        source: { path, reason: "read-failed" },
         analysis: {
           _tag: "AnalysisInputError",
           cause: physical,

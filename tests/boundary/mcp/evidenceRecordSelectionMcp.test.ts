@@ -27,6 +27,8 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { waitFor } from "../../support/testWait.js";
+import { phaseArrival } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -121,6 +123,127 @@ const connect = async (
   };
   return { client, session, reply, select };
 };
+
+const denseLinkIds = Array.from(
+  { length: 768 },
+  (_, index) => `ev_${(index + 1).toString(16).padStart(64, "0")}`,
+);
+
+const recordWithLinks = (evidenceLinks: readonly string[]) =>
+  createEvidence(target("a"), GHIDRA, {
+    operation: "trace_feature",
+    parameters: { feature: "selected-record-links" },
+    result: { inspected: 1 },
+    evidenceLinks,
+  });
+
+it("interrupts direct-link membership for one selected record on SDK cancellation", async () => {
+  const links = [
+    ...denseLinkIds.toReversed(),
+    pseudocode.evidence_id,
+    denseLinkIds[0]!,
+  ];
+  const parent = recordWithLinks(links);
+  const { client, session, reply, select } = await connect({
+    records: [parent, pseudocode],
+  });
+  const args = { filters: { evidence_id: parent.evidence_id }, limit: 1 };
+  const original = session.evidenceForAnalysis(parent.evidence_id);
+  expect(original).toBeDefined();
+  const controller = new AbortController();
+  const reason = new Error("cancel selected record link membership");
+  const queued = phaseArrival();
+  const dispatched = phaseArrival();
+  const hasEvidence = session.hasEvidence.bind(session);
+  const membership = vi
+    .spyOn(session, "hasEvidence")
+    .mockImplementationOnce((id) => {
+      setImmediate(() => {
+        controller.abort(reason);
+        dispatched.arrive();
+      });
+      queued.arrive();
+      return hasEvidence(id);
+    });
+  const observed = observeToolCall("get_evidence_bundle", { kind: "none" });
+  try {
+    const pending = reply(
+      { detail: "records", ...args },
+      controller.signal,
+    ).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await queued.reached(pending, "queue selected record cancellation");
+    const waiting = new Promise<never>(() => undefined);
+    await dispatched.reached(waiting, "dispatch selected record cancellation");
+    const outcome = await pending;
+    await observed.settled(waiting, "cancelled selected record request");
+    expect.soft(membership.mock.calls.length).toBeGreaterThan(0);
+    expect.soft(membership.mock.calls.length).toBeLessThan(denseLinkIds.length);
+    expect.soft(outcome).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect.soft(observed.replies).toEqual([]);
+    expect(session.evidenceForAnalysis(parent.evidence_id)).toBe(original);
+  } finally {
+    controller.abort();
+    membership.mockRestore();
+    observed.restore();
+  }
+  await expect(client.ping()).resolves.toEqual({});
+  const { selection } = await select(args);
+  expect(selection).toMatchObject({
+    matching_records: 1,
+    next_offset: null,
+    records: [parent],
+    missing_evidence_links: denseLinkIds,
+  });
+});
+
+it("retains the initial membership while a selected record's links are checked", async () => {
+  const parent = recordWithLinks([
+    ...denseLinkIds,
+    unretainedSource.evidence_id,
+  ]);
+  const { session, select } = await connect({ records: [parent] });
+  const args = { filters: { evidence_id: parent.evidence_id }, limit: 1 };
+  const appended = phaseArrival();
+  let added: boolean | undefined;
+  const hasEvidence = session.hasEvidence.bind(session);
+  const membership = vi
+    .spyOn(session, "hasEvidence")
+    .mockImplementationOnce((id) => {
+      setImmediate(() => {
+        added = session.recordEvidence(unretainedSource).ok;
+        appended.arrive();
+      });
+      return hasEvidence(id);
+    });
+  try {
+    const pending = select(args);
+    await appended.reached(
+      pending,
+      "append Evidence during membership selection",
+    );
+    expect(added).toBe(true);
+    const { selection } = await pending;
+    expect(selection).toMatchObject({
+      total_retained_records: 1,
+      missing_evidence_links: [
+        ...denseLinkIds,
+        unretainedSource.evidence_id,
+      ].sort(),
+    });
+    expect((await select(args)).selection).toMatchObject({
+      total_retained_records: 2,
+      missing_evidence_links: denseLinkIds,
+    });
+  } finally {
+    membership.mockRestore();
+  }
+});
 
 it.each(["records", "summary"] as const)(
   "stops scanning filtered %s pages on SDK cancellation and serves the same page on retry",
@@ -526,7 +649,8 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   const snapshot = session.evidenceInspectionRecords();
   expect(snapshot).toBe(session.evidenceInspectionRecords());
   expect(Object.isFrozen(snapshot.records)).toBe(true);
-  const builder = vi.spyOn(session, "immutableEvidenceBundle");
+  const immutableBundle = vi.spyOn(session, "immutableEvidenceBundle");
+  const snapshotBundle = vi.spyOn(session, "snapshotEvidenceBundle");
   try {
     for (const detail of ["summary", "records", "links"] as const) {
       const options = { detail, offset: 0, limit: 1 };
@@ -538,12 +662,16 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
         result: expected.value,
       });
     }
-    expect(builder).not.toHaveBeenCalled();
+    expect(immutableBundle).not.toHaveBeenCalled();
+    expect(snapshotBundle).not.toHaveBeenCalled();
     const complete = await reply({ detail: "complete" });
     expect(complete.structuredContent).toMatchObject({
       result: canonicalBundle,
     });
-    expect(builder).toHaveBeenCalledOnce();
+    expect(snapshotBundle).toHaveBeenCalledExactlyOnceWith(
+      "get_evidence_bundle",
+      expect.any(AbortSignal),
+    );
     expect(session.evidenceInspectionRecords()).toBe(snapshot);
     expect(session.recordEvidence(unretainedSource).ok).toBe(true);
     const updated = await reply({
@@ -567,9 +695,11 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     expect(page.structuredContent).toMatchObject({
       result: { records: [unretainedSource] },
     });
-    expect(builder).toHaveBeenCalledOnce();
+    expect(immutableBundle).not.toHaveBeenCalled();
+    expect(snapshotBundle).toHaveBeenCalledOnce();
   } finally {
-    builder.mockRestore();
+    snapshotBundle.mockRestore();
+    immutableBundle.mockRestore();
   }
 });
 

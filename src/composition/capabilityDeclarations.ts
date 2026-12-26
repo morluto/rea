@@ -29,6 +29,7 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
@@ -200,6 +201,10 @@ export const CAPABILITY_DECLARATIONS = {
     "project_apple_application_graph",
   ),
   appleIps: singleOperation(APPLE_IPS_PROVIDER, "inspect_apple_ips"),
+  provisioningProfile: singleOperation(
+    PROVISIONING_PROFILE_PROVIDER,
+    "inspect_provisioning_profile",
+  ),
   applicationWorkflows: {
     providers: [
       providerBinding(JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER, [

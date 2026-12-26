@@ -89,7 +89,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_delphi_map"),
     callerPathHelp(
-      "Look up recorded symbols or source lines in a local Delphi MAP",
+      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
       "Local UTF-8 MAP file",
     ),
     inspectWithService(
@@ -249,6 +249,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/appleIps.js")
         ).createAppleIpsService(),
       "rea-apple-ips",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_provisioning_profile"),
+    callerPathHelp(
+      "Decode an Apple provisioning profile and compare it with the app's signed entitlements",
+      "Local .mobileprovision or .provisionprofile file, app bundle directory, or IPA",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/provisioningProfile.js")
+        ).createProvisioningProfileService(),
+      "rea-provisioning-profile",
     ),
   );
   registerContractCommand(
@@ -712,6 +728,11 @@ export const registerBinaryDiagnosticsCommands = (
           name: "max-scan-bytes",
           description:
             "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+        max_pointer_comparisons: {
+          name: "max-pointer-comparisons",
+          description:
+            "Work allowed for checking Cortex-M load addresses (default 268435456)",
         },
       },
     },

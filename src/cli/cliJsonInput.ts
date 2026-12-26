@@ -56,12 +56,12 @@ type CliJsonInputFailure = {
 
 const inputFailure = (
   analysis: AnalysisError,
-  input?: CliInputFailure["input"],
+  source?: CliInputFailure["source"],
   callerLifetime?: CliInputFailure["callerLifetime"],
 ): CliJsonInputFailure => ({
   ok: false,
   kind: "input-failure",
-  error: new CliInputFailure(analysis, input, callerLifetime),
+  error: new CliInputFailure(analysis, source, callerLifetime),
 });
 
 export const parseCliJsonInput = async (
@@ -111,8 +111,8 @@ export const parseCliJsonInput = async (
           parsed.ok
             ? undefined
             : {
-                input_path: value,
-                input_reason:
+                path: value,
+                reason:
                   parsed.error._tag === "AnalysisInputError"
                     ? "invalid-json"
                     : "too-large",
@@ -340,7 +340,7 @@ const jsonFileCleanupError = (
     primary === undefined
       ? cleanup
       : analysisErrorWithCleanupFailure(primary, cleanup, operation),
-    { input_path: path },
+    { path },
     "invocation",
   );
 };
@@ -401,8 +401,8 @@ const jsonFileReadError = (
       throw failure.cause;
   }
   return inputFailure(jsonFileReadFailure(path, operation, failure), {
-    input_path: path,
-    input_reason: "read-failed",
+    path,
+    reason: "read-failed",
   });
 };
 

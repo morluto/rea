@@ -105,6 +105,39 @@ it("offers only document formats for mcp add", () => {
   expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
 });
 
+it.for([
+  { args: ["--llms"] },
+  { args: ["--llms-full"] },
+  { args: ["--version"] },
+  { args: ["--schema"] },
+  { args: ["instructions", "--schema"] },
+  { args: ["mcp", "add", "--llms-full"] },
+  { args: ["mcp", "add", "--help"] },
+  { args: ["mcp", "add", "-h"] },
+  { args: ["mcp", "add", "--schema", "--help"] },
+  { args: ["mcp", "add", "--version"] },
+])("completes only document formats for $args", ({ args }) => {
+  const before = ["rea", ...args];
+  const formats = ["toon", "json", "yaml", "md", "jsonl"];
+  expect(complete([...before, "--format", ""])).toEqual(formats);
+  expect(complete([...before, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(complete([...before, "--col"])).toEqual([]);
+});
+
+it("distinguishes discovery flags from values and registration reports", () => {
+  expect(completeInstructions("--procedure", "--schema", "--col")).toEqual([
+    "--columns",
+  ]);
+  expect(
+    completeInstructions("--filter-output", "--llms", "--format=c"),
+  ).toEqual(["--format=csv"]);
+  expect(complete(["rea", "mcp", "add", "--schema", "--format=jsonl"])).toEqual(
+    [],
+  );
+});
+
 it("uses canonical global flag metadata and retains command options and enum hints", () => {
   expect(completeInstructions("--", "--he")).toEqual([]);
   expect(completeInstructions("--he")).toEqual(["--help"]);

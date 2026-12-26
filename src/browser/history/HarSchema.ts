@@ -40,6 +40,7 @@ interface HarProducerProfile {
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
   readonly firefoxOmissions?: true;
+  readonly negativeTimings?: true;
 }
 
 const OBSERVED_CHARLES_VERSIONS = [
@@ -89,6 +90,7 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     label: "Chromium DevTools (WebInspector 537.36)",
     bracketedIpv6: true,
     emptyServerAddress: true,
+    negativeTimings: true,
   },
   {
     name: "WebKit Web Inspector",
@@ -132,6 +134,7 @@ interface HarProducerAdaptations {
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
   readonly nullStrings?: HarEntryAdaptation;
   readonly firefoxOmissions?: HarEntryAdaptation;
+  readonly negativeTimings?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -277,6 +280,25 @@ const adaptFirefoxOmissions = (candidate: Record<string, unknown>): boolean =>
     fillUnavailableSizes(candidate),
   ].includes(true);
 
+const isFiniteNegative = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value < 0;
+
+const adaptNegativeTimings = ({
+  timings,
+}: Record<string, unknown>): boolean => {
+  if (!captureObject(timings)) return false;
+  let adapted = false;
+  if (isFiniteNegative(timings.wait)) {
+    timings.wait = 0;
+    adapted = true;
+  }
+  if (isFiniteNegative(timings.blocked) && timings.blocked !== -1) {
+    timings.blocked = -1;
+    adapted = true;
+  }
+  return adapted;
+};
+
 const adaptFailedTiming = (
   candidate: Record<string, unknown>,
   ordinal: number,
@@ -403,6 +425,7 @@ const allowObservedProducerRepresentations = (
   const emptyExpiryEntries: number[] = [];
   const nullStringEntries: number[] = [];
   const firefoxOmissionEntries: number[] = [];
+  const negativeTimingEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
@@ -417,6 +440,8 @@ const allowObservedProducerRepresentations = (
       nullStringEntries.push(ordinal);
     if (profile.firefoxOmissions && adaptFirefoxOmissions(candidate))
       firefoxOmissionEntries.push(ordinal);
+    if (profile.negativeTimings && adaptNegativeTimings(candidate))
+      negativeTimingEntries.push(ordinal);
     if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
@@ -449,6 +474,9 @@ const allowObservedProducerRepresentations = (
     ...(firefoxOmissionEntries.length === 0
       ? {}
       : { firefoxOmissions: { producer, entries: firefoxOmissionEntries } }),
+    ...(negativeTimingEntries.length === 0
+      ? {}
+      : { negativeTimings: { producer, entries: negativeTimingEntries } }),
   };
 };
 

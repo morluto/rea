@@ -22,13 +22,15 @@ import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import {
   CliOutcome,
+  CliAnalysisFailure,
+  cliAnalysisFailure,
   cliOutcomeFromResult,
   logCliCommand,
   cliFailureOutcome,
 } from "../../../src/cliLogging.js";
 import { z } from "zod";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { MANAGED_TOOL_CONTRACTS } from "../../../src/contracts/managed/managedToolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
@@ -37,10 +39,19 @@ import { deadlineParameterLimit } from "../../../src/domain/analysisResourceLimi
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { silentLogger } from "../../../src/logger.js";
 
+const missingArtifact = {
+  code: "target_unavailable",
+  category: "unavailable",
+  message: "The selected artifact is missing.",
+  retryable: false,
+  remediation: { action: "Check that the path exists." },
+  details: { source: "artifact-open" },
+} as const;
+
 const registerDeliveryFailure = (
   cli: ReturnType<typeof createCommandCli>,
   operation: "inspect_managed_artifact" | "inspect_managed_members",
-  error: JsonValue,
+  outcome: CliOutcome<JsonValue>,
 ) =>
   registerContractCommand(
     cli,
@@ -62,10 +73,12 @@ const registerDeliveryFailure = (
       expect(sessionTarget).toBe(
         operation === "inspect_managed_members" ? "fixture.dll" : "missing.dll",
       );
-      return publishCliAnalysisEvidence(
-        { ok: false, error },
-        { operation, signal, callerInputPath: sessionTarget, ...delivery },
-      );
+      return publishCliEvidenceOutcome(outcome, {
+        operation,
+        signal,
+        callerInputPath: sessionTarget,
+        ...delivery,
+      });
     },
   );
 
@@ -331,17 +344,11 @@ describe("CLI result output surface", () => {
   it.each(["json", "yaml", "toon", "md"] as const)(
     "places typed analysis failures in the full-output error envelope (%s)",
     async (format) => {
-      const failure = {
+      const envelope = {
         error: "Analysis failed",
-        code: "target_unavailable",
-        category: "unavailable",
-        message: "The selected artifact is missing.",
-        retryable: false,
-        remediation: { action: "Check that the path exists." },
-        details: { source: "artifact-open" },
         input_path: "missing.dll",
         input_reason: "read-failed",
-      };
+      } as const;
       const argv = [
         "inspect-managed-artifact",
         "missing.dll",
@@ -356,7 +363,11 @@ describe("CLI result output surface", () => {
         "Missing structured output surface",
       );
       const cli = createCommandCli(output);
-      registerDeliveryFailure(cli, "inspect_managed_artifact", failure);
+      registerDeliveryFailure(
+        cli,
+        "inspect_managed_artifact",
+        new CliAnalysisFailure(missingArtifact, envelope),
+      );
       let fallback = "";
       const previousExitCode = process.exitCode;
       try {
@@ -378,15 +389,15 @@ describe("CLI result output surface", () => {
         expect(document).toMatchObject({
           ok: false,
           error: {
-            code: failure.code,
-            category: failure.category,
-            message: failure.message,
+            code: missingArtifact.code,
+            category: missingArtifact.category,
+            message: missingArtifact.message,
             retryable: false,
-            remediation: failure.remediation,
+            remediation: missingArtifact.remediation,
             details: {
-              ...failure.details,
-              input_path: failure.input_path,
-              input_reason: failure.input_reason,
+              ...missingArtifact.details,
+              input_path: envelope.input_path,
+              input_reason: envelope.input_reason,
             },
           },
           meta: { command: "inspect-managed-artifact" },
@@ -397,7 +408,7 @@ describe("CLI result output surface", () => {
         expect(document).not.toHaveProperty("data");
       } else {
         expect(text).toContain("false");
-        expect(text).toContain(failure.code);
+        expect(text).toContain(missingArtifact.code);
         expect(text).not.toContain("true");
       }
     },
@@ -504,14 +515,11 @@ describe("full-output token windows", () => {
       "Missing TOON output surface",
     );
     const cli = createCommandCli(output);
-    registerDeliveryFailure(cli, "inspect_managed_artifact", {
-      code: "target_unavailable",
-      category: "unavailable",
-      message: "The selected artifact is missing.",
-      retryable: false,
-      remediation: { action: "Check that the path exists." },
-      details: { source: "artifact-open" },
-    });
+    registerDeliveryFailure(
+      cli,
+      "inspect_managed_artifact",
+      cliAnalysisFailure(missingArtifact),
+    );
     const previousExitCode = process.exitCode;
     try {
       await cli.serve(argv, { stdout: () => undefined });
@@ -533,7 +541,7 @@ describe("logger classification handoff", () => {
     message: "Source data describes a missing target.",
     retryable: false,
     remediation: { action: "Use the value as source data." },
-  };
+  } as const;
   it.each([{ healthy: false }, sourceError, { error: sourceError }])(
     "delivers successful command data without reserving failure fields: %j",
     async (value) => {
@@ -650,7 +658,7 @@ describe("full-output token counts", () => {
       retryable: false,
       remediation: { action: "Check that the path exists." },
       details: { source: "artifact-open" },
-    };
+    } as const;
     const argv = [
       "inspect-managed-artifact",
       "missing.dll",
@@ -810,7 +818,8 @@ describe("CLI result output surface", () => {
     );
     if (output === undefined) throw new Error("Missing JSON output surface");
     const cli = createCommandCli(output);
-    registerDeliveryFailure(cli, "inspect_managed_members", value);
+    const outcome = new CliOutcome(value, { kind: "command" });
+    registerDeliveryFailure(cli, "inspect_managed_members", outcome);
     let outputExitCode = 0;
     let fallbackBytes = 0;
     await cli.serve(argv, {
@@ -831,7 +840,7 @@ describe("CLI result output surface", () => {
     const { output: tokenOutput, readText: readTokenText } =
       capturedResultOutput(tokenArgv, "Missing token-count output surface");
     const tokenCli = createCommandCli(tokenOutput);
-    registerDeliveryFailure(tokenCli, "inspect_managed_members", value);
+    registerDeliveryFailure(tokenCli, "inspect_managed_members", outcome);
     await tokenCli.serve(tokenArgv, {
       stdout: (text) => {
         if (!tokenOutput.handled) fallbackBytes += text.length;

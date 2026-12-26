@@ -38,11 +38,29 @@ import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache
 import { routeAllowsSnapshotReplay } from "../application/binary/SessionProviderPolicy.js";
 import type { SessionProviderRoute } from "../application/binary/SessionProviderRouter.js";
 
+const executable = {
+  path: "/tmp/fixture",
+  sha256: "a".repeat(64),
+  kind: "executable",
+} as const;
+
+const savedDatabase = {
+  path: "/tmp/fixture.hop",
+  sha256: "a".repeat(64),
+  kind: "database",
+  format: "analysis-database",
+  databaseEngine: "hopper",
+} as const satisfies BinaryTarget;
+
+const hopperProvider = () => {
+  const config = parseConfig({});
+  if (!config.ok) throw config.error;
+  return new HopperProvider(config.value, silentLogger, {}, "linux");
+};
+
 describe("Hopper provider capabilities", () => {
   it("does not replay snapshots for mutable Hopper document observations", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw config.error;
-    const provider = new HopperProvider(config.value, silentLogger, {});
+    const provider = hopperProvider();
     const capabilities = provider.capabilities();
     const route: SessionProviderRoute = {
       identity: provider.identity(),
@@ -75,57 +93,6 @@ describe("Hopper provider capabilities", () => {
 });
 
 describe("Hopper provider target support", () => {
-  it("declines caller-selected gamecube-dol targets before the ELF powerpc gate", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport(gamecubeDolTargetFixture()),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("gamecube-dol"),
-    });
-  });
-  it("declines headerless raw-binary targets with a Ghidra-directed reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/ecu.bin",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "raw-binary",
-        architecture: "arm",
-        availableArchitectures: ["arm"],
-        rawLoad: rawLoadAtEntry("0x8000000"),
-      }),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("Ghidra"),
-    });
-  });
-  it("declines DOS MZ targets with a provider-specific support reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/legacy.exe",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "dos-mz",
-        architecture: "x86",
-        availableArchitectures: ["x86"],
-      }),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "target_format_unsupported",
-      reason: expect.stringContaining("Ghidra"),
-    });
-  });
   it("declines each family Ghidra may admit without stating a Ghidra lane status", () => {
     const families = [...ELF_METADATA_ARCHITECTURES, "hexagon"] as const;
     const reasons = families.map((family) =>
@@ -144,77 +111,85 @@ describe("Hopper provider target support", () => {
     ).toBe(1);
   });
   it.each([
-    {
-      path: "/tmp/chre_pal.so",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "hexagon",
-      availableArchitectures: ["hexagon"],
-    },
-    {
-      path: "/tmp/router.elf",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "mips",
-      availableArchitectures: ["mips"],
-      mips: { elfClass: 32, byteOrder: "big", type: 2, flags: 0 },
-    },
-  ] as const satisfies readonly BinaryTarget[])(
-    "declines $architecture targets with the owned reason",
-    (target) => {
-      const config = parseConfig({});
-      if (!config.ok) throw new Error("expected valid configuration");
-      const provider = new HopperProvider(config.value, silentLogger, {});
-      expect(provider.inspectTargetSupport(target)).toMatchObject({
-        status: "unsupported",
-        code: "architecture_unsupported",
-        reason: hopperDeclinedArchitectureReason(target.architecture),
-      });
-    },
-  );
-  it("declines thin arm64_32 Mach-O targets without a verified lane", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/watch.o",
-        sha256: "a".repeat(64),
-        kind: "executable",
+    [gamecubeDolTargetFixture(), "target_format_unsupported", "gamecube-dol"],
+    [
+      {
+        ...executable,
+        format: "raw-binary",
+        architecture: "arm",
+        availableArchitectures: ["arm"],
+        rawLoad: rawLoadAtEntry("0x8000000"),
+      },
+      "target_format_unsupported",
+      "Ghidra",
+    ],
+    [
+      {
+        ...executable,
+        format: "dos-mz",
+        architecture: "x86",
+        availableArchitectures: ["x86"],
+      },
+      "target_format_unsupported",
+      "Ghidra",
+    ],
+    [
+      {
+        ...executable,
         format: "mach-o",
         architecture: "arm64_32",
         availableArchitectures: ["arm64_32"],
-      }),
-    ).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-      reason: expect.stringContaining("arm64_32"),
-    });
-  });
-});
-
-describe("Hopper Xtensa support", () => {
-  it("declines Xtensa with the Ghidra-directed reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new HopperProvider(config.value, silentLogger, {});
-    const target = {
-      path: "/tmp/esp32s3.elf",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "xtensa",
-      availableArchitectures: ["xtensa"],
-      xtensa: { elfClass: 32, byteOrder: "little", type: 2, flags: 0 },
-    } as const satisfies BinaryTarget;
-    expect(provider.inspectTargetSupport(target)).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-      reason: hopperDeclinedArchitectureReason("xtensa"),
-    });
-  });
+      },
+      "architecture_unsupported",
+      "arm64_32",
+    ],
+    [
+      {
+        ...executable,
+        format: "elf",
+        architecture: "hexagon",
+        availableArchitectures: ["hexagon"],
+      },
+      "architecture_unsupported",
+      hopperDeclinedArchitectureReason("hexagon"),
+    ],
+    [
+      {
+        ...executable,
+        format: "elf",
+        architecture: "mips",
+        availableArchitectures: ["mips"],
+        mips: { elfClass: 32, byteOrder: "big", type: 2, flags: 0 },
+      },
+      "architecture_unsupported",
+      hopperDeclinedArchitectureReason("mips"),
+    ],
+    [
+      {
+        ...executable,
+        format: "elf",
+        architecture: "xtensa",
+        availableArchitectures: ["xtensa"],
+        xtensa: { elfClass: 32, byteOrder: "little", type: 2, flags: 0 },
+      },
+      "architecture_unsupported",
+      hopperDeclinedArchitectureReason("xtensa"),
+    ],
+    [
+      { ...savedDatabase, databaseEngine: "ida" },
+      "target_format_unsupported",
+      "Select the ida provider",
+    ],
+  ] as const satisfies readonly (readonly [BinaryTarget, string, string])[])(
+    "declines $0.format $0.architecture targets as $1",
+    (target, code, reason) => {
+      expect(hopperProvider().inspectTargetSupport(target)).toMatchObject({
+        status: "unsupported",
+        code,
+        reason: expect.stringContaining(reason),
+      });
+    },
+  );
 });
 
 describe("Hopper relationship coverage", () => {
@@ -225,8 +200,6 @@ describe("Hopper relationship coverage", () => {
   ] as const)(
     "retains %s observations without claiming exhaustive relationships",
     async (operation, directions) => {
-      const config = parseConfig({});
-      if (!config.ok) throw config.error;
       const source =
         operation === "analyze_function"
           ? {
@@ -280,18 +253,7 @@ describe("Hopper relationship coverage", () => {
             ),
           ),
         );
-      const client = new HopperProvider(
-        config.value,
-        silentLogger,
-        {},
-        "linux",
-      ).createClient({
-        path: "/tmp/fixture.hop",
-        sha256: "a".repeat(64),
-        kind: "database",
-        format: "analysis-database",
-        databaseEngine: "hopper",
-      });
+      const client = hopperProvider().createClient(savedDatabase);
       try {
         const observed = await client.execute(operation, {
           procedure: "0x1000",
@@ -342,21 +304,8 @@ describe("Hopper relationship coverage", () => {
 
 describe("Hopper caller reconciliation failures", () => {
   it("refuses a byte range instead of answering for its first address", async () => {
-    const config = parseConfig({});
-    if (!config.ok) throw config.error;
     const callTool = vi.spyOn(HopperClient.prototype, "callTool");
-    const client = new HopperProvider(
-      config.value,
-      silentLogger,
-      {},
-      "linux",
-    ).createClient({
-      path: "/tmp/fixture.hop",
-      sha256: "a".repeat(64),
-      kind: "database",
-      format: "analysis-database",
-      databaseEngine: "hopper",
-    });
+    const client = hopperProvider().createClient(savedDatabase);
     try {
       const observed = await client.execute("procedure_references", {
         procedure: "0x1000",
@@ -375,8 +324,6 @@ describe("Hopper caller reconciliation failures", () => {
   });
 
   it("keeps the native caller reply when a later scan page fails", async () => {
-    const config = parseConfig({});
-    if (!config.ok) throw config.error;
     const native = {
       target: identity("0x1000"),
       instructions: ["0x1000"],
@@ -416,18 +363,7 @@ describe("Hopper caller reconciliation failures", () => {
           ),
         );
       });
-    const client = new HopperProvider(
-      config.value,
-      silentLogger,
-      {},
-      "linux",
-    ).createClient({
-      path: "/tmp/fixture.hop",
-      sha256: "a".repeat(64),
-      kind: "database",
-      format: "analysis-database",
-      databaseEngine: "hopper",
-    });
+    const client = hopperProvider().createClient(savedDatabase);
     try {
       const observed = await client.execute("procedure_callers", {
         procedure: "0x1000",
@@ -465,25 +401,12 @@ describe("Hopper caller reconciliation failures", () => {
 it.each(["search_strings", "search_procedures"] as const)(
   "reports the selected search mode limitations in Hopper %s results",
   async (operation) => {
-    const config = parseConfig({});
-    if (!config.ok) throw config.error;
     const rows = [{ address: "0x1000", value: "fixture" }];
     const call = vi
       .spyOn(HopperClient.prototype, "callTool")
       .mockResolvedValue(ok(rows));
-    const provider = new HopperProvider(
-      config.value,
-      silentLogger,
-      {},
-      "linux",
-    );
-    const client = provider.createClient({
-      path: "/tmp/fixture.hop",
-      sha256: "a".repeat(64),
-      kind: "database",
-      format: "analysis-database",
-      databaseEngine: "hopper",
-    });
+    const provider = hopperProvider();
+    const client = provider.createClient(savedDatabase);
     try {
       const capability = provider
         .capabilities()
@@ -572,13 +495,7 @@ it("preserves pre-abort with invalid startup seed", async () => {
   const controller = new AbortController();
   const reason = new Error("caller cancelled");
   controller.abort(reason);
-  const client = provider.createClient({
-    path: "/tmp/test.hop",
-    sha256: "a".repeat(64),
-    kind: "database",
-    format: "analysis-database",
-    databaseEngine: "hopper",
-  });
+  const client = provider.createClient(savedDatabase);
   const result = await client.execute(
     "health",
     {},

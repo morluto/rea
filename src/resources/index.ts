@@ -190,6 +190,7 @@ export {
 export {
   isZipFileEntry,
   readBoundedZipMember,
+  readZipMemberData,
   zipMemberSize,
 } from "./boundedZipMember.js";
 export { RandomAccessZipReader } from "./RandomAccessZipReader.js";

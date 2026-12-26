@@ -356,3 +356,97 @@ it.each([
     expect(entry.bytes.equals(raw)).toBe(true);
   },
 );
+
+const packed = (values: readonly number[]) => {
+  const bytes = Buffer.alloc(values.length * 2);
+  values.forEach((value, at) => bytes.writeUInt16BE(value, at * 2));
+  return bytes;
+};
+
+it("expands big-endian RGB555 rows, ignoring the padding word", () => {
+  const bytes = packed([
+    0x7c00, 0x03e0, 0x001f, 0xffff, 0x7fff, 0x0401, 0x7bde, 0x8000,
+  ]);
+  const entry = images([swfTag(20, payload(bytes, 3, 2, 4))])[0]!;
+  expect(entry.metadata).toMatchObject({
+    bitmap_format: 4,
+    width: 3,
+    height: 2,
+    conversion: "png",
+  });
+  const expected = Buffer.of(
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    0,
+    255,
+    0,
+    255,
+    255,
+    255,
+    8,
+    0,
+    8,
+    247,
+    247,
+    247,
+  );
+  expect(pngRows(entry.bytes, 2).equals(expected)).toBe(true);
+});
+
+it("rounds every five-bit level to the nearest eight-bit sample", () => {
+  const pixels = Array.from({ length: 32 }, (_, i) => i * 0x421);
+  const tag = swfTag(20, payload(packed(pixels), 32, 1, 4));
+  const gray = Buffer.from([
+    0,
+    ...Array.from({ length: 96 }, (_, i) =>
+      Math.round((Math.floor(i / 3) * 255) / 31),
+    ),
+  ]);
+  expect(pngRows(images([tag])[0]!.bytes, 2).equals(gray)).toBe(true);
+});
+
+it.each([
+  [packed([0x8001, 0]), 2],
+  [packed([0, 0, 0]), 3],
+  [packed([1, 2, 3, 4]), 2],
+] as const)(
+  "preserves a packed bitmap with a reserved bit or incorrect row size %#",
+  (pixels, width) => {
+    const raw = payload(pixels, width, 1, 4);
+    const entry = images([swfTag(20, raw)])[0]!;
+    expect(entry.metadata).toMatchObject({
+      bitmap_format: 4,
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  },
+);
+
+it("checks the padded input and expanded row size before writing RGB pixels", () => {
+  const raw = payload(packed([1, 2, 3, 0]), 3, 1, 4);
+  const tag = swfTag(20, raw);
+  for (const [effective, required] of [
+    [7, 8],
+    [17, 18],
+  ] as const) {
+    const entry = images([tag], effective)[0]!;
+    expect(entry.metadata).toMatchObject({
+      conversion: "limited",
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective,
+          required_at_least: required,
+        },
+      ],
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  }
+});

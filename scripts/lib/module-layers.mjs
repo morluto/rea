@@ -352,6 +352,7 @@ export const ENTRY_FILES = Object.freeze(
         "NativeWindowsProviderMetadata.ts",
         "apple/AppleIpsProvider.ts",
         "apple/MachoFunctionStartsProvider.ts",
+        "apple/ProvisioningProfileProvider.ts",
         "debugMap/DelphiMapProvider.ts",
         "dwarf/DwarfUnitsProvider.ts",
         "elf/ElfDebugLinkProvider.ts",

@@ -2,6 +2,7 @@ import type { AnalysisViewRetention } from "../application/analysisView/Analysis
 import type { ApkSignatureService } from "../application/apkSignature/ApkSignatureService.js";
 import type { DesktopApplicationService } from "../application/artifacts/DesktopApplicationService.js";
 import type { AppleIpsService } from "../application/binaryDiagnostics/AppleIpsService.js";
+import type { ProvisioningProfileService } from "../application/binaryDiagnostics/ProvisioningProfileService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
@@ -139,6 +140,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<AppleIpsService>,
+  provisioningProfile: ((service) => ({
+    inspect_provisioning_profile: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<ProvisioningProfileService>,
   kernelModule: ((service) => ({
     inspect_kernel_module: {
       admission: "sdk",

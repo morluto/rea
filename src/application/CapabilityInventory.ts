@@ -264,6 +264,7 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
       "xrefs",
       { optional: "resolve_containing_procedure" },
       { optional: "read_bytes" },
+      { optional: "procedure_references" },
     ],
   } satisfies Readonly<Record<EnhancedContractName, ProviderComposition>>),
 );

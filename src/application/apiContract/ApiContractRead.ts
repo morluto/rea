@@ -114,14 +114,16 @@ export const readApiContract = async (
   signal?: AbortSignal,
 ) => {
   try {
-    const { bytes, sha256 } = await resources.run(() =>
-      readStableArtifact(
-        input.path,
-        input.max_file_bytes,
-        signal,
-        undefined,
-        resources,
-      ),
+    const { bytes, sha256 } = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          input.max_file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
     );
     const artifact: ApiContractArtifact = {
       path: input.path,

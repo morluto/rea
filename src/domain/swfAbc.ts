@@ -74,10 +74,7 @@ const readPools = (
     null as (typeof namespaces)[number] | "multiple",
     () => {
       const count = input.uint();
-      if (count === 1) {
-        const ns = input.index(namespaces);
-        return ns?.kind === 22 ? ns : null;
-      }
+      if (count === 1) return input.index(namespaces);
       let valid = count > 1;
       input.repeat(count, () => {
         if (!input.index(namespaces)) valid = false;
@@ -88,6 +85,8 @@ const readPools = (
   const lookupKeys = new Map<number, LookupKey>();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
+  const attributeNames = new Map<number, string>();
+  const lateMultinames = new Map<number, "multinameL" | "multinameLA">();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
   const publicKeywords = new Map<number, string>();
@@ -105,7 +104,13 @@ const readPools = (
         const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
         const ns = set ? input.index(namespaceSets) : single;
-        if (ns === null || !name || kind === 13 || kind === 14) return null;
+        if (ns === null || !name) return null;
+        if (set && ns !== "multiple" && ns.kind !== 22) return null;
+        if (kind === 13 || kind === 14) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          attributeNames.set(id, name);
+          return null;
+        }
         if (ns === "multiple" || ns.kind === 23) {
           if (!budget.tryCharge(16))
             throw new ScriptStop("limited", input.offset);
@@ -160,8 +165,16 @@ const readPools = (
       case 27:
       case 28: {
         const ns = input.index(namespaceSets);
-        if (kind === 27 && ns !== "multiple" && ns?.name === "")
-          indexedNames.add(id);
+        const publicKey = ns !== "multiple" && ns?.kind === 22 && !ns.name;
+        if (kind === 27 && publicKey) indexedNames.add(id);
+        else if (
+          ns === "multiple" ||
+          publicKey ||
+          (kind === 28 && ns?.kind === 23)
+        ) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          lateMultinames.set(id, kind === 27 ? "multinameL" : "multinameLA");
+        }
         break;
       }
       case 29:
@@ -196,6 +209,8 @@ const readPools = (
     ...(lookupKeys.size ? { lookupKeys } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
+    ...(attributeNames.size ? { attributeNames } : {}),
+    ...(lateMultinames.size ? { lateMultinames } : {}),
   };
 };
 

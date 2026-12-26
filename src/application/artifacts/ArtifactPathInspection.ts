@@ -5,7 +5,10 @@ import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisOutputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import {
   withEvidenceCallerInputPath,
   type Evidence,
@@ -31,12 +34,17 @@ export interface ArtifactPathInspectionDependencies {
 
 export const selectedArtifactDirectory = async (
   path: string,
-): Promise<string | undefined> => {
+  signal?: AbortSignal,
+): Promise<Result<string | undefined, AnalysisError>> => {
+  if (signal?.aborted) return err(cancelledBy("inspect_artifact", signal));
   const absolute = absoluteCallerPath(path);
-  return stat(absolute).then(
+  const directory = await stat(absolute).then(
     (metadata) => (metadata.isDirectory() ? absolute : undefined),
     () => undefined,
   );
+  return signal?.aborted
+    ? err(cancelledBy("inspect_artifact", signal))
+    : ok(directory);
 };
 
 export const runInRetainedArtifactScope = async <T>(
@@ -52,6 +60,18 @@ export const runInRetainedArtifactScope = async <T>(
   }
 };
 
+const inspectedInventory = (
+  execution: AnalysisExecution,
+  path: string,
+): Evidence | undefined => {
+  const inventory = execution.sourceEvidence?.find(
+    (evidence) => evidence.operation === "inventory_artifact",
+  );
+  return inventory === undefined
+    ? undefined
+    : withEvidenceCallerInputPath(inventory, path);
+};
+
 export const executeArtifactPathInspection = async (
   dependencies: ArtifactPathInspectionDependencies,
   path: string,
@@ -60,16 +80,18 @@ export const executeArtifactPathInspection = async (
   retained?: RetainedResourceScope,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   runInRetainedArtifactScope(retained, path, async () => {
-    const directory = await selectedArtifactDirectory(path);
-    if (directory !== undefined)
+    const directory = await selectedArtifactDirectory(path, options.signal);
+    if (!directory.ok) return directory;
+    if (directory.value !== undefined)
       return dependencies.inspectArtifactDirectory(
-        directory,
+        directory.value,
         parameters,
         options,
         retained,
       );
     const session = await dependencies.createArtifactBinarySession();
-    return withSessionCleanup(
+    let completedInspection: AnalysisExecution | undefined;
+    const finalized = await withSessionCleanup(
       session,
       async () => {
         const opened = await session.open(
@@ -77,7 +99,13 @@ export const executeArtifactPathInspection = async (
           options.signal === undefined ? {} : { signal: options.signal },
         );
         if (!opened.ok) return opened;
-        return session.execute("inspect_artifact", parameters, options);
+        const execution = await session.execute(
+          "inspect_artifact",
+          parameters,
+          options,
+        );
+        if (execution.ok) completedInspection = execution.value;
+        return execution;
       },
       managedAnalysisCleanupFailure,
       retained === undefined
@@ -89,6 +117,12 @@ export const executeArtifactPathInspection = async (
               translateArtifactFailure("inspect_artifact", path, cause),
           },
     );
+    if (!finalized.ok && completedInspection !== undefined) {
+      const inventory = inspectedInventory(completedInspection, path);
+      if (inventory !== undefined)
+        finalized.error.retainPartialObservation(inventory);
+    }
+    return finalized;
   });
 
 export const inventoryArtifactPath = async (
@@ -105,9 +139,7 @@ export const inventoryArtifactPath = async (
     retained,
   );
   if (!execution.ok) return execution;
-  const inventory = execution.value.sourceEvidence?.find(
-    (evidence) => evidence.operation === "inventory_artifact",
-  );
+  const inventory = inspectedInventory(execution.value, source.path);
   return inventory === undefined
     ? err(
         new AnalysisOutputError(
@@ -115,5 +147,5 @@ export const inventoryArtifactPath = async (
           "Artifact inspection returned no inventory Evidence.",
         ),
       )
-    : ok(withEvidenceCallerInputPath(inventory, source.path));
+    : ok(inventory);
 };

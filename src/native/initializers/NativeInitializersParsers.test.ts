@@ -76,6 +76,7 @@ vi.mock(
 );
 import {
   elf32RelativeInitializers,
+  elf64OverlappedInitArray,
   elf64PieInitializers,
   elf64AliasedInitializers,
   elfArmRelocatableInitializers,
@@ -313,6 +314,29 @@ describe("ELF", () => {
       report.limitations.slice(0, NATIVE_INITIALIZER_LIMITATIONS.length),
     ).toEqual([...NATIVE_INITIALIZER_LIMITATIONS]);
   });
+
+  it.each([
+    { name: ".tbss", type: 8, flags: 0x403, expected: ".init_array" },
+    { name: ".tdata", type: 1, flags: 0x403, expected: ".tdata" },
+    { name: ".bss", type: 8, flags: 0x3, expected: ".bss" },
+  ])(
+    "names $expected for constructor slots that share addresses with $name",
+    async ({ name, type, flags, expected }) => {
+      const { entries, coverage } = await read(
+        elf64OverlappedInitArray(name, type, flags),
+      );
+      expect(
+        entries
+          .filter(({ kind }) => kind === "init_array")
+          .map(({ slot_va, slot_section }) => [slot_va, slot_section?.name]),
+      ).toEqual([
+        ["0x200", expected],
+        ["0x208", expected],
+        ["0x210", expected],
+      ]);
+      expect(coverage.status).toBe("complete");
+    },
+  );
 
   it("pages entries without changing their indexes", async () => {
     const report = await read(elf64PieInitializers(), { offset: 2, limit: 2 });
@@ -805,16 +829,23 @@ describe("ELF section relocation extents", () => {
   const object = (
     machine: number,
     absolute: number,
-    record?: { readonly type: number; readonly offset: bigint },
+    record?: {
+      readonly type: number;
+      readonly offset: bigint;
+      readonly addend?: bigint | null;
+    },
   ): Buffer => {
     const entry = Buffer.alloc(24);
     entry.writeBigUInt64LE(record?.offset ?? 0n, 0);
     entry.writeBigUInt64LE((1n << 32n) | BigInt(record?.type ?? 0), 8);
+    entry.writeBigInt64LE(record?.addend ?? 0n, 16);
     const bytes =
       record === undefined
         ? elfRelocatableCtors()
         : withExtraSections(entry, (at) => [
-            sectionHeader(4, at, 24, 4, 24, 1),
+            record.addend === null
+              ? sectionHeader(9, at, 16, 4, 16, 1)
+              : sectionHeader(4, at, 24, 4, 24, 1),
           ]);
     bytes.writeUInt16LE(machine, 18);
     bytes.writeUInt32LE(absolute, 0x308);
@@ -853,18 +884,45 @@ describe("ELF section relocation extents", () => {
     { name: "R_RISCV_RVC_JUMP", type: 45, offset: 14n },
     { name: "R_RISCV_SET6", type: 53, offset: 15n },
     { name: "R_RISCV_RELAX", type: 51, offset: 12n },
-  ])(
-    "keeps a RISC-V object complete when $name ends .text",
-    async ({ type, offset }) => {
-      const report = await read(object(243, 2, { type, offset }));
-      expect(report.status).toBe("parsed");
-      expect(report.coverage.status).toBe("complete");
-      expect(report.limitations).not.toContain(OVERRUN);
-      expect(row(report)).toEqual(row(await read(object(243, 2))));
-    },
-  );
+    { name: "R_RISCV_TPREL_ADD", type: 32, offset: 12n },
+    { name: "R_RISCV_ALIGN", type: 43, offset: 10n, addend: 6n },
+    { name: "empty R_RISCV_ALIGN", type: 43, offset: 16n, addend: 0n },
+    { name: "R_RISCV_TLSDESC_HI20", type: 62, offset: 12n },
+    { name: "R_RISCV_TLSDESC_LOAD_LO12", type: 63, offset: 12n },
+    { name: "R_RISCV_TLSDESC_ADD_LO12", type: 64, offset: 12n },
+    { name: "R_RISCV_TLSDESC_CALL", type: 65, offset: 12n },
+  ])("keeps a RISC-V object complete when $name ends .text", async (record) => {
+    const report = await read(object(243, 2, record));
+    expect(report.status).toBe("parsed");
+    expect(report.coverage.status).toBe("complete");
+    expect(report.limitations).not.toContain(OVERRUN);
+    expect(row(report)).toEqual(row(await read(object(243, 2))));
+  });
 
   it.each([
+    {
+      name: "a four-byte R_RISCV_TLSDESC_CALL at offset 14",
+      type: 65,
+      offset: 14n,
+    },
+    {
+      name: "six bytes of R_RISCV_ALIGN at offset 12",
+      type: 43,
+      offset: 12n,
+      addend: 6n,
+    },
+    {
+      name: "nonempty padding at the section end",
+      type: 43,
+      offset: 16n,
+      addend: 2n,
+    },
+    {
+      name: "padding larger than a safe integer",
+      type: 43,
+      offset: 0n,
+      addend: 1n << 60n,
+    },
     { name: "a four-byte R_RISCV_SUB32 at offset 14", type: 39, offset: 14n },
     { name: "an eight-byte R_RISCV_SUB64 at offset 12", type: 40, offset: 12n },
     { name: "an unlisted RISC-V kind at offset 12", type: 200, offset: 12n },
@@ -873,6 +931,20 @@ describe("ELF section relocation extents", () => {
     expect(report.limitations).toContain(OVERRUN);
     expect(report.status).toBe("incomplete");
   });
+
+  it.each([-1n, null])(
+    "preserves unrelated slots when the padding length is %s",
+    async (addend) => {
+      const report = await read(
+        object(243, 2, { type: 43, offset: 0n, addend }),
+      );
+      expect(report.status).toBe("incomplete");
+      expect(report.limitations).toContain(
+        "A RISC-V alignment relocation lacks a nonnegative padding length.",
+      );
+      expect(row(report)).toEqual(row(await read(object(243, 2))));
+    },
+  );
 
   it("keeps an x86-64 object complete beside a call that ends .text", async () => {
     const report = await read(object(62, 1, { type: 4, offset: 12n }));

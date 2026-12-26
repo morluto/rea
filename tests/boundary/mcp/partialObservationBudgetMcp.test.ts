@@ -5,8 +5,12 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import {
+  inspectAnalysisView,
+  summarizeOverBudgetEvidence,
+} from "../../../src/application/analysisView/AnalysisViewService.js";
+import { cliAnalysisFailure } from "../../../src/cliLogging.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliDeliveredEvidence,
   withCliResultControls,
@@ -21,16 +25,26 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import {
   MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
   MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  MINIMUM_RESPONSE_BYTES,
 } from "../../../src/domain/analysisResourceLimits.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
-import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { retainedEvidenceUri } from "../../../src/server/retainedEvidenceResource.js";
+import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
+import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectBudgetedLayout } from "./budgetedLayout.js";
+import { ArArtifactReader } from "../../../src/artifacts/ArArtifactReader.js";
+import { arMember } from "../../../src/artifacts/ar.fixture.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
+import { AR_MAGIC } from "../../../src/domain/arFormat.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
+import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
 type Delivery = {
   readonly kind: string;
@@ -208,6 +222,190 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
   expect(failureFacts(fitting)).toEqual(facts);
 });
 
+const cancelPartial = async (
+  client: Client,
+  server: ReturnType<typeof createServer>,
+  toolCall: {
+    readonly name: string;
+    readonly arguments: { readonly path: string };
+  },
+  gate: PhaseGate<AbortSignal | void>,
+) => {
+  const controller = new AbortController();
+  const observed = observeTrackedToolCall(server, toolCall.name);
+  const request = client.callTool(toolCall, { signal: controller.signal }).then(
+    () => "fulfilled",
+    () => "cancelled",
+  );
+  try {
+    const signal = await gate.reached(request, "partial observation ready");
+    controller.abort();
+    await observed.cancelled("partial observation cancellation");
+    if (signal !== undefined) expect(signal.aborted).toBe(true);
+    gate.release();
+    await expect(request).resolves.toBe("cancelled");
+    await observed.settled("cancelled partial observation settled");
+    expect(observed.replies).toEqual([]);
+  } finally {
+    controller.abort();
+    gate.release();
+    await request;
+    await observed.restore();
+  }
+};
+
+const readRecord = async (client: Client, uri: string) => {
+  const {
+    contents: [content],
+  } = await client.readResource({ uri });
+  if (content === undefined || !("text" in content))
+    throw new Error("Expected the retained observation as a text resource");
+  return parseEvidence(JSON.parse(content.text));
+};
+
+it("retains partial Evidence without summarizing a cancelled MCP error", async () => {
+  const reference = await connectBudgetedLayout(
+    "partial-observation-reference",
+  );
+  const complete = await reference.client.callTool({
+    name: "inspect_binary_layout",
+    arguments: { ...reference.target, detail: "complete" },
+  });
+  const partial = parseEvidence(complete.structuredContent);
+  expect(Buffer.byteLength(JSON.stringify(partial))).toBeGreaterThan(
+    MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  );
+  const summarize = vi.fn(summarizeOverBudgetEvidence);
+  const delivery = new ToolResultDelivery(
+    MINIMUM_RESPONSE_BYTES,
+  ).withDefaultEvidenceSummary(summarize);
+  const gate = phaseGate<AbortSignal>();
+  let hold = true;
+  const { client, server, session, target } = await connectBudgetedLayout(
+    "cancelled-partial-observation",
+    async (_layout, signal) => {
+      if (hold) {
+        if (signal === undefined)
+          throw new Error("Expected the MCP request signal");
+        await gate.hold(signal);
+      }
+      return err(stoppedWith(partial, "inspect_binary_layout"));
+    },
+    delivery,
+  );
+  await setAgentBudget(client, MINIMUM_AGENT_RESULT_BUDGET_BYTES);
+  expect(session.evidenceById(partial.evidence_id)).toBeUndefined();
+  const toolCall = { name: "inspect_binary_layout", arguments: target };
+  await cancelPartial(client, server, toolCall, gate);
+  expect(summarize).not.toHaveBeenCalled();
+  expect(
+    session.recordsForAnalysis().map((evidence) => evidence.evidence_id),
+  ).toEqual([partial.evidence_id]);
+  expect(
+    await readRecord(client, retainedEvidenceUri(partial.evidence_id)),
+  ).toEqual(partial);
+  await expect(client.ping()).resolves.toEqual({});
+  hold = false;
+  const { error } = parseMcpToolError(await client.callTool(toolCall));
+  expect(summarize).toHaveBeenCalledOnce();
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      partial_observation: {
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_evidence_id: partial.evidence_id,
+        },
+      },
+    },
+  });
+});
+
+mcpTest(
+  "retains only the inline partial inventory when cancelled during reader cleanup",
+  async ({ mcp, onTestFinished }) => {
+    const path = join(
+      await createTestTempDirectory("rea-inline-partial-"),
+      "partial.a",
+    );
+    await writeFile(
+      path,
+      Buffer.concat([
+        AR_MAGIC,
+        ...Array.from({ length: 12 }, (_, i) =>
+          arMember("entry" + i + "/", "ok"),
+        ),
+        Buffer.from("short"),
+      ]),
+    );
+    const session = await createArtifactBinarySession(process.env);
+    ownArtifactSession(session, onTestFinished);
+    const summarize = vi.fn(summarizeOverBudgetEvidence);
+    const delivery = new ToolResultDelivery(
+      MINIMUM_RESPONSE_BYTES,
+    ).withDefaultEvidenceSummary(summarize);
+    const server = createServer({ kind: "session", session }, { delivery });
+    const client = await mcp.connect(server, undefined, undefined, "budgeted");
+    await setAgentBudget(client, MINIMUM_AGENT_RESULT_BUDGET_BYTES);
+    const toolCall = { name: "inspect_artifact", arguments: { path } };
+    const gate = phaseGate();
+    const close = ArArtifactReader.prototype.close;
+    const cleanup = vi
+      .spyOn(ArArtifactReader.prototype, "close")
+      .mockImplementationOnce(async function (this: ArArtifactReader) {
+        await gate.hold();
+        await close.call(this);
+      });
+    try {
+      await cancelPartial(client, server, toolCall, gate);
+    } finally {
+      cleanup.mockRestore();
+    }
+    expect.soft(summarize).not.toHaveBeenCalled();
+    const records = session.recordsForAnalysis();
+    expect
+      .soft(records.map((entry) => entry.operation))
+      .toEqual(["inventory_artifact"]);
+    const partial = records[0]!;
+    expect(partial.normalized_result).toMatchObject({
+      manifest: { root_format: "ar" },
+    });
+    expect(Buffer.byteLength(JSON.stringify(partial))).toBeGreaterThan(
+      MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+    );
+    expect(
+      await readRecord(client, retainedEvidenceUri(partial.evidence_id)),
+    ).toEqual(partial);
+    await expect(client.ping()).resolves.toEqual({});
+
+    summarize.mockClear();
+    const retry = await client.callTool(toolCall);
+    const { error } = parseMcpToolError(retry);
+    expect(summarize).toHaveBeenCalledOnce();
+    const link = retry.content.find((part) => part.type === "resource_link");
+    if (link?.type !== "resource_link")
+      throw new Error("Expected the retained failure report");
+    const report = await readRecord(client, link.uri);
+    expect(error.details).toMatchObject({
+      failure_kind: "truncated",
+      format: "ar",
+      failure_delivery: { evidence_id: report.evidence_id },
+    });
+    expect(report.operation).toBe("mcp_tool_error");
+    expect(report.normalized_result).toMatchObject({
+      error: {
+        details: {
+          partial_observation: {
+            operation: "inspect_analysis_view",
+            normalized_result: { kind: "summary" },
+          },
+        },
+      },
+    });
+  },
+);
+
 const entropyEvidence = async (bytes: number): Promise<Evidence> => {
   const root = await createTestTempDirectory("rea-partial-budget-");
   const path = join(root, "bytes");
@@ -250,16 +448,6 @@ it.each(["partial observation", "failure report"] as const)(
       throw new Error("Expected a complete Evidence resource link");
     const resource = { uri: link.uri };
     const options = { cacheMode: "bypass" } as const;
-    const complete = await reference.client.readResource(resource, options);
-    const contents = complete.contents[0];
-    if (!contents || !("text" in contents))
-      throw new Error("Expected the complete Evidence JSON");
-    const record = parseEvidence(JSON.parse(contents.text));
-    expect(record.operation).toBe(
-      kind === "partial observation"
-        ? "inspect_byte_entropy"
-        : "mcp_tool_error",
-    );
     expect(link.size).toBeGreaterThan(128 * 1024);
     const subject = await connectBudgetedLayout(
       "cancelled",
@@ -276,7 +464,8 @@ it.each(["partial observation", "failure report"] as const)(
         value === null ||
         typeof value !== "object" ||
         !("evidence_id" in value) ||
-        value.evidence_id !== record.evidence_id
+        typeof value.evidence_id !== "string" ||
+        retainedEvidenceUri(value.evidence_id) !== resource.uri
       ) {
         yield* jsonParts(value, pretty);
         return;
@@ -300,11 +489,22 @@ it.each(["partial observation", "failure report"] as const)(
           () => "fulfilled",
           () => "rejected",
         );
-      expect(await scanFinished.promise).toBe(false);
       expect(outcome).toBe("rejected");
+      expect(controller.signal.aborted).toBe(true);
+      expect(await scanFinished.promise).toBe(false);
     } finally {
       serialize.mockRestore();
     }
+    const complete = await reference.client.readResource(resource, options);
+    const contents = complete.contents[0];
+    if (!contents || !("text" in contents))
+      throw new Error("Expected the complete Evidence JSON");
+    const record = parseEvidence(JSON.parse(contents.text));
+    expect(record.operation).toBe(
+      kind === "partial observation"
+        ? "inspect_byte_entropy"
+        : "mcp_tool_error",
+    );
     expect(await subject.client.readResource(resource, options)).toEqual(
       complete,
     );
@@ -314,13 +514,10 @@ it.each(["partial observation", "failure report"] as const)(
 it("delivers an over-budget partial observation as its summary on the CLI, with the bundle or the rerun arguments", async () => {
   const large = await entropyEvidence(1024 * 1024);
   const publish = (partial: Evidence, evidenceOutput?: string) =>
-    publishCliAnalysisEvidence(
-      {
-        ok: false,
-        error: projectAnalysisError(
-          stoppedWith(partial, "inspect_byte_entropy"),
-        ) as unknown as JsonValue,
-      },
+    publishCliEvidenceOutcome(
+      cliAnalysisFailure(
+        projectAnalysisError(stoppedWith(partial, "inspect_byte_entropy")),
+      ),
       {
         operation: "inspect_byte_entropy",
         signal: new AbortController().signal,
@@ -399,13 +596,10 @@ it("keeps the paging call when a summarized partial's bundle commits but its cle
   let failure: Failure;
   try {
     failure = (
-      await publishCliAnalysisEvidence(
-        {
-          ok: false,
-          error: projectAnalysisError(
-            stoppedWith(large, "inspect_byte_entropy"),
-          ) as unknown as JsonValue,
-        },
+      await publishCliEvidenceOutcome(
+        cliAnalysisFailure(
+          projectAnalysisError(stoppedWith(large, "inspect_byte_entropy")),
+        ),
         {
           operation: "inspect_byte_entropy",
           signal: new AbortController().signal,

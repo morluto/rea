@@ -116,7 +116,7 @@
   "src/python/PythonPycProvider.ts": 1,
   "src/resources/artifactReadBudget.ts": 2,
   "src/rust/RustBinaryProvider.ts": 2,
-  "src/server/ErrorEvidenceTransport.ts": 2,
+  "src/server/ErrorEvidenceTransport.ts": 1,
   "src/server/ProgressiveToolCatalog.ts": 1,
   "src/server/ToolResultDelivery.ts": 1,
   "src/sqlite/SqliteDatabaseProvider.ts": 1,

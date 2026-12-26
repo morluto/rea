@@ -238,6 +238,17 @@ APK signing block is accounted for, as is all-zero padding under 4 KiB that
 aligns that block to a 4 KiB boundary); otherwise coverage is `unknown` and a
 limitation gives the unaccounted bytes, which may hold local entries the
 directory does not list.
+Windows PowerShell 5.1 (`Compress-Archive`) writes ZIP folder separators as
+backslashes. When REA inspects or extracts a `zip` whose member record names a
+FAT host, a member name that has backslashes and no `/` is read with `/`, so
+`sub\x.txt` becomes `sub/x.txt`. A limitation counts those names, and
+`source_path` keeps the recorded one. If the resulting path needs a folder where
+another member is a file, the archive is refused, as it is for names with `/`.
+REA keeps the backslash in names from other hosts, in JARs, APKs and other
+formats with their own package reader, in an absolute name, in one that would
+then contain an empty, `.` or `..` part, in a nonempty member whose name ends
+with one, and in a name without a declared encoding when the byte can end a
+multibyte character.
 Nonempty single-volume classic and Zip64 ZIPs can be recognized after an
 unclaimed prefix, including an inert launch script. The prefix remains part of
 the root identity and unaccounted-byte coverage; it is never executed. Zip64
@@ -490,6 +501,17 @@ string as `target_address` and add
 `xrefs` still lists only references to the address it is given. If the provider
 cannot read bytes, a residual unknown says that such uses are not listed.
 
+A linker can store one string inside another. For example, code that prints
+`"connection refused"` can point into `"network connection refused"`, and Ghidra
+lists only the longer string. With Ghidra, `trace_feature` also looks for
+references to the later bytes of each matched string. It lists those where the
+text from that byte on still contains the query, and adds
+`via: {kind: "string_interior", byte_offset}`. String terminators and offsets
+inside encoded characters are excluded. For other encodings, REA checks the
+recorded bytes and reports unreadable strings as a coverage limitation.
+For references to any byte, use `procedure_references` with
+`direction: "incoming"` and `size`.
+
 For a procedure match, `procedure_references` with `direction: "incoming"` can
 provide the selected provider's reference kinds when supported. Its scope covers
 the procedure body, so compare target addresses when selecting references to the
@@ -733,6 +755,14 @@ session unchanged while following offsets. If a metadata page exceeds the
 response budget, keep its filters and offset and reduce its limit; export if a
 single metadata row still cannot fit. Omitted `detail` preserves complete
 canonical bundle delivery; filters require summary, records or links.
+
+For `summary` or `links`, set `compact: true` in `get_evidence_bundle` or
+`inspect-evidence-bundle` to share repeated fields within a page. When this
+reduces JSON size, the kind is `evidence-bundle-summary-compact` or
+`evidence-link-inspection-compact`. Expand each entry in `records` or `rows`
+as `{ evidence_id: entry.evidence_id, ...result.groups[entry.group] }` in
+order. Group indexes start at zero on each page. Otherwise the original
+format is returned. Filters, counts and pagination are unchanged.
 
 To read a discovered record without transferring the whole bundle, call
 `get_evidence_bundle` with `detail: "records"` and the same exact `filters`.
@@ -2636,8 +2666,8 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./` or a
-trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+normalization changes its spelling, including Unicode NFC, a leading `./`,
+Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed
@@ -2652,7 +2682,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF audio streams (`swf-sound-stream`),
@@ -2947,7 +2977,12 @@ request order and reject unknown or excluded names before loading anything.
 Use `{"load": false}` with a search to preview candidate names and descriptions.
 The preview's `loaded_count` reports the tools already available on the connection.
 Call the discovery tool again with the exact names of the tools you want to
-load. A normal search loads the matching page in one call.
+load. If the whole preview would exceed `REA_MCP_MAX_INPUT_ELEMENTS`, the next
+step gives the batch size for a call containing only `names`. The field counts
+as one element and each name counts as one more. With an allowance of one,
+pass a tool name in `query` instead. The search ranks that name first and can
+load other matches on the same page. A normal search loads the matching page
+in one call.
 
 Search accepts the MCP name or the CLI spelling. For example, a query of
 `inspect-artifact` ranks `inspect_artifact` ahead of longer names containing it.
@@ -2975,8 +3010,10 @@ include that family. Ask the user before changing the selection. When one focuse
 pack covers the current selection and all the missing families, REA
 suggests it. For example, with only `session` selected, asking for
 `inspect_web_page` and `inspect_electron_page` together suggests `web`.
-If no focused pack fits, add the missing families to the current list.
-For a single missing family, REA also offers `all` in that case.
+If no single focused pack fits, REA gives a setup command with the current
+families and just the missing ones. For example, if you selected
+`managed,session` and need `inspect_analysis_view`, the command uses
+`--tool-families managed,session,application`.
 
 A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
@@ -3071,10 +3108,18 @@ The catalog profile is independent of this selection.
 | `web`      | `browser,electron,javascript-runtime,session` |
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
+| `evidence` | `application,session`                         |
+| `files`    | `artifact,session`                            |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
+The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
+so the agent can page through supported results from a saved bundle.
+The `files` pack includes `inspect_artifact`, `extract_artifact` and
+package readers such as `inspect_python_wheel`. To also page through
+results with `inspect_analysis_view`, use
+`--tool-families artifact,session,application`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the
