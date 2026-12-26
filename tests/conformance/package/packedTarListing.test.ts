@@ -51,14 +51,17 @@ describe("packed tar listing", () => {
   });
 });
 
-describe("full Linux package extraction", () => {
-  const extract = (exec: PackageVerifierCommands["exec"]) =>
+describe("full package extraction", () => {
+  const extract = (
+    exec: PackageVerifierCommands["exec"],
+    platform: NodeJS.Platform = "linux",
+  ) =>
     extractPackageFiles({
       commands: { exec },
       tarball: "plugin.tgz",
       extractionRoot: "plugin",
       extractPlugin: true,
-      platform: "linux",
+      platform,
     });
   const extraction = ["tar", ["-xzvf", "plugin.tgz", "-C", "plugin"]];
   const member = "package/with space.js";
@@ -81,12 +84,46 @@ describe("full Linux package extraction", () => {
     ]);
   });
 
-  it("propagates extraction failure without falling back to listing", async () => {
-    const failure = new Error("truncated archive");
-    const exec = vi
-      .fn<PackageVerifierCommands["exec"]>()
-      .mockRejectedValue(failure);
-    await expect(extract(exec)).rejects.toBe(failure);
+  it("uses complete macOS extraction records and preserves member names", async () => {
+    const members = [member, "package/x name ", member];
+    const exec = vi.fn(async () => ({
+      stdout: "",
+      stderr: members.map((name) => "x " + name + "\n").join(""),
+    }));
+    expect(await extract(exec, "darwin")).toEqual(members);
     expect(exec.mock.calls).toEqual([extraction]);
   });
+
+  it.each([
+    { stdout: "", stderr: "" },
+    { stdout: "", stderr: "x package/a" },
+    { stdout: "", stderr: "x package/a\ntar: warning\n" },
+    { stdout: "", stderr: "x unrelated\n" },
+    { stdout: "package/b\n", stderr: "x package/a\n" },
+  ])(
+    "lists separately for ambiguous macOS extraction output %j",
+    async (output) => {
+      const exec = vi
+        .fn<PackageVerifierCommands["exec"]>()
+        .mockResolvedValueOnce(output)
+        .mockResolvedValueOnce({ stdout: member + "\n", stderr: "" });
+      expect(await extract(exec, "darwin")).toEqual([member]);
+      expect(exec.mock.calls).toEqual([
+        extraction,
+        ["tar", ["-tf", "plugin.tgz"]],
+      ]);
+    },
+  );
+
+  it.each(["linux", "darwin"] as const)(
+    "propagates %s extraction failure without falling back to listing",
+    async (platform) => {
+      const failure = new Error("truncated archive");
+      const exec = vi
+        .fn<PackageVerifierCommands["exec"]>()
+        .mockRejectedValue(failure);
+      await expect(extract(exec, platform)).rejects.toBe(failure);
+      expect(exec.mock.calls).toEqual([extraction]);
+    },
+  );
 });

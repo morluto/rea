@@ -1,9 +1,11 @@
-import { shortReadAfterStreamFileSystem } from "../../../tests/fixtures/firmwareShortReadFileSystem.js";
+import { artifactRangeReads } from "../../../tests/fixtures/artifactRangeReads.js";
 import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { createHash } from "node:crypto";
-import { lstat, open, realpath, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -29,36 +31,8 @@ describe("FirmwareVectorTableProvider", () => {
     await writeFile(fwPath, image);
     const expectedSha256 = createHash("sha256").update(image).digest("hex");
 
-    const positionalLengths: number[] = [];
-    let maxBufferBytes = 0;
-    const provider = new FirmwareVectorTableProvider({
-      fileSystem: {
-        lstat: (path) => lstat(path, { bigint: true }),
-        realpath,
-        open: async (path, flags, mode) => {
-          const handle = await open(path, flags, mode);
-          const originalRead = handle.read.bind(handle);
-          handle.read = (async (
-            buffer: Buffer,
-            bufOffset?: number | null,
-            length?: number | null,
-            position?: number | bigint | null,
-          ) => {
-            if (buffer.length > maxBufferBytes) maxBufferBytes = buffer.length;
-            if (typeof position === "number" && position === offset) {
-              positionalLengths.push(length ?? 0);
-            }
-            return originalRead(
-              buffer,
-              bufOffset ?? 0,
-              length ?? buffer.length,
-              position ?? null,
-            );
-          }) as typeof handle.read;
-          return handle;
-        },
-      },
-    });
+    const probe = artifactRangeReads();
+    const provider = new FirmwareVectorTableProvider(probe);
 
     const input = inspectFirmwareVectorTableInputSchema.parse({
       path: fwPath,
@@ -79,8 +53,9 @@ describe("FirmwareVectorTableProvider", () => {
     });
     expect(res.value.vector_table_address).toBe("0x8020080");
     expect(res.value.reset_code_address).toBe("0x8020100");
-    expect(maxBufferBytes).toBeLessThanOrEqual(65536);
-    expect(positionalLengths).toEqual([68]);
+    expect(probe.maxBufferBytes).toBeLessThanOrEqual(65536);
+    expect(probe.reads).toEqual([{ offset, length: 68 }]);
+    expect(probe.handles.map((file) => file.fd)).toEqual([-1]);
   });
 
   it("returns typed resource, integrity, and cancellation failures", async () => {
@@ -210,9 +185,8 @@ describe("FirmwareVectorTableProvider", () => {
     expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
     expect(cancelled.error.cause).toBe(abortReason);
 
-    const shortReadProvider = new FirmwareVectorTableProvider({
-      fileSystem: shortReadAfterStreamFileSystem(),
-    });
+    const fault = artifactRangeReads(0);
+    const shortReadProvider = new FirmwareVectorTableProvider(fault);
     const integrityRes = await shortReadProvider.inspect(
       inspectFirmwareVectorTableInputSchema.parse({
         path: fwPath,
@@ -224,6 +198,8 @@ describe("FirmwareVectorTableProvider", () => {
     );
     await shortReadProvider.close();
     await provider.close();
+    expect(fault.reads).toMatchObject([{ offset: 64 }]);
+    expect(fault.handles.map((file) => file.fd)).toEqual([-1]);
     if (integrityRes.ok) throw new Error("Expected read-coverage failure");
     expect(integrityRes.error).toBeInstanceOf(AnalysisArtifactChangedError);
   });
@@ -235,28 +211,21 @@ describe("FirmwareVectorTableProvider", () => {
     image.writeUInt32LE(0x20010000, 0);
     image.writeUInt32LE(0x08000081, 4);
     await writeFile(fwPath, image);
-    const provider = new FirmwareVectorTableProvider();
-    try {
-      const result = await provider.inspect(
-        inspectFirmwareVectorTableInputSchema.parse({
-          path: fwPath,
-          architecture: "armv7-m",
-          base_address: "0x08000000",
-          svd_xml: `<device>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</device>`,
-        }),
-      );
-      if (
-        result.ok ||
-        !(result.error instanceof AnalysisResourceConstraintError)
-      )
-        throw new Error("expected the XML depth ceiling");
-      expectXmlElementDepthRefusal(
-        result.error,
-        `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
-      );
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new FirmwareVectorTableProvider());
+    const result = await provider.inspect(
+      inspectFirmwareVectorTableInputSchema.parse({
+        path: fwPath,
+        architecture: "armv7-m",
+        base_address: "0x08000000",
+        svd_xml: `<device>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</device>`,
+      }),
+    );
+    if (result.ok || !(result.error instanceof AnalysisResourceConstraintError))
+      throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(
+      result.error,
+      `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
+    );
   });
 
   it("attributes rejected svd_xml, out-of-file vector_table_offset, and address overflow to caller inputs while keeping short images at offset 0 as target failures", async () => {

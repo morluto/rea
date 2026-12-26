@@ -19,7 +19,7 @@ keeps the recorded name. For example, `C:/Debug/decode.obj` and
 For relative names, compare the full `logical_path` before selecting members.
 `Debug/decode.obj` and `Release/decode.obj` extract together into separate
 directories. In contrast, `./Debug/decode.obj` and `Debug/decode.obj`
-collide because REA removes the leading `./`.
+collide because REA removes empty and `.` folder segments.
 
 Symbol tables are counted
 separately, including both Microsoft linker members and the optional Arm64EC
@@ -76,6 +76,10 @@ For example, a member at header offset 8 with name field `#1/12` and size
 The object starts at offset 80 and extraction writes three bytes. The
 alignment byte at offset 83 lies outside the object. The next header starts
 at offset 84.
+
+REA accepts newline and zero alignment bytes. For any other value, it
+reports the first unexpected byte offset and marks coverage `unknown`.
+The member and the next header keep their original boundaries.
 
 ## Extract members with the same name
 

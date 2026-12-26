@@ -1,124 +1,122 @@
 # CLI and Evidence
 
 Use the CLI for a direct inspection or a script. It uses the same application
-workflows and evidence contracts as REA's MCP server. Each CLI invocation is a
-separate process; save results when you want to use them in a later command.
+workflows and evidence contracts as REA's MCP server. Each invocation starts a
+separate process. Use [batch](#run-several-calls-in-one-session) to share a
+session within one invocation. Save results for use in a later process.
 For a pinned, noninteractive workflow with retained reports, see
 [static analysis in GitHub Actions](../ci-analysis.md).
 
 ## Run a command
 
-Use the flag spellings shown by `rea COMMAND --help`. For example,
-`inspect-desktop-application` shows `--max-entries`. Older scripts can still
-use `--max_entries`. Evidence export uses `--evidence_output`.
-
-After [installing REA](installation.md), use `rea`. You can also run a command
-without a global installation:
+After [installing REA](installation.md), run `rea COMMAND --help` for flags
+and arguments. To run a command without a global installation, use the npm
+package runner.
 
 ```bash
 npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
 ```
 
-Use an extracted application directory or an ASAR as the target. The CLI applies the
-agent result budget by default. A large graph can produce a summary with a
-reference to the complete Evidence.
-Without `--provider` or `--snapshot`, `rea analyze PATH` selects this workflow
-for `.asar` files and directories outside recognized Apple bundle layouts.
-To inspect a bundle as JavaScript, use `rea analyze-javascript-application`
-explicitly. See
-[JavaScript artifact reconstruction](../guides/javascript/javascript-artifact-reconstruction.md)
-for results, integrity checks and coverage.
+Use an extracted application directory or ASAR. Without `--provider` or
+`--snapshot`, `rea analyze PATH` selects this workflow for ASARs and
+directories outside recognized Apple bundle layouts. Use the explicit command
+to inspect an Apple bundle as JavaScript. See
+[JavaScript artifact reconstruction](../guides/javascript/javascript-artifact-reconstruction.md).
 
-The complete application Evidence can be hundreds of megabytes for a real
-application. When an agent or a person reads the result, save it to a file and
-project a summary, a module page or one module from the saved Evidence:
+The default result budget can return a summary with a reference to complete
+Evidence. To inspect a large result in several passes, save the complete
+Evidence once and request views of it.
 
 ```bash
 rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
 rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
-The CLI resolves the Evidence file path against the working directory. MCP
-clients pass an absolute path. REA reads and validates the saved record, then
-projects the requested view. The request stays small even for a large graph.
+The CLI resolves relative paths against the working directory. MCP uses
+absolute paths. See [JavaScript application workflows](../guides/javascript/javascript-application-workflows.md)
+for the available views.
 
-For the request argument, `inspect-analysis-view` tries inline JSON before
-opening a file. If the request file has a name that is valid JSON, prefix it
-with `./`. For example, `rea inspect-analysis-view 123` treats `123` as a
-number and rejects it because the request must be an object. Use
-`rea inspect-analysis-view ./123` to read the request from the file.
-To read a file named `-`, use `./-` to avoid selecting standard input.
+For a request argument that accepts inline JSON or a file, use `./123` to
+select a file whose name would parse as JSON. Pass `-` to read one UTF-8 JSON
+document from stdin (up to 8 MiB, without a BOM). Use `./-` for a file literally
+named `-`. File commands reject empty paths and NUL bytes. Use `.` to select
+the working directory where supported.
 
-An argument that accepts inline JSON or a JSON file path also accepts `-`, which
-reads the request from standard input, so a generated request needs no
-temporary file:
+Use the kebab-case flags in command help, such as `--max-rows`. Older
+underscore spellings remain accepted where documented. For an option whose
+help shows `<array>`, repeat the flag for each value. Most commands take the
+next argument as the value even if it looks like a flag.
+[`rea mcp add`](#output-and-exit-status) treats a following flag as a missing
+value. For numeric options whose schema also accepts decimal strings, both
+forms use the same range. Leading zeros are decimal.
 
-```bash
-jq -nc '{source: {kind: "evidence-file", path: "app-evidence.json"}, view: {kind: "summary"}}' | rea inspect-analysis-view -
-```
-
-Standard input is read once as a single UTF-8 JSON document without a
-byte-order mark, and it is limited to 8 MiB. Put a larger request in a file.
-
-Local file inspection commands reject empty paths and NUL bytes before resolving
-relative inputs, auxiliary files or output destinations. An empty string never
-selects the working directory; use an explicit `.` when selecting that directory
-is supported by the command.
-
-Command options use the kebab-case spelling that `rea <command> --help`
-lists, such as `--max-rows`. The camelCase spelling of an option, such as
-`--maxRows`, fails with `PARSE_ERROR` and names the documented flag:
-`Unknown flag: --maxRows. Did you mean --max-rows?` Other unknown flags,
-missing flag values and surplus positional arguments also fail with
-`PARSE_ERROR` before the command runs.
-
-An option shown as `<array>` in help takes one value per flag: repeat the
-flag for each value, as in `--allowed-origins https://example.com
---allowed-origins https://example.org`. A JSON array string counts as one
-value, not several. The word after an option that takes a value is that
-value, even when it is spelled like one of REA's own flags:
-`rea instrument-with-frida spawn ./program --script-file probe.js --argument
---version` passes `--version` to the program.
-
-For a numeric option whose `--schema` also accepts decimal strings, the string
-branch carries the same numeric range as the integer branch, so a client that
-validates raw argv text rejects out-of-range tokens. Leading zeros remain
-decimal: `--row-limit=0001` means one row, while `--row-limit=0` is invalid. A
-lower bound is still published when the option has no upper bound, so only the
-ceiling stays open. Refinements that are not a range, such as requiring a
-power-of-two entropy block size, stay parser-only.
-
-For example, a 334 MB Obsidian application Evidence file yields a summary view
-of about 10 KB. Replace the view with
-`{"kind": "page", "collection": "modules", "offset": 0, "limit": 32}` for a
-module page. See
-[JavaScript application workflows](../guides/javascript/javascript-application-workflows.md) for
-views, feature traces and comparisons that take the same saved Evidence.
-
-Add `--timings` to a command to write one JSON timing record to stderr. For
-example, `rea inspect-elf-notes program --json --timings > result.json` keeps
-stdout as a parseable result and writes
-`{"rea_timings":{"version":1,"command_ms":42}}` to stderr. `command_ms`
-measures CLI command dispatch and result delivery; it is not provider-only or
-analysis-only time. The flag is off by default, and the record omits stages
-that REA did not measure. Root version reporting does not dispatch a command
-and has no command timing record. `rea mcp add --timings` reports the time
-for a registration attempt, including one that fails argument validation.
-Help, version and schema requests do not attempt registration.
-
-Commands such as `analyze-javascript-application` can also write
-`rea_progress` records to stderr. Keep stderr separate from the result and
-read it one line at a time. To extract the timing object with `jq` while
-keeping the original diagnostics:
+Add `--timings` to emit one JSON timing record to stderr while keeping
+stdout parseable. A command such as `analyze-javascript-application` can
+also emit progress records to stderr.
 
 ```bash
 rea analyze-javascript-application /absolute/path/to/app --json --timings > result.json 2> diagnostics.log
 jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
 ```
 
+`command_ms` measures dispatch and result delivery. Unmeasured stages are
+omitted. Version-only reporting does not dispatch a command.
+
+## Run several calls in one session
+
+Use `rea batch` when several queries need the same open file or earlier Evidence.
+A single inspection usually starts faster as a direct CLI command. Batch loads
+the local tool registry once, then runs the calls in order. It opens no network
+listener.
+
+Save this array as `calls.json` to list unresolved questions and view the current
+session.
+
+```json
+[
+  { "id": "questions", "tool": "list_unknowns", "arguments": {} },
+  { "id": "session", "tool": "binary_session", "arguments": {} }
+]
+```
+
+```sh
+rea batch calls.json
+rea batch - --out results < calls.json
+```
+
+Use tool names and argument objects from the MCP contracts. The input is one
+JSON array, including when `-` reads stdin. For more than 8 MiB, use a file.
+Each ID must be a unique nonempty string or safe integer. The CLI checks the
+list structure and destination names before starting the session. Individual
+tools validate their own arguments when called.
+
+- `--target PATH` adds an initial `open_binary` call with the reserved ID
+  `batch-open`. Use `--provider ID` to choose a provider. Use `--snapshot PATH`
+  to save the [analysis snapshot](#save-and-reuse-analysis-snapshots) before
+  closing. Pick a new filename in an existing directory or in the directory
+  created by `--out`. Use a different name from every call result.
+- Stdout uses JSONL by default. `--jsonl` and `--format jsonl` make that choice
+  explicit. Each line carries `id`, `tool`, `status` and `duration_ms`. A successful
+  call includes its structured `result` once, plus any `_meta` and supplementary
+  `content`. A tool failure preserves the tool response under `result`. A request
+  failure carries `error`. Batch failures use `id: null` and `tool: "batch"`.
+- `--out DIR` writes one `<id>.json` file per call and never overwrites a file.
+  Use distinct portable filenames, even after ignoring case. Batch failures
+  still go to stdout. Remove other output controls such as `--json` and
+  `--filter-output`. To narrow the answer, select the appropriate arguments on
+  each call.
+- If you interrupt the batch with `SIGINT` or `SIGTERM`, check stderr for the
+  cancellation record. REA stops writing to stdout, which may end with a
+  partial line. Keep the complete records you already received.
+- The first failed call stops the batch unless you pass `--continue`. Either
+  way, a failure gives a nonzero exit status. `--timeout-ms N` limits each
+  request. The CLI waits for its handler to finish cleanup before moving on.
+  Check earlier records and any `published_path` before retrying a write.
+
 ## JSON Lines record output
 
-Use `--format jsonl` to consume row-oriented results one record per line:
+Use `--format jsonl` to write a collection one record per line. This example
+exports up to 32 observation identities and their provenance.
 
 ```bash
 cat > observations-view.json <<'JSON'
@@ -127,27 +125,22 @@ JSON
 rea inspect-analysis-view observations-view.json --format jsonl > observations.jsonl
 ```
 
-This request selects up to 32 observation identities and their provenance,
-without observation property values.
+REA accepts a top-level array or a single `rows`, `items`, `records`, or
+`occurrences` array in an object, under `page`, or inside Evidence's
+`normalized_result`. If several collections exist, select one with a filter
+such as `--filter-output normalized_result.rows`. Scalars, arbitrary nested
+arrays, and columnar results are
+refused with `invalid_request` (`invalid_input`) before writing rows.
+Use `--format json` for a complete report or scalar.
 
-This changes JSONL object-collection framing. Scripts that need one complete
-report or a scalar field should use `--format json`. For a full application
-graph, first project a supported analysis view rather than selecting an
-arbitrary nested graph array.
+For `compare-artifacts`, JSON Lines emits one record per change from
+`normalized_result.changes`. Use `--filter-output 'normalized_result.changes[0,20]'`
+to export the first 20 changes. The final metadata record preserves the
+comparison summary and Evidence references, even when there are no changes.
 
-A top-level array emits its elements in source order. An object must have one
-clear `rows`, `items`, `records`, or `occurrences` array, directly or under
-`page`. Evidence uses the same boundaries inside `normalized_result`.
-Any other selection is refused before a record is written, including an
-arbitrary report, a scalar, a nested array elsewhere, and a columnar object such
-as the `inspect-sqlite-database --table` `normalized_result.rows`
-(`{columns, values}`). The refusal is the caller error `invalid_request`
-(`invalid_input`) and names the selection and its observed shape; the analysis
-itself succeeded, so use `--format json` for the complete document. If several
-collections exist, select one with `--filter-output`, for example
-`normalized_result.rows` for an analysis view.
-
-Object collections finish with a control record:
+A top-level array emits its elements in order, with no metadata. An object
+collection ends with a metadata record, even if empty. Here is an abbreviated
+record.
 
 ```json
 {
@@ -159,82 +152,37 @@ Object collections finish with a control record:
     "source": 10,
     "filter": "normalized_result.rows[0,2]"
   },
-  "context": {
-    "evidence_id": "ev_…",
-    "normalized_result": {
-      "coverage": {
-        "status": "page",
-        "examined": 10,
-        "total": 100,
-        "next_offset": 10,
-        "exhausted": false
-      }
-    }
-  }
+  "context": { "evidence_id": "ev_…" }
 }
 ```
 
-This abbreviated example illustrates framing. The actual `context` preserves
-all non-row fields, including Evidence subject, provider, authority, confidence,
-locations, links, limitations, parent/view digests, pagination and coverage.
-With `--full-output`, it also retains the command envelope and its metadata.
-A data filter selects row fields/slices while this context remains available;
-excluded peer record collections and unselected Evidence `raw_result` are not
-restored. An explicitly selected `raw_result` remains selected. Retain the
-original Evidence for complete observations.
+`context` keeps the non-row fields, including Evidence provenance, limitations,
+coverage and pagination. With `--full-output`, it also keeps the command
+envelope. A row filter does not restore excluded collections or an unselected
+`raw_result`. Keep the original Evidence for complete observations.
+`records.emitted` and `records.source` count output rows and source rows.
+Use coverage fields to assess how much of the target was analyzed.
 
-`records.emitted` and `records.source` count the selected output and its source
-array; they do not assert analysis completeness. Source coverage and unknowns
-retain their original meaning. Existing row identities and indices remain
-unchanged unless your field selection excludes them. Empty object collections
-still emit metadata; an empty top-level array emits no lines. Bare top-level
-arrays have no synthetic coverage record.
+Command and output-validation failures emit a `jsonl/v1` record of type
+`error` with `ok: false` and the original diagnostic as `result`. Top-level
+`$rea` is reserved and collisions are refused. A nonzero exit or a missing
+metadata record for an object collection means the export may be incomplete.
 
-Command and output-validation failures emit `{"$rea":"jsonl/v1","type":"error","ok":false,"result":…}`
-and retain the original diagnostic payload. The command owner reports failure
-status; error-shaped caller data remains ordinary data. `$rea` is reserved
-at the top level of a data record, so control records are unambiguous; collisions
-are refused before rows are written. Nested `$rea` values are ordinary data.
-A missing final metadata record or nonzero exit can indicate an interrupted
-export; do not treat already emitted rows as a complete result.
-
-`--token-count` estimates this exact representation, including metadata, one
-line at a time. Errors remain error records even with token counting enabled.
-Token windows cannot preserve JSON Lines and are rejected. JSON encoding and
-stdout writes are incremental, including large escaped strings; this is output
-streaming over a completed result, not incremental analysis. The analysis still
-needs its normal resources. A single record must fit the runtime string limit
-for token estimation; remove `--token-count` to stream a larger record.
-
-Standalone version and MCP doctor diagnostics remain single JSON documents
-in JSON Lines mode. MCP application results and Evidence contracts are unchanged.
+`--token-count` estimates the emitted lines, including metadata. If one record
+exceeds the runtime string limit, retry without token counting. Token windows
+are unavailable in JSONL. REA streams output once analysis has completed.
+Standalone version and MCP doctor diagnostics remain single JSON documents.
 
 ## Shell completion
 
-The CLI includes optional shell completion. Run `rea completions --help` to
-see the available shells and their setup commands. For Bash, load the hook
-into the current shell:
+Run `rea completions --help` for the supported shells. For Bash, load the
+hook in your current shell.
 
 ```bash
 eval "$(rea completions bash)"
 ```
 
-If Bash loads the hook but `rea mcp d` followed by Tab does not suggest
-`doctor`, check both the registration and the command it calls.
-
-```bash
-complete -p rea
-type -a rea
-```
-
-An alias alone can generate the hook, but the hook invokes the quoted
-command `'rea'` on each completion request. Bash skips alias expansion
-there. Make the `rea` executable available on `PATH` or use a Bash
-function named `rea` that forwards `"$@"` to the same launcher. If an
-alias and an executable coexist, check that they run the same version.
-
-For zsh, initialize completion before loading the hook. If your shell already
-runs `compinit`, place the hook after that existing initialization:
+For zsh, load the hook after `compinit`.
 
 ```zsh
 autoload -Uz compinit
@@ -242,21 +190,14 @@ compinit
 eval "$(rea completions zsh)"
 ```
 
-The Bash hook supports macOS system Bash 3.2. It uses optional completion
-features when the shell provides them and falls back to portable registration.
-Completion includes standard global options and the active command's options;
-`rea mcp ` offers only `add` and `doctor`. Output-option values remain data when
-resolving the command scope.
+If Tab does not complete REA commands in Bash, run `complete -p rea` and
+`type -a rea`. The hook needs an executable on `PATH` or a Bash function
+named `rea` that forwards its arguments. If you also use an alias, make sure
+both launch the same version.
 
-For future interactive non-login Bash sessions, add the command to
-`~/.bashrc`. Interactive login Bash sessions read the first available file in
-`~/.bash_profile`, `~/.bash_login`, and `~/.profile`; add the command to the
-file your shell reads, or have that file source `~/.bashrc`. Remove the command
-from the startup file to stop loading completion, and run `complete -r rea` to
-remove the registration from the current shell. These are manual, opt-in
-steps.
-Completion is a discovery aid; use `rea COMMAND --help` to confirm the
-available options and subcommands.
+To keep completion in future shells, add the hook to your shell's startup
+file. In Bash, `complete -r rea` removes the current registration. Use
+`rea COMMAND --help` to confirm available options.
 
 ## Managed assemblies (.NET)
 
@@ -1211,140 +1152,63 @@ entry keep stdio.
 
 ## Serve an environment manifest
 
-`rea environment-serve <manifest.json> --evidence <capture.json>
-[--replay-only] [--host H] [--port N]` serves an environment manifest
-projected by `inspect-analysis-view` as an agent environment: an MCP server at
-`/mcp`, the environment card at `/.well-known/agent-env.json`, and a
-`/agentenv` data plane. The manifest's `parent_evidence_id` must equal the
-evidence file's `evidence_id`; otherwise the command refuses with
-`invalid_request` before binding. Before binding it derives the
-`environment-state` view of the capture with the manifest's `template_rules`,
-as `inspect-analysis-view` would, and serves from it: read tools whose views
-are state-backed answer from a live state, write tools are served only where
-the capture's later reads confirmed their effect, and
-`/agentenv` serves `data/reset`, `data/add` and `data/get`. When the state
-cannot be derived, or its catalog exceeds the discovery reservation, it logs a
-warning with the error code and message and serves replay; `--replay-only` serves replay without deriving. In replay every
-manifest tool replays the retained capture records it cites and `/agentenv`
-answers every method with JSON-RPC `-32601`. The stopped document's `state`
-member is `{"served": true, "evidence_id": …}`,
-`{"served": false, "reason": "replay-only"}` or
-`{"served": false, "reason": "unavailable", "code": …, "message": …}`; see
-[serve from the state](../agent-environments.md#serve-from-the-state).
-
 ```sh
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
 
-`--host` and `--port` resolve like `rea mcp --http`: flags, then `MCP_HOST` and
-`MCP_PORT`, then `127.0.0.1` and an ephemeral port. A non-loopback bind requires
-`MCP_ALLOWED_HOSTS` with the same hostname rules and Host/Origin gates as above.
-`environment-serve` uses this environment setting; `--allowed-hosts` belongs to
-`rea mcp --http`. For example:
+Use the Evidence file named by the manifest's `parent_evidence_id`. REA
+validates the pair before listening. It serves MCP at `/mcp`, a card at
+`/.well-known/agent-env.json`, and the data plane at `/agentenv`. It serves
+from derived state when available and falls back to replay with a warning.
+Use `--replay-only` to select replay. See
+[serve a manifest](../agent-environments.md#serve-a-manifest) and
+[state-backed serving](../agent-environments.md#serve-from-the-state).
 
-```sh
-MCP_ALLOWED_HOSTS=127.0.0.1,rea.lan rea environment-serve manifest.json --evidence capture.json --host 0.0.0.0
-```
-
-`ENVIRONMENT_NAME` renames
-the served environment; set but blank, it is refused as `configuration_invalid`
-like a blank `MCP_HOST`. The admitted client URL is written to stderr as one JSON log line
-(`"msg":"MCP transport listening"`). See
-[agent environments](../agent-environments.md) for what the state and replay
-return and do not establish.
+The default address is loopback with an ephemeral port. `--host` and
+`--port` override `MCP_HOST` and `MCP_PORT`. A non-loopback bind requires
+`MCP_ALLOWED_HOSTS`. Set `ENVIRONMENT_NAME` to rename the environment.
+Read the listening URL from the JSON log on stderr.
 
 ## Build an environment bundle
-
-`rea environment-build <capture> [dir] [--name <name>] [--template-rule <rule> ...]
-[--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>] [--dry-run]` builds the bundle
-`environment-export` writes from one recorded capture: a `.har` file, which it
-inspects as `inspect-web-network-capture` does, or capture Evidence JSON from
-`inspect-web-network-capture` (HAR) or `capture-browser-scenario`. It projects
-the environment manifest from the in-memory Evidence with the opt-in rules
-`after-uid-literal`, `opaque-token`, `sibling-variance` and `prefix-variance`
-unless `--template-rule` or `--format-rules-only` selects others, prepares the
-state, and writes the bundle; every file is byte-identical to the three-step
-path's when that path lists the same rules in the views' order and exports
-under the build's name. A loopback or IP-literal capture is named after its file unless `--name`
-is given. It prints one JSON report: the capture and manifest identities, the
-state, a `coverage` summary of which tools answer from the state, which replay
-and why each write is withheld with a hint, the files, warnings and the next
-command. `--dry-run` writes nothing and may omit the directory.
 
 ```sh
 rea environment-build grafana.har ./grafana --json
 ```
 
-See [agent environments](../agent-environments.md#build-a-bundle-in-one-step)
-for the report, the hints and what the bundle ships.
+Provide a HAR file or saved capture Evidence. REA derives the manifest and
+state and exports the bundle in one command. Use `--dry-run` to preview
+without writing. See the
+[bundle workflow](../agent-environments.md#build-a-bundle-in-one-step) for
+template rules, `--max-projection-bytes`, and the coverage report.
 
 ## Export an environment bundle
-
-`rea environment-export <manifest.json> --evidence <capture.json> <dir>
-[--package-tarball <path>] [--name <override>]` writes the same manifest and
-capture pair as a bundle folder the agentenv framework runs with
-`agent-env run <dir>`. It reads each file once, authenticates and cross-checks
-the pair with the same checks as `environment-serve`, checks the bundle name,
-then prepares the state under that name as the bundle's server will at startup
-to predict what the bundle serves (replay when the state is unavailable),
-copies the bytes it authenticated, refuses to write into a directory that
-exists and is not empty, and never overwrites a file.
 
 ```sh
 rea environment-export manifest.json --evidence capture.json ./grafana-example --json
 ```
 
-The folder holds a `README.md` with the bundle's provenance, an env folder
-`envs/<name>/` with a `Dockerfile` that installs this exact `rea-agents`
-version and serves the copied `manifest.json` and `evidence.json` (written
-with mode `0600` on POSIX; Windows retains inherited ACLs) with
-`environment-serve` (from the state by default), a Python verifier under
-`artifacts/check_<name>/` that checks the served tool count and one served
-answer, and the smoke task `tasks/smoke.json`. `--package-tarball` copies a packed `rea-agents`
-tarball into the env folder and installs it instead of the registry package,
-which is how the hosted lane proves a checkout rather than a release. `--name`
-replaces the manifest's kebab-case name as the env folder and env id; a device
-name Windows reserves (`con`, `nul`, `com1` and the like) is refused. The
-command prints one JSON document listing the written files with their sizes,
-the pinned package source, the served `tool_count`, and `state` in the shape
-of the serve command's stopped document. See
-[agent environments](../agent-environments.md#export-a-bundle) for the folder
-layout and what the smoke task checks.
+Export a previously derived manifest and its matching capture. Use a new or
+empty output directory. The report lists files, the pinned package source,
+and whether the bundle will serve from state. The
+[export guide](../agent-environments.md#export-a-bundle) explains the layout,
+`--package-tarball`, and the smoke task.
 
-`rea environment-export` prints the written files and exits `0` on success.
-Input-pair refusals, an occupied destination, a missing package tarball, and
-invalid labels fail before writing output. Host permission failures identify
-whether reading or writing was denied and retain the affected path.
-
-A failure during writing, before the bundle is published, attempts to remove
-the partial folder. When that removal is verified the destination can be
-retried; when it cannot be verified the error reports the incomplete cleanup,
-and the destination must be inspected before retrying because a non-empty
-destination is refused. When one file caused the failure, the diagnostic
-names that file. A folder-sync failure can report only its cause.
-
-If `details.partial_observation.kind` is `environment-bundle-publication`, the
-bundle was already published. Its `directory` and `files` record the committed
-output, even when a later identity check or cleanup failed. Inspect that bundle
-and resolve the reported failure before using or replacing it; the receipt is
-not an instruction to delete published output. Cleanup resources remain a
-separate obligation.
+If an error includes
+`details.partial_observation.kind: "environment-bundle-publication"`, inspect
+the published output at the reported `directory` before retrying. Resolve
+any reported cleanup first.
 
 ## Compare an environment with its application
-
-`rea environment-compare <manifest.json> --evidence <capture.json> --probe <probe.json> [--probe <probe.json> ...]`
-compares the environment the pair serves with probe captures of the application it came from. Each probe is capture
-Evidence of one call sequence recorded against the application after a reset; the environment's state is reset before
-each probe, every request to the application's origin is answered as the served environment answers it, and the
-answer is compared with the application's after ids are mapped and clocks and generated values are normalised. The command reads files only and
-makes no network call. It prints the report and exits `0`, or prints a structured `invalid_request` error and exits `1`
-for the same pair refusals as `environment-serve`, a probe that is not capture Evidence, or a browser probe captured
-without response bodies, or without the request bodies its writes need. See
-[agent environments](../agent-environments.md#measure-fidelity-against-the-application) for the report.
 
 ```sh
 rea environment-compare manifest.json --evidence capture.json --probe probe.json --json
 ```
+
+Compare the environment with saved probes of its source application. Repeat
+`--probe` for each capture. The comparison reads local files and needs the
+response bodies, plus request bodies for any writes. See
+[fidelity checks](../agent-environments.md#measure-fidelity-against-the-application)
+for probe preparation and report interpretation.
 
 ## Report version and runtime
 
@@ -1408,7 +1272,8 @@ that accept no positionals. Use `rea <command> --help` for the declared argument
 shape; a final variadic argument continues to accept multiple values.
 `rea mcp add` accepts options only and rejects unknown options before reading or
 backing up client settings or starting registration. Its `--agent` and
-`--command`/`-c` options accept spaced and equals forms. Values must be nonempty; a following flag does not satisfy a spaced option's
+`--command`/`-c` options accept spaced and equals forms. Values must be nonempty.
+If another flag follows a spaced option, registration stops and reports the
 missing value.
 
 For the registration schema, run `rea mcp add --schema --format json`.
@@ -1505,9 +1370,12 @@ Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
 missing value fails with `MISSING_OUTPUT_VALUE` before the command runs.
-Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE`
-before command execution. These errors use YAML or JSONL when selected and
-JSON otherwise.
+Commands using the shared output parser report `INVALID_OUTPUT_VALUE` for
+malformed format values and invalid token bounds before execution. These errors
+use YAML or JSONL when selected and JSON otherwise.
+
+`mcp doctor` reports `VALIDATION_ERROR` for an invalid `--format` value. A
+missing format value reports `MISSING_OUTPUT_VALUE`.
 
 Use `--format json` for a complete report from `mcp add`, `config --set`,
 `config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
@@ -1549,7 +1417,9 @@ Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired
-surrogates for the same UTF-8 reason. Use JSON or YAML to retain those values.
+surrogates for the same UTF-8 reason. These checks also apply to `--token-count`
+after `--filter-output` selects the fields to count. Use JSON or YAML to retain
+those values.
 An authored replacement character and valid supplementary characters are not
 treated as malformed.
 
@@ -1567,9 +1437,13 @@ rea inspect-analysis-view request.json --format csv \
 
 The first line is a REA metadata record,
 `# rea-delimited-v1 <JSON>`. It carries the selected path, view request, limitations and unknowns,
-coverage, source coverage and completeness, command, and duration. A metadata
-value of `null` means that the selected row collection did not provide that
-fact; it does not mean complete coverage. For example, when exporting
+coverage, source coverage and completeness, command, and duration. When the
+selected array occurs inside this metadata, its position is set to `null`
+so the rows appear only in the table. For example, selecting
+`normalized_result.source_coverage.issues` with `--columns code` leaves
+`source_coverage.issues` set to `null` and keeps the other coverage fields.
+A `null` value can also mean the result did not provide that fact. It does not
+establish complete coverage. When exporting
 `guidance` matches, check `pagination.has_more` and pass
 `pagination.next_cursor` to `--cursor` with the same query to continue.
 `pagination.total_matches` counts matches across all pages.
@@ -1602,6 +1476,11 @@ result already contains the exact key with that leading whitespace, that key
 takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
+
+Filtering applies to command schemas and structured `--llms` and `--llms-full`
+manifests before token counting or slicing. For example,
+`rea config --schema --json --filter-output options.type` prints
+`{"options":{"type":"object"}}`. The Markdown command index stays intact.
 
 Check key presence separately from the command's exit status. For example:
 

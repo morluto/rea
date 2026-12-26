@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { expect, it } from "vitest";
@@ -105,23 +106,14 @@ it("keeps the primary CLI failure when close throws an untyped error", async () 
       },
     },
   );
-  let stdout = "";
-  await cli.serve(
-    [
-      "inspect-packet-capture",
-      "recording.pcap",
-      "--fields",
-      "ip.addr",
-      "--format",
-      "json",
-    ],
-    {
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "inspect-packet-capture",
+    "recording.pcap",
+    "--fields",
+    "ip.addr",
+    "--format",
+    "json",
+  ]);
   expect(JSON.parse(stdout)).toMatchObject({
     code: "cleanup_incomplete",
     message: "The selected capture input was rejected.",
@@ -154,23 +146,14 @@ it("closes the service and retains an unexpected producer rejection", async () =
       },
     },
   );
-  let stdout = "";
-  await cli.serve(
-    [
-      "inspect-packet-capture",
-      "recording.pcap",
-      "--fields",
-      "ip.addr",
-      "--format",
-      "json",
-    ],
-    {
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "inspect-packet-capture",
+    "recording.pcap",
+    "--fields",
+    "ip.addr",
+    "--format",
+    "json",
+  ]);
   expect(closed).toBe(true);
   expect(JSON.parse(stdout)).toMatchObject({
     code: "cleanup_incomplete",
@@ -210,13 +193,7 @@ const rejectBeforeService = async (
       close: async () => {},
     },
   );
-  let stdout = "";
-  await cli.serve(args, {
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => {},
-  });
+  const { stdout } = await serveInProcessCli(cli, args);
   expect(called).toBe(false);
   return stdout;
 };

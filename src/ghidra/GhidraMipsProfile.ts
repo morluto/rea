@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import {
   isRecordlessLegacyMipsExecHeader,
@@ -36,6 +37,7 @@ const MIPS_FP_ABI_FPXX = 5;
 const MIPS_ET_REL = 1;
 const MIPS_ET_EXEC = 2;
 const MIPS_ET_DYN = 3;
+const MIPS_RECORDLESS_ALLOWED_FLAGS = EF_MIPS_ARCH | 0x9f;
 const DECLARED_O32_OPTIONS = EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC;
 
 const unsupportedRecordlessO32Options = (flags: number): number =>
@@ -238,7 +240,13 @@ export const ghidraMipsUnsupportedReason = (
       return "EF_MIPS_32BITMODE declares code for a 64-bit processor in 32-bit mode; it is outside the recordless MIPS32 admission.";
     if ((metadata.flags & EF_MIPS_ABI_ON32) !== 0)
       return "EF_MIPS_ABI_ON32 declares the n32 ABI; recordless headers carrying it are outside the recordless legacy admission.";
-    if (hasLegacyMipsHeaderShape(target)) return null;
+    if (hasLegacyMipsHeaderShape(target)) {
+      const unsupportedFlags =
+        (metadata.flags & ~MIPS_RECORDLESS_ALLOWED_FLAGS) >>> 0;
+      return unsupportedFlags === 0
+        ? null
+        : `The recordless MIPS ELF header carries unsupported e_flags bits (0x${unsupportedFlags.toString(16)}).`;
+    }
     if (metadata.type !== MIPS_ET_EXEC)
       return "The inferred-o32 legacy admission covers ET_EXEC firmware images only. A recordless relocatable object needs an explicit o32 header and a supported GNU floating-point ABI declaration.";
     return [
@@ -262,6 +270,8 @@ export const ghidraMipsUnsupportedReason = (
     unsupportedRecordlessO32Options(metadata.flags) !== 0
   )
     return "For declared-o32 MIPS32 executables, only the NOREORDER, PIC and CPIC header options are supported.";
+  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
+  if (incomplete !== null) return incomplete;
   if (shared) {
     if ((metadata.flags & EF_MIPS_ABI_ON32) !== 0)
       return "EF_MIPS_ABI_ON32 declares an unverified ABI for the MIPS16 shared-image lane.";
@@ -286,8 +296,6 @@ export const ghidraMipsUnsupportedReason = (
     if (load.prelinkBase !== null)
       return "This MIPS32 shared image ends with a prelink trailer, which Ghidra prefers over its PT_LOAD link base; prelinked placement requires separate verification.";
   }
-  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
-  if (incomplete !== null) return incomplete;
   const abi = metadata.abiFlags;
   if (declaredMips32Exec)
     return abi === null
@@ -492,6 +500,34 @@ export const ghidraMipsElfImageBaseCommitment = (
     ? undefined
     : { offset: `0x${imageBase}`, selection: "elf-link-base" };
 };
+
+const importsMipsLanguage = (
+  target: BinaryTarget,
+  languageId: unknown,
+): boolean =>
+  languageId === "auto-from-header"
+    ? target.architecture === "mips"
+    : typeof languageId === "string" && /^(?:MIPS|Allegrex):/u.test(languageId);
+
+export const ghidraMipsAnalysisThreads = (
+  target: BinaryTarget,
+  freshImport: {
+    readonly platform: NodeJS.Platform;
+    readonly languageId: unknown;
+  },
+  analyzerOptions: readonly GhidraAnalyzerOption[] = [],
+): 1 | undefined =>
+  freshImport.platform !== "win32" &&
+  importsMipsLanguage(target, freshImport.languageId) &&
+  !analyzerOptions.some(
+    ({ analyzer, option, value }) =>
+      analyzer === "MIPS Constant Reference Analyzer" &&
+      option === "Max Threads" &&
+      typeof value === "number" &&
+      value > 1,
+  )
+    ? 1
+    : undefined;
 
 export const ghidraMipsProfileParameters = (
   target: BinaryTarget,

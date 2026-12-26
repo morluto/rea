@@ -25,6 +25,7 @@ import {
   webNetworkCaptureSchema,
 } from "../../../src/domain/webNetworkCapture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createSharedMcpSession } from "../../support/mcp/sharedMcpSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { protobufFrame } from "../../fixtures/protobufCapture.js";
@@ -46,8 +47,11 @@ const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
-const connectSazMcp = () =>
-  connectLocalToolsMcp({}, undefined, {}, schemaValidation);
+const sazMcp = createSharedMcpSession((registerCleanup) =>
+  connectLocalToolsMcp({}, registerCleanup, {}, schemaValidation),
+);
+afterAll(() => sazMcp.close());
+const connectSazMcp = () => sazMcp.session.call();
 
 const compressedBody = gzipSync(Buffer.from("stored compressed body"));
 const members = (): [string, Buffer][] => [
@@ -1067,6 +1071,8 @@ it.each([
       ["raw/8_c.txt", Buffer.from("GET /a HTTP/1.1\r\n\r\n")],
       ["raw/9_c.txt", Buffer.from("GET /b HTTP/1.1\r\n\r\n")],
     ];
+  if (variant === "expanded-limit")
+    entries.push(["raw/8_c.txt", Buffer.alloc(33 * 1024 * 1024, 0x61)]);
   let bytes = await archive(
     entries,
     variant === "encrypted" ? "fixture-password" : undefined,
@@ -1082,15 +1088,11 @@ it.each([
     expect(offset).toBeGreaterThan(0);
     bytes[offset + 9] = 0x35;
   }
-  if (variant === "expanded-limit") {
-    const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
-    bytes.writeUInt32LE(33 * 1024 * 1024, central + 24);
-  }
   const path = await fixture(bytes);
   const result = await cliResponse(path, ["--record", "0"]);
   expect(result.ok, result.stdout).toBe(false);
   const failure = JSON.parse(result.stdout);
-  expect(failure.category).toBe(
+  expect(failure.category, result.stdout).toBe(
     ["encrypted", "unknown-member", "dtd"].includes(variant)
       ? "unsupported_provider"
       : "invalid_input",

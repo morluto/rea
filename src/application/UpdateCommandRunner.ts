@@ -139,11 +139,13 @@ const runUpdateProcess = async (
         return commandFailure(
           failure.kind === "interrupted"
             ? "Update command PATH lookup interrupted before launch."
-            : failure.kind === "inspection"
-              ? `Update command PATH candidate could not be inspected: ${failure.path} (${failure.code ?? "unknown"}).`
-              : failure.kind === "invalid_extension"
-                ? `Invalid Windows PATHEXT extension: ${failure.extension}`
-                : `Update executable was not found on the selected Windows PATH/PATHEXT: ${executable}`,
+            : failure.kind === "store_alias"
+              ? `Update executable was found only as a Microsoft Store app execution alias: ${failure.path}. Install a non-Store version or use the full path to a non-Store executable.`
+              : failure.kind === "inspection"
+                ? `Update command PATH candidate could not be inspected: ${failure.path} (${failure.code ?? "unknown"}).`
+                : failure.kind === "invalid_extension"
+                  ? `Invalid Windows PATHEXT extension: ${failure.extension}`
+                  : `Update executable was not found on the selected Windows PATH/PATHEXT: ${executable}`,
           failure.kind === "interrupted" ? "execution" : "launch",
         );
       }

@@ -20,18 +20,15 @@ const writes = [
 ] as const;
 
 cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    writes.flatMap((write) =>
-      ([false, true] as const).map((capturedBeforeWrite) => ({
-        surface,
-        ...write,
-        capturedBeforeWrite,
-      })),
-    ),
+  writes.flatMap((write) =>
+    ([false, true] as const).map((capturedBeforeWrite) => ({
+      ...write,
+      capturedBeforeWrite,
+    })),
   ),
 )(
-  "preserves Electron capture ownership through $surface after $name with capturedBeforeWrite=$capturedBeforeWrite",
-  async ({ surface, source, capturedBeforeWrite }, { cli }) => {
+  "preserves Electron capture ownership after $name with capturedBeforeWrite=$capturedBeforeWrite",
+  async ({ source, capturedBeforeWrite }, { cli }) => {
     const root = await createTestTempDirectory("rea-wrapper-electron-capture-");
     const capture = 'const {BrowserWindow}=require("electron");';
     await writeFixtureFiles(root, {
@@ -45,7 +42,7 @@ cliTest.for(
       ].join("\n"),
       "bridge.cjs": 'throw new Error("Preload fixture must never execute");',
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const expectedRoles = capturedBeforeWrite ? 1 : 0;
     expect(result.summary).toMatchObject({

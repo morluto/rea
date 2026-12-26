@@ -4,13 +4,16 @@ import {
   ArtifactReaderFailure,
   projectStableArtifactFailure,
   projectSelectedArtifactFileFailure,
+  selectedFileRequirement,
   stableArtifactInputOptions,
   readerIntegrityFailure,
   type ArtifactResourceScope,
   readStableArtifact,
 } from "../resources/index.js";
 import {
-  ANDROID_MAPPING_LIMITS,
+  androidMappingLimit,
+  resolveAndroidMappingLimits,
+  type AndroidMappingLimits,
   type AndroidMappingSource,
 } from "../domain/android/androidMapping.js";
 import { parseProguardMapping } from "../domain/android/proguardMapping.js";
@@ -23,8 +26,6 @@ import {
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import type { LimitRef } from "../domain/parseFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
@@ -41,6 +42,7 @@ interface MappingRead {
   readonly operation: string;
   readonly signal: AbortSignal;
   readonly deadline: AndroidMappingReadDeadline | undefined;
+  readonly limits: AndroidMappingLimits;
 }
 
 const mappingInterruption = (
@@ -65,23 +67,6 @@ const invalidMapping = (
     { path: ["mapping_path"], reason, message },
   ]);
 
-const mappingCapacityAllowance = (limit: LimitRef) =>
-  limit.name === "projection"
-    ? fixedAllowanceOptions(
-        "The Android mapping projection allowance",
-        "parser",
-        {
-          limit: limit.maximum,
-          unit: "bytes",
-          narrowing: "Select a mapping with a smaller per-class projection.",
-        },
-      )
-    : fixedAllowanceOptions("The Android mapping index allowance", "parser", {
-        limit: limit.maximum,
-        unit: "bytes",
-        narrowing: "Select a smaller mapping index.",
-      });
-
 const readFailurePrimary = (
   cause: unknown,
   read: MappingRead,
@@ -100,18 +85,14 @@ const readFailurePrimary = (
       read.operation,
       "file-size",
       owned.message,
-      { maximum_bytes: ANDROID_MAPPING_LIMITS.fileBytes },
+      { maximum_bytes: read.limits.file_bytes },
       {
         cause: owned,
-        ...fixedAllowanceOptions(
-          "The Android mapping file byte allowance",
-          "input",
-          {
-            limit: ANDROID_MAPPING_LIMITS.fileBytes,
-            unit: "bytes",
-            narrowing:
-              "Select a mapping file within the fixed mapping byte limit.",
-          },
+        retryable: false,
+        limit: androidMappingLimit(
+          "mapping_limits.file_bytes",
+          read.limits.file_bytes,
+          selectedFileRequirement(owned).required_value,
         ),
       },
     );
@@ -166,32 +147,40 @@ const readFailure = (cause: unknown, read: MappingRead): AnalysisError => {
   );
 };
 
+export interface AndroidMappingReadOptions {
+  readonly limits?: AndroidMappingLimits | undefined;
+  readonly cached?: AndroidMappingSource | undefined;
+  readonly deadline?: AndroidMappingReadDeadline | undefined;
+}
+
 export const readAndroidMapping = async (
   path: string,
   operation: string,
   resources: ArtifactResourceScope,
   signal: AbortSignal,
-  cached?: AndroidMappingSource,
-  deadline?: AndroidMappingReadDeadline,
+  {
+    limits = resolveAndroidMappingLimits(),
+    cached,
+    deadline,
+  }: AndroidMappingReadOptions = {},
 ): Promise<Result<AndroidMappingSource, AnalysisError>> => {
-  const read = { path, operation, signal, deadline };
+  const read = { path, operation, signal, deadline, limits };
   let snapshot: Awaited<ReturnType<typeof readStableArtifact>>;
   try {
     snapshot = await resources.run(() =>
-      readStableArtifact(
-        path,
-        ANDROID_MAPPING_LIMITS.fileBytes,
-        signal,
-        undefined,
-        resources,
-      ),
+      readStableArtifact(path, limits.file_bytes, signal, undefined, resources),
     );
   } catch (cause: unknown) {
     return err(readFailure(cause, read));
   }
   const file = { path, sha256: snapshot.sha256, bytes: snapshot.bytes.length };
-  if (cached?.file.sha256 === file.sha256 && cached.file.bytes === file.bytes)
-    return ok({ file, mapping: cached.mapping });
+  if (
+    cached?.file.sha256 === file.sha256 &&
+    cached.file.bytes === file.bytes &&
+    cached.limits.index_bytes === limits.index_bytes &&
+    cached.limits.projection_bytes === limits.projection_bytes
+  )
+    return ok({ file, mapping: cached.mapping, limits });
   const malformed = (message: string) =>
     err(
       invalidMapping(read, "invalid_format", message, {
@@ -204,7 +193,10 @@ export const readAndroidMapping = async (
   } catch {
     return malformed(`Mapping file is not valid UTF-8: ${path}`);
   }
-  const mapping = parseProguardMapping(text, ANDROID_MAPPING_LIMITS);
+  const mapping = parseProguardMapping(text, {
+    indexBytes: limits.index_bytes,
+    projectionBytes: limits.projection_bytes,
+  });
   if (!mapping.ok) {
     if (mapping.error.kind === "capacity") {
       const { cause, line } = mapping.error;
@@ -218,12 +210,18 @@ export const readAndroidMapping = async (
           {
             cause,
             diagnostics: { mapping_path: path, mapping_sha256: file.sha256 },
-            ...mappingCapacityAllowance(limit),
+            retryable: false,
+            limit: androidMappingLimit(
+              limit.name === "projection"
+                ? "mapping_limits.projection_bytes"
+                : "mapping_limits.index_bytes",
+              limit.maximum,
+            ),
           },
         ),
       );
     }
     return malformed(`Mapping file has no R8/ProGuard class records: ${path}`);
   }
-  return ok({ file, mapping: mapping.value });
+  return ok({ file, mapping: mapping.value, limits });
 };

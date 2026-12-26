@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { vi } from "vitest";
 
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import type { FakeCommandOptions } from "./reverseEngineeringService.js";
+import type {
+  FakeCommand,
+  FakeCommandOptions,
+} from "./reverseEngineeringService.js";
 
 export type { FakeCommandOptions };
 
@@ -22,16 +25,21 @@ export const rizinExecutableFixture = async () => {
   return { executable, path, digest };
 };
 
-export const versionProbeRunner = (banner: () => string) =>
+type ProbeOutput = Awaited<ReturnType<FakeCommand>>;
+
+export const versionProbeRunner = (probe: () => string | ProbeOutput) =>
   vi.fn(
     async (
       _command: string,
       args: readonly string[],
       _options?: FakeCommandOptions,
-    ) => ({
-      stdout: args[0] === "-v" ? banner() : "command output",
-      stderr: "",
-    }),
+    ): Promise<ProbeOutput> => {
+      if (args[0] !== "-v") return { stdout: "command output", stderr: "" };
+      const output = probe();
+      return typeof output === "string"
+        ? { stdout: output, stderr: "" }
+        : output;
+    },
   );
 
 export const versionProbeCount = (run: ReturnType<typeof versionProbeRunner>) =>

@@ -6,21 +6,20 @@ import {
 
 export const hasFitImagesNode = (prefix: Buffer): boolean => {
   if (!hasDevicetreeMagic(prefix)) return false;
-  const bytes = prefix.subarray(0, 4096);
   let extent: ReturnType<typeof readDevicetreeHeader>;
   try {
-    extent = readDevicetreeHeader(bytes);
+    extent = readDevicetreeHeader(prefix);
   } catch (cause) {
     if (cause instanceof BinaryFormatFailure) return false;
     throw cause;
   }
   const start = extent.header.off_dt_struct;
   const end = Math.min(
-    bytes.length,
+    prefix.length,
     extent.header.totalsize,
     extent.structureEnd,
   );
-  const structurePrefix = bytes.subarray(0, end);
+  const structurePrefix = prefix.subarray(0, end);
   const reader = new BinaryReader(structurePrefix, false, "fit");
   let cursor = start;
   let depth = 0;
@@ -31,9 +30,12 @@ export const hasFitImagesNode = (prefix: Buffer): boolean => {
       if (nul < 0) return false;
       const next = Math.ceil((nul + 1) / 4) * 4;
       if (next > end) return false;
-      const name = String.fromCharCode(...bytes.subarray(cursor + 4, nul));
-      if (depth === 0 && name !== "") return false;
-      if (depth === 1 && name === "images") return true;
+      if (depth === 0 && nul !== cursor + 4) return false;
+      if (
+        depth === 1 &&
+        structurePrefix.toString("latin1", cursor + 4, nul) === "images"
+      )
+        return true;
       depth += 1;
       cursor = next;
     } else if (token === 2) {

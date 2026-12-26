@@ -140,6 +140,7 @@ const sequencer =
 
 export default defineConfig({
   test: {
+    fsModuleCachePath: join(import.meta.dirname, ".cache", "vitest"),
     env: {
       TMPDIR: CANONICAL_TEMPORARY_DIRECTORY,
       REA_AGENT_RESULT_BUDGET_BYTES: String(10 * 1024 * 1024),
@@ -155,6 +156,13 @@ export default defineConfig({
     hookTimeout: TEST_DEADLINE_MS.source,
     expect: { poll: pollPolicy(TEST_DEADLINE_MS.source) },
     provide: { testDeadlineScale: DEADLINE_SCALE },
+    server: {
+      deps: {
+        external: [
+          /\/dist\/(?:cli|cli\/(?:argvParser|commandRegistry|coreBinaryCommands))\.js$/,
+        ],
+      },
+    },
     tags: [
       {
         name: "long-running",

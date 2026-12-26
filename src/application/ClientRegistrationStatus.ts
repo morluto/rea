@@ -25,8 +25,6 @@ import {
   type ClientRegistrationScope,
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
-
-export type { ClientRegistrationScope };
 import {
   effectiveClientServer,
   clientConfigurationHasRequiredVersion,
@@ -35,6 +33,7 @@ import {
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
+import { doctorShellArgument } from "./DoctorShellArgument.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -46,6 +45,8 @@ import {
 import {
   inspectClientRegistrationCommand,
   managedClientLauncher,
+  matchesNixProfile,
+  selectedNixProfile,
   transientClientLauncherPaths,
   type ClientRegistrationCommandFacts,
   type ClientRegistrationCommandIdentity,
@@ -194,12 +195,17 @@ export const readClientRegistrationInspections = async (
     options.scope === "user" || options.platform !== HOST_PLATFORM.platform
       ? undefined
       : process.cwd();
+  const environment = options.environment ?? process.env;
+  const nixProfile = selectedNixProfile(
+    currentCommandPath,
+    environment,
+    options.platform,
+  );
+  const setupCommand = `${doctorShellArgument(nixProfile ?? PRODUCT_IDENTITY.cliBinary, options.platform)} setup`;
   const preferManaged =
-    managedClientLauncher(
-      currentCommandPath,
-      options.environment ?? process.env,
-      options.platform,
-    ) !== undefined;
+    nixProfile !== undefined ||
+    managedClientLauncher(currentCommandPath, environment, options.platform) !==
+      undefined;
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
@@ -256,7 +262,7 @@ export const readClientRegistrationInspections = async (
           client,
           path,
           scope,
-          undefined,
+          setupCommand,
           state === "missing" ? "add" : "refresh",
         ),
       }: {
@@ -320,6 +326,7 @@ export const readClientRegistrationInspections = async (
         migrationAdvisory = await retiredRegistrationAdvisory(
           client.retiredConfigPaths,
           client,
+          setupCommand,
           currentCommandPath,
           options.resources,
         );
@@ -632,6 +639,7 @@ export const readClientRegistrationInspections = async (
             registration,
             client: effectiveClient,
             commandFacts,
+            nixProfile,
             preferManaged,
             deadlinePlans,
           });
@@ -659,6 +667,7 @@ export const readClientRegistrationInspections = async (
       const status = configuredStatus({
         client: effectiveClient,
         command,
+        setupCommand,
         commandIdentity: effectiveIdentity,
         state:
           alignment === "unknown" ||
@@ -689,6 +698,7 @@ export const readClientRegistrationInspections = async (
                 transientPaths,
                 commandFacts.identity,
                 effectiveClient,
+                setupCommand,
               )
             : undefined) ??
           (parsed.dialect !== "dsh" && effectiveIdentity !== "owned"
@@ -711,6 +721,7 @@ export const readClientRegistrationInspections = async (
                 {
                   path: launcherPath,
                   scope: launcherRegistrationScope,
+                  setupCommand,
                   preferManaged,
                 },
                 packageVersionDrift,
@@ -722,16 +733,24 @@ export const readClientRegistrationInspections = async (
             ? sharedDisabledActivationRemediation()
             : undefined) ??
           (transientPaths.length > 0 && effectiveIdentity === "owned"
-            ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
             : undefined) ??
-          (commandFacts.removedNpxCache === true
-            ? `The saved launcher is in an npx cache entry that npm has removed. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, `npx ${PRODUCT_IDENTITY.packageSpecifier} setup`)}`
+          (commandFacts.removedInstallation === "nix"
+            ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
+            : undefined) ??
+          (commandFacts.removedInstallation === "npx" ||
+          commandFacts.removedInstallation === "bunx"
+            ? `${
+                commandFacts.removedInstallation === "npx"
+                  ? "The saved launcher is in an npx cache entry that npm has removed."
+                  : "The saved REA launcher has disappeared from the Bun cache."
+              } ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, nixProfile === undefined ? `npx ${PRODUCT_IDENTITY.packageSpecifier} setup` : setupCommand)}`
             : undefined) ??
           (commandFacts.installation === "other"
-            ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
             : undefined) ??
           (duplicates.count > 0
-            ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope)}`
+            ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope, setupCommand)}`
             : undefined),
         activationRemediation: piDisabledConflict
           ? "Open /mcp in Pi and enable the REA server."
@@ -826,6 +845,7 @@ const duplicateServerOwnership = (
 const retiredRegistrationAdvisory = async (
   paths: readonly string[],
   client: SetupClient,
+  setupCommand: string,
   currentCommandPath: string | undefined,
   resources: ArtifactResourceScope | undefined,
 ): Promise<string | undefined> => {
@@ -847,7 +867,7 @@ const retiredRegistrationAdvisory = async (
     )
       continue;
     messages.push(
-      `An earlier REA registration remains in ${path}. Run rea setup --client ${client.name} to register at ${client.configPath}. If you still use the earlier file, update its ${name} launcher separately. Otherwise, remove that row from ${path} after verifying the new registration.`,
+      `An earlier REA registration remains in ${path}. Run ${setupCommand} --client ${client.name} to register at ${client.configPath}. If you still use the earlier file, update its ${name} launcher separately. Otherwise, remove that row from ${path} after verifying the new registration.`,
     );
   }
   return messages.length === 0 ? undefined : messages.join(" ");
@@ -861,12 +881,14 @@ const registrationAligned = ({
   registration,
   client,
   commandFacts,
+  nixProfile,
   preferManaged,
   deadlinePlans,
 }: {
   readonly registration: ClientRegistration;
   readonly client: SetupClient;
   readonly commandFacts: ClientRegistrationCommandFacts;
+  readonly nixProfile: string | undefined;
   readonly preferManaged: boolean;
   readonly deadlinePlans: readonly ClientDeadlinePlan[];
 }): "aligned" | "stale" | "unknown" => {
@@ -881,6 +903,8 @@ const registrationAligned = ({
     commandFacts.installation === "other"
   )
     return "stale";
+  if (commandFacts.launch === "nix_profile")
+    return matchesNixProfile(commandFacts, nixProfile) ? "aligned" : "stale";
   if (commandFacts.launch === "managed_shim")
     return commandFacts.independentFallback === true ? "aligned" : "stale";
   return commandFacts.launch === "runtime_script" && !preferManaged
@@ -953,6 +977,7 @@ const missingTransientLauncherRemediation = async (
   paths: readonly string[],
   identity: ClientRegistrationCommandIdentity,
   client: SetupClient,
+  setupCommand: string,
 ): Promise<string | undefined> => {
   if (identity !== "unknown") return undefined;
   for (const path of paths) {
@@ -962,7 +987,7 @@ const missingTransientLauncherRemediation = async (
       if (isEnoentError(cause)) {
         const detail = `The saved session launcher path ${path} is missing.`;
         return client.format === "dsh"
-          ? `${detail} Run rea setup --client dsh to review and refresh the installed REA registration, then restart the client.`
+          ? `${detail} Run ${setupCommand} --client dsh to review and refresh the installed REA registration, then restart the client.`
           : `${detail} Launcher ownership is unknown. Back up the client configuration and replace that path with the verified installed interpreter or REA script, then rerun rea doctor and restart the client.`;
       }
     }
@@ -973,6 +998,7 @@ const missingTransientLauncherRemediation = async (
 const configuredStatus = (input: {
   readonly client: SetupClient;
   readonly command: RegistrationCommand;
+  readonly setupCommand: string;
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
@@ -989,6 +1015,7 @@ const configuredStatus = (input: {
   const {
     client,
     command,
+    setupCommand,
     commandIdentity,
     state,
     policyRemediation,
@@ -1043,6 +1070,7 @@ const configuredStatus = (input: {
           client,
           launcherConfigPath ?? configPath,
           launcherScope ?? scope,
+          setupCommand,
         )
       : undefined);
   const activationRepair =
@@ -1055,6 +1083,7 @@ const configuredStatus = (input: {
           client,
           activationConfigPath ?? configPath,
           activationScope ?? scope,
+          setupCommand,
         )
       : undefined);
   const repairs = [
@@ -1070,7 +1099,7 @@ const configuredStatus = (input: {
     remediation:
       repairs.length > 0
         ? repairs.join(" ")
-        : remediation(client, configPath, scope),
+        : remediation(client, configPath, scope, setupCommand),
     ...(advisory === undefined ? {} : { advisory }),
   };
 };
@@ -1107,6 +1136,7 @@ const packageLauncherRemediation = (
   launcher: {
     readonly path: string;
     readonly scope: ClientRegistrationScope | undefined;
+    readonly setupCommand: string;
     readonly preferManaged: boolean;
   },
   versionDrift: boolean,
@@ -1114,7 +1144,7 @@ const packageLauncherRemediation = (
   const packageDetail = versionDrift
     ? `requests ${packageReference}, while the current REA CLI package is ${PRODUCT_IDENTITY.packageVersion}`
     : `uses the package runner ${packageReference}`;
-  const setupCommand = `rea setup --client ${client.name}`;
+  const setupCommand = `${launcher.setupCommand} --client ${client.name}`;
   if (launcher.scope !== "project")
     return `This registration ${packageDetail}. REA does not resolve package-runner requests during doctor; update the registration with ${setupCommand}, then restart the client.`;
   const repair = launcher.preferManaged

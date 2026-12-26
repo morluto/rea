@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, it } from "vitest";
 
@@ -7,8 +6,8 @@ import { createServer } from "../../../src/server/createServer.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { callOk } from "../../support/mcp/toolResult.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const navigate = async (
   selection: Readonly<Record<string, unknown>>,
@@ -19,15 +18,11 @@ const navigate = async (
     close: () => Promise.resolve(ok(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "navigation-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "navigation-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     await callOk(client, "open_binary", { path: process.execPath });
     return (await client.callTool({
       name: "get_navigation_context",

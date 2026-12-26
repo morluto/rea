@@ -4,11 +4,14 @@ import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
-import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
 import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
+import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
 import {
   extractPluginPlatforms,
   packPluginPlatforms,
@@ -21,24 +24,19 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-export async function verifyPackagePack({
-  root,
-  workspace,
-  commands,
-  extractPlugin = false,
-}) {
-  const packDirectory = join(workspace, "pack");
-  const stagingDirectory = join(workspace, "plugin-package");
-  await runSettledConcurrent(
-    [packDirectory, stagingDirectory],
-    2,
-    (directory) => mkdir(directory),
-  );
+async function stagePluginPackage(root, stagingDirectory, commands) {
   const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
+    (
+      await commands.execNpm(["pack", "--dry-run", "--json"], {
+        cwd: root,
+        env: tarballEnvironment(process.env),
+      })
+    ).stdout,
   );
-  const copyPlan = files.map(({ path }) => {
+  const directories = new Set();
+  const runtime = [];
+  const inputs = [];
+  for (const { path } of files) {
     const source = resolve(root, path);
     const contained = relative(root, source);
     if (
@@ -47,16 +45,19 @@ export async function verifyPackagePack({
       isAbsolute(contained)
     )
       throw new Error(`npm selected a path outside the package: ${path}`);
-    return { source, destination: join(stagingDirectory, contained) };
-  });
-  await runSettledConcurrent(
-    [...new Set(copyPlan.map(({ destination }) => dirname(destination)))],
-    32,
-    (directory) => mkdir(directory, { recursive: true }),
+    const destination = join(stagingDirectory, contained);
+    directories.add(dirname(destination));
+    const batch = contained.startsWith(`dist${sep}`) ? runtime : inputs;
+    batch.push({ source, destination });
+  }
+  const copy = (batch) =>
+    runSettledConcurrent(batch, 32, ({ source, destination }) =>
+      copyFile(source, destination),
+    );
+  await runSettledConcurrent([...directories], 32, (directory) =>
+    mkdir(directory, { recursive: true }),
   );
-  await runSettledConcurrent(copyPlan, 32, ({ source, destination }) =>
-    copyFile(source, destination),
-  );
+  await copy(inputs);
   const { packageJson, shrinkwrap } = pluginPackageMetadata(
     JSON.parse(await readFile(join(root, "package.json"), "utf8")),
     JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")),
@@ -69,11 +70,40 @@ export async function verifyPackagePack({
     join(stagingDirectory, "npm-shrinkwrap.json"),
     `${JSON.stringify(shrinkwrap, null, 2)}\n`,
   );
-  await commands.installWithoutScripts(
-    "ci",
-    ["--omit=dev", "--no-audit", "--no-fund"],
-    { cwd: stagingDirectory },
+  await runSettledConcurrent(
+    [
+      () => copy(runtime),
+      () =>
+        commands.installWithoutScripts(
+          "ci",
+          ["--omit=dev", "--no-audit", "--no-fund"],
+          {
+            cwd: stagingDirectory,
+            env: packageInstallEnvironment(process.env),
+          },
+        ),
+    ],
+    2,
+    (prepare) => prepare(),
   );
+  return shrinkwrap;
+}
+
+export async function verifyPackagePack({
+  root,
+  workspace,
+  commands,
+  catalog,
+  extractPlugin = false,
+}) {
+  const packDirectory = join(workspace, "pack");
+  const stagingDirectory = join(workspace, "plugin-package");
+  await runSettledConcurrent(
+    [packDirectory, stagingDirectory],
+    2,
+    (directory) => mkdir(directory),
+  );
+  const shrinkwrap = await stagePluginPackage(root, stagingDirectory, commands);
   const missing = [];
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);
@@ -109,6 +139,7 @@ export async function verifyPackagePack({
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),
@@ -190,11 +221,14 @@ export async function verifyPackagePack({
   const skill = await readPackedText(
     "package/skills/reverse-engineer-anything/SKILL.md",
   );
+  const identity =
+    catalog ??
+    (await import("../dist/contracts/catalog/catalogIdentity.js"))
+      .DEFAULT_CATALOG_IDENTITY;
   const skillMetadata = parseSkillManifestMetadata(skill);
   if (
     !skillMetadata.ok ||
-    skillMetadata.value.toolCount !==
-      DEFAULT_CATALOG_IDENTITY.counts.mcp_tools ||
+    skillMetadata.value.toolCount !== identity.counts.mcp_tools ||
     skillMetadata.value.hasCatalogDigest
   )
     throw new Error(

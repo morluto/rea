@@ -6,6 +6,9 @@ inputs:
     required: false
     default: "false"
 outputs:
+  cache-hit:
+    description: Whether the exact npm download-cache key was restored.
+    value: ${{ steps.restore.outputs.cache-hit == 'true' || steps.shared.outputs.cache-hit == 'true' }}
   can-save:
     description: Whether this run may update the shared npm download cache.
     value: ${{ steps.context.outputs.can-save }}
@@ -40,12 +43,14 @@ runs:
           printf 'restore-key=%s\n' "${restore_key}"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore and save npm package downloads
+      id: shared
       if: steps.context.outputs.can-save == 'true' && inputs.save == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.context.outputs.path }}
         key: ${{ steps.context.outputs.key }}
     - name: Restore npm package downloads without saving
+      id: restore
       if: steps.context.outputs.can-save != 'true' || inputs.save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

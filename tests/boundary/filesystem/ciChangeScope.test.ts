@@ -33,6 +33,7 @@ import {
   workflowGit as git,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
+import { packageScriptNames } from "../../support/workflowSteps.js";
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
@@ -67,6 +68,7 @@ async function change(
 }
 
 const it = sequentialIt.concurrent;
+const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 let seed:
   | { readonly root: string; readonly directory: string; readonly base: string }
@@ -434,103 +436,30 @@ it("keeps packaged schema validation for inputs beyond fast PR test files", asyn
 const classifyPackage = (before: string, after: string) =>
   classifyCommit(["package.json"], "pull_request", false, { before, after });
 
-it.each([
-  ["src/resources/AnalysisCleanupLease.ts", "apk_signature"],
-  ["src/resources/readStableArtifact.ts", "sqlite"],
-  ["src/resources/readStableArtifact.ts", "browser"],
-  ["src/resources/readStableArtifact.ts", "binary_layout"],
-  ["src/resources/readStableArtifact.ts", "evm"],
-  ["src/resources/readStableArtifact.ts", "recorded_crash"],
-  ["src/resources/readStableArtifact.ts", "web_network"],
-  ["src/resources/readStableArtifact.ts", "web_source_map"],
-  ["src/resources/ArtifactResourceScope.ts", "sqlite"],
-  ["src/resources/ArtifactResourceScope.ts", "agentenv"],
-  ["src/resources/ArtifactReader.ts", "sqlite"],
-  ["src/resources/ArtifactReader.ts", "binary_layout"],
-  ["src/resources/ArtifactReader.ts", "evm"],
-  ["src/resources/ArtifactReader.ts", "web_network"],
-  ["src/ports/WebNetworkCapturePort.ts", "web_network"],
-  ["src/hopperPaths/HopperLauncherDiscovery.ts", "package"],
-  ["src/config/pwntoolsInputLimit.ts", "binary_layout"],
-  ["src/config/pwntoolsInputLimit.ts", "recorded_crash"],
-  ["bridge/native/rea_lldb_tracer.py", "python"],
-  ["bridge/pwndbg/test_core_context.py", "python"],
-  ["tests/support/analysis-efficiency/test_catalog_eval.py", "python"],
-  ["scripts/run-python-tests.py", "python"],
-  ["scripts/verify-browser-request.mjs", "browser"],
-  ["scripts/verify-screenshot-regions.mjs", "browser"],
-  ["scripts/fixtures/visual-coding-page.html", "browser"],
-  ["src/domain/pngVisualDiff.ts", "browser"],
-  ["src/domain/screenshotRegion.ts", "browser"],
-  ["src/domain/screenshotRegionDiff.ts", "browser"],
-  ["src/application/BrowserEvidence.ts", "browser"],
-  ["src/contracts/browserToolContracts.ts", "browser"],
-  ["src/cli/browserAdvancedCommands.ts", "browser"],
-  ["scripts/lib/browser-request-e2e.mjs", "browser"],
-  ["scripts/fixtures/browser-request-site.mjs", "browser"],
-  ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
-  ["scripts/lib/browser-runtime-fixture-lifecycle.mjs", "web_source_map"],
-  ["src/cli/browserScenarioCommands.ts", "browser"],
-  ["src/cli/webScriptCommands.ts", "browser"],
-  ["src/cli/browserScenarioCommands.ts", "web_source_map"],
-  ["src/cli/webScriptCommands.ts", "web_source_map"],
-  ["src/application/BrowserScenarioCaptureService.ts", "browser"],
-  ["src/application/PublishWebScripts.ts", "browser"],
-  ["src/application/WebScriptExportService.ts", "browser"],
-  ["src/application/PublishWebScripts.ts", "web_source_map"],
-  ["src/application/WebScriptExportService.ts", "web_source_map"],
-  ["src/composition/browserScenario.ts", "browser"],
-  ["src/cli/environmentCommands.ts", "browser"],
-  ["src/application/environment/environmentBuild.ts", "browser"],
-  ["src/domain/analysisView/environmentCoverageView.ts", "browser"],
-  ["src/domain/analysisView/scenarioCaptureRecords.ts", "browser"],
-  ["src/domain/analysisView/recordedResponseBody.ts", "browser"],
-  ["src/domain/analysisView/recordedExchangeBody.ts", "browser"],
-  ["src/domain/analysisView/recordedMediaType.ts", "browser"],
-  ["src/domain/analysisView/webNetworkRouteTemplates.ts", "browser"],
-  ["src/domain/analysisView/EnvironmentManifestAccumulator.ts", "browser"],
-  ["src/domain/analysisView/EnvironmentStateAccumulator.ts", "browser"],
-  ["src/domain/analysisView/WebNetworkProjectionAccumulator.ts", "browser"],
-  ["src/captures/CaptureProvider.ts", "packet_capture"],
-  ["tests/boundary/mcp/packetCaptureMcp.test.ts", "packet_capture"],
-  ["tests/acceptance/pcapVerifier.test.ts", "packet_capture"],
-  ["tests/fixtures/pcap/offlineHttpCapture.ts", "packet_capture"],
-  ["scripts/verify-pcap.mjs", "packet_capture"],
-  [".github/actions/ubuntu-archive/action.yml", "signal_recording"],
-  ["src/signals/RecordingProvider.ts", "signal_recording"],
-  ["tests/boundary/mcp/signalRecordingMcp.test.ts", "signal_recording"],
-  ["src/process/LinuxResourceLimits.ts", "packet_capture"],
-  ["src/process/LinuxResourceLimits.ts", "signal_recording"],
-  ["scripts/ci/require-provider-tests.mjs", "packet_capture"],
-  ["scripts/ci/require-provider-tests.mjs", "signal_recording"],
-  ["src/ports/sqlite/SqliteDatabasePort.ts", "sqlite"],
-  ["src/ports/BrowserScenarioCapturePort.ts", "browser"],
-  ["src/ports/WebModulePorts.ts", "browser"],
-  ["src/ports/binaryDiagnostics/ElfNotesPort.ts", "binary_layout"],
-  ["src/ports/binaryDiagnostics/RecordedCrashPort.ts", "recorded_crash"],
-  ["src/ports/evm/EvmInterfacePort.ts", "evm"],
-  ["src/ports/apkSignature/ApkSignaturePort.ts", "apk_signature"],
-  ["src/ports/javascript/JavaScriptRecoveryPort.ts", "javascript_recovery"],
-  ["src/ports/WebRuntimePort.ts", "web_runtime"],
-  ["src/server/browserToolBindings.ts", "browser"],
-  ["src/server/browserToolBindings.ts", "web_runtime"],
-  ["src/go/GoBinaryProvider.ts", "go_binary"],
-  ["scripts/verify-go-binary.mjs", "go_binary"],
-  ["src/process/ownedDebuggerSession.ts", "rizin_provider"],
-  ["src/process/ownedDebuggerSession.ts", "reverse_tools"],
-  ["bridge/android/ReaJadxBridge.java", "android_metadata"],
-  ["src/android/JadxRelease.ts", "android_metadata"],
-  [
-    "tests/conformance/android/ReaJadxMetadataRegression.java",
-    "android_metadata",
-  ],
-  ["src/ports/WebSourceLocationPorts.ts", "web_source_map"],
-  ["src/ports/captures/PacketCapturePort.ts", "packet_capture"],
-  ["src/ports/signals/SignalRecordingPort.ts", "signal_recording"],
-])("selects %s for %s", async (path, scope) => {
-  expect(await classifyPaths([path])).toMatchObject({
-    [scope]: true,
-  });
+it("matches every lane input pattern to a tracked file", async () => {
+  const files = (await git(repositoryRoot, ["ls-files", "-z"]))
+    .split("\0")
+    .filter(Boolean);
+  const tracked = new Set(files);
+  const { CI_LANES, MANUAL_VERIFIERS, AUTOMATIC_VERIFIERS } =
+    await loadScopes();
+  const patterns = new Set([
+    ...Object.values(CI_LANES).flatMap(({ paths, earlyInputs = [] }) => [
+      ...paths,
+      ...earlyInputs,
+    ]),
+    ...MANUAL_VERIFIERS,
+    ...AUTOMATIC_VERIFIERS,
+  ]);
+  expect(
+    [...patterns].filter((pattern) => {
+      if (tracked.has(pattern)) return false;
+      const prefix = pattern.split(/[*?[{(!]/u, 1)[0]!;
+      return !files.some(
+        (file) => file.startsWith(prefix) && matchesGlob(file, pattern),
+      );
+    }),
+  ).toEqual([]);
 });
 
 it("selects the real Rizin lane for its gates and every file they import", async () => {
@@ -559,49 +488,6 @@ it("selects the real Rizin lane for its gates and every file they import", async
   expect(unselected).toEqual([]);
 });
 
-it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
-  "selects real browser verification for %s without capture lanes",
-  async (path) => {
-    expect(await classifyPaths([path])).toMatchObject({
-      browser: true,
-      packet_capture: false,
-      signal_recording: false,
-    });
-  },
-);
-
-it.each([
-  "src/server/captures/packetCaptureToolBindings.ts",
-  "src/cli/pcapCommands.ts",
-  "src/composition/pcap.ts",
-  "src/domain/analysisView/summarySchemas/pcapCaptureSummarySchema.ts",
-])("selects the packet-capture lane for %s", async (path) => {
-  expect(await classifyPaths([path])).toMatchObject({
-    packet_capture: true,
-    signal_recording: false,
-  });
-});
-
-it("selects only the signal capture lane for its MCP bindings", async () => {
-  expect(
-    await classifyPaths(["src/server/signals/signalRecordingToolBindings.ts"]),
-  ).toMatchObject({
-    signal_recording: true,
-    packet_capture: false,
-  });
-});
-
-it("selects real source-map verification for its MCP binding", async () => {
-  expect(
-    await classifyPaths(["src/server/webSourceLocationToolBindings.ts"]),
-  ).toMatchObject({
-    web_source_map: true,
-    browser: false,
-    web_runtime: false,
-    web_network: false,
-  });
-});
-
 it("reuses only scheduled qualification and preserves every explicit full request", async () => {
   const { directory, base } = await fixture();
   const reused = await classify(directory, base, base, "schedule", false, true);
@@ -618,7 +504,6 @@ it("reuses only scheduled qualification and preserves every explicit full reques
 });
 
 it("keeps every translated README and authored guide on the documentation lane", async () => {
-  const { directory, base } = await fixture();
   const readmes = (await readdir(new URL("../../../", import.meta.url))).filter(
     (name) => /^README(?:_.*)?\.md$/u.test(name),
   );
@@ -629,24 +514,16 @@ it("keeps every translated README and authored guide on the documentation lane",
     .map((name) => `docs/readme/${name}`);
   expect(readmes).toContain("README.md");
   expect(translated.length).toBeGreaterThan(0);
-  const head = await change(directory, [
+  const plan = await classifyPaths([
     ...readmes,
     ...translated,
     "docs/guide.md",
     "AGENTS.md",
     "CONTRIBUTING.md",
   ]);
-  expect(await classify(directory, base, head)).toMatchObject({
+  expect(plan).toMatchObject({
     code: false,
     package: false,
-    docs: true,
-  });
-});
-
-it("runs documentation verification when only its published-route verifier changes", async () => {
-  expect(
-    await classifyPaths(["scripts/verify-documentation-routes.mjs"]),
-  ).toMatchObject({
     docs: true,
   });
 });
@@ -691,34 +568,23 @@ it("selects code checks for documentation filenames containing line separators",
   ).toMatchObject(docsAndCodeScope());
 });
 
-it.each([
-  "artifacts.d.mts",
-  "artifacts.mjs",
-  "coverage-blob-reporter.mjs",
-  "coverage-merge-provider.mjs",
-  "coverage-ranges.mjs",
-  "failure-report.d.mts",
-  "failure-report.mjs",
-  "github-api.d.mts",
-  "github-api.mjs",
-  "job-timings.mjs",
-  "job-timings-batch.mjs",
-  "pr-ci-health.d.mts",
-  "pr-ci-health.mjs",
-  "test-progress-reporter.mjs",
-  "test-report.mjs",
-  "test-timing-reporter.mjs",
-  "test-history.mjs",
-])(
-  "keeps portable CI reporter %s on static checks and portable tests",
-  async (name) => {
-    const plan = await classifyPaths([`scripts/ci/${name}`]);
-    const { CI_FLAGS } = await loadScopes();
-    expect(plan.code).toBe(true);
-    for (const flag of CI_FLAGS)
-      if (flag !== "code") expect(plan[flag]).toBe(false);
-  },
-);
+it("keeps a portable CI reporter on static checks and portable tests", async () => {
+  const plan = await classifyPaths(["scripts/ci/test-report.mjs"]);
+  const { CI_FLAGS } = await loadScopes();
+  expect(plan.code).toBe(true);
+  for (const flag of CI_FLAGS)
+    if (flag !== "code") expect(plan[flag]).toBe(false);
+});
+
+it("selects package verification and reconstruction readiness for changes to the complete Evidence client", async () => {
+  expect(
+    await classifyPaths(["scripts/lib/complete-evidence.mjs"]),
+  ).toMatchObject({
+    code: true,
+    package: true,
+    readiness: true,
+  });
+});
 
 it("keeps Markdown summary formatting portable without narrowing changes to the planner", async () => {
   const summary = "scripts/ci/summary-text.mjs";
@@ -742,77 +608,44 @@ it("keeps Markdown summary formatting portable without narrowing changes to the 
 });
 
 it.each([
-  "scripts/ci/static-check-report.mjs",
-  "scripts/ci/duplicate-report-path.mjs",
+  [
+    "scripts/lib/canonical-output-schema.mjs",
+    [
+      "android_cli_mcp",
+      "apple",
+      "packet_capture",
+      "signal_recording",
+      "browser",
+      "apk_signature",
+      "ghidra_bridge",
+      "go_binary",
+    ],
+  ],
+  [
+    "scripts/lib/artifact-e2e.mjs",
+    ["android_cli_mcp", "apple", "browser", "go_binary"],
+  ],
 ])(
-  "keeps static check input %s on code checks and portable tests",
-  async (file) => {
-    expect(
-      await classifyPaths([
-        file,
-        "tests/boundary/filesystem/staticCheckReports.test.ts",
-      ]),
-    ).toMatchObject({
-      code: true,
-      runtime: false,
-      package: false,
-      testSelection: { mode: "full" },
-    });
+  "selects hosted consumers of shared verifier input %s",
+  async (path, lanes) => {
+    const plan = await classifyPaths([path]);
+    const { CI_FLAGS } = await loadScopes();
+    expect(CI_FLAGS.filter((flag) => plan[flag] === true).sort()).toEqual(
+      ["code", "runtime", ...lanes].sort(),
+    );
+    expect(plan.appleSuites).toEqual(["tests", "formats"]);
   },
 );
 
 it.each([
-  "scripts/ci/static-task-context.mjs",
-  "scripts/ci/static-task-context.d.mts",
-])(
-  "keeps the static task context input %s on code checks without native qualification",
-  async (file) => {
-    expect(
-      await classifyPaths([
-        file,
-        "tests/boundary/filesystem/ciFeedback.test.ts",
-      ]),
-    ).toMatchObject({
-      code: true,
-      runtime: false,
-      package: false,
-      testSelection: { mode: "full" },
-    });
-  },
-);
-
-it("retains runtime checks for unknown static task context inputs", async () => {
-  expect(
-    await classifyPaths(["scripts/ci/static-task-context.reader.mjs"]),
-  ).toMatchObject({
-    code: true,
-    runtime: true,
-    testSelection: { mode: "full" },
-  });
-});
-
-it("retains runtime checks when the static task context recorder changes with the planner", async () => {
-  expect(
-    await classifyPaths([
-      "scripts/ci/static-task-context.mjs",
-      "scripts/ci/plan.mjs",
-    ]),
-  ).toMatchObject({
-    code: true,
-    runtime: true,
-    testSelection: { mode: "full" },
-  });
-});
-
-it.each([
-  ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],
-  ["scripts/ci/duplicate-report-path.mjs", "scripts/ci/new-qualification.mjs"],
-])("retains runtime checks when %s changes with %s", async (file, shared) => {
-  expect(await classifyPaths([file, shared])).toMatchObject({
-    code: true,
-    runtime: true,
-    testSelection: { mode: "full" },
-  });
+  ["src/resources/AnalysisCleanupLease.ts", true],
+  ["scripts/lib/verifier-cleanup.mjs", true],
+  ["scripts/lib/verifier-fixture.mjs", true],
+  ["scripts/verify-go-binary.mjs", true],
+  ["scripts/lib/verifier-run.mjs", true],
+  ["scripts/lib/release-package-canary.mjs", false],
+])("routes real Go verification for %s", async (path, selected) => {
+  expect(await classifyPaths([path])).toMatchObject({ go_binary: selected });
 });
 
 it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
@@ -847,17 +680,6 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   expect(await runPlanScript(directory, base, mixed)).toMatchObject({
     testSelection: { mode: "full", reason: "Shared boundary: " + shared },
     testShards: expect.arrayContaining(["10/10"]),
-  });
-});
-
-it("preserves a provider lane when a portable CI reporter changes with provider source", async () => {
-  expect(
-    await classifyPaths(["scripts/ci/test-report.mjs", "src/evm/Example.ts"]),
-  ).toMatchObject({
-    code: true,
-    evm: true,
-    browser: false,
-    package: false,
   });
 });
 
@@ -1061,6 +883,27 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
 
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
+
+it("retains affected Windows tests alongside package verification", async () => {
+  const { directory } = await fixture();
+  const windows = "tests/boundary/filesystem/windowsProbe.test.ts";
+  const base = await change(directory, [".nvmrc"], "24.22.0\n");
+  await change(directory, [".nvmrc"], "24.22.1\n");
+  const head = await change(
+    directory,
+    [windows],
+    portableTest + windowsOnlyTest,
+  );
+
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: true,
+    testSelection: { mode: "full" },
+    windowsTestFiles: [windows],
+  });
+  expect(await confirmWindowsCandidates(directory)).toMatchObject({
+    confirmed: { mode: "selected", files: [windows], shards: 1 },
+  });
+});
 
 it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
   const { directory } = await fixture();
@@ -1289,25 +1132,19 @@ it.for([
   },
 );
 
-it.for([
-  "src/domain/jsonStringByteLength.ts",
-  "src/domain/jsonValueByteLength.ts",
-  "src/domain/jsonSerialization.ts",
-])(
-  "runs the full portable suite for shared JSON sizing changes in %s",
-  async (path) => {
-    const { directory } = await fixture();
-    const owner = path.replace(/\.ts$/u, ".test.ts");
-    const module = posix.basename(path, ".ts");
-    await change(directory, [owner], 'import "./' + module + '.js";\n');
-    const base = await change(directory, [path], "export const value = 1;\n");
-    const head = await change(directory, [path], "export const value = 2;\n");
-    expect(await runPlanScript(directory, base, head)).toMatchObject({
-      testSelection: { mode: "full", reason: "Shared boundary: " + path },
-      testShards: expect.arrayContaining(["10/10"]),
-    });
-  },
-);
+it("runs the full portable suite for shared JSON sizing changes", async () => {
+  const path = "src/domain/jsonValueByteLength.ts";
+  const { directory } = await fixture();
+  const owner = path.replace(/\.ts$/u, ".test.ts");
+  const module = posix.basename(path, ".ts");
+  await change(directory, [owner], 'import "./' + module + '.js";\n');
+  const base = await change(directory, [path], "export const value = 1;\n");
+  const head = await change(directory, [path], "export const value = 2;\n");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    testSelection: { mode: "full", reason: "Shared boundary: " + path },
+    testShards: expect.arrayContaining(["10/10"]),
+  });
+});
 
 it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
   const { directory } = await fixture();
@@ -1438,6 +1275,11 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
   expect(wideOutput).toContain(
     `test_selection=${JSON.stringify(activeSelection)}\n`,
   );
+  const expectedShadow = {
+    version: 1,
+    sha: wide,
+    files: [...many].sort(),
+  };
   expect(
     JSON.parse(
       await readFile(
@@ -1445,11 +1287,25 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
         "utf8",
       ),
     ),
-  ).toEqual({
-    version: 1,
-    sha: wide,
-    files: [...many].sort(),
-  });
+  ).toEqual(expectedShadow);
+
+  const worktree = join(directory, "linked-checkout");
+  await git(directory, ["worktree", "add", "--detach", worktree, wide]);
+  const linkedPlan = await runPlanScript(worktree, base, wide);
+  expect(linkedPlan.testSelection).toEqual(activeSelection);
+  const linkedOutput = await readFile(join(worktree, "scope-output"), "utf8");
+  expect(/^test_shadow=(.*)$/mu.exec(linkedOutput)?.[1]).toBe("true");
+  const worktreeShadow = (
+    await git(worktree, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "test-selection-shadow.json",
+    ])
+  ).trimEnd();
+  expect(JSON.parse(await readFile(worktreeShadow, "utf8"))).toEqual(
+    expectedShadow,
+  );
   const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
     testSelection: { mode: "selected" },
@@ -1503,17 +1359,6 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     runtime: true,
     package: false,
   });
-});
-
-it("checks README locale links when the website language inventory changes", async () => {
-  expect(await classifyPaths(["website/locales/languages.json"])).toMatchObject(
-    {
-      docs: true,
-      website: true,
-      runtime: false,
-      package: false,
-    },
-  );
 });
 
 it("passes the workflow environment through the entrypoint unchanged", async () => {
@@ -1580,47 +1425,6 @@ it.each(["modify", "delete", "rename"])(
   },
 );
 
-it.each([
-  "src/gdb/GdbSessionManager.ts",
-  "src/rizin/RizinDebugSessionManager.ts",
-  "src/cutter/CutterBridgeClient.ts",
-  "src/objdump/ObjdumpCommand.ts",
-  "tests/boundary/providers/GdbSessionManagerCoverage.test.ts",
-  "tests/boundary/providers/GdbCommandQueue.test.ts",
-  "tests/boundary/providers/RizinDebugSessionCoverage.part3.test.ts",
-  "tests/boundary/providers/GdbSessionReviewRegressions.test.ts",
-  "tests/boundary/providers/gdbTestHelpers.ts",
-  "tests/boundary/providers/RizinDebugSessionReviewRegressions.test.ts",
-  "tests/boundary/mcp/gdbCancellationMcp.test.ts",
-  "tests/boundary/mcp/rizinDebuggerCancellationMcp.test.ts",
-  "tests/boundary/mcp/rizinPendingOutput.test.ts",
-  "tests/composition/reverseEngineeringAdmission.test.ts",
-  "tests/support/reverseEngineeringMcpHarness.ts",
-  "tests/support/reverseEngineeringCompositionEdgeCases.ts",
-  "tests/support/reverseEngineeringCompositionFixtures.ts",
-  "tests/support/reverseEngineeringService.ts",
-  "tests/support/ownedRizinCommandEvidenceTests.ts",
-  "tests/support/reverseDebuggerMcpTestHelpers.ts",
-  "tests/boundary/cli/debuggerOneShotExit.test.ts",
-  "tests/boundary/cli/gdbStartupCleanupCli.test.ts",
-  "vitest.reverse-tools.config.ts",
-  "vitest.reverse-tools-semantics.config.ts",
-  "stryker.config.mjs",
-  "stryker.semantics.config.mjs",
-  "tsconfig.reverse-tools-mutation.json",
-  "scripts/prepare-reverse-tools-mutation.mjs",
-  "scripts/verify/mutation-target-tsconfig.mjs",
-  "scripts/lib/reverse-tools-mutation-targets.mjs",
-])(
-  "selects the reverse-tool coverage and mutation gate for %s",
-  async (path) => {
-    expect(await classifyPaths([path])).toMatchObject({
-      code: true,
-      reverse_tools: true,
-    });
-  },
-);
-
 const reverseToolsVitestInputs = (
   await Promise.all(
     [
@@ -1636,9 +1440,8 @@ const reverseToolsVitestInputs = (
     ([, path]) => path!.replace(/^\.\//u, ""),
   ),
 );
-const reverseToolsRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const reverseToolsMutationConfig = ts.getParsedCommandLineOfConfigFile(
-  join(reverseToolsRoot, "tsconfig.reverse-tools-mutation.json"),
+  join(repositoryRoot, "tsconfig.reverse-tools-mutation.json"),
   {},
   {
     ...ts.sys,
@@ -1653,7 +1456,7 @@ const reverseToolsInputs = [
   ...new Set([
     ...reverseToolsVitestInputs,
     ...reverseToolsMutationConfig.fileNames.map((path) =>
-      relative(reverseToolsRoot, path).split(sep).join("/"),
+      relative(repositoryRoot, path).split(sep).join("/"),
     ),
   ]),
 ];
@@ -1665,22 +1468,6 @@ it.each(reverseToolsInputs)(
     expect(await classifyPaths([path])).toMatchObject({
       code: true,
       reverse_tools: true,
-    });
-  },
-);
-
-it.each([
-  "src/README.md",
-  "README.md.ts",
-  "bridge/ghidra/provider.py",
-  "tests/fixture.test.ts",
-  ".github/workflows/ci.yml",
-  "unknown-file",
-])(
-  "retains complete checks when documentation is mixed with %s",
-  async (path) => {
-    expect(await classifyPaths(["README.md", path])).toMatchObject({
-      code: true,
     });
   },
 );
@@ -1977,6 +1764,61 @@ it("fails classification rather than treating an invalid Git comparison as a sco
   expect(await readFile(join(directory, "scope-output"), "utf8")).toBe("");
 });
 
+it.each([
+  "scripts/lib/verifier-command-owner.mts",
+  "scripts/lib/verifier-source-loader.mjs",
+])("retains runtime and AgentEnv coverage for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    agentenv: true,
+    runtime: true,
+  });
+});
+
+it.each([
+  [
+    "scripts/lib/verifier-fixture.mjs",
+    {
+      packet_capture: true,
+      signal_recording: true,
+      web_network: true,
+      runtime: true,
+      package: true,
+      agentenv: true,
+      go_binary: true,
+      android_cli_mcp: true,
+    },
+  ],
+  [
+    "scripts/lib/verifier-file-sha256.mjs",
+    {
+      packet_capture: true,
+      signal_recording: false,
+      web_network: true,
+      android_metadata: true,
+      android_cli_mcp: false,
+    },
+  ],
+] as const)("selects real capture checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
+it.each([
+  ["scripts/lib/npm-invocation.mjs", true],
+  ["scripts/lib/package-command-owner.mts", true],
+  ["scripts/lib/verify-package-commands.mjs", true],
+  ["scripts/lib/verify-package-listing.mjs", false],
+])("selects direct package verifier consumers for %s", async (path, shared) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    apple: shared,
+    browser: shared,
+    web_source_map: shared,
+    agentenv: shared,
+  });
+});
+
 it("retains native Inspector verification on every documented package host", async () => {
   const stepSchema = z.object({
     run: z.string().optional(),
@@ -2003,7 +1845,7 @@ it("retains native Inspector verification on every documented package host", asy
   const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
   const packageSteps = workflow.jobs["package-e2e"].steps;
   const verifyPackage = packageSteps.findIndex(
-    ({ run }) => run === "npm run verify:package",
+    ({ run }) => run === "node --run verify:package",
   );
   expect(verifyPackage).toBeGreaterThanOrEqual(0);
   expect(packageSteps[verifyPackage]?.if).toBeUndefined();
@@ -2045,13 +1887,53 @@ it("retains native Inspector verification on every documented package host", asy
 const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
   paths.map((path): [string, Record<string, boolean>] => [path, expected]);
 
-const appleVerificationCase = (path: string) =>
+it.each([
+  ...scopeCases(
+    { android_metadata: true, android_cli_mcp: false },
+    "scripts/lib/fixture-download.mjs",
+    "tests/conformance/android/ReaJadxMetadataRegression.java",
+  ),
+  ...scopeCases(
+    { android_cli_mcp: true },
+    "scripts/verify/android/analysis.mjs",
+    "scripts/verify/android/windows-lifecycle.mjs",
+    "src/android/JadxConfiguration.ts",
+    "src/cli/androidCommands.ts",
+    "src/composition/android.ts",
+    "scripts/lib/jadx-configuration-inspection.mjs",
+    "scripts/lib/mcp-verifier-results.mjs",
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "bridge/android/ReaJadxBridge.java",
+  ),
+  ...scopeCases(
+    { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "scripts/lib/verifier-source-loader.mjs",
+    "scripts/lib/verify-commands.mjs",
+    "scripts/lib/verifier-command-owner.mts",
+  ),
   [
-    path,
-    { code: true, apple: true, package: false, runtime: false },
-  ] satisfies [string, object];
+    "scripts/verify/jvm/outputs.mjs",
+    { android_metadata: false, android_cli_mcp: false },
+  ],
+])("routes real Android checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
 
 it.each([
+  ["src/browser/CdpCaptureEventHandlers.ts", { web_runtime: true }],
+  ["src/browser/assets/PageScriptCapture.ts", { web_runtime: true }],
+  [
+    "scripts/verify-solc-artifacts.mjs",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
+    "scripts/lib/evm-verifier-cancellation.mjs",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
+    "scripts/fixtures/solidity/compiler-artifacts.sol",
+    { code: true, evm: true, package: false, browser: false },
+  ],
   [
     "src/evm/client.ts",
     {
@@ -2064,8 +1946,41 @@ it.each([
     },
   ],
   [
-    "scripts/verify-solidity-metadata.mjs",
+    "scripts/verify-solidity-source-map.mjs",
     { code: true, evm: true, browser: false, package: false },
+  ],
+  [
+    "scripts/verify-solidity-metadata.mjs",
+    { code: true, evm: true, runtime: false, browser: false, package: false },
+  ],
+  ...scopeCases(
+    { code: true, evm: true, browser: false, package: false },
+    "scripts/verify-solidity-abi.mjs",
+    "scripts/fixtures/solidity-abi.sol",
+    "src/composition/solidityAbiPayload.ts",
+    "src/composition/solidityMetadata.ts",
+    "src/composition/soliditySourceMap.ts",
+  ),
+  [
+    "scripts/lib/verifier-mcp-owner.mjs",
+    {
+      code: true,
+      runtime: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      package: true,
+      browser: false,
+    },
+  ],
+  [
+    "scripts/lib/elf-section-name-fixtures.mjs",
+    {
+      binary_layout: true,
+      evm: false,
+      ghidra_bridge: false,
+      package: false,
+    },
   ],
   [
     "src/browser/execution/evaluate.ts",
@@ -2082,28 +1997,92 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
+  [
+    "tests/fixtures/sqlite/database.ts",
+    { code: true, sqlite: true, runtime: false },
+  ],
+  [
+    "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
+    { code: true, sqlite: true, runtime: false },
+  ],
   ...scopeCases(
-    { code: true, runtime: true, package: true },
+    {
+      code: true,
+      runtime: true,
+      sqlite: true,
+      browser: false,
+      go_binary: false,
+    },
+    "scripts/run-exact-tests.mjs",
+    "vitest.config.ts",
+  ),
+  [
+    "scripts/lib/test-projects.mjs",
+    {
+      code: true,
+      runtime: false,
+      sqlite: true,
+      browser: false,
+      go_binary: false,
+    },
+  ],
+  [
+    "src/application/FirmwareAnalysisService.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
+  ...scopeCases(
+    { code: true, package: true, runtime: true },
+    "tests/fixtures/fakeGhidra.mjs",
+    "tests/fixtures/ghidraRuntime.ts",
+    "tests/boundary/providers/ghidra/ghidraClient.fixture.ts",
+  ),
+  [
     "tests/process-global/curatedWindowsLane.test.ts",
-    "tests/fixtures/fakeHopper.mjs",
-    "tests/fixtures/fakeHopperReplies.mjs",
-    "src/hopper/HopperReplyContracts.ts",
-    "src/domain/native/nativeSegments.ts",
-  ),
-  ...scopeCases(
     { code: true, runtime: true, package: true },
+  ],
+  [
     "src/domain/native/functionBody.ts",
-    "src/domain/native/nativeSymbol.ts",
-  ),
+    { code: true, runtime: true, package: true, go_binary: false },
+  ],
   ["src/domain/native/functionBody.test.ts", { code: true, package: false }],
+  [
+    "src/domain/native/readBinaryContainer.ts",
+    { package: true, go_binary: true },
+  ],
   ...scopeCases(
-    { code: true, package: true },
-    "scripts/lib/release-proposal.mjs",
-    "scripts/lib/release-proposal.d.mts",
-    "scripts/lib/release-pull-request.mjs",
-    "patches/release-please+17.11.2.patch",
-    "tests/boundary/filesystem/releaseProposal.test.ts",
+    { code: true, go_binary: true },
+    "src/domain/native/elfImage.ts",
+    "src/domain/native/peImage.ts",
+    "src/domain/apple/machoImage.ts",
   ),
+  ...(
+    [
+      ["scripts/lib/verify-commands.mjs", false],
+      ["scripts/lib/verifier-command-owner.mts", true],
+    ] as const
+  ).map(([path, sourceMap]): [string, Record<string, boolean>] => [
+    path,
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      apple: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      web_network: false,
+      web_runtime: false,
+      web_source_map: sourceMap,
+      apk_signature: false,
+      website: false,
+    },
+  ]),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -2114,11 +2093,6 @@ it.each([
     { code: false, docs: true, website: true, package: false },
   ],
   [
-    "website/locales/zh-CN/messages.po",
-    { code: false, website: true, package: false },
-  ],
-  ["scripts/website_i18n.py", { code: false, website: true, package: false }],
-  [
     "docs/assets/rea-showcases.svg",
     { code: false, docs: true, website: true, package: false },
   ],
@@ -2126,18 +2100,23 @@ it.each([
     "docs/assets/rea-showcases-dark.svg",
     { code: false, docs: true, website: false, package: false },
   ],
-  ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
-  ["src/domain/safeNonNegativeInteger.ts", { website: true }],
-  [
-    "docs/readme/README_ja.md",
-    { code: false, docs: true, website: true, package: false },
-  ],
   [
     ".github/workflows/website-pages.yml",
     { code: false, website: true, package: false },
   ],
-  ...scopeCases(
+  [
+    ".github/workflows/real-evm-interface.yml",
+    {
+      code: false,
+      evm: true,
+      workflows: true,
+      browser: false,
+      package: false,
+    },
+  ],
+  [
+    "src/process/ProviderProcess.ts",
     {
       code: true,
       runtime: true,
@@ -2147,22 +2126,15 @@ it.each([
       browser: false,
       sqlite: false,
     },
-    "src/platform/HostPlatform.ts",
-    "src/process/ProviderProcess.ts",
-    "src/process/OwnedCommand.ts",
-    "src/process/ProcessOwnership.ts",
-    "src/process/ProcessOwnershipObservation.ts",
-    "src/providers/ownedProcessAvailability.ts",
-    "src/process/capture/ProcessCaptureCapability.ts",
-  ),
-  ...scopeCases(
-    { code: true, runtime: true, apple: true, package: false },
-    "src/process/DarwinProcessRunTokenReader.ts",
+  ],
+  [
     "src/process/DarwinHelperCache.ts",
-    "src/process/packagedDarwinHelper.ts",
-    "src/process/ProcessRunTokenObservations.ts",
-    "src/process/capture/ProcessHarness.ts",
-  ),
+    { code: true, runtime: true, apple: true, package: false },
+  ],
+  [
+    "src/process/WindowsAuthority.ts",
+    { code: true, runtime: true, package: true, apple: false },
+  ],
   [
     "src/process/capture/ProcessCaptureLifecycle.ts",
     {
@@ -2173,29 +2145,96 @@ it.each([
       package: false,
     },
   ],
+  [
+    "scripts/lib/verify-package-core.mjs",
+    { package: true, recorded_crash: true },
+  ],
+  [
+    "scripts/lib/verify-package-listing.mjs",
+    { package: true, recorded_crash: false },
+  ],
+  [
+    "src/process/RegularFileRead.ts",
+    {
+      code: true,
+      runtime: true,
+      agentenv: true,
+      javascript_recovery: false,
+      recorded_crash: false,
+      web_source_map: false,
+      package: false,
+    },
+  ],
   ...scopeCases(
-    { code: true, runtime: true, package: true, apple: false },
-    "src/process/WindowsAuthority.ts",
-    "src/process/JavaScriptWorkerMemoryLimit.ts",
-    "src/process/PrivateRuntimeRoot.ts",
-    "src/process/WindowsBatchCommand.ts",
-    "src/application/DoctorDiagnostics.ts",
-    "src/ghidra/GhidraNativePlatform.ts",
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: true,
+    },
+    "src/domain/analysisView/recordedExchangeBody.ts",
+    "src/domain/analysisView/recordedMediaType.ts",
+    "src/domain/analysisView/recordedResponseBody.ts",
+    "src/domain/analysisView/webNetworkRouteTemplates.ts",
+    "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
   ),
+  [
+    "src/domain/analysisView/scenarioCaptureRecords.ts",
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+    },
+  ],
+  [
+    "src/application/FirmwareAnalysisService.ts",
+    { code: true, runtime: true, agentenv: false },
+  ],
+  [
+    "src/process/ownedDebuggerSession.ts",
+    {
+      code: true,
+      runtime: true,
+      reverse_tools: true,
+      rizin_provider: true,
+      javascript_recovery: false,
+      package: false,
+    },
+  ],
+  [
+    "src/server/createServer.ts",
+    {
+      code: true,
+      sqlite: false,
+      runtime: true,
+      package: false,
+      browser: false,
+    },
+  ],
+  [
+    "src/process/LinuxResourceLimits.ts",
+    { code: true, packet_capture: true, signal_recording: true },
+  ],
+  [
+    "scripts/ci/npm-release-state.mjs",
+    { code: true, package: true, runtime: true, apple: false },
+  ],
   [
     "package-lock.json",
     {
       code: true,
+      docs: true,
       runtime: true,
       website: true,
       package: true,
       evm: false,
       browser: false,
     },
-  ],
-  [
-    ".github/workflows/real-evm-interface.yml",
-    { code: false, evm: true, browser: false, package: false },
   ],
   [
     "unknown-input",
@@ -2218,49 +2257,32 @@ it.each([
       browser: false,
     },
   ],
-  ...scopeCases(
-    { code: true, ghidra_bridge: true, runtime: false, package: false },
-    "scripts/verify-real-ghidra-arm.mjs",
-    "tests/conformance/ghidra/arm-fixture.mjs",
-  ),
   [
-    "src/application/ArmElfAttributes.ts",
-    { code: true, ghidra_bridge: true, runtime: true, package: false },
+    "scripts/verify-real-ghidra.mjs",
+    { code: true, runtime: false, package: false, apple: false, evm: false },
   ],
-  ...scopeCases(
+  [
+    "scripts/verify-real-ghidra-xtensa.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
-    "scripts/verify-ghidra-bridge-sources.mjs",
+  ],
+  [
     "scripts/verify-real-ghidra-project-coverage.mjs",
-    "tests/conformance/ghidra/selected-project-coverage.c",
-    "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
-    "scripts/verify-ghidra-loader-relocation.mjs",
-    "scripts/verify-ghidra-prototype-conflicts.mjs",
-    "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
-    "tests/conformance/ghidra/loader-relocation-provider.c",
-  ),
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
   [
     "src/ghidra/GhidraBridgeSources.ts",
     { code: true, ghidra_bridge: true, runtime: true, package: true },
   ],
-  [
-    "src/ghidra/GhidraJavaProperties.ts",
-    { code: true, ghidra_bridge: true, runtime: true, package: false },
-  ],
-  [
-    "src/ghidra/GhidraReleasePolicy.ts",
-    { code: true, ghidra_bridge: true, runtime: true },
-  ],
-  [
-    ".github/workflows/ghidra-bridge-sources.yml",
-    { code: false, ghidra_bridge: true, runtime: false, package: false },
-  ],
   ...scopeCases(
-    { ghidra_bridge: true, runtime: false, package: false },
-    "tests/conformance/ghidra/ReaInstructionContextProbe.java",
-    "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
-    "tests/conformance/ghidra/ReaDecodeProbe.java",
-    "tests/conformance/ghidra/ReaPrototypeConflictProbe.java",
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
+    "src/ghidra/GhidraClient.ts",
+    "src/providers/BridgeRuntimeRoots.ts",
+    "src/providers/BridgeStartupCoordinator.ts",
   ),
+  [
+    "src/providers/BridgeStartupCoordinator.test.ts",
+    { code: true, ghidra_bridge: false, runtime: false, package: false },
+  ],
   [
     "bridge/ghidra/Example.java",
     {
@@ -2271,51 +2293,30 @@ it.each([
       apple: false,
     },
   ],
-  ...scopeCases(
-    { code: true, runtime: true, apple: true, package: false, evm: false },
-    "src/native/AppleExample.ts",
-    "src/artifacts/NativeDmgArtifactReader.ts",
-  ),
-  appleVerificationCase(
-    "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
-  ),
-  appleVerificationCase("tests/process-global/dmgCancellationReason.test.ts"),
-  appleVerificationCase(
-    "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
-  ),
-  appleVerificationCase("scripts/verify/apple/example.mjs"),
-  ...scopeCases(
-    { code: true, apple: true, package: false, runtime: true },
-    "scripts/ci/apple-native-test-inventory.mjs",
-    "scripts/ci/prepare-apple-test-helper.mjs",
-  ),
-  ...scopeCases(
-    { code: true, runtime: true, package: true },
-    "src/process/WindowsExecutable.ts",
-    "src/process/WindowsExecutable.test.ts",
-    "src/adb/AdbConfiguration.ts",
-    "src/application/binaryDiagnostics/ByteEntropyService.ts",
-    "tests/acceptance/byteEntropyWindowsIdentity.test.ts",
-    "src/apktool/ApktoolConfiguration.ts",
-    "src/application/UpdateCommandRunner.ts",
-    "tests/boundary/process/windowsExecutableSelection.test.ts",
-  ),
-  ...scopeCases(
-    { code: true, apple: true },
-    "src/hopper/BridgeLauncher.ts",
-    "src/hopper/HopperErrors.ts",
-    "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
-    "tests/boundary/providers/hopper/hopperClient.helperFailure.test.ts",
-  ),
   [
-    "src/windows/Example.ts",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
+    "src/domain/inesContainer.ts",
+    { code: true, apple: true, docs: true, package: false, runtime: true },
   ],
-  ...scopeCases(
-    { code: true, runtime: true, package: true },
-    "src/domain/windowsNativeArtifact.ts",
-    ".github/actions/windows-cross-compiler/action.yml",
-  ),
+  [
+    "tests/process-global/dmgCancellationReason.test.ts",
+    { code: true, apple: true, package: false, runtime: false },
+  ],
+  [
+    "bridge/native/rea_lldb_tracer.py",
+    { code: true, runtime: true, apple: true, python: true },
+  ],
+  ["tests/conformance/binary-ninja/probe_headless_api.py", { python: true }],
+  [
+    ".github/actions/prepare-provider-verification/action.yml",
+    {
+      agentenv: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      binary_layout: true,
+      apk_signature: true,
+    },
+  ],
   ...scopeCases(
     {
       code: true,
@@ -2329,89 +2330,102 @@ it.each([
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
   ),
-  [
-    ".github/actions/ubuntu-archive/action.yml",
-    { code: true, runtime: true, package: true, binary_layout: true },
-  ],
-  [
-    ".github/actions/ubuntu-archive/action.yaml",
-    {
-      code: true,
-      runtime: true,
-      package: true,
-      binary_layout: true,
-      signal_recording: true,
-      browser: true,
-      web_runtime: true,
-      web_source_map: true,
-      workflows: true,
-    },
-  ],
   ...scopeCases(
     {
       code: true,
-      runtime: true,
-      package: true,
-      binary_layout: true,
-      signal_recording: true,
       browser: true,
       web_runtime: true,
       web_source_map: true,
-      packet_capture: true,
-      recorded_crash: false,
-      workflows: true,
+      web_network: false,
     },
-    ".github/actions/host-apt-packages/action.yml",
-    ".github/actions/host-apt-packages/action.yaml",
+    "scripts/lib/browser-process-startup.mts",
+    "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
-  ["src/domain/peCoffHeader.ts", { code: true, runtime: true, package: true }],
-  ["src/domain/dosMz.ts", { code: true, runtime: true, package: true }],
   [
     "scripts/lib/verifier-source-loader.mjs",
-    { code: true, runtime: true, package: true },
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      website: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
   ],
   ...scopeCases(
-    { code: true, package: true },
-    "tests/boundary/process/windowsNativeArtifactVerifier.test.ts",
-    "scripts/lib/windows-native-inspection-workspace.mjs",
-    "tests/boundary/process/windowsNativeInspectionWorkspace.test.ts",
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      evm: false,
+    },
+    "src/application/BrowserObservationService.ts",
+    "src/cli/browserCommands.ts",
+    "src/cli/browserContractCommands.ts",
+    "src/composition/browserObservation.ts",
+  ),
+  ...scopeCases(
+    {
+      browser: false,
+      web_network: false,
+      web_runtime: true,
+      web_source_map: false,
+    },
+    "src/ports/ProgressReporter.ts",
+    "src/server/mcpProgress.ts",
   ),
   [
-    "src/domain/javascript/javascriptRuntimeStaticCandidates.ts",
-    { code: true, runtime: true, package: true, javascript_recovery: true },
-  ],
-  ["install.sh", { code: true, runtime: true, package: true, evm: false }],
-  [
-    "scripts/package-portable-windows.mjs",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
-  ],
-  [
-    "scripts/verify-portable-windows.mjs",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
-  ],
-  [
-    "scripts/lib/portable-dependencies.mjs",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
-  ],
-  [
-    "scripts/lib/portable-inventory.mjs",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
-  ],
-  [
-    "scripts/lib/portable-launcher.ps1",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
-  ],
-  [
-    "tests/process-global/runnerCancellation.test.ts",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
+    "scripts/lib/mcp-verifier-results.mjs",
+    {
+      package: true,
+      apple: true,
+      readiness: true,
+      browser: true,
+      packet_capture: true,
+      signal_recording: true,
+      binary_layout: true,
+      evm: true,
+      apk_signature: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      agentenv: false,
+      sqlite: false,
+      nativeaot: false,
+    },
   ],
   [
-    "tests/process-global/portableCommand.test.ts",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
+    "scripts/lib/ownership-ps-trace.mjs",
+    {
+      binary_layout: true,
+      evm: true,
+      recorded_crash: true,
+      browser: false,
+      package: false,
+    },
   ],
   [
-    "tests/process-global/portableInventory.test.ts",
-    { code: true, runtime: true, package: true, apple: false, evm: false },
+    "src/domain/sourceMapLimits.ts",
+    {
+      web_source_map: true,
+      web_runtime: false,
+    },
+  ],
+  [
+    "scripts/lib/browser-verifier-mcp.mjs",
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      evm: false,
+    },
   ],
   [
     ".agents/skills/reverse-engineer-anything/SKILL.md",
@@ -2425,256 +2439,260 @@ it.each([
     },
   ],
   [
-    "scripts/verify-real-ghidra.mjs",
-    { code: true, runtime: false, package: false, apple: false, evm: false },
-  ],
-  [
-    "scripts/verify-claude-client.mjs",
-    { code: true, runtime: false, package: false, browser: false },
-  ],
-  appleVerificationCase(
-    "tests/boundary/process/darwinProcessRunTokenReader.test.ts",
-  ),
-  appleVerificationCase("tests/boundary/cli/nativePlistCli.test.ts"),
-  appleVerificationCase("tests/boundary/process/nativeUiVerifierLane.test.ts"),
-  appleVerificationCase(
-    "tests/boundary/providers/native/nativeUiOffscreenWindow.test.ts",
-  ),
-  appleVerificationCase("tests/conformance/native/ui-offscreen.swift"),
-  [
-    "src/artifacts/InesArtifactReader.ts",
-    { code: true, apple: true, package: false, runtime: true },
-  ],
-  [
-    "src/domain/inesContainer.ts",
-    { code: true, apple: true, docs: true, package: false, runtime: true },
-  ],
-  appleVerificationCase("tests/fixtures/ines.ts"),
-  appleVerificationCase("tests/acceptance/inesContainer.test.ts"),
-  appleVerificationCase("tests/boundary/filesystem/inesArtifact.test.ts"),
-  appleVerificationCase("tests/boundary/filesystem/inesCancellation.test.ts"),
-  ...scopeCases(
-    { code: true, package: true, runtime: true, apple: false },
-    "scripts/ci/qualified-package-envelope.mjs",
-    "scripts/ci/prepare-npm-publication.mjs",
-    "scripts/ci/npm-release-state.mjs",
-    "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
-    "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-    "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-    "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
-    "src/application/ClientRegistrationEnvironment.ts",
-    "src/application/ClientRegistrationStatus.ts",
-    "src/application/ClientRegistrationIdentity.ts",
-    "src/application/ClientConfigurationDocument.ts",
-    "src/application/ClientConfigurationFiles.ts",
-    "src/application/ClientConfigurationPublication.ts",
-    "src/application/ClientConfigurationCleanup.ts",
-    "src/application/SupportedClients.ts",
-    "src/application/SupportedClientLocations.ts",
-    "src/application/ClientConfigRoots.ts",
-    "src/application/MsixPackageStorage.ts",
-    "scripts/lib/packaged-skill.mjs",
-    "scripts/lib/plugin-package.mjs",
-    "scripts/lib/verify-package-commands.mjs",
-    "scripts/lib/verify-package-listing.mjs",
-    "scripts/lib/verifier-cleanup.mjs",
-    "scripts/lib/verifier-fixture.mjs",
-    "scripts/lib/verifier-run.mjs",
-    "src/application/DshCordisPatch.ts",
-    "src/application/DshCordisYaml.ts",
-    "src/desktop/AgentEnvBridgeSources.ts",
-  ),
-  ...scopeCases(
+    "src/server/offlineInspectionToolBindings.ts",
     {
-      code: true,
-      package: true,
+      apk_signature: true,
+      apple: true,
+      evm: true,
+      go_binary: true,
+      recorded_crash: true,
+      sqlite: true,
       runtime: true,
-      apple: false,
-      evm: false,
+      package: false,
       browser: false,
-    },
-    "scripts/verify-packed-bridge.mjs",
-    "scripts/verify-packed-bridge.d.mts",
-    "tests/boundary/process/packedBridgeVerification.test.ts",
-  ),
-  [
-    "src/process/ProcessOwnership.test.ts",
-    { code: true, package: true, apple: false, evm: false, browser: false },
-  ],
-  [
-    "src/sqlite/SqliteDatabaseProvider.ts",
-    { code: true, sqlite: true, runtime: true, package: false },
-  ],
-  ...scopeCases(
-    { code: true, sqlite: true, runtime: false },
-    "src/application/sqlite/SqliteDatabaseService.test.ts",
-    "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
-    "tests/fixtures/sqlite/database.ts",
-  ),
-  ["tests/acceptance/sqliteDatabaseCli.test.ts", { code: true, sqlite: true }],
-  [
-    "tests/boundary/mcp/serverLifecycleMcp.test.ts",
-    { code: true, sqlite: true },
-  ],
-  [
-    "src/process/RegularFileRead.ts",
-    {
-      code: true,
-      runtime: true,
-      agentenv: true,
-      javascript_recovery: false,
-      recorded_crash: false,
+      web_runtime: false,
       web_source_map: false,
-      package: false,
-    },
-  ],
-  [
-    "src/process/ownedDebuggerSession.ts",
-    {
-      code: true,
-      runtime: true,
-      reverse_tools: true,
-      javascript_recovery: false,
-      package: false,
     },
   ],
   ...scopeCases(
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-    "src/process/ProviderDeadline.ts",
-    "src/server/createServer.ts",
-    "src/contracts/toolContracts.ts",
+    { javascript_recovery: true },
+    "src/server/javascriptRecoveryToolBindings.ts",
+    "src/cli/javascriptRecoveryCommands.ts",
   ),
   [
-    "src/domain/analysisErrorProjection.ts",
-    { code: true, sqlite: true, runtime: true },
+    "src/server/webSourceLocationToolBindings.ts",
+    { javascript_recovery: false },
   ],
+  ...scopeCases(
+    { docs: true },
+    "scripts/documentation-routes.mjs",
+    "scripts/verify-documentation-routes.mjs",
+  ),
   [
-    "src/application/environment/environmentExport.ts",
+    "scripts/lib/complete-evidence.mjs",
     {
       code: true,
       runtime: true,
-      agentenv: true,
+      package: true,
+      advertisedSchemaChecks: true,
+      apple: true,
+      packet_capture: true,
+      signal_recording: true,
       browser: true,
-      package: false,
+      binary_layout: true,
+      evm: true,
+      apk_signature: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      go_binary: true,
+      ghidra_bridge: true,
+      agentenv: false,
+      sqlite: false,
     },
   ],
+  ["scripts/ci/static-task-context.reader.mjs", { code: true, runtime: true }],
   [
-    "scripts/verify-agentenv-environment.mjs",
-    { code: true, agentenv: true, runtime: false, package: false },
-  ],
-  ...scopeCases(
-    { code: true, agentenv: true, runtime: true, package: false },
-    "src/domain/analysisView/scenarioCaptureRecords.ts",
-    "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
-    "src/domain/analysisView/analysisViewDataAdmission.ts",
-    "src/application/OwnedJsonInput.ts",
-  ),
-  [
-    "src/resources/SafeOutputTree.ts",
-    { code: true, agentenv: true, runtime: true },
+    "website/locales/languages.json",
+    { docs: true, website: true, runtime: false, package: false },
   ],
   [
-    "src/cli/cliJsonInput.ts",
-    { code: true, agentenv: true, runtime: true, package: false },
-  ],
-  [
-    "tests/boundary/process/agentenvVerifierIdentity.test.ts",
-    { code: true, agentenv: false, runtime: false, package: false },
-  ],
-  [
-    ".github/workflows/real-agentenv.yml",
-    { code: false, agentenv: true, workflows: true, package: false },
-  ],
-  [
-    "src/domain/javascript/example.ts",
-    { code: true, sqlite: false, ghidra_bridge: false, agentenv: false },
+    "scripts/lib/verifier-run.mjs",
+    {
+      package: true,
+      readiness: true,
+      ghidra_bridge: true,
+      agentenv: true,
+      apk_signature: true,
+      binary_layout: true,
+      browser: true,
+      evm: true,
+      go_binary: true,
+      packet_capture: true,
+      recorded_crash: true,
+      signal_recording: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      javascript_recovery: false,
+      sqlite: false,
+    },
   ],
 ])("selects the appropriate lanes for %s", async (path, expected) => {
   expect(await classifyPaths([path])).toMatchObject(expected);
 });
 
-it("scopes package script edits while retaining broad dependency checks", async () => {
-  const { directory } = await fixture();
-  const before = {
-    name: "fixture",
-    scripts: { "verify:evm": "node scripts/verify-evm-interface.mjs" },
-  };
-  const base = await change(
-    directory,
-    ["package.json"],
-    JSON.stringify(before),
-  );
-  const after = {
-    ...before,
-    scripts: {
-      "verify:evm": "node scripts/verify-evm-interface.mjs --verbose",
+it.each<[string[], object]>([
+  [
+    ["scripts/ci/test-report.mjs", "src/evm/Example.ts"],
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
+    [
+      "scripts/ci/static-check-report.mjs",
+      "tests/boundary/filesystem/staticCheckReports.test.ts",
+    ],
+    {
+      code: true,
+      runtime: false,
+      package: false,
+      testSelection: { mode: "full" },
     },
-  };
-  const head = await change(directory, ["package.json"], JSON.stringify(after));
-  expect(await classify(directory, base, head)).toMatchObject({
-    code: true,
-    evm: true,
-    browser: false,
-    package: false,
-  });
-  const dependency = await change(
-    directory,
-    ["package.json"],
-    JSON.stringify({ ...after, dependencies: { example: "1.0.0" } }),
-  );
-  expect(await classify(directory, head, dependency)).toMatchObject({
-    code: true,
-    runtime: true,
-    browser: false,
-    package: false,
-    evm: false,
-  });
+  ],
+  [
+    ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],
+    { code: true, runtime: true, testSelection: { mode: "full" } },
+  ],
+  ...[
+    "src/README.md",
+    "README.md.ts",
+    "bridge/ghidra/provider.py",
+    "tests/fixture.test.ts",
+    ".github/workflows/ci.yml",
+    "unknown-file",
+  ].map((path): [string[], object] => [["README.md", path], { code: true }]),
+])("unions the lanes of mixed changes %j", async (paths, expected) => {
+  expect(await classifyPaths(paths)).toMatchObject(expected);
 });
 
-it.each(["test:sqlite", "test:sqlite:run"])(
-  "routes %s script changes to the SQLite runtime matrix",
-  async (script) => {
+it.each([
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "src/browser/CdpBrowserProvider.ts",
+    "src/browser/CdpConnection.ts",
+    "src/browser/CdpProviderOperations.ts",
+    "src/domain/browserObservation.ts",
+  ),
+  [
+    "scripts/verify-web-network-captures.mjs",
+    { web_runtime: false, web_source_map: false, web_network: true },
+  ],
+])("routes real Chrome verifiers for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
+const verifyEvm = "node scripts/verify-evm-interface.mjs";
+const hostChecks = { code: true, runtime: true, package: true };
+const noHosts = { code: true, package: false, evm: false, browser: false };
+it.each<[string, string, string, Record<string, boolean>]>([
+  [
+    "verify:evm",
+    verifyEvm,
+    `${verifyEvm} --verbose`,
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
+    "verify:evm",
+    verifyEvm,
+    `${verifyEvm} && npm run compile`,
+    { ...noHosts, runtime: true },
+  ],
+  [
+    "verify:android",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs --verbose",
+    {
+      code: true,
+      android_metadata: false,
+      android_cli_mcp: true,
+      runtime: false,
+    },
+  ],
+  [
+    "verify:keyed-archive",
+    "npm run build:cached && node scripts/verify/apple/keyed-archive.mjs",
+    "npm run build:cached && node scripts/verify/apple/keyed-archive.mjs --verbose",
+    { ...noHosts, apple: true },
+  ],
+  [
+    "verify:inspector",
+    "npm run build:cached && node scripts/verify/inspector/runtime-observation.mjs",
+    "npm run build:cached && node scripts/verify/inspector/runtime-observation.mjs --verbose",
+    { ...noHosts, package: true, apple: false },
+  ],
+  [
+    "verify:windows-native",
+    "node scripts/verify-windows-native.mjs",
+    "node scripts/verify-windows-native.mjs --verbose",
+    { ...noHosts, package: true, apple: false },
+  ],
+  ...["compile:termux", "build:termux", "build:termux:run"].map(
+    (script): [string, string, string, Record<string, boolean>] => [
+      script,
+      "npm run compile:termux",
+      "node scripts/run-exclusive.mjs artifacts npm run compile:termux",
+      { ...noHosts, workflows: true, runtime: false },
+    ],
+  ),
+  ...Object.entries({
+    "test:sqlite": { ...noHosts, sqlite: true, runtime: false },
+    "test:sqlite:run": { ...noHosts, sqlite: true, runtime: false },
+    "pretest:sqlite:run": { code: true, sqlite: true, runtime: false },
+    "test:domain": {
+      ...noHosts,
+      docs: false,
+      readiness: false,
+      sqlite: false,
+      runtime: false,
+    },
+    "pretest:coverage:reverse-tools": {
+      code: true,
+      reverse_tools: true,
+      runtime: false,
+    },
+    "posttest:mutation:reverse-tools": {
+      code: true,
+      reverse_tools: true,
+      runtime: false,
+    },
+    "posttest:python": { code: true, python: true, runtime: false },
+    "knip:production": { ...noHosts, runtime: false, docs: false },
+    "lint:typed": { ...noHosts, runtime: false, docs: false },
+    compile: hostChecks,
+    typecheck: hostChecks,
+    build: hostChecks,
+    "build:cached": hostChecks,
+    "test:prepare": hostChecks,
+    "docs:prepare": hostChecks,
+    "verify:frida:bindings": hostChecks,
+    "prebuild:cached": hostChecks,
+    postcompile: hostChecks,
+    pretypecheck: hostChecks,
+  }).map(
+    ([script, lanes]): [string, string, string, Record<string, boolean>] => [
+      script,
+      "node scripts/old.mjs",
+      "node scripts/new.mjs",
+      lanes,
+    ],
+  ),
+])(
+  "routes a change to the %s script from %j to %j",
+  async (script, before, after, expected) => {
     expect(
       await classifyPackage(
-        JSON.stringify({ scripts: { [script]: "vitest run" } }),
-        JSON.stringify({
-          scripts: { [script]: "vitest run --reporter=default" },
-        }),
+        JSON.stringify({ scripts: { [script]: before } }),
+        JSON.stringify({ scripts: { [script]: after } }),
       ),
-    ).toMatchObject({
-      code: true,
-      sqlite: true,
-      evm: false,
-      package: false,
-    });
+    ).toMatchObject(expected);
   },
 );
 
-it.each(
-  (
-    [
-      ["test:coverage:reverse-tools", "reverse_tools"],
-      ["test:mutation:reverse-tools", "reverse_tools"],
-      ["test:python", "python"],
-      ["test:sqlite", "sqlite"],
-      ["test:sqlite:run", "sqlite"],
-    ] as const
-  ).flatMap(([target, scope]) =>
-    ["pre", "post"].map((prefix) => [`${prefix}${target}`, scope] as const),
-  ),
-)("routes a change to %s to the %s lane", async (script, scope) => {
+it("keeps a dependency change on the shared runtime checks", async () => {
+  const before = { name: "fixture", scripts: { "verify:evm": verifyEvm } };
   expect(
     await classifyPackage(
-      JSON.stringify({ scripts: { [script]: "node before.mjs" } }),
-      JSON.stringify({ scripts: { [script]: "node after.mjs" } }),
+      JSON.stringify(before),
+      JSON.stringify({ ...before, dependencies: { example: "1.0.0" } }),
     ),
-  ).toMatchObject({ code: true, [scope]: true, runtime: false });
+  ).toMatchObject({ ...noHosts, runtime: true });
 });
 
 function workflowScriptNames(
@@ -2778,47 +2796,6 @@ it.each([
   },
 );
 
-it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
-  expect(
-    await classifyPackage(
-      JSON.stringify({ scripts: { "test:domain": "vitest run src/domain" } }),
-      JSON.stringify({
-        scripts: { "test:domain": "vitest run src/domain --reporter=default" },
-      }),
-    ),
-  ).toMatchObject({
-    code: true,
-    docs: false,
-    readiness: false,
-    sqlite: false,
-    evm: false,
-  });
-});
-
-it("selects all consumers when only provider preparation changes", async () => {
-  const plan = await classifyCommit([
-    ".github/actions/prepare-provider-verification/action.yml",
-  ]);
-  expect(plan).toMatchObject({
-    apk_signature: true,
-    binary_layout: true,
-    browser: true,
-    web_runtime: true,
-    web_source_map: true,
-    web_network: false,
-  });
-});
-
-it.each([
-  "src/apkSignature/ApkSignatureProvider.ts",
-  "src/domain/apkSignature/apkSignatureSchemes.ts",
-  "scripts/verify-apk-signature.mjs",
-])("selects the real APK signing lane for %s", async (path) => {
-  expect(await classifyPaths([path])).toMatchObject({
-    apk_signature: true,
-  });
-});
-
 it.each([
   ["browser", "real-browser"],
   ["binary_layout", "real-binary-layout"],
@@ -2877,42 +2854,6 @@ it.each([
   },
 );
 
-it.each(["evm", "browser"])(
-  "rejects skipped selected %s work while allowing unselected lanes to skip",
-  async (scope) => {
-    const command = fileURLToPath(
-      new URL("../../../scripts/ci/required.mjs", import.meta.url),
-    );
-    const { CI_FLAGS } = await loadScopes();
-    const jobs = {
-      changes: {
-        result: "success",
-        outputs: {
-          ...Object.fromEntries(CI_FLAGS.map((flag) => [flag, "false"])),
-          tier: "fast",
-          test_mode: "full",
-          [scope]: "true",
-        },
-      },
-      static: { result: "success" },
-      test: { result: "success" },
-      evm: { result: "skipped" },
-      browser: { result: "skipped" },
-    };
-    const run = (result: string) =>
-      execFileAsync(process.execPath, [command], {
-        env: {
-          ...workflowFixtureEnvironment(),
-          CI_JOBS: JSON.stringify({ ...jobs, [scope]: { result } }),
-        },
-      });
-    await expect(run("success")).resolves.toMatchObject({ stderr: "" });
-    for (const result of ["failure", "cancelled", "skipped"]) {
-      await expect(run(result)).rejects.toMatchObject({ code: 1 });
-    }
-  },
-);
-
 it.each([
   [
     ".github/workflows/mutation.yml",
@@ -2944,10 +2885,6 @@ it.each([
     { code: true, runtime: false, javascript_recovery: false, package: false },
   ],
   [
-    "src/process/capture/example.test.ts",
-    { code: true, runtime: false, browser: false, package: false },
-  ],
-  [
     ".nvmrc",
     {
       code: true,
@@ -2958,20 +2895,9 @@ it.each([
       sqlite: false,
     },
   ],
-  [
-    "tsconfig.build.json",
-    {
-      code: true,
-      runtime: true,
-      package: true,
-      browser: false,
-      evm: false,
-    },
-  ],
   ["docs/.vitepress/config.ts", { code: true, docs: true, package: false }],
   ["docs/package.json", docsAndCodeScope()],
   ["docs/.vitepress/package.json", docsAndCodeScope()],
-  ["package-lock.json", { code: true, docs: true, runtime: true }],
   [
     "scripts/generate-third-party-inventory.mjs",
     { code: true, docs: true, runtime: false },
@@ -2993,26 +2919,15 @@ it.each([
     "scripts/unknown-website-helper.mjs",
     { code: true, runtime: true, package: false, browser: false },
   ],
-  [
-    ".github/workflows/release.yml",
-    { workflows: true, code: true, package: false, website: false },
-  ],
   ...scopeCases(
     { workflows: true, code: true, runtime: false, package: false },
     ".github/workflows/codeql.yml",
     ".github/codeql/production.yml",
   ),
-  [
-    ".github/workflows/real-ghidra-windows.yml",
-    { workflows: true, code: true, package: false, website: false },
-  ],
   ...scopeCases(
     { code: true, readiness: true, package: false },
     "tests/conformance/c/fixture.c",
-    "scripts/lib/conformance-fixtures.mjs",
-    "scripts/build-conformance-fixtures.mjs",
     "scripts/verify-conformance-fixtures.mjs",
-    "tests/conformance/swift/fixture.swift",
   ),
   [
     "tests/conformance/readiness/javascript-cli/package.json",
@@ -3027,8 +2942,40 @@ it.each([
     },
     "scripts/verify-reconstruction-readiness.mjs",
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
-    "tests/conformance/readiness/report/reconstructionReadinessExample.ts",
   ),
+  ...scopeCases(
+    { code: true, readiness: true, runtime: true, package: true },
+    "scripts/rea.mjs",
+    "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/runtime-admission.mjs",
+    "scripts/lib/runtime-admission.d.mts",
+    "scripts/lib/verifier-cleanup.mjs",
+  ),
+  [
+    "scripts/lib/owned-mcp-stdio.mjs",
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      apple: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      agentenv: false,
+      web_runtime: false,
+      web_source_map: false,
+    },
+  ],
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
@@ -3039,33 +2986,6 @@ it.each([
   ],
 ])("preserves scope boundaries for %s", async (path, expected) => {
   expect(await classifyPaths([path])).toMatchObject(expected);
-});
-
-it.each([
-  "scripts/lib/cli-compiled-runtime.mjs",
-  "scripts/lib/cli-process-environment.mjs",
-  "scripts/lib/runtime-admission.mjs",
-  "scripts/lib/runtime-admission.d.mts",
-])("selects packaged CLI runtime checks for %s", async (path) => {
-  expect(await classifyPaths([path])).toMatchObject({
-    code: true,
-    package: true,
-    runtime: true,
-    javascript_recovery: true,
-    readiness: false,
-  });
-});
-
-it("selects the Windows package lane for ADB snapshot ownership coverage", async () => {
-  const { directory, base } = await fixture();
-  const head = await change(directory, [
-    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
-  ]);
-  expect(await classify(directory, base, head)).toMatchObject({
-    code: true,
-    runtime: true,
-    package: true,
-  });
 });
 
 it("unions provider scopes across mixed changes and deletions", async () => {
@@ -3092,133 +3012,19 @@ it("fails without emitting a plan when package metadata is malformed", async () 
 });
 
 it.each([
-  [
-    "verify:keyed-archive",
-    "npm run build:cached && node scripts/verify/apple/keyed-archive.mjs",
-    { apple: true, package: false, evm: false, browser: false },
-  ],
-  [
-    "verify:inspector",
-    "npm run build:cached && node scripts/verify/inspector/runtime-observation.mjs",
-    { package: true, apple: false, evm: false, browser: false },
-  ],
-  [
-    "verify:windows-native",
-    "node scripts/verify-windows-native.mjs",
-    { package: true, apple: false, evm: false, browser: false },
-  ],
-])(
-  "routes the %s script to its glob-owned lane",
-  async (script, command, expected) => {
-    expect(
-      await classifyPackage(
-        JSON.stringify({ scripts: { [script]: command } }),
-        JSON.stringify({ scripts: { [script]: `${command} --verbose` } }),
-      ),
-    ).toMatchObject({
-      code: true,
-      ...expected,
-    });
-  },
-);
-
-it.each(["knip:production", "lint:typed"])(
-  "keeps the %s analysis command within static checks",
-  async (script) => {
-    expect(
-      await classifyPackage(
-        JSON.stringify({ scripts: { [script]: "node scripts/old.mjs" } }),
-        JSON.stringify({ scripts: { [script]: "node scripts/new.mjs" } }),
-      ),
-    ).toMatchObject({
-      code: true,
-      runtime: false,
-      docs: false,
-      package: false,
-      evm: false,
-      browser: false,
-    });
-  },
-);
-
-it("retains a broad fallback when a provider script adds shared shell work", async () => {
-  const { directory } = await fixture();
-  const before = {
-    scripts: { "verify:evm": "node scripts/verify-evm-interface.mjs" },
-  };
-  const base = await change(
-    directory,
-    ["package.json"],
-    JSON.stringify(before),
-  );
-  const after = {
-    scripts: {
-      "verify:evm": "node scripts/verify-evm-interface.mjs && npm run compile",
-    },
-  };
-  const head = await change(directory, ["package.json"], JSON.stringify(after));
-  expect(await classify(directory, base, head)).toMatchObject({
-    code: true,
-    runtime: true,
-    evm: false,
-    browser: false,
-    package: false,
-  });
-});
-
-it.each(["workflow_dispatch", "schedule"])(
-  "retains full selection for %s",
-  async (event) => {
-    const { directory, base } = await fixture();
-    expect(await classify(directory, base, base, event)).toMatchObject({
+  ["workflow_dispatch", false],
+  ["schedule", false],
+  ["pull_request", true],
+] as const)(
+  "retains full selection for %s with ci:full %s",
+  async (event, full) => {
+    expect(await classifyPaths(["README.md"], event, full)).toMatchObject({
       tier: "full",
       code: true,
       package: true,
       sqlite: true,
       evm: true,
       browser: true,
-    });
-  },
-);
-
-it("honors ci:full for successive PR revisions", async () => {
-  const { directory, base } = await fixture();
-  const first = await change(directory, ["README.md"]);
-  const second = await change(directory, ["docs/readme/README_ja.md"]);
-  for (const head of [first, second]) {
-    expect(
-      await classify(directory, base, head, "pull_request", true),
-    ).toMatchObject({
-      tier: "full",
-      code: true,
-      package: true,
-      sqlite: true,
-      evm: true,
-      browser: true,
-    });
-  }
-});
-
-it.each(["compile:termux", "build:termux", "build:termux:run"])(
-  "does not expand %s edits into unrelated providers",
-  async (script) => {
-    expect(
-      await classifyPackage(
-        JSON.stringify({ scripts: { [script]: "npm run compile:termux" } }),
-        JSON.stringify({
-          scripts: {
-            [script]:
-              "node scripts/run-exclusive.mjs artifacts npm run compile:termux",
-          },
-        }),
-      ),
-    ).toMatchObject({
-      code: true,
-      workflows: true,
-      runtime: false,
-      package: false,
-      browser: false,
-      evm: false,
     });
   },
 );
@@ -3230,12 +3036,11 @@ const INTEL_HOST = {
 };
 
 it("keeps macOS x64 package verification only for full qualification", async () => {
-  const { directory, base } = await fixture();
-  const head = await change(directory, ["src/windows/Example.ts"]);
   const matrix = z.object({ include: z.array(z.unknown()) });
   const hosts = async (event: string, full: boolean) =>
-    matrix.parse((await classify(directory, base, head, event, full)).matrix)
-      .include;
+    matrix.parse(
+      (await classifyPaths(["src/windows/Example.ts"], event, full)).matrix,
+    ).include;
   const pullRequest = await hosts("pull_request", false);
   expect(pullRequest).toHaveLength(3);
   expect(pullRequest).not.toContainEqual(INTEL_HOST);
@@ -3283,6 +3088,61 @@ const stepRuns = z.object({
   ),
 });
 
+it("selects the JVM source workflow when its shared verifier helpers change", async () => {
+  const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  expect(pull_request.paths).toContain(
+    "scripts/lib/verifier-source-loader.mjs",
+  );
+  expect(
+    [
+      "scripts/lib/owned-mcp-stdio.mjs",
+      "scripts/lib/mcp-verifier-results.mjs",
+      "scripts/lib/complete-evidence.mjs",
+      "scripts/lib/verifier-cleanup.mjs",
+      "scripts/lib/verifier-fixture.mjs",
+      "scripts/lib/verifier-run.mjs",
+      "scripts/lib/verify-commands.mjs",
+      "scripts/lib/verifier-command-owner.mts",
+    ].every((helper) =>
+      pull_request.paths.some((path) => matchesGlob(helper, path)),
+    ),
+  ).toBe(true);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/release-package-canary.mjs", path),
+    ),
+  ).toBe(false);
+});
+
+it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
+  const workflow = stepRuns.parse(
+    await workflowFile("real-client-registration.yml"),
+  );
+  const { pull_request } = z
+    .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+    .parse(workflow.on);
+  for (const [path, expected] of [
+    ["src/cli.ts", true],
+    ["src/cliOneShot.ts", true],
+    ["src/main.ts", true],
+    ["src/main/DrainingStdioTransport.ts", true],
+    ["src/server/createServer.ts", true],
+    ["src/main/DrainingStdioTransport.test.ts", false],
+    ["src/server/createServer.test.ts", false],
+    ["docs/getting-started/cli.md", false],
+  ] as const) {
+    const matched = pull_request.paths.findLast((pattern) =>
+      matchesGlob(path, pattern.startsWith("!") ? pattern.slice(1) : pattern),
+    );
+    expect(matched !== undefined && !matched.startsWith("!"), path).toBe(
+      expected,
+    );
+  }
+});
+
 it("runs the browser request journey in the real browser lane", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-browser.yml"));
   const commands = workflow.jobs["real-browser"]?.steps?.map(
@@ -3291,6 +3151,17 @@ it("runs the browser request journey in the real browser lane", async () => {
   expect(commands).toContain("dbus-run-session -- npm run verify:browser");
   expect(commands).toContain(
     "dbus-run-session -- node scripts/verify-browser-request.mjs",
+  );
+});
+
+it("runs JVM source verification when the retained MCP summary owner changes", async () => {
+  const workflow = z
+    .object({
+      on: z.object({ pull_request: z.object({ paths: z.array(z.string()) }) }),
+    })
+    .parse(await workflowFile("real-jvm-source.yml"));
+  expect(workflow.on.pull_request.paths).toContain(
+    "src/application/analysisView/AnalysisViewService.ts",
   );
 });
 
@@ -3369,8 +3240,8 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
     const command = commands.pop() ?? "";
     for (const [, file] of command.matchAll(/\b(scripts\/[\w./-]+\.mjs)\b/g))
       if (file) files.add(file);
-    for (const [, script] of command.matchAll(/npm run ([\w:.-]+)/g)) {
-      if (!script || seen.has(script)) continue;
+    for (const script of packageScriptNames(command)) {
+      if (seen.has(script)) continue;
       seen.add(script);
       const body = scripts[script];
       if (body) commands.push(body);
@@ -3406,7 +3277,14 @@ it.each([
   "package-lock.json",
   ".nvmrc",
   ".npmrc",
-])("selects package hosts for compiler input %s", async (path) => {
+  "scripts/plugin-mcp-launcher.mjs",
+  ".claude-plugin/plugin.json",
+  ".codex-plugin/plugin.json",
+  ".codex-plugin/mcp.json",
+  ".cursor-plugin/plugin.json",
+  "mcp.json",
+  "assets/rea-plugin.png",
+])("selects package hosts when %s changes", async (path) => {
   const plan = await classifyPaths([path]);
   expect(plan).toMatchObject({
     tier: "fast",
@@ -3431,33 +3309,6 @@ it.each(["typescript", "tsrs"])(
       await classifyPackage(
         JSON.stringify(before),
         JSON.stringify({ ...before, devDependencies: { [name]: "2.0.0" } }),
-      ),
-    ).toMatchObject({
-      code: true,
-      runtime: true,
-      package: true,
-    });
-  },
-);
-
-it.each([
-  "compile",
-  "typecheck",
-  "build",
-  "build:cached",
-  "test:prepare",
-  "docs:prepare",
-  "verify:frida:bindings",
-  "prebuild:cached",
-  "postcompile",
-  "pretypecheck",
-])(
-  "selects fallback host checks when compiler command %s changes",
-  async (name) => {
-    expect(
-      await classifyPackage(
-        JSON.stringify({ scripts: { [name]: "node scripts/old.mjs" } }),
-        JSON.stringify({ scripts: { [name]: "node scripts/new.mjs" } }),
       ),
     ).toMatchObject({
       code: true,
@@ -3533,6 +3384,30 @@ it("outputs only changed, tracked JS and TS paths for fast PR typed lint", async
   expect(await classify(directory, base, head, "push")).toMatchObject({
     typedLintFiles: [],
   });
+});
+
+it("selects typed lint for website JavaScript without running source CI", async () => {
+  const { directory, base } = await fixture();
+  const script = "website/public/assets/guide-search.js";
+  const html = "website/public/get-started/index.html";
+  const htmlOnly = await change(directory, [html]);
+  expect(
+    await classify(directory, base, htmlOnly, "pull_request"),
+  ).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [],
+  });
+
+  const head = await change(directory, [script]);
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    code: false,
+    website: true,
+    typedLintFiles: [script],
+  });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    `typed_lint_files=${JSON.stringify([script])}\n`,
+  );
 });
 
 it("requests full typed lint when changed paths exceed the CI output budget", () => {

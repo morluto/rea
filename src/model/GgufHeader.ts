@@ -1,3 +1,4 @@
+import type { GgufPaddingRange } from "./GgufPadding.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { isUtf8 } from "node:buffer";
@@ -286,6 +287,7 @@ export class GgufHeader {
     tensors: LocatedModelTensor[];
     limitations: string[];
     unindexed_bytes: number | null;
+    padding_ranges: GgufPaddingRange[];
   }> {
     const truncatedHeader = (): never => {
       throw truncatedInput(
@@ -516,6 +518,10 @@ export class GgufHeader {
     const intervals = [...completeTensors].sort(
       (a, b) => a.file_offset - b.file_offset,
     );
+    const padding_ranges: GgufPaddingRange[] =
+      tensor_data_offset === directoryEnd
+        ? []
+        : [{ start: directoryEnd, end: tensor_data_offset }];
     let end = tensor_data_offset;
     let unindexed = 0;
     let accounted = true;
@@ -523,7 +529,11 @@ export class GgufHeader {
       const gap = next - end;
       const padding =
         (alignment - ((end - tensor_data_offset) % alignment)) % alignment;
-      if (!accounted || gap <= 0 || gap === padding) return;
+      if (!accounted || gap <= 0) return;
+      if (gap === padding) {
+        padding_ranges.push({ start: end, end: next });
+        return;
+      }
       unindexed += gap;
       note(
         `${String(gap)} unindexed byte(s) ${where}, starting at offset ${String(end)}, were not decoded.`,
@@ -555,6 +565,7 @@ export class GgufHeader {
       tensors: completeTensors,
       limitations: [...limitations],
       unindexed_bytes: accounted ? unindexed : null,
+      padding_ranges,
     };
   }
 }

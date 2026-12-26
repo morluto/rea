@@ -77,6 +77,7 @@ export const resolveUninstallConfigPath = async (
 
 export type RegistrationRemoval = {
   readonly removeNative: boolean;
+  readonly ownershipUnknown: boolean;
   readonly legacyPath: readonly string[] | undefined;
 };
 
@@ -95,20 +96,40 @@ export const ownedRegistrationRemoval = (
     parsed.dialect === "dsh" &&
     dshDocument(parsed.document).hasUnknownStructure
   )
-    return { removeNative: false, legacyPath: undefined };
-  const removeNative =
-    (parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry) ||
-    (Object.hasOwn(parsed.servers, name) &&
-      clientRegistrationOwnership(parsed.servers[name], client) === "owned");
+    return {
+      removeNative: false,
+      legacyPath: undefined,
+      ownershipUnknown: true,
+    };
+  const native =
+    parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry
+      ? "owned"
+      : Object.hasOwn(parsed.servers, name)
+        ? clientRegistrationOwnership(parsed.servers[name], client)
+        : undefined;
   const legacyPath = legacyClientServerPath(parsed, name);
-  const removeLegacy =
-    legacyPath !== undefined &&
-    clientRegistrationOwnership(parsed.legacyServers[name], client) === "owned";
+  const legacy =
+    legacyPath === undefined
+      ? undefined
+      : clientRegistrationOwnership(parsed.legacyServers[name], client);
   return {
-    removeNative,
-    legacyPath: removeLegacy ? legacyPath : undefined,
+    removeNative: native === "owned",
+    legacyPath: legacy === "owned" ? legacyPath : undefined,
+    ownershipUnknown: native === "unknown" || legacy === "unknown",
   };
 };
+
+export const retainedRegistration = (
+  name: string,
+  removal: RegistrationRemoval,
+): UninstallItem =>
+  item(
+    name,
+    "retained",
+    removal.ownershipUnknown
+      ? "REA could not verify ownership of this registration. Check the saved command and permissions. If you removed REA first, restore the launcher at its original path and rerun rea uninstall."
+      : "The rea-named registration is not REA-owned.",
+  );
 
 const SHADOWED_UNOWNED_MEMBER_DETAIL = `Configuration repeats the "${PRODUCT_IDENTITY.mcpServerKey}" member, and an earlier duplicate is not REA-owned; removing the registration the client reads would activate an earlier duplicate, so no change was made. Remove the duplicate members manually, then rerun uninstall.`;
 

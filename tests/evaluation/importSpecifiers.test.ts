@@ -4,6 +4,7 @@ import ts from "typescript6";
 
 import {
   importSpecifier,
+  readImportClosureSpecifiers,
   readImportSpecifiers,
 } from "../../scripts/lib/import-specifiers.mjs";
 
@@ -57,6 +58,31 @@ import "node:fs";
       { specifier: "./template.js", line: 5, typeOnly: false },
       { specifier: "node:fs", line: 7, typeOnly: false },
     ]);
+  });
+
+  it("keeps nested imports, ambient re-exports and verifier loads in source order", () => {
+    expect(
+      readImportClosureSpecifiers(String.raw`export const marker = 1;
+export type T = import("./type.js").T;
+declare module "pkg" { export * from "./public.js"; }
+export async function load() {
+  await \u0069mportVerifierSource("./file.ts", import.meta.url);
+  return import("./late.js");
+}`),
+    ).toEqual({
+      imports: [
+        { specifier: "./type.js", line: 2, typeOnly: true },
+        { specifier: "./public.js", line: 3, typeOnly: false },
+        { specifier: "./late.js", line: 6, typeOnly: false },
+      ],
+      verifierSources: [{ specifier: "./file.ts", line: 5 }],
+    });
+  });
+
+  it("still rejects invalid syntax in statements without module references", () => {
+    expect(() =>
+      readImportSpecifiers('import "./ok.js"; const invalid = ;'),
+    ).toThrow(SyntaxError);
   });
 
   it.each([

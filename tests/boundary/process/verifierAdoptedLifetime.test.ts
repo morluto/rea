@@ -2,6 +2,8 @@ import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { withArtifactMcp } from "../../../scripts/lib/artifact-e2e.mjs";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
@@ -15,28 +17,24 @@ it("keeps the shared owner's real MCP connection open across an unrelated comman
     target,
     '<?xml version="1.0"?><plist version="1.0"><dict><key>name</key><string>fixture</string></dict></plist>',
   );
-  const commands = await createVerifierCommands();
-  try {
-    await withArtifactMcp(
-      target,
-      async (client) => {
-        await client.ping();
-        expect(
-          (
-            await commands.exec(
-              process.execPath,
-              ["-e", "process.stdout.write('ok')"],
-              { timeout: 5_000 },
-            )
-          ).stdout,
-        ).toBe("ok");
-        await client.ping();
-      },
-      { commands },
-    );
-  } finally {
-    await commands.close();
-  }
+  const commands = closedAfterTest(await createVerifierCommands());
+  await withArtifactMcp(
+    target,
+    async (client) => {
+      await client.ping();
+      expect(
+        (
+          await commands.exec(
+            process.execPath,
+            ["-e", "process.stdout.write('ok')"],
+            { timeout: 5_000 },
+          )
+        ).stdout,
+      ).toBe("ok");
+      await client.ping();
+    },
+    { commands },
+  );
 });
 
 it.skipIf(process.platform === "win32")(
