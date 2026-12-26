@@ -87,6 +87,82 @@ describe("GLB JSON root and images member shape", () => {
   );
 });
 
+describe("GLB-stored buffer coverage", () => {
+  const document = JSON.stringify({
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: 32 }],
+    bufferViews: [{ buffer: 0, byteLength: 32 }],
+  });
+
+  it("reports an absent BIN chunk even when there are no images", async () => {
+    const layout = await readGlb(glbWithJson(document, Buffer.alloc(0)));
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("no BIN chunk"),
+    ]);
+    expect(layout.metadata.extent_check).toBe("consistent");
+    expect(layout.regions.map(({ path }) => path)).toEqual(["chunks/0.json"]);
+  });
+
+  it("retains a shorter BIN chunk and a fully contained sibling image", async () => {
+    const bytes = glbWithJson(
+      JSON.stringify({
+        asset: { version: "2.0" },
+        buffers: [{ byteLength: 32 }],
+        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+        images: [{ bufferView: 0, mimeType: "image/png" }],
+      }),
+    );
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("BIN chunk declares 16 bytes"),
+    ]);
+    expect(layout.metadata.extent_check).toBe("consistent");
+    expect(layout.regions.map(({ path }) => path)).toEqual([
+      "chunks/0.json",
+      "chunks/1.bin",
+      "images/0.png",
+    ]);
+  });
+
+  it("does not report an absent chunk when the chunk header is truncated", async () => {
+    const bytes = glbWithJson(document, Buffer.alloc(32));
+    const layout = await readGlb(bytes.subarray(0, -36));
+    expect(layout.metadata.extent_check).toBe("truncated");
+    expect(layout.limitations).toEqual([
+      expect.stringContaining("is truncated"),
+    ]);
+  });
+
+  it("allows BIN padding beyond the declared buffer length", async () => {
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [{ byteLength: 13 }],
+        }),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+  });
+
+  it("does not require a BIN chunk for external or secondary buffers", async () => {
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [{ uri: "mesh.bin", byteLength: 32 }, { byteLength: 32 }],
+        }),
+        Buffer.alloc(0),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+  });
+});
+
 describe("GLB image bufferView and buffer resolution", () => {
   it("keeps BIN padding in the chunk and out of embedded image ranges", async () => {
     const logicalLength = GLB_IMAGE.length - 3;
