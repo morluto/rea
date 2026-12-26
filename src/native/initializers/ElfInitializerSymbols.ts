@@ -526,6 +526,9 @@ const applicable = (
   return encoding;
 };
 
+const storesCompressedData = (section: NativeSection): boolean =>
+  section.compressed || section.name?.startsWith(".zdebug_") === true;
+
 export const sectionRelocations = async (
   input: SectionRelocInput,
 ): Promise<SectionRelocationScan> => {
@@ -620,6 +623,10 @@ export const sectionRelocations = async (
       input.notes.add(
         "A relocation section names a target section that does not exist, so its records were not applied.",
       );
+      skip(section);
+      continue;
+    }
+    if (target !== undefined && storesCompressedData(target)) {
       skip(section);
       continue;
     }
