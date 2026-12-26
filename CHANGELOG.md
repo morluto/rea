@@ -2948,6 +2948,8 @@
 
 - Reduce repeated JSON sizing work for source-map URLs and identifiers.
 
+- Check service-worker registrations through a browser-confirmed ancestor in the same storage partition when an attached frame has no container. Explain how to recover when the check remains unavailable. [#5933](https://github.com/morluto/rea/pull/5933). Thanks @omalleyandy.
+
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
 - Scan long ASCII spans in batches when file string inspection selects UTF-8 only.

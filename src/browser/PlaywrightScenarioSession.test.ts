@@ -7,9 +7,12 @@ import {
   AnalysisCleanupLease,
 } from "../resources/AnalysisCleanupLease.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { PlaywrightBrowserScenarioProvider } from "./PlaywrightBrowserScenarioProvider.js";
+import { cdpFrameTreeReplySchema } from "./protocol/CdpFrameTree.js";
 import { EventEmitter } from "node:events";
+import { runInNewContext } from "node:vm";
 
 import { beforeEach, expect, it, vi, type Mock } from "vitest";
 import type { PlaywrightScenarioStorage } from "./PlaywrightScenarioStorage.js";
@@ -1568,6 +1571,215 @@ it("rejects attached block when caller-owned registrations already exist", async
   expect(mocks.policySend).not.toHaveBeenCalled();
   expect(page.goto).not.toHaveBeenCalled();
   expect(cleanup.close).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the block policy when a live frame cannot be checked", async () => {
+  const { cleanup, page } = fixture();
+  const failure = new Error("frame.evaluate: Execution context was destroyed");
+  page.evaluate.mockRejectedValueOnce(failure);
+
+  const raised = await PlaywrightScenarioSession.open(
+    connectedScenario("block"),
+    {},
+    {},
+  ).catch((cause: unknown) => cause);
+  if (!(raised instanceof BrowserObservationError))
+    throw new Error("Expected the frame check to refuse capture");
+  expect(raised.cause).toBe(failure);
+  const projected = projectAnalysisError(raised);
+  expect(projected).toMatchObject({
+    code: "target_unavailable",
+    details: {
+      reason: "service_worker_state_unknown",
+      diagnostics: { frame_state: "check_failed" },
+    },
+    remediation: { action: expect.stringContaining("after the page settles") },
+  });
+  expect(projected.message).not.toContain(
+    "environment.service_workers to allow",
+  );
+  expect(page.goto).not.toHaveBeenCalled();
+  expect(cleanup.close).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a same-origin frame with unproven storage identity blocked", async () => {
+  const { cleanup, page } = fixture();
+  const parent = {
+    origin: "https://example.test",
+    credentialless: false,
+    DOMException,
+    navigator: {
+      serviceWorker: { getRegistrations: async () => [] },
+    },
+  };
+  page.evaluate.mockImplementationOnce(async (script: unknown) => {
+    if (typeof script !== "string") throw new Error("Expected a frame probe");
+    const result: unknown = runInNewContext(script, {
+      origin: parent.origin,
+      credentialless: parent.credentialless,
+      parent,
+      DOMException,
+      navigator: {
+        serviceWorker: {
+          controller: null,
+          getRegistrations: async () => {
+            throw new DOMException("No container", "InvalidStateError");
+          },
+        },
+      },
+    });
+    return await result;
+  });
+  mocks.policySend.mockImplementation(async (method: string) =>
+    method === "Page.getFrameTree"
+      ? cdpFrameTreeReplySchema.parse({
+          frameTree: { frame: { id: "main", url: "about:blank" } },
+        })
+      : policyResponse(method),
+  );
+  const opened = await PlaywrightScenarioSession.open(
+    connectedScenario("block"),
+    {},
+    {},
+  ).catch((cause: unknown) => cause);
+  if (opened instanceof PlaywrightScenarioSession) await opened.close();
+  if (!(opened instanceof BrowserObservationError))
+    throw new Error("Expected the unproven frame to refuse capture");
+  expect(opened).toMatchObject({
+    _tag: "BrowserObservationError",
+    reason: "service_worker_state_unknown",
+    diagnostics: { frame_state: "no_same_partition_container" },
+  });
+  expect(mocks.policySend.mock.calls.map(([method]) => method)).not.toContain(
+    "Page.addScriptToEvaluateOnNewDocument",
+  );
+  expect(mocks.policySend.mock.calls.map(([method]) => method)).toContain(
+    "Page.getFrameTree",
+  );
+  expect(page.goto).not.toHaveBeenCalled();
+  expect(cleanup.close).toHaveBeenCalledOnce();
+});
+
+it.each(["key unavailable", "document changed", "cancelled"] as const)(
+  "refuses the attached-frame fallback when its proof is %s",
+  async (failure) => {
+    const { cleanup, page } = fixture();
+    const frame = Object.assign(new EventEmitter(), page, {
+      evaluate: vi.fn(async () => "containerless"),
+    });
+    page.frames = () => [page, frame];
+    const keyRead = phaseGate<
+      AbortSignal | undefined,
+      { storageKey: string }
+    >();
+    const cancellation = new AbortController();
+    let treeReads = 0;
+    mocks.policySend.mockImplementation(
+      async (
+        method: string,
+        params: { frameId?: string; contextId?: number },
+        _sessionId?: string,
+        signal?: AbortSignal,
+      ) => {
+        switch (method) {
+          case "Page.getFrameTree":
+            treeReads++;
+            return cdpFrameTreeReplySchema.parse({
+              frameTree: {
+                frame: {
+                  id: "main",
+                  loaderId: "main-document",
+                  url: "https://example.test",
+                },
+                childFrames: [
+                  {
+                    frame: {
+                      id: "child",
+                      parentId: "main",
+                      loaderId:
+                        failure === "document changed" && treeReads > 1
+                          ? "changed-document"
+                          : "child-document",
+                      url: "about:blank",
+                    },
+                  },
+                ],
+              },
+            });
+          case "Page.createIsolatedWorld":
+            return { executionContextId: params.frameId === "main" ? 1 : 2 };
+          case "Runtime.evaluate":
+            return {
+              result: {
+                value: params.contextId === 2 ? "containerless" : null,
+              },
+            };
+          case "Storage.getStorageKey":
+            if (failure === "key unavailable")
+              throw new CdpCommandRejection(
+                "capture_browser_scenario",
+                method,
+                -32_000,
+                "Frame storage key unavailable",
+              );
+            if (failure === "cancelled" && params.frameId === "child")
+              return await keyRead.hold(signal);
+            return { storageKey: "shared-partition" };
+          default:
+            return policyResponse(method);
+        }
+      },
+    );
+
+    const opened = PlaywrightScenarioSession.open(
+      connectedScenario("block"),
+      {},
+      { signal: cancellation.signal },
+    );
+    try {
+      if (failure === "cancelled") {
+        const signal = await keyRead.reached(opened, "storage partition check");
+        expect(signal?.aborted).toBe(false);
+        cancellation.abort();
+        await expect(opened).rejects.toBeInstanceOf(AnalysisCancelledError);
+        expect(signal?.aborted).toBe(true);
+      } else {
+        await expect(opened).rejects.toMatchObject({
+          reason: "service_worker_state_unknown",
+          diagnostics: { frame_state: "no_same_partition_container" },
+        });
+      }
+    } finally {
+      cancellation.abort();
+      keyRead.release({ storageKey: "shared-partition" });
+      await opened.then(
+        (session) => session.close(),
+        () => undefined,
+      );
+    }
+    expect(mocks.policySend.mock.calls.map(([method]) => method)).not.toContain(
+      "Page.addScriptToEvaluateOnNewDocument",
+    );
+    expect(page.goto).not.toHaveBeenCalled();
+    expect(frame.evaluate).toHaveBeenCalledTimes(2);
+    expect(cleanup.close).toHaveBeenCalledOnce();
+    expect(mocks.policyTransportClose).toHaveBeenCalledOnce();
+  },
+);
+
+it("lets a later frame's service-worker refusal outrank an unreadable frame", async () => {
+  const { page } = fixture();
+  page.frames = () => [page, page];
+  page.evaluate
+    .mockRejectedValueOnce(new Error("frame.evaluate: Target crashed"))
+    .mockResolvedValueOnce("service_worker_blocked");
+
+  await expect(
+    PlaywrightScenarioSession.open(connectedScenario("block"), {}, {}),
+  ).rejects.toMatchObject({
+    _tag: "BrowserObservationError",
+    reason: "service_worker_blocked",
+  });
 });
 
 it.each([false, true])(

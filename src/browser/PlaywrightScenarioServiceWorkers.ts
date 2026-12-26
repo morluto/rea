@@ -15,6 +15,7 @@ import type { BrowserObservationEndpoint } from "../domain/browserObservation.js
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
+import { probeCdpServiceWorkerRegistrations } from "./CdpServiceWorkerRegistrationProbe.js";
 import {
   withCdpDiscoveryDeadline,
   type CdpEndpointTarget,
@@ -46,6 +47,13 @@ const serviceWorkerPolicyCheckTimeout = (): AnalysisTimeoutError => {
   });
 };
 
+const unverifiedStoragePartition = (): BrowserObservationError =>
+  new BrowserObservationError(OPERATION, "service_worker_state_unknown", {
+    diagnostics: { frame_state: "no_same_partition_container" },
+    remediationAction:
+      "Set environment.service_workers to allow if you intend to capture with service workers enabled.",
+  });
+
 type PolicyTarget = {
   readonly id: string;
   readonly detached: Promise<void>;
@@ -65,6 +73,7 @@ export class PlaywrightScenarioServiceWorkers {
   #restoration: Promise<void> | undefined;
   #session: CdpTargetSession | undefined;
   #targets = new Map<string, PolicyTarget>();
+  #policyStarted = false;
   #closed = false;
   #released = false;
   #detached = false;
@@ -91,8 +100,8 @@ export class PlaywrightScenarioServiceWorkers {
   }
 
   private async install(): Promise<void> {
-    await withPlaywrightExecutionBoundary(
-      () => this.assertBlocked(),
+    const needsPartitionProof = await withPlaywrightExecutionBoundary(
+      () => this.readFrameChecks(false),
       SERVICE_WORKER_POLICY_CHECK_TIMEOUT_MS,
       this.#setup.signal,
       serviceWorkerPolicyCheckTimeout,
@@ -179,6 +188,13 @@ export class PlaywrightScenarioServiceWorkers {
     const id = this.#session.sessionId;
     if (id === undefined)
       throw new BrowserObservationError(OPERATION, "protocol_error");
+    if (needsPartitionProof)
+      await withPlaywrightExecutionBoundary(
+        () => this.assertStoragePartitions(false),
+        SERVICE_WORKER_POLICY_CHECK_TIMEOUT_MS,
+        this.#setup.signal,
+      );
+    this.#policyStarted = true;
     this.addTarget(id);
     await this.settle();
     await withPlaywrightExecutionBoundary(
@@ -258,12 +274,15 @@ export class PlaywrightScenarioServiceWorkers {
     id: string,
     method: M,
     params: CdpCommandParams<M> = {} as CdpCommandParams<M>,
+    signal?: AbortSignal,
   ): Promise<CdpCommandResult<M>> {
     const session = this.#session;
     if (session === undefined)
       throw new BrowserObservationError(OPERATION, "disconnected");
     try {
-      return await session.connection.send(method, params, id);
+      return await (signal === undefined
+        ? session.connection.send(method, params, id)
+        : session.connection.send(method, params, id, signal));
     } catch (cause: unknown) {
       if (id === session.sessionId && isCdpSessionGoneRejection(cause))
         this.#detached = true;
@@ -348,34 +367,115 @@ export class PlaywrightScenarioServiceWorkers {
   }
 
   async assertBlocked(): Promise<void> {
-    if (this.#failure !== undefined) throw this.#failure;
+    this.assertConnected();
     if (this.#session !== undefined) await this.settle();
-    if (this.#failure !== undefined) throw this.#failure;
+    this.assertConnected();
+    const installed = this.#targets.size > 0;
+    if (await this.readFrameChecks(installed))
+      await this.assertStoragePartitions(installed);
+  }
+
+  private frameProbe(installed: boolean): string {
+    return `(async () => {
+      if (!("serviceWorker" in navigator) || globalThis.origin === "null") return "not_applicable";
+      const serviceWorker = navigator.serviceWorker;
+      if (${installed} &&
+          (!Object.hasOwn(serviceWorker.register, Symbol.for(${this.marker})) ||
+           typeof globalThis[${this.restoreKey}] !== "function")) return "policy_unprotected";
+      if (serviceWorker.controller !== null) return "service_worker_blocked";
+      try {
+        return (await serviceWorker.getRegistrations()).length > 0
+          ? "service_worker_blocked"
+          : null;
+      } catch (cause) {
+        if (cause instanceof DOMException && cause.name === "InvalidStateError")
+          return "containerless";
+        throw cause;
+      }
+    })()`;
+  }
+
+  private async readFrameChecks(installed: boolean): Promise<boolean> {
+    let unresolved: BrowserObservationError | undefined;
+    let containerless = false;
+    const expression = this.frameProbe(installed);
     for (const frame of this.page.frames()) {
       let failure: unknown;
       try {
-        failure = await frame.evaluate(`(async () => {
-          if (!("serviceWorker" in navigator)) return null;
-          const serviceWorker = navigator.serviceWorker;
-          if (${this.#session !== undefined} &&
-              (!Object.hasOwn(serviceWorker.register, Symbol.for(${this.marker})) ||
-               typeof globalThis[${this.restoreKey}] !== "function")) return "policy_unprotected";
-          if (serviceWorker.controller !== null) return "service_worker_blocked";
-          return (await serviceWorker.getRegistrations()).length > 0
-            ? "service_worker_blocked"
-            : null;
-        })()`);
+        failure = await frame.evaluate(expression);
       } catch (cause: unknown) {
         if (frame.isDetached()) continue;
-        throw cause;
+        if (this.page.isClosed()) throw cause;
+        unresolved ??= new BrowserObservationError(
+          OPERATION,
+          "service_worker_state_unknown",
+          {
+            cause,
+            diagnostics: { frame_state: "check_failed" },
+            remediationAction:
+              "Retry after the page settles. If the tab was replaced or closed, refresh browser target discovery and attach to the current tab.",
+          },
+        );
+        continue;
       }
       if (failure === "policy_unprotected")
         throw new BrowserObservationError(OPERATION, "target_not_allowed");
       if (failure === "service_worker_blocked")
         throw new BrowserObservationError(OPERATION, "service_worker_blocked");
-      if (failure !== null)
+      if (failure === "containerless") containerless = true;
+      else if (failure !== null && failure !== "not_applicable")
         throw new BrowserObservationError(OPERATION, "protocol_error");
     }
+    this.assertConnected();
+    if (unresolved !== undefined) throw unresolved;
+    return containerless;
+  }
+
+  private async assertStoragePartitions(installed: boolean): Promise<void> {
+    const mainId = this.#session?.sessionId;
+    if (mainId === undefined)
+      throw new BrowserObservationError(OPERATION, "target_session_detached");
+    const initialTargets = [...this.#targets.entries()];
+    const frames = this.page.frames();
+    const outcome = await probeCdpServiceWorkerRegistrations({
+      send: async (id, method, params) => {
+        try {
+          return await this.send(id, method, params, this.#setup.signal);
+        } catch (cause: unknown) {
+          if (
+            cause instanceof BrowserObservationError &&
+            cause.reason === "protocol_error" &&
+            !isCdpSessionGoneRejection(cause)
+          )
+            throw unverifiedStoragePartition();
+          throw cause;
+        }
+      },
+      sessionIds: [
+        mainId,
+        ...initialTargets.flatMap(([id]) => (id === mainId ? [] : [id])),
+      ],
+      frameCount: frames.length,
+      expression: this.frameProbe(false),
+      confirmPolicy: async () => {
+        await this.readFrameChecks(installed);
+      },
+    });
+    this.assertConnected();
+    if (outcome === "blocked")
+      throw new BrowserObservationError(OPERATION, "service_worker_blocked");
+    const currentFrames = new Set(this.page.frames());
+    if (
+      outcome === "clear" &&
+      initialTargets.length === this.#targets.size &&
+      initialTargets.every(
+        ([id, target]) => this.#targets.get(id) === target,
+      ) &&
+      frames.length === currentFrames.size &&
+      frames.every((frame) => currentFrames.has(frame))
+    )
+      return;
+    throw unverifiedStoragePartition();
   }
 
   close(stopLoading = false): Promise<void> {
@@ -443,9 +543,9 @@ export class PlaywrightScenarioServiceWorkers {
       this.#released = true;
       return;
     }
-    if (!this.page.isClosed()) {
+    if (!this.page.isClosed()) await this.fulfillStopRequest();
+    if (this.#policyStarted && !this.page.isClosed()) {
       const mainFrame = this.page.mainFrame();
-      await this.fulfillStopRequest();
       await Promise.all(
         [...this.#targets.values()].map((target) =>
           this.settleTargetForRestore(target),

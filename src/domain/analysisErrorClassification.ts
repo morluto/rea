@@ -360,6 +360,11 @@ const BROWSER_OBSERVATION_CLASSIFICATIONS = {
     "unavailable",
     "change_first",
   ),
+  service_worker_state_unknown: classified(
+    "target_unavailable",
+    "unavailable",
+    "change_first",
+  ),
   target_changed: classified(
     "target_unavailable",
     "unavailable",
