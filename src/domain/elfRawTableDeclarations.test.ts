@@ -66,7 +66,8 @@ it.each(formats)(
       ).toEqual({
         ok: false,
         error: {
-          kind: "malformed",
+          kind: "truncated",
+          extent: { availableBytes: observed, requiredBytes: length },
           message: expect.stringContaining("truncated"),
         },
       });
