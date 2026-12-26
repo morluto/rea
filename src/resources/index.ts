@@ -70,6 +70,7 @@ export {
 export {
   admitArtifactExpansion,
   chargeArtifactExpansion,
+  createArtifactExpansionBudget,
 } from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,

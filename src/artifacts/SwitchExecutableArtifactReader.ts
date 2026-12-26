@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { Budget } from "../domain/budget.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import type { Budget } from "../domain/budget.js";
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
@@ -38,6 +37,7 @@ import {
   artifactParseFailure,
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
+  createArtifactExpansionBudget,
   malformedArtifactFor,
   truncatedArtifactFor,
   unsupportedArtifact,
@@ -223,9 +223,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const expansion = {
-      budget: new Budget(
-        this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
-      ),
+      budget: createArtifactExpansionBudget(fileSize, this.#expandedBytes),
       required: header.segments.reduce(
         (total, segment) =>
           segment.compression === "lz4" && !segment.truncated
