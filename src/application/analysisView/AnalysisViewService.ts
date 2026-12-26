@@ -39,6 +39,7 @@ import {
   admitAnalysisViewParent,
   type AnalysisViewProjection,
 } from "../../domain/analysisView/analysisViewProjection.js";
+import { prepareArtifactComparisonProjector } from "../../domain/analysisView/artifactComparisonView.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
 import { prepareFileStringsSummaryProjector } from "../../domain/analysisView/fileStringsView.js";
 import {
@@ -367,6 +368,8 @@ const projectInterruptibleResolvedView = async (
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
+  const artifactComparisonSummary =
+    view.kind === "summary" && parent.operation === "compare_artifacts";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const scannedInventoryOccurrences =
@@ -390,7 +393,9 @@ const projectInterruptibleResolvedView = async (
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
       !scannedInventoryOccurrences &&
-      !filteredExtractionArtifacts)
+      !filteredExtractionArtifacts &&
+      view.kind !== "artifact-comparison" &&
+      !artifactComparisonSummary)
   )
     return projectResolvedAnalysisView(input, projection, parent, {
       budgetBytes,
@@ -409,6 +414,9 @@ const projectInterruptibleResolvedView = async (
         partialObservation: preserveParent ? parent : undefined,
       }),
     );
+  const comparisonSteps = artifactComparisonSummary
+    ? prepareArtifactComparisonProjector(viewParent, view)
+    : undefined;
   if (signal.aborted) return cancelled();
   const steps =
     view.kind === "summary"
@@ -422,12 +430,13 @@ const projectInterruptibleResolvedView = async (
             ? prepareJavaScriptFactsProjector(viewParent, view)
             : prepareReportArrayProjector(viewParent, view);
   try {
-    let step = steps.next();
+    const readySteps = comparisonSteps ?? steps;
+    let step = readySteps.next();
     while (!step.done) {
       if (view.kind === "evidence-json") await setImmediate();
       else await dispatchQueuedInterrupts();
       if (signal.aborted) return cancelled();
-      step = steps.next();
+      step = readySteps.next();
     }
     if (signal.aborted) return cancelled();
     return projectResolvedAnalysisView(
@@ -437,7 +446,7 @@ const projectInterruptibleResolvedView = async (
       { budgetBytes, selectedTarget },
     );
   } finally {
-    steps.return(undefined as never);
+    (comparisonSteps ?? steps).return(undefined as never);
   }
 };
 
