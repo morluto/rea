@@ -305,6 +305,8 @@
 
 - Report the available and required byte counts for a short Mach-O section header. [#24554](https://github.com/morluto/rea/pull/24554). Thanks @XiaoBinGan.
 
+- Keep timestamps on classic Mach-O reexport and upward library commands even when the timestamp matches the marker for modern load flags. [#24782](https://github.com/morluto/rea/pull/24782). Thanks @XiaoBinGan.
+
 - Report the byte counts for a short Mach-O segment header. When the complete command declares too few bytes, the image reader identifies the invalid size and its file offset. [#24669](https://github.com/morluto/rea/pull/24669). Thanks @XiaoBinGan.
 
 - Identify the offset and field of an undersized Mach-O load command. Include the available and required bytes when a command read ends early. [#24470](https://github.com/morluto/rea/pull/24470). Thanks @xu91102.
