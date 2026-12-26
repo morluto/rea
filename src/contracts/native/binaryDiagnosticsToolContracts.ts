@@ -38,6 +38,10 @@ import {
   machoFunctionStartsSchema,
 } from "../../domain/native/machoFunctionStarts.js";
 import {
+  inspectMachoUnwindRangesInputSchema,
+  machoUnwindRangesSchema,
+} from "../../domain/native/machoUnwindRanges.js";
+import {
   binaryHardeningSchema,
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
@@ -404,6 +408,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Count starts in one universal slice",
         input: { path: "/artifacts/program", architecture: "arm64", limit: 0 },
+      },
+    ],
+  },
+  {
+    name: "inspect_macho_unwind_ranges",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_macho_unwind_ranges", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "List function ranges from the compact unwind table (__TEXT,__unwind_info) of one thin Mach-O or one selected universal slice: paged image offsets, VM addresses, derived lengths, raw encodings and modes, personality and LSDA offsets, and DWARF fallbacks into __eh_frame. x86_64 and arm64 only; other architectures report unsupported_architecture. Unsorted, overlapping or unknown pages and inconsistent entries are flagged. One range can cover several neighbouring functions. __eh_frame is not decoded. No execution or disassembler. A universal file requires architecture. A malformed table or one larger than max_entries fails without partial success.",
+    inputSchema: inspectMachoUnwindRangesInputSchema,
+    outputSchema: evidenceResultOf(machoUnwindRangesSchema),
+    examples: [
+      {
+        title: "List Mach-O function ranges from compact unwind",
+        input: { path: "/artifacts/program" },
+      },
+      {
+        title: "List functions with exception data in one universal slice",
+        input: {
+          path: "/artifacts/program",
+          architecture: "arm64",
+          kind: "lsda",
+        },
       },
     ],
   },

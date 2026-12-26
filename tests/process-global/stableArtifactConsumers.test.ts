@@ -139,6 +139,7 @@ import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js
 import { NativeToolchainProvider } from "../../src/native/toolchain/NativeToolchainProvider.js";
 import { NativeInitializersProvider } from "../../src/native/initializers/NativeInitializersProvider.js";
 import { ElfUnwindRangesProvider } from "../../src/native/elf/ElfUnwindRangesProvider.js";
+import { MachoUnwindRangesProvider } from "../../src/native/apple/MachoUnwindRangesProvider.js";
 import { AppleIpsProvider } from "../../src/native/apple/AppleIpsProvider.js";
 import { KernelModuleProvider } from "../../src/native/elf/KernelModuleProvider.js";
 import { ElfDebugLinkProvider } from "../../src/native/elf/ElfDebugLinkProvider.js";
@@ -153,6 +154,7 @@ import { inspectElfNotesInputSchema } from "../../src/domain/native/elfNotes.js"
 import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits.js";
 import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
+import { inspectMachoUnwindRangesInputSchema } from "../../src/domain/native/machoUnwindRanges.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
 import { inspectProvisioningProfileInputSchema } from "../../src/domain/apple/provisioningProfile.js";
 import { ProvisioningProfileProvider } from "../../src/native/apple/ProvisioningProfileProvider.js";
@@ -1434,6 +1436,7 @@ const stableArtifactProviders = [
   ["native toolchain", () => new NativeToolchainProvider()],
   ["native initializers", () => new NativeInitializersProvider()],
   ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
+  ["Mach-O unwind ranges", () => new MachoUnwindRangesProvider()],
   ["Apple IPS", () => new AppleIpsProvider()],
   ["provisioning profile", () => new ProvisioningProfileProvider()],
   ["kernel module", () => new KernelModuleProvider()],
@@ -1508,6 +1511,11 @@ const inspectFileFailure = (
   if (provider instanceof ElfUnwindRangesProvider)
     return provider.inspect(
       inspectElfUnwindRangesInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof MachoUnwindRangesProvider)
+    return provider.inspect(
+      inspectMachoUnwindRangesInputSchema.parse({ path }),
       options,
     );
   if (provider instanceof AppleIpsProvider)
@@ -1622,6 +1630,7 @@ it.each(
           provider instanceof DwarfUnitsProvider ||
           provider instanceof NativeToolchainProvider ||
           provider instanceof ElfUnwindRangesProvider ||
+          provider instanceof MachoUnwindRangesProvider ||
           provider instanceof KernelModuleProvider ||
           provider instanceof ElfDebugLinkProvider ||
           provider instanceof ElfDependenciesProvider ||

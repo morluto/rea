@@ -207,7 +207,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `max_output_bytes`/`max_output_files`, and `block_size` or `length`).
 `inspect_devicetree` bounds its estimated decoded representation with
 `max_decoded_bytes` (default 32 MiB, at most 256 MiB).
-`inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`, `inspect_macho_unwind_ranges`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
 `inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
@@ -241,7 +241,7 @@ source bytes decoded for recorded module names.
 
 ### Native table structure budget
 
-`inspect_elf_unwind_ranges`, `inspect_macho_function_starts`, `inspect_kernel_module`, `inspect_elf_debug_link`,
+`inspect_elf_unwind_ranges`, `inspect_macho_function_starts`, `inspect_macho_unwind_ranges`, `inspect_kernel_module`, `inspect_elf_debug_link`,
 `inspect_dwarf_units`, `inspect_binary_hardening`, `inspect_native_initializers`,
 `inspect_gpu_code_objects` and `inspect_native_exports` accept `max_structure_bytes` (CLI
 `--max-structure-bytes`, 64 bytes to 512 MiB, default 16 MiB). It bounds one
@@ -284,7 +284,7 @@ whose declared count exceeds `max_entries` reports that count as
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
 `inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
-`inspect_binary_hardening` and
+`inspect_macho_unwind_ranges`, `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
 headers, directory tables and the ranges they reference. Defaults are 64 MiB
@@ -299,7 +299,8 @@ It is a lower bound, since later reads depend on structures not yet decoded, so
 the limit reports no `required_value`. Raise `max_file_bytes` and retry;
 `update_analysis_settings` does not change it.
 The identity pass has a fixed whole-file ceiling: 4 GiB minus one byte for the
-PE readers and `inspect_macho_function_starts` (their file offsets are 32-bit),
+PE readers, `inspect_macho_function_starts` and `inspect_macho_unwind_ranges`
+(their file offsets are 32-bit),
 and 512 MiB for hardening and exports. A file above it is a `file-size`
 refusal naming that fixed allowance, which `max_file_bytes` does not raise.
 When the measured file size fits a JavaScript safe integer,
@@ -316,6 +317,9 @@ most 16,777,216; the declared count is its `required_value`);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
 `required_value` when there is no readable starts table;
+[`inspect_macho_unwind_ranges`](../guides/native/macho-unwind-ranges.md)
+`max_entries` (default 2,097,152, at most 16,777,216; function, index and LSDA
+entries together, with their total as `required_value`);
 and
 `inspect_pe_resources` `max_entries` and `max_metadata_bytes` (the complete
 result, default 8 MiB, at most 256 MiB).

@@ -1701,6 +1701,11 @@ available fields, and read limits.
 See [PE overlay](../guides/native/pe-overlay.md) for the command and how it
 reports bytes after a PE image.
 
+### Mach-O unwind ranges
+
+See [Mach-O compact unwind function ranges](../guides/native/macho-unwind-ranges.md)
+for the command, its selections and how to read the ranges.
+
 ### Binary hardening
 
 See [binary hardening](../binary-hardening.md) for the command and how to

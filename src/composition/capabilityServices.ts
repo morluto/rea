@@ -102,6 +102,7 @@ import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { createPeLoadConfigService } from "./binaryDiagnostics/peLoadConfig.js";
 import { createPeUnwindRangesService } from "./binaryDiagnostics/peUnwindRanges.js";
 import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunctionStarts.js";
+import { createMachoUnwindRangesService } from "./binaryDiagnostics/machoUnwindRanges.js";
 import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
 import { createBinaryHardeningService } from "./binaryDiagnostics/binaryHardening.js";
 import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.js";
@@ -466,6 +467,7 @@ const modules = {
   peOverlay: service(() => createPeOverlayService()),
   peUnwindRanges: service(() => createPeUnwindRangesService()),
   machoFunctionStarts: service(() => createMachoFunctionStartsService()),
+  machoUnwindRanges: service(() => createMachoUnwindRangesService()),
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),

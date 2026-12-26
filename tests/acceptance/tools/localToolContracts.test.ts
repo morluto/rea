@@ -244,6 +244,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_native_initializers", { path: nul }],
   ["inspect_elf_unwind_ranges", { path: nul }],
   ["inspect_macho_function_starts", { path: nul }],
+  ["inspect_macho_unwind_ranges", { path: nul }],
   ["inspect_apple_ips", { path: nul }],
   ["inspect_provisioning_profile", { path: nul }],
   ["inspect_devicetree", { path: nul }],

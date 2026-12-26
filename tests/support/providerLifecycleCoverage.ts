@@ -1775,6 +1775,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-macho-unwind-ranges": inProcess(
+    covered(
+      test(
+        "tests/acceptance/machoUnwindRangesCli.test.ts",
+        "reads Mach-O unwind ranges identically over CLI and packaged MCP",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
   "rea-playwright-browser-scenario": {
     ownership: "process",
     stages: {

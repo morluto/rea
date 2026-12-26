@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { machoArm64Initializers } from "../../src/native/initializers/NativeInitializers.fixture.js";
+import { arm64UnwindImage } from "../../src/native/apple/MachoUnwindRanges.fixture.js";
 import { arm64FunctionStartsImage } from "../../src/native/apple/MachoFunctionStarts.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -97,6 +98,11 @@ for (const [command, operation, image] of [
     "inspect-macho-function-starts",
     "inspect_macho_function_starts",
     arm64FunctionStartsImage,
+  ],
+  [
+    "inspect-macho-unwind-ranges",
+    "inspect_macho_unwind_ranges",
+    arm64UnwindImage,
   ],
 ] as const)
   cliTest(
