@@ -135,6 +135,8 @@
 - Choose `--tool-pack files` in setup to inspect local files, archives and packages with a smaller MCP tool list. [#17345](https://github.com/morluto/rea/issues/17345).
 
 - Use `--tool-pack evidence` during setup to reopen saved Evidence bundles and page through results with fewer MCP tools. [#17345](https://github.com/morluto/rea/issues/17345)
+- Supervise the MCP startup and module profiling checks during package verification. Keep the end of startup diagnostics and retry failed closes before releasing the workspace.
+
 - Report MCP startup and module profile cleanup failures during package verification. Attempt both closes even when the first fails, and keep the original probe error.
 
 - Run the verifier jobs that use the shared complete-Evidence MCP or CLI helper when it changes. [#2190](https://github.com/morluto/rea/issues/2190).
