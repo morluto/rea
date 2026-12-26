@@ -560,6 +560,8 @@ describe("CMSIS-SVD peripheral spans", () => {
     ["0X40020C00", "0X400"],
     ["+0x40020c00", "+1024"],
     ["+1073875968", "+0X400"],
+    ["#1000000000000100000110000000000", "#10000000000"],
+    ["+0x100083K", "1k"],
   ])(
     "keeps a peripheral with base %s and block size %s and its derived peripheral",
     (base, size) => {
@@ -582,6 +584,19 @@ describe("CMSIS-SVD peripheral spans", () => {
         svdPeripheral: "GPIOE",
         svdRegisterOffset: "0x14",
       });
+    },
+  );
+
+  it.each(["0x100000000", "4g", `#1${"0".repeat(32)}`, "#102", "1q"])(
+    "skips a peripheral whose base address is %s",
+    (base) => {
+      const profile = spans(
+        device(
+          `<peripheral><name>BAD</name><baseAddress>${base}</baseAddress><addressBlock><offset>0</offset><size>0x10</size><usage>registers</usage></addressBlock></peripheral>`,
+        ),
+      );
+      expect(profile.peripheralCount).toBe(0);
+      expect(profile.segments).toEqual([]);
     },
   );
 

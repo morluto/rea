@@ -515,6 +515,25 @@ describe("parseFirmwareVectorTable variant rules", () => {
     ).toHaveLength(6);
   });
 
+  it("parses CMSIS-SVD interrupt numbers with binary, plus, and suffix spellings", () => {
+    const svd = parseSvdInterruptMap(`<device><peripherals>
+      <peripheral><name>UART0</name>
+        <interrupt><name>IRQ_BIN</name><value>#1010</value></interrupt>
+        <interrupt><name>IRQ_K</name><value>1k</value></interrupt>
+        <interrupt><name>IRQ_KU</name><value>+1K</value></interrupt>
+        <interrupt><name>IRQ_M</name><value>+0X1M</value></interrupt>
+        <interrupt><name>IRQ_BAD</name><value>#102</value></interrupt>
+        <interrupt><name>IRQ_OVER</name><value>9007199254740992</value></interrupt>
+      </peripheral>
+    </peripherals></device>`);
+    if (!svd.ok) throw new Error(svd.error.message);
+    expect([...svd.value.byIrq.keys()]).toEqual([10, 1024, 1024 * 1024]);
+    expect(svd.value.skipped).toEqual([
+      'CMSIS-SVD interrupt IRQ_BAD of peripheral UART0 has value "#102", which is not a non-negative integer; it was not bound.',
+      'CMSIS-SVD interrupt IRQ_OVER of peripheral UART0 has value "9007199254740992", which is not a non-negative integer; it was not bound.',
+    ]);
+  });
+
   it("states RISC-V dispatch, CLIC and SVD numbering assumptions", () => {
     const table = Buffer.alloc(32 * 4);
     const limitations = parse(table, "riscv", "0x40000000", {

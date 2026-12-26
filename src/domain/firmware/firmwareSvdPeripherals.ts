@@ -8,7 +8,7 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  readSvdInteger,
+  parseSvdInteger,
   readSvdPeripherals,
   svdDimNames,
   type SvdDimNames,
@@ -68,8 +68,6 @@ interface CachedSvdIndex {
 
 const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 const MAX_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
-const MAX_HEX_SIGNIFICANT_DIGITS = 17;
-const MAX_DEC_SIGNIFICANT_DIGITS = 20;
 const MAX_SKIPPED_DIAGNOSTICS = 32;
 const DEFAULT_UNDECLARED_SPAN = 0x1000n;
 const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
@@ -86,17 +84,7 @@ const intervalIndexCache = new WeakMap<
 const parseBigUint = (
   text: string | null,
   maxAllowed: bigint = MAX_UINT64,
-): bigint | null => {
-  if (text === null) return null;
-  const integer = readSvdInteger(text);
-  if (integer === null) return null;
-  const { radix, digits } = integer;
-  const maximumDigits =
-    radix === 16 ? MAX_HEX_SIGNIFICANT_DIGITS : MAX_DEC_SIGNIFICANT_DIGITS;
-  if (digits.length > maximumDigits) return null;
-  const value = BigInt(radix === 16 ? `0x${digits}` : digits);
-  return value <= maxAllowed ? value : null;
-};
+): bigint | null => parseSvdInteger(text, maxAllowed);
 
 const coalesceAddressBlocks = (
   blocks: SvdAddressBlockRange[],

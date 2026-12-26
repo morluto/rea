@@ -12,8 +12,8 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
+  parseSvdInteger,
   readSvdDeviceElement,
-  readSvdInteger,
   svdDimNames,
 } from "./firmwareSvdXml.js";
 import {
@@ -110,15 +110,8 @@ const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
 
 const parseUnsigned32 = (raw: string): number | null => {
-  const integer = readSvdInteger(raw);
-  if (integer === null) return null;
-  const maximumDigits = integer.radix === 16 ? 8 : 10;
-  if (integer.digits.length > maximumDigits) return null;
-  const parsed = Number.parseInt(integer.digits, integer.radix);
-  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 0xffff_ffff) {
-    return null;
-  }
-  return parsed;
+  const parsed = parseSvdInteger(raw, 0xffff_ffffn);
+  return parsed === null ? null : Number(parsed);
 };
 
 const extractAddressBlockDescriptors = (
