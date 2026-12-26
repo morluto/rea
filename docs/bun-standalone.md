@@ -85,7 +85,10 @@ limitation, because its entry refers to other bytes of the payload, and
 ranges.
 
 Sourcemaps are stored Bun regions, not necessarily standalone JSON source maps.
-Extracted contents retain their original encoding. Use JavaScript analysis only on
+Extracted contents retain their original encoding. In the 52-byte layout, encoding
+2 is named `utf16`: Bun 1.4.1 and later store non-ASCII text modules as
+little-endian UTF-16 there, reusing the value of a `utf8` variant Bun never wrote.
+The 36-byte layout keeps the `utf8` name. Use JavaScript analysis only on
 compatible source files; bytecode is retained as evidence, not decoded.
 
 Module parsing reads exact metadata ranges rather than loading stored asset
