@@ -390,6 +390,23 @@ describe.each([
     ]);
   });
 
+  it("reports sparse data even when the recorded name resembles the archive root", async () => {
+    const result = await read(
+      build([
+        { name: "./", type: "5" },
+        {
+          name: "GNUSparseFile.7/data",
+          type: "\0",
+          pax: { "GNU.sparse.name": "./" },
+          data: "data",
+        },
+        { name: "after", data: "a" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["after"]);
+    expect(result.omissions).toEqual([{ path: "./", kind: "unsupported" }]);
+  });
+
   it("keeps the stored name in charge of a sparse member's data", async () => {
     const result = await read(
       build([
@@ -405,6 +422,10 @@ describe.each([
           data: Buffer.from("28 GNU.sparse.name=caf\xe9.raw\n", "latin1"),
         },
         { name: "disk/GNUSparseFile.9/caf" },
+        {
+          name: "disk/GNUSparseFile.9/utf8",
+          pax: { "GNU.sparse.name": "caf\u00e9.raw" },
+        },
         { name: "after", data: "a" },
       ]),
     );
@@ -412,6 +433,10 @@ describe.each([
     expect(result.omissions.map(({ path }) => path)).toEqual([
       "disk/x",
       "caf\xe9.raw",
+      "caf\u00e9.raw",
+    ]);
+    expect(result.coverage[0]?.limitations).toEqual([
+      "tar pax GNU.sparse.name is not UTF-8 without hdrcharset=BINARY; decoded as Latin-1; raw hex: 636166e92e726177.",
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
   });
@@ -1409,6 +1434,31 @@ describe("tar header edge cases", () => {
       ),
     );
     expect(kept.omissions).toHaveLength(count);
+    expect(kept.coverage[0]?.limitations).toEqual([]);
+    const sparse = (data: Buffer) =>
+      tarMembers([
+        { name: "PaxHeader", type: "x", data },
+        { name: "GNUSparseFile.9/file" },
+      ]);
+    const utf8 = sparse(
+      paxRecords({ "GNU.sparse.name": "\u00e9".repeat(6000) }),
+    );
+    expect((await walk("utf8-names.tar", [utf8, utf8])).omissions).toHaveLength(
+      2,
+    );
+    const binary = sparse(
+      Buffer.concat([
+        Buffer.from("6022 GNU.sparse.name="),
+        Buffer.alloc(6000, 0xe9),
+        Buffer.from("\n"),
+      ]),
+    );
+    await expect(
+      walk("omitted-names.tar", [binary, binary]),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
     const repeated = await walk("local-pax-binary-repeated.tar", [
       ...Array.from({ length: count }, () => local),
       fifo(0),

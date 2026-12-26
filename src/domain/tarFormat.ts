@@ -377,15 +377,15 @@ const PAX_BINARY_KEYWORDS = new Set([
 
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 
+export interface TarPaxHeader {
+  readonly records: TarPaxRecords;
+  readonly latin1: readonly string[];
+  readonly binary: boolean;
+}
+
 export const parsePaxRecords = (
   bytes: Uint8Array,
-):
-  | {
-      readonly records: TarPaxRecords;
-      readonly latin1: readonly string[];
-      readonly binary: boolean;
-    }
-  | { readonly reason: string } => {
+): TarPaxHeader | { readonly reason: string } => {
   const records = new Map<string, string>();
   const latin1 = new Set<string>();
   let binary = false;
