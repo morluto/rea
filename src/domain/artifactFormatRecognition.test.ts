@@ -1085,6 +1085,57 @@ it.each([
 );
 
 it.each([
+  ["header padding", 52n, false],
+  ["inline directory", 97n, false],
+  ["trailing directory", 97n, true],
+  ["data padding", 111n, false],
+] as const)(
+  "keeps an ISO descriptor when a UnityFS size omits required %s bytes",
+  (_, declaredSize, blocksInfoAtEnd) => {
+    const bundle = buildUnityFs([], {
+      blockCompression: 0,
+      blocksInfoCompression: 0,
+      blocksInfoAtEnd,
+    });
+    expect(bundle.readUInt32BE(40)).toBe(34);
+    expect(bundle.length).toBe(blocksInfoAtEnd ? 98 : 112);
+    const { bytes } = buildIso9660Image();
+    bundle.copy(bytes);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("unityfs"));
+    bytes.writeBigUInt64BE(declaredSize, 32);
+    if (declaredSize === 52n) {
+      bytes.writeUInt32BE(0, 40);
+      bytes.writeUInt32BE(0, 44);
+    }
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes.subarray(0, 4096),
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+        iso9660Descriptor: bytes.subarray(32768, 32775),
+      }),
+    ).toBe("iso9660");
+  },
+);
+
+it("applies the UnityFS alignment change to format 6 from Unity 2019.4.15", () => {
+  const { bytes } = buildIso9660Image();
+  for (const [engineVersion, expected] of [
+    ["2019.4.14f1", "unityfs"],
+    ["2019.4.15f1", "iso9660"],
+  ] as const) {
+    buildUnityFs([], {
+      formatVersion: 6,
+      engineVersion,
+      blockCompression: 0,
+      blocksInfoCompression: 0,
+    }).copy(bytes);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat(expected));
+  }
+});
+
+it.each([
   ["nro", buildNro],
   ["godot-pck", () => buildGodotPck(2, [])],
   ["unityfs", () => buildUnityFs([{ path: "data", data: "sample" }])],

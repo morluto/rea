@@ -71,7 +71,7 @@ import {
   parseNroHeader,
   parseNsoHeader,
 } from "./switchExecutable.js";
-import { observeUnityFsHeader, unityFsHeaderIssue } from "./unityfsFormat.js";
+import { observeUnityFsHeader, unityFsBundleExtent } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
@@ -283,7 +283,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const header = observeUnityFsHeader(prefix, fileSize);
     if (header === undefined) return undefined;
     return header.state === "complete" &&
-      unityFsHeaderIssue(header.facts, fileSize) === undefined
+      unityFsBundleExtent(header.facts, fileSize).ok
       ? { state: "recognized", format: "unityfs" }
       : { state: "signature", format: "unityfs" };
   },

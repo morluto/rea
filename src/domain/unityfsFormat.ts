@@ -1,3 +1,4 @@
+import { err, ok, type Result } from "./result.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 const UNITYFS_SIGNATURE = Buffer.from("UnityFS\0", "latin1");
@@ -19,7 +20,7 @@ const hasUnityFsHeaderPrefix = (bytes: Uint8Array): boolean =>
   ).equals(UNITYFS_SIGNATURE_PREFIX);
 
 export const UNITYFS_FLAG_COMPRESSION_MASK = 0x3f;
-export const UNITYFS_FLAG_BLOCKS_INFO_AT_END = 0x80;
+const UNITYFS_FLAG_BLOCKS_INFO_AT_END = 0x80;
 const UNITYFS_FLAG_PADDING_OR_LEGACY_ENCRYPTION = 0x200;
 export const UNITYFS_FLAG_USES_BUNDLE_ENCRYPTION = 0x1400;
 
@@ -73,7 +74,7 @@ const hasModernUnityFsFlags = ([
   );
 };
 
-export const unityFsLayoutFlags = (
+const unityFsLayoutFlags = (
   formatVersion: number,
   engineVersion: string,
   flags: number,
@@ -119,28 +120,97 @@ export interface UnityFsHeaderFacts {
   readonly afterFixed: number;
 }
 
-export const unityFsHeaderIssue = (
-  facts: UnityFsHeaderFacts,
-  fileSize: number,
-):
+export interface UnityFsBundleLayout {
+  readonly status: "available";
+  readonly afterFixed: number;
+  readonly afterHeader: number;
+  readonly blocksInfoOffset: number;
+  readonly unalignedDataStart: number;
+  readonly dataStart: number;
+  readonly dataEnd: number;
+}
+
+export interface UnityFsBundleExtent {
+  readonly declaredSize: number;
+  readonly blocksInfoAtEnd: boolean;
+  readonly layout:
+    | UnityFsBundleLayout
+    | { readonly status: "encrypted" | "unsupported-layout" };
+}
+
+type UnityFsExtentIssue =
   | "unsupported-version"
   | "truncated"
   | "short-header"
+  | "short-padded-header"
   | "short-blocks-info"
-  | undefined => {
+  | "short-data";
+
+const align16 = (position: number): number => Math.ceil(position / 16) * 16;
+
+export const unityFsBundleExtent = (
+  facts: UnityFsHeaderFacts,
+  fileSize: number,
+): Result<UnityFsBundleExtent, UnityFsExtentIssue> => {
   if (
     facts.formatVersion < UNITYFS_FORMAT_VERSION_MIN ||
     facts.formatVersion > UNITYFS_FORMAT_VERSION_MAX
   )
-    return "unsupported-version";
-  if (facts.declaredSize > BigInt(fileSize)) return "truncated";
-  if (facts.declaredSize < BigInt(facts.afterFixed)) return "short-header";
+    return err("unsupported-version");
+  if (facts.declaredSize > BigInt(fileSize)) return err("truncated");
+  const declaredSize = Number(facts.declaredSize);
+  const { afterFixed, compressedBlocksInfoSize } = facts;
+  if (declaredSize < afterFixed) return err("short-header");
+  const flags = unityFsLayoutFlags(
+    facts.formatVersion,
+    facts.engineVersion,
+    facts.flags,
+  );
+  const afterHeader = flags.headerAligned ? align16(afterFixed) : afterFixed;
+  if (declaredSize < afterHeader) return err("short-padded-header");
+  if (compressedBlocksInfoSize > declaredSize - afterHeader)
+    return err("short-blocks-info");
+  const blocksInfoAtEnd = (facts.flags & UNITYFS_FLAG_BLOCKS_INFO_AT_END) !== 0;
+  if (flags.encrypted === true)
+    return ok({
+      declaredSize,
+      blocksInfoAtEnd,
+      layout: { status: "encrypted" },
+    });
   if (
-    facts.compressedBlocksInfoSize >
-    Number(facts.declaredSize) - facts.afterFixed
+    flags.encrypted === undefined ||
+    flags.headerAligned === undefined ||
+    flags.dataPadding === undefined
   )
-    return "short-blocks-info";
-  return undefined;
+    return ok({
+      declaredSize,
+      blocksInfoAtEnd,
+      layout: { status: "unsupported-layout" },
+    });
+  const blocksInfoOffset = blocksInfoAtEnd
+    ? declaredSize - compressedBlocksInfoSize
+    : afterHeader;
+  const unalignedDataStart = blocksInfoAtEnd
+    ? afterHeader
+    : blocksInfoOffset + compressedBlocksInfoSize;
+  const dataStart = flags.dataPadding
+    ? align16(unalignedDataStart)
+    : unalignedDataStart;
+  const dataEnd = blocksInfoAtEnd ? blocksInfoOffset : declaredSize;
+  if (dataStart > dataEnd) return err("short-data");
+  return ok({
+    declaredSize,
+    blocksInfoAtEnd,
+    layout: {
+      status: "available",
+      afterFixed,
+      afterHeader,
+      blocksInfoOffset,
+      unalignedDataStart,
+      dataStart,
+      dataEnd,
+    },
+  });
 };
 
 export type UnityFsHeaderObservation =
