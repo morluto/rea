@@ -57,7 +57,9 @@ rea compare-artifacts '{"left":{"kind":"path","path":"a"},"right":{"kind":"path"
 The comparison reports `normalized_result.status: "changed"`. Find
 `tool` in `normalized_result.changes` and check `dimensions`. It contains
 only `"executable"`, even though the artifact and occurrence IDs match
-across the two sides.
+across the two sides. The same row carries
+`left_executable: false` and `right_executable: true`, so a filter for `true`
+to `false` finds files that lost their executable bit.
 
 With modes `0644` and `0600`, the comparison reports `"unchanged"`.
 Check file modes separately if the release requires specific read or
