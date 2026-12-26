@@ -94,10 +94,33 @@ it("streams bounded Code and opaque payload reads and keeps the last Code header
     [20, 20],
     [40, 8],
     [codeStart, window],
-    [codeStart + window, 123],
+    [codeStart + window, 124],
     [opaqueStart - 8, 8],
     [opaqueStart, window],
-    [opaqueStart + window, 3],
+    [opaqueStart + window, 4],
+  ]);
+});
+
+it("keeps padding out of the retained table and preserves the next chunk", async () => {
+  const bytes = erlangBeamChunksFixture([
+    ["AtU8", Buffer.from([0, 0, 0, 1, 1, 65])],
+    ["Test", Buffer.of(1, 2, 3)],
+  ]);
+  const clean = await parse(bytes);
+  bytes[27] = 0x7f;
+  bytes[39] = 0x01;
+  const report = await parse(bytes);
+  expect(report.module).toBe("A");
+  expect(report.chunks).toEqual(clean.chunks);
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    examined_chunks: 2,
+    trailing_bytes: 0,
+  });
+  expect(report.limitations).toEqual([
+    ...clean.limitations,
+    expect.stringMatching(/AtU8.*1 nonzero padding byte .*2-byte.*offset 27/u),
+    expect.stringMatching(/Test.*1 nonzero padding byte .*1-byte.*offset 39/u),
   ]);
 });
 
@@ -372,6 +395,25 @@ it("discloses bytes that trail the declared FOR1 form", async () => {
   expect(single.limitations.at(-1)).toBe(
     `The declared FOR1 form ends at offset ${String(valid.length)}; 1 trailing byte was not examined.`,
   );
+});
+
+it("reports nonzero alignment padding as unknown coverage", async () => {
+  const clean = await parse(
+    erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]),
+  );
+  expect(clean.coverage.status).toBe("complete");
+
+  const bytes = erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]);
+  bytes[21] = 0x7f;
+  bytes[23] = 0x01;
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations.at(-1)).toBe(
+    "BEAM chunk at offset 12 (Test) has 2 nonzero padding bytes in its 3-byte alignment padding (first at offset 21). Those bytes were not decoded.",
+  );
+  expect(report.chunks[0]).toMatchObject({
+    payload: { location: { offset: 20, bytes: 1 }, bytes: 1 },
+  });
 });
 
 it("rejects a short remainder inside the BEAM form", async () => {

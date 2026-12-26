@@ -4,8 +4,7 @@ import {
   ElfPointerRelocationFailure,
   elfAbsoluteRelocationType,
   elfCopyRelocationType,
-  elfRelocationWidth,
-  elfRelocationWidthLookup,
+  elfSectionRelocationExtent,
   readElfRelocationWritesSteps,
   readElfPointerValuesSteps,
   readElfPointerRelocationsSteps,
@@ -275,8 +274,8 @@ it("owns the COPY relocation type per machine and gives it no fixed width", () =
   expect(elfCopyRelocationType(183, 64)).toBe(1024);
   expect(elfCopyRelocationType(40, 32)).toBe(20);
   expect(elfCopyRelocationType(8, 64)).toBeUndefined();
-  expect(elfRelocationWidth(62, 5, 64)).toBeUndefined();
-  expect(elfRelocationWidth(183, 1024, 64)).toBeUndefined();
+  expect(elfSectionRelocationExtent(62, 64)({ type: 5 })).toBeUndefined();
+  expect(elfSectionRelocationExtent(183, 64)({ type: 1024 })).toBeUndefined();
 });
 
 const symbolicImage = (
@@ -786,10 +785,10 @@ it("reports a TLS descriptor as a two-word write", () => {
   const { writes, result } = walk(symbolicImage(36n, 0n));
   expect(writes).toMatchObject([{ address: 0x300n, width: 16, value: null }]);
   expect(result.pointer_coverage_known).toBe(true);
-  expect(elfRelocationWidth(62, 36, 64)).toBe(16);
-  expect(elfRelocationWidth(183, 1031, 64)).toBe(16);
-  expect(elfRelocationWidth(40, 13, 32)).toBe(8);
-  expect(elfRelocationWidth(3, 41, 32)).toBe(8);
+  expect(elfSectionRelocationExtent(62, 64)({ type: 36 })).toBe(16);
+  expect(elfSectionRelocationExtent(183, 64)({ type: 1031 })).toBe(16);
+  expect(elfSectionRelocationExtent(40, 32)({ type: 13 })).toBe(8);
+  expect(elfSectionRelocationExtent(3, 32)({ type: 41 })).toBe(8);
 });
 
 it("reports a sized link-time kind in a dynamic table as a write of unknown value", () => {
@@ -799,18 +798,19 @@ it("reports a sized link-time kind in a dynamic table as a write of unknown valu
 });
 
 it("sizes the link-time kinds compilers emit into x86-64 and AArch64 objects", () => {
+  const x86 = elfSectionRelocationExtent(62, 64);
+  const arm = elfSectionRelocationExtent(183, 64);
   for (const kind of [4, 9, 19, 20, 21, 22, 23, 34, 41, 42])
-    expect(elfRelocationWidth(62, kind, 64)).toBe(4);
-  for (const kind of [25, 27, 29])
-    expect(elfRelocationWidth(62, kind, 64)).toBe(8);
+    expect(x86({ type: kind })).toBe(4);
+  for (const kind of [25, 27, 29]) expect(x86({ type: kind })).toBe(8);
   for (const kind of [
     273, 274, 275, 277, 278, 282, 283, 284, 285, 286, 299, 309, 311, 312, 541,
     542, 543, 549, 551, 562, 563, 564,
   ])
-    expect(elfRelocationWidth(183, kind, 64)).toBe(4);
-  expect(elfRelocationWidth(62, 35, 64)).toBeUndefined();
-  expect(elfRelocationWidth(183, 569, 64)).toBeUndefined();
-  expect(elfRelocationWidth(62, 99, 64)).toBeUndefined();
+    expect(arm({ type: kind })).toBe(4);
+  expect(x86({ type: 35 })).toBeUndefined();
+  expect(arm({ type: 569 })).toBeUndefined();
+  expect(x86({ type: 99 })).toBeUndefined();
 });
 
 const relativeValues = (duplicate = false): Buffer => {
@@ -916,7 +916,7 @@ it.each([32, 64] as const)(
     const absolute = bits === 32 ? 1 : 2;
     expect(elfAbsoluteRelocationType(243, bits)).toBe(absolute);
     expect(elfCopyRelocationType(243, bits)).toBe(4);
-    expect(elfRelocationWidth(243, 12, bits)).toBe(bits / 4);
+    expect(elfSectionRelocationExtent(243, bits)({ type: 12 })).toBe(bits / 4);
     expect(
       walk(make(absolute), undefined, 243, bits).writes[0]?.value,
     ).toBeNull();
@@ -974,25 +974,25 @@ it("does not apply a machine's pointer rules to a different ELF class", () => {
   expect(elfAbsoluteRelocationType(40, 64)).toBeUndefined();
 });
 
-describe("elfRelocationWidthLookup", () => {
-  it("matches elfRelocationWidth across supported and unsupported targets", () => {
-    for (const [machine, bits, sampleType] of [
-      [183, 64, 257],
-      [62, 64, 1],
-      [40, 32, 2],
-      [3, 32, 1],
-      [243, 32, 1],
-      [243, 64, 2],
-    ] as const) {
-      const widths = elfRelocationWidthLookup(machine, bits);
-      expect(widths).toBeDefined();
-      expect(widths?.get(sampleType)).toBe(
-        elfRelocationWidth(machine, sampleType, bits),
-      );
-      expect(widths?.get(0)).toBeUndefined();
-      expect(elfRelocationWidth(machine, 0, bits)).toBe(0);
-    }
-    expect(elfRelocationWidthLookup(183, 32)).toBeUndefined();
-    expect(elfRelocationWidthLookup(999, 64)).toBeUndefined();
+describe("elfSectionRelocationExtent", () => {
+  it.each([32, 64] as const)(
+    "separates RV%s instructions, padding and markers",
+    (bits) => {
+      const extent = elfSectionRelocationExtent(243, bits);
+      for (const type of [32, 62, 63, 64, 65]) expect(extent({ type })).toBe(4);
+      expect(extent({ type: 43, addend: 6n })).toEqual({ padding: 6n });
+      expect(extent({ type: 43 })).toEqual({ padding: undefined });
+      expect(extent({ type: 51, addend: 6n })).toBe(0);
+      expect(extent({ type: 3 })).toBe(bits / 8);
+      expect(extent({ type: 0 })).toBe(0);
+      expect(extent({ type: 200 })).toBeUndefined();
+    },
+  );
+
+  it("keeps padding specific to RISC-V and preserves unsupported targets", () => {
+    expect(elfSectionRelocationExtent(3, 32)({ type: 43, addend: 6n })).toBe(4);
+    expect(elfSectionRelocationExtent(183, 32)({ type: 257 })).toBeUndefined();
+    expect(elfSectionRelocationExtent(999, 64)({ type: 1 })).toBeUndefined();
+    expect(elfSectionRelocationExtent(999, 64)({ type: 0 })).toBe(0);
   });
 });

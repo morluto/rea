@@ -1,18 +1,13 @@
 #!/usr/bin/env node
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
-import {
-  closeVerifierResources,
-  withVerifierCleanup,
-} from "./lib/verifier-cleanup.mjs";
+import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { toolContract } from "../dist/contracts/toolContracts.js";
@@ -21,6 +16,8 @@ import {
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 const [controlPath, lossPath, reportPath] = process.argv.slice(2);
 if (
@@ -40,15 +37,14 @@ const environment = {
   REA_LOG_LEVEL: "silent",
   HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
 };
-const transport = new StdioClientTransport({
+const commands = await createVerifierCommands();
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [entrypoint, "mcp"],
+  arguments: [entrypoint, "mcp"],
+  hostEnvironment: getDefaultEnvironment(),
   env: environment,
-  stderr: "pipe",
-});
-let diagnostics = "";
-transport.stderr?.on("data", (bytes) => {
-  if (diagnostics.length < 65536) diagnostics += bytes.toString("utf8");
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 const ajv = new Ajv2020({ strict: false, validateFormats: false });
 const measurements = [];
@@ -57,6 +53,7 @@ const report = await withVerifierCleanup(async () => {
   try {
     await client.connect(transport);
   } catch (cause) {
+    const diagnostics = transport.diagnostics()?.stderr ?? "";
     throw new Error(`MCP startup failed: ${diagnostics}`, { cause });
   }
   const tool = (await client.listTools()).tools.find(
@@ -88,7 +85,7 @@ const report = await withVerifierCleanup(async () => {
       validateOutput(response.structuredContent),
       JSON.stringify(validateOutput.errors),
     );
-    const completed = await promisify(execFile)(
+    const completed = await commands.exec(
       process.execPath,
       [
         entrypoint,
@@ -216,14 +213,7 @@ const report = await withVerifierCleanup(async () => {
       "No PCAP or keylog is read by this verifier; repeated STREAM coverage is not proof of retransmission or network loss.",
     ],
   };
-}, [
-  async () => {
-    await closeVerifierResources([
-      () => client.close(),
-      () => transport.close(),
-    ]);
-  },
-]);
+}, [() => client.close(), () => transport.close(), () => commands.close()]);
 
 await writeFile(reportPath, JSON.stringify(report, null, 2) + "\n", {
   flag: "wx",

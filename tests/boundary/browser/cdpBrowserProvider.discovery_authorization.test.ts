@@ -33,9 +33,7 @@ const inspectWithFrameEvent = async (
   return withVerifierCleanup(async () => {
     const result = await provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1,
       }),
     );
@@ -290,9 +288,7 @@ describe("CdpBrowserProvider: discovery authorization 2", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -328,9 +324,7 @@ describe("CdpBrowserProvider: discovery authorization 2", () => {
     trackBrowser(disconnecting);
     const disconnectedResult = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: disconnecting.endpoint,
-        allowed_origins: [disconnecting.allowedOrigin],
-        target_id: "allowed-page",
+        ...disconnecting.approvedPage,
         observation_ms: 0,
       }),
     );

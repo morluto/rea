@@ -21,7 +21,7 @@ import {
   malformedArtifact,
   truncatedArtifact,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
 } from "../resources/index.js";
 import {
@@ -36,7 +36,7 @@ import {
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(
-      absoluteArtifactPathBasename(name) ?? withoutCurrentDirectoryPrefix(name),
+      absoluteArtifactPathBasename(name) ?? withoutRedundantSegments(name),
     );
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
@@ -152,21 +152,24 @@ export class ArArtifactReader extends PositionalArtifactReader<
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
-        else if (
-          step.error.kind === "inline-name-bounds" &&
-          step.error.length <= step.error.available
-        )
-          limit("name_bytes", step.error.length);
-        else if (step.error.kind === "truncated-header") {
+        else if (step.error.kind === "inline-name-bounds") {
+          const {
+            offset: nameOffset,
+            availableBytes,
+            requiredBytes,
+          } = step.error.range;
+          if (requiredBytes <= availableBytes)
+            limit("name_bytes", requiredBytes);
+          else
+            limitations.push(
+              `Truncated ar member name at byte ${String(nameOffset)}: the header declares ${String(requiredBytes)} byte(s) of inline name, but only ${String(availableBytes)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+            );
+        } else if (step.error.kind === "truncated-header") {
+          const { range } = step.error;
           terminalFailure = truncatedArtifact(
             this.format,
-            `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
-            {
-              offset,
-              field: "header",
-              availableBytes: fileSize - offset,
-              requiredBytes: AR_HEADER_BYTES,
-            },
+            `ar member header at byte ${String(range.offset)} needs ${String(range.requiredBytes)} bytes; the file holds ${String(range.availableBytes)}.`,
+            { field: "header", ...range },
           );
           limitations.push(terminalFailure.message);
         } else
@@ -206,7 +209,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
       const storedBytes = external ? 0 : size;
       const memberEnd = offset + AR_HEADER_BYTES + storedBytes;
       if (memberEnd > fileSize) {
-        limitations.push(`Truncated ar member at byte ${String(offset)}.`);
+        const available = fileSize - (offset + AR_HEADER_BYTES);
+        limitations.push(
+          `Truncated ar member at byte ${String(offset)}: the header declares ${String(storedBytes)} byte(s) of member data, but only ${String(available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+        );
         break;
       }
       if (isNameTable) {

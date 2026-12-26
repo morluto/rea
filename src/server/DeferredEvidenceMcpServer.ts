@@ -9,6 +9,7 @@ import type { PromptCompletionSource } from "./promptCompletion.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { advertisedSchema } from "./toolRegistrationSchema.js";
 import {
   EvidenceMcpServerCore,
   type StandardToolRegistration,
@@ -20,31 +21,19 @@ import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
 import { isAborted, OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { waitForAbortable } from "../process/AbortablePromise.js";
-import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
+import { isToolAdvertised } from "../contracts/toolFamilyIds.js";
 import { serverInstructions } from "./serverInstructions.js";
 
 type ToolConfig = StandardToolRegistration;
 type InputCallback = ToolCallback<StandardSchemaWithJSON>;
 interface DeferredTool {
   readonly registered: RegisteredTool;
-  readonly input: Record<string, unknown>;
-  readonly output: Record<string, unknown> | undefined;
   callback?: InputCallback;
 }
 interface DeferredPrompt {
   readonly registered: RegisteredPrompt;
   callback?: PromptCallback<StandardSchemaWithJSON>;
 }
-
-const recordedProjection = (
-  schema: StandardSchemaWithJSON,
-  projection: Record<string, unknown>,
-): StandardSchemaWithJSON => ({
-  "~standard": {
-    ...schema["~standard"],
-    jsonSchema: { input: () => projection, output: () => projection },
-  },
-});
 
 export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
   private readonly tools = new Map<string, DeferredTool>();
@@ -81,7 +70,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
         : undefined;
     const familyForTool = (tool: string) => catalog.toolFamilies[tool];
     const advertisesTool = (tool: string) =>
-      isToolFamilyAdvertised(families, familyForTool(tool));
+      isToolAdvertised(families, tool, familyForTool(tool));
     super(
       catalog.info,
       {
@@ -111,50 +100,21 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
     for (const tool of catalog.tools) {
       const { name, inputSchema, outputSchema, ...metadata } = tool;
       let binding: DeferredTool;
-      const input: StandardSchemaWithJSON = {
-        "~standard": {
-          version: 1,
-          vendor: "rea",
-          jsonSchema: { input: () => inputSchema, output: () => inputSchema },
-          validate: (value) =>
-            this.withRuntime(
-              currentMcpToolRequest()?.cancellation.signal,
-              () => {
-                const canonical = binding.registered.inputSchema;
-                if (canonical === undefined || canonical === input)
-                  throw new Error(SERVER_START_FAILED);
-                return canonical["~standard"].validate(value);
-              },
-            ),
-        },
-      };
+      const input = advertisedSchema({
+        input: () => inputSchema,
+        output: () => inputSchema,
+      });
       const advertisedOutputSchema =
         options.outputProfile === "compact"
           ? (catalog.compactOutputSchemas?.[name] ?? outputSchema)
           : outputSchema;
-      const output: StandardSchemaWithJSON | undefined =
+      const output =
         advertisedOutputSchema === undefined
           ? undefined
-          : {
-              "~standard": {
-                version: 1,
-                vendor: "rea",
-                jsonSchema: {
-                  input: () => advertisedOutputSchema,
-                  output: () => advertisedOutputSchema,
-                },
-                validate: (value) =>
-                  this.withRuntime(
-                    currentMcpToolRequest()?.cancellation.signal,
-                    () => {
-                      const canonical = binding.registered.outputSchema;
-                      if (canonical === undefined || canonical === output)
-                        throw new Error(SERVER_START_FAILED);
-                      return canonical["~standard"].validate(value);
-                    },
-                  ),
-              },
-            };
+          : advertisedSchema({
+              input: () => advertisedOutputSchema,
+              output: () => advertisedOutputSchema,
+            });
       const registered = super.bindTool(
         name,
         {
@@ -162,19 +122,19 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           inputSchema: input,
           ...(output === undefined ? {} : { outputSchema: output }),
         } as StandardToolRegistration,
-        ((args, ctx) =>
-          this.withRuntime(ctx.mcpReq.signal, () => {
+        ((args, ctx) => {
+          const signal =
+            currentMcpToolRequest()?.withCancellation(ctx.mcpReq.signal) ??
+            ctx.mcpReq.signal;
+          return this.withRuntime(signal, () => {
             if (binding.callback === undefined)
               throw new Error(SERVER_START_FAILED);
             return binding.callback(args, ctx);
-          })) as InputCallback,
+          });
+        }) as InputCallback,
       );
       if (!advertisesTool(name)) registered.disable();
-      binding = {
-        registered,
-        input: inputSchema,
-        output: advertisedOutputSchema,
-      };
+      binding = { registered };
       this.tools.set(name, binding);
     }
     const completion = {
@@ -282,27 +242,13 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
       !this.materializing ||
       binding === undefined ||
       config.inputSchema === undefined ||
-      (config.outputSchema === undefined) !== (binding.output === undefined)
+      (config.outputSchema === undefined) !==
+        (binding.registered.outputSchema === undefined)
     )
       throw new Error("Unexpected MCP runtime registration");
-    const canonical = callback as InputCallback;
-    const guarded: InputCallback = (args, ctx) =>
-      this.withRuntime(ctx.mcpReq.signal, () => canonical(args, ctx));
-    binding.callback = guarded;
+    binding.callback = callback as InputCallback;
     const { inputSchema: _input, outputSchema: _output, ...metadata } = config;
-    binding.registered.update({
-      ...metadata,
-      paramsSchema: recordedProjection(config.inputSchema, binding.input),
-      ...(config.outputSchema === undefined || binding.output === undefined
-        ? {}
-        : {
-            outputSchema: recordedProjection(
-              config.outputSchema,
-              binding.output,
-            ),
-          }),
-      callback: guarded,
-    });
+    binding.registered.update(metadata);
     this.tools.delete(name);
     return binding.registered;
   }

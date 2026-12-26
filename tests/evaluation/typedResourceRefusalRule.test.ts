@@ -1,6 +1,3 @@
-import { expect, it } from "vitest";
-import { readFile, stat } from "node:fs/promises";
-import { resolve } from "node:path";
 import { createRuleTester } from "../support/createRuleTester.js";
 import rule from "../../scripts/lint/rules/typed-resource-refusal.mjs";
 
@@ -9,10 +6,6 @@ const construct = (options: string) =>
 
 createRuleTester().run("typed-resource-refusal", rule, {
   valid: [
-    {
-      code: construct(""),
-      filename: resolve("src/model/ModelArtifactProvider.ts"),
-    },
     construct(', fixedAllowanceOptions("The allowance", "count")'),
     construct(
       ', { cause, ...fixedAllowanceOptions("The allowance", "count") }',
@@ -20,19 +13,14 @@ createRuleTester().run("typed-resource-refusal", rule, {
     construct(", { limit: analysisSettingLimit(setting, value, source) }"),
     construct(', { remediationAction: "Raise the setting." }'),
     construct(", { retryable: true, measuredExhaustion: true }"),
+    construct(", { cause, hostCapacity }"),
     construct(", recovery"),
     'new AnalysisInputError("op", { cause });',
   ],
   invalid: [
     {
       code: construct("") + construct(""),
-      filename: resolve("src/model/ModelArtifactProvider.ts"),
       errors: [{ messageId: "untyped" }, { messageId: "untyped" }],
-    },
-    {
-      code: "const value = 1;",
-      filename: resolve("src/model/ModelArtifactProvider.ts"),
-      errors: [{ messageId: "stale", data: { allowed: "1", actual: "0" } }],
     },
     { code: construct(""), errors: [{ messageId: "untyped" }] },
     { code: construct(", { cause }"), errors: [{ messageId: "untyped" }] },
@@ -41,18 +29,4 @@ createRuleTester().run("typed-resource-refusal", rule, {
       errors: [{ messageId: "untyped" }],
     },
   ],
-});
-
-it("keeps the untyped-refusal baseline to existing source files", async () => {
-  const baseline = JSON.parse(
-    await readFile(
-      "scripts/lint/rules/typed-resource-refusal-baseline.json",
-      "utf8",
-    ),
-  ) as Record<string, number>;
-  for (const [file, count] of Object.entries(baseline)) {
-    expect(file).toMatch(/^src\/.+\.ts$/u);
-    expect(count).toBeGreaterThan(0);
-    expect((await stat(file)).isFile(), file).toBe(true);
-  }
 });

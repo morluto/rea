@@ -140,9 +140,12 @@ export const comparePngScreenshots = ({
     input.regions,
     sharedPixels
       ? undefined
-      : (x, y, changed, offset) => {
-          if (changed) grid.record(x, y);
-          diffImage?.pixel(x, y, changed, after.rgba, offset);
+      : {
+          includeUnchanged: diffImage !== undefined,
+          visit: (x, y, changed, offset) => {
+            if (changed) grid.record(x, y);
+            diffImage?.pixel(x, y, changed, after.rgba, offset);
+          },
         },
   );
   const context = {
@@ -205,6 +208,7 @@ const parsePng = (
   let paletteEntries = 0;
   let transparentColor: readonly number[] | undefined;
   let sawTransparency = false;
+  let sawAnimationControl = false;
   let unsupportedReason: string | undefined;
   while (offset < bytes.length) {
     const chunk = readChunk(offset);
@@ -219,7 +223,18 @@ const parsePng = (
       if (!parsed.ok) throw invalid(parsed.error);
       header = parsed.value;
     } else if (header === undefined) throw invalid("Invalid PNG header order");
-    else if (type === "tRNS") {
+    else if (type === "acTL") {
+      if (sawAnimationControl || compressed.length > 0 || length !== 8)
+        throw invalid("Invalid PNG animation control");
+      const animation = new BinaryReader(data, false, "png");
+      const frames = animation.u32(0);
+      const plays = animation.u32(4);
+      if (frames === 0 || frames > 0x7fff_ffff || plays > 0x7fff_ffff)
+        throw invalid("Invalid PNG animation control");
+      sawAnimationControl = true;
+      unsupportedReason ??=
+        "Animated PNG comparison is unsupported. Supply a static PNG of the frame to compare.";
+    } else if (type === "tRNS") {
       if (sawTransparency || compressed.length > 0)
         throw invalid("Invalid PNG transparency order");
       sawTransparency = true;

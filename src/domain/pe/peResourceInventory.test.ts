@@ -338,12 +338,25 @@ describe("PE header admission and bounded traversal", () => {
       },
     ],
     [
-      "duplicate sibling IDs",
+      "duplicate type IDs",
       (fixture: ReturnType<typeof peResourceFixture>) => {
         fixture.bytes.writeUInt32LE(
           fixture.bytes.readUInt32LE(fixture.entryOffsets[0]),
           (fixture.entryOffsets[0] ?? 0) + 8,
         );
+        return fixture.bytes;
+      },
+    ],
+    [
+      "duplicate name IDs",
+      () => {
+        const leaf = { type: 10, language: 1033, payload: Buffer.from("DATA") };
+        const fixture = peResourceFixture(false, [
+          { ...leaf, name: 1 },
+          { ...leaf, name: 2 },
+        ]);
+        const first = fixture.entryOffsets[1] ?? 0;
+        fixture.bytes.writeUInt32LE(1, first + 8);
         return fixture.bytes;
       },
     ],
@@ -414,6 +427,26 @@ describe("PE header admission and bounded traversal", () => {
     fixture.bytes.writeUInt32LE(2057, languageEntry);
     report = await parse(fixture.bytes);
     expect(report.icon_groups[0]?.images[0]).toMatchObject({
+      candidate_resource_indices: [0, 1],
+      same_language_resource_index: null,
+      size_matches: null,
+    });
+  });
+
+  it("keeps every leaf when a file repeats a language", async () => {
+    const fixture = peResourceFixture();
+    const original = await parse(fixture.bytes);
+    const repeated = original.resources[1]?.entry_locations[2]?.offset ?? 0;
+    fixture.bytes.writeUInt32LE(1033, repeated);
+    const report = await parse(fixture.bytes);
+    const language = { kind: "id", id: 1033 };
+    expect(report.resources).toEqual(
+      original.resources.map((resource) =>
+        resource.index === 1 ? { ...resource, language } : resource,
+      ),
+    );
+    expect(report.icon_groups[0]?.images[0]).toMatchObject({
+      resource_id: 1,
       candidate_resource_indices: [0, 1],
       same_language_resource_index: null,
       size_matches: null,

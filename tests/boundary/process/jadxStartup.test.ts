@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { StableFileHashFailure } from "../../../src/filesystem/StableFileHash.js";
@@ -5,7 +7,13 @@ import { z } from "zod";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { JadxSession } from "../../../src/android/JadxSession.js";
-import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { JadxProvider } from "../../../src/android/JadxProvider.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
+import {
+  createJadxInputs,
+  createJadxProtocolFixture,
+} from "../../fixtures/android/jadx.js";
 import { access, open } from "node:fs/promises";
 import {
   Client,
@@ -13,6 +21,8 @@ import {
   SdkErrorCode,
 } from "@modelcontextprotocol/client";
 import { expect, it as test, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -23,17 +33,76 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 const it = test.skipIf(process.platform === "win32");
 
-it("identifies a stalled JADX initialization separately from an operation timeout", async () => {
-  const f = await setup();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+const jdk = process.env.JAVA_HOME_21_X64 ?? process.env.JAVA_HOME_21_ARM64;
+if (process.env.REA_CI_WINDOWS_CURATED === "1" && !jdk)
+  throw new Error("The Windows capability runner needs JDK 21");
+
+test.skipIf(!jdk)(
+  "reads the private engine snapshot on the JVM class path before the bridge answers",
+  async () => {
+    const { environment, apk } = await createJadxInputs(jdk);
+    const source = fileURLToPath(
+      new URL("../../fixtures/android/JadxEngineProbe.java", import.meta.url),
+    );
+    let workspace: string | undefined;
+    const provider = closedAfterTest(
+      new JadxProvider(environment, async (options) => {
+        workspace = options.cwd;
+        if (!workspace) throw new Error("Missing private JADX workspace");
+        expect(options.arguments.slice(-3)).toEqual([
+          "--class-path",
+          join(workspace, "engine.jar"),
+          join(workspace, "ReaJadxBridge.java"),
+        ]);
+        return spawnOwnedProviderProcess({
+          ...options,
+          arguments: [...options.arguments.slice(0, -1), source],
+        });
+      }),
+    );
+    const result = await new AndroidAnalysisService(provider).execute(
+      "inspect_android_package",
+      { path: apk },
+    );
+    if (result.ok) throw new Error("The fixture exits before the handshake");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      capturedOutput: {
+        exit_code: 0,
+        stderr: expect.stringContaining(
+          "Read the staged engine and received initialization",
+        ),
+        truncated: false,
+      },
+      partialObservation: { calls: [] },
+    });
+    if (!workspace) throw new Error("The JVM did not start");
+    await expect(access(workspace)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+test("identifies a stalled JADX initialization separately from an operation timeout", async (context) => {
+  if (process.platform === "win32" && !jdk) context.skip();
+  const f = await setup(process.platform === "win32" ? jdk : undefined);
+  const connect = Client.prototype.connect;
+  const handshake = vi
+    .spyOn(Client.prototype, "connect")
+    .mockImplementationOnce(function (this: Client, transport, options) {
+      return connect.call(this, transport, { ...options, timeout: 25 });
+    });
   try {
     const pending = f.service.execute("inspect_android_package", {
       path: f.apk,
     });
-    await f.request;
-    await vi.advanceTimersByTimeAsync(30_000);
+    await Promise.race([f.cleanup, pending]);
     f.release();
     const result = await pending;
+    expect(handshake).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ timeout: 30_000 }),
+    );
     if (result.ok) throw new Error("Expected the handshake to time out");
     expect(result.error).toMatchObject({
       _tag: "AnalysisCapabilityUnavailableError",
@@ -55,7 +124,7 @@ it("identifies a stalled JADX initialization separately from an operation timeou
       code: "ENOENT",
     });
   } finally {
-    vi.useRealTimers();
+    handshake.mockRestore();
     f.release();
   }
 });

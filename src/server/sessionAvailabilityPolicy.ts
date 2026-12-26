@@ -1,10 +1,14 @@
 import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import {
   HOST_RESTRICTED_FEATURES,
   type HostRestrictedFeature,
 } from "../contracts/toolAvailability.js";
-import type { CapabilityAvailabilityFacts } from "../application/CapabilityAvailability.js";
+import {
+  OPTIONAL_AVAILABILITY_FEATURES,
+  type OptionalAvailabilityFeature,
+  type AvailabilityPolicy,
+  type CapabilityAvailabilityFacts,
+} from "../application/CapabilityAvailability.js";
 
 const combineHostUnsupported = (
   configured: AvailabilityPolicy["hostUnsupported"],
@@ -30,27 +34,10 @@ export const sessionAvailabilityPolicy = (
         ...defaults.optionalFeatures,
         ...defaults.observeOptionalFeatures?.(),
       };
-      return {
-        packetCaptureEnabled: features.packetCaptureEnabled ?? false,
-        signalRecordingEnabled: features.signalRecordingEnabled ?? false,
-        wasmArtifactEnabled: features.wasmArtifactEnabled ?? false,
-        evmInterfaceEnabled: features.evmInterfaceEnabled ?? false,
-        processCaptureEnabled: true,
-        recordedCrashEnabled: features.recordedCrashEnabled ?? false,
-        binaryLayoutEnabled: features.binaryLayoutEnabled ?? false,
-        firmwareInspectionEnabled: features.firmwareInspectionEnabled ?? false,
-        firmwareExtractionEnabled: features.firmwareExtractionEnabled ?? false,
-        javascriptRecoveryEnabled: features.javascriptRecoveryEnabled ?? false,
-        webModuleResolutionEnabled:
-          features.webModuleResolutionEnabled ?? false,
-        browserObservationEnabled: features.browserObservationEnabled ?? false,
-        browserScenarioEnabled: features.browserScenarioEnabled ?? false,
-        electronObservationEnabled:
-          features.electronObservationEnabled ?? false,
-        electronAutomationEnabled: features.electronAutomationEnabled ?? false,
-        v8InspectorObservationEnabled:
-          features.v8InspectorObservationEnabled ?? false,
-      };
+      const enabled: Partial<Record<OptionalAvailabilityFeature, boolean>> = {};
+      for (const feature of OPTIONAL_AVAILABILITY_FEATURES)
+        enabled[feature] = features[feature] ?? false;
+      return { ...enabled, processCaptureEnabled: true };
     });
   return () => {
     const value: AvailabilityPolicy = policy();

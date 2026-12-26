@@ -1,6 +1,7 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { appendAll } from "../domain/appendAll.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord, ownField } from "../kernel/isRecord.js";
 
 export type OutputFilterSegment =
   | { readonly key: string }
@@ -49,6 +50,16 @@ const keySegments = (text: string): OutputFilterSegment[] =>
     .filter((key) => key !== "")
     .map((key) => ({ key }));
 
+const decimalBound = (value: string): number | undefined => {
+  const token = value.trim();
+  if (!/^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u.test(token)) return undefined;
+  const parsed = Number(token);
+  const point = token.indexOf(".");
+  if (point < 0 || !Number.isInteger(parsed)) return parsed;
+  const whole = token.slice(0, point);
+  return whole === "" || whole === "-" ? 0 : Number(whole);
+};
+
 const parsePath = (
   text: string,
 ): Result<OutputFilterSegment[], OutputFilterError> => {
@@ -66,10 +77,6 @@ const parsePath = (
     const bounds = remaining.slice(open + 1, close).split(",");
     if (bounds.length > 2) return err({ kind: "extra_slice_bounds" });
     const [rawStart = "", rawEnd] = bounds;
-    const decimalBound = (value: string): number | undefined =>
-      /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u.test(value.trim())
-        ? Number(value.trim())
-        : undefined;
     const start = rawStart.trim() === "" ? 0 : decimalBound(rawStart);
     const end =
       rawEnd === undefined || rawEnd.trim() === ""
@@ -160,14 +167,7 @@ export const applyCliOutputFilter = (
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
     if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
-      return projectArraySlices(
-        value,
-        paths.flatMap((path) => {
-          const first = path[0];
-          if (first === undefined || !("key" in first)) return [path];
-          return expandImplicitArrayPath(value, path);
-        }),
-      );
+      return projectArraySlices(value, paths, "row");
     const selected: unknown[] = [];
     for (const item of value) {
       const projection = applyCliOutputFilter(item, paths);
@@ -176,54 +176,39 @@ export const applyCliOutputFilter = (
     }
     return ok(selected);
   }
-  if (
-    paths.length === 1 &&
-    paths[0]?.length === 1 &&
-    paths[0][0] !== undefined &&
-    "key" in paths[0][0]
-  ) {
-    const key = paths[0][0].key;
-    if (
-      typeof value !== "object" ||
-      value === null ||
-      !Object.hasOwn(value, key)
-    )
-      return ok(undefined);
-    const selected = (value as Record<string, unknown>)[key];
-    return ok(
-      typeof selected !== "object" || selected === null
-        ? selected
-        : { [key]: selected },
-    );
-  }
-  return projectObjectPaths(value, paths);
+  return projectObjectPaths(value, paths, "root");
 };
 
-const expandImplicitArrayPath = (
+const projectSingleField = (
   value: unknown,
-  path: OutputFilterPath,
-): readonly OutputFilterPath[] => {
-  if (Array.isArray(value))
-    return value.flatMap((item, index) =>
-      expandImplicitArrayPath(item, path).map((tail) => [
-        { start: index, end: index + 1 },
-        ...tail,
-      ]),
-    );
-  const first = path[0];
-  return typeof value === "object" &&
-    value !== null &&
-    first !== undefined &&
-    "key" in first &&
-    Object.hasOwn(value, first.key)
-    ? [path]
-    : [];
+  key: string,
+  position: "root" | "nested",
+): FilterProjection => {
+  const selected =
+    typeof value === "object" && value !== null
+      ? ownField(value as Record<string, unknown>, key)
+      : undefined;
+  if (
+    position === "root" &&
+    (typeof selected !== "object" || selected === null)
+  )
+    return ok(selected);
+  return ok(selected === undefined ? {} : { [key]: selected });
 };
 
 const projectObjectPaths = (
   value: unknown,
   paths: readonly OutputFilterPath[],
+  position: "root" | "nested",
 ): FilterProjection => {
+  const first = paths[0];
+  if (
+    paths.length === 1 &&
+    first?.length === 1 &&
+    first[0] !== undefined &&
+    "key" in first[0]
+  )
+    return projectSingleField(value, first[0].key, position);
   if (typeof value !== "object" || value === null) return ok({});
   const byKey = new Map<string, OutputFilterPath[]>();
   for (const path of paths) {
@@ -255,8 +240,8 @@ const projectChildPaths = (
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
     paths.some((path) => path[0] !== undefined && !("key" in path[0]))
-    ? projectArraySlices(value, paths)
-    : projectObjectPaths(value, paths);
+    ? projectArraySlices(value, paths, "index")
+    : projectObjectPaths(value, paths, "nested");
 };
 
 interface FilterInterval {
@@ -266,9 +251,30 @@ interface FilterInterval {
   readonly order: number;
 }
 
+const selectImplicitRows = (
+  source: readonly unknown[],
+  key: string,
+  path: OutputFilterPath,
+  select: (start: number, end: number, tail: OutputFilterPath) => void,
+): void => {
+  let runStart = 0;
+  for (let index = 0; index < source.length; index++) {
+    const item = source[index];
+    if (isRecord(item) && Object.hasOwn(item, key)) continue;
+    if (runStart < index) select(runStart, index, path);
+    runStart = index + 1;
+    if (Array.isArray(item))
+      selectImplicitRows(item, key, path, (start, end, tail) =>
+        select(index, index + 1, [{ start, end }, ...tail]),
+      );
+  }
+  if (runStart < source.length) select(runStart, source.length, path);
+};
+
 const projectArraySlices = (
   source: readonly unknown[],
   paths: readonly OutputFilterPath[],
+  keyMode: "row" | "index",
 ): FilterProjection => {
   const intervals: FilterInterval[] = [];
   const select = (start: number, end: number, tail: OutputFilterPath): void => {
@@ -279,6 +285,10 @@ const projectArraySlices = (
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
     if ("key" in segment) {
+      if (keyMode === "row") {
+        selectImplicitRows(source, segment.key, path, select);
+        continue;
+      }
       if (!Object.hasOwn(source, segment.key)) continue;
       const index = Number(segment.key);
       if (

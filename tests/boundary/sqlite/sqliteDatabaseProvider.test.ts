@@ -5,7 +5,6 @@ import { execFile } from "node:child_process";
 import { access, lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { fileURLToPath } from "node:url";
 import { expect, it as nativeTest, onTestFinished, vi } from "vitest";
 import { ZodError } from "zod";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -23,25 +22,18 @@ import {
   SQLITE_NATIVE_LIMITS_AVAILABLE,
 } from "../../fixtures/sqlite/database.js";
 import {
+  launchSqliteWorker,
+  sqliteWorkerUrl,
+} from "../../fixtures/sqlite/worker.js";
+import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 
 const it = nativeTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE);
 
-const workerUrl = new URL(
-  "../../../dist/sqlite/SqliteDatabaseWorker.js",
-  import.meta.url,
-);
 const createProvider = () =>
-  new SqliteDatabaseProvider(process.env, (spawn) =>
-    spawnOwnedProviderProcess({
-      ...spawn,
-      arguments: spawn.arguments.map((argument, index) =>
-        index === 1 ? fileURLToPath(workerUrl) : argument,
-      ),
-    }),
-  );
+  new SqliteDatabaseProvider(process.env, launchSqliteWorker);
 
 const createFixture = async (wal = false) => {
   const workspace = await createTestWorkspace("rea-sqlite-boundary-");
@@ -93,12 +85,7 @@ it("reports a SQLite worker that fails to launch and removes its snapshot before
       launches += 1;
       if (launches === 1)
         throw Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" });
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        arguments: spawn.arguments.map((argument, index) =>
-          index === 1 ? fileURLToPath(workerUrl) : argument,
-        ),
-      });
+      return launchSqliteWorker(spawn);
     },
     async () => {
       const root = await PrivateRuntimeRoot.create({
@@ -141,17 +128,12 @@ it("enforces a selected worker budget and completes the corrected same-database 
         arguments: [
           spawn.arguments[0] ?? "--max-old-space-size=256",
           "-e",
-          `process.argv[2]=process.argv[1];setTimeout(()=>import(${JSON.stringify(workerUrl.href)}),250)`,
+          `process.argv[2]=process.argv[1];setTimeout(()=>import(${JSON.stringify(sqliteWorkerUrl.href)}),250)`,
           spawn.arguments[2] ?? "",
         ],
       });
     }
-    return spawnOwnedProviderProcess({
-      ...spawn,
-      arguments: spawn.arguments.map((arg, index) =>
-        index === 1 ? fileURLToPath(workerUrl) : arg,
-      ),
-    });
+    return launchSqliteWorker(spawn);
   });
   onTestFinished(() => provider.close());
   const failed = await provider.inspect({
@@ -469,13 +451,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
     let root: PrivateRuntimeRoot | undefined;
     const provider = new SqliteDatabaseProvider(
       process.env,
-      (spawn) =>
-        spawnOwnedProviderProcess({
-          ...spawn,
-          arguments: spawn.arguments.map((argument, index) =>
-            index === 1 ? fileURLToPath(workerUrl) : argument,
-          ),
-        }),
+      launchSqliteWorker,
       async () => {
         root = await PrivateRuntimeRoot.create({ parent: workspace.root });
         const acquired = root;
@@ -1306,7 +1282,7 @@ nativeTest(
           arguments: [
             "--input-type=module",
             "-e",
-            `await import(${JSON.stringify(workerUrl.href)}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);`,
+            `await import(${JSON.stringify(sqliteWorkerUrl.href)}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);`,
             "sqlite-worker-test",
             requestPath,
           ],
@@ -1334,6 +1310,45 @@ nativeTest(
     await expectPrivateRootRemoved(ownedRoot);
   },
 );
+
+it("keeps a native SQLite allocation failure separate from the V8 heap", async () => {
+  const { database } = await createFixture();
+  const failure = [
+    'import { DatabaseSync } from "node:sqlite";',
+    "DatabaseSync.prototype.prepare = () => {",
+    '  throw Object.assign(new Error("out of memory"), { errcode: 7 });',
+    "};",
+    'process.stderr.write("native-allocation");',
+  ].join("\n");
+  let ownedRoot = "";
+  const provider = new SqliteDatabaseProvider(process.env, (spawn) => {
+    ownedRoot = spawn.cwd ?? "";
+    return launchSqliteWorker({
+      ...spawn,
+      arguments: [
+        `--import=data:text/javascript,${encodeURIComponent(failure)}`,
+        ...spawn.arguments,
+      ],
+    });
+  });
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect({ path: database.path });
+  if (result.ok) throw new Error("Expected a native memory refusal");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    message: "out of memory",
+    retry_class: "change_first",
+    remediation: { action: expect.stringContaining("worker_timeout_ms") },
+    details: {
+      resource: "memory",
+      reported_limits: null,
+      diagnostics: { selected_path: database.path, sqlite_primary_code: 7 },
+      captured_output: { stderr: expect.stringContaining("native-allocation") },
+    },
+  });
+  expect(ownedRoot).not.toBe("");
+  await expectPrivateRootRemoved(ownedRoot);
+});
 
 nativeTest(
   "reports the worker's V8 heap report even when its output overflows the diagnostic budget",
