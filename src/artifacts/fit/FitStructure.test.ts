@@ -254,6 +254,27 @@ describe("FIT image data ranges", () => {
     });
   });
 
+  it("fails embedded bytes that differ from an equally long target", () => {
+    expect(
+      failureOf(
+        fitFixture({
+          images: [
+            { name: "target", data: Buffer.from("AAAA") },
+            {
+              name: "linked",
+              data: Buffer.from("BBBB"),
+              properties: { "image-data": dtString("target") },
+            },
+          ],
+        }),
+      ),
+    ).toMatchObject({
+      message: expect.stringContaining(
+        "data does not match its image-data target /images/target",
+      ),
+    });
+  });
+
   it("fails a chained image-data link", () => {
     const link = (target: string) => ({
       "image-data": dtString(target),
