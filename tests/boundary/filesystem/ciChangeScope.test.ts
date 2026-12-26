@@ -2152,6 +2152,7 @@ it.each([
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
   ],
+  ["tests/conformance/binary-ninja/probe_headless_api.py", { python: true }],
   [
     ".github/actions/prepare-provider-verification/action.yml",
     {
@@ -2175,6 +2176,17 @@ it.each([
     },
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
+  ),
+  ...scopeCases(
+    {
+      code: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "scripts/lib/browser-process-startup.mts",
+    "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
   ...scopeCases(
     {
