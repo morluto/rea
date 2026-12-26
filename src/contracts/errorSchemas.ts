@@ -42,11 +42,13 @@ export const cliInputFields = (path?: string, reason?: CliInputReason) => ({
 
 export type CliInputFields = Readonly<ReturnType<typeof cliInputFields>>;
 
+export type CliErrorEnvelope = { readonly error: string } & CliInputFields;
+
 export const readCliErrorDocument = (
   value: unknown,
 ):
   | {
-      readonly envelope?: { readonly error: string } & CliInputFields;
+      readonly envelope?: CliErrorEnvelope;
       readonly projection: AnalysisErrorProjection;
     }
   | undefined => {
