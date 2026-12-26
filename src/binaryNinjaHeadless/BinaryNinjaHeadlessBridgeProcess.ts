@@ -327,7 +327,9 @@ export class BinaryNinjaHeadlessBridgeProcess {
       try {
         input?.end();
       } catch {}
-      const stopped = await supervisor.stop();
+      const stopped = await supervisor.stop({
+        termination: { signal: "SIGTERM", graceMs: 250 },
+      });
       input?.destroy();
       spawned.process.stdout?.off("data", this.#onStdout);
       this.#failure ??= new BinaryNinjaBridgeProcessError(

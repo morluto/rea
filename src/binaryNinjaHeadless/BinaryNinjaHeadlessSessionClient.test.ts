@@ -180,6 +180,9 @@ describe("Binary Ninja headless inventories", () => {
         ready: true,
         engine: {
           core_version: "6.0.10905",
+          raw_sha256: target.sha256,
+          raw_length: 64,
+          view_type: "ELF",
           user_plugins_disabled: true,
           repository_plugins_disabled: true,
           user_settings_disabled: true,
@@ -555,10 +558,37 @@ describe("Binary Ninja headless caller mistakes", () => {
 });
 
 describe("Binary Ninja headless startup failures", () => {
+  it.each(["health-closed", "health-path", "health-core"])(
+    "retires the inconsistent interpreter after %s and opens a fresh view",
+    async (mode) => {
+      const target = await createTarget();
+      let launches = 0;
+      const client = createClient(target, mode, {
+        launcher: (options) =>
+          fixtureLauncher(launches++ === 0 ? mode : "normal")(options),
+      });
+      try {
+        expectFailure(
+          await client.execute("health", {}),
+          AnalysisProtocolError,
+        );
+        const health = unwrap(await client.execute("health", {}));
+        expect(health.result).toMatchObject({ ready: true, path: target.path });
+        expect(launches).toBe(2);
+      } finally {
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+    },
+  );
+
   it.each([
     ["ui-enabled", AnalysisProtocolError, "isolated headless"],
     ["repository-plugins", AnalysisProtocolError, "isolated headless"],
     ["wrong-api", AnalysisProtocolError, "different API directory"],
+    ["wrong-path", AnalysisProtocolError, "identity"],
+    ["wrong-digest", AnalysisProtocolError, "identity"],
+    ["wrong-view", AnalysisProtocolError, "identity"],
+    ["wrong-core", AnalysisProtocolError, "identity"],
     ["fatal", ProviderAdapterError, "could not be imported"],
     ["digest-mismatch", AnalysisArtifactChangedError, "do not match"],
     ["view-mismatch", AnalysisTargetFailureError, "Mapped"],
@@ -742,11 +772,22 @@ describe("Binary Ninja headless cancellation", () => {
   it("reclaims a late launch after cancellation without waiting for a handshake", async () => {
     const gate = phaseGate();
     const controller = new AbortController();
+    const attempts: string[] = [];
     const client = createClient(await createTarget(), "normal", {
       launcher: async (options) => {
         const spawned = await fixtureLauncher("hang")(options);
         await gate.hold();
-        return spawned;
+        return {
+          ...spawned,
+          requestStop: (signal) => {
+            attempts.push(signal);
+            return false;
+          },
+          cleanup: () => {
+            attempts.push("verify");
+            return spawned.cleanup!();
+          },
+        };
       },
     });
     const pending = client.execute(
@@ -759,6 +800,7 @@ describe("Binary Ninja headless cancellation", () => {
       controller.abort();
       gate.release();
       expectFailure(await pending, AnalysisCancelledError);
+      expect(attempts).toEqual(["SIGTERM", "verify"]);
       for (const child of children)
         expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
     } finally {

@@ -6,7 +6,7 @@ Choose `binary-ninja-headless` to analyze a local executable from the CLI or REA
 
 - **Binary Ninja with its local Python API** installed locally. REA does not install, update or license it. The adapter was developed against 6.0.10905; the bridge uses the public Python API (`binaryninja.load`, `LinearViewObject.single_function_language_representation`, references, strings and function APIs), which earlier releases may not provide identically.
 - **A license that permits headless use.** Check [Vector 35’s headless requirements](https://docs.binary.ninja/dev/cookbook.html) for your installation. Commercial, Ultimate and Headless licenses support unattended analysis. Free and Personal editions cannot run this provider. Having a GUI MCP server or a Python package on disk does not establish headless access. REA leaves license handling to Binary Ninja.
-- **A Python 3 interpreter** that can load the installed API. On Windows, REA uses the interpreter bundled with Binary Ninja (`plugins\python\python.exe`) when `REA_BINARY_NINJA_PYTHON` is unset. Other hosts must name an interpreter. Vector35's `install_api.py` step is not required: REA passes the installation's `python` directory to the bridge, which adds it to `sys.path`.
+- **A Python 3 interpreter** that can load the installed API. On Windows, REA uses the interpreter bundled with Binary Ninja (`plugins\python\python.exe`) when `REA_BINARY_NINJA_PYTHON` is unset. Other hosts must name an interpreter. Vector35's `install_api.py` step is not required: REA passes the installation's `python` directory to the bridge, which checks the package origin before import. If the package disappears or Python selects a different installation, startup fails before REA opens a target.
 
 ## Configuration
 
@@ -40,7 +40,9 @@ Select the provider once through `REA_ANALYSIS_PROVIDER`, the CLI's `--provider 
 
 REA starts the interpreter in isolated mode with UTF-8 stdio and bytecode generation disabled (`python -I -B -X utf8 -u bridge.py --api-dir <install>/python`). It sets `BN_DISABLE_USER_PLUGINS=1`, `BN_DISABLE_REPOSITORY_PLUGINS=1` and `BN_DISABLE_USER_SETTINGS=1`. Binary Ninja still maintains its own user directory, including its license and `lastrun` state, when it starts. REA owns the process through its usual Windows Job Object or POSIX process-group supervision and stops it on close, cancellation and failure.
 
-The bridge then:
+If startup fails, check `details.diagnostics.bridge_code`. With `import_failed`, Python could not import the selected API. With `initialization_failed`, Python imported the API but Binary Ninja failed while reporting its engine details. This can include a license refusal. Read the engine message, correct the cause and retry the operation in the same MCP session. REA starts a fresh interpreter.
+
+After startup, the bridge:
 
 1. loads the file with `binaryninja.load(path, update_analysis=False)`;
 2. hashes the Raw parent view in bounded reads and requires it to match the admitted SHA-256, and requires the resulting view type to match the admitted format (`PE`, `ELF` or `Mach-O`); a `Mapped` fallback view or different bytes fail closed before analysis;
@@ -48,7 +50,11 @@ The bridge then:
 4. answers one request at a time over newline-delimited JSON on stdin/stdout, with Binary Ninja's own log redirected to stderr;
 5. closes the view on REA's close request and exits.
 
-A cancelled request, an elapsed startup deadline or a protocol fault stops the interpreter; the next request starts a fresh load and analysis. A failed startup can be retried without reusing a failed interpreter.
+Cancelling a queued request leaves the active request and its interpreter
+alone. Cancelling a load or an in-flight bridge request stops the owned
+interpreter. A startup timeout or protocol fault also retires it. REA
+retains ownership if cleanup fails and retries cleanup before starting a
+replacement. The next request then loads the file and runs analysis again.
 
 ## Target admission
 
@@ -72,7 +78,7 @@ REA admits PE, ELF and thin Mach-O executables whose detected architecture is x8
 
 The dossier's reference edges carry Binary Ninja's code, call or data category in their unavailable-kind reason; typed reference flags such as read or write are not exposed. Local variables come from `Function.vars` with their stack displacement when stack-based. Symbols report `source` as `user_defined` for non-auto symbols, `imported` for import symbols, `default` for auto `sub_...` names and `analysis` otherwise. Segments are not listed yet: REA's segment contract admits only Hopper and Ghidra provenance, and extending it is a maintainer decision; `binary_overview` therefore reports procedure and string counts without segments.
 
-Results are live observations with `cachePolicy: live`; they are never replayed from analysis snapshots because the analysis profile commits the installation, not the engine version. Each observation's raw result records the observed core version, build id, product type and interpreter version. `provider.version` identifies the REA adapter.
+Results are live observations with `cachePolicy: live`; they are never replayed from analysis snapshots because the analysis profile commits the installation, not the engine version. The engine facts in raw Evidence record the verified Raw SHA-256 and byte length alongside the core version, build ID, product type and interpreter version. REA checks the opening reply against the admitted path, digest, format and startup core version. A health reply that loses the open file or changes its path or core version retires that interpreter. The next request opens and verifies a fresh view. `provider.version` identifies the REA adapter.
 
 ## Verification
 

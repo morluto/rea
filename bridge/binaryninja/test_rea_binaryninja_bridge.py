@@ -3,8 +3,13 @@ import importlib.util
 import io
 import json
 import os
+import sys
+import tempfile
+import time
 import types
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 
 def load_bridge():
@@ -80,8 +85,8 @@ class Function:
         self.comment = ""
         self.comments = {}
         self.instructions = [
-            ([types.SimpleNamespace(__str__=lambda self: "nop")], start + 4),
-            ([types.SimpleNamespace(__str__=lambda self: "ret")], start),
+            (["nop"], start + 4),
+            (["ret"], start),
         ]
 
 
@@ -95,6 +100,7 @@ class StringRef:
 
 class RawView:
     view_type = "Raw"
+    start = 0
 
     def __init__(self, data):
         self._data = data
@@ -244,6 +250,50 @@ def make_fake_binaryninja(view_factory):
     return bn
 
 
+def fixture_api(package_file):
+    log = Path(package_file).parents[2] / "events"
+
+    def record(stage):
+        with log.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(stage + "\n")
+
+    def product():
+        record("initialization refused")
+        raise RuntimeError("Fixture license unavailable")
+
+    def view_for(path):
+        if (log.parent / "refuse-load").exists():
+            record("refused")
+            return None
+        hold = log.parent / "hold-load"
+        if hold.exists():
+            record("loading")
+            (log.parent / "loading.pid").write_text(str(os.getpid()), encoding="ascii")
+            while hold.exists():
+                time.sleep(0.02)
+        view = FakeView("ELF", Path(path).read_bytes())
+        view.platform.name = "linux-x86_64"
+        close = view.file.close
+
+        def close_and_record():
+            close()
+            record("closed")
+
+        view.file.close = close_and_record
+        record("opened")
+        return view
+
+    if not (sys.flags.isolated and sys.flags.utf8_mode and sys.dont_write_bytecode):
+        raise RuntimeError("expected isolated UTF-8 Python without bytecode writes")
+    bn = make_fake_binaryninja(view_for)
+    if (log.parent / "refuse-initialization").exists():
+        bn.core_product = product
+    bn.LogLevel = types.SimpleNamespace(WarningLog=1)
+    bn.disable_default_log = lambda: None
+    bn.log_to_stderr = lambda _level: None
+    return {key: value for key, value in vars(bn).items() if not key.startswith("__")}
+
+
 class Writer:
     def __init__(self):
         self.frames = []
@@ -360,6 +410,53 @@ class ReplyBudgetTest(unittest.TestCase):
         self.assertEqual(writer.frames[1]["error"]["code"], "invalid_request")
 
 
+class ApiSelectionTest(unittest.TestCase):
+    def test_import_uses_the_selected_package_even_with_another_installation(self):
+        for selection in ("installed", "missing", "preloaded"):
+            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as root:
+                selected = Path(root, "selected", "python")
+                other = Path(root, "other", "python")
+                other_package = other / "binaryninja"
+                other_package.mkdir(parents=True)
+                marker = other / "imported"
+                (other_package / "__init__.py").write_text(
+                    "from pathlib import Path\nPath(%r).touch()\n" % str(marker),
+                    encoding="utf-8",
+                )
+                if selection != "missing":
+                    package = selected / "binaryninja"
+                    package.mkdir(parents=True)
+                    (package / "__init__.py").write_text(
+                        "class LogLevel: WarningLog = 1\n"
+                        "def disable_default_log(): pass\n"
+                        "def log_to_stderr(level): pass\n",
+                        encoding="utf-8",
+                    )
+                writer = Writer()
+                with (
+                    patch.object(sys, "path", [str(other), *sys.path]),
+                    patch.dict(sys.modules),
+                    patch.object(bridge, "ProtocolWriter", return_value=writer),
+                    patch.object(bridge, "serve", return_value=0) as serve,
+                ):
+                    sys.modules.pop("binaryninja", None)
+                    if selection == "preloaded":
+                        importlib.import_module("binaryninja")
+                        marker.unlink()
+                    code = bridge.main(["bridge.py", "--api-dir", str(selected)])
+                    self.assertFalse(marker.exists(), "an unselected package ran")
+                    if selection == "installed":
+                        self.assertEqual(code, 0, writer.frames)
+                        loaded = serve.call_args.args[0]
+                        self.assertTrue(Path(loaded.__file__).samefile(package / "__init__.py"))
+                    else:
+                        self.assertEqual(code, 3)
+                        serve.assert_not_called()
+                        self.assertEqual(writer.frames[0]["event"], "fatal")
+                        self.assertEqual(writer.frames[0]["code"], "import_failed")
+                        self.assertEqual(writer.frames[0]["api_dir"], str(selected))
+
+
 class ServeTest(unittest.TestCase):
     def test_transport_loss_after_open_closes_the_owned_view(self):
         class LostConnection(Writer):
@@ -393,6 +490,51 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(opened["result"]["function_count"], 2)
         self.assertEqual(frames[2]["result"]["open"], True)
         self.assertEqual(frames[3]["result"], {"closed": True})
+
+    def test_open_hashes_the_entire_raw_address_range_despite_short_reads(self):
+        view = FakeView()
+        raw = view.parent_view
+        raw.start = 0x5000
+        calls = []
+
+        def read(address, length):
+            calls.append((address, length))
+            offset = address - raw.start
+            return RAW_BYTES[offset : offset + min(length, 13)]
+
+        raw.read = read
+        _code, frames, _bn = run([OPEN], lambda _: view)
+        self.assertTrue(frames[1]["ok"], frames[1])
+        self.assertEqual(frames[1]["result"]["raw_sha256"], RAW_DIGEST)
+        self.assertEqual(frames[1]["result"]["raw_length"], len(RAW_BYTES))
+        self.assertEqual(calls[0], (raw.start, len(RAW_BYTES)))
+        self.assertEqual(calls[-1], (raw.start + len(RAW_BYTES) - 1, 1))
+        self.assertTrue(view.analysis_waited)
+        self.assertTrue(view.closed)
+
+    def test_open_refuses_an_incomplete_or_changing_raw_view_before_analysis(self):
+        for behavior in ("stalled", "oversized", "shrunk", "moved"):
+            with self.subTest(behavior=behavior):
+                view = FakeView()
+                raw = view.parent_view
+
+                def read(address, length):
+                    if behavior == "stalled":
+                        return b""
+                    if behavior == "oversized":
+                        return RAW_BYTES + b"!"
+                    if behavior == "shrunk":
+                        raw.length -= 1
+                    else:
+                        raw.start += 1
+                    return RAW_BYTES
+
+                raw.read = read
+                _code, frames, _bn = run([OPEN], lambda _: view)
+                self.assertFalse(frames[1]["ok"], frames[1])
+                self.assertEqual(frames[1]["error"]["code"], "identity_unavailable")
+                self.assertFalse(view.analysis_waited)
+                self.assertTrue(view.closed)
 
     def test_open_rejects_a_digest_mismatch_and_closes_the_view(self):
         views = []

@@ -96,7 +96,9 @@ export type BinaryNinjaBridgeFunctionIdentity = z.infer<
 
 export const bridgeOverviewSchema = z.object({
   path: z.string(),
-  view_type: z.string(),
+  view_type: z.enum(["PE", "ELF", "Mach-O"]),
+  raw_sha256: z.hash("sha256"),
+  raw_length: z.int().positive(),
   architecture: z.string().nullable(),
   platform: z.string().nullable(),
   entry_point: bridgeAddressSchema,
