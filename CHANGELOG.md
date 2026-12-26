@@ -339,6 +339,8 @@
 
 - Report a short Mach-O header or load command table with byte counts bounded to the selected slice. Keep impossible command counts distinct from truncation.
 
+- Flag an El Torito boot catalog sector outside the declared ISO 9660 volume and point to the first boot record that names it. [#24938](https://github.com/morluto/rea/pull/24938) Thanks @XiaoBinGan.
+
 - Report nonzero reserved bytes in primary and selected Joliet ISO 9660 volume descriptors while keeping the directory listing. [#24897](https://github.com/morluto/rea/pull/24897). Thanks @XiaoBinGan.
 
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
