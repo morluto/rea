@@ -14,9 +14,7 @@ const captureWithFake = async (options: FakeOptions) => {
   onTestFinished(() => browser.close());
   const result = await new CdpBrowserProvider().captureScreenshot(
     captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     }),
   );
   return { browser, result };
@@ -111,9 +109,7 @@ describe("screenshot authorization during metrics reads", () => {
     onTestFinished(() => browser.close());
     const provider = new CdpBrowserProvider();
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     try {
       for (const transition of scenarios) {
@@ -187,9 +183,7 @@ describe("screenshot initial root identity", () => {
     onTestFinished(() => browser.close());
     const provider = new CdpBrowserProvider();
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     try {
       const refusal = {
@@ -325,9 +319,7 @@ describe("screenshot viewport freshness", () => {
     });
     onTestFinished(() => browser.close());
     const input = captureWebScreenshotInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     });
     const provider = new CdpBrowserProvider();
     try {
@@ -524,9 +516,7 @@ it("rejects malformed viewport metrics at the relevant field before capture can 
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   const screenshotCount = () =>
     browser.commands.filter(({ method }) => method === "Page.captureScreenshot")
@@ -596,9 +586,7 @@ it("rejects unreadable and self-parented root navigation before retrying a cropp
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const invalid of cases) {
@@ -726,9 +714,7 @@ it("rejects a changed root frame or loader even when the screenshot URL is uncha
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const changed of replacements) {
@@ -817,9 +803,7 @@ it("separates unreadable screenshot document URLs from known scope loss at each 
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     for (const invalid of scenarios) {
@@ -853,9 +837,7 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   const png = screenshotData(1, 1).data;
   const invalidHeader = Buffer.from(png, "base64");
@@ -906,9 +888,7 @@ it("describes refused documents without exposing out-of-scope URL values", async
   onTestFinished(() => browser.close());
   const provider = new CdpBrowserProvider();
   const input = captureWebScreenshotInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   });
   try {
     const outOfScope = await provider.captureScreenshot(input);
