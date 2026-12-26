@@ -788,7 +788,7 @@ const parseConfig = (
     rootfsType === undefined || rootfsType === null || rootfsType === "layers";
   if (!rootfsLayers)
     defects.push(
-      `rootfs.type ${JSON.stringify(rootfsType)} is not "layers"; its diff IDs are not modeled`,
+      `rootfs.type ${describeJsonValue(rootfsType)} is not "layers"; its diff IDs are not modeled`,
     );
   const configField = <Field>(
     key: string,

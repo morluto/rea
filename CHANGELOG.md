@@ -503,6 +503,8 @@
 
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
 
+- Report an unsupported OCI root filesystem type and omit its layer diff IDs while keeping other image facts. [#25023](https://github.com/morluto/rea/pull/25023). Thanks @XiaoBinGan.
+
 - Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
 
 - Get faster shell completions when choosing a top-level `rea` command.
