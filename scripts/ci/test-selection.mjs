@@ -217,6 +217,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/acceptance/targetFailureConformance.test.ts",
   ],
   [
+    "src/domain/firmware/devicetreeParser.ts",
+    "tests/acceptance/devicetreeCli.test.ts",
+  ],
+  [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
