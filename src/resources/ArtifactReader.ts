@@ -240,6 +240,7 @@ export interface ArtifactReader {
     | "jimage"
     | "tar"
     | "ar"
+    | "cpio"
     | "dotnet-resources"
     | "baml"
     | "labview-rsrc"

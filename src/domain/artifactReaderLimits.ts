@@ -303,6 +303,16 @@ export const tarReaderLimitsSchema = z.strictObject({
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
+export const DEFAULT_CPIO_READER_LIMITS = {
+  path_bytes: 4096,
+  metadata_bytes: 64 * 1024 * 1024,
+};
+export const cpioReaderLimitsSchema = z.strictObject({
+  path_bytes: representedBytes,
+  metadata_bytes: bytes,
+});
+export type CpioReaderLimits = z.output<typeof cpioReaderLimitsSchema>;
+
 export const DEFAULT_UBI_IMAGE_READER_LIMITS = {
   eraseblock_bytes: 16 * 1024 * 1024,
   eraseblock_count: 262_144,
@@ -620,6 +630,16 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
     ),
+  cpio: z
+    .strictObject({
+      path_bytes: cpioReaderLimitsSchema.shape.path_bytes.exactOptional(),
+      metadata_bytes:
+        cpioReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `cpio admission; omitted fields use ${JSON.stringify(DEFAULT_CPIO_READER_LIMITS)}. Path bytes bound one member name or symlink target before it is read; metadata bytes bound retained member metadata.`,
+    ),
   ubi_image: z
     .strictObject({
       eraseblock_bytes:
@@ -681,6 +701,7 @@ const readerLimitGroups = {
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  cpio: cpioReaderLimitsSchema,
   ubi_image: ubiImageReaderLimitsSchema,
   auditd_log: auditdLogReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
@@ -711,6 +732,7 @@ export const artifactReaderLimitsSchema =
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema
       .extend({ file_bytes: bytes.exactOptional() })
       .exactOptional(),
+    cpio: cpioReaderLimitsSchema.exactOptional(),
   });
 
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
@@ -796,6 +818,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.dotnet_resources,
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  cpio: { ...DEFAULT_CPIO_READER_LIMITS, ...selected?.cpio },
   ubi_image: { ...DEFAULT_UBI_IMAGE_READER_LIMITS, ...selected?.ubi_image },
   auditd_log: {
     ...DEFAULT_AUDITD_LOG_READER_LIMITS,

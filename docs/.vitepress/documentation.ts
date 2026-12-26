@@ -541,6 +541,11 @@ export const documentationSections = [
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
       guideAtRoute(
+        "cpio archives and Linux initramfs images",
+        "/cpio-archives",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Java runtime images (jimage)",
         "/jimage-runtime-images",
         "guides/artifacts/",

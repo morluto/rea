@@ -93,6 +93,7 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
+import { hasCpioNewcHeader } from "./cpioFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
@@ -513,6 +514,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: ar.format }
       : { state: "signature", format: "ar" };
   },
+  when("cpio", hasCpioNewcHeader),
   ({ prefix, fileSize }) =>
     hasDotnetResourcesHeader(prefix, fileSize)
       ? { state: "recognized", format: "dotnet-resources" }

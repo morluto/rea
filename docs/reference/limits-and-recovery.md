@@ -1092,6 +1092,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
 [Java runtime images](../guides/artifacts/jimage-runtime-images.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
+[cpio](../guides/artifacts/cpio-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
@@ -1143,7 +1144,8 @@ metadata record and XML-node allowances), Android sparse image and Android DTBO
 readers (every DTBO row is charged, including rows that share one payload),
 MetaTrader EX4 and EX5 readers (every resource record is charged, including
 records that share one payload), FIT readers (every image is charged, including
-images linked to one range by `image-data`), NSO
+images linked to one range by `image-data`), cpio readers (every hard-link
+name is charged, including names that share one stored range), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
 fixed 128 MiB in-memory inflation ceiling), and the decoded bodies of
 [compressed Flash movies](../guides/artifacts/swf-artifacts.md#limits),

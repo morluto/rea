@@ -116,6 +116,7 @@ const TARGETS: TargetFixtures = {
   wxapkg: { ...archive, format: "wxapkg" },
   jimage: { ...archive, format: "jimage" },
   tar: { ...archive, format: "tar" },
+  cpio: { ...archive, format: "cpio" },
   ar: { ...archive, format: "ar" },
   "dotnet-resources": { ...archive, format: "dotnet-resources" },
   dds: { ...archive, format: "dds" },

@@ -34,6 +34,10 @@ import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
 import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
+import {
+  cpioArchive,
+  CPIO_MODES,
+} from "../../../../src/domain/cpioFormat.fixture.js";
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import {
@@ -325,6 +329,28 @@ it.each([
     bytes: () => arArchive([{ name: "hello.o", data: Buffer.from("object") }]),
     format: "ar",
     members: { "hello.o": undefined },
+  },
+  {
+    name: "a Linux initramfs cpio archive",
+    file: "initramfs.cpio",
+    bytes: () =>
+      cpioArchive([
+        { name: ".", mode: CPIO_MODES.directory },
+        { name: "bin", mode: CPIO_MODES.directory },
+        { name: "bin/busybox", mode: CPIO_MODES.executable, data: "ELF" },
+        { name: "bin/sh", mode: CPIO_MODES.symlink, data: "busybox" },
+        { name: "init", mode: CPIO_MODES.executable, data: "#!/bin/sh\n" },
+        { name: "dev/console", mode: CPIO_MODES.characterDevice },
+      ]),
+    format: "cpio",
+    members: {
+      ".": { kind: "cpio", end_state: "trailer", archive_count: 1 },
+      bin: undefined,
+      "bin/busybox": undefined,
+      "bin/sh": undefined,
+      init: { kind: "cpio-entry", file_type: "file", mode: 0o755 },
+    },
+    complete: true,
   },
   {
     name: "an Image4 IM4P payload",
