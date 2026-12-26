@@ -56,6 +56,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE import and delay-load tables](pe-imports.md)
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
+- [MFC classes and Serialize functions](guides/native/mfc-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)
 - [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
@@ -105,6 +106,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Apple privacy manifests](guides/apple/privacy-manifests.md)
 - [Apple provisioning profiles](guides/apple/provisioning-profiles.md)
 - [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 

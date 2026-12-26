@@ -231,6 +231,8 @@ source bytes decoded for recorded module names.
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
+`inspect_privacy_manifests` stops and reports `details.limit` when an app exceeds `max_entries` or `max_total_bytes`, because a partial read cannot show that a manifest is absent. A file over `max_manifest_bytes` or `max_executable_bytes` is left out and named with its budget, and the rest of the report stays.
+
 `inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
@@ -283,7 +285,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -313,6 +315,8 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
+[`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
+262,144, at most 4,194,304);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
 `required_value` when there is no readable starts table;
@@ -1055,6 +1059,16 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
+If a refusal includes `details.reader_limit`, check `can_increase` before
+retrying. A `required_value` is the known requirement for this limit.
+A `lower_bound` is the minimum observed so far, and a later read can require
+more. If neither is available, the requirement is unknown. For example,
+to pass `artifact_limits.expanded_bytes` of 25, use
+`--artifact-limits '{"expanded_bytes":25}'` in the CLI or
+`"artifact_limits":{"expanded_bytes":25}` in the MCP arguments.
+Keep the complete input. Changing the output page size does not raise a
+reader limit.
+
 `inspect_artifact` and `extract_artifact` accept per-format controls in
 `artifact_limits`. For the complete list of groups and keys, check the
 advertised input schema or the
@@ -1177,17 +1191,17 @@ recovery names both routes: the field for one large artifact, then
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
 `artifact_limits`. Other reader fields are per-call only. Flutter APK
-inventory, Playwright trace import, SAZ decoding and PyTorch checkpoint
-inspection have no `artifact_limits` field. They admit central-directory records at this session count. A refusal
-stays that count and reports `artifact.member_count` as the limit, with
-`parameter` unset. Raise the count with `update_analysis_settings`, or correct
+inventory, Playwright trace import, SAZ decoding, PyTorch checkpoint
+inspection, and JVM debug inspection of a JAR use this session setting
+to admit central-directory records. A refusal reports the effective count
+as `artifact.member_count`, with `parameter` unset. Raise the count with `update_analysis_settings`, or correct
 `REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory
 uses the same session count. When that count stops the scan, the report stays
 partial and names that count, the unexamined remainder, and recovery through
 `update_analysis_settings` or `REA_ARTIFACT_MEMBER_COUNT`.
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
-and `inspect_android_jni_bindings`.
+`inspect_android_jni_bindings`, and `inspect_jvm_debug_metadata`.
 
 Flutter APK, Playwright trace and PyTorch checkpoint inspection derive a
 fixed ZIP expansion allowance from the archive size. When declared member

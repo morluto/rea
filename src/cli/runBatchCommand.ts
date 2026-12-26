@@ -1,5 +1,5 @@
 import { mkdir, lstat, stat } from "node:fs/promises";
-import { dirname, sep } from "node:path";
+import { dirname } from "node:path";
 import {
   absoluteCallerPath,
   appendCallerPath,
@@ -10,13 +10,16 @@ import {
   AnalysisInputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
-import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
+import {
+  ArtifactResourceScope,
+  checkTextFilePath,
+  writeTextParts,
+} from "../resources/index.js";
 import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import {
   batchCallsSchema,
@@ -64,13 +67,10 @@ export const runBatchCommand = async (input: {
     });
   const directory =
     options.out === undefined ? undefined : absoluteCallerPath(options.out);
-  if (
-    options.snapshot !== undefined &&
-    isDirectoryPathForm(options.snapshot.replaceAll(sep, "/"))
-  )
-    throw new EvidenceFileError("write", "not-file", {
-      path: options.snapshot,
-    });
+  if (options.snapshot !== undefined) {
+    const checked = checkTextFilePath(options.snapshot);
+    if (!checked.ok) throw checked.error;
+  }
   const snapshot =
     options.snapshot === undefined
       ? undefined

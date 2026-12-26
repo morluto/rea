@@ -44,8 +44,8 @@ import {
 } from "./ArtifactExpansionAdmission.js";
 import {
   absoluteArtifactPathBasename,
-  currentDirectoryPrefixLimitation,
-  withoutCurrentDirectoryPrefix,
+  redundantSegmentsLimitation,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
 import type { FileHandle } from "node:fs/promises";
 import { compose, Duplex, PassThrough, type Readable } from "node:stream";
@@ -381,7 +381,26 @@ export class ZipArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    const traversal = this.#enumerate(signal, options);
+    return this.#entriesInScope(true, signal, options);
+  }
+
+  entriesForMemberSelection(
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    return this.#entriesInScope(false, signal, options);
+  }
+
+  #entriesInScope(
+    chargeDirectoryExpansion: boolean,
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    const traversal = this.#enumerate(
+      chargeDirectoryExpansion,
+      signal,
+      options,
+    );
     const steps = this.#traversalSteps;
     const step = <T>(running: Promise<T>): Promise<T> => {
       steps.add(running);
@@ -400,6 +419,7 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async *#enumerate(
+    chargeDirectoryExpansion: boolean,
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncGenerator<ArtifactEntry, void> {
@@ -432,6 +452,7 @@ export class ZipArtifactReader implements ArtifactReader {
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
         if (
+          chargeDirectoryExpansion &&
           metadata.kind === "file" &&
           !metadata.encrypted &&
           metadata.declaredSize !== null &&
@@ -775,10 +796,11 @@ const windowsFolderPath = (
     return undefined;
   const separated = name.replaceAll("\\", "/");
   const directory = separated.endsWith("/");
-  const path = withoutCurrentDirectoryPrefix(separated);
+  const path = withoutRedundantSegments(separated);
   const segments = path.split("/");
   if (directory) segments.pop();
   return (directory && entry.uncompressedSize > 0) ||
+    absoluteArtifactPathBasename(path) !== undefined ||
     segments.some((segment) => ["", ".", ".."].includes(segment))
     ? undefined
     : { path, directory, prefixed: path !== separated };
@@ -797,11 +819,11 @@ class ZipMemberPaths {
     const limitations = [...coverage.limitations];
     if (this.#forwardPrefixes > 0)
       limitations.push(
-        currentDirectoryPrefixLimitation("ZIP", this.#forwardPrefixes),
+        redundantSegmentsLimitation("ZIP", this.#forwardPrefixes),
       );
     if (this.#backslashPrefixes > 0)
       limitations.push(
-        currentDirectoryPrefixLimitation("ZIP", this.#backslashPrefixes, ".\\"),
+        redundantSegmentsLimitation("ZIP", this.#backslashPrefixes, ".\\"),
       );
     if (this.#backslashMembers > 0)
       limitations.push(backslashSeparatorLimitation(this.#backslashMembers));
@@ -820,7 +842,7 @@ class ZipMemberPaths {
       this.policy === "windows-folders"
         ? windowsFolderPath(entry, sourcePath)
         : undefined;
-    const path = windows?.path ?? withoutCurrentDirectoryPrefix(sourcePath);
+    const path = windows?.path ?? withoutRedundantSegments(sourcePath);
     const kind = entry.symlink
       ? "symlink"
       : entry.directory || (windows?.directory ?? sourcePath.endsWith("/"))

@@ -15,6 +15,7 @@ import { inspectAnalysisView } from "../../../src/application/analysisView/Analy
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import type { ManagedMembersViewRequest } from "../../../src/domain/analysisView/managedMemberViewSchemas.js";
 import { managedMemberSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
@@ -88,36 +89,39 @@ const verifyCliSelection = async ({
   parent,
   report,
 }: CliMemberViewContext) => {
-  const selected = await cli.run({
-    cwd,
-    arguments: [
-      "inspect-analysis-view",
-      JSON.stringify({
-        source: {
-          kind: "retained-evidence",
-          evidence_id: parent.evidence_id,
-        },
-        view: {
-          kind: "managed-members",
-          collection: "methods",
-          names: ["Main"],
-          declaring_types: ["Fixture.Program"],
-          fields: ["name"],
-          offset: 1,
-          limit: 1,
-        },
-      }),
-      "--evidence-bundle",
-      bundlePath,
-      "--json",
-    ],
+  const read = async (view: ManagedMembersViewRequest) => {
+    const response = await cli.run({
+      cwd,
+      arguments: [
+        "inspect-analysis-view",
+        JSON.stringify({
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view,
+        }),
+        "--evidence-bundle",
+        bundlePath,
+        "--json",
+      ],
+    });
+    expect(response.exitCode).toBe(0);
+    const record = parseEvidence(response.json);
+    expect(record.evidence_links).toEqual([parent.evidence_id]);
+    const result = analysisViewResultSchema.parse(record.normalized_result);
+    if (result.kind !== "managed-members") throw new Error("Wrong view");
+    return result;
+  };
+  const selectedView = await read({
+    kind: "managed-members",
+    collection: "methods",
+    names: ["Main"],
+    declaring_types: ["Fixture.Program"],
+    fields: ["name"],
+    offset: 1,
+    limit: 1,
   });
-  expect(selected.exitCode).toBe(0);
-  const selectedEvidence = parseEvidence(selected.json);
-  const selectedView = analysisViewResultSchema.parse(
-    selectedEvidence.normalized_result,
-  );
-  expect(selectedEvidence.evidence_links).toEqual([parent.evidence_id]);
   expect(selectedView).toMatchObject({
     module: report.module,
     source_coverage: report.coverage,
@@ -129,8 +133,25 @@ const verifyCliSelection = async ({
       rows: [{ source_index: 1, token: "0x06000002", name: "Main" }],
     },
   });
-  if (selectedView.kind !== "managed-members") throw new Error("Wrong view");
   expect(selectedView.page.rows[0]).not.toHaveProperty("body");
+  expect(
+    await read({
+      kind: "managed-members",
+      collection: "namespace_counts",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    module: report.module,
+    selection: report.selection,
+    source_coverage: report.coverage,
+    coverage: { total: 1, examined: 1, next_offset: null },
+    page: {
+      collection: "namespace_counts",
+      source_count: 1,
+      rows: [{ namespace: "Fixture", type_count: 1 }],
+    },
+  });
 };
 
 const verifyCliFullPages = async (
@@ -246,6 +267,37 @@ cliTest(
   },
 );
 
+const inspectAllMembers = async (cli: TestCli, root: string, path: string) => {
+  const bundlePath = join(root, "whole-members.json");
+  const reply = await cli.run({
+    cwd: root,
+    arguments: memberSummaryArguments(path, "whole-members.json"),
+  });
+  expect(reply.exitCode).toBe(0);
+  const delivered = reply.json as { summary: unknown };
+  const summary = managedMemberSummaryViewResultSchema.parse(
+    parseEvidence(delivered.summary).normalized_result,
+  );
+  const parent = parseEvidenceBundle(
+    JSON.parse(await readFile(bundlePath, "utf8")),
+  ).records[0]!;
+  const report = managedMemberInspectionSchema.parse(parent.normalized_result);
+  expect(report.member_refs.map(({ token }) => token)).toEqual([
+    "0x0a000001",
+    "0x0a000002",
+    "0x0a000003",
+  ]);
+  expect(summary.summary.reported_counts.member_refs).toBe(3);
+  expect(report.exported_types).toHaveLength(1);
+  expect(summary.summary.reported_counts.exported_types).toBe(1);
+  return {
+    bundlePath,
+    parent,
+    report,
+    counts: summary.summary.reported_counts,
+  };
+};
+
 cliTest(
   "retains complete member Evidence for exact CLI pages after process exit and target removal",
   { tags: ["long-running"] },
@@ -354,30 +406,7 @@ cliTest(
     expect(summary.summary).not.toHaveProperty("member_refs");
     expect(summary.summary).not.toHaveProperty("methods");
 
-    const wholeBundlePath = join(root, "whole-members.json");
-    const wholeReply = await cli.run({
-      cwd: root,
-      arguments: memberSummaryArguments(path, "whole-members.json"),
-    });
-    expect(wholeReply.exitCode).toBe(0);
-    const wholeDelivered = wholeReply.json as { summary: unknown };
-    const wholeSummary = managedMemberSummaryViewResultSchema.parse(
-      parseEvidence(wholeDelivered.summary).normalized_result,
-    );
-    const wholeParent = parseEvidenceBundle(
-      JSON.parse(await readFile(wholeBundlePath, "utf8")),
-    ).records[0]!;
-    const wholeReport = managedMemberInspectionSchema.parse(
-      wholeParent.normalized_result,
-    );
-    expect(wholeReport.member_refs.map(({ token }) => token)).toEqual([
-      "0x0a000001",
-      "0x0a000002",
-      "0x0a000003",
-    ]);
-    expect(wholeSummary.summary.reported_counts.member_refs).toBe(3);
-    expect(wholeReport.exported_types).toHaveLength(1);
-    expect(wholeSummary.summary.reported_counts.exported_types).toBe(1);
+    const whole = await inspectAllMembers(cli, root, path);
 
     await unlink(path);
     const otherDirectory = join(root, "later-process");
@@ -399,11 +428,11 @@ cliTest(
       {
         cli,
         cwd: otherDirectory,
-        bundlePath: wholeBundlePath,
-        parent: wholeParent,
-        report: wholeReport,
+        bundlePath: whole.bundlePath,
+        parent: whole.parent,
+        report: whole.report,
       },
-      wholeSummary.summary.reported_counts,
+      whole.counts,
     );
     expect(await readFile(bundlePath, "utf8")).toBe(originalBytes);
   },

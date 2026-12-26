@@ -80,12 +80,58 @@ export const isGhidraXtensaCall0Target = (target: BinaryTarget): boolean =>
   target.xtensa.abi?.status === "declared" &&
   target.xtensa.abi.abi === "call0";
 
+export const GHIDRA_XTENSA_LOOPS = "loop-back-v1";
+
+export const isGhidraXtensaTarget = (target: BinaryTarget): boolean =>
+  target.kind === "executable" &&
+  target.architecture === "xtensa" &&
+  ghidraXtensaUnsupportedReason(target) === null;
+
+export const ghidraXtensaLanguageUnsupportedReason = (
+  target: BinaryTarget,
+  languageId: string | undefined,
+): string | null =>
+  !isGhidraXtensaTarget(target) ||
+  languageId === undefined ||
+  languageId.startsWith("Xtensa:")
+    ? null
+    : `REA_GHIDRA_LANGUAGE_ID selects ${languageId}, but this file is an Xtensa ELF and REA prepares its code with Ghidra's Xtensa language. Unset REA_GHIDRA_LANGUAGE_ID to use the language that the file declares.`;
+
 export const ghidraXtensaProfileParameters = (
   target: BinaryTarget,
-): Readonly<Record<string, JsonValue>> =>
-  isGhidraXtensaCall0Target(target)
+): Readonly<Record<string, JsonValue>> => ({
+  ...(isGhidraXtensaTarget(target)
+    ? { xtensa_hardware_loops: GHIDRA_XTENSA_LOOPS }
+    : {}),
+  ...(isGhidraXtensaCall0Target(target)
     ? { xtensa_calling_convention: GHIDRA_XTENSA_CALL0_PROTOTYPE }
-    : {};
+    : {}),
+});
+
+export interface GhidraXtensaLoopReport {
+  readonly policy: typeof GHIDRA_XTENSA_LOOPS;
+  readonly loops: number;
+  readonly repeating: number;
+}
+
+export const ghidraXtensaLoopFailure = (
+  expected: boolean,
+  report: GhidraXtensaLoopReport | undefined,
+): string | undefined =>
+  expected === (report !== undefined)
+    ? undefined
+    : expected
+      ? `The Ghidra session did not report the committed Xtensa loop policy ${GHIDRA_XTENSA_LOOPS}.`
+      : "The Ghidra session reported an Xtensa loop policy that the profile did not commit.";
+
+export const ghidraXtensaLoopLimitations = (
+  report: GhidraXtensaLoopReport | undefined,
+): readonly string[] =>
+  report === undefined || report.loops === 0
+    ? []
+    : [
+        `Xtensa code repeats short stretches with the loop, loopgtz and loopnez instructions. Ghidra 12.2 shows such a stretch without the repeat. After analysis, REA connected the end of ${report.repeating} of ${report.loops} loops to their start.${report.repeating === report.loops ? "" : " It leaves out loops that change their own bounds or end in an instruction that would break the connection. A result for a function with one of those says so."} Pseudocode for a connected loop can test bit 4 of a processor-state value beside the counter. That bit marks exception mode and is 0 in ordinary code.`,
+      ];
 
 export interface GhidraXtensaCall0Report {
   readonly policy: typeof GHIDRA_XTENSA_CALL0_PROTOTYPE;

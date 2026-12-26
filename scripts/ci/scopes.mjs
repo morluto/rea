@@ -61,6 +61,8 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/selected-project-coverage.c",
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
+const PACKAGE_COMMAND_VERIFIER_INPUTS =
+  "scripts/lib/{npm-invocation.mjs,package-command-owner.mts,verify-package-commands.mjs}";
 const VERIFIER_MCP_OWNER = "scripts/lib/verifier-mcp-owner.mjs";
 const COMPLETE_EVIDENCE_VERIFIER = "scripts/lib/complete-evidence.mjs";
 const OWNERSHIP_PS_TRACE = "scripts/lib/ownership-ps-trace.mjs";
@@ -70,6 +72,7 @@ const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
 const HOST_APT_PACKAGES_ACTION =
   ".github/actions/host-apt-packages/action.{yml,yaml}";
+const BROWSER_FIXTURE_STARTUP = "scripts/lib/browser-process-startup.mts";
 const CHROME_VERIFICATION_ACTIONS = [
   PROVIDER_VERIFICATION_PREPARE_ACTION,
   ".github/actions/prepare-google-chrome/action.{yml,yaml}",
@@ -84,8 +87,13 @@ const BROWSER_OBSERVATION_INPUTS = [
   "src/composition/browserObservation.ts",
 ];
 
-const RECORDED_HTTP_INPUTS =
-  "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts";
+const HAR_PROJECTION_INPUTS =
+  "src/domain/analysisView/{recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts";
+
+const RECORDED_HTTP_INPUTS = [
+  HAR_PROJECTION_INPUTS,
+  "src/domain/analysisView/scenarioCaptureRecords.ts",
+];
 
 const WEB_SCRIPT_EXPORT_INPUTS = [
   "src/cli/browserScenarioCommands.ts",
@@ -115,6 +123,7 @@ const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 const PATH_SCOPES = {
   python: [
     "bridge/**/*.py",
+    "tests/conformance/binary-ninja/*.py",
     "tests/support/analysis-efficiency/**",
     "scripts/run-python-tests.py",
   ],
@@ -250,6 +259,7 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     "src/server/offlineInspectionToolBindings.ts",
     "src/artifacts/InesArtifactReader.ts",
+    PACKAGE_COMMAND_VERIFIER_INPUTS,
     "src/domain/inesContainer.ts",
     "tests/fixtures/ines.ts",
     "tests/acceptance/inesContainer.test.ts",
@@ -441,7 +451,7 @@ const PATH_SCOPES = {
     ".cursor-plugin/plugin.json",
     "mcp.json",
     "assets/rea-plugin.png",
-    "scripts/lib/verify-package-commands.mjs",
+    PACKAGE_COMMAND_VERIFIER_INPUTS,
     "scripts/lib/verify-package-listing.mjs",
     "scripts/lib/verifier-cleanup.mjs",
     "scripts/lib/verifier-fixture.mjs",
@@ -623,7 +633,9 @@ const PATH_SCOPES = {
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-browser.yml",
+    PACKAGE_COMMAND_VERIFIER_INPUTS,
     ...CHROME_VERIFICATION_ACTIONS,
+    BROWSER_FIXTURE_STARTUP,
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
@@ -650,7 +662,7 @@ const PATH_SCOPES = {
     "src/domain/environment/**",
     "src/domain/analysisView/environment*.ts",
     "src/domain/analysisView/{EnvironmentManifest*,EnvironmentState*}.ts",
-    RECORDED_HTTP_INPUTS,
+    ...RECORDED_HTTP_INPUTS,
     "src/application/BrowserScenario*.ts",
     "src/ports/BrowserScenario*.ts",
     "src/application/environment/**",
@@ -836,6 +848,7 @@ const PATH_SCOPES = {
     "src/resources/readStableArtifact*.ts",
     "src/domain/analysisError*.ts",
     "scripts/verify-recorded-crash.mjs",
+    "scripts/lib/verify-package-core.mjs",
     "scripts/verify/recorded-crash/**",
     OWNERSHIP_PS_TRACE,
     "scripts/lib/recorded-core-fixtures.py",
@@ -852,6 +865,7 @@ const PATH_SCOPES = {
     "bridge/mitmproxy/**",
     "src/browser/history/**",
     "src/domain/webNetworkCapture*.ts",
+    HAR_PROJECTION_INPUTS,
     "src/domain/analysisError*.ts",
     "src/contracts/errorSchemas.ts",
     "src/domain/explicitSensitive*.ts",
@@ -884,6 +898,7 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-runtime.yml",
     ...CHROME_VERIFICATION_ACTIONS,
+    BROWSER_FIXTURE_STARTUP,
     "scripts/verify-browser-runtime.mjs",
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-runtime-*.mjs",
@@ -919,7 +934,9 @@ const PATH_SCOPES = {
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-source-map.yml",
+    PACKAGE_COMMAND_VERIFIER_INPUTS,
     ...CHROME_VERIFICATION_ACTIONS,
+    BROWSER_FIXTURE_STARTUP,
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
@@ -951,6 +968,9 @@ const PATH_SCOPES = {
     ".github/workflows/real-agentenv.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-agentenv-environment.mjs",
+    "scripts/lib/verifier-fixture.mjs",
+    "scripts/lib/verifier-source-loader.mjs",
+    PACKAGE_COMMAND_VERIFIER_INPUTS,
     "src/{application,server}/environment/**",
     "src/application/{JsonInputFile,OwnedJsonInput}.ts",
     "src/resources/{SafeOutputTree*,StreamBytes}.ts",
@@ -961,7 +981,7 @@ const PATH_SCOPES = {
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
     "src/domain/environment/**",
-    RECORDED_HTTP_INPUTS,
+    ...RECORDED_HTTP_INPUTS,
     "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",
     "src/process/ProcessOwnership*.ts",
@@ -1144,7 +1164,9 @@ export const CI_LANES = {
   web_network: sameJobs(PATH_SCOPES.web_network, ["web_network"]),
   web_runtime: sameJobs(PATH_SCOPES.web_runtime, ["web_runtime"]),
   web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"]),
-  agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
+  agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"], {
+    earlyInputs: ["scripts/lib/verifier-command-owner.mts"],
+  }),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
     earlyInputs: [

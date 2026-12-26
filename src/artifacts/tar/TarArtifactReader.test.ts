@@ -311,7 +311,7 @@ describe.each([
         status: "complete",
         limitations: [
           expect.stringMatching(
-            /^\d+ tar member name\(s\) have a leading current-directory prefix/u,
+            /^\d+ tar member name\(s\) have empty or "\." folder segments/u,
           ),
         ],
       },
@@ -326,6 +326,46 @@ describe.each([
     });
     expect(result.entries[1]?.byteOffset).toBe(
       compression === "none" ? 3 * 512 : null,
+    );
+  });
+
+  it("reads the names tar stores for src/., src//sub and .//src", async () => {
+    const result = await read(
+      build([
+        { name: ".//", type: "5" },
+        { name: "./.", type: "5" },
+        { name: "src/./", type: "5" },
+        { name: "src/./a.txt", data: "a" },
+        { name: "src//sub/", type: "5" },
+        { name: "src//sub//b.txt", data: "b" },
+        { name: ".//src/c.txt", data: "c" },
+        { name: "src/./pipe", type: "6" },
+        { name: "src/d.txt", data: "d" },
+      ]),
+    );
+    expect(
+      result.entries.map(({ path, sourcePath, kind }) => [
+        path,
+        sourcePath,
+        kind,
+      ]),
+    ).toEqual([
+      ["src/", "src/./", "directory"],
+      ["src/a.txt", "src/./a.txt", "file"],
+      ["src/sub/", "src//sub/", "directory"],
+      ["src/sub/b.txt", "src//sub//b.txt", "file"],
+      ["src/c.txt", ".//src/c.txt", "file"],
+      ["src/d.txt", undefined, "file"],
+    ]);
+    expect([...result.contents]).toEqual([
+      ["src/a.txt", "a"],
+      ["src/sub/b.txt", "b"],
+      ["src/c.txt", "c"],
+      ["src/d.txt", "d"],
+    ]);
+    expect(result.omissions).toMatchObject([{ path: "src/pipe" }]);
+    expect(result.coverage[0]?.limitations).toContainEqual(
+      expect.stringMatching(/^5 tar member name/u),
     );
   });
 
@@ -1020,6 +1060,40 @@ describe("gzip expansion", () => {
     }
   });
 
+  it("preserves the decoded position across buffered reads, skips and EOF", async () => {
+    const plain = Buffer.alloc(50_000, "0123456789abcdefg");
+    const path = await write("stream.gz", gzipSync(plain));
+    const handle = await open(path, "r");
+    const { size } = await handle.stat();
+    let charged = 0;
+    const stream = new GzipTarStream(handle, size, (bytes) => {
+      charged += bytes;
+    });
+    try {
+      expect(await stream.read(511)).toEqual(plain.subarray(0, 511));
+      const signal = AbortSignal.abort(new Error("caller cancelled"));
+      await expect(stream.read(7, signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      await expect(stream.skip(7, signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      expect(stream.position).toBe(511);
+      expect(await stream.skip(16_000)).toBe(16_000);
+      expect(stream.position).toBe(16_511);
+      expect(await stream.read(20_000)).toEqual(plain.subarray(16_511, 36_511));
+      expect(await stream.skip(1_200)).toBe(1_200);
+      expect(await stream.read(7)).toEqual(plain.subarray(37_711, 37_718));
+      expect(await stream.skip(plain.length)).toBe(plain.length - 37_718);
+      expect(stream.position).toBe(plain.length);
+      expect(await stream.read(1)).toHaveLength(0);
+      expect(charged).toBe(plain.length);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  });
+
   it("serves members opened out of archive order from a fresh decompression", async () => {
     const path = await write(
       "archive.tar.gz",
@@ -1513,6 +1587,30 @@ describe("tar header edge cases", () => {
       boundary: "memory",
       readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
     });
+  });
+
+  it("charges recorded names that shrink to short paths to the retained metadata allowance", async () => {
+    const metadataBytes = 64 * 1024;
+    const members = Array.from({ length: 10 }, (_, index) => [
+      gnuLongNameMember(`a/${"./".repeat(5_000)}${String(index)}`),
+      { name: "short", dialect: "gnu" as const },
+    ]).flat();
+    const reader = new TarArtifactReader(
+      await write("redundant-segments-budget.tar", tarFixture(members)),
+      undefined,
+      undefined,
+      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: metadataBytes },
+    );
+    try {
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
+    } finally {
+      await reader.close();
+    }
   });
 
   it("refunds hdrcharset=BINARY warnings that no inventoried member keeps", async () => {

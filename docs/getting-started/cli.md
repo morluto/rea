@@ -133,6 +133,11 @@ arrays, and columnar results are
 refused with `invalid_request` (`invalid_input`) before writing rows.
 Use `--format json` for a complete report or scalar.
 
+For `compare-artifacts`, JSON Lines emits one record per change from
+`normalized_result.changes`. Use `--filter-output 'normalized_result.changes[0,20]'`
+to export the first 20 changes. The final metadata record preserves the
+comparison summary and Evidence references, even when there are no changes.
+
 A top-level array emits its elements in order, with no metadata. An object
 collection ends with a metadata record, even if empty. Here is an abbreviated
 record.
