@@ -1,3 +1,8 @@
+import {
+  operationZipMemberCount,
+  zipMemberCountConstraint,
+} from "../config/artifactMemberCount.js";
+import { JVM_DEBUG_METADATA_OPERATION } from "../domain/java/jvmDebugMetadataReport.js";
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../domain/java/jvmClassFile.js";
 import {
   selectJarClassMembers,
@@ -14,6 +19,7 @@ import {
   abortIfNeeded,
   assertArtifactFileSelectedSource,
   assertArtifactSelectedSource,
+  bindArtifactFileCleanup,
   digestReadableToCompletion,
   hashStableRootArtifactHandle,
   openRootArtifact,
@@ -128,11 +134,16 @@ const readJar = async (
   selectedPath: string,
   selection: JarClassSelection,
   resources: ArtifactResourceScope,
+  environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<SelectedJvmArtifact> => {
+  const memberCount = operationZipMemberCount(environment);
   const path = await resolveArtifactSourcePath(selectedPath);
   const root = await openRootArtifact(path, resources, signal);
-  const reader = new ZipArtifactReader(path, "jar", { admitted: root });
+  const reader = new ZipArtifactReader(path, "jar", {
+    admitted: root,
+    memberCount: memberCount.value,
+  });
   let outcome:
     | { readonly kind: "completed"; readonly value: SelectedJvmArtifact }
     | { readonly kind: "failed"; readonly cause: unknown };
@@ -182,20 +193,36 @@ const readJar = async (
   );
   const [first, ...rest] = failures;
   if (first !== undefined)
-    throw resources.cleanupFailure(outcome, [first, ...rest], observation);
-  if (outcome.kind === "failed") throw outcome.cause;
-  return outcome.value;
+    outcome = {
+      kind: "failed",
+      cause: resources.cleanupFailure(outcome, [first, ...rest], observation),
+    };
+  if (outcome.kind === "completed") return outcome.value;
+  const { cause } = outcome;
+  if (cause instanceof ArtifactReaderFailure) {
+    const refusal = zipMemberCountConstraint(
+      JVM_DEBUG_METADATA_OPERATION,
+      cause,
+      memberCount,
+    );
+    if (refusal !== undefined) {
+      bindArtifactFileCleanup(cause, refusal);
+      throw refusal;
+    }
+  }
+  throw cause;
 };
 
 export const readJvmDebugArtifact = async (
   path: string,
   selection: JarClassSelection | undefined,
   resources: ArtifactResourceScope,
+  environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<SelectedJvmArtifact> =>
   resources.run(async () => {
     if (selection !== undefined)
-      return readJar(path, selection, resources, signal);
+      return readJar(path, selection, resources, environment, signal);
     const { bytes, sha256 } = await readStableArtifact(
       path,
       MAX_JVM_CLASS_IDENTITY_BYTES,
