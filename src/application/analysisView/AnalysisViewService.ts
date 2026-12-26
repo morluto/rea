@@ -59,6 +59,7 @@ import {
 } from "./AnalysisViewRetention.js";
 import {
   analysisViewParentOf,
+  evidenceSummaryContext,
   projectEvidenceSummary,
   projectPreparedView,
   projectResolvedAnalysisView,
@@ -460,6 +461,19 @@ export const summarizeOverBudgetEvidence = (
     evidence,
     prepareAnalysisViewProjection({ kind: "summary" }),
   );
+
+export const summarizeOverBudgetEvidenceCooperatively = (
+  evidence: Evidence,
+  signal?: AbortSignal,
+): Promise<Result<Evidence, AnalysisError>> => {
+  const { input, options } = evidenceSummaryContext(evidence);
+  return projectInterruptibleResolvedView(
+    input,
+    prepareAnalysisViewProjection(input.view),
+    evidence,
+    { ...options, signal, preserveParent: true, operation: evidence.operation },
+  );
+};
 
 export const summarizeRetainedAnalysis = (
   evidence: Evidence,

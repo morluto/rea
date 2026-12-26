@@ -264,7 +264,8 @@ export const projectedErrorEncoding = (
 
 type EvidenceSummarizer = (
   evidence: Evidence,
-) => Result<Evidence, AnalysisError>;
+  signal?: AbortSignal,
+) => Result<Evidence, AnalysisError> | Promise<Result<Evidence, AnalysisError>>;
 
 interface DeliveryOptions {
   readonly nativeContinuation?:
@@ -1167,7 +1168,8 @@ const overBudgetSummary = async (
     limits.signal,
   );
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = limits.summarizeEvidence?.(evidence);
+  const summary = await limits.summarizeEvidence?.(evidence, limits.signal);
+  limits.signal?.throwIfAborted();
   if (
     summary?.ok !== true ||
     !contract.outputSchema.safeParse(summary.value).success
@@ -1347,7 +1349,7 @@ const budgetedPartialObservation = async (
     signal,
   );
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = summarizeEvidence?.(partial);
+  const summary = await summarizeEvidence?.(partial, signal);
   signal?.throwIfAborted();
   if (summary?.ok !== true) return undefined;
   if (!retained && !record(partial).ok) return undefined;
