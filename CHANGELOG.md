@@ -83,6 +83,8 @@
 - Stop the JavaScript graph cache check when a request is cancelled after sealing its Evidence. The finished Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_process_captures` before validating the second capture if the MCP client cancels during the first. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_artifacts` before opening the next source or computing the comparison when cancellation reaches the tool after an inspection. Keep completed source observations. [#1065](https://github.com/morluto/rea/issues/1065).
+- Page namespace totals, types ranked by returned fields and methods, and string length counts from retained managed member Evidence. Each view keeps the original selection and coverage. [#4815](https://github.com/morluto/rea/issues/4815). Thanks @fp2s92d5pd-bit.
+
 - Stop indexing or scanning retained JavaScript facts when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating or scanning retained source-to-bundle views when the MCP request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning retained artifact inventory matches for a ranked page when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).

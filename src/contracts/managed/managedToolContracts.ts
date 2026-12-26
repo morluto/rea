@@ -34,6 +34,9 @@ export const managedArtifactInputSchema = managedTargetInputSchema.extend({
 });
 
 export const managedMembersInputSchema = managedArtifactInputSchema.extend({
+  detail: analysisDetailSchema.describe(
+    `${analysisDetailSchema.description ?? ""} For managed-members counts, set collection to namespace_counts, type_member_counts or user_string_lengths.`,
+  ),
   type_names: distinctItems(
     z
       .array(
