@@ -229,6 +229,8 @@ export function* prepareReportArrayProjector(
       const result = yield* projectArtifactExtractionViewSteps(parent, view);
       return () => result;
     }
+    case "bundle-comparison":
+      return undefined;
     case "file-strings": {
       if (parent.operation !== "inspect_file_strings") return undefined;
       const result = yield* projectFileStringsViewSteps(parent, view);
@@ -248,7 +250,6 @@ export function* prepareReportArrayProjector(
       return () => result;
     }
   }
-  return undefined;
 }
 
 const unsupportedParent = (
