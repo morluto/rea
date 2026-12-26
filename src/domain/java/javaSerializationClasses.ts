@@ -1,4 +1,5 @@
 import type { JavaSerializationMetadata } from "../formatMetadata/javaSerializationMetadata.js";
+import { PRIMITIVE_BYTES } from "./javaSerializationProtocol.js";
 
 export const JAVA_CLASS_LISTING_MAX_CLASSES = 1024;
 const MAX_FIELDS = 16_384;
@@ -23,6 +24,7 @@ export class JavaClassDescriptor {
   complete = false;
   instances = 0;
   dataDepth = 0;
+  primitiveFieldsEnd = 0;
   #dataChain: readonly JavaClassDescriptor[] | undefined;
 
   constructor(
@@ -53,6 +55,8 @@ export class JavaClassDescriptor {
 
   finish(superClass: JavaClassDescriptor | null): void {
     this.superClass = superClass;
+    this.primitiveFieldsEnd =
+      this.fields.findLastIndex(({ code }) => PRIMITIVE_BYTES.has(code)) + 1;
     this.dataClass =
       this.fields.length > 0 || this.externalizable || this.writesAnnotation
         ? this

@@ -223,6 +223,57 @@ describe("Java serialization grammar", () => {
   });
 });
 
+describe("Java serialization custom writers", () => {
+  const next = ["L", "next", javaString("LNode;")] as const;
+  const count = ["I", "count"] as const;
+  const block = Buffer.from([0x77, 4, 0, 0, 0, 9]);
+  const end = Buffer.from([0x78]);
+  const custom = (fields: readonly (typeof next | typeof count)[]) =>
+    javaClass({ name: "Custom", flags: 3, fields });
+
+  it.each([
+    ["before its object fields", [next], [block, 0x70, end], 1],
+    ["instead of its object fields", [next], [block, end], 1],
+    ["with no fields or data at all", [next], [end], 0],
+    [
+      "after its primitive fields",
+      [count, next],
+      [u32(7), 0x70, block, end],
+      1,
+    ],
+  ])("reads data written %s", async (_name, fields, data, blocks) => {
+    const { metadata, limitations } = await parse(
+      javaStream(0x73, custom(fields), ...data, javaString("after")),
+    );
+    expect(limitations).toEqual([]);
+    expect(metadata).toMatchObject({
+      block_data_count: blocks,
+      string_count: 2,
+    });
+  });
+
+  it.each([
+    ["custom data comes first", [block, u32(7), end]],
+    ["the fields are omitted", [block, end]],
+    ["nothing was written", [end]],
+    ["a field value looks like a marker", [u32(0x7700_0000), end]],
+  ])("stops before primitive fields when %s", async (_name, data) => {
+    const prefix = javaStream(0x73, custom([count]));
+    const { metadata, limitations } = await parse(
+      Buffer.concat([prefix, ...data, javaString("after")]),
+    );
+    expect(metadata).toMatchObject({
+      parsed_bytes: prefix.length,
+      object_count: 1,
+      block_data_count: 0,
+      string_count: 0,
+    });
+    expect(limitations).toEqual([
+      expect.stringContaining("Custom has a writeObject method"),
+    ]);
+  });
+});
+
 describe("Java serialization partial and invalid streams", () => {
   it("stops at external data without block markers", async () => {
     const { metadata, limitations } = await parse(

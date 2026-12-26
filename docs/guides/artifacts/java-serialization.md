@@ -40,14 +40,14 @@ Coverage is `complete` when the whole file was read as stream content. It is
 
 - An `Externalizable` class wrote its data without block markers (stream
   protocol 1). Only that class knows the length, so reading stops there.
+- A class with a `writeObject` method declares primitive fields, and its data
+  starts with a byte that could be a type code (`0x70` to `0x7E`). The method may
+  have written its own data first or left the fields out, and the stream does not
+  record which, so reading stops there.
 - The writer recorded an exception partway through an object.
 - Bytes that are not stream content follow the last value.
 - There are more classes than the listing holds: 1,024 classes, 16,384 fields or
   1,048,576 characters of names.
-
-A class whose `writeObject` never calls `defaultWriteObject` or `putFields`
-declares fields that it does not write. The stream does not record this, so such
-a stream can be reported as malformed.
 
 ## Limits
 

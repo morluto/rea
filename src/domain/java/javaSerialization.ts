@@ -501,22 +501,48 @@ class JavaStreamWalker {
 
   #classData(descriptor: JavaClassDescriptor): void {
     if (descriptor.externalizable && !descriptor.writesAnnotation) {
-      this.#limitations.push(
-        `${descriptor.label} wrote external data without block markers, so the ${String(this.bytes.length - this.#position)} byte(s) from offset ${String(this.#position)} were not read.`,
+      this.#stop(
+        `${descriptor.label} wrote external data without block markers`,
       );
-      this.#steps.length = 0;
       return;
     }
-    if (descriptor.writesAnnotation) this.#steps.push(() => this.#annotation());
-    if (!descriptor.externalizable) this.#fieldValues(descriptor, 0);
+    if (!descriptor.writesAnnotation) {
+      this.#fieldValues(descriptor, 0, descriptor.fields.length);
+      return;
+    }
+    const end = descriptor.externalizable ? 0 : descriptor.primitiveFieldsEnd;
+    if (end > 0 && this.#atTypeCode()) {
+      this.#stop(
+        `${descriptor.label} has a writeObject method that may have written its own data before or instead of its fields`,
+      );
+      return;
+    }
+    this.#steps.push(() => this.#annotation());
+    this.#fieldValues(descriptor, 0, end);
   }
 
-  #fieldValues(descriptor: JavaClassDescriptor, from: number): void {
-    for (let index = from; index < descriptor.fields.length; index++) {
+  #atTypeCode(): boolean {
+    const code = this.bytes[this.#position];
+    return code !== undefined && code >= TC.null && code <= TC.enum;
+  }
+
+  #stop(reason: string): void {
+    this.#limitations.push(
+      `${reason}, so the ${String(this.bytes.length - this.#position)} byte(s) from offset ${String(this.#position)} were not read.`,
+    );
+    this.#steps.length = 0;
+  }
+
+  #fieldValues(
+    descriptor: JavaClassDescriptor,
+    from: number,
+    end: number,
+  ): void {
+    for (let index = from; index < end; index++) {
       const field = descriptor.fields[index]!;
       const width = PRIMITIVE_BYTES.get(field.code);
       if (width === undefined) {
-        this.#steps.push(() => this.#fieldValues(descriptor, index + 1));
+        this.#steps.push(() => this.#fieldValues(descriptor, index + 1, end));
         this.#content(false);
         return;
       }
