@@ -36,6 +36,23 @@ describe("satisfiesNodeRange", () => {
     expect(satisfiesNodeRange("^22.23.4", "not-a-version")).toBe(false);
     expect(satisfiesNodeRange("^22.23.4", "22.23")).toBe(false);
   });
+
+  it("admits supported releases carrying build metadata", () => {
+    expect(satisfiesNodeRange("^24.22.1", "24.22.1+build.5")).toBe(true);
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0+vendor.1")).toBe(true);
+    expect(satisfiesNodeRange(">=26.12.1", "26.12.1+vendor-2")).toBe(true);
+    expect(satisfiesNodeRange("^24.22.1", "24.22.0+vendor.1")).toBe(false);
+    expect(satisfiesNodeRange("^23.0.0", "24.24.0+vendor.1")).toBe(false);
+  });
+
+  it("rejects prereleases and malformed build metadata", () => {
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0-rc.1+vendor.1")).toBe(false);
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0+")).toBe(false);
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0+.1")).toBe(false);
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0+vendor..1")).toBe(false);
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0+vendor.")).toBe(false);
+    expect(satisfiesNodeRange("^24.22.1", "24.24.0+vendor_1")).toBe(false);
+  });
 });
 
 describe("the published engines range", () => {
