@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import {
   readMachoHeaderPrefixFacts,
-  type FatSliceDeclaration,
+  type FatSliceRangeFailure,
 } from "./apple/machoContainer.js";
 import {
   MachoLoadCommandCursor,
@@ -38,47 +38,43 @@ export type MachODebugCompanionCommitment = z.infer<
 const UUID_BYTES = 16;
 const MACHO_FORMAT = "mach-o";
 
-export type MachOUuidParseError =
-  | ParseFailureError<"malformed">
-  | ParseFailureError<"truncated">;
+const uuidParseError = (
+  failure: FatSliceRangeFailure,
+  options?: ErrorOptions,
+) => {
+  switch (failure.kind) {
+    case "malformed":
+      return new ParseFailureError<"malformed">(failure, options);
+    case "truncated":
+      return new ParseFailureError<"truncated">(failure, options);
+    case "unsupported":
+      return new ParseFailureError<"unsupported">(failure, options);
+  }
+};
+export type MachOUuidParseError = ReturnType<typeof uuidParseError>;
 
 export const rebaseMachoParseFailure = (
   failure: MachOUuidParseError,
   baseOffset: number,
 ): MachOUuidParseError => {
-  if (baseOffset === 0 || failure.failure.offset === undefined) return failure;
-  const site = {
-    offset: baseOffset + failure.failure.offset,
-    ...(failure.failure.field === undefined
-      ? {}
-      : { field: failure.failure.field }),
-    ...(failure.failure.kind === "truncated" &&
-    failure.failure.extent !== undefined
-      ? { extent: failure.failure.extent }
-      : {}),
-    cause: failure,
-  };
-  return failure.kind === "truncated"
-    ? truncatedInput(failure.failure.format, failure.failure.detail, site)
-    : malformedInput(failure.failure.format, failure.failure.detail, site);
+  const { offset } = failure.failure;
+  if (baseOffset === 0 || offset === undefined) return failure;
+  return uuidParseError(
+    { ...failure.failure, offset: baseOffset + offset },
+    { cause: failure },
+  );
 };
 
 export const fatSliceRangeParseFailure = (
-  slice: Pick<FatSliceDeclaration, "offset" | "size">,
-  fileSize: number,
-  reason: string,
-): MachOUuidParseError => {
-  const site = { offset: slice.offset, field: "fat_arch" };
-  return slice.offset > fileSize || slice.size > fileSize - slice.offset
-    ? truncatedInput(MACHO_FORMAT, reason, {
-        ...site,
-        extent: {
-          availableBytes: Math.max(0, fileSize - slice.offset),
-          requiredBytes: slice.size,
-        },
-      })
-    : malformedInput(MACHO_FORMAT, reason, site);
-};
+  issue: FatSliceRangeFailure,
+  offset: number,
+): MachOUuidParseError =>
+  uuidParseError({
+    ...issue,
+    format: MACHO_FORMAT,
+    field: "fat_arch",
+    ...(Number.isSafeInteger(offset) && offset >= 0 ? { offset } : {}),
+  });
 
 export interface MachOUuidEntry {
   readonly cpuType: number;

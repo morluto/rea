@@ -241,6 +241,22 @@ it.each([
     "overlapping slice ranges",
   ],
   [
+    "a slice over both the table and the end of the file",
+    fat([{ bytes: Buffer.alloc(0), offset: 8, size: 4096 }]),
+    "malformed",
+    "fat_arch",
+    8,
+    "invalid slice range",
+  ],
+  [
+    "an unsupported alignment",
+    fat([{ ...thinUuid(FIRST), alignment: 53 }]),
+    "unsupported",
+    "fat_arch",
+    28,
+    "alignment exponent 53 is unsupported",
+  ],
+  [
     "a misaligned slice",
     fat([{ ...thinUuid(FIRST), offset: 33, alignment: 4 }]),
     "malformed",
@@ -301,6 +317,12 @@ it.each([
       },
     });
     if (!failed.ok) expect(failed.error.parseFailure).toBe(failed.error.cause);
+    if (!failed.ok && kind !== "truncated") {
+      expect(failed.error.parseFailure?.failure).not.toHaveProperty("extent");
+      expect(failed.error.diagnostics?.parse_failure).not.toHaveProperty(
+        "available_bytes",
+      );
+    }
   },
 );
 
