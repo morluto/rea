@@ -2076,6 +2076,10 @@ it.each([
     "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
     { code: true, sqlite: true, runtime: false },
   ],
+  [
+    "src/composition/capabilityServices.ts",
+    { code: true, runtime: true, sqlite: true },
+  ],
   ...scopeCases(
     {
       code: true,
