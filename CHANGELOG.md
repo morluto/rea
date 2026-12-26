@@ -297,6 +297,8 @@
 
 - Report an incomplete EDK2 variable store header when its full GUID appears at the end of the image, without mistaking data in a known variable for another store.
 
+- Report an incomplete DWARF unit when its abbreviation declares a null tag. A zero abbreviation code still ends the table. [#24848](https://github.com/morluto/rea/pull/24848). Thanks @XiaoBinGan.
+
 - Prefer the compile unit when ELF object files store DWARF 5 type units in section groups. Coverage remains partial for unread type units. [#24244](https://github.com/morluto/rea/issues/24244).
 
 - Report partial coverage in `inspect_dwarf_units` when a file keeps DWARF 4 type units in `.debug_types`, which the reader does not decode, instead of complete. [#23892](https://github.com/morluto/rea/pull/23892). Thanks @Plastic-time.
