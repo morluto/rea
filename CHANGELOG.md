@@ -1024,6 +1024,8 @@
 
 - Map EVM byte PCs to Solidity source locations using a selected compiler artifact. Include snippets when the supplied source bytes match the compiler metadata. [#23509](https://github.com/morluto/rea/pull/23509). Thanks @imawais004.
 
+- Inspect saved Solidity compiler JSON through the CLI and MCP. Select the source file, contract, and creation or runtime bytecode to see the recovered interface with compiler-artifact provenance. [#12743](https://github.com/morluto/rea/pull/12743). Thanks @akshad-exe.
+
 - Pin Solidity source-map attribution to a trusted compiler-output SHA-256. Snippets from unpinned artifacts are marked as candidates.
 
 - Report an HFS+ or HFSX volume header cut before its version as truncated.

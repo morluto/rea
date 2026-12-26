@@ -365,6 +365,13 @@
       "reason": "saxes walks the open-element stack for every start tag. 1024 is above the desktop XML view cap of 494 and the plist nesting cap of 128, so those later guards still see a document they accept. This release has no runtime override."
     }
   },
+  "src/evm/EvmoleFailures.ts": {
+    "`Compiler JSON limits of ${SOLC_JSON_LIMITS.inputBytes} input bytes, ${SOLC_JSON_LIMITS.depth} nesting levels and ${SOLC_JSON_LIMITS.nodes} AST nodes (no runtime override)`": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Compiler-output JSON input, nesting and node counts are resource policies without a per-call control."
+    }
+  },
   "src/flutter/FlutterBuildProvider.ts": {
     "\"The Flutter APK expansion allowance (derived from the APK size)\"": {
       "class": "derived",
