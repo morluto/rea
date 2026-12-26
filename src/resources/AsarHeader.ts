@@ -84,12 +84,31 @@ export interface AsarHeaderExtents {
 
 const alignedJsonBytes = (length: number): number => Math.ceil(length / 4) * 4;
 
-export const asarHeaderSlack = (
+const asarHeaderSlack = (
   extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
 ): { readonly offset: number; readonly bytes: number } | null => {
   const offset = 16 + alignedJsonBytes(extents.jsonBytes);
   const headerEnd = 8 + extents.headerBytes;
   return headerEnd > offset ? { offset, bytes: headerEnd - offset } : null;
+};
+
+export const asarHeaderLimitations = (
+  extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
+  firstNonzeroPadding: number | undefined,
+): readonly string[] => {
+  const headerSlack = asarHeaderSlack(extents);
+  return [
+    ...(firstNonzeroPadding === undefined
+      ? []
+      : [
+          `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(firstNonzeroPadding)}.`,
+        ]),
+    ...(headerSlack === null
+      ? []
+      : [
+          `${String(headerSlack.bytes)} byte(s) in the ASAR header pickle, the first at offset ${String(headerSlack.offset)}, follow the JSON header and its 4-byte alignment padding and were not examined.`,
+        ]),
+  ];
 };
 
 export type AsarHeaderProbeExtents = Pick<

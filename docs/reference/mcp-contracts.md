@@ -1143,6 +1143,8 @@ The artifact's own `sha256` always identifies the exact file.
 ASAR items beyond `max_facts`. `coverage` reports `complete` or `partial` with an
 explicit `truncated` flag. It describes how much structure was examined, not
 whether each entry's reachability is proven; `limitations` name those gaps.
+For ASAR, `limitations` also report a nonzero byte in the JSON header's
+alignment padding and any header bytes after it, which the pass does not examine.
 
 `max_file_bytes` bounds the read, `max_facts` the facts retained per collection
 and `max_depth` the JSON nesting. Fixed limits also bound the ASAR header, its

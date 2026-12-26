@@ -36,6 +36,29 @@ describe("canonicalizeAsarBytes header decoding", () => {
       /not valid UTF-8/iu,
     );
   });
+
+  it("reports nonzero JSON alignment padding and unexamined header bytes", async () => {
+    const json = Buffer.from('{"files":{} }', "utf8");
+    const headerBytes = 28;
+    const bytes = Buffer.alloc(8 + headerBytes);
+    bytes.writeUInt32LE(4, 0);
+    bytes.writeUInt32LE(headerBytes, 4);
+    bytes.writeUInt32LE(headerBytes - 4, 8);
+    bytes.writeUInt32LE(json.length, 12);
+    json.copy(bytes, 16);
+    bytes[30] = 0xff;
+    bytes.fill(0xee, 32);
+    expect(looksLikeAsar(bytes)).toBe(true);
+    const facts = await canonicalizeAsarBytes(bytes, budget);
+    expect(facts.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/alignment padding is at file offset 30\./u),
+        expect.stringMatching(
+          /^4 byte\(s\) in the ASAR header pickle, the first at offset 32,/u,
+        ),
+      ]),
+    );
+  });
 });
 
 describe("canonicalizeAsarBytes header admission", () => {

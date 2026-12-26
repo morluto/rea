@@ -2,7 +2,7 @@ export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
-  asarHeaderSlack,
+  asarHeaderLimitations,
   createAsarHeaderSignatureProbe,
   parseAsarHeaderJson,
   parseAsarHeaderPrefix,

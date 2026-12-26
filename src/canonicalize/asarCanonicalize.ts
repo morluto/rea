@@ -1,4 +1,5 @@
 import {
+  asarHeaderLimitations,
   malformedArtifact,
   parseAsarHeaderJson,
   parseAsarHeaderPrefix,
@@ -43,9 +44,13 @@ export const looksLikeAsar = (bytes: Buffer): boolean => {
   return false;
 };
 
-const parseHeader = (bytes: Buffer, extents: AsarHeaderExtents): unknown => {
+const parseHeader = (
+  bytes: Buffer,
+  extents: AsarHeaderExtents,
+): { readonly header: unknown; readonly limitations: readonly string[] } => {
+  let parsed: ReturnType<typeof parseAsarHeaderJson>;
   try {
-    return parseAsarHeaderJson(bytes.subarray(JSON_START), extents).header;
+    parsed = parseAsarHeaderJson(bytes.subarray(JSON_START), extents);
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) throw cause;
     throw malformedArtifact("asar", "ASAR JSON header is not valid JSON", {
@@ -54,6 +59,10 @@ const parseHeader = (bytes: Buffer, extents: AsarHeaderExtents): unknown => {
       field: "header",
     });
   }
+  return {
+    header: parsed.header,
+    limitations: asarHeaderLimitations(extents, parsed.firstNonzeroPadding),
+  };
 };
 
 const UNREADABLE_MANIFEST_LIMITATION =
@@ -108,7 +117,10 @@ export const canonicalizeAsarBytes = async (
         `ASAR header is ${String(extents.value.headerBytes)} bytes, beyond this pass's fixed ${String(DEFAULT_ASAR_MAX_HEADER_BYTES)}-byte header budget; the pass does not parse a larger header, so the header structure is unverified.`,
       ],
     });
-  const header = parseHeader(bytes, extents.value);
+  const { header, limitations: headerLimitations } = parseHeader(
+    bytes,
+    extents.value,
+  );
   let entries: readonly AsarListedEntry[];
   try {
     entries = await readAsarListing(
@@ -121,7 +133,7 @@ export const canonicalizeAsarBytes = async (
       return classifyAsarInventory([], budget, {
         reachable: new Set(),
         inventoryTruncated: true,
-        extraLimitations: [cause.message],
+        extraLimitations: [cause.message, ...headerLimitations],
       });
     throw cause;
   }
@@ -142,8 +154,11 @@ export const canonicalizeAsarBytes = async (
   return classifyAsarInventory(inventory, budget, {
     reachable: reachability.reachable,
     inventoryTruncated: false,
-    ...(reachability.limitation === undefined
-      ? {}
-      : { extraLimitations: [reachability.limitation] }),
+    extraLimitations: [
+      ...(reachability.limitation === undefined
+        ? []
+        : [reachability.limitation]),
+      ...headerLimitations,
+    ],
   });
 };
