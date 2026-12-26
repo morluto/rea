@@ -32,7 +32,7 @@ export class AbcCursor {
   signedShort(): number {
     const raw = this.uint(32);
     const value = (raw << 16) >> 16;
-    if (raw >= 2 ** 30 && value >>> 0 !== raw)
+    if (raw > 0xffff && value >>> 0 !== raw)
       throw new ScriptStop("malformed", this.offset - 1);
     return value;
   }
