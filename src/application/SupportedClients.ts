@@ -68,6 +68,8 @@ import {
   kiloLocation,
   kiloLayeredLocation,
   kiloCandidatePaths,
+  mimoCodeConfigurationPaths,
+  mimoCodeLocation,
   kiloDiscoveryPaths,
   vibeLocation,
   MASTRA_CODE_CONFIGURATION_PATH,
@@ -89,6 +91,7 @@ export interface SetupClient {
     Result<ClientInlineConfiguration | undefined, ClientPathFailure>
   >;
   readonly readOnlyFiles?: readonly string[];
+  readonly claudeImportPaths?: readonly string[];
   readonly piSettings?: PiProjectSettings;
   readonly geminiSettings?: {
     readonly systemPath: string;
@@ -142,6 +145,7 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "mimo_code"
     | "muse"
     | "vibe"
     | "unsupported";
@@ -1334,6 +1338,19 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kilo",
   }),
   defineClient({
+    name: "mimo_code",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["url"],
+      stdio: [{ kind: "required-enum", field: "type", values: ["local"] }],
+    },
+    displayName: "MiMo Code",
+    mcpAdd: { aliases: ["mimo", "mimocode"] },
+    location: mimoCodeLocation,
+    configPaths: mimoCodeConfigurationPaths,
+    format: "mimo_code",
+  }),
+  defineClient({
     name: "muse",
     registrationConnection: {
       kind: "flat",
@@ -1556,6 +1573,16 @@ export const supportedClients = (
           : { openCodeUserOverridePaths: userOverridePaths }),
         ...(definition.name === "claude_code"
           ? { claudeCodeManaged: claudeCodeManagedPaths(context) }
+          : {}),
+        ...(definition.name === "mimo_code" &&
+        env.MIMOCODE_DISABLE_CLAUDE_CODE_MCP === undefined &&
+        env.MIMOCODE_DISABLE_CLAUDE_CODE === undefined &&
+        env.MIMOCODE_MIMO_ONLY === undefined
+          ? {
+              claudeImportPaths: [
+                joinClientPath(home, platform, ".claude.json"),
+              ],
+            }
           : {}),
         ...(definition.name === "qwen_code"
           ? { qwenMcpSettings: qwenMcpPaths(context, configPath) }

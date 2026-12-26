@@ -145,6 +145,7 @@ const DETECTED_CLIENT_ORDER = [
   "junie",
   "goose",
   "kilo",
+  "mimo_code",
   "muse",
   "vibe",
   "grok_bot",

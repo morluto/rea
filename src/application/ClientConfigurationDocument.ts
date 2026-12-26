@@ -75,7 +75,8 @@ export const clientConfigurationEnvironmentKey = (
   dialect === "opencode" ||
   dialect === "opencode_v2" ||
   dialect === "fx" ||
-  dialect === "kilo"
+  dialect === "kilo" ||
+  dialect === "mimo_code"
     ? "environment"
     : dialect === "goose"
       ? "envs"
@@ -126,6 +127,7 @@ export const clientConfigurationServersKey = (
     case "opencode":
     case "zcode":
     case "kilo":
+    case "mimo_code":
       return "mcp";
     case "amp":
       return "amp.mcpServers";
@@ -183,6 +185,7 @@ const CLIENT_CONFIGURATION_READERS = {
   amp: JSONC_READER,
   zed: JSONC_READER,
   kilo: JSONC_READER,
+  mimo_code: JSONC_READER,
   copilot_cli: STRICT_JSON_REPAIRED_READER,
   copilot_cli_project: STRICT_JSON_REPAIRED_READER,
   fx: STRICT_JSON_REPAIRED_READER,
@@ -527,17 +530,28 @@ export const effectiveClientServer = (
       ? parsed.legacyServers[name]
       : undefined;
   if (
-    (parsed.dialect !== "opencode" && parsed.dialect !== "opencode_v2") ||
+    (parsed.dialect !== "opencode" &&
+      parsed.dialect !== "opencode_v2" &&
+      parsed.dialect !== "mimo_code") ||
     typeof value !== "object" ||
     value === null ||
     Array.isArray(value)
   )
     return value;
   const entry = value as Record<string, unknown>;
-  const disabled = openCodeDisabled(
-    entry,
-    parsed.dialect === "opencode_v2" && native ? "opencode_v2" : "opencode",
-  );
+  const disabled =
+    parsed.dialect === "mimo_code"
+      ? entry.enabled !== undefined
+        ? typeof entry.enabled === "boolean"
+          ? !entry.enabled
+          : entry.enabled
+        : entry.disabled
+      : openCodeDisabled(
+          entry,
+          parsed.dialect === "opencode_v2" && native
+            ? "opencode_v2"
+            : "opencode",
+        );
   const { enabled: _enabled, disabled: _disabled, ...registration } = entry;
   return disabled === undefined ? registration : { ...registration, disabled };
 };
@@ -1257,6 +1271,7 @@ export const clientRegistrationLauncherEntry = (
     case "opencode_v2":
     case "fx":
     case "kilo":
+    case "mimo_code":
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
@@ -1300,7 +1315,14 @@ export const clientRegistrationEntry = (
               envs: {},
               enabled: true,
             }
-          : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
+          : [
+                "opencode",
+                "commandcode",
+                "hermes",
+                "fx",
+                "kilo",
+                "mimo_code",
+              ].includes(format)
             ? { enabled: true }
             : {};
   const environmentKey = clientConfigurationEnvironmentKey(format);

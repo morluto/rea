@@ -34,6 +34,10 @@ import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
+import {
+  mimoCodeClaudeImportDocument,
+  readMimoCodeClaudeImport,
+} from "./MimoCodeClaudeImport.js";
 
 export type ClientRegistrationScope = "user" | "project";
 
@@ -791,6 +795,7 @@ const supportsProjectConfigurationWalk = (
   client: Pick<SetupClient, "name" | "format">,
 ): boolean =>
   client.format === "opencode" ||
+  client.format === "mimo_code" ||
   client.format === "pi" ||
   client.format === "mastracode" ||
   client.name === "antigravity" ||
@@ -919,10 +924,15 @@ export const readEffectiveClientRegistrationConfiguration = async (
         candidates.set(path, publication);
     }
   if (layers.length === 0 && userAliasPaths.size === 0) {
+    const pathApi = platform === "win32" ? win32 : posix;
     const user = await readEffectiveUserConfiguration(
       client,
       resources,
       platform,
+      client.format === "mimo_code" &&
+        (client.claudeImportPaths?.length ?? 0) > 0
+        ? pathApi.join(project.projectDirectory, ".claude.json")
+        : undefined,
     );
     return user.ok && client.format === "pi" && paths.value.length > 0
       ? ok(projectViewOfUserRegistration(user.value, "evaluated"))
@@ -1035,6 +1045,28 @@ export const readEffectiveClientRegistrationConfiguration = async (
     sources.push(source);
   }
   sources.push(...upper);
+
+  if (
+    client.format === "mimo_code" &&
+    (client.claudeImportPaths?.length ?? 0) > 0 &&
+    serverDeclarations(sources).length === 0
+  ) {
+    const paths = platform === "win32" ? win32 : posix;
+    const imported = await readMimoCodeClaudeImport([
+      ...(client.claudeImportPaths ?? []),
+      paths.join(project.projectDirectory, ".claude.json"),
+    ]);
+    if (!imported.ok)
+      return err({ kind: "unreadable", scope: "project", ...imported.error });
+    if (imported.value !== undefined)
+      sources.push({
+        ...mimoCodeClaudeImportDocument(imported.value),
+        sourcePath: imported.value.path,
+        scope: (client.claudeImportPaths ?? []).includes(imported.value.path)
+          ? "user"
+          : "project",
+      });
+  }
 
   if (client.name === "kiro" && project.mode !== "ownership") {
     const agent = selectKiroAgentConfigurationPath(sources, client, platform);
@@ -1157,7 +1189,7 @@ const projectRegistration = (
       : override;
   }
   const document =
-    client.format === "opencode"
+    client.format === "opencode" || client.format === "mimo_code"
       ? mergeClientConfigurationDocuments(sources, platform)
       : replacedServerConfiguration(sources);
   const upperAmbiguity = ambiguousOpenCodeUpperRow(document, sources);
@@ -1165,7 +1197,7 @@ const projectRegistration = (
   return ok({
     active: activeDeclarations(
       declarations,
-      client.format !== "opencode" ||
+      (client.format !== "opencode" && client.format !== "mimo_code") ||
         clientServerRowsReplace(document?.dialect),
     ),
     document,
@@ -1228,6 +1260,7 @@ const readEffectiveUserConfiguration = async (
   client: SetupClient,
   resources: ArtifactResourceScope | undefined,
   platform: NodeJS.Platform,
+  mimoProjectImportPath?: string,
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
@@ -1261,6 +1294,61 @@ const readEffectiveUserConfiguration = async (
     configPath: client.configPath,
     declarations,
   };
+  if (
+    client.format === "mimo_code" &&
+    declarations.length === 0 &&
+    (client.claudeImportPaths?.length ?? 0) > 0
+  ) {
+    const imported = await readMimoCodeClaudeImport([
+      ...(client.claudeImportPaths ?? []),
+      ...(mimoProjectImportPath === undefined
+        ? []
+        : [mimoProjectImportPath]),
+    ]);
+    if (!imported.ok)
+      return err({
+        kind: "unreadable",
+        scope:
+          imported.error.path === mimoProjectImportPath ? "project" : "user",
+        ...imported.error,
+      });
+    if (imported.value !== undefined) {
+      const document = mimoCodeClaudeImportDocument(imported.value);
+      const scope =
+        imported.value.path === mimoProjectImportPath ? "project" : "user";
+      const failure = configurationEnvironmentFailure(client, platform, {
+        path: imported.value.path,
+        document,
+        validation: "effective",
+      });
+      if (failure !== undefined)
+        return err(
+          mimoProjectImportPath === undefined ? failure : { ...failure, scope },
+        );
+      const source: ClientConfigurationSource = {
+        ...document,
+        sourcePath: imported.value.path,
+        ...(mimoProjectImportPath === undefined ? {} : { scope }),
+      };
+      return ok({
+        document,
+        configPath: imported.value.path,
+        ...(mimoProjectImportPath === undefined ? {} : { scope }),
+        ...(scope === "project"
+          ? {
+              launcherScope: scope,
+              launcherConfigPath: imported.value.path,
+              activationScope: scope,
+              activationConfigPath: imported.value.path,
+            }
+          : {}),
+        ...(mimoProjectImportPath === undefined
+          ? {}
+          : { projectInspection: "evaluated" as const }),
+        declarations: [{ source, entry: imported.value.entry }],
+      });
+    }
+  }
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;
   if (

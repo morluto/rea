@@ -95,7 +95,7 @@ const CHILD_PROGRAM = `
     for (const client of all.document.clients ?? []) {
       const text = await readFile(client.config_path, 'utf8');
       const parsed = ['codex','grok-build'].includes(client.client) ? parseToml(text) : client.client === 'hermes' ? parseYaml(text,{version:'1.1'}) : client.client === 'goose' ? parseYaml(text,{version:'1.2'}) : JSON.parse(text);
-      const key = client.client === 'amp' ? 'amp.mcpServers' : ['codex','grok-build','hermes'].includes(client.client) ? 'mcp_servers' : ['kilo-code','opencode'].includes(client.client) ? 'mcp' : client.client === 'goose' ? 'extensions' : client.client === 'zed' ? 'context_servers' : client.client === 'vscode' ? 'servers' : 'mcpServers';
+      const key = client.client === 'amp' ? 'amp.mcpServers' : ['codex','grok-build','hermes'].includes(client.client) ? 'mcp_servers' : ['kilo-code','mimo-code','opencode'].includes(client.client) ? 'mcp' : client.client === 'goose' ? 'extensions' : client.client === 'zed' ? 'context_servers' : client.client === 'vscode' ? 'servers' : 'mcpServers';
       const entry = parsed[key]?.rea;
       const words = client.client === 'goose' ? [entry?.cmd,...entry?.args ?? []] : Array.isArray(entry?.command) ? entry.command : [entry?.command,...entry?.args ?? []];
       native.push({ client: client.client, command: words[0], args: words.slice(1), ambientPersisted: Object.values(entry ?? {}).some(value => value && typeof value === 'object' && value.REA_TEST_CALLER_VISIBLE !== undefined) });
@@ -257,7 +257,7 @@ it("preserves default and mixed launcher facts, metadata, backups and no-op iden
   const all = mcpRegistrationReportSchema.parse(observed.all.document);
   expect(observed.all.exitCode).toBe(0);
   expect(all.ok).toBe(true);
-  expect(all.clients).toHaveLength(27);
+  expect(all.clients).toHaveLength(28);
   expect(all.clients.every((client) => client.status === "configured")).toBe(
     true,
   );
@@ -271,7 +271,7 @@ it("preserves default and mixed launcher facts, metadata, backups and no-op iden
     ).toEqual(observed.expectedDefault);
     expect(native.ambientPersisted, native.client).toBe(false);
   }
-  expect(observed.native).toHaveLength(27);
+  expect(observed.native).toHaveLength(28);
   const repeated = mcpRegistrationReportSchema.parse(
     observed.repeatedAll.document,
   );

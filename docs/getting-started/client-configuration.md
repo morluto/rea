@@ -1195,6 +1195,36 @@ project settings. Kilo also reads its legacy extension MCP files
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added
 there by hand stays in effect after uninstall.
 
+## MiMo Code
+
+For MiMo Code, `rea setup --client mimo_code` and `rea mcp add --agent
+mimo-code` write `mcp.rea` into the last existing global file MiMo Code loads:
+`config.json`, then `mimocode.json`, then `mimocode.jsonc`, creating
+`mimocode.jsonc` when none exists. The config directory is
+`$MIMOCODE_HOME/config` when `MIMOCODE_HOME` is set (it must be absolute),
+otherwise `$XDG_CONFIG_HOME/mimocode`, or `~/.config/mimocode` when
+`XDG_CONFIG_HOME` is unset. The `MIMOCODE_CONFIG` file and the
+`MIMOCODE_CONFIG_DIR` files load after the global files, so when either is set
+setup writes the last existing file in that override instead, repairing a
+stale or disabled entry there rather than reporting the global file as
+current. The entry is
+`{ "type": "local", "command": [exe, ...args], "enabled": true }`, plus
+`environment` only when it is non-empty. Comments and unrelated settings are
+preserved, and a second setup leaves a single REA entry.
+
+Project files (`mimocode.json`, `mimocode.jsonc`, and the same names under
+`.mimocode/`) are read-only in this integration: doctor reports when a project
+entry disables or replaces the user registration, and setup and uninstall do
+not edit project files. When no native file defines `rea`, MiMo Code imports
+the same-name entry from Claude Code settings (`~/.claude.json`, then the
+project `.claude.json`); doctor identifies that source and its activation.
+Setup does not shadow an imported registration REA does not own, carries an
+owned import's environment and timeout into the native entry, and stops when
+the import file cannot be read instead of treating it as absent. Uninstall
+reports when removing the native entry would expose an imported one instead of
+changing either file. Setting `MIMOCODE_DISABLE_CLAUDE_CODE_MCP` turns the
+import off in MiMo Code and in REA's reporting.
+
 ## Mistral Vibe CLI
 
 For [Mistral Vibe CLI](https://docs.mistral.ai/vibe/code/cli/mcp-servers),
