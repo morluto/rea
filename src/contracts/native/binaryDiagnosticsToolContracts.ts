@@ -418,7 +418,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_macho_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "List function ranges from the compact unwind table (__TEXT,__unwind_info) of one thin Mach-O or one selected universal slice: paged image offsets, VM addresses, derived lengths, raw encodings and modes, personality and LSDA offsets, and DWARF fallbacks into __eh_frame. x86_64 and arm64 only; other architectures report unsupported_architecture. Unsorted, overlapping or unknown pages and inconsistent entries are flagged. Code without unwind information may share a preceding range. __eh_frame is not decoded. No execution or disassembler. A universal file requires architecture. A malformed table or one larger than max_entries fails without partial success.",
+      "List function ranges from the compact unwind table (__TEXT,__unwind_info) of one thin Mach-O or one selected universal slice: paged image offsets, VM addresses, derived lengths, raw encodings and modes, personality and LSDA offsets, and DWARF fallbacks into __eh_frame. x86_64 and arm64 only; other architectures report unsupported_architecture. Unsorted, overlapping or unknown pages and inconsistent entries are flagged. One range can cover several neighbouring functions. __eh_frame is not decoded. No execution or disassembler. A universal file requires architecture. A malformed table or one larger than max_entries fails without partial success.",
     inputSchema: inspectMachoUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(machoUnwindRangesSchema),
     examples: [

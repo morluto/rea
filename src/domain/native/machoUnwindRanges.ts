@@ -28,7 +28,7 @@ export const MACHO_UNWIND_LIMITATIONS = {
   derived:
     "Function lengths are derived: each range ends at the next entry of its page, or at the next first-level offset for the page's last entry. The table stores no lengths.",
   coverage:
-    "Code without unwind information can fall inside a preceding range or outside every range, so a range is not proof of one function and a missing entry is not proof of none.",
+    "The linker merges neighbouring functions that unwind the same way into one entry, and code without unwind information can fall inside a preceding range or outside every range, so a range is not proof of one function and a missing entry is not proof of none.",
   operands:
     "Saved registers and stack sizes in an encoding are not decoded, __eh_frame and LSDA contents are not read, and personality pointers are not dereferenced.",
   absent: "The image declares no __TEXT,__unwind_info section.",
