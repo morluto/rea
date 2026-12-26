@@ -2447,6 +2447,8 @@
 
 - Name unavailable sides and their diagnostics in managed member comparisons. [#4516](https://github.com/morluto/rea/pull/4516). Thanks @Wendy-hub.
 
+- Map IL offsets to source lines in managed member inspection using a selected external or embedded Portable PDB, with explicit assembly identity and debug coverage. [#2351](https://github.com/morluto/rea/issues/2351).
+
 - Refuse Windows reserved device names when deriving a host filename from an ADB pull source. [#20528](https://github.com/morluto/rea/pull/20528). Thanks @shengzhaowei.
 
 - Index native symbol names once for P/Invoke verification instead of rescanning every symbol for each import, preserving candidate order and platform-specific matching. [#20069](https://github.com/morluto/rea/pull/20069) Thanks @Plastic-time.

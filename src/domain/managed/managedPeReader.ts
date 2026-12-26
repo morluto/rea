@@ -71,6 +71,7 @@ export interface ManagedPeLayout {
   readonly cli: ManagedCliHeader | null;
   readonly cliDirectoryState: "absent" | "present" | "unreadable";
   readonly cliIssue: ManagedParseIssue | null;
+  readonly debugDirectory: PeDirectoryRead;
   rvaToOffset(rva: number, size: number, scope: string): number;
   rvaFileRange(
     rva: number,
@@ -100,7 +101,7 @@ interface OptionalHeader {
   readonly fixed: PeOptionalHeaderFixedFields;
 }
 
-type CliDirectoryRead =
+type PeDirectoryRead =
   | { readonly kind: "absent" }
   | { readonly kind: "present"; readonly directory: PeDataDirectory }
   | { readonly kind: "unreadable"; readonly issue: ManagedParseIssue };
@@ -390,18 +391,19 @@ const readSections = (
   return sections;
 };
 
-const readCliDirectory = (
+const readDataDirectory = (
   bytes: Buffer,
   coff: CoffHeader,
   optional: OptionalHeader,
-): CliDirectoryRead => {
+  index: number,
+): PeDirectoryRead => {
   const observed = readPeOptionalHeaderDirectory(
     bytes.subarray(
       optional.optionalOffset,
       optional.optionalOffset + coff.optionalSize,
     ),
     optional.fixed,
-    14,
+    index,
   );
   const countOffset =
     optional.optionalOffset + optional.fixed.directoryCountOffset;
@@ -478,7 +480,7 @@ export const readManagedPeLayout = (bytes: Buffer): ManagedPeLayout => {
       section,
     })),
   );
-  const cliDirectoryRead = readCliDirectory(bytes, coff, optional);
+  const cliDirectoryRead = readDataDirectory(bytes, coff, optional, 14);
   const cliDirectoryState =
     extentIssue !== null && cliDirectoryRead.kind === "absent"
       ? "unreadable"
@@ -505,6 +507,7 @@ export const readManagedPeLayout = (bytes: Buffer): ManagedPeLayout => {
     cli,
     cliDirectoryState,
     cliIssue,
+    debugDirectory: readDataDirectory(bytes, coff, optional, 6),
     rvaToOffset: (rva, size, scope) =>
       mapRva({ bytes, lookup, rva, size, scope }),
     rvaFileRange: (rva, scope) =>

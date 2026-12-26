@@ -79,7 +79,7 @@ const managedSnapshotCapacityError = (
   new AnalysisResourceConstraintError(
     operation,
     "memory",
-    "Managed static inspection requires an eagerly retained PE snapshot within its input byte budget.",
+    "Managed static inspection requires an eagerly retained snapshot within its input byte budget.",
     { max_snapshot_bytes: maxBytes },
     {
       retryable: false,

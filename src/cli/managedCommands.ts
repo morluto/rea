@@ -62,6 +62,8 @@ export const registerManagedCommands = (
           description:
             "Inspect only members declared by this exact type full name, and the string literals they load, such as System.Threading.Monitor; a nested type is named by its bare name, which selects every nested type of that name (repeatable)",
         },
+        pdb_path: { name: "pdb" },
+        pdb_embedded: { name: "pdb-embedded" },
       },
     },
     run,

@@ -55,6 +55,7 @@ export const prepareManagedMemberRecovery = (
     call_edges: [],
     field_accesses: [],
     user_strings: null,
+    debug_map: null,
     coverage: { state: "partial", issues: [...issues, capacityIssue] },
     limitations: [
       ...inventory.limitations,

@@ -40,6 +40,17 @@ export const managedMembersInputSchema = managedArtifactInputSchema.extend({
       "Inspect only the fields, methods, call edges, and field accesses declared by these exact type full names, and the user strings their method bodies load; omit to inspect every type. Unmatched names are reported in selection.unmatched_type_names.",
     )
     .optional(),
+  pdb_path: absoluteLocalPathStringSchema
+    .describe(
+      "Absolute path to an external Portable PDB. Supply either pdb_path or pdb_embedded.",
+    )
+    .optional(),
+  pdb_embedded: z
+    .boolean()
+    .describe(
+      "Read the assembly's embedded Portable PDB. Supply either pdb_embedded or pdb_path.",
+    )
+    .optional(),
 });
 
 const outputSchema = requireOutputSchema(

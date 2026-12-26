@@ -1,5 +1,9 @@
 import { isManagedUserStringLoad } from "../domain/managed/managedMemberInstructionFacts.js";
 import {
+  buildPortablePdbDebugMap,
+  type PortablePdbSelection,
+} from "./PortablePdbDebugMap.js";
+import {
   admitManagedProjection,
   managedDecodeBudget,
   ManagedRepresentationFailure,
@@ -177,12 +181,14 @@ export const inspectManagedMembersBytes = (
     methodLimit = Number.MAX_SAFE_INTEGER,
     userStrings: readUserStrings = true,
     maxRepresentationBytes,
+    pdb,
   }: {
     readonly typeNames?: readonly string[];
     readonly methodOffset?: number;
     readonly methodLimit?: number;
     readonly userStrings?: boolean;
     readonly maxRepresentationBytes?: number;
+    readonly pdb?: PortablePdbSelection;
   } = {},
 ): ManagedMemberInspection => {
   if (
@@ -505,44 +511,65 @@ export const inspectManagedMembersBytes = (
       },
       budget,
     );
-    if (!readUserStrings)
-      return managedMemberInspectionSchema.parse(baseInspection);
-    let userStrings: ManagedMemberInspection["user_strings"];
-    try {
-      // #US literals sit beside the member inventory and carry their own
-      // coverage, so their issues never make member facts partial.
-      userStrings = admitManagedProjection(
-        parseUserStrings(bytes, layout, {
-          ...methods,
-          unreadableSelectedTypes: unreadableNames,
-        }),
-        budget,
-      );
-    } catch (cause: unknown) {
-      if (!(cause instanceof ManagedRepresentationFailure)) throw cause;
-      if (
-        coverageIssues.some(
-          ({ code, scope }) =>
-            code === cause.issue.code && scope === cause.issue.scope,
-        )
-      )
-        return managedMemberInspectionSchema.parse(baseInspection);
-      return managedMemberInspectionSchema.parse({
-        ...baseInspection,
-        user_strings: {
-          state: "partial",
-          literals: [],
-          issues: [{ ...cause.issue, scope: "metadata.#US" }],
-        },
-        limitations: [
-          ...baseInspection.limitations,
-          "User string decoding exceeded max_metadata_representation_bytes after the member facts were decoded; the members are kept and the #US literals are not examined. Select fewer type_names or raise max_metadata_representation_bytes to read them.",
-        ],
-      });
+    let userStrings: ManagedMemberInspection["user_strings"] = null;
+    const limitations = baseInspection.limitations;
+    if (readUserStrings) {
+      try {
+        userStrings = admitManagedProjection(
+          parseUserStrings(bytes, layout, {
+            ...methods,
+            unreadableSelectedTypes: unreadableNames,
+          }),
+          budget,
+        );
+      } catch (cause: unknown) {
+        if (!(cause instanceof ManagedRepresentationFailure)) throw cause;
+        if (
+          !coverageIssues.some(
+            ({ code, scope }) =>
+              code === cause.issue.code && scope === cause.issue.scope,
+          )
+        ) {
+          userStrings = {
+            state: "partial",
+            literals: [],
+            issues: [{ ...cause.issue, scope: "metadata.#US" }],
+          };
+          limitations.push(
+            "User string decoding exceeded max_metadata_representation_bytes after the member facts were decoded; the members are kept and the #US literals are not examined. Select fewer type_names or raise max_metadata_representation_bytes to read them.",
+          );
+        }
+      }
     }
+    const debugMap =
+      pdb === undefined
+        ? null
+        : buildPortablePdbDebugMap({
+            bytes,
+            pe,
+            assemblyLayout: layout,
+            methodRows: resolvedMethods.map(
+              ({ token }) => Number.parseInt(token, 16) & 0xff_ffff,
+            ),
+            selection: pdb,
+            budget: budget.forRelatedMetadata(),
+          });
+    if (debugMap?.identity.status === "mismatched")
+      limitations.push(
+        "The selected Portable PDB declares a different CodeView identity from the assembly. Treat its sequence points as PDB-local.",
+      );
+    if (
+      debugMap?.status === "bound" &&
+      (debugMap.identity.status === "undeclared" ||
+        debugMap.identity.status === "unverifiable")
+    )
+      limitations.push(
+        "Assembly-to-PDB identity remains unverified. Treat the reported sequence points as PDB-local.",
+      );
     return managedMemberInspectionSchema.parse({
       ...baseInspection,
       user_strings: userStrings,
+      debug_map: debugMap,
     });
   } catch (cause: unknown) {
     if (cause instanceof ManagedReaderFailure) {

@@ -43,7 +43,10 @@ import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
 import { inspectManagedNativeBoundariesBytes } from "./ManagedNativeBoundaryInspector.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { managedInspectionTargetFailure } from "../domain/managed/managedReaderFailure.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import {
+  analysisInputErrorFromIssues,
+  invalidAnalysisInputValue,
+} from "../domain/inputIssueProjection.js";
 import type { z } from "zod";
 import {
   hashManagedSource,
@@ -52,6 +55,12 @@ import {
   verifyManagedSourceIdentity,
 } from "./ManagedSnapshot.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import type { PortablePdbSelection } from "./PortablePdbDebugMap.js";
+
+type ManagedInspectionParameters = Omit<
+  z.output<typeof managedMembersInputSchema>,
+  "detail"
+>;
 
 export class ManagedStaticProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[] =
@@ -113,8 +122,16 @@ class ManagedStaticClient implements AnalysisClient {
             parameters,
           ),
         );
+      const inspection: ManagedInspectionParameters = input.data;
+      if (inspection.pdb_path !== undefined && inspection.pdb_embedded === true)
+        return err(
+          invalidAnalysisInputValue(
+            operation,
+            ["pdb_path"],
+            "pdb_path and pdb_embedded are mutually exclusive",
+          ),
+        );
       const snapshotOptions = {
-        expectedSha256: this.target.sha256,
         signal: options?.signal,
         resources: this.#resources,
         ...(input.data.max_snapshot_bytes === undefined
@@ -126,16 +143,14 @@ class ManagedStaticClient implements AnalysisClient {
       const snapshot = this.#snapshotBytes;
       const observed =
         snapshot === undefined
-          ? await readManagedSnapshot(
-              this.target.path,
-              operation,
-              snapshotOptions,
-            )
-          : await hashManagedSource(
-              this.target.path,
-              operation,
-              snapshotOptions,
-            );
+          ? await readManagedSnapshot(this.target.path, operation, {
+              ...snapshotOptions,
+              expectedSha256: this.target.sha256,
+            })
+          : await hashManagedSource(this.target.path, operation, {
+              ...snapshotOptions,
+              expectedSha256: this.target.sha256,
+            });
       const admitted = verifyManagedSourceIdentity(
         this.target,
         observed,
@@ -146,11 +161,18 @@ class ManagedStaticClient implements AnalysisClient {
       if (bytes === undefined)
         throw invariantViolation("Managed snapshot bytes are unavailable");
       this.#snapshotBytes = bytes;
+      const pdb =
+        operation === "inspect_managed_members"
+          ? await readSelectedPdb(inspection, snapshotOptions)
+          : undefined;
+      if (isAborted(options?.signal))
+        return err(cancelledBy(operation, options.signal));
       const result = inspectManagedOperation(
         operation,
-        input.data,
+        inspection,
         bytes,
         this.target,
+        pdb,
       );
       return ok(
         createAnalysisExecution(result, MANAGED_STATIC_PROVIDER, {
@@ -215,11 +237,26 @@ const isManagedOperation = (
 ): operation is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some(({ name }) => name === operation);
 
+const readSelectedPdb = async (
+  { pdb_path: path, pdb_embedded: embedded }: ManagedInspectionParameters,
+  options: Parameters<typeof readManagedSnapshot>[2],
+): Promise<PortablePdbSelection | undefined> => {
+  if (path === undefined)
+    return embedded === true ? { kind: "embedded" } : undefined;
+  const { bytes, sha256 } = await readManagedSnapshot(
+    path,
+    "inspect_managed_members",
+    options,
+  );
+  return { kind: "external", path, bytes, sha256 };
+};
+
 const inspectManagedOperation = (
   operation: ManagedToolName,
-  parameters: Omit<z.output<typeof managedMembersInputSchema>, "detail">,
+  parameters: ManagedInspectionParameters,
   bytes: Buffer,
   target: BinaryTarget,
+  pdb: PortablePdbSelection | undefined,
 ):
   | ManagedArtifactInspection
   | ManagedMemberInspection
@@ -228,6 +265,7 @@ const inspectManagedOperation = (
     const { type_names: typeNames } = parameters;
     return inspectManagedMembersBytes(bytes, target, {
       ...(typeNames === undefined ? {} : { typeNames }),
+      ...(pdb === undefined ? {} : { pdb }),
       ...(parameters.max_metadata_representation_bytes === undefined
         ? {}
         : {

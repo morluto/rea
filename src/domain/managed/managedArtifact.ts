@@ -563,6 +563,87 @@ const UNEXAMINED_MEMBER_COLLECTIONS = [
   "field_accesses",
 ] as const;
 
+const portablePdbSequencePointSchema = z.object({
+  il_offset: offsetSchema,
+  start_line: z.number().int().min(0),
+  start_column: z.number().int().min(0),
+  end_line: z.number().int().min(0),
+  end_column: z.number().int().min(0),
+  hidden: z.boolean(),
+  document_token: managedMetadataTokenSchema.nullable(),
+});
+
+const portablePdbDocumentSchema = z.object({
+  token: managedMetadataTokenSchema,
+  row_offset: offsetSchema,
+  name: z.string().nullable(),
+  hash_algorithm: z.string().nullable(),
+  hash_algorithm_guid: cliMetadataGuidSchema.nullable(),
+  hash: z.string().nullable(),
+  language: z.string().nullable(),
+  language_guid: cliMetadataGuidSchema.nullable(),
+});
+
+const portablePdbMethodSchema = z.object({
+  token: managedMetadataTokenSchema,
+  state: z.enum([
+    "decoded",
+    "no-sequence-points",
+    "no-debug-information",
+    "malformed",
+  ]),
+  document_token: managedMetadataTokenSchema.nullable(),
+  local_signature_token: managedMetadataTokenSchema.nullable(),
+  sequence_points: z.array(portablePdbSequencePointSchema),
+});
+
+const portablePdbDebugMapSchema = z.object({
+  status: z.enum(["bound", "malformed", "absent"]),
+  source: z.object({
+    kind: z.enum(["external", "embedded"]),
+    path: z.string().nullable(),
+    sha256: digestSchema.nullable(),
+    byte_length: z.number().int().min(0).nullable(),
+  }),
+  pdb: z
+    .object({
+      stamp: z.string().regex(/^[0-9a-f]{40}$/u),
+      guid: cliMetadataGuidSchema,
+      stamp_age: z.number().int().min(0).max(0xffff_ffff),
+      entry_point_token: managedMetadataTokenSchema.nullable(),
+      version: z.string(),
+    })
+    .nullable(),
+  identity: z.object({
+    status: z.enum(["matched", "mismatched", "undeclared", "unverifiable"]),
+    declared: z.object({
+      codeview: z
+        .object({
+          guid: cliMetadataGuidSchema.nullable(),
+          age: z.number().int().min(0).max(0xffff_ffff).nullable(),
+          stamp: z.number().int().min(0).max(0xffff_ffff).nullable(),
+          declared_path: z.string().nullable(),
+        })
+        .nullable(),
+      embedded_portable_pdb: z.boolean(),
+    }),
+    checks: z.array(
+      z.object({
+        name: z.string().min(1),
+        result: z.enum(["matched", "mismatched"]),
+        detail: z.string(),
+      }),
+    ),
+  }),
+  documents: z.array(portablePdbDocumentSchema),
+  methods: z.array(portablePdbMethodSchema),
+  methods_without_debug_information: z.number().int().min(0).nullable(),
+  coverage: z.object({
+    state: managedInspectionStateSchema,
+    issues: z.array(managedParseIssueSchema),
+  }),
+});
+
 export const managedMemberInspectionSchema = z
   .object({
     signature_resolution: z
@@ -601,6 +682,7 @@ export const managedMemberInspectionSchema = z
         unmatched_type_names: z.array(z.string().min(1)),
       })
       .nullable(),
+    debug_map: portablePdbDebugMapSchema.nullable().default(null),
     method_rows: z
       .object({
         offset: z.int().nonnegative(),
@@ -677,4 +759,5 @@ export type ManagedMemberInspection = z.infer<
 export type ManagedNativeBoundaryInspection = z.infer<
   typeof managedNativeBoundaryInspectionSchema
 >;
+export type PortablePdbDebugMap = z.infer<typeof portablePdbDebugMapSchema>;
 export type ManagedParseIssue = z.infer<typeof managedParseIssueSchema>;

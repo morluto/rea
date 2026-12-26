@@ -494,6 +494,29 @@ budget. A successful command exit means the Evidence
 was returned; inspect `coverage.state` and `coverage.issues` before treating any
 collection as complete.
 
+### Portable PDB source locations
+
+Pass an absolute path to a Portable PDB with `--pdb`, or select the
+assembly's embedded Portable PDB with `--pdb-embedded`. In MCP, pass
+`pdb_path` or `pdb_embedded: true` to `inspect_managed_members`.
+
+```bash
+rea inspect-managed-members /absolute/path/Assembly.dll --pdb /absolute/path/Assembly.pdb --json
+```
+
+`debug_map` reports the selected PDB's digest, document names and checksums,
+and sequence points keyed to build-local MethodDef tokens and IL offsets.
+Hidden points have `hidden: true`. Check `debug_map.identity.status` before
+using the mappings. A mismatch or unknown identity leaves the PDB's evidence
+available, and source paths are recorded as declared. This command reads the
+selected assembly and PDB bytes locally and leaves source files unopened.
+The snapshot budget applies to each file. Embedded PDB data has a separate
+128 MiB decompression limit. PDB decoding shares the call's metadata
+representation budget and can report partial debug coverage alongside the
+admitted member facts.
+Use `--detail complete` to request the map inline when the default view
+summarizes a large member result.
+
 ### User strings
 
 `ldstr` anchors keep their build-local `0x70` tokens. `user_strings.literals`
