@@ -1589,17 +1589,13 @@ describe("ZipArtifactReader cut archives", () => {
         path,
         Buffer.concat([bytes, Buffer.alloc(commentBytes, 0x63)]),
       );
-      const reader = new ZipArtifactReader(path, "zip");
-      try {
-        const result = await collectEntriesWithCoverage(reader);
-        expect(result.entries.map((entry) => entry.path)).toEqual([
-          "a.bin",
-          "b.bin",
-        ]);
-        expect(result.coverage).toEqual([{ status, limitations }]);
-      } finally {
-        await reader.close();
-      }
+      const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+      const result = await collectEntriesWithCoverage(reader);
+      expect(result.entries.map((entry) => entry.path)).toEqual([
+        "a.bin",
+        "b.bin",
+      ]);
+      expect(result.coverage).toEqual([{ status, limitations }]);
     },
   );
 

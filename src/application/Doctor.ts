@@ -1192,7 +1192,6 @@ export const systemDoctorHost = (
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {
-        cwd: process.cwd(),
         hostArchitecture: architecture,
       });
       if (result.ok)

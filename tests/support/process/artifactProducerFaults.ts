@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -134,6 +134,10 @@ export const createArtifactProducerFaults = ({
     createRuntime,
     readArtifact,
     controls: {
+      workspaces: async () =>
+        (await readdir(directory)).filter((name) =>
+          name.startsWith("decoder-"),
+        ),
       controller,
       calls: () => calls,
       acquired: acquired.promise,
