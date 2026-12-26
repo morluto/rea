@@ -1,3 +1,4 @@
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -42,9 +43,7 @@ const darwinHost = (options: {
     runTokens: async (entries) => {
       tokenBatches += 1;
       tokenReads.push(entries.map(({ pid }) => pid));
-      return new Map(
-        entries.map(({ pid }) => [pid, options.token(pid, tokenBatches)]),
-      );
+      return byPid(entries, ({ pid }) => options.token(pid, tokenBatches));
     },
     processIdentities: async (entries) =>
       new Map<number, ProcessIdentityObservation>(
@@ -177,11 +176,9 @@ it("accepts native absence after an unreadable token", async () => {
     listProcesses: async () => (exited ? [] : listProcesses()),
     processIdentities: async (entries, signal, credentials) =>
       exited
-        ? new Map(
-            entries.map(({ pid }) => [
-              pid,
-              { state: "absent", reason: "not-in-snapshot" } as const,
-            ]),
+        ? byPid(
+            entries,
+            () => ({ state: "absent", reason: "not-in-snapshot" }) as const,
           )
         : (host.processIdentities?.(entries, signal, credentials) ?? new Map()),
   };
@@ -237,11 +234,14 @@ it("keeps a PID reuse found by the first read unresolved across token re-reads",
     environment: async () => ({}),
     runTokens: async (entries) => {
       tokenReads += 1;
-      return new Map(
-        entries.map(({ pid }) => [
-          pid,
-          { state: "unavailable", reason: "vanished", code: "ESRCH" } as const,
-        ]),
+      return byPid(
+        entries,
+        () =>
+          ({
+            state: "unavailable",
+            reason: "vanished",
+            code: "ESRCH",
+          }) as const,
       );
     },
     processIdentities: async (entries) =>
@@ -301,11 +301,8 @@ it("keeps a readable member that changes groups while another member's token is 
     runTokens: async (entries) => {
       tokenBatches += 1;
       if (tokenBatches === 2) groups.set(101, MOVED_GROUP);
-      return new Map(
-        entries.map(({ pid }) => [
-          pid,
-          pid === 102 && tokenBatches === 1 ? unreadable : owned,
-        ]),
+      return byPid(entries, ({ pid }) =>
+        pid === 102 && tokenBatches === 1 ? unreadable : owned,
       );
     },
     processIdentities: async (entries) =>

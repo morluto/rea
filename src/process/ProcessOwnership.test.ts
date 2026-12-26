@@ -14,6 +14,7 @@ import { parseProcessEnvironment } from "./ProcessOwnershipObservation.js";
 import { selectCapturedProcessGroupIds } from "./ProcessOwnershipProcessTree.js";
 import { matchesOwnedProcessCommand } from "./ProcessCommandIdentity.js";
 import {
+  byPid,
   createOwnership,
   host,
   processRow,
@@ -27,20 +28,15 @@ beforeEach(() => {
 const identitiesWithRelations = (
   processes: readonly ProcessTableEntry[],
 ): ReadonlyMap<number, ProcessIdentityObservation> =>
-  new Map(
-    processes.map((entry) => [
-      entry.pid,
-      {
-        state: "readable" as const,
-        identity: `start-${String(entry.pid)}`,
-        relation: {
-          state: "observed" as const,
-          parentPid: entry.parentPid,
-          processGroupId: entry.processGroupId,
-        },
-      },
-    ]),
-  );
+  byPid(processes, (entry) => ({
+    state: "readable" as const,
+    identity: `start-${String(entry.pid)}`,
+    relation: {
+      state: "observed" as const,
+      parentPid: entry.parentPid,
+      processGroupId: entry.processGroupId,
+    },
+  }));
 describe("owned process-group cleanup discovery", () => {
   it("excludes sampled groups whose leader was outside the captured tree", () => {
     expect(
@@ -174,16 +170,13 @@ describe("opaque process neighbors during cleanup", () => {
           ),
         runTokens: (members) =>
           Promise.resolve(
-            new Map(
-              members.map(({ pid }) => [
-                pid,
-                pid === 900
-                  ? {
-                      state: "unavailable" as const,
-                      reason: diagnostic,
-                    }
-                  : { state: "readable" as const, runId: "run-token" },
-              ]),
+            byPid(members, ({ pid }) =>
+              pid === 900
+                ? {
+                    state: "unavailable" as const,
+                    reason: diagnostic,
+                  }
+                : { state: "readable" as const, runId: "run-token" },
             ),
           ),
         signalGroup,
@@ -234,16 +227,13 @@ describe("opaque process neighbors during cleanup", () => {
       processIdentities: () => Promise.resolve(identities),
       runTokens: (members) =>
         Promise.resolve(
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              pid === 900
-                ? {
-                    state: "unavailable" as const,
-                    reason: diagnostic,
-                  }
-                : { state: "readable" as const, runId: "run-token" },
-            ]),
+          byPid(members, ({ pid }) =>
+            pid === 900
+              ? {
+                  state: "unavailable" as const,
+                  reason: diagnostic,
+                }
+              : { state: "readable" as const, runId: "run-token" },
           ),
         ),
       signalGroup,
@@ -284,16 +274,13 @@ describe("related sweep candidates during cleanup", () => {
       listProcesses: async () => processes,
       environment: async () => ({}),
       runTokens: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            pid === 100
-              ? { state: "readable" as const, runId: ownership.runId }
-              : {
-                  state: "unavailable" as const,
-                  reason: "environment_unavailable",
-                },
-          ]),
+        byPid(members, ({ pid }) =>
+          pid === 100
+            ? { state: "readable" as const, runId: ownership.runId }
+            : {
+                state: "unavailable" as const,
+                reason: "environment_unavailable",
+              },
         ),
       signalGroup,
     };
@@ -329,18 +316,15 @@ describe("related sweep candidates during cleanup", () => {
         ),
       environment: async () => ({}),
       runTokens: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            pid === 100
-              ? { state: "readable" as const, runId: ownership.runId }
-              : ++childReads <= 4
-                ? {
-                    state: "unavailable" as const,
-                    reason: "environment_unavailable",
-                  }
-                : { state: "readable" as const, runId: "foreign-token" },
-          ]),
+        byPid(members, ({ pid }) =>
+          pid === 100
+            ? { state: "readable" as const, runId: ownership.runId }
+            : ++childReads <= 4
+              ? {
+                  state: "unavailable" as const,
+                  reason: "environment_unavailable",
+                }
+              : { state: "readable" as const, runId: "foreign-token" },
         ),
       signalGroup,
     };
@@ -382,22 +366,19 @@ describe("withheld process evidence during cleanup", () => {
         listProcesses: async () => processes,
         environment: async () => ({}),
         runTokens: async (members) =>
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              pid === 900
-                ? {
-                    state: "unavailable" as const,
-                    reason: "platform_binary_environment_withheld",
-                  }
-                : {
-                    state: "readable" as const,
-                    runId:
-                      mode === "revalidation" && ++rootReads > 2
-                        ? "other-run"
-                        : "run-token",
-                  },
-            ]),
+          byPid(members, ({ pid }) =>
+            pid === 900
+              ? {
+                  state: "unavailable" as const,
+                  reason: "platform_binary_environment_withheld",
+                }
+              : {
+                  state: "readable" as const,
+                  runId:
+                    mode === "revalidation" && ++rootReads > 2
+                      ? "other-run"
+                      : "run-token",
+                },
           ),
         signalGroup,
       };
@@ -455,16 +436,13 @@ describe("withheld process evidence during cleanup", () => {
       processIdentities: () => Promise.resolve(identities),
       runTokens: (members) =>
         Promise.resolve(
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              pid === 100
-                ? { state: "readable" as const, runId: "run-token" }
-                : {
-                    state: "unavailable" as const,
-                    reason: diagnostic,
-                  },
-            ]),
+          byPid(members, ({ pid }) =>
+            pid === 100
+              ? { state: "readable" as const, runId: "run-token" }
+              : {
+                  state: "unavailable" as const,
+                  reason: diagnostic,
+                },
           ),
         ),
       signalGroup,
@@ -502,13 +480,10 @@ it("retains a missing group until a fresh listing confirms its membership", asyn
     listProcesses: async () =>
       listed && !exited ? [worker, unrelated] : [unrelated],
     processIdentities: async (rows) =>
-      new Map(
-        rows.map(({ pid }) => [
-          pid,
-          exited && pid === worker.pid
-            ? { state: "absent" as const, reason: "not-in-snapshot" as const }
-            : identities.get(pid)!,
-        ]),
+      byPid(rows, ({ pid }) =>
+        exited && pid === worker.pid
+          ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+          : identities.get(pid)!,
       ),
     environment: async (pid) => ({
       REA_PROCESS_RUN_ID: pid === worker.pid ? ownership.runId : "foreign",
@@ -587,17 +562,14 @@ describe("sampled detached process groups during cleanup", () => {
             pid === launcher.pid ? ownership.runId : "nested-token",
         }),
         processIdentities: async (members) =>
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              (signaled && pid === launcher.pid) ||
-              (verificationSnapshots > 1 && outcome === "native exit")
-                ? {
-                    state: "absent" as const,
-                    reason: "not-in-snapshot" as const,
-                  }
-                : identities.get(pid)!,
-            ]),
+          byPid(members, ({ pid }) =>
+            (signaled && pid === launcher.pid) ||
+            (verificationSnapshots > 1 && outcome === "native exit")
+              ? {
+                  state: "absent" as const,
+                  reason: "not-in-snapshot" as const,
+                }
+              : identities.get(pid)!,
           ),
         signalGroup,
       };

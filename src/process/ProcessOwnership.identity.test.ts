@@ -7,7 +7,11 @@ import {
 } from "./ProcessOwnership.js";
 import { createSystemProcessOwnershipHost } from "./ProcessOwnershipObservation.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
-import { processRow } from "./ProcessOwnership.fixture.js";
+import {
+  createOwnership,
+  byPid,
+  processRow,
+} from "./ProcessOwnership.fixture.js";
 
 const observedIdentity = (entry: ProcessTableEntry, identity: string) => ({
   state: "readable" as const,
@@ -72,23 +76,20 @@ it.each([
           nativeState === "reused-foreign" ? "foreign" : "run-token",
       }),
       processIdentities: async (entries) =>
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            signaled || nativeState === "absent"
-              ? { state: "absent" as const, reason: "not-in-snapshot" as const }
-              : nativeState === "unavailable"
-                ? {
-                    state: "unavailable" as const,
-                    reason: "native read denied",
-                  }
-                : observedIdentity(
-                    row,
-                    nativeState === "reused-foreign"
-                      ? "replacement"
-                      : "start-101",
-                  ),
-          ]),
+        byPid(entries, () =>
+          signaled || nativeState === "absent"
+            ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+            : nativeState === "unavailable"
+              ? {
+                  state: "unavailable" as const,
+                  reason: "native read denied",
+                }
+              : observedIdentity(
+                  row,
+                  nativeState === "reused-foreign"
+                    ? "replacement"
+                    : "start-101",
+                ),
         ),
       signalGroup,
     };
@@ -142,13 +143,10 @@ it("keeps an unresolved earlier generation unknown when a later unrelated proces
     listProcesses: async () => [row],
     environment: async () => ({ REA_PROCESS_RUN_ID: "foreign" }),
     processIdentities: async (entries) =>
-      new Map(
-        entries.map((entry) => [
-          entry.pid,
-          readable
-            ? observedIdentity(row, "later-generation")
-            : { state: "unavailable" as const, reason: "identity unavailable" },
-        ]),
+      byPid(entries, () =>
+        readable
+          ? observedIdentity(row, "later-generation")
+          : { state: "unavailable" as const, reason: "identity unavailable" },
       ),
     signalGroup,
   };
@@ -185,12 +183,7 @@ it.each([undefined, "run-token"])(
       environment,
       processIdentities: (entries) =>
         Promise.resolve(
-          new Map(
-            entries.map((entry) => [
-              entry.pid,
-              observedIdentity(row, "current-start"),
-            ]),
-          ),
+          byPid(entries, () => observedIdentity(row, "current-start")),
         ),
       signalGroup,
     };
@@ -269,25 +262,20 @@ it("validates and cleans an exact-token owner without a capture baseline", async
     environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
     runTokens: (entries) =>
       Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            { state: "readable", runId: "run-token" } as const,
-          ]),
+        byPid(
+          entries,
+          () => ({ state: "readable", runId: "run-token" }) as const,
         ),
       ),
     processIdentities: (entries) =>
       Promise.resolve(
-        new Map(
-          entries.map((entry) => [
-            entry.pid,
-            live
-              ? observedIdentity(process, "owner-start")
-              : {
-                  state: "absent" as const,
-                  reason: "not-in-snapshot" as const,
-                },
-          ]),
+        byPid(entries, () =>
+          live
+            ? observedIdentity(process, "owner-start")
+            : {
+                state: "absent" as const,
+                reason: "not-in-snapshot" as const,
+              },
         ),
       ),
     signalGroup,
@@ -337,22 +325,18 @@ it
           ),
         processIdentities: (entries) =>
           Promise.resolve(
-            new Map(
-              entries.map((entry) => [
-                entry.pid,
-                {
-                  ...observedIdentity(row, "reused-current-generation"),
-                  effectiveUid,
-                },
-              ]),
-            ),
+            byPid(entries, () => ({
+              ...observedIdentity(row, "reused-current-generation"),
+              effectiveUid,
+            })),
           ),
       };
-      return verifyNoTokenOwnedProcesses("run-token", host, undefined, {
-        leaderPid: 100,
-        processGroupId: 100,
-        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-      });
+      return verifyNoTokenOwnedProcesses(
+        "run-token",
+        host,
+        undefined,
+        createOwnership(),
+      );
     };
 
     await expect(verify(foreignUid, callerUid)).resolves.toMatchObject({
@@ -397,25 +381,21 @@ it
           ),
         processIdentities: (entries) =>
           Promise.resolve(
-            new Map(
-              entries.map((entry) => [
-                entry.pid,
-                {
-                  ...observedIdentity(row, "current-generation"),
-                  effectiveUid: process.getuid!(),
-                  ...(environmentRestriction === undefined
-                    ? {}
-                    : { environmentRestriction }),
-                },
-              ]),
-            ),
+            byPid(entries, () => ({
+              ...observedIdentity(row, "current-generation"),
+              effectiveUid: process.getuid!(),
+              ...(environmentRestriction === undefined
+                ? {}
+                : { environmentRestriction }),
+            })),
           ),
       };
-      return verifyNoTokenOwnedProcesses("run-token", host, undefined, {
-        leaderPid: 100,
-        processGroupId: 100,
-        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-      });
+      return verifyNoTokenOwnedProcesses(
+        "run-token",
+        host,
+        undefined,
+        createOwnership(),
+      );
     };
 
     await expect(verify(908, restriction)).resolves.toMatchObject({
@@ -462,22 +442,18 @@ it.each(["omitted", "throws"] as const)(
           return Promise.resolve(new Map());
         }
         return Promise.resolve(
-          new Map(
-            entries.map((entry) => [
-              entry.pid,
-              observedIdentity(row, "current-generation"),
-            ]),
-          ),
+          byPid(entries, () => observedIdentity(row, "current-generation")),
         );
       },
     };
 
     await expect(
-      verifyNoTokenOwnedProcesses("run-token", host, undefined, {
-        leaderPid: 100,
-        processGroupId: 100,
-        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-      }),
+      verifyNoTokenOwnedProcesses(
+        "run-token",
+        host,
+        undefined,
+        createOwnership(),
+      ),
     ).resolves.toMatchObject({
       cleaned: false,
       reason: "process identity could not be revalidated",
@@ -502,24 +478,19 @@ it("keeps a matching-token replacement through omission and retries cleanup only
     listProcesses: async () => (listed && live ? [row] : []),
     environment: async () => ({}),
     processIdentities: async (entries) =>
-      new Map(
-        entries.map((entry) => [
-          entry.pid,
-          !live
-            ? { state: "absent" as const, reason: "not-in-snapshot" as const }
-            : identityUnavailable
-              ? { state: "unavailable" as const, reason: "native read denied" }
-              : observedIdentity(row, replaced ? "new-owner" : "old-owner"),
-        ]),
+      byPid(entries, () =>
+        !live
+          ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+          : identityUnavailable
+            ? { state: "unavailable" as const, reason: "native read denied" }
+            : observedIdentity(row, replaced ? "new-owner" : "old-owner"),
       ),
     runTokens: async (entries) => {
       replaced = true;
-      return new Map(
-        entries.map(({ pid }) => [
-          pid,
-          { state: "readable" as const, runId: "run-token" },
-        ]),
-      );
+      return byPid(entries, () => ({
+        state: "readable" as const,
+        runId: "run-token",
+      }));
     },
     signalGroup,
   };
@@ -590,29 +561,24 @@ it("retains a scoped unknown generation when a later table omits its PID", async
     environment: () => Promise.resolve({}),
     runTokens: (entries) =>
       Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            { state: "unavailable" as const, reason: "EPERM: denied" },
-          ]),
-        ),
+        byPid(entries, () => ({
+          state: "unavailable" as const,
+          reason: "EPERM: denied",
+        })),
       ),
     processIdentities: (entries) => {
       identityReads += 1;
       return Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            nativeAbsence
-              ? {
-                  state: "absent" as const,
-                  reason: "not-found-in-caller-pid-namespace" as const,
-                }
-              : {
-                  state: "unavailable" as const,
-                  reason: "native identity read denied",
-                },
-          ]),
+        byPid(entries, () =>
+          nativeAbsence
+            ? {
+                state: "absent" as const,
+                reason: "not-found-in-caller-pid-namespace" as const,
+              }
+            : {
+                state: "unavailable" as const,
+                reason: "native identity read denied",
+              },
         ),
       );
     },
@@ -702,16 +668,13 @@ it("requires a scoped current relation before exempting a withheld token", async
         ),
       processIdentities: (entries) =>
         Promise.resolve(
-          new Map(
-            entries.map((entry) => [
-              entry.pid,
-              nativeRelation
-                ? observedIdentity(row, "opaque-generation")
-                : {
-                    state: "readable" as const,
-                    identity: "opaque-generation",
-                  },
-            ]),
+          byPid(entries, () =>
+            nativeRelation
+              ? observedIdentity(row, "opaque-generation")
+              : {
+                  state: "readable" as const,
+                  identity: "opaque-generation",
+                },
           ),
         ),
     };
@@ -719,13 +682,7 @@ it("requires a scoped current relation before exempting a withheld token", async
       "run-token",
       host,
       undefined,
-      scoped
-        ? {
-            leaderPid: 100,
-            processGroupId: 100,
-            evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-          }
-        : undefined,
+      scoped ? createOwnership() : undefined,
     );
   };
 
@@ -765,34 +722,24 @@ it("retains related scope when a same-generation process reparents during its fi
     environment: () => Promise.resolve({}),
     runTokens: (entries) =>
       Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            {
-              state: "unavailable" as const,
-              reason: "platform_binary_environment_withheld",
-            },
-          ]),
-        ),
+        byPid(entries, () => ({
+          state: "unavailable" as const,
+          reason: "platform_binary_environment_withheld",
+        })),
       ),
     processIdentities: (entries) => {
       identityReads += 1;
       const reparented = identityReads > 1;
       return Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              identity: "generation-909",
-              relation: {
-                state: "observed" as const,
-                parentPid: reparented ? 1 : 100,
-                processGroupId: reparented ? 777 : 100,
-              },
-            },
-          ]),
-        ),
+        byPid(entries, () => ({
+          state: "readable" as const,
+          identity: "generation-909",
+          relation: {
+            state: "observed" as const,
+            parentPid: reparented ? 1 : 100,
+            processGroupId: reparented ? 777 : 100,
+          },
+        })),
       );
     },
   };
@@ -843,31 +790,24 @@ it.each([undefined, "foreign-token"] as const)(
       environment: () => Promise.resolve({}),
       runTokens: (entries) =>
         Promise.resolve(
-          new Map(
-            entries.map(({ pid }) => [
-              pid,
-              { state: "readable" as const, runId: observedRunId },
-            ]),
-          ),
+          byPid(entries, () => ({
+            state: "readable" as const,
+            runId: observedRunId,
+          })),
         ),
       processIdentities: (entries) => {
         identityReads += 1;
         const reparented = identityReads > 1;
         return Promise.resolve(
-          new Map(
-            entries.map(({ pid }) => [
-              pid,
-              {
-                state: "readable" as const,
-                identity: "generation-909",
-                relation: {
-                  state: "observed" as const,
-                  parentPid: reparented ? 1 : 100,
-                  processGroupId: reparented ? 777 : 100,
-                },
-              },
-            ]),
-          ),
+          byPid(entries, () => ({
+            state: "readable" as const,
+            identity: "generation-909",
+            relation: {
+              state: "observed" as const,
+              parentPid: reparented ? 1 : 100,
+              processGroupId: reparented ? 777 : 100,
+            },
+          })),
         );
       },
     };
@@ -940,21 +880,18 @@ it.skipIf(typeof process.getuid !== "function")(
           : Promise.reject(new Error("permission denied")),
       runTokens: (entries) =>
         Promise.resolve(
-          new Map(
-            entries.map(({ pid }) => [
-              pid,
-              pid === owned.pid
-                ? { state: "readable", runId: "run-token" as const }
-                : {
-                    state: "unavailable",
-                    reason:
-                      pid === malformed.pid
-                        ? ("malformed_procargs" as const)
-                        : pid === sysctlDenied.pid
-                          ? ("sysctl_failed_1" as const)
-                          : ("platform_binary_environment_withheld" as const),
-                  },
-            ]),
+          byPid(entries, ({ pid }) =>
+            pid === owned.pid
+              ? { state: "readable", runId: "run-token" as const }
+              : {
+                  state: "unavailable",
+                  reason:
+                    pid === malformed.pid
+                      ? ("malformed_procargs" as const)
+                      : pid === sysctlDenied.pid
+                        ? ("sysctl_failed_1" as const)
+                        : ("platform_binary_environment_withheld" as const),
+                },
           ),
         ),
       signalGroup,
@@ -962,13 +899,7 @@ it.skipIf(typeof process.getuid !== "function")(
 
     await expect(
       cleanupOwnedProcessGroup(
-        {
-          runId: "run-token",
-          leaderPid: 100,
-          processGroupId: 100,
-          sweepTokenOwnedProcesses: true,
-          evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-        },
+        { ...createOwnership(), sweepTokenOwnedProcesses: true },
         host,
       ),
     ).resolves.toMatchObject({
@@ -1009,30 +940,22 @@ describe("capture-local process identity baselines", () => {
       environment: () => Promise.resolve({}),
       processIdentities: (entries) =>
         Promise.resolve(
-          new Map(
-            entries.map((entry) => [
-              entry.pid,
-              entry.pid === 902
-                ? { state: "unavailable", reason: "fixture" }
-                : observedIdentity(
-                    processes.find(({ pid }) => pid === entry.pid)!,
-                    entry.pid === 899 ? "stable-start" : "reused-start",
-                  ),
-            ]),
+          byPid(entries, (entry) =>
+            entry.pid === 902
+              ? { state: "unavailable", reason: "fixture" }
+              : observedIdentity(
+                  processes.find(({ pid }) => pid === entry.pid)!,
+                  entry.pid === 899 ? "stable-start" : "reused-start",
+                ),
           ),
         ),
       runTokens: (entries) => {
         tokenReads.push(entries.map(({ pid }) => pid));
         return Promise.resolve(
-          new Map(
-            entries.map(({ pid }) => [
-              pid,
-              {
-                state: "readable",
-                runId: pid === 900 ? "run-token" : undefined,
-              },
-            ]),
-          ),
+          byPid(entries, ({ pid }) => ({
+            state: "readable",
+            runId: pid === 900 ? "run-token" : undefined,
+          })),
         );
       },
       signalGroup: vi.fn(),
@@ -1075,12 +998,7 @@ describe("capture-local process identity baselines", () => {
         identityReads += 1;
         const identity = identityReads < 3 ? "owned-start" : "reused-start";
         return Promise.resolve(
-          new Map(
-            entries.map((entry) => [
-              entry.pid,
-              observedIdentity(process, identity),
-            ]),
-          ),
+          byPid(entries, () => observedIdentity(process, identity)),
         );
       },
       signalGroup,
@@ -1089,11 +1007,8 @@ describe("capture-local process identity baselines", () => {
     await expect(
       cleanupOwnedProcessGroup(
         {
-          runId: "run-token",
-          leaderPid: 100,
-          processGroupId: 100,
+          ...createOwnership(),
           sweepTokenOwnedProcesses: true,
-          evidenceOwner: new ProcessOwnershipEvidenceOwner(),
           captureBaseline: [{ pid: process.pid, identity: "old-start" }],
         },
         host,
@@ -1147,18 +1062,13 @@ it("retains initially related scope when bounded token retries later move out of
       tokenAttempt += 1;
       tokenReads.push(entries.map(({ pid }) => pid));
       return Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            {
-              state: "unavailable" as const,
-              reason:
-                tokenAttempt === 1
-                  ? "permission denied"
-                  : "platform_binary_environment_withheld",
-            },
-          ]),
-        ),
+        byPid(entries, () => ({
+          state: "unavailable" as const,
+          reason:
+            tokenAttempt === 1
+              ? "permission denied"
+              : "platform_binary_environment_withheld",
+        })),
       );
     },
     signalGroup: vi.fn(),
@@ -1208,31 +1118,24 @@ it("rechecks retained related generations when a later table omits them", async 
     processIdentities: (entries) => {
       const processGroupId = tableRead < 2 ? 919 : 930;
       return Promise.resolve(
-        new Map(
-          entries.map((entry) => [
-            entry.pid,
-            {
-              state: "readable" as const,
-              identity: "generation-920",
-              relation: {
-                state: "observed" as const,
-                parentPid: tableRead < 2 ? 919 : 1,
-                processGroupId,
-              },
-            },
-          ]),
-        ),
+        byPid(entries, () => ({
+          state: "readable" as const,
+          identity: "generation-920",
+          relation: {
+            state: "observed" as const,
+            parentPid: tableRead < 2 ? 919 : 1,
+            processGroupId,
+          },
+        })),
       );
     },
     runTokens: (entries) => {
       tokenReads.push(entries.map(({ pid }) => pid));
       return Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            { state: "unavailable" as const, reason: "permission denied" },
-          ]),
-        ),
+        byPid(entries, () => ({
+          state: "unavailable" as const,
+          reason: "permission denied",
+        })),
       );
     },
     signalGroup: vi.fn(),
@@ -1309,12 +1212,7 @@ it("revalidates identity after the final environment token read", async () => {
     processIdentities: (entries) => {
       const identity = reusedDuringFinalRead ? "reused-start" : "owned-start";
       return Promise.resolve(
-        new Map(
-          entries.map((entry) => [
-            entry.pid,
-            observedIdentity(process, identity),
-          ]),
-        ),
+        byPid(entries, () => observedIdentity(process, identity)),
       );
     },
     signalGroup,
@@ -1323,11 +1221,8 @@ it("revalidates identity after the final environment token read", async () => {
   await expect(
     cleanupOwnedProcessGroup(
       {
-        runId: "run-token",
-        leaderPid: 100,
-        processGroupId: 100,
+        ...createOwnership(),
         sweepTokenOwnedProcesses: true,
-        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
         captureBaseline: [{ pid: process.pid, identity: "old-start" }],
       },
       host,
@@ -1357,24 +1252,19 @@ it("fails closed when candidate PIDs change identity during token reading", asyn
       identityReads += 1;
       const identity = identityReads === 1 ? "new-start" : "reused-start";
       return Promise.resolve(
-        new Map(
-          entries.map((entry) => [
-            entry.pid,
-            observedIdentity(
-              processes.find(({ pid }) => pid === entry.pid)!,
-              identity,
-            ),
-          ]),
+        byPid(entries, (entry) =>
+          observedIdentity(
+            processes.find(({ pid }) => pid === entry.pid)!,
+            identity,
+          ),
         ),
       );
     },
     runTokens: (entries) =>
       Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            { state: "readable", runId: undefined } as const,
-          ]),
+        byPid(
+          entries,
+          () => ({ state: "readable", runId: undefined }) as const,
         ),
       ),
     signalGroup: vi.fn(),
@@ -1411,23 +1301,18 @@ it("uses the launcher's native relation instead of stale process-table fields", 
     environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
     runTokens: (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: "run-token" },
-          ]),
-        ),
+        byPid(members, () => ({
+          state: "readable" as const,
+          runId: "run-token",
+        })),
       ),
     processIdentities: (members) =>
       Promise.resolve(
-        new Map(
-          members.map((member) => [
-            member.pid,
-            observedIdentity(
-              { ...row, parentPid: 1, processGroupId: 100 },
-              "start-100",
-            ),
-          ]),
+        byPid(members, () =>
+          observedIdentity(
+            { ...row, parentPid: 1, processGroupId: 100 },
+            "start-100",
+          ),
         ),
       ),
     signalGroup,
@@ -1509,21 +1394,14 @@ it("refuses to signal when PID identity changes after token validation", async (
       identityReads += 1;
       const identity = identityReads < 3 ? "owned-start" : "reused-start";
       return Promise.resolve(
-        new Map(
-          entries.map((entry) => [
-            entry.pid,
-            observedIdentity(process, identity),
-          ]),
-        ),
+        byPid(entries, () => observedIdentity(process, identity)),
       );
     },
     runTokens: (entries) =>
       Promise.resolve(
-        new Map(
-          entries.map(({ pid }) => [
-            pid,
-            { state: "readable", runId: "run-token" } as const,
-          ]),
+        byPid(
+          entries,
+          () => ({ state: "readable", runId: "run-token" }) as const,
         ),
       ),
     signalGroup,
@@ -1532,11 +1410,8 @@ it("refuses to signal when PID identity changes after token validation", async (
   await expect(
     cleanupOwnedProcessGroup(
       {
-        runId: "run-token",
-        leaderPid: 100,
-        processGroupId: 100,
+        ...createOwnership(),
         sweepTokenOwnedProcesses: true,
-        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
         captureBaseline: [{ pid: process.pid, identity: "old-start" }],
       },
       host,
