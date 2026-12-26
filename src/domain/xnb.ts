@@ -90,8 +90,8 @@ export const parseXnbHeader = (
 };
 
 export interface XnbManifestProblem {
-  readonly kind: "truncated" | "malformed";
   readonly detail: string;
+  readonly requiredBytes: number | null;
 }
 
 export interface XnbManifest {
@@ -105,26 +105,21 @@ export const parseXnbManifest = (bytes: Uint8Array): XnbManifest => {
   const reader = BinaryReader.fromView(bytes, true, XNB_FORMAT);
   let cursor = 0;
   const problem = (
-    kind: XnbManifestProblem["kind"],
     field: string,
     reason: string,
+    requiredBytes: number | null = null,
   ): XnbManifestProblem => ({
-    kind,
     detail: `The ${field} at payload offset ${hex(cursor)} ${reason}.`,
+    requiredBytes,
   });
   const count = (field: string): number | XnbManifestProblem => {
     const decoded = readInt7(bytes, cursor);
     if (!decoded.ok)
-      return problem(
-        decoded.error,
-        field,
-        decoded.error === "truncated"
-          ? "runs past the bytes read"
-          : "is not a 7-bit encoded Int32",
-      );
+      return decoded.error === "truncated"
+        ? problem(field, "runs past the bytes read", bytes.length + 1)
+        : problem(field, "is not a 7-bit encoded Int32");
     const { value, size } = decoded.value;
-    if (value < 0)
-      return problem("malformed", field, `is negative (${String(value)})`);
+    if (value < 0) return problem(field, `is negative (${String(value)})`);
     cursor += size;
     return value;
   };
@@ -147,13 +142,14 @@ export const parseXnbManifest = (bytes: Uint8Array): XnbManifest => {
     const field = `type reader ${String(index)}`;
     const length = count(`${field} name length`);
     if (typeof length !== "number") return stoppedBy(length);
-    if (length + 4 > bytes.length - cursor)
-      return stoppedBy(problem("truncated", field, "runs past the bytes read"));
+    const end = cursor + length + 4;
+    if (end > bytes.length)
+      return stoppedBy(problem(field, "runs past the bytes read", end));
     const name = decodeUtf8PreservingBomOrNull(
       bytes.subarray(cursor, cursor + length),
     );
     if (name === null)
-      return stoppedBy(problem("malformed", `${field} name`, "is not UTF-8"));
+      return stoppedBy(problem(`${field} name`, "is not UTF-8"));
     cursor += length;
     typeReaders.push({ name, version: reader.u32(cursor) | 0 });
     cursor += 4;

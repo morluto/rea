@@ -1,8 +1,13 @@
+import { truncate } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntriesWithCoverage,
+  readArtifactEntries,
+} from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { artifactReaderLimitMaximum } from "../domain/artifactReaderLimits.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { xnbMetadataSchema } from "../domain/formatMetadata/xnbMetadata.js";
 import {
@@ -91,6 +96,19 @@ describe("XNB reader", () => {
       "type reader 2 at payload offset",
     ],
     [
+      "a name longer than a payload the limit also cuts",
+      {
+        declaredReaders: 3,
+        afterReaders: Buffer.concat([
+          Buffer.from([0xa0, 0x8d, 0x06]),
+          Buffer.alloc(70_000),
+        ]),
+      },
+      3,
+      2,
+      "type reader 2 at payload offset",
+    ],
+    [
       "a negative reader count",
       { readers: [], declaredReaders: -1 },
       null,
@@ -161,9 +179,48 @@ describe("XNB reader", () => {
     });
     expect(coverage[0]?.limitations).toEqual([
       expect.stringMatching(
-        /artifact_limits\.xnb\.manifest_bytes \(65536 bytes\).*Select a larger/u,
+        /artifact_limits\.xnb\.manifest_bytes \(65536 bytes\)\. Select a larger value, up to \d+ bytes, to read more of the list\.$/u,
       ),
     ]);
+    const raised = await readArtifactEntries(
+      new XnbArtifactReader(await write(image), undefined, {
+        manifest_bytes: 128 * 1024,
+      }),
+    );
+    expect(raised.metadata?.type_readers).toHaveLength(2);
+    expect(raised.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("does not suggest a limit that no call can select", async () => {
+    const maximum = artifactReaderLimitMaximum(
+      "artifact_limits.xnb.manifest_bytes",
+    );
+    const nameBytes = 0x2000_0000;
+    expect(nameBytes).toBeGreaterThan(maximum);
+    const image = xnb({
+      declaredReaders: 3,
+      afterReaders: Buffer.from([0x80, 0x80, 0x80, 0x80, 0x02]),
+      sizeDelta: nameBytes + 4,
+    });
+    const path = await write(image);
+    await truncate(path, image.length + nameBytes + 4);
+    const reader = new XnbArtifactReader(path);
+    try {
+      const { coverage } = await collectEntriesWithCoverage(reader);
+      expect(coverage[0]).toEqual({
+        status: "unknown",
+        limitations: [
+          expect.stringMatching(
+            new RegExp(
+              `No larger value helps; the maximum is ${String(maximum)} bytes\\.$`,
+              "u",
+            ),
+          ),
+        ],
+      });
+    } finally {
+      await reader.close();
+    }
   });
 
   it("names a declared size that disagrees with the file", async () => {

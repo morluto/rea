@@ -1,5 +1,6 @@
 import {
   DEFAULT_XNB_READER_LIMITS,
+  artifactReaderLimitMaximum,
   type XnbReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import type { XnbMetadata } from "../domain/formatMetadata/xnbMetadata.js";
@@ -9,18 +10,31 @@ import {
   XNB_FORMAT,
   parseXnbHeader,
   parseXnbManifest,
+  type XnbManifestProblem,
 } from "../domain/xnb.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import {
-  artifactParseFailure,
-  artifactReaderLimitFailure,
-} from "../resources/index.js";
+import { artifactParseFailure } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   budgetedPositionalEntries,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+
+const manifestLimitation = (
+  { detail, requiredBytes }: XnbManifestProblem,
+  payloadBytes: number,
+  limit: number,
+): string => {
+  if (requiredBytes === null || requiredBytes > payloadBytes) return detail;
+  const parameter = "artifact_limits.xnb.manifest_bytes";
+  const maximum = artifactReaderLimitMaximum(parameter);
+  const recovery =
+    requiredBytes <= maximum
+      ? `Select a larger value, up to ${String(maximum)} bytes, to read more of the list.`
+      : `No larger value helps; the maximum is ${String(maximum)} bytes.`;
+  return `${detail} The read stopped at ${parameter} (${String(limit)} bytes). ${recovery}`;
+};
 
 export class XnbArtifactReader extends PositionalArtifactReader<XnbMetadata> {
   override readonly format = XNB_FORMAT;
@@ -77,10 +91,11 @@ export class XnbArtifactReader extends PositionalArtifactReader<XnbMetadata> {
         };
         if (parsed.problem !== null)
           limitations.push(
-            parsed.problem.kind === "truncated" &&
-              payloadBytes > this.limits.manifest_bytes
-              ? `${parsed.problem.detail} ${artifactReaderLimitFailure("artifact_limits.xnb.manifest_bytes", this.limits.manifest_bytes, "bytes").message}`
-              : parsed.problem.detail,
+            manifestLimitation(
+              parsed.problem,
+              payloadBytes,
+              this.limits.manifest_bytes,
+            ),
           );
       }
       return budgetedPositionalEntries(
