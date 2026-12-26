@@ -525,9 +525,15 @@ const discoveryAnswer = (
   const mcp = integrationIndex(command, cli.name, "mcp");
   if (mcp >= 0) {
     const subcommand = command[mcp + 1];
-    if (!subcommand)
+    if (!subcommand) {
+      const name = `${cli.name} mcp`;
+      if (flags.has("--schema") && !help)
+        return discoveryFailureAnswer(name, global, invocation, {
+          code: "PARSE_ERROR",
+          message: `--schema requires a subcommand. Use '${name} add --schema' for the registration schema or '${name} --help' for available commands.`,
+        });
       return answer(
-        formatCommandListHelp(`${cli.name} mcp`, {
+        formatCommandListHelp(name, {
           description: MCP_GROUP_DESCRIPTION,
           commands: [...MCP_SUBCOMMANDS].map(([name, { description }]) => ({
             name,
@@ -536,6 +542,7 @@ const discoveryAnswer = (
           globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
         }),
       );
+    }
     return help && subcommand === "doctor"
       ? answer(
           formatCommandHelp(`${cli.name} mcp doctor`, {
