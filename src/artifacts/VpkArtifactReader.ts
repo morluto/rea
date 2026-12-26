@@ -194,7 +194,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
       expansion.admit(
         fileSize,
         this.expandedBytes,
-        terminalFailure === undefined ? "complete" : "partial",
+        terminalFailure === undefined ? "exact" : "lower-bound",
       );
       const limitations = [
         vpkSizeLimitation(header, fileSize),

@@ -2,8 +2,11 @@ import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ElectronApplication } from "playwright-core";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  phaseGate,
+  observeOutcome,
+  settledCause,
+} from "../../tests/support/lifecycleHarness.js";
 
 import {
   electronActiveObservationInputSchema,
@@ -14,6 +17,11 @@ import {
   readFinalApplicationState,
   runElectronActions,
 } from "./PlaywrightElectronActiveActions.js";
+
+const appPaths = {
+  executable_path: "/opt/electron",
+  application_path: "/opt/app/main.js",
+};
 
 const fixtureBrowserWindow = async () => ({
   evaluate: async (read: (window: { id: number }) => unknown) =>
@@ -62,8 +70,7 @@ it("requires observed Electron retention and coverage instead of repairing old r
 
 it("parses window, renderer, and deep-link actions for agents", () => {
   const input = electronActiveObservationInputSchema.parse({
-    executable_path: "/opt/electron",
-    application_path: "/opt/app/main.js",
+    ...appPaths,
     application_root: "/opt/app",
     actions: [
       { step_id: "first-window", kind: "click", selector: "#run" },
@@ -98,8 +105,7 @@ it("parses window, renderer, and deep-link actions for agents", () => {
 
 it("rejects non-absolute deep-link values", () => {
   const result = electronActiveObservationInputSchema.safeParse({
-    executable_path: "/opt/electron",
-    application_path: "/opt/app/main.js",
+    ...appPaths,
     application_root: "/opt/app",
     actions: [
       {
@@ -134,8 +140,7 @@ it("keeps a completed action failure primary when cancellation arrives before it
   const result = await runElectronActions(
     { windows: () => [page], browserWindow: fixtureBrowserWindow } as never,
     electronActiveObservationInputSchema.parse({
-      executable_path: "/opt/electron",
-      application_path: "/opt/app/main.js",
+      ...appPaths,
       actions: [{ step_id: "failed", kind: "click", selector }],
     }),
     { signal: controller.signal },
@@ -161,8 +166,7 @@ it.each(["raw action failure", ""])(
     const result = await runElectronActions(
       { windows: () => [page], browserWindow: fixtureBrowserWindow } as never,
       electronActiveObservationInputSchema.parse({
-        executable_path: "/opt/electron",
-        application_path: "/opt/app/main.js",
+        ...appPaths,
         actions: [{ step_id: "failed", kind: "click", selector: "#selected" }],
       }),
       {},
@@ -269,8 +273,7 @@ it("accepts complete Electron input and observation strings", () => {
 
 it("runs an untargeted deep-link without requiring a BrowserWindow", async () => {
   const input = electronActiveObservationInputSchema.parse({
-    executable_path: "/opt/electron",
-    application_path: "/opt/app/main.js",
+    ...appPaths,
     application_root: "/opt/app",
     actions: [
       {
@@ -308,8 +311,7 @@ it.each(["completed", "cancelled"] as const)(
     vi.useFakeTimers();
     const controller = new AbortController();
     const input = electronActiveObservationInputSchema.parse({
-      executable_path: "/opt/electron",
-      application_path: "/opt/app/main.js",
+      ...appPaths,
       actions: [
         {
           step_id: "settle",
@@ -328,19 +330,17 @@ it.each(["completed", "cancelled"] as const)(
       windows: () => [page],
       browserWindow: fixtureBrowserWindow,
     };
-    const observed = vi.fn();
     const running = runElectronActions(
       application as never,
       input,
       { signal: controller.signal },
       new ArtifactResourceScope(),
-    ).then((value) => {
-      observed();
-      return value;
-    });
+    );
 
     await vi.advanceTimersByTimeAsync(59_999);
-    expect(observed).not.toHaveBeenCalled();
+    expect(await Promise.race([running, Promise.resolve("waiting")])).toBe(
+      "waiting",
+    );
     if (status === "cancelled") controller.abort("stop waiting");
     else await vi.advanceTimersByTimeAsync(1);
     expect((await running).actions[0]).toMatchObject({
@@ -391,8 +391,7 @@ it("records actions after a cancelled action as not executed", async () => {
       browserWindow: fixtureBrowserWindow,
     } as unknown as ElectronApplication,
     electronActiveObservationInputSchema.parse({
-      executable_path: "/opt/electron",
-      application_path: "/opt/app/main.js",
+      ...appPaths,
       application_root: "/opt/app",
       actions: [
         { step_id: "open", kind: "click", selector: "#open" },
@@ -420,22 +419,19 @@ it("bounds a final state read that is still pending after cancellation", async (
   vi.useFakeTimers();
   const controller = new AbortController();
   const application = {
-    evaluate: vi.fn(() => new Promise<never>(() => undefined)),
+    evaluate: () => new Promise<never>(() => undefined),
   } as unknown as ElectronApplication;
 
   const reason = new Error("caller-reason");
 
   const state = readFinalApplicationState(application, controller.signal);
-  const outcome = state.then(
-    () => null,
-    (cause: unknown) => cause,
-  );
+  const outcome = settledCause(state);
   controller.abort(reason);
-  await vi.advanceTimersByTimeAsync(4_000);
+  await vi.advanceTimersByTimeAsync(4_999);
   expect(await Promise.race([outcome, Promise.resolve("pending")])).toBe(
     "pending",
   );
-  await vi.advanceTimersByTimeAsync(1_000);
+  await vi.advanceTimersByTimeAsync(1);
 
   const cause = await outcome;
   expect(cause).toMatchObject({
@@ -454,7 +450,7 @@ it("keeps a final state read failure inside the cancellation grace period primar
   controller.abort(new Error("caller-reason"));
   const failure = new Error("renderer state unavailable");
   const application = {
-    evaluate: vi.fn(() => Promise.reject(failure)),
+    evaluate: () => Promise.reject(failure),
   } as unknown as ElectronApplication;
 
   await expect(
@@ -485,38 +481,25 @@ const finalState = {
   },
 };
 
-const gatedStateApplication = () => {
-  let release = (): void => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const evaluate = () => gate.then(() => finalState);
-  return {
-    application: { evaluate } as unknown as ElectronApplication,
-    release,
-  };
-};
-
 it.each(["before", "during"] as const)(
   "returns final state released in the grace period after cancellation %s the read",
   async (phase) => {
     vi.useFakeTimers();
     const controller = new AbortController();
-    const { application, release } = gatedStateApplication();
+    const gate = phaseGate<void, typeof finalState>();
+    const application = {
+      evaluate: () => gate.hold(),
+    } as unknown as ElectronApplication;
 
     if (phase === "before") controller.abort();
-    const state = readFinalApplicationState(
-      application,
-      controller.signal,
-    ).then(
-      (value) => ({ value }),
-      (error: unknown) => ({ error }),
+    const state = observeOutcome(
+      readFinalApplicationState(application, controller.signal),
     );
+    await gate.reached(state, "application state requested");
     if (phase === "during") controller.abort();
     await vi.advanceTimersByTimeAsync(1_000);
-    release();
-
-    expect(await state).toEqual({ value: finalState });
+    gate.release(finalState);
+    expect(await state).toEqual({ ok: true, value: finalState });
   },
 );
 
@@ -530,20 +513,17 @@ it("observes an operation abandoned by an already-cancelled signal", async () =>
     const controller = new AbortController();
     const reason = new Error("caller-reason");
     controller.abort(reason);
-    let reject = (_cause: Error): void => undefined;
-    const operation = new Promise<never>((_, rejectOperation) => {
-      reject = rejectOperation;
-    });
-
-    const interrupted = runWithExecutionLimits(operation, controller.signal);
-    await expect(interrupted).rejects.toMatchObject({
+    const operation = phaseGate<void, never>();
+    const failure = await settledCause(
+      runWithExecutionLimits(operation.hold(), controller.signal),
+    );
+    expect(failure).toMatchObject({
       _tag: "BrowserObservationError",
       reason: "cancelled",
     });
-    const failure: unknown = await interrupted.catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).cause).toBe(reason);
-    reject(new Error("application closed during cleanup"));
+    operation.reject(new Error("application closed during cleanup"));
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
 
@@ -591,8 +571,7 @@ it.each([
     const outcome = await runElectronActions(
       { windows: () => pages, browserWindow } as unknown as ElectronApplication,
       electronActiveObservationInputSchema.parse({
-        executable_path: "/opt/electron",
-        application_path: "/opt/app/main.js",
+        ...appPaths,
         application_root: "/opt/app",
         actions: [
           {
@@ -628,17 +607,13 @@ it.each([
 it.each(["acquisition", "identity"] as const)(
   "owns a late handle when cancellation interrupts window %s",
   async (phase) => {
-    const started = createDeferred<void>();
-    const finish = createDeferred<void>();
+    const read = phaseGate();
     const controller = new AbortController();
     const page = { locator: vi.fn() };
     const dispose = vi.fn(async () => {});
     const handle = {
       evaluate: async () => {
-        if (phase === "identity") {
-          started.resolve();
-          await finish.promise;
-        }
+        if (phase === "identity") await read.hold();
         return 77;
       },
       dispose,
@@ -646,10 +621,7 @@ it.each(["acquisition", "identity"] as const)(
     const application = {
       windows: () => [page],
       browserWindow: async () => {
-        if (phase === "acquisition") {
-          started.resolve();
-          await finish.promise;
-        }
+        if (phase === "acquisition") await read.hold();
         return handle;
       },
     };
@@ -657,8 +629,7 @@ it.each(["acquisition", "identity"] as const)(
     const running = runElectronActions(
       application as unknown as ElectronApplication,
       electronActiveObservationInputSchema.parse({
-        executable_path: "/opt/electron",
-        application_path: "/opt/app/main.js",
+        ...appPaths,
         application_root: "/opt/app",
         actions: [
           { step_id: "selected", kind: "click", selector: "#selected" },
@@ -668,14 +639,9 @@ it.each(["acquisition", "identity"] as const)(
       resources,
     );
     try {
-      await awaitAcknowledgement(
-        started.promise,
-        running,
-        "selected window read",
-      );
+      await read.reached(running, "selected window read");
       controller.abort(new Error("stop during selected window read"));
-      await Promise.resolve();
-      finish.resolve();
+      read.release();
       const outcome = await running;
       expect(outcome.actions[0]).toMatchObject({
         status: "cancelled",
@@ -687,7 +653,7 @@ it.each(["acquisition", "identity"] as const)(
       await resources.close();
       expect(dispose).toHaveBeenCalledOnce();
     } finally {
-      finish.resolve();
+      read.release();
       try {
         await running;
       } finally {
@@ -715,8 +681,7 @@ it("retains the caller reason when cancellation precedes failed handle disposal"
       browserWindow: async () => ({ evaluate: async () => 99, dispose }),
     } as unknown as ElectronApplication,
     electronActiveObservationInputSchema.parse({
-      executable_path: "/opt/electron",
-      application_path: "/opt/app/main.js",
+      ...appPaths,
       application_root: "/opt/app",
       actions: [{ step_id: "selected", kind: "click", selector: "#selected" }],
     }),
@@ -760,11 +725,11 @@ it("honors caller cancellation before a late Electron action succeeds", async ()
   controller.signal.addEventListener("abort", (event) => {
     event.stopImmediatePropagation();
   });
-  const action = createDeferred<string>();
-  const pending = runWithExecutionLimits(action.promise, controller.signal);
+  const action = phaseGate<void, string>();
+  const pending = runWithExecutionLimits(action.hold(), controller.signal);
   const reason = new Error("stop action");
   controller.abort(reason);
-  action.resolve("late");
+  action.release("late");
   await expect(pending).rejects.toMatchObject({
     reason: "cancelled",
     cause: reason,

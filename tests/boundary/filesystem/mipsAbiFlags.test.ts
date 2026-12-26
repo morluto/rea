@@ -745,6 +745,52 @@ for (const little of [true, false]) {
   }
 }
 
+const debugFileFixture = (flags: number, type: number): Buffer => {
+  const bytes = fixture();
+  const { u16, u32 } = mipsElfWriters(bytes, true);
+  u16(type, 16);
+  u32(flags, 36);
+  u32(0, 68);
+  u32(8, 172);
+  return bytes;
+};
+
+it.each([
+  { name: "a declared o32 executable", flags: 0x70001001, type: 2 },
+  { name: "a legacy executable", flags: 0x50000001, type: 2 },
+  { name: "a shared library", flags: 0x70001007, type: 3 },
+])(
+  "opens the debug file of $name but refuses its analysis",
+  async ({ flags, type }) => {
+    const resolved = await resolveFixture(debugFileFixture(flags, type));
+    assert.equal(resolved.mips.abiFlags, null);
+    expect(resolved.mips.limitations).toEqual([
+      {
+        kind: "unexamined_declarations",
+        message: expect.stringContaining("has no bytes in this file"),
+      },
+    ]);
+    expect(ghidraMipsUnsupportedReason(resolved)).toContain(
+      "the original binary holds them",
+    );
+  },
+);
+
+it("does not take a removed ABI record for an absent one", async () => {
+  const carved = debugFileFixture(0x50000001, 2);
+  carved.writeUInt32LE(carved.length + 1, 32);
+  await refuseFixture(
+    carved,
+    `truncated ELF section header table: declared file range ${carved.length + 1}..${carved.length + 81} exceeds the ${carved.length}-byte file`,
+  );
+  const contradictory = fixture();
+  contradictory.writeUInt32LE(0, 68);
+  await refuseFixture(
+    contradictory,
+    "conflicting MIPS program/section ABI declarations",
+  );
+});
+
 it("still fails closed on carved recordless non-ET_EXEC and fatal ELF framing errors", async () => {
   const rel = legacyFixture(true, 0x50000001, 1);
   rel.writeUInt32LE(rel.length + 1, 32);

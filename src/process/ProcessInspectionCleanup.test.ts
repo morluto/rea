@@ -143,74 +143,56 @@ it.each([
   },
 );
 
-it.each([
-  "descriptor",
-  "mixed batch",
-  "cancelled",
-  "retained Darwin",
-  "Darwin cancellation",
-] as const)(
-  "rethrows the actual known %s inspection fact before mandatory fallback",
-  async (kind) => {
-    const descriptor = await failedInspectionDescriptor();
-    const reason = { caller: "mandatory inspection stopped" };
-    const observations = new Map([
-      [200, { state: "unavailable" as const, reason: "not fully observed" }],
-    ]);
-    const failure =
-      kind === "descriptor"
-        ? descriptor.failure
-        : kind === "mixed batch"
-          ? new ProcessOwnershipIdentityBatchFailure(
-              [
-                { pid: 100, requestIndex: 0, cause: descriptor.failure },
-                {
-                  pid: 200,
-                  requestIndex: 1,
-                  cause: new ProcessOwnershipInspectionCancelled(reason),
-                },
-              ],
-              observations,
-            )
-          : kind === "cancelled"
-            ? new ProcessOwnershipInspectionCancelled(descriptor.failure)
-            : kind === "retained Darwin"
-              ? new DarwinProcessOwnershipInspectionError(
-                  "recorded helper close failed",
-                  {
-                    cleanupOwner: descriptor.failure.owner,
-                    cleanupFailure: new ProviderCleanupError(
-                      "fixture",
-                      [descriptor.path],
-                      { reason: "descriptor close remains denied" },
-                    ),
-                  },
-                )
-              : new DarwinProcessOwnershipInspectionError(
-                  "recorded helper cancelled",
-                  { cancellation: { reason } },
-                );
+it("rethrows known inspection facts by identity and leaves opaque wrappers alone", async () => {
+  const descriptor = await failedInspectionDescriptor();
+  const reason = { caller: "mandatory inspection stopped" };
+  const observations = new Map([
+    [200, { state: "unavailable" as const, reason: "not fully observed" }],
+  ]);
+  const batch = new ProcessOwnershipIdentityBatchFailure(
+    [
+      { pid: 100, requestIndex: 0, cause: descriptor.failure },
+      {
+        pid: 200,
+        requestIndex: 1,
+        cause: new ProcessOwnershipInspectionCancelled(reason),
+      },
+    ],
+    observations,
+  );
+  for (const failure of [
+    descriptor.failure,
+    batch,
+    new ProcessOwnershipInspectionCancelled(descriptor.failure),
+    new DarwinProcessOwnershipInspectionError("recorded helper close failed", {
+      cleanupOwner: descriptor.failure.owner,
+      cleanupFailure: new ProviderCleanupError("fixture", [descriptor.path], {
+        reason: "descriptor close remains denied",
+      }),
+    }),
+    new DarwinProcessOwnershipInspectionError("recorded helper cancelled", {
+      cancellation: { reason },
+    }),
+  ]) {
     let observed: unknown;
     try {
       rethrowProcessInspectionFailure(failure);
     } catch (cause: unknown) {
       observed = cause;
     }
-    expect(observed).toBe(failure);
-    if (failure instanceof ProcessOwnershipIdentityBatchFailure) {
-      expect(failure.observations).toBe(observations);
-      expect(failure.origin).toBe("physical");
-      expect(failure.physicalFailures[0]?.cause).toBe(descriptor.failure);
-      expect(failure.cancellations[0]?.cancellation.reason).toBe(reason);
-    }
-    expect(descriptor.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(observed, failure.message).toBe(failure);
     expect(
       rethrowProcessInspectionFailure(
         new Error("opaque wrapper", { cause: failure }),
       ),
     ).toBeUndefined();
-    descriptor.allow();
-    await descriptor.failure.owner.close();
-    expect(descriptor.handle.fd).toBe(-1);
-  },
-);
+    expect(descriptor.handle.fd).toBeGreaterThanOrEqual(0);
+  }
+  expect(batch.observations).toBe(observations);
+  expect(batch.origin).toBe("physical");
+  expect(batch.physicalFailures[0]?.cause).toBe(descriptor.failure);
+  expect(batch.cancellations[0]?.cancellation.reason).toBe(reason);
+  descriptor.allow();
+  await descriptor.failure.owner.close();
+  expect(descriptor.handle.fd).toBe(-1);
+});

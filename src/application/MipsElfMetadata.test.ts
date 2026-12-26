@@ -134,6 +134,88 @@ for (const little of [false, true])
       },
     );
 
+const abiProgramHeader = (
+  little: boolean,
+  fileSize: number,
+  memorySize: number,
+) => {
+  const bytes = Buffer.alloc(108);
+  const half = (value: number, at: number) =>
+    little ? bytes.writeUInt16LE(value, at) : bytes.writeUInt16BE(value, at);
+  const word = (value: number, at: number) =>
+    little ? bytes.writeUInt32LE(value, at) : bytes.writeUInt32BE(value, at);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, little ? 1 : 2, 1]);
+  half(2, 16);
+  half(8, 18);
+  word(1, 20);
+  word(52, 28);
+  word(0x70001001, 36);
+  half(52, 40);
+  half(32, 42);
+  half(1, 44);
+  half(40, 46);
+  word(0x70000003, 52);
+  word(84, 56);
+  word(fileSize, 68);
+  word(memorySize, 72);
+  bytes.set([0, 0, 32, 2, 1, 1, 0, 5], 84);
+  return bytes;
+};
+
+it.each([false, true])(
+  "keeps ABI flags unknown when a debug file declares the record without its bytes (little=%s)",
+  async (little) => {
+    const byteOrder = little ? "little" : "big";
+    const kept = await readBufferMetadata(
+      abiProgramHeader(little, 24, 24),
+      byteOrder,
+      2,
+    );
+    expect(kept.result).toMatchObject({
+      ok: true,
+      value: { abiFlags: { fpAbi: 5 }, limitations: [] },
+    });
+    const removed = await readBufferMetadata(
+      abiProgramHeader(little, 0, 24),
+      byteOrder,
+      2,
+    );
+    expect(removed.result).toEqual({
+      ok: true,
+      value: {
+        abiFlags: null,
+        gnuAttributes: null,
+        limitations: [
+          {
+            kind: "unexamined_declarations",
+            message: expect.stringContaining("has no bytes in this file"),
+          },
+        ],
+      },
+    });
+    expect(removed.reads).not.toContain(84);
+  },
+);
+
+it.each([
+  [0, 0],
+  [0, 23],
+  [23, 24],
+])(
+  "rejects an ABI record of %i file bytes and %i memory bytes",
+  async (fileSize, memorySize) => {
+    const { result } = await readBufferMetadata(
+      abiProgramHeader(true, fileSize, memorySize),
+      "little",
+      2,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: "unsupported MIPS ABI record size; expected 24 bytes",
+    });
+  },
+);
+
 it.each([false, true])(
   "retains unknown shared-load coverage for compressed relocation declarations (%s)",
   async (compressed) => {

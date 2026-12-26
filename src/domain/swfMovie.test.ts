@@ -991,28 +991,38 @@ it("skips legacy marker pairs on tables and scans only before SWF 8", () => {
   expect(firstImage(data).bytes.equals(payload)).toBe(true);
 });
 
-it("retains the original DefineBits payload if the table is missing or invalid", () => {
+it("distinguishes absent JPEG tables from malformed or repeated tables", () => {
   const { tables, scans } = splitJpeg();
   const raw = sharedPhoto(scans);
   const record = swfTag(6, raw);
+  const valid = swfTag(8, tables);
+  const invalid = swfTag(8, tables.subarray(0, -1));
+  const expectRaw = (
+    conversion: "unsupported" | "malformed",
+    ...tags: Buffer[]
+  ) => {
+    const entry = firstImage(swfMovie(tags));
+    expect(entry.metadata).toMatchObject({
+      tag_code: 6,
+      image_format: null,
+      conversion,
+    });
+    expect(entry.bytes).toEqual(raw);
+  };
+  expectRaw("unsupported", record);
+  expectRaw("unsupported", sprite(7, valid), record);
   for (const tags of [
-    [record],
-    [swfTag(8, tables), record, swfTag(8, tables)],
-    [swfTag(8, tables.subarray(0, -1)), record],
+    [valid, record, valid],
+    [invalid, record, valid],
+    [valid, invalid, record],
+    [invalid, record],
     [swfTag(8, Buffer.from("ffd8ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffdb000300ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffc4000300ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffdbffff00ffd9", "hex")), record],
     [swfTag(8, scans), record],
-  ]) {
-    const entry = firstImage(swfMovie(tags));
-    expect(entry.metadata).toMatchObject({
-      tag_code: 6,
-      image_format: null,
-      conversion: tags.length === 1 ? "unsupported" : "malformed",
-    });
-    expect(entry.bytes.equals(raw)).toBe(true);
-  }
+  ])
+    expectRaw("malformed", ...tags);
 });
 
 it.each([1, 2])(
