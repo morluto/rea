@@ -87,6 +87,20 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
+export const DEFAULT_QT_RESOURCE_READER_LIMITS = {
+  entry_count: 262_144,
+  directory_bytes: 64 * 1024 * 1024,
+  path_bytes: 64 * 1024 * 1024,
+};
+export const qtResourceReaderLimitsSchema = z.strictObject({
+  entry_count: count,
+  directory_bytes: bytes,
+  path_bytes: bytes,
+});
+export type QtResourceReaderLimits = z.output<
+  typeof qtResourceReaderLimitsSchema
+>;
+
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -403,6 +417,18 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Godot directory representation admission; omitted fields use ${JSON.stringify(DEFAULT_GODOT_READER_LIMITS)}. Applies before path allocation and again to retained metadata.`,
     ),
+  qt_rcc: z
+    .strictObject({
+      entry_count:
+        qtResourceReaderLimitsSchema.shape.entry_count.exactOptional(),
+      directory_bytes:
+        qtResourceReaderLimitsSchema.shape.directory_bytes.exactOptional(),
+      path_bytes: qtResourceReaderLimitsSchema.shape.path_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Qt resource admission; omitted fields use ${JSON.stringify(DEFAULT_QT_RESOURCE_READER_LIMITS)}. Directory bytes bound the tree and name tables.`,
+    ),
   android_vbmeta: z
     .strictObject({
       authentication_block_bytes:
@@ -635,6 +661,7 @@ const readerLimitGroups = {
   dotnet_bundle: dotnetBundleReaderLimitsSchema,
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
+  qt_rcc: qtResourceReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
@@ -711,6 +738,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.node_sea,
   },
   godot: { ...DEFAULT_GODOT_READER_LIMITS, ...selected?.godot },
+  qt_rcc: { ...DEFAULT_QT_RESOURCE_READER_LIMITS, ...selected?.qt_rcc },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
     ...selected?.android_vbmeta,

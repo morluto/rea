@@ -29,6 +29,36 @@ export const godotPckEntryMetadataSchema = z.strictObject({
   md5_status: z.enum(["declared", "all-zero"]),
 });
 
+export const qtResourceMetadataSchema = z.strictObject({
+  kind: z.literal("qt-rcc"),
+  embedded: z.boolean(),
+  format_version: uint32.nullable(),
+  flags: uint32.nullable(),
+  collections: z.array(
+    z.strictObject({
+      node_bytes: z.union([z.literal(14), z.literal(22)]),
+      tree_offset: offset,
+      names_offset: offset,
+      data_offset: offset.nullable(),
+      file_count: offset,
+      directory_count: offset,
+    }),
+  ),
+});
+export type QtResourceMetadata = z.infer<typeof qtResourceMetadataSchema>;
+
+export const qtResourceEntryMetadataSchema = z.strictObject({
+  kind: z.literal("qt-rcc-entry"),
+  collection: offset,
+  compression: z.enum(["none", "zlib", "zstd"]),
+  language: uint16,
+  territory: uint16,
+  modified_ms: offset.nullable(),
+});
+export type QtResourceEntryMetadata = z.infer<
+  typeof qtResourceEntryMetadataSchema
+>;
+
 export const unityFsMetadataSchema = z.strictObject({
   kind: z.literal("unityfs"),
   signature: z.string(),

@@ -42,6 +42,8 @@ import {
   dotnetBundleEntryMetadataSchema,
   godotPckEntryMetadataSchema,
   godotPckMetadataSchema,
+  qtResourceEntryMetadataSchema,
+  qtResourceMetadataSchema,
   nodeSeaEntryMetadataSchema,
   nodeSeaMetadataSchema,
   pyInstallerEntryMetadataSchema,
@@ -159,6 +161,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jvmClassMetadataSchema,
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
+  qtResourceMetadataSchema,
+  qtResourceEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
   jimageMetadataSchema,
@@ -310,6 +314,9 @@ const declarationsByKind: {
 } = {
   "jvm-class":
     "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
+  "qt-rcc":
+    "Table offsets and counts are layout; the listed files carry the content.",
+  "qt-rcc-entry": declaredFields("language", "territory"),
   "godot-pck":
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
