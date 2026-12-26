@@ -242,6 +242,8 @@
 
 - Raise the default `javascript.member_mutation_alias_states` from 524,288 to 1,048,576, so large bundles such as Bitwarden desktop's 5 MB `main.js` are analyzed without changing a setting. [#7253](https://github.com/morluto/rea/issues/7253).
 
+- Complete Fish filenames starting with a dash after `--`, including names with spaces and directories. [#25073](https://github.com/morluto/rea/pull/25073).
+
 - Restore Fish filename completion when REA has no matching completion suggestion. [#23986](https://github.com/morluto/rea/issues/23986).
 
 - Restore Nushell filename completion when REA has no matching completion suggestion. [#24082](https://github.com/morluto/rea/issues/24082).

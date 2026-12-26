@@ -149,12 +149,12 @@ const fishCompletionScript = (name: string): string => {
   return `function _incur_complete_${id}
     set -l token (commandline --current-token)
     set -l candidates (COMPLETE=fish _COMPLETE_FISH_FILE_FALLBACK=1 ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
-    if set -q candidates[1]; and test "$candidates[1]" = '${FILE_FALLBACK_MARKER}'
-        __fish_complete_path "$token"
-    else if set -q candidates[1]
+    if set -q candidates[1]; and test "$candidates[1]" != '${FILE_FALLBACK_MARKER}'
         printf '%s\\n' $candidates
-    else if not string match --quiet -- '-*' "$token"
+    else if test -n "$token"; and not string match --quiet -- '-*' "$token"
         __fish_complete_path "$token"
+    else if set -q candidates[1]; or test -z "$token"
+        __fish_complete_path "./$token" | string replace -r '^[.]/' ''
     end
 end
 complete --keep-order --exclusive --command ${name} --arguments '(_incur_complete_${id})'`;

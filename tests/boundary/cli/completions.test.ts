@@ -792,6 +792,9 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       "yaml-backup",
       "inspect-byte-entropy-draft",
       "--nonexistent-file.txt",
+      "--nonexistent second.txt",
+      "--nonexistent-dir/example",
+      "--help",
     ])
       await workspace.write(path, "fixture");
     const result = await processes.run(
@@ -809,6 +812,7 @@ printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
 printf 'unmatched=%s\n' (complete -C 'rea inspect-byte-entropy --nonexistent')
 printf 'value=%s\n' (complete -C 'rea instructions --procedure -- --nonexistent')
 printf 'terminated=%s\n' (complete -C 'rea inspect-byte-entropy -- --nonexistent')
+printf 'empty=%s\n' (complete -C 'rea inspect-byte-entropy -- ' | string match -- '--help')
 complete -C 'rea inspect-byte-ent'
 `,
       ],
@@ -830,6 +834,9 @@ complete -C 'rea inspect-byte-ent'
     expect(result.stdout).toContain("unmatched=\n");
     expect(result.stdout).toContain("value=\n");
     expect(result.stdout).toContain("terminated=--nonexistent-file.txt\n");
+    expect(result.stdout).toContain("terminated=--nonexistent second.txt\n");
+    expect(result.stdout).toContain("terminated=--nonexistent-dir/\n");
+    expect(result.stdout).toContain("empty=--help\n");
     expect(result.stdout).toContain("inspect-byte-entropy\t");
     expect(result.stdout).not.toContain("yaml-backup");
     expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
