@@ -8,6 +8,7 @@ import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
+  browserTargetIdSchema,
 } from "./browserObservation.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 import { cdpResourceColumnSchema } from "./cdpObservationSchemas.js";
@@ -18,7 +19,7 @@ export const discoverWebMcpToolsInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
   discovery_timeout_ms: browserDiscoveryTimeoutSchema,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   observation_ms: z.int().min(0).default(100),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 });

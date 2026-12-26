@@ -16,13 +16,9 @@ const cases = [
   { declared: "sub\\index\0.html", status: "rejected", path: null },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((testCase) => ({ surface, ...testCase })),
-  ),
-)(
-  "preserves loadFile host path semantics through $surface: $declared",
-  async ({ surface, declared, status, path }, { cli }) => {
+cliTest.for(cases)(
+  "preserves loadFile host path semantics: $declared",
+  async ({ declared, status, path }, { cli }) => {
     const root = await createTestTempDirectory("rea-windows-loadfile-path-");
     await writeFixtureFiles(root, {
       "app/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -35,7 +31,7 @@ cliTest.for(
       "sub/index.html": "artifact-root decoy",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );

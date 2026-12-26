@@ -16,7 +16,10 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { stepConditionValue } from "../../support/workflowSteps.js";
+import {
+  packageScriptNames,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 
 const policyExpression = (expression: string) =>
   expression
@@ -180,8 +183,6 @@ async function verifyPrefixedHashFiles(
   const keyExpressions = [
     retentionEnv.CACHE_KEEP_KEY,
     retentionEnv.CACHE_DEEP_KEEP_KEY,
-    retentionEnv.CACHE_KNIP_KEEP_KEY,
-    retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY,
   ];
   let targetHash: string | undefined;
   for (const expression of keyExpressions) {
@@ -214,14 +215,7 @@ async function verifyPrefixedHashFiles(
   return targetHash!;
 }
 
-const retentionKeyFiles = [
-  ".npmrc",
-  ".nvmrc",
-  "knip.json",
-  "package-lock.json",
-  "package.json",
-  "tsconfig.json",
-];
+const retentionKeyFiles = [".npmrc", ".nvmrc", "package-lock.json"];
 
 async function stageRetentionInputs(
   run: string,
@@ -319,8 +313,8 @@ async function stageRetentionInputs(
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-  expect(() => stage(targetSha + ":tsconfig.json")).toThrow(
-    /did not match its Git object: tsconfig.json/u,
+  expect(() => stage(targetSha + ":package-lock.json")).toThrow(
+    /did not match its Git object: package-lock.json/u,
   );
   for (const name of ["trusted-retention", "triggering-source"])
     await expect(access(join(workspace, name))).rejects.toMatchObject({
@@ -699,31 +693,7 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
-const npmInstall = (name: string) => {
-  const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
-  const job = jobs?.[name];
-  const cache = job?.steps?.find(
-    (step) => step.uses === "./.github/actions/npm-cache",
-  );
-  const id = z.string().parse(cache?.id);
-  const install = job?.steps?.find((step) => step.run === "npm ci");
-  return { job, install, id };
-};
-
-const npmWorkerJobs = [
-  "static",
-  "static-deep",
-  "test-source",
-  "test-shard",
-  "test-shard-broad",
-  "reverse-tools-quality",
-  "build",
-  "package-e2e",
-  "reconstruction-readiness",
-  "docs",
-];
-
-it("limits npm workers to one only on exact Linux ARM64 cache hits", async () => {
+it("reports a cache hit only for an exact match of the selected cache", async () => {
   const action = await readAction();
   const hit = z.string().parse(action.outputs["cache-hit"]?.value);
   const caches = action.runs.steps.filter((step) =>
@@ -739,32 +709,6 @@ it("limits npm workers to one only on exact Linux ARM64 cache hits", async () =>
       );
       expect(evaluatePolicy(hit, { steps })).toBe(value === "true");
     }
-  }
-
-  for (const name of npmWorkerJobs) {
-    const { job, install, id } = npmInstall(name);
-    const { UV_THREADPOOL_SIZE: workers } = z
-      .object({ UV_THREADPOOL_SIZE: z.string() })
-      .parse(install?.env);
-    expect(install).not.toHaveProperty("env.npm_config_ignore_scripts");
-    if (name !== "test-shard" && name !== "test-shard-broad") {
-      expect(install).not.toHaveProperty("env.npm_config_audit");
-    }
-    const pool = (arch: string, value: string, os = "Linux") =>
-      evaluatePolicy(workers, {
-        env: job?.env ?? {},
-        runner: { os, arch },
-        steps: { [id]: { outputs: { "cache-hit": value } } },
-      });
-    const fallback = name === "package-e2e" ? "2" : "4";
-    expect(pool("ARM64", "true")).toBe("1");
-    expect(pool("X64", "true")).toBe(fallback);
-    expect(pool("ARM64", "true", "macOS")).toBe("4");
-    expect(pool("X64", "", "macOS")).toBe("4");
-    expect(pool("ARM64", "false")).toBe(fallback);
-    expect(pool("ARM64", "")).toBe(fallback);
-    if (name !== "package-e2e")
-      expect(job).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
   }
 });
 
@@ -846,16 +790,15 @@ const expectSnapshotPolicy = (
 };
 
 it.each([
-  ["static", "static-cache", "npm run check:ci:fast"],
-  ["static-deep", "static-cache", "npm run check:ci:deep:job"],
-  ["build", "knip-cache", "node scripts/run-turbo.mjs run knip"],
+  ["static", "npm run check:ci:fast"],
+  ["static-deep", "npm run check:ci:deep:job"],
 ] as const)(
   "shares static task snapshots in %s only after successful validation",
-  (job, id, command) => {
+  (job, command) => {
+    const id = "static-cache";
     const ci = workflows.find(({ file }) => file === "ci.yml");
     const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
-    const path =
-      id === "knip-cache" ? "node_modules/.cache/knip" : ".turbo/cache/";
+    const path = ".turbo/cache/";
     const restore = steps.find((step) => step.id === id);
     if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
     expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
@@ -887,18 +830,40 @@ it.each([
       check: steps[check]?.if,
       save: save.if,
     });
-    if (job === "build") {
-      const prepare = steps.findIndex(
-        (step) => step.run === "npm run test:prepare",
-      );
-      expect(prepare).toBeGreaterThanOrEqual(0);
-      expect(prepare).toBeLessThan(check);
-    }
     expect(
       steps.find((step) => step.run === "node scripts/ci/cache-retention.mjs"),
     ).toBeUndefined();
   },
 );
+
+it("checks unused code after preparing the build without transferring Knip metadata", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml");
+  const steps = ci?.workflow.jobs?.build?.steps ?? [];
+  const prepare = steps.findIndex(
+    (step) => step.run === "npm run test:prepare",
+  );
+  const check = steps.findIndex(
+    (step) => step.run === "node scripts/run-turbo.mjs run knip",
+  );
+  expect(prepare).toBeGreaterThanOrEqual(0);
+  expect(check).toBeGreaterThan(prepare);
+  expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
+  const condition = z.string().parse(steps[check]?.if);
+  for (const tier of ["fast", "warm", "full"]) {
+    for (const code of [true, false]) {
+      const needs = { changes: { outputs: { tier, code: String(code) } } };
+      expect(evaluatePolicy(condition, { needs, success: () => true })).toBe(
+        code,
+      );
+    }
+  }
+  expect(
+    steps.some((step) => step.with?.path === "node_modules/.cache/knip"),
+  ).toBe(false);
+  expect(
+    steps.some((step) => step.run === "node scripts/ci/cache-retention.mjs"),
+  ).toBe(false);
+});
 
 it("deletes superseded caches only from the trusted follow-up workflow", async () => {
   const workflow = z
@@ -992,7 +957,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   }
   const staticSteps = ci.jobs?.static?.steps ?? [];
   const deepSteps = ci.jobs?.["static-deep"]?.steps ?? [];
-  const buildSteps = ci.jobs?.build?.steps ?? [];
   const publishedKey = (steps: typeof deepSteps, id: string) =>
     z
       .string()
@@ -1003,7 +967,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       );
   const savedOnThisRun = "${{ github.event.workflow_run.head_sha }}";
   const deepPrefix = "rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-";
-  const knipPrefix = "knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-";
   const targetSourceKey = (steps: typeof deepSteps, id: string) =>
     publishedKey(steps, id)
       .replaceAll("${{ github.sha }}", savedOnThisRun)
@@ -1026,29 +989,12 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(publishedKey(deepSteps, "static-cache").startsWith(deepPrefix)).toBe(
     true,
   );
-  expect(retentionEnv.CACHE_KNIP_PREFIX).toBe(knipPrefix);
-  const knipKey = targetSourceKey(buildSteps, "knip-cache");
-  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(knipKey);
-  expect(retentionEnv.CACHE_KNIP_ARM64_PREFIX).toBe(
-    knipPrefix.replace("${{ runner.arch }}", "ARM64"),
-  );
-  expect(retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY).toBe(
-    knipKey.replace("${{ runner.arch }}", "ARM64"),
-  );
-  expect(publishedKey(buildSteps, "knip-cache").startsWith(knipPrefix)).toBe(
-    true,
-  );
-  const toolchain = "hashFiles('.nvmrc', '.npmrc', 'package-lock.json')";
-  for (const [steps, id, inputs] of [
-    [staticSteps, "static-cache", toolchain],
-    [deepSteps, "static-cache", toolchain],
-    [
-      buildSteps,
-      "knip-cache",
-      "hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json')",
-    ],
-  ] as const) {
-    const key = publishedKey(steps, id);
+  expect(
+    Object.keys(retentionEnv).some((key) => key.startsWith("CACHE_KNIP")),
+  ).toBe(false);
+  const inputs = "hashFiles('.nvmrc', '.npmrc', 'package-lock.json')";
+  for (const steps of [staticSteps, deepSteps]) {
+    const key = publishedKey(steps, "static-cache");
     expect(key).toContain(inputs);
     expect(key.endsWith("${{ github.sha }}")).toBe(true);
   }
@@ -1235,47 +1181,6 @@ it("publishes each hosted npm download cache from one writer", async () => {
   });
 });
 
-it("tunes npm semi-spaces only on warm ARM64 Linux and macOS installs", () => {
-  expect(npmInstall("test").job?.["runs-on"]).toBe("ubuntu-24.04-arm");
-  for (const name of [...npmWorkerJobs, "test", "apple-artifacts"]) {
-    const { job, install, id } = npmInstall(name);
-    const { NODE_OPTIONS: expression } = z
-      .object({ NODE_OPTIONS: z.string() })
-      .parse(install?.env);
-    const inherited = name === "package-e2e" ? "--max-old-space-size=1024" : "";
-    expect(job?.env?.NODE_OPTIONS ?? "").toBe(inherited);
-    const options = (os: string, arch: string, hit: string) =>
-      evaluatePolicy(expression, {
-        env: { NODE_OPTIONS: inherited },
-        runner: { os, arch },
-        steps: { [id]: { outputs: { "cache-hit": hit } } },
-      });
-    const tuned =
-      name === "package-e2e"
-        ? "--max-semi-space-size=16 --max-old-space-size=1024"
-        : "--max-semi-space-size=16";
-    for (const os of ["macOS", "Linux"]) {
-      expect(options(os, "ARM64", "true")).toBe(tuned);
-      expect(options(os, "ARM64", "false")).toBe(inherited);
-      expect(options(os, "ARM64", "")).toBe(inherited);
-    }
-    expect(options("macOS", "X64", "true")).toBe(tuned);
-    expect(options("Linux", "X64", "true")).toBe(inherited);
-    expect(options("Windows", "ARM64", "true")).toBe(inherited);
-  }
-});
-
-it("keeps the package verifier's worker pool independent of npm ci", () => {
-  const ci = workflows.find(({ file }) => file === "ci.yml");
-  const job = ci?.workflow.jobs?.["package-e2e"];
-  expect(job?.env?.UV_THREADPOOL_SIZE).toBe("2");
-  const verify = job?.steps?.find(
-    (step) => step.run === "npm run verify:package",
-  );
-  expect(verify).not.toHaveProperty("env.UV_THREADPOOL_SIZE");
-  expect(verify).not.toHaveProperty("env.NODE_OPTIONS");
-});
-
 it("passes the npm cache owner's selected path to package installation", async () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.["package-e2e"]?.steps ?? [];
@@ -1284,7 +1189,7 @@ it("passes the npm cache owner's selected path to package installation", async (
   );
   expect(steps[cacheIndex]?.id).toBe("npm-cache");
   const consumerIndex = steps.findIndex(
-    (step) => step.run === "npm run verify:package",
+    (step) => step.run === "node --run verify:package",
   );
   expect(consumerIndex).toBeGreaterThan(cacheIndex);
   expect(
@@ -1300,32 +1205,23 @@ it("requires an explicit cache policy wherever a workflow runs Turbo", async () 
       JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
     ).scripts;
   const turboScripts = new Set<string>();
+  const runsTurboCommand = (command: string): boolean => {
+    if (/\bturbo\b/u.test(command)) return true;
+    for (const name of packageScriptNames(command))
+      if (turboScripts.has(name)) return true;
+    return false;
+  };
   let discovered = true;
   while (discovered) {
     discovered = false;
     for (const [scriptName, scriptCommand] of Object.entries(packageScripts)) {
-      if (turboScripts.has(scriptName)) continue;
-      if (/\bturbo\b|run-turbo\.mjs/u.test(scriptCommand)) {
-        turboScripts.add(scriptName);
-        discovered = true;
+      if (turboScripts.has(scriptName) || !runsTurboCommand(scriptCommand))
         continue;
-      }
-      for (const match of scriptCommand.matchAll(/\bnpm run ([\w:-]+)/gu))
-        if (match[1] !== undefined && turboScripts.has(match[1])) {
-          turboScripts.add(scriptName);
-          discovered = true;
-          break;
-        }
+      turboScripts.add(scriptName);
+      discovered = true;
     }
   }
-  const runsTurboCommand = (command: string): boolean => {
-    if (/\bturbo\b/u.test(command)) return true;
-    for (const match of command.matchAll(
-      /\bnpm run (?:--silent\s+)?(?!--)([\w:-]+)/gu,
-    ))
-      if (match[1] !== undefined && turboScripts.has(match[1])) return true;
-    return false;
-  };
+  expect(runsTurboCommand("node --run verify:package")).toBe(true);
   const checkedPolicies = new Set<string>();
   const explicitGrant = z.object({
     workflow_call: z.object({

@@ -8,8 +8,9 @@ export const COMPLETENESS_ENUM_MARKERS = [
   "domain-vocabulary",
 ];
 
+const hasCompleteLiteral = (text) => text.includes('"complete"');
 const isCompletenessVocabulary = ([, literals]) =>
-  literals.includes('"complete"') && !literals.includes('"summary"');
+  hasCompleteLiteral(literals) && !literals.includes('"summary"');
 
 /**
  * @param {string} content source with comments blanked (`blankComments`)
@@ -17,6 +18,7 @@ const isCompletenessVocabulary = ([, literals]) =>
  *   for reason markers
  */
 export const localCompletenessEnumCount = (content, file) => {
+  if (!hasCompleteLiteral(content)) return 0;
   const matches = [...content.matchAll(zodEnumLiterals)].filter(
     isCompletenessVocabulary,
   );

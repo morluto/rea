@@ -277,6 +277,11 @@ export const analysisErrorRemediationAction = (
     return "Wait for the file to become available or select a readable copy, then retry.";
   if (
     error instanceof BinaryTargetError &&
+    error.constraint === "debug_companion_rejected"
+  )
+    return "Correct dsym_path so it names a .dSYM bundle whose DWARF member carries the target image's LC_UUID, or omit dsym_path to analyze without debug types.";
+  if (
+    error instanceof BinaryTargetError &&
     error.constraint === "file_format_rejected"
   )
     return "Review the reported file-format reason and select a supported, well-formed target.";
@@ -305,10 +310,7 @@ export const analysisErrorRemediationAction = (
       return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.conformsToInputContract && error.remediationAction !== undefined)
       return error.remediationAction;
-    const mistakeRemediation = knownArgumentMistakeRemediation(
-      error.operation,
-      error.issues,
-    );
+    const mistakeRemediation = knownArgumentMistakeRemediation(error.issues);
     const baseAction =
       error.remediationAction ??
       renderInputSchemaRemediation(error.operation, MCP_INPUT_SCHEMA_SPELLING);
@@ -720,6 +722,8 @@ const presentedRelatedInputs = (
           "vector_table_address",
         ],
       };
+    if (error.constraint === "debug_companion_rejected")
+      return { parameters: ["dsym_path"] };
     if (error.constraint === "wasm_requires_static_inspection")
       return { operations: ["inspect_wasm_artifact"] };
   }

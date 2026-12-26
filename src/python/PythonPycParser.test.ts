@@ -263,6 +263,29 @@ it("rejects truncated marshal without partial success", () => {
   );
 });
 
+it("requires partial pyc coverage exactly when trailing bytes remain", () => {
+  const report = parse(
+    Buffer.concat([pythonPycFixture("py311"), Buffer.from([0])]),
+  );
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    trailing_bytes: 1,
+  });
+  expect(pythonPycSchema.safeParse(report).success).toBe(true);
+  const { trailing_bytes: trailingBytes, ...withoutTrailingBytes } =
+    report.coverage;
+  expect(trailingBytes).toBe(1);
+  for (const coverage of [
+    withoutTrailingBytes,
+    { ...report.coverage, status: "complete" },
+    { ...report.coverage, trailing_bytes: 0 },
+    { ...report.coverage, objects: report.coverage.marshal_bytes },
+  ])
+    expect(pythonPycSchema.safeParse({ ...report, coverage }).success).toBe(
+      false,
+    );
+});
+
 it.each([
   { type: 0x67, message: "Marshal stream ended inside a float." },
   { type: 0x49, message: "Marshal stream ended inside a 64-bit integer." },

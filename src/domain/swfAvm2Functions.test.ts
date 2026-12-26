@@ -193,3 +193,17 @@ it("guards operand temporaries and charges them before emitting the update", () 
   });
   expect(direct(code, "fn", 25)).toEqual({ status: "limited", offset: 3 });
 });
+
+it("keeps a constructed argument across register updates", () => {
+  expect(
+    infer([0xd1, 0xd2, 0x75, 0x2a, 0x93, 0x75, 0xd6, 0x42, 1, 0x48]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "var operand3_0 = trace;",
+      "var saved3 = Number(hello);",
+      "hello = Number((Number(saved3) - 1));",
+      "return new (operand3_0)(saved3);",
+    ].join("\n"),
+  });
+});

@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { TYPESCRIPT_IMPORT_DEFAULT } from "../../../../src/domain/javascript/javascriptModuleInterop.fixture.js";
 import { analyzeJavaScriptApplication } from "../../../support/javascriptApplicationScope.js";
 
 it.each([
@@ -66,5 +67,36 @@ it.each([
         }),
       }),
     );
+  },
+);
+
+it.each([false, true])(
+  "uses the conversion-time builtin marker in export relationships (marked=%s)",
+  async (marked) => {
+    const root = await createTestTempDirectory("rea-js-module-provenance-");
+    await writeFile(
+      join(root, "app.cjs"),
+      `${TYPESCRIPT_IMPORT_DEFAULT}
+       ${marked ? 'require("child_process").__esModule = true;' : ""}
+       const cp = __importDefault(require("child_process"));
+       const saved = cp.default;
+       module.exports = saved;`,
+    );
+    const result = await analyzeJavaScriptApplication({
+      input_path: root,
+      format: "directory",
+    });
+    if (!result.ok) throw result.error;
+    const analysis = javascriptApplicationAnalysisResultSchema.parse(
+      result.value.normalized_result,
+    );
+    expect(
+      analysis.graph.edges.filter(
+        ({ relation, properties }) =>
+          relation === "imports" &&
+          properties.module_link_kind === "commonjs-export" &&
+          properties.specifier === "child_process",
+      ),
+    ).toHaveLength(marked ? 0 : 1);
   },
 );

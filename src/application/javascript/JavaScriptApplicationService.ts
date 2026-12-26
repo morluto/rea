@@ -15,6 +15,7 @@ import {
   translateArtifactFailure,
 } from "../../resources/index.js";
 import {
+  admitSealedOwnedJavaScriptApplicationResultSteps,
   analyzeJavaScriptApplicationInputSchema,
   type JavaScriptApplicationAnalysisResult,
   parseOwnedJavaScriptApplicationAnalysisSteps,
@@ -145,6 +146,10 @@ export const analyzeJavaScriptApplicationValidated = async (
       result,
       options.signal,
       options.progress,
+    );
+    await completeJavaScriptAnalysisSteps(
+      admitSealedOwnedJavaScriptApplicationResultSteps(result),
+      options.signal,
     );
     await checkpointJavaScriptAnalysis(options.signal);
     await options.progress?.report({

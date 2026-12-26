@@ -25,7 +25,10 @@ import {
   parseGeminiMcpPolicy,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
-import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
+import {
+  clientConfigurationRecordSchema,
+  clientConfigurationValuesEqual,
+} from "./ClientConfigurationValues.js";
 import {
   launchedRegistrationEntry,
   readConfigurationFile,
@@ -37,6 +40,7 @@ import { readJunieLocationBlock } from "./JunieClientSettings.js";
 import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
 import { readVibeMcpPolicyBlock } from "./VibeClientSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
 const folderTrustSchema = z
@@ -130,6 +134,24 @@ const workspaceTrusted = async (
     }
   }
   return ok(trusted);
+};
+
+const serverDisabled = async (
+  path: string,
+  resources?: ArtifactResourceScope,
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
+  const text = await readConfigurationText(path, resources);
+  if (!text.ok) return text;
+  if (text.value === undefined) return ok(false);
+  try {
+    const servers = clientConfigurationRecordSchema.parse(
+      JSON.parse(text.value),
+    );
+    const state = servers[PRODUCT_IDENTITY.mcpServerKey];
+    return ok(isRecord(state) && !(state.enabled ?? true));
+  } catch (cause: unknown) {
+    return err(sourceFailure(path, cause));
+  }
 };
 
 export const readClientPolicyBlock = async (
@@ -264,6 +286,16 @@ export const readClientPolicyBlock = async (
   if (policy !== undefined)
     return ok(
       `${policy} Settings sources: ${sources.map(({ path }) => path).join(", ")}.`,
+    );
+  const enablementPath = resolve(
+    dirname(client.configPath),
+    "mcp-server-enablement.json",
+  );
+  const disabled = await serverDisabled(enablementPath, resources);
+  if (!disabled.ok) return disabled;
+  if (disabled.value)
+    return ok(
+      `Gemini keeps the ${PRODUCT_IDENTITY.mcpServerKey} server disabled in ${enablementPath}. Run \`gemini mcp enable ${PRODUCT_IDENTITY.mcpServerKey}\`, or remove its entry from that file if Gemini reports that the server was not found. Then rerun setup.`,
     );
   const override = higher.findLast(({ document }) =>
     Object.hasOwn(document.servers, PRODUCT_IDENTITY.mcpServerKey),

@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -82,12 +83,15 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
+import { ErofsArtifactReader } from "./ErofsArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
+import { JimageArtifactReader } from "./JimageArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
@@ -224,15 +228,13 @@ const zipDescriptor = (id: ZipPackageFormat) =>
     id,
     ZIP_FAMILY_CAPABILITIES,
     (path, options) =>
-      new ZipArtifactReader(
-        path,
-        id,
-        undefined,
-        sourceOf(options),
-        options.readerLimits?.expanded_bytes,
-        options.readerLimits?.zip.member_count,
-        options.integrity,
-      ),
+      new ZipArtifactReader(path, id, {
+        admitted: sourceOf(options),
+        expandedBytes: options.readerLimits?.expanded_bytes,
+        memberCount: options.readerLimits?.zip.member_count,
+        integrity: options.integrity,
+        memberNames: id === "zip" ? "windows-folders" : "recorded",
+      }),
   );
 
 function described<Id extends ArtifactFormatId>(
@@ -472,6 +474,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  jimage: container("jimage", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "jimage inventory lists module resources with their stored bytes. The /modules and /packages lookup records are counted, not listed, and no class from the image is loaded or decompiled.",
+    createReader: (path, options) =>
+      new JimageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.jimage,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   ar: container("ar", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -530,6 +544,17 @@ const NON_ZIP_FORMATS = {
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, the declared icon/title banner, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "anvil-region": container("anvil-region", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Anvil region inventory reads the chunk location and timestamp tables and lists each chunk's stored payload with its declared compression type. Payloads are not decompressed, NBT is not decoded, and external .mcc files are not opened.",
+    createReader: (path, options) =>
+      new AnvilRegionArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
@@ -655,7 +680,11 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
-      new UbiImageArtifactReader(path, sourceOf(options)),
+      new UbiImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ubi_image,
+      ),
   }),
   romfs: container("romfs", {
     roleContainer: true,
@@ -668,6 +697,30 @@ const NON_ZIP_FORMATS = {
       new RomfsArtifactReader(
         path,
         sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  ext4: container("ext4", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "ext4 inventory lists the files, directories and symbolic links that the directory tree reaches. Deleted files, the journal, extended attributes such as SELinux labels, and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new Ext4ArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ext4,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  erofs: container("erofs", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "EROFS inventory lists the files, directories and symbolic links that the directory tree reaches. Extended attributes such as SELinux labels and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new ErofsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.erofs,
         options.readerLimits?.expanded_bytes,
       ),
   }),
@@ -727,6 +780,16 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
   }),
+  nettrace: described("nettrace", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
+  }),
+  "windows-minidump": described("windows-minidump", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "windows-minidump", sourceOf(options)),
+  }),
   sqlite: described("sqlite", {
     ...headerOnly,
     createReader: (path, options) =>
@@ -738,6 +801,7 @@ const NON_ZIP_FORMATS = {
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
   "python-pyc": described("python-pyc", plain),
+  "delphi-map": described("delphi-map", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", {
     ...headerOnly,

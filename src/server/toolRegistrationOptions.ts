@@ -15,10 +15,7 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "../contracts/toolSchemaMetadata.js";
-import {
-  canReferenceInlineEvidence,
-  markEvidenceInput,
-} from "./evidenceInputRegistration.js";
+import { registerToolInput } from "./evidenceInputRegistration.js";
 
 export const toolRegistrationOptions = <Contract extends ToolContract>(
   contract: Contract,
@@ -52,9 +49,7 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
       contract.description,
       contract.availability,
     ),
-    inputSchema: evidenceInputs.hasEvidenceReferenceAlternative
-      ? markEvidenceInput(inputSchema)
-      : inputSchema,
+    inputSchema: registerToolInput(inputSchema, contract.inputSchema),
     outputSchema: toolOutputSchemaWithMetadata(contract),
     annotations: contract.annotations,
     ...(family === undefined
@@ -78,8 +73,6 @@ export const applicationToolRegistrationOptions = <
   };
   return {
     ...registration,
-    inputSchema: canReferenceInlineEvidence(registration.inputSchema)
-      ? markEvidenceInput(inputSchema)
-      : inputSchema,
+    inputSchema: registerToolInput(inputSchema, contract.inputSchema),
   };
 };

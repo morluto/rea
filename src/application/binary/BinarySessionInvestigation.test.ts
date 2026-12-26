@@ -696,14 +696,16 @@ it("stops prompt completion dispatch as soon as shutdown seals admission", async
     if (!opened.ok) throw opened.error;
     const initial = await session.execute("address_name", {});
     if (!initial.ok) throw initial.error;
-    expect(
-      await session.executeIfProviderReady("address_name", {}),
-    ).toMatchObject({ ok: true });
+    const lookup = () =>
+      session.withReadyProviderResult(
+        "address_name",
+        {},
+        async (execution) => execution,
+      );
+    expect(await lookup()).toMatchObject({ ok: true });
     const before = calls.length;
     session.beginShutdown();
-    expect(
-      await session.executeIfProviderReady("address_name", {}),
-    ).toBeUndefined();
+    expect(await lookup()).toBeUndefined();
     expect(calls).toHaveLength(before);
   } finally {
     await session.dispose();

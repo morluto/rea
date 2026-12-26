@@ -6,10 +6,8 @@ import {
 } from "../process/WindowsBatchCommand.js";
 import { BoundedOutputExcerpt } from "../process/BoundedOutputExcerpt.js";
 import { findWindowsExecutable } from "../process/WindowsExecutable.js";
-import {
-  supportsNodeVersion,
-  SUPPORTED_NODE_VERSION_PROSE,
-} from "../domain/runtimeVersion.js";
+import { supportsNodeVersion } from "../domain/runtimeSupport.js";
+import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   launchSetupPluginCommand,

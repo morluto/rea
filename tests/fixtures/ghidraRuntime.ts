@@ -16,7 +16,7 @@ export const createGhidraTestRuntime = (
   PrivateRuntimeRoot.create({ parent, prefix: "rea-ghidra-test-" });
 
 export const publishGhidraTestEndpoint = async (
-  runtime: PrivateRuntimeRoot,
+  runtime: Pick<PrivateRuntimeRoot, "path">,
   content: string,
 ): Promise<string> => {
   const path = join(runtime.path, "bridge-endpoint.json");

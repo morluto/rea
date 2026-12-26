@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { spawnSync } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -8,7 +7,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.skipIf(process.platform === "win32")(
   "classifies output paths blocked by a file before device commands",
@@ -37,15 +36,11 @@ it.skipIf(process.platform === "win32")(
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-output-refusal", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-output-refusal",
+      version: "1",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     for (const { output, hostCode } of [
       { output: relative(process.cwd(), file), hostCode: "EEXIST" },
       { output: join(file, "child"), hostCode: "ENOTDIR" },

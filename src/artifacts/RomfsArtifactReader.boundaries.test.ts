@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   buildRomfsImage,
   type RomfsFixtureNode,
@@ -31,17 +33,10 @@ const readBoundary = async (
   expandedBytes?: number,
   limits?: RomfsReaderLimitOverrides,
 ) => {
-  const reader = new RomfsArtifactReader(
-    path,
-    undefined,
-    expandedBytes,
-    limits,
+  const reader = closedAfterTest(
+    new RomfsArtifactReader(path, undefined, expandedBytes, limits),
   );
-  try {
-    return await collectEntries(reader);
-  } finally {
-    await reader.close();
-  }
+  return await collectEntries(reader);
 };
 
 const traverseBoundary = async (
@@ -260,6 +255,24 @@ describe("RomfsArtifactReader boundaries", () => {
       },
     });
   });
+
+  it("reports the measured volume-name bounds when the name runs to the end of the file", async () => {
+    const bytes = Buffer.alloc(24);
+    bytes.write("-rom1fs-", 0, "latin1");
+    bytes.writeUInt32BE(24, 8);
+    bytes.fill(0x61, 16);
+    const path = await writeBoundaryImage(bytes);
+    await expect(readBoundary(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "romfs",
+        offset: 16,
+        field: "volume_name",
+        extent: { availableBytes: 8, requiredBytes: 9 },
+      },
+    });
+  });
 });
 
 describe("RomfsArtifactReader partial inventories", () => {
@@ -283,9 +296,23 @@ describe("RomfsArtifactReader partial inventories", () => {
       readerLimit: { parameter: "artifact_limits.expanded_bytes" },
     });
 
-    const counted = await traverseBoundary(path, undefined, {
-      maxVisitedEntries: 2,
+    const limits = { maxVisitedEntries: 2 };
+    const partial = await traverseBoundary(path, 100, limits);
+    expect(partial.paths).toEqual(["a.bin"]);
+    expect(partial.failure).toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 100,
+        lower_bound: 128,
+      },
     });
+    expect(partial.failure).not.toHaveProperty("readerLimit.required_value");
+    expect(partial.coverage?.limitations.join("\n")).toContain(
+      "romfs directory walk stopped early",
+    );
+
+    const counted = await traverseBoundary(path, 128, limits);
     expect(counted.paths).toEqual(["a.bin", "b.bin"]);
     expect(counted.coverage?.status).toBe("unknown");
     expect(counted.coverage?.limitations.join("\n")).toContain(

@@ -3,7 +3,7 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import { BINARY_ARCHITECTURES } from "../rawBinary.js";
+import { BINARY_ARCHITECTURES, VECTOR_TABLE_ALIGNMENT } from "../rawBinary.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
@@ -15,6 +15,10 @@ export const MAX_FIRMWARE_ARCH_FILE_BYTES = 256 * 1024 * 1024;
 export const MIN_FIRMWARE_ARCH_SCAN_BYTES = 64;
 export const DEFAULT_FIRMWARE_ARCH_SCAN_BYTES = 4 * 1024 * 1024;
 export const MAX_FIRMWARE_ARCH_SCAN_BYTES = 64 * 1024 * 1024;
+
+export const MIN_FIRMWARE_ARCH_POINTER_COMPARISONS = 1;
+export const DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS = 2 ** 28;
+export const MAX_FIRMWARE_ARCH_POINTER_COMPARISONS = 2 ** 36;
 
 export const FIRMWARE_ARCH_CANDIDATE_BUDGETS = {
   max_file_bytes: {
@@ -108,6 +112,15 @@ export const inspectFirmwareArchitectureCandidatesInputSchema = z.strictObject({
     .describe(
       "Contiguous prefix bytes examined by embedded header and opcode detectors (default 4 MiB).",
     ),
+  max_pointer_comparisons: z
+    .number()
+    .int()
+    .min(MIN_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .max(MAX_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .default(DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .describe(
+      "Work allowed for checking Cortex-M load addresses: possible code pointers compared with function starts (default 268435456).",
+    ),
 });
 export type InspectFirmwareArchitectureCandidatesInput = z.infer<
   typeof inspectFirmwareArchitectureCandidatesInputSchema
@@ -157,7 +170,21 @@ export const cortexMLoadBaseCandidateSchema = z.strictObject({
   reset_vector: hexAddress,
   reset_code_address: hexAddress,
   valid_exception_vectors: z.number().int().min(1),
-  basis: z.enum(["standard-flash-window", "page-aligned-minimum-handler"]),
+  basis: z.enum([
+    "function-pointers",
+    "standard-flash-window",
+    "page-aligned-minimum-handler",
+  ]),
+  function_pointers: z
+    .strictObject({
+      examined: uint,
+      at_function_start: uint,
+      best_other_base: uint,
+    })
+    .nullable()
+    .describe(
+      "Counts from the examined bytes: distinct words that could point to code in this memory region, how many land on a function start at base_address, and the most that do at any other base; null when the pointers and the table's own handlers do not agree on one base",
+    ),
 });
 export type CortexMLoadBaseCandidate = z.infer<
   typeof cortexMLoadBaseCandidateSchema
@@ -431,13 +458,49 @@ const isLeAdmittedFamily = (
   family: FirmwareCpuFamily,
 ): family is LeAdmittedFamily => LE_ADMITTED_FAMILIES.has(family);
 
+export const cortexMBaseRationale = ({
+  base_address,
+  function_pointers,
+}: CortexMLoadBaseCandidate): string =>
+  function_pointers === null
+    ? `${base_address} is the first common address that fits, and the image's own function pointers do not confirm it`
+    : `base ${base_address} places ${String(function_pointers.at_function_start)} of ${String(function_pointers.examined)} possible code pointers on a function start, against ${String(function_pointers.best_other_base)} at the best other base, and Reset and at least 80% of the table's handlers land on code there`;
+
+const isVectorTableAligned = (candidate: CortexMLoadBaseCandidate): boolean =>
+  BigInt(candidate.vector_table_address) % VECTOR_TABLE_ALIGNMENT === 0n;
+
+const cortexMOpenNote = (candidate: CortexMLoadBaseCandidate): string => {
+  const variant =
+    "The vector table does not identify the ARM M profile; choose architecture_variant explicitly ('armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m.base', 'armv8-m.main', or 'armv8.1-m.main') alongside base_address when calling open_binary.";
+  const entry = isVectorTableAligned(candidate)
+    ? "Omit entry_point to derive Reset from the vector table."
+    : `Set entry_point to ${candidate.reset_code_address} (Reset), because the table at ${candidate.vector_table_address} is not ${String(VECTOR_TABLE_ALIGNMENT)}-byte aligned.`;
+  const confirm =
+    candidate.function_pointers === null
+      ? " base_address is a guess. Firmware that starts after a bootloader loads higher, so check the address in the device or build information first."
+      : "";
+  return `${variant} ${entry}${confirm}`;
+};
+
 const buildThumbRawBinarySuggestion = (
   byteOrder: FirmwareByteOrder,
-  topBaseCandidate?: CortexMLoadBaseCandidate,
+  topBaseCandidate?: CortexMLoadBaseCandidate | "several",
 ): RawBinarySuggestion => {
-  if (byteOrder === "little" && topBaseCandidate !== undefined) {
+  if (byteOrder === "little" && topBaseCandidate === "several")
+    return {
+      admitted_today: false,
+      open_binary_arguments: null,
+      rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
+      note: "The file holds several vector tables, for example a bootloader and an application. File order does not say which one to open. Pick a row of load_base_candidates and ask which program is meant if it is unclear. A row whose function_pointers is null holds only a guess, so confirm its address first. Then call open_binary with format raw-binary, architecture arm, an architecture_variant, and the base_address and vector_table_address of that row. Omit entry_point when vector_table_address is 128-byte aligned. Otherwise omit vector_table_address and set entry_point to the row's reset_code_address.",
+    };
+  if (
+    byteOrder === "little" &&
+    topBaseCandidate !== undefined &&
+    topBaseCandidate !== "several"
+  ) {
     const base = topBaseCandidate.base_address;
     const vtor = topBaseCandidate.vector_table_address;
+    const aligned = isVectorTableAligned(topBaseCandidate);
     return {
       admitted_today: true,
       open_binary_arguments: {
@@ -445,11 +508,11 @@ const buildThumbRawBinarySuggestion = (
         architecture: "arm",
         architecture_variant_required: true,
         base_address: base,
-        ...(vtor !== base ? { vector_table_address: vtor } : {}),
-        entry_point_required: false,
+        ...(aligned && vtor !== base ? { vector_table_address: vtor } : {}),
+        entry_point_required: !aligned,
       },
       rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-      note: "The vector table establishes base_address and Reset, not the specific ARM M profile; choose architecture_variant explicitly ('armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m.base', 'armv8-m.main', or 'armv8.1-m.main') alongside base_address when calling open_binary, and omit entry_point to derive Reset from the vector table.",
+      note: cortexMOpenNote(topBaseCandidate),
     };
   }
   return {
@@ -526,7 +589,7 @@ export const buildRawBinarySuggestion = (options: {
   readonly byteOrder: FirmwareByteOrder;
   readonly wordSize: FirmwareWordSize;
   readonly isaMode?: "arm" | "thumb" | "standard" | "unknown";
-  readonly topBaseCandidate?: CortexMLoadBaseCandidate;
+  readonly topBaseCandidate?: CortexMLoadBaseCandidate | "several";
 }): RawBinarySuggestion => {
   const { cpuFamily, byteOrder, wordSize, isaMode, topBaseCandidate } = options;
   if (cpuFamily === "arm") {

@@ -94,8 +94,8 @@ export const selectJarClassOccurrences = (
     return err("The JAR directory has incomplete coverage");
   const { internal_name: names, java_release: javaRelease } = selection;
   const { multiRelease: declaration, storedName } = jarLookup(snapshot);
-  if (javaRelease >= 9 && declaration === null)
-    return err("The JAR multi-release manifest decision is unresolved");
+  const effectiveMultiRelease = javaRelease >= 9 ? declaration : false;
+  const manifestUnresolved = effectiveMultiRelease === null;
 
   const entries = new Map<string, JarClassCandidate | undefined>();
   for (const name of typeof names === "string" ? [names] : names)
@@ -120,7 +120,7 @@ export const selectJarClassOccurrences = (
       return err("The JAR inventory lacks stored entry names");
     if (path === null) return err("A stored JAR entry name is not valid UTF-8");
     consider(path, 8, row);
-    if (declaration === true && javaRelease >= 9) {
+    if (effectiveMultiRelease !== false) {
       const versioned = parseVersionedJarEntry(path);
       if (versioned !== undefined && versioned.release <= javaRelease)
         consider(versioned.entry, versioned.release, row);
@@ -133,6 +133,7 @@ export const selectJarClassOccurrences = (
       return err(
         `The requested class has no effective JAR entry for the selected Java release (${entry})`,
       );
+    if (manifestUnresolved) continue;
     if (best.ambiguous)
       return err(
         `The effective JAR class path has duplicate occurrences (${entry})`,
@@ -147,5 +148,7 @@ export const selectJarClassOccurrences = (
       );
     selected.add(best.row.occurrence_id);
   }
-  return ok([...selected]);
+  return manifestUnresolved
+    ? err("The JAR multi-release manifest decision is unresolved")
+    : ok([...selected]);
 };
