@@ -340,7 +340,12 @@ const jsonFileCleanupError = (
           ? failure.cleanupCause.message
           : "file close failed",
     },
-    { operation, cause: failure },
+    {
+      operation,
+      cause: failure,
+      remediationAction:
+        "Review the pending cleanup for the reported JSON input and confirm the file handle is closed before retrying.",
+    },
   );
   const primary = jsonFileCleanupPrimary(path, operation, failure);
   return inputFailure(
