@@ -27,6 +27,7 @@ import {
   ghidraXtensaLoopLimitations,
   type GhidraXtensaCall0Report,
   type GhidraXtensaLoopReport,
+  ghidraXtensaRuleReportSchema,
   type GhidraXtensaRuleReport,
 } from "./GhidraXtensaProfile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -552,4 +553,31 @@ describe("Ghidra Xtensa instruction rules", () => {
       expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
     },
   );
+
+  it.each([
+    [[], []],
+    [["nsa"], ["nsa"]],
+    [RULE_REPORT.corrected, ["nsa"]],
+  ])(
+    "rejects a report that does not name each rule once",
+    (corrected, unrecognized) => {
+      expect(
+        ghidraXtensaRuleReportSchema.safeParse({
+          ...RULE_REPORT,
+          corrected,
+          unrecognized,
+        }).success,
+      ).toBe(false);
+    },
+  );
+
+  it("accepts a rule that REA left alone", () => {
+    expect(
+      ghidraXtensaRuleReportSchema.safeParse({
+        ...RULE_REPORT,
+        corrected: RULE_REPORT.corrected.filter((name) => name !== "nsa"),
+        unrecognized: ["nsa"],
+      }).success,
+    ).toBe(true);
+  });
 });

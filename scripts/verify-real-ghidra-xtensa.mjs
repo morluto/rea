@@ -33,6 +33,7 @@ import {
   buildXtensaCall0CFixture,
   mutateXtensaFixture,
   writeXtensaCall0Fixture,
+  writeXtensaConvertBigEndianFixture,
   writeXtensaConvertFixture,
   writeXtensaLoopFixture,
   writeXtensaFixture,
@@ -401,48 +402,60 @@ try {
     JSON.stringify(last),
   );
   await call("close_binary");
-  const convert = await writeXtensaConvertFixture(workspace);
-  await open(convert.path, convert.sha256);
-  for (const [name, mnemonic, expected] of [
-    ["rea_xtensa_trunc", "trunc.s", /\(int\)\(param_1 \* 1\.0\)/u],
-    ["rea_xtensa_trunc_eighths", "trunc.s", /\(int\)\(param_1 \* 8\.0\)/u],
-    ["rea_xtensa_round", "round.s", /\(int\)ROUND\(param_1 \* 1\.0\)/u],
-    ["rea_xtensa_floor", "floor.s", /\(int\)FLOOR\(param_1 \* 1\.0\)/u],
-    ["rea_xtensa_ceil", "ceil.s", /\(int\)CEIL\(param_1 \* 1\.0\)/u],
-    [
-      "rea_xtensa_utrunc",
-      "utrunc.s",
-      /return \(.*longlong\)\(param_1 \* 1\.0\)/u,
-    ],
-    [
-      "rea_xtensa_sign_bits",
-      "nsa",
-      /LZCOUNT\(param_1 \^ \(int\)param_1 >> 0x1f\) \+ -1/u,
-    ],
+  for (const writeConvert of [
+    writeXtensaConvertFixture,
+    writeXtensaConvertBigEndianFixture,
   ]) {
-    const converted = await evidenceOf("analyze_function", {
-      procedure: hex(XTENSA_CONVERT_FIXTURE_SYMBOLS[name].address),
-      detail: "complete",
-    });
-    const { pseudocode } = functionDossierSchema.parse(
-      converted.normalized_result,
-    );
-    assert.match(pseudocode, expected);
-    assert.doesNotMatch(pseudocode, /e-45|NAN\(/u);
-    assert.deepEqual(
-      converted.limitations.filter((item) => item.includes("own rule for")),
-      converted.limitations.filter((item) =>
-        item.startsWith(
-          `Ghidra's own rule for the Xtensa instruction ${mnemonic} gives`,
+    const convert = await writeConvert(workspace);
+    await open(convert.path, convert.sha256);
+    for (const [name, mnemonic, expected] of [
+      ["rea_xtensa_trunc", "trunc.s", /\(int\)\(param_1 \* 1\.0\)/u],
+      ["rea_xtensa_trunc_eighths", "trunc.s", /\(int\)\(param_1 \* 8\.0\)/u],
+      ["rea_xtensa_round", "round.s", /\(int\)ROUND\(param_1 \* 1\.0\)/u],
+      ["rea_xtensa_floor", "floor.s", /\(int\)FLOOR\(param_1 \* 1\.0\)/u],
+      ["rea_xtensa_ceil", "ceil.s", /\(int\)CEIL\(param_1 \* 1\.0\)/u],
+      [
+        "rea_xtensa_utrunc",
+        "utrunc.s",
+        /return \(.*longlong\)\(param_1 \* 1\.0\)/u,
+      ],
+      [
+        "rea_xtensa_utrunc_largest_scale",
+        "utrunc.s",
+        /longlong\)\(param_1 \* 32768\.0\)/u,
+      ],
+      [
+        "rea_xtensa_sign_bits",
+        "nsa",
+        /LZCOUNT\(param_1 \^ \(int\)param_1 >> 0x1f\) \+ -1/u,
+      ],
+    ]) {
+      const converted = await evidenceOf("analyze_function", {
+        procedure: hex(XTENSA_CONVERT_FIXTURE_SYMBOLS[name].address),
+        detail: "complete",
+      });
+      const { pseudocode } = functionDossierSchema.parse(
+        converted.normalized_result,
+      );
+      assert.match(pseudocode, expected);
+      assert.doesNotMatch(pseudocode, /e-45|NAN\(/u);
+      assert.deepEqual(
+        converted.limitations.filter((item) => item.includes("own rule for")),
+        converted.limitations.filter((item) =>
+          item.startsWith(
+            `Ghidra's own rule for the Xtensa instruction ${mnemonic} gives`,
+          ),
         ),
-      ),
-    );
-    assert.ok(
-      converted.limitations.some((item) => item.includes(` ${mnemonic} gives`)),
-      JSON.stringify(converted.limitations),
-    );
+      );
+      assert.ok(
+        converted.limitations.some((item) =>
+          item.includes(` ${mnemonic} gives`),
+        ),
+        JSON.stringify(converted.limitations),
+      );
+    }
+    await call("close_binary");
   }
-  await call("close_binary");
   await open(fixture.path, fixture.sha256);
 
   const refusals = [];

@@ -8,6 +8,7 @@ import ghidra.app.plugin.processors.sleigh.template.ConstTpl;
 import ghidra.app.plugin.processors.sleigh.template.ConstructTpl;
 import ghidra.app.plugin.processors.sleigh.template.OpTpl;
 import ghidra.app.plugin.processors.sleigh.template.VarnodeTpl;
+import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.lang.Language;
 import ghidra.program.model.pcode.PcodeOp;
@@ -20,64 +21,66 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
 
-final class ReaGhidraXtensaRules {
+public final class ReaGhidraXtensaRules extends GhidraScript {
   static final String POLICY = "convert-v1";
 
   private record Rule(
-      String faulty, String corrected, BiFunction<OpTpl[], AddressSpace, OpTpl[]> correct) {}
+      List<String> faulty,
+      String corrected,
+      BiFunction<OpTpl[], AddressSpace, OpTpl[]> correct) {}
 
   private static final String TARGET = "space0[offset0]:size0";
   private static final String SCALE =
       "u0:4=INT_LEFT(const[1]:4,space2[offset2]:4);u1:size1=INT2FLOAT(u0:4);"
           + "u2:size1=FLOAT_MULT(space1[offset1]:size1,u1:size1);";
-  private static final String SCALE_UNSIGNED =
-      "u0:2=INT_LEFT(const[1]:2,space2[offset2]:2);u1:4=INT2FLOAT(u0:2);"
-          + "u2:size1=FLOAT_MULT(space1[offset1]:size1,u1:4);u3:8=TRUNC(u2:size1);";
   private static final String CONVERTED = TARGET + "=TRUNC(u2:size1);";
 
   private static final Map<String, Rule> RULES =
       new TreeMap<>(
           Map.of(
               "trunc.s",
-              new Rule(saturating("TRUNC"), SCALE + CONVERTED, converting(null)),
+              new Rule(List.of(saturating("TRUNC")), SCALE + CONVERTED, converting(null)),
               "round.s",
-              new Rule(saturating("ROUND"), rounded("ROUND"), converting(PcodeOp.FLOAT_ROUND)),
+              new Rule(
+                  List.of(saturating("ROUND")),
+                  rounded("ROUND"),
+                  converting(PcodeOp.FLOAT_ROUND)),
               "floor.s",
               new Rule(
-                  SCALE + TARGET + "=FLOOR(u2:size1);",
+                  List.of(SCALE + TARGET + "=FLOOR(u2:size1);"),
                   rounded("FLOOR"),
                   converting(PcodeOp.FLOAT_FLOOR)),
               "ceil.s",
               new Rule(
-                  SCALE + TARGET + "=CEIL(u2:size1);",
+                  List.of(SCALE + TARGET + "=CEIL(u2:size1);"),
                   rounded("CEIL"),
                   converting(PcodeOp.FLOAT_CEIL)),
               "utrunc.s",
               new Rule(
-                  SCALE_UNSIGNED
-                      + "u4:1=FLOAT_NAN(space1[offset1]:size1);u5:8=INT_RIGHT(u3:8,const[10]:4);"
-                      + "u6:1=INT_NOTEQUAL(u5:8,const[0]:8);u7:1=BOOL_OR(u4:1,u6:1);"
-                      + "u8:1=INT_SLESS(u3:8,const[0]:8);u9:1=BOOL_NEGATE(u7:1);"
-                      + "u10:1=BOOL_NEGATE(u8:1);u11:1=BOOL_AND(u9:1,u10:1);"
-                      + "u12:size0=INT_ZEXT(u7:1);u13:size0=INT_MULT(u12:size0,const[ffffffff]:size0);"
-                      + "u14:size0=INT_ZEXT(u8:1);u15:size0=INT_MULT(u14:size0,const[80000000]:size0);"
-                      + "u16:size0=INT_ADD(u13:size0,u15:size0);u17:4=INT_ZEXT(u11:1);"
-                      + "u18:4=INT_MULT(u17:4,u3:4);"
+                  List.of(unsignedInSixteenBits("u3:4"), unsignedInSixteenBits("u3+4:4")),
+                  "u0:4=INT_LEFT(const[1]:4,space2[offset2]:4);u1:4=INT2FLOAT(u0:4);"
+                      + "u2:size1=FLOAT_MULT(space1[offset1]:size1,u1:4);u3:8=TRUNC(u2:size1);"
                       + TARGET
-                      + "=INT_ADD(u16:size0,u18:4);",
-                  SCALE_UNSIGNED + TARGET + "=COPY(u3:4);",
-                  (operations, constants) -> convertUnsigned(operations)),
+                      + "=SUBPIECE(u3:8,const[0]:4);",
+                  ReaGhidraXtensaRules::convertUnsigned),
               "nsa",
               new Rule(
-                  "u0:size0=INT_NEGATE(space0[offset0]:size0);"
-                      + "space1[offset1]:size1=LZCOUNT(u0:size0);",
+                  List.of(
+                      "u0:size0=INT_NEGATE(space0[offset0]:size0);"
+                          + "space1[offset1]:size1=LZCOUNT(u0:size0);"),
                   "u0:size0=INT_SRIGHT(space0[offset0]:size0,const[1f]:4);"
                       + "u0:size0=INT_XOR(space0[offset0]:size0,u0:size0);"
                       + "u0:size0=LZCOUNT(u0:size0);"
                       + "space1[offset1]:size1=INT_SUB(u0:size0,const[1]:size0);",
                   ReaGhidraXtensaRules::countSignBits)));
 
-  private ReaGhidraXtensaRules() {}
+  @Override
+  public void run() throws Exception {
+    String[] arguments = getScriptArgs();
+    if (arguments.length != 1 || !POLICY.equals(arguments[0]))
+      throw new IllegalArgumentException("Xtensa instruction rules require the policy " + POLICY);
+    println("REA Xtensa instruction rules: " + correct(currentProgram.getLanguage()));
+  }
 
   static JsonObject correct(Language language) throws ReflectiveOperationException {
     JsonArray corrected = new JsonArray();
@@ -104,8 +107,8 @@ final class ReaGhidraXtensaRules {
           + " gives a wrong value. REA corrected the rule for this session, so pseudocode shows the"
           + " value that the chip computes."
           + (mnemonic.endsWith(".s")
-              ? " It leaves out one thing: a number that does not fit becomes the largest or smallest"
-                  + " result on the chip."
+              ? " It leaves out one thing: NaN, or a number that does not fit, becomes the largest or"
+                  + " smallest result on the chip."
               : "")
           + (mnemonic.equals("round.s")
               ? " On the chip, a number halfway between two whole numbers goes to the even one."
@@ -140,7 +143,7 @@ final class ReaGhidraXtensaRules {
     if (template == null) return false;
     String known = describe(template.getOpVec());
     if (known.equals(rule.corrected())) return true;
-    if (!known.equals(rule.faulty())) return false;
+    if (!rule.faulty().contains(known)) return false;
     OpTpl[] operations = rule.correct().apply(template.getOpVec(), constants);
     if (!describe(operations).equals(rule.corrected())) return false;
     Field field = Constructor.class.getDeclaredField("templ");
@@ -150,7 +153,7 @@ final class ReaGhidraXtensaRules {
   }
 
   private static String describe(OpTpl[] operations) {
-    Map<Long, Integer> temporaries = new HashMap<>();
+    List<Temporary> temporaries = new ArrayList<>();
     StringBuilder text = new StringBuilder();
     for (OpTpl operation : operations) {
       if (operation.getOutput() != null)
@@ -164,14 +167,27 @@ final class ReaGhidraXtensaRules {
     return text.toString();
   }
 
-  private static String describe(VarnodeTpl varnode, Map<Long, Integer> temporaries) {
+  private record Temporary(long offset, long size) {}
+
+  private static String describe(VarnodeTpl varnode, List<Temporary> temporaries) {
     ConstTpl space = varnode.getSpace();
     ConstTpl offset = varnode.getOffset();
     String place =
         space.isUniqueSpace() && offset.getType() == ConstTpl.REAL
-            ? "u" + temporaries.computeIfAbsent(offset.getReal(), key -> temporaries.size())
+            ? temporary(offset.getReal(), varnode.getSize(), temporaries)
             : describe(space) + "[" + describe(offset) + "]";
     return place + ":" + describe(varnode.getSize());
+  }
+
+  private static String temporary(long offset, ConstTpl size, List<Temporary> temporaries) {
+    for (int index = 0; index < temporaries.size(); index++) {
+      Temporary known = temporaries.get(index);
+      if (offset == known.offset()) return "u" + index;
+      if (offset > known.offset() && offset < known.offset() + known.size())
+        return "u" + index + "+" + (offset - known.offset());
+    }
+    temporaries.add(new Temporary(offset, size.getType() == ConstTpl.REAL ? size.getReal() : 0));
+    return "u" + (temporaries.size() - 1);
   }
 
   private static String describe(ConstTpl value) {
@@ -200,6 +216,23 @@ final class ReaGhidraXtensaRules {
         + "=COPY(const[7fffffff]:size0);PTRADD(const[1]:4);";
   }
 
+  private static String unsignedInSixteenBits(String lowWord) {
+    return "u0:2=INT_LEFT(const[1]:2,space2[offset2]:2);u1:4=INT2FLOAT(u0:2);"
+        + "u2:size1=FLOAT_MULT(space1[offset1]:size1,u1:4);u3:8=TRUNC(u2:size1);"
+        + "u4:1=FLOAT_NAN(space1[offset1]:size1);u5:8=INT_RIGHT(u3:8,const[10]:4);"
+        + "u6:1=INT_NOTEQUAL(u5:8,const[0]:8);u7:1=BOOL_OR(u4:1,u6:1);"
+        + "u8:1=INT_SLESS(u3:8,const[0]:8);u9:1=BOOL_NEGATE(u7:1);"
+        + "u10:1=BOOL_NEGATE(u8:1);u11:1=BOOL_AND(u9:1,u10:1);"
+        + "u12:size0=INT_ZEXT(u7:1);u13:size0=INT_MULT(u12:size0,const[ffffffff]:size0);"
+        + "u14:size0=INT_ZEXT(u8:1);u15:size0=INT_MULT(u14:size0,const[80000000]:size0);"
+        + "u16:size0=INT_ADD(u13:size0,u15:size0);u17:4=INT_ZEXT(u11:1);"
+        + "u18:4=INT_MULT(u17:4,"
+        + lowWord
+        + ");"
+        + TARGET
+        + "=INT_ADD(u16:size0,u18:4);";
+  }
+
   private static String rounded(String operation) {
     return SCALE + "u2:size1=" + operation + "(u2:size1);" + CONVERTED;
   }
@@ -214,22 +247,39 @@ final class ReaGhidraXtensaRules {
     };
   }
 
-  private static OpTpl[] convertUnsigned(OpTpl[] operations) {
-    List<OpTpl> result = new ArrayList<>(List.of(operations).subList(0, 4));
+  private static OpTpl[] convertUnsigned(OpTpl[] operations, AddressSpace constants) {
+    VarnodeTpl scale = resized(operations[0].getOutput(), 4);
     VarnodeTpl wide = operations[3].getOutput();
-    VarnodeTpl low =
-        new VarnodeTpl(wide.getSpace(), wide.getOffset(), new ConstTpl(ConstTpl.REAL, 4));
-    result.add(operation(PcodeOp.COPY, target(operations), low));
-    return result.toArray(OpTpl[]::new);
+    return new OpTpl[] {
+      operation(
+          PcodeOp.INT_LEFT,
+          scale,
+          constant(constants, 1, 4),
+          resized(operations[0].getInput()[1], 4)),
+      operation(PcodeOp.FLOAT_INT2FLOAT, operations[1].getOutput(), scale),
+      operations[2],
+      operations[3],
+      operation(PcodeOp.SUBPIECE, target(operations), wide, constant(constants, 0, 4))
+    };
+  }
+
+  private static VarnodeTpl resized(VarnodeTpl varnode, int size) {
+    return new VarnodeTpl(
+        varnode.getSpace(), varnode.getOffset(), new ConstTpl(ConstTpl.REAL, size));
+  }
+
+  private static VarnodeTpl constant(AddressSpace constants, long value, int size) {
+    return new VarnodeTpl(
+        new ConstTpl(constants), new ConstTpl(ConstTpl.REAL, value), new ConstTpl(ConstTpl.REAL, size));
   }
 
   private static OpTpl[] countSignBits(OpTpl[] operations, AddressSpace constants) {
     VarnodeTpl value = operations[0].getInput()[0];
     VarnodeTpl count = operations[0].getOutput();
-    ConstTpl space = new ConstTpl(constants);
-    VarnodeTpl signShift =
-        new VarnodeTpl(space, new ConstTpl(ConstTpl.REAL, 31), new ConstTpl(ConstTpl.REAL, 4));
-    VarnodeTpl one = new VarnodeTpl(space, new ConstTpl(ConstTpl.REAL, 1), count.getSize());
+    VarnodeTpl signShift = constant(constants, 31, 4);
+    VarnodeTpl one =
+        new VarnodeTpl(
+            new ConstTpl(constants), new ConstTpl(ConstTpl.REAL, 1), count.getSize());
     return new OpTpl[] {
       operation(PcodeOp.INT_SRIGHT, count, value, signShift),
       operation(PcodeOp.INT_XOR, count, value, count),

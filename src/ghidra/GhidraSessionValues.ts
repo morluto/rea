@@ -18,9 +18,8 @@ import {
 } from "./GhidraRiscvProfile.js";
 import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
-  GHIDRA_XTENSA_CORRECTED_RULES,
   GHIDRA_XTENSA_LOOPS,
-  GHIDRA_XTENSA_RULES,
+  ghidraXtensaRuleReportSchema,
 } from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -126,13 +125,7 @@ const sessionInfoSchema = z
       })
       .refine(({ loops, repeating }) => repeating <= loops)
       .optional(),
-    xtensa_instruction_rules: z
-      .strictObject({
-        policy: z.literal(GHIDRA_XTENSA_RULES),
-        corrected: z.array(z.enum(GHIDRA_XTENSA_CORRECTED_RULES)),
-        unrecognized: z.array(z.enum(GHIDRA_XTENSA_CORRECTED_RULES)),
-      })
-      .optional(),
+    xtensa_instruction_rules: ghidraXtensaRuleReportSchema.optional(),
     xtensa_calling_convention: z
       .object({
         policy: z.literal(GHIDRA_XTENSA_CALL0_PROTOTYPE),

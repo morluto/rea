@@ -519,6 +519,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.xtensaLoops === undefined
           ? {}
           : { xtensaLoops: this.options.xtensaLoops }),
+        ...(this.options.xtensaRules === undefined
+          ? {}
+          : { xtensaRules: this.options.xtensaRules }),
         ...(this.options.riscvCallingConvention === undefined
           ? {}
           : {
@@ -874,6 +877,7 @@ const cleanupStartedProcess = (
       : cleanupOwnedProcessGroup(started.ownership);
 
 export interface GhidraHeadlessArgumentOptions {
+  readonly xtensaRules?: true;
   readonly platform?: NodeJS.Platform;
   readonly projectRoot: string;
   readonly targetPath: string;
@@ -1232,6 +1236,15 @@ export const ghidraHeadlessArguments = (
           ),
           options.analyzerOptionsPath,
         ]),
+    ...(options.xtensaRules === true &&
+    existing === undefined &&
+    options.packedProgramPath === undefined
+      ? [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.xtensaRules),
+          GHIDRA_XTENSA_RULES,
+        ]
+      : []),
     ...(options.seedPath === undefined
       ? []
       : [

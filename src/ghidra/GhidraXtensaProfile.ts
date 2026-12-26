@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import type {
   BinaryTarget,
   XtensaAbiDeclaration,
@@ -124,7 +126,7 @@ export const ghidraXtensaLoopFailure = (
       ? `The Ghidra session did not report the committed Xtensa loop policy ${GHIDRA_XTENSA_LOOPS}.`
       : "The Ghidra session reported an Xtensa loop policy that the profile did not commit.";
 
-export const GHIDRA_XTENSA_CORRECTED_RULES = [
+const GHIDRA_XTENSA_CORRECTED_RULES = [
   "ceil.s",
   "floor.s",
   "nsa",
@@ -133,11 +135,23 @@ export const GHIDRA_XTENSA_CORRECTED_RULES = [
   "utrunc.s",
 ] as const;
 
-export interface GhidraXtensaRuleReport {
-  readonly policy: typeof GHIDRA_XTENSA_RULES;
-  readonly corrected: readonly (typeof GHIDRA_XTENSA_CORRECTED_RULES)[number][];
-  readonly unrecognized: readonly (typeof GHIDRA_XTENSA_CORRECTED_RULES)[number][];
-}
+const correctedRules = z.array(z.enum(GHIDRA_XTENSA_CORRECTED_RULES));
+
+export const ghidraXtensaRuleReportSchema = z
+  .strictObject({
+    policy: z.literal(GHIDRA_XTENSA_RULES),
+    corrected: correctedRules,
+    unrecognized: correctedRules,
+  })
+  .refine(
+    ({ corrected, unrecognized }) =>
+      [...corrected, ...unrecognized].toSorted().join() ===
+      GHIDRA_XTENSA_CORRECTED_RULES.join(),
+  );
+
+export type GhidraXtensaRuleReport = Readonly<
+  z.output<typeof ghidraXtensaRuleReportSchema>
+>;
 
 export const ghidraXtensaRuleFailure = (
   expected: boolean,
