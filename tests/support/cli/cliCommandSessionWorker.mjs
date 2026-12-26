@@ -111,30 +111,8 @@ process.exit(0);
 
 async function handle(value) {
   const request = value;
-  const savedEnv = { ...process.env };
-  const savedCwd = process.cwd();
   try {
-    if (
-      request === null ||
-      typeof request !== "object" ||
-      !Array.isArray(request.arguments) ||
-      typeof request.cwd !== "string" ||
-      request.env === null ||
-      typeof request.env !== "object"
-    ) {
-      throw new Error(
-        "CLI session command is missing its arguments, cwd, or environment",
-      );
-    }
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, request.env);
-    prepareCliProcessEnvironment(
-      process.env,
-      process.platform,
-      packageJson.version,
-    );
-    process.chdir(request.cwd);
-    const result = await runOneShot(request.arguments);
+    const result = await runInCommandContext(request);
     await writeFrame({
       id: request.id,
       pid: process.pid,
@@ -154,6 +132,34 @@ async function handle(value) {
         error instanceof Error ? (error.stack ?? error.message) : String(error),
       fatal: true,
     });
+  }
+}
+
+async function runInCommandContext(request) {
+  if (
+    request === null ||
+    typeof request !== "object" ||
+    !Array.isArray(request.arguments) ||
+    typeof request.cwd !== "string" ||
+    request.env === null ||
+    typeof request.env !== "object"
+  ) {
+    throw new Error(
+      "CLI session command is missing its arguments, cwd, or environment",
+    );
+  }
+  const savedEnv = { ...process.env };
+  const savedCwd = process.cwd();
+  try {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, request.env);
+    prepareCliProcessEnvironment(
+      process.env,
+      process.platform,
+      packageJson.version,
+    );
+    process.chdir(request.cwd);
+    return await runOneShot(request.arguments);
   } finally {
     for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, savedEnv);

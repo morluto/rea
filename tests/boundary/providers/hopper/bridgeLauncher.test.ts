@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ChildProcess, execFile } from "node:child_process";
-import { access, chmod, open, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -298,7 +298,6 @@ it("resolves mixed image and publisher cleanup only after each owner releases", 
     allowImageClose = true;
     allowPublisherClose = true;
     await launcher.cleanup();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -489,35 +488,31 @@ describe("Hopper bridge launcher selection", () => {
     const directory = await createTestTempDirectory("rea-hopper-wrapper-");
     const wrapper = join(directory, "hopper-wrapper");
     const marker = join(directory, "executed");
-    try {
-      await writeFile(wrapper, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
-      await chmod(wrapper, 0o700);
-      await expect(
-        execFileAsync(
-          "python3",
-          [
-            demoHelperPath,
-            "--hopper",
-            wrapper,
-            "--expected-launcher-sha256",
-            verifiedSha256,
-            "--socket",
-            join(directory, "bridge.sock"),
-            "--",
-            wrapper,
-          ],
-          { timeout: 3_000 },
-        ),
-      ).rejects.toMatchObject({
-        code: 72,
-        stderr: expect.stringContaining(
-          '"failure_code":"unsupported_hopper_build"',
-        ),
-      });
-      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    await writeFile(wrapper, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+    await chmod(wrapper, 0o700);
+    await expect(
+      execFileAsync(
+        "python3",
+        [
+          demoHelperPath,
+          "--hopper",
+          wrapper,
+          "--expected-launcher-sha256",
+          verifiedSha256,
+          "--socket",
+          join(directory, "bridge.sock"),
+          "--",
+          wrapper,
+        ],
+        { timeout: 3_000 },
+      ),
+    ).rejects.toMatchObject({
+      code: 72,
+      stderr: expect.stringContaining(
+        '"failure_code":"unsupported_hopper_build"',
+      ),
+    });
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

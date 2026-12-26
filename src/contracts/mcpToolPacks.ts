@@ -17,6 +17,16 @@ export const MCP_TOOL_PACKS = [
     label: "Firmware and UEFI",
     families: ["firmware", "uefi", "direct", "session"],
   },
+  {
+    id: "evidence",
+    label: "Review saved results",
+    families: ["application", "session"],
+  },
+  {
+    id: "files",
+    label: "Files and archives",
+    families: ["artifact", "session"],
+  },
   { id: "all", label: "All current tools", families: TOOL_FAMILY_IDS },
 ] as const satisfies readonly {
   id: string;
@@ -32,6 +42,13 @@ export const toolPackFamilies = (id: McpToolPackId): string => {
   return pack.families.join(",");
 };
 
-export const toolPackForFamily = (family: ToolFamilyId): McpToolPackId =>
-  MCP_TOOL_PACKS.find(({ families }) => families.some((id) => id === family))
-    ?.id ?? "all";
+export const toolPackForFamilies = (
+  required: readonly string[],
+): McpToolPackId | undefined => {
+  const [match, other] = MCP_TOOL_PACKS.filter(
+    ({ id, families }) =>
+      id !== "all" &&
+      required.every((need) => families.some((member) => member === need)),
+  );
+  return other === undefined ? match?.id : undefined;
+};

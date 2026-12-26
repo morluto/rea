@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok } from "../domain/result.js";
+import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { fakeGhidraSessionInfo } from "../../tests/fixtures/fakeGhidraReplies.mjs";
@@ -10,11 +11,14 @@ import type {
   MipsElfMetadata,
 } from "../domain/binaryTargetTypes.js";
 import { silentLogger } from "../logger.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { HopperProvider } from "../hopper/HopperProvider.js";
 import { hopperLoaderArgsForTarget } from "../hopper/HopperAnalysisProfile.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
+import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
+  ghidraMipsAnalysisThreads,
   ghidraMipsElfImageBase,
   ghidraMipsProfileMismatchReason,
   ghidraMipsProfileParameters,
@@ -343,6 +347,7 @@ describe("recordless legacy MIPS admission", () => {
     [{ flags: 0x00000001 }, "elf32-exec-mips1-legacy-pinned"],
     [{ flags: 0x50000001 }, "elf32-exec-arch32-legacy-pinned"],
     [{ flags: 0x70000001 }, "elf32-exec-arch32-legacy-pinned"],
+    [{ flags: 0x5000009f }, "elf32-exec-arch32-legacy-pinned"],
   ] satisfies [Partial<MipsElfMetadata>, string][])(
     "admits a recordless legacy header (%j) with a pinned 32-bit language",
     async (change, lane) => {
@@ -394,6 +399,25 @@ describe("recordless legacy MIPS admission", () => {
     [{ flags: 0x70000101 }, "EF_MIPS_32BITMODE"],
     [{ flags: 0x50000201 }, "EF_MIPS_FP64"],
     [{ flags: 0x50000401 }, "EF_MIPS_NAN2008"],
+    [{ flags: 0x00000801 }, "unsupported e_flags bits (0x800)"],
+    [{ flags: 0x50000801 }, "unsupported e_flags bits (0x800)"],
+    [{ flags: 0x70000801 }, "unsupported e_flags bits (0x800)"],
+    [
+      {
+        flags: 0x50000801,
+        limitations: [
+          {
+            kind: "truncated_section_table",
+            offset: 96,
+            examined: 2,
+            declared: 5,
+            message:
+              "MIPS section header table at file offset 96 extends beyond the captured file: examined 2 of 5 complete headers.",
+          },
+        ],
+      },
+      "unsupported e_flags bits (0x800)",
+    ],
     [{ flags: 0x60000001 }, "32R2"],
     [
       {
@@ -431,13 +455,19 @@ describe("recordless legacy MIPS admission", () => {
     ],
   ] satisfies [Partial<MipsElfMetadata>, string][])(
     "keeps refusing unverified recordless variants %j",
-    (change, reason) => {
+    async (change, reason) => {
       const ghidra = new GhidraProvider(config, silentLogger, {}, host);
-      expect(
-        ghidra.inspectTargetSupport(target({ ...change, abiFlags: null })),
-      ).toMatchObject({
+      const executable = target({ ...change, abiFlags: null });
+      expect(ghidra.inspectTargetSupport(executable)).toMatchObject({
         status: "unsupported",
         reason: expect.stringContaining(reason),
+      });
+      expect(await ghidra.resolveAnalysisProfile(executable)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisTargetFailureError",
+          failure: { detail: expect.stringContaining(reason) },
+        },
       });
     },
   );
@@ -632,6 +662,160 @@ const session = async (
   });
   return { counts, profile: resolved.value.profile, client };
 };
+
+describe("repeatable MIPS analysis", () => {
+  const configured = (environment: Record<string, string>) => {
+    const parsedConfig = parseConfig({
+      GHIDRA_INSTALL_DIR: "/ghidra",
+      ...environment,
+    });
+    if (!parsedConfig.ok) throw parsedConfig.error;
+    return parsedConfig.value;
+  };
+  const maxThreads = (count: number) =>
+    configured({
+      REA_GHIDRA_ANALYZER_OPTIONS: JSON.stringify({
+        "MIPS Constant Reference Analyzer": { "Max Threads": count },
+      }),
+    });
+  const threadsFor = async (value: BinaryTarget, selected = config) => {
+    const resolved = await new GhidraProvider(
+      selected,
+      silentLogger,
+      {},
+      host,
+    ).resolveAnalysisProfile(value);
+    if (!resolved.ok) throw resolved.error;
+    return resolved.value.profile?.parameters.analysis_threads;
+  };
+
+  it.each([
+    ["ABI-flagged MIPS32r2", target()],
+    ["big-endian", target({ byteOrder: "big" })],
+    ["declared-o32 MIPS32", target({ flags: 0x50001007, abiFlags: null })],
+    ["recordless MIPS-I", target({ flags: 0x5, abiFlags: null })],
+    ["shared MIPS32", library()],
+  ])("commits one analysis thread for %s", async (_label, value) => {
+    expect(await threadsFor(value)).toBe(1);
+  });
+
+  it.each([
+    [4, undefined],
+    [1, 1],
+    [0, 1],
+  ])(
+    "keeps the limit unless the caller asks for more threads: %s",
+    async (count, threads) => {
+      expect(await threadsFor(target(), maxThreads(count))).toBe(threads);
+    },
+  );
+
+  const x86 = { ...target(), architecture: "x86" } as BinaryTarget;
+  it.each([
+    ["detected MIPS", target(), "auto-from-header", "linux", 1],
+    ["PSP", target(), "Allegrex:LE:32:default", "linux", 1],
+    ["x86 read as MIPS", x86, "MIPS:LE:32:default", "darwin", 1],
+    ["MIPS read as x86", target(), "x86:LE:32:default", "linux", undefined],
+    ["detected x86", x86, "auto-from-header", "linux", undefined],
+    ["Ghidra's Windows script", x86, "MIPS:LE:32:default", "win32", undefined],
+  ] as const)(
+    "follows the imported processor for %s",
+    (_label, value, languageId, platform, threads) => {
+      expect(ghidraMipsAnalysisThreads(value, { platform, languageId })).toBe(
+        threads,
+      );
+    },
+  );
+
+  it("accepts any reported count from a session without a commitment", () => {
+    const identity = {
+      runId: "11111111-1111-4111-8111-111111111111",
+      profileDigest: "a".repeat(64),
+      targetSha256: "b".repeat(64),
+      providerVersion: "12.2",
+    };
+    const reply = jsonObjectSchema.parse(
+      fakeGhidraSessionInfo({
+        ...identity,
+        transport: "unix-socket",
+        timedOut: false,
+      }),
+    );
+    expect(
+      parseGhidraSessionInfo({ ...reply, analysis_threads: 0 }, identity).ok,
+    ).toBe(true);
+  });
+
+  it("leaves a saved project's analysis and thread count alone", async () => {
+    const root = await createTestTempDirectory("rea-mips-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    const launched: unknown[] = [];
+    const { profile, client } = await session(
+      target(),
+      undefined,
+      target(),
+      configured({ REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") }),
+      ({ expectedAnalysisThreads }) => launched.push(expectedAnalysisThreads),
+    );
+    expect(profile.parameters).toMatchObject({
+      import_mode: "existing-project-private-copy",
+    });
+    expect(profile.parameters).not.toHaveProperty("analysis_threads");
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(launched).toEqual([undefined]);
+  });
+
+  it("hands the committed count to the launcher and the handshake", async () => {
+    const launched: unknown[] = [];
+    const { client } = await session(
+      target(),
+      undefined,
+      target(),
+      config,
+      ({ launcher, expectedAnalysisThreads }) => {
+        if (!(launcher instanceof GhidraHeadlessLauncher))
+          throw new Error("Expected the Ghidra launcher");
+        launched.push([
+          launcher.options.analysisThreads,
+          expectedAnalysisThreads,
+        ]);
+      },
+    );
+    expect((await client.execute("health", {})).ok).toBe(true);
+    expect(launched).toEqual([[1, 1]]);
+  });
+
+  it.each([undefined, 2])(
+    "refuses a profile that records %s threads before launch",
+    async (threads) => {
+      const { profile } = await session(target(), undefined);
+      const { analysis_threads: _, ...parameters } = profile.parameters;
+      let starts = 0;
+      const provider = new GhidraProvider(
+        config,
+        silentLogger,
+        {},
+        host,
+        () => {
+          starts += 1;
+          throw new Error("unexpected launch");
+        },
+      );
+      const client = provider.createClient(
+        target(),
+        createAnalysisProfile(profile.provider, {
+          ...parameters,
+          ...(threads === undefined ? {} : { analysis_threads: threads }),
+        }),
+      );
+      expect((await client.execute("health", {})).ok).toBe(false);
+      expect(starts).toBe(0);
+      await client.close();
+    },
+  );
+});
 
 describe("legacy profile bindings", () => {
   it("refuses a legacy endian pin committed for a different target", async () => {
@@ -1212,7 +1396,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     },
   );
 
-  it("requires the default compiler in the handshake with a matching language-only override", async () => {
+  it("requires the default compiler and one analysis thread in the handshake with a matching language-only override", async () => {
     const languageId = "MIPS:LE:32:default";
     const binary = target({
       abiFlags: null,
@@ -1246,23 +1430,21 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     const commitment = { ...options, ...identity };
     const reply = {
       ...observed,
+      analysis_threads: 1,
       target: {
         ...jsonObjectSchema.parse(observed.target),
         language_id: languageId,
+        compiler_spec_id: "default",
       },
     };
-    expect(
-      parseGhidraSessionInfo(
-        { ...reply, target: { ...reply.target, compiler_spec_id: "other" } },
-        commitment,
-      ),
-    ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
-    expect(
-      parseGhidraSessionInfo(
-        { ...reply, target: { ...reply.target, compiler_spec_id: "default" } },
-        commitment,
-      ).ok,
-    ).toBe(true);
+    for (const mismatch of [
+      { target: { ...reply.target, compiler_spec_id: "other" } },
+      { analysis_threads: 2 },
+    ])
+      expect(
+        parseGhidraSessionInfo({ ...reply, ...mismatch }, commitment),
+      ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
+    expect(parseGhidraSessionInfo(reply, commitment).ok).toBe(true);
     expect(profile.parameters).toMatchObject({
       language_id: languageId,
       language_selection: "configured",

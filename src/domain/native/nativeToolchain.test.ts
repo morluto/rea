@@ -67,6 +67,27 @@ describe("toolchain marker matching", () => {
     expect(ids("zig 0.13")).toEqual([]);
   });
 
+  it.each([
+    ["Zig 0.14", "integer cast truncated bits"],
+    ["Zig 0.15", "integer does not fit in destination type"],
+  ])("identifies stripped %s from its safety text", (_, castText) => {
+    expect(ids(castText)).toEqual(["zig.cast_truncated"]);
+    expect(ids(`${castText}s`)).toEqual([]);
+    expect(ids(`error: ${castText}`)).toEqual([]);
+    expect(matchToolchainMarkers(castText, false)).toEqual([]);
+
+    const observed = [
+      castText,
+      "reached unreachable code",
+      "attempt to use null value",
+    ].flatMap((value) => ids(value).map((id) => marker(id)));
+    expect(classifyToolchainMarkers(observed).verdict).toMatchObject({
+      status: "identified",
+      language: "zig",
+      confidence: "medium",
+    });
+  });
+
   it("does not match exact or end-anchored markers on an unterminated run", () => {
     expect(
       matchToolchainMarkers("GHCRTS", false).map((hit) => hit.marker.id),

@@ -1,9 +1,9 @@
 import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import { supportsJavaScriptRuntime } from "../domain/runtimeSupport.js";
 import {
   reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_PROSE,
-  supportsJavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
 import {
   hopperHostSupported,

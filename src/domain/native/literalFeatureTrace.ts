@@ -6,6 +6,21 @@ export const literalFeatureReferenceSchema = z.object({
   target_address: z.string(),
   source_address: z.string(),
   containing_procedure: traceContainingProcedureSchema,
+  via: z
+    .discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("cfstring"),
+        record_address: z.string(),
+      }),
+      z.strictObject({
+        kind: z.literal("string_interior"),
+        byte_offset: z.int().positive(),
+      }),
+    ])
+    .exactOptional()
+    .describe(
+      "Absent for references to target_address itself. cfstring: the source refers to the Objective-C string literal at record_address, whose CFString record points to target_address. string_interior: the source points byte_offset bytes into the matched string and uses the text from there on, which still contains the query.",
+    ),
   source_classifications: z
     .array(
       z.strictObject({
@@ -27,7 +42,7 @@ export const literalFeatureTraceSchema = z.object({
   references: z
     .array(literalFeatureReferenceSchema)
     .describe(
-      "References to matched start addresses only; references to interior bytes of strings and procedures are not searched. Empty does not establish absence.",
+      "References to matched start addresses, uses of a Mach-O CFString literal and, where the provider supports byte ranges (Ghidra), references into a matched string whose remaining text contains the query. The last two carry via. References to interior bytes of procedures are not searched. Empty does not establish absence.",
     ),
   truncated: z
     .boolean()

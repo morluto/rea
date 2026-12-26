@@ -13,6 +13,7 @@ export const KUNA_OPERATIONS = Object.freeze([
   "search_procedures",
   "list_strings",
   "search_strings",
+  "read_bytes",
   "procedure_address",
   "address_name",
   "procedure_pseudo_code",

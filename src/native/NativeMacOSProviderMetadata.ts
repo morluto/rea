@@ -8,12 +8,12 @@ export const APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE = createAnalysisProfile(
   {
     id: NATIVE_MACOS_PROVIDER_IDENTITY.id,
     name: NATIVE_MACOS_PROVIDER_IDENTITY.name,
-    version: "apple-metadata-reader-10",
+    version: "apple-metadata-reader-11",
   },
   {
     operation: "inspect_native_dispatch_metadata",
     reader: "apple-dispatch-metadata",
-    revision: 10,
+    revision: 11,
   },
 );
 const OWNED_PROCESS_OPERATIONS: ReadonlySet<string> = new Set([

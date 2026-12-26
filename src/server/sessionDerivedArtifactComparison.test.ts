@@ -9,6 +9,7 @@ import {
 import { artifactComparisonExecution } from "../application/artifacts/ArtifactComparisonEvidence.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import { err } from "../domain/result.js";
 import { deliverInvestigationWorkflow } from "./deliverInvestigationWorkflow.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -17,18 +18,39 @@ import {
   createCacheProvider,
   createTestBinarySession,
 } from "../../tests/fixtures/binarySession.js";
+import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { registerServiceTools } from "./serviceToolBindings.js";
 import { silentLogger } from "../logger.js";
 
-it.each([false, true])(
-  "retains the completed artifact comparison and source closure (terminal cancellation=%s)",
-  async (cancel) => {
+it.each([
+  { cancel: false, refuseSource: false, budget: 1024 * 1024 },
+  { cancel: true, refuseSource: false, budget: 1024 * 1024 },
+  { cancel: true, refuseSource: true, budget: 1024 * 1024 },
+  { cancel: true, refuseSource: true, budget: 2600 },
+])(
+  "delivers a completed comparison (cancellation=$cancel, source refusal=$refuseSource, budget=$budget)",
+  async ({ cancel, refuseSource, budget }) => {
     const calls: string[] = [];
     const session = createTestBinarySession(createCacheProvider(calls));
     const resources = new ArtifactResourceScope();
-    const delivery = new ToolResultDelivery(1024 * 1024);
+    const delivery = new ToolResultDelivery(budget);
+    const { left, right } = ARTIFACT_COMPARISON_EXAMPLE;
+    const refused = new EvidenceIntegrityError(
+      "Inventory recording was refused",
+      {
+        userMessage: "Inventory recording was refused",
+      },
+    );
+    const record = session.recordEvidence.bind(session);
+    const recorder = vi
+      .spyOn(session, "recordEvidence")
+      .mockImplementation((source) =>
+        refuseSource && source.evidence_id === right.evidence_id
+          ? err(refused)
+          : record(source),
+      );
     const partial = vi.spyOn(
       ToolResultDelivery.prototype,
       "toPartialErrorToolResult",
@@ -67,18 +89,54 @@ it.each([false, true])(
       },
     } as ServerContext;
     try {
-      const result = await callback(
-        {
-          left: ARTIFACT_COMPARISON_EXAMPLE.left,
-          right: ARTIFACT_COMPARISON_EXAMPLE.right,
-        },
-        context,
-      );
+      const result = await callback({ left, right }, context);
       if (!isCallToolResult(result))
         throw new Error("Expected a completed tool result");
       expect(completed).toBe(true);
       expect(calls).toEqual([]);
       const records = session.immutableEvidenceBundle().records;
+      if (refuseSource) {
+        expect(records).toEqual([left]);
+        expect(
+          recorder.mock.calls.map(([source]) => source.evidence_id),
+        ).toEqual([left.evidence_id, right.evidence_id]);
+        expect(partial.mock.calls[0]?.[0]).toMatchObject({
+          cause: reason,
+          secondaryFailures: [refused],
+        });
+        expect(parseMcpToolError(result)).toMatchObject({
+          error: {
+            code: "cancelled",
+            details: {
+              secondary_failures: [
+                { message: "Inventory recording was refused" },
+              ],
+              ...(budget === 2600
+                ? {
+                    completed_observation_omitted: {
+                      reason: "mcp-response-limit",
+                      retention: "unretained",
+                      source_closure: "not-established",
+                    },
+                  }
+                : {
+                    completed_observation: {
+                      kind: "unretained-evidence",
+                      source_closure: "not-established",
+                      evidence: {
+                        operation: "compare_artifacts",
+                        evidence_links: expect.arrayContaining([
+                          left.evidence_id,
+                          right.evidence_id,
+                        ]),
+                      },
+                    },
+                  }),
+            },
+          },
+        });
+        return;
+      }
       const comparison = records.find(
         ({ operation }) => operation === "compare_artifacts",
       );
@@ -98,11 +156,7 @@ it.each([false, true])(
         const failure = partial.mock.calls[0]?.[0];
         expect(failure?.cause).toBe(reason);
         expect(failure?.partialObservation).toEqual(comparison);
-        expect(
-          JSON.parse(
-            result.content.find((part) => part.type === "text")?.text ?? "null",
-          ),
-        ).toMatchObject({
+        expect(parseMcpToolError(result)).toMatchObject({
           error: {
             code: "cancelled",
             details: {
@@ -119,6 +173,7 @@ it.each([false, true])(
       }
     } finally {
       partial.mockRestore();
+      recorder.mockRestore();
       await resources.close();
       await session.close();
       await server.close();

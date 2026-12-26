@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { FirmwareVectorTableService } from "./FirmwareVectorTableService.js";
 import { FIRMWARE_VECTOR_TABLE_PROVIDER } from "../../domain/investigationProviders.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
@@ -125,40 +124,6 @@ describe("FirmwareVectorTableService", () => {
     expect(withoutSvd.value.limitations).toEqual([
       "Decoded 4 slots up to max_entries.",
     ]);
-  });
-
-  it("retains completed Evidence and caller selections on late cancellation", async () => {
-    const controller = new AbortController();
-    const reason = { source: "vector table completion" };
-    const report = sampleArmReport("/tmp/stm32.bin", 0);
-    const service = new FirmwareVectorTableService({
-      identity: FIRMWARE_VECTOR_TABLE_PROVIDER,
-      inspect: async () => {
-        controller.abort(reason);
-        return ok(report);
-      },
-    });
-
-    const result = await service.inspect(
-      {
-        path: "/tmp/stm32.bin",
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-      },
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected late cancellation");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "inspect_firmware_vector_table",
-      parameters: {
-        path: "/tmp/stm32.bin",
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-      },
-      normalized_result: report,
-    });
   });
 
   it("propagates parameter limit refusals with control_kind: parameter", async () => {

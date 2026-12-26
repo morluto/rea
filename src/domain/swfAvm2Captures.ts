@@ -83,6 +83,11 @@ export const capturedFunction = (
     if (op === 0x28) return { value: "NaN", type: "Number" };
     if (op === 0x2f)
       return { value: doubleLiteral(input, pools), type: "Number" };
+    if (op === 0x2c)
+      return {
+        value: source.string(input.index(strings, false)).text,
+        type: "String",
+      };
     if (isIntegerPush(op)) return integerLiteral(op, input, pools);
     const index = op === 0x62 ? input.uint() : op - 0xd0;
     if (op !== 0x62 && (index < 1 || index > 3))
@@ -124,16 +129,12 @@ export const capturedFunction = (
     }
     if (op === 0x26 || op === 0x27)
       return { value: String(op === 0x26), type: "Boolean" };
-    if (op === 0x2c)
-      return {
-        value: source.string(input.index(strings, false)).text,
-        type: "String",
-      };
     const left = readOperand(op);
     input.skipDebug(strings);
     const next = input.reader.bytes[input.offset];
     if (
       next === 0x28 ||
+      next === 0x2c ||
       next === 0x2f ||
       isIntegerPush(next) ||
       next === 0x62 ||
@@ -144,12 +145,16 @@ export const capturedFunction = (
       input.skipDebug(strings);
       const code = input.byte();
       const operator = numberOperations.get(code);
-      if (operator && numeric(left.type) && numeric(right.type)) {
+      const combine = (operation: string, type: string) => {
         source.push(left.value);
         source.push(right.value);
-        source.binary(operator);
-        return { value: source.pop().text, type: "Number" };
-      }
+        source.binary(operation);
+        return { value: source.pop().text, type };
+      };
+      if (operator && numeric(left.type) && numeric(right.type))
+        return combine(operator, "Number");
+      if (operator === "+" && left.type === "String" && right.type === "String")
+        return combine(operator, "String");
       const operation = integerOperations.get(code);
       if (!operation) throw new ScriptStop("unsupported", input.offset - 1);
       return {

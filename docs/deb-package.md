@@ -38,6 +38,15 @@ the entry list and `coverage.examined_data_bytes` unchanged but makes
 coverage partial. The limitation names the affected tar and counts the
 two nonzero bytes, even though the entire block was examined.
 
+A separate limitation counts nonzero bytes left after a compressed stream. For
+gzip, these are the bytes after the last gzip member. For Zstandard, they
+are the bytes after the last complete frame, including any one to three bytes
+that start another frame marker. A full marker followed by a cut frame is a
+truncated stream. REA inventories the archive and reports `partial` coverage
+when nonzero bytes follow a stream. `dpkg-deb` can still list and extract a
+package with a few such bytes after gzip. Zero bytes in that place do not
+affect coverage.
+
 REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
@@ -87,6 +96,12 @@ interpreting the result. A missing file has `present: false` and
 An empty, readable `md5sums` has `count: 0` and still produces a cross-check.
 For example, with two regular files in the data inventory, `listed` is 0
 and `missing_from_md5sums` is 2 even when coverage is `complete`.
+
+Debian packaging tools leave conffiles out of `md5sums`, because the
+administrator may edit them. `conffiles_missing_from_md5sums` says how many of
+`missing_from_md5sums` the package declares in `conffiles`. When the two counts
+are equal, no other file is missing from `md5sums`. The field is absent when
+`conffiles` is not valid UTF-8, and in Evidence saved before the field existed.
 
 gzip, Zstandard, xz, and uncompressed control/data members are decoded
 in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
