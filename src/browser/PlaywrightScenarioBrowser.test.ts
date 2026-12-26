@@ -4,8 +4,19 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { afterEach, expect, it, vi } from "vitest";
-import { mkdir, writeFile, rm, access, symlink } from "node:fs/promises";
+import { afterEach, expect, it, vi, onTestFinished } from "vitest";
+import {
+  mkdir,
+  writeFile,
+  rm,
+  access,
+  symlink,
+  realpath,
+} from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -33,6 +44,12 @@ import {
   openPlaywrightScenarioBrowser,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
+import {
+  SCENARIO_PROFILE_OWNER_FILE,
+  SCENARIO_PROFILE_PREFIX,
+  observeScenarioOwnerIdentity,
+  writeScenarioProfileOwner,
+} from "./ScenarioProfileReclamation.js";
 import type { CoordinatedChromiumInstance } from "./PlaywrightScenarioStartupProxy.js";
 
 afterEach(() => {
@@ -70,16 +87,21 @@ const rejectedLaunch = async (
   {
     environment = {},
     platform,
+    onLaunch,
     cause = new Error("launch boundary reached"),
   }: {
     readonly environment?: Readonly<Record<string, string | undefined>>;
     readonly platform?: NodeJS.Platform;
+    readonly onLaunch?: (profile: string) => Promise<void>;
     readonly cause?: Error;
   } = {},
 ) => {
   const launchPersistentContext = vi
     .fn<typeof import("playwright-core").chromium.launchPersistentContext>()
-    .mockRejectedValue(cause);
+    .mockImplementation(async (profile) => {
+      await onLaunch?.(profile);
+      throw cause;
+    });
   const result = await openPlaywrightScenarioBrowser(scenario, environment, {
     launcher: {
       launchPersistentContext,
@@ -1882,6 +1904,60 @@ it("keeps discovered transport credentials out of projected handshake timeouts",
   expect(projected).not.toContain("fixture-password");
 });
 
+it.skipIf(process.platform === "win32")(
+  "reclaims a terminated run's profile and records this one before launching",
+  async () => {
+    const stale = join(
+      await realpath(tmpdir()),
+      `${SCENARIO_PROFILE_PREFIX}${randomUUID()}`,
+    );
+    await mkdir(stale, { recursive: true });
+    onTestFinished(async () => {
+      await rm(stale, { recursive: true, force: true });
+    });
+    await observeScenarioOwnerIdentity(process.pid);
+    const exited = spawn(
+      process.execPath,
+      ["-e", "setTimeout(() => {}, 5000)"],
+      { stdio: "ignore" },
+    );
+    const ownerPid = exited.pid;
+    if (ownerPid === undefined) throw new Error("Expected a child process id");
+    const observed = await observeScenarioOwnerIdentity(ownerPid);
+    if (observed.state !== "readable")
+      throw new Error("Expected a readable owner identity");
+    exited.kill("SIGKILL");
+    await once(exited, "exit");
+    await writeScenarioProfileOwner(stale, {
+      pid: ownerPid,
+      observeIdentity: async () => observed,
+    });
+    await symlink(
+      `${hostname()}-${String(ownerPid)}`,
+      join(stale, "SingletonLock"),
+    );
+
+    let markerPresent = false;
+    await rejectedLaunch(launchScenario, {
+      onLaunch: async (launchedProfile) => {
+        markerPresent = await access(
+          join(launchedProfile, SCENARIO_PROFILE_OWNER_FILE),
+        ).then(
+          () => true,
+          () => false,
+        );
+      },
+    });
+    expect(markerPresent).toBe(true);
+    await expect(
+      access(stale).then(
+        () => true,
+        () => false,
+      ),
+    ).resolves.toBe(false);
+  },
+);
+
 const seededScenario = browserScenarioSchema.parse({
   ...launchScenario,
   storage: {
@@ -2028,6 +2104,9 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
     "ws://127.0.0.1:42424/devtools/browser/abc-123",
   );
   expect(openedSeeded.storageStartupCoordinator).toBe(seededStub.coordinator);
+  await expect(
+    access(join(openedSeeded.profilePath!, SCENARIO_PROFILE_OWNER_FILE)),
+  ).resolves.toBeUndefined();
   await openedSeeded.cleanup.close();
   expect(seededStub.coordinator.releaseAll).toHaveBeenCalledOnce();
   expect(seededStub.contextClose).toHaveBeenCalledOnce();
