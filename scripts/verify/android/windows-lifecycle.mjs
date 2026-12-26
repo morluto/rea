@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfiguration.js";
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import {
   createWindowsOwnedCommand,
@@ -103,17 +103,15 @@ async function verifyMcp(
   observer,
 ) {
   const baseline = await runtimeRoots();
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [entrypoint, "mcp"],
+    arguments: [entrypoint, "mcp"],
     cwd: repository,
-    env: environment,
-    stderr: "pipe",
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
+  const stderr = () => transport.diagnostics()?.stderr ?? "";
   const client = completeEvidenceClient(
     new Client({
       name: `rea-windows-android-${mode}`,
@@ -152,12 +150,12 @@ async function verifyMcp(
     );
     if (mode === "cancel") {
       await waitFor(
-        () => stderr.includes('"status":"error"'),
+        () => stderr().includes('"status":"error"'),
         15000,
-        `Server did not finish the cancelled request: ${stderr}`,
+        `Server did not finish the cancelled request: ${stderr()}`,
       );
       assert.ok(
-        !stderr.includes('"status":"ok"'),
+        !stderr().includes('"status":"ok"'),
         "Cancelled operation was logged successful",
       );
       await client.ping();

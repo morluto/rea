@@ -109,7 +109,9 @@ it("closes cleanly after a launch failure that transferred no cleanup", async ()
   const owned = transport(async () => {
     throw new Error("command not found");
   });
+  expect(owned.pid).toBeNull();
   await expect(owned.start()).rejects.toThrow("command not found");
+  expect(owned.pid).toBeNull();
   await expect(owned.close()).resolves.toBeUndefined();
 });
 
@@ -152,6 +154,7 @@ it("stops delivering queued frames in the same chunk once onmessage closes the t
     }),
   );
   await owned.start();
+  expect(owned.pid).toBe(99999);
   let closeNotifications = 0;
   const seenIds: unknown[] = [];
   owned.onclose = () => {
