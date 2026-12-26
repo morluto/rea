@@ -80,10 +80,9 @@ describe("ZIP signature detection", () => {
       const session = closedAfterTest(
         createTestBinarySession(new ArtifactProvider({})),
       );
-      expect(await session.open(path)).toMatchObject({
-        ok: true,
-        value: { format },
-      });
+      const opened = await session.open(path);
+      if (!opened.ok) throw opened.error;
+      expect(opened.value.format).toBe(format);
       const inspected = await session.execute("inspect_artifact", {});
       if (!inspected.ok) throw inspected.error;
       const inspection = artifactInspectionResultSchema.parse(

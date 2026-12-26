@@ -379,17 +379,34 @@ const override = {
   data: "versioned",
 };
 
-cliTest(
-  "writes nothing when one selected JAR class is missing",
-  async ({ cli }) => {
+cliTest.for([
+  {
+    reason: "app/Missing.class",
+    internalName: ["app/Main", "app/Missing"],
+    members: [manifest, base, override],
+  },
+  {
+    reason: "no effective JAR entry",
+    internalName: "app/Main",
+    members: [
+      {
+        name: "other.class",
+        data: "other",
+        centralExtra: unicodePathExtra("other.class", base.name),
+      },
+    ],
+  },
+])(
+  "writes nothing when effective JAR selection fails with $reason",
+  async ({ reason, internalName, members }, { cli }) => {
     const root = await createTestTempDirectory("rea-jvm-missing-class-");
     const path = join(root, "selection.jar");
     const output = join(root, "output");
     const selection = {
-      internal_name: ["app/Main", "app/Missing"],
+      internal_name: internalName,
       java_release: 11,
     };
-    await writeFile(path, zipArchive([manifest, base, override]));
+    await writeFile(path, zipArchive(members));
     const result = await cli.run({
       arguments: [
         "extract-artifact",
@@ -402,10 +419,11 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
+    const refusal = {
       code: "artifact_operation_failed",
-      message: expect.stringContaining("app/Missing.class"),
-    });
+      message: expect.stringContaining(reason),
+    };
+    expect(result.json).toMatchObject(refusal);
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
     const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
@@ -413,13 +431,67 @@ cliTest(
       jar_class: selection,
       output_root: output,
     });
-    expect(parseMcpToolError(mcp).error).toMatchObject({
-      code: "artifact_operation_failed",
-      message: expect.stringContaining("app/Missing.class"),
-    });
+    expect(parseMcpToolError(mcp).error).toMatchObject(refusal);
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+cliTest(
+  "extracts the Java 8 base class and refuses Java 11 after a manifest CRC failure",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-jar-selection-crc-");
+    const path = join(root, "selection.jar");
+    await writeFile(
+      path,
+      zipArchive([{ ...manifest, crc: 0 }, base, override]),
+    );
+    const { call } = await sharedMcp();
+    await callOk(call, "open_binary", { path });
+    const policy = "record-and-continue";
+    for (const release of [8, 11]) {
+      const selection = { internal_name: "app/Main", java_release: release };
+      const cliRoot = join(root, `cli-${release}`);
+      const mcpRoot = join(root, `mcp-${release}`);
+      const result = await cli.run({
+        arguments: [
+          "extract-artifact",
+          path,
+          "--integrity-policy",
+          policy,
+          "--jar-class",
+          JSON.stringify(selection),
+          "--output-root",
+          cliRoot,
+          "--json",
+        ],
+      });
+      const mcp = await call("extract_artifact", {
+        jar_class: selection,
+        integrity_policy: policy,
+        output_root: mcpRoot,
+      });
+      if (release === 8) {
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
+        for (const output of [cliRoot, mcpRoot])
+          expect(await readFile(join(output, base.name), "utf8")).toBe(
+            base.data,
+          );
+      } else {
+        const error = {
+          code: "artifact_operation_failed",
+          message: expect.stringContaining("manifest decision is unresolved"),
+        };
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject(error);
+        expect(parseMcpToolError(mcp).error).toMatchObject(error);
+        for (const output of [cliRoot, mcpRoot])
+          await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    }
+  },
+);
+
 cliTest(
   "rejects invalid JAR class names at the request field before inventory",
   async ({ cli }) => {
