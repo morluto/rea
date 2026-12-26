@@ -2535,6 +2535,9 @@ it.each([
   ],
   ...scopeCases(
     { javascript_recovery: true },
+    "src/application/javascript/JavaScriptApplicationService.ts",
+    "src/application/javascript/JavaScriptArtifactAnalysis.ts",
+    "src/application/javascript/JavaScriptArtifactReconstruction.ts",
     "src/server/javascriptRecoveryToolBindings.ts",
     "src/cli/javascriptRecoveryCommands.ts",
   ),
