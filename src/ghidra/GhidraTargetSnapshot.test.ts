@@ -9,7 +9,14 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { afterEach, expect, it, vi, type MockInstance } from "vitest";
+import {
+  afterEach,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
@@ -55,6 +62,54 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+const sha256Of = (bytes: Buffer): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+const stagedSnapshot = (source: string, runtime: string, sha256: string) => {
+  const name = `target-${sha256.slice(0, 12)}.bin`;
+  const stagedBundle = join(runtime, `${name}.dSYM`);
+  return {
+    stagedBundle,
+    stagedDwarf: join(stagedBundle, "Contents", "Resources", "DWARF", name),
+    stage: async (
+      options: Parameters<typeof createGhidraTargetSnapshot>[3] = {},
+    ) => {
+      const snapshot = await createGhidraTargetSnapshot(
+        source,
+        runtime,
+        sha256,
+        { platform: "linux", ...options },
+      );
+      expect(snapshot.path).toBe(join(runtime, name));
+      return snapshot;
+    },
+    expectNoStagedCompanion: () =>
+      expect(stat(stagedBundle)).rejects.toMatchObject({ code: "ENOENT" }),
+  };
+};
+
+const companionResources = () => {
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.retryCleanup());
+  return resources;
+};
+
+const onCompanionRead = (at: number, change: () => Promise<void>) => {
+  let reads = 0;
+  controls.read = (handle) => {
+    const read = handle.read.bind(handle);
+    spies.push(
+      vi
+        .spyOn(handle, "read")
+        .mockImplementation(async (...args: Parameters<typeof read>) => {
+          const result = await read(...args);
+          if (++reads === at) await change();
+          return result;
+        }),
+    );
+  };
+};
+
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-ghidra-target-snapshot-");
   const runtime = join(root, "runtime");
@@ -62,29 +117,15 @@ const fixture = async () => {
   const bytes = Buffer.from("staged ghidra target bytes");
   await writeFile(source, bytes);
   await mkdir(runtime);
+  const sha256 = sha256Of(bytes);
   return {
     root,
     runtime,
     source,
     bytes,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256,
+    ...stagedSnapshot(source, runtime, sha256),
   };
-};
-
-const writeCompanionDwarf = async (root: string, bytes: Buffer) => {
-  const dwarf = join(
-    root,
-    "source.bin.dSYM",
-    "Contents",
-    "Resources",
-    "DWARF",
-    "source.bin",
-  );
-  await mkdir(join(root, "source.bin.dSYM", "Contents", "Resources", "DWARF"), {
-    recursive: true,
-  });
-  await writeFile(dwarf, bytes);
-  return dwarf;
 };
 
 interface FatSliceFixture {
@@ -158,9 +199,6 @@ const writeCompanionAt = async (
   return dwarf;
 };
 
-const sha256Of = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
-
 const universalFixture = async () => {
   const { root, runtime } = await fixture();
   const target = createFatMachO([
@@ -179,7 +217,11 @@ const universalFixture = async () => {
   await writeFile(targetPath, target.bytes);
   const armSlice = target.slices[0];
   if (armSlice === undefined) throw new Error("missing arm64 fixture slice");
-  return { root, runtime, target, targetPath, armSlice };
+  return {
+    targetPath,
+    slice: { offset: armSlice.offset, size: armSlice.size },
+    ...stagedSnapshot(targetPath, runtime, sha256Of(target.bytes)),
+  };
 };
 
 let spies: MockInstance[] = [];
@@ -195,155 +237,87 @@ afterEach(async () => {
 });
 
 it("stages a sibling dSYM bundle with the DWARF member renamed to the staged binary", async () => {
-  const { root, runtime, source, bytes, sha256 } = await fixture();
+  const { source, bytes, stage, stagedDwarf } = await fixture();
   const dwarfBytes = Buffer.from("mach-o dwarf companion");
-  await writeCompanionDwarf(root, dwarfBytes);
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
-  });
+  await writeCompanionAt(source, dwarfBytes);
+  const snapshot = await stage();
   expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
-  expect(snapshot.companionDsymSha256).toBe(
-    createHash("sha256").update(dwarfBytes).digest("hex"),
-  );
+  expect(snapshot.companionDsymSha256).toBe(sha256Of(dwarfBytes));
 
-  const expectedDwarf = join(
-    `${snapshot.path}.dSYM`,
-    "Contents",
-    "Resources",
-    "DWARF",
-    "target-" + sha256.slice(0, 12) + ".bin",
-  );
-  expect(Buffer.compare(await readFile(expectedDwarf), dwarfBytes)).toBe(0);
+  expect(Buffer.compare(await readFile(stagedDwarf), dwarfBytes)).toBe(0);
 });
 
 it("keeps the snapshot unchanged when no sibling dSYM exists", async () => {
-  const { runtime, source, bytes, sha256 } = await fixture();
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
-  });
+  const { bytes, stage, expectNoStagedCompanion } = await fixture();
+  const snapshot = await stage();
   expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
   expect(snapshot.companionDsymSha256).toBeNull();
-  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectNoStagedCompanion();
 });
 
 it("skips staging the sibling dSYM when the session reads a saved program", async () => {
-  const { root, runtime, source, bytes, sha256 } = await fixture();
-  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
-    skipCompanionDsym: true,
-  });
+  const { source, bytes, stage, expectNoStagedCompanion } = await fixture();
+  await writeCompanionAt(source, Buffer.from("mach-o dwarf companion"));
+  const snapshot = await stage({ skipCompanionDsym: true });
   expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
   expect(snapshot.companionDsymSha256).toBeNull();
-  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectNoStagedCompanion();
 });
 
 it("skips and cleans up when the sibling dSYM has an unexpected layout", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
+  const { root, sha256, stage, expectNoStagedCompanion } = await fixture();
   await mkdir(join(root, "source.bin.dSYM", "Contents", "Resources"), {
     recursive: true,
   });
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
-  });
+  const snapshot = await stage();
   expect(snapshot.sha256).toBe(sha256);
   expect(snapshot.companionDsymSha256).toBeNull();
-  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await expectNoStagedCompanion();
 });
 
 it("still skips silently when the staged companion bundle itself cannot be created", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
-  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
-  await writeFile(
-    join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`),
-    "not a bundle",
-  );
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
-  });
+  const { source, sha256, stage, stagedBundle, expectNoStagedCompanion } =
+    await fixture();
+  await writeCompanionAt(source, Buffer.from("mach-o dwarf companion"));
+  await writeFile(stagedBundle, "not a bundle");
+  const snapshot = await stage();
   expect(snapshot.sha256).toBe(sha256);
   expect(snapshot.companionDsymSha256).toBeNull();
-  await expect(
-    stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
-  ).rejects.toMatchObject({ code: "ENOENT" });
+  await expectNoStagedCompanion();
 });
 
 it("drops the partial companion and keeps the snapshot when the source changes mid-copy", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
+  const { source, sha256, stage, expectNoStagedCompanion } = await fixture();
   const dwarfBytes = Buffer.alloc(4 * 1024 * 1024, 0x64);
-  const dwarf = await writeCompanionDwarf(root, dwarfBytes);
-  let reads = 0;
-  controls.read = (handle) => {
-    const read = handle.read.bind(handle);
-    spies.push(
-      vi
-        .spyOn(handle, "read")
-        .mockImplementation(async (...args: Parameters<typeof read>) => {
-          const result = await read(...args);
-          if (++reads === 1)
-            await writeFile(
-              dwarf,
-              Buffer.concat([dwarfBytes, Buffer.from("!")]),
-            );
-          return result;
-        }),
-    );
-  };
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
+  const dwarf = await writeCompanionAt(source, dwarfBytes);
+  onCompanionRead(1, async () => {
+    await writeFile(dwarf, Buffer.concat([dwarfBytes, Buffer.from("!")]));
   });
+  const snapshot = await stage();
   expect(snapshot.sha256).toBe(sha256);
   expect(snapshot.companionDsymSha256).toBeNull();
-  await expect(
-    stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
-  ).rejects.toMatchObject({ code: "ENOENT" });
+  await expectNoStagedCompanion();
 });
 
 it("propagates cancellation during the companion copy instead of skipping it", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
+  const { source, stage, expectNoStagedCompanion } = await fixture();
   const dwarfBytes = Buffer.alloc(4 * 1024 * 1024, 0x64);
-  await writeCompanionDwarf(root, dwarfBytes);
+  await writeCompanionAt(source, dwarfBytes);
   const controller = new AbortController();
   const reason = { caller: "stopped companion copy" };
-  let reads = 0;
-  controls.read = (handle) => {
-    const read = handle.read.bind(handle);
-    spies.push(
-      vi
-        .spyOn(handle, "read")
-        .mockImplementation(async (...args: Parameters<typeof read>) => {
-          const result = await read(...args);
-          if (++reads === 2) controller.abort(reason);
-          return result;
-        }),
-    );
-  };
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      createGhidraTargetSnapshot(source, runtime, sha256, {
-        platform: "linux",
-        signal: controller.signal,
-        resourceScope: resources,
-      }),
-    ).rejects.toMatchObject({ reason: "cancelled" });
-    await expect(
-      stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await resources.retryCleanup();
-  }
+  onCompanionRead(2, async () => {
+    controller.abort(reason);
+  });
+  const resources = companionResources();
+  await expect(
+    stage({ signal: controller.signal, resourceScope: resources }),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+  await expectNoStagedCompanion();
 });
 
 it("propagates cancellation while committing the companion dSYM digest", async () => {
-  const { root, source } = await fixture();
-  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const { source } = await fixture();
+  await writeCompanionAt(source, Buffer.from("mach-o dwarf companion"));
   const controller = new AbortController();
   controller.abort(new Error("caller stopped"));
 
@@ -357,106 +331,58 @@ it("propagates cancellation while committing the companion dSYM digest", async (
 });
 
 it("propagates a failed companion descriptor close instead of committing a null digest", async () => {
-  const { root, source } = await fixture();
-  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const { source } = await fixture();
+  await writeCompanionAt(source, Buffer.from("mach-o dwarf companion"));
   const sourceDwarf = companionDwarfPath(source);
   controls.closeFailure = (path) => path === sourceDwarf;
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      ghidraCompanionDsymDigest(source, resources),
-    ).rejects.toMatchObject({
-      cleanup: expect.objectContaining({
-        resources: [sourceDwarf],
-      }),
-    });
-    expect(resources.hasPending).toBe(true);
-  } finally {
-    await resources.retryCleanup();
-  }
+  const resources = companionResources();
+  await expect(
+    ghidraCompanionDsymDigest(source, resources),
+  ).rejects.toMatchObject({
+    cleanup: expect.objectContaining({
+      resources: [sourceDwarf],
+    }),
+  });
+  expect(resources.hasPending).toBe(true);
 });
 
 it("propagates a failed companion descriptor close after its staged bytes are confirmed absent", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
-  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
-  const stagedName = `target-${sha256.slice(0, 12)}.bin`;
-  const stagedDwarf = join(
-    runtime,
-    `${stagedName}.dSYM`,
-    "Contents",
-    "Resources",
-    "DWARF",
-    stagedName,
-  );
+  const { source, stage, stagedDwarf, expectNoStagedCompanion } =
+    await fixture();
+  await writeCompanionAt(source, Buffer.from("mach-o dwarf companion"));
   controls.closeFailure = (path) => path === stagedDwarf;
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      createGhidraTargetSnapshot(source, runtime, sha256, {
-        platform: "linux",
-        resourceScope: resources,
-      }),
-    ).rejects.toMatchObject({
-      cleanup: expect.objectContaining({ resources: [stagedDwarf] }),
-    });
-    await expect(
-      stat(join(runtime, `${stagedName}.dSYM`)),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    expect(resources.hasPending).toBe(true);
-  } finally {
-    await resources.retryCleanup();
-  }
+  const resources = companionResources();
+  await expect(stage({ resourceScope: resources })).rejects.toMatchObject({
+    cleanup: expect.objectContaining({ resources: [stagedDwarf] }),
+  });
+  await expectNoStagedCompanion();
+  expect(resources.hasPending).toBe(true);
 });
 
 it("refuses admission and removes the staged companion when the source descriptor close fails", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
-  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const { source, stage, expectNoStagedCompanion } = await fixture();
+  await writeCompanionAt(source, Buffer.from("mach-o dwarf companion"));
   const sourceDwarf = companionDwarfPath(source);
-  const stagedBundle = join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`);
   controls.closeFailure = (path) => path === sourceDwarf;
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      createGhidraTargetSnapshot(source, runtime, sha256, {
-        platform: "linux",
-        resourceScope: resources,
-      }),
-    ).rejects.toMatchObject({
-      cleanup: expect.objectContaining({ resources: [sourceDwarf] }),
-    });
-    await expect(stat(stagedBundle)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(resources.hasPending).toBe(true);
-  } finally {
-    await resources.retryCleanup();
-  }
+  const resources = companionResources();
+  await expect(stage({ resourceScope: resources })).rejects.toMatchObject({
+    cleanup: expect.objectContaining({ resources: [sourceDwarf] }),
+  });
+  await expectNoStagedCompanion();
+  expect(resources.hasPending).toBe(true);
 });
 
 it("refuses to continue without the companion when the staged bundle removal fails", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
+  const { source, stage, stagedBundle } = await fixture();
   const dwarfBytes = Buffer.alloc(4 * 1024 * 1024, 0x64);
-  const dwarf = await writeCompanionDwarf(root, dwarfBytes);
-  let reads = 0;
-  controls.read = (handle) => {
-    const read = handle.read.bind(handle);
-    spies.push(
-      vi
-        .spyOn(handle, "read")
-        .mockImplementation(async (...args: Parameters<typeof read>) => {
-          const result = await read(...args);
-          if (++reads === 1)
-            await writeFile(
-              dwarf,
-              Buffer.concat([dwarfBytes, Buffer.from("!")]),
-            );
-          return result;
-        }),
-    );
-  };
+  const dwarf = await writeCompanionAt(source, dwarfBytes);
+  onCompanionRead(1, async () => {
+    await writeFile(dwarf, Buffer.concat([dwarfBytes, Buffer.from("!")]));
+  });
   const actual =
     await vi.importActual<typeof import("node:fs/promises")>(
       "node:fs/promises",
     );
-  const stagedBundle = join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`);
   const removal = Object.assign(
     new Error("controlled staged bundle removal failure"),
     { code: "EACCES", path: stagedBundle },
@@ -465,25 +391,18 @@ it("refuses to continue without the companion when the staged bundle removal fai
     if (String(path) === stagedBundle) throw removal;
     return actual.rm(path, options);
   });
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      createGhidraTargetSnapshot(source, runtime, sha256, {
-        platform: "linux",
-        resourceScope: resources,
-      }),
-    ).rejects.toMatchObject({ systemCode: "EACCES" });
-    expect(removal.cause).toBeInstanceOf(RegularFileChangedError);
-    expect((await stat(stagedBundle)).isDirectory()).toBe(true);
-  } finally {
-    await resources.retryCleanup();
-  }
+  const resources = companionResources();
+  await expect(stage({ resourceScope: resources })).rejects.toMatchObject({
+    systemCode: "EACCES",
+  });
+  expect(removal.cause).toBeInstanceOf(RegularFileChangedError);
+  expect((await stat(stagedBundle)).isDirectory()).toBe(true);
 });
 
 it.each([2, 65])(
   "commits the admitted companion slice from a %i-entry FAT table",
   async (count) => {
-    const { targetPath, armSlice } = await universalFixture();
+    const { targetPath, slice } = await universalFixture();
     const armDwarf = Buffer.from("arm64 dwarf companion bytes");
     await writeCompanionAt(
       targetPath,
@@ -496,22 +415,15 @@ it.each([2, 65])(
         { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
       ]).bytes,
     );
-    const resources = new ArtifactResourceScope();
-    try {
-      await expect(
-        ghidraCompanionDsymDigest(targetPath, resources, undefined, {
-          offset: armSlice.offset,
-          size: armSlice.size,
-        }),
-      ).resolves.toBe(sha256Of(armDwarf));
-    } finally {
-      await resources.retryCleanup();
-    }
+    const resources = companionResources();
+    await expect(
+      ghidraCompanionDsymDigest(targetPath, resources, undefined, slice),
+    ).resolves.toBe(sha256Of(armDwarf));
   },
 );
 
 it("stages only the admitted universal slice's companion DWARF", async () => {
-  const { runtime, target, targetPath, armSlice } = await universalFixture();
+  const { stage, stagedDwarf, targetPath, slice } = await universalFixture();
   const armDwarf = Buffer.from("arm64 dwarf companion bytes");
   await writeCompanionAt(
     targetPath,
@@ -524,31 +436,13 @@ it("stages only the admitted universal slice's companion DWARF", async () => {
       },
     ]).bytes,
   );
-  const targetSha256 = sha256Of(target.bytes);
-  const snapshot = await createGhidraTargetSnapshot(
-    targetPath,
-    runtime,
-    targetSha256,
-    {
-      platform: "linux",
-      slice: { offset: armSlice.offset, size: armSlice.size },
-    },
-  );
+  const snapshot = await stage({ slice });
   expect(snapshot.companionDsymSha256).toBe(sha256Of(armDwarf));
-  const stagedName = `target-${targetSha256.slice(0, 12)}.bin`;
-  const stagedDwarf = join(
-    runtime,
-    `${stagedName}.dSYM`,
-    "Contents",
-    "Resources",
-    "DWARF",
-    stagedName,
-  );
   expect(Buffer.compare(await readFile(stagedDwarf), armDwarf)).toBe(0);
 });
 
 it("stages the admitted slice's companion DWARF when the universal container is kept", async () => {
-  const { runtime, target, targetPath, armSlice } = await universalFixture();
+  const { stage, stagedDwarf, targetPath, slice } = await universalFixture();
   const armDwarf = Buffer.from("arm64 dwarf companion bytes");
   await writeCompanionAt(
     targetPath,
@@ -556,32 +450,14 @@ it("stages the admitted slice's companion DWARF when the universal container is 
       { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
     ]).bytes,
   );
-  const targetSha256 = sha256Of(target.bytes);
-  const snapshot = await createGhidraTargetSnapshot(
-    targetPath,
-    runtime,
-    targetSha256,
-    {
-      platform: "linux",
-      slice: { offset: armSlice.offset, size: armSlice.size },
-      keepContainer: true,
-    },
-  );
+  const snapshot = await stage({ slice, keepContainer: true });
   expect(snapshot.companionDsymSha256).toBe(sha256Of(armDwarf));
-  const stagedName = `target-${targetSha256.slice(0, 12)}.bin`;
-  const stagedDwarf = join(
-    runtime,
-    `${stagedName}.dSYM`,
-    "Contents",
-    "Resources",
-    "DWARF",
-    stagedName,
-  );
   expect(Buffer.compare(await readFile(stagedDwarf), armDwarf)).toBe(0);
 });
 
 it("keeps unknown-symbol semantics when the universal companion has no matching slice", async () => {
-  const { runtime, target, targetPath, armSlice } = await universalFixture();
+  const { stage, expectNoStagedCompanion, targetPath, slice } =
+    await universalFixture();
   await writeCompanionAt(
     targetPath,
     createFatMachO([
@@ -592,27 +468,15 @@ it("keeps unknown-symbol semantics when the universal companion has no matching 
       },
     ]).bytes,
   );
-  const targetSha256 = sha256Of(target.bytes);
-  const snapshot = await createGhidraTargetSnapshot(
-    targetPath,
-    runtime,
-    targetSha256,
-    {
-      platform: "linux",
-      slice: { offset: armSlice.offset, size: armSlice.size },
-    },
-  );
+  const snapshot = await stage({ slice });
   expect(snapshot.companionDsymSha256).toBeNull();
-  const stagedName = `target-${targetSha256.slice(0, 12)}.bin`;
-  await expect(stat(join(runtime, `${stagedName}.dSYM`))).rejects.toMatchObject(
-    { code: "ENOENT" },
-  );
+  await expectNoStagedCompanion();
 });
 
 it.each([false, true])(
   "accepts a matching thin companion with big-endian header %s",
   async (bigEndian) => {
-    const { targetPath, armSlice } = await universalFixture();
+    const { targetPath, slice } = await universalFixture();
     const dwarfBytes = createThinMachO(
       CPU_TYPE_ARM64,
       0,
@@ -620,17 +484,10 @@ it.each([false, true])(
       bigEndian,
     );
     await writeCompanionAt(targetPath, dwarfBytes);
-    const resources = new ArtifactResourceScope();
-    try {
-      await expect(
-        ghidraCompanionDsymDigest(targetPath, resources, undefined, {
-          offset: armSlice.offset,
-          size: armSlice.size,
-        }),
-      ).resolves.toBe(sha256Of(dwarfBytes));
-    } finally {
-      await resources.retryCleanup();
-    }
+    const resources = companionResources();
+    await expect(
+      ghidraCompanionDsymDigest(targetPath, resources, undefined, slice),
+    ).resolves.toBe(sha256Of(dwarfBytes));
   },
 );
 
@@ -677,7 +534,7 @@ it("reads Mach-O layout through short positional reads and observes cancellation
 });
 
 it("rejects a thin companion whose CPU identity differs from the admitted slice", async () => {
-  const { targetPath, armSlice } = await universalFixture();
+  const { targetPath, slice } = await universalFixture();
   await writeCompanionAt(
     targetPath,
     createThinMachO(
@@ -686,35 +543,20 @@ it("rejects a thin companion whose CPU identity differs from the admitted slice"
       Buffer.from("thin x86_64 dwarf companion bytes"),
     ),
   );
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      ghidraCompanionDsymDigest(targetPath, resources, undefined, {
-        offset: armSlice.offset,
-        size: armSlice.size,
-      }),
-    ).resolves.toBeNull();
-  } finally {
-    await resources.retryCleanup();
-  }
+  const resources = companionResources();
+  await expect(
+    ghidraCompanionDsymDigest(targetPath, resources, undefined, slice),
+  ).resolves.toBeNull();
 });
 
 it("keeps unknown-symbol semantics for an empty companion DWARF", async () => {
-  const { root, runtime, source, sha256 } = await fixture();
-  await writeCompanionDwarf(root, Buffer.alloc(0));
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      ghidraCompanionDsymDigest(source, resources),
-    ).resolves.toBeNull();
-  } finally {
-    await resources.retryCleanup();
-  }
-  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
-    platform: "linux",
-  });
-  expect(snapshot.companionDsymSha256).toBeNull();
+  const { source, stage, expectNoStagedCompanion } = await fixture();
+  await writeCompanionAt(source, Buffer.alloc(0));
+  const resources = companionResources();
   await expect(
-    stat(join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
-  ).rejects.toMatchObject({ code: "ENOENT" });
+    ghidraCompanionDsymDigest(source, resources),
+  ).resolves.toBeNull();
+  const snapshot = await stage();
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expectNoStagedCompanion();
 });
