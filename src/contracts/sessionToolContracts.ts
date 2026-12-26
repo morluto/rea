@@ -139,7 +139,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "import_evidence_bundle",
     toolEffects({ mutatesSession: true }),
-    "Read the JSON bundle at the supplied local path, validate every Evidence ID and canonical manifest, then atomically merge it. Imported content is data only and is never executed. Import restores registry entries present in the bundle; questions embedded in Evidence do not automatically become Unknown registry entries.",
+    "Validate the supplied Evidence bundle and atomically merge it. With snapshot: true, validate the entire analysis snapshot and merge its historical Evidence and Unknown revisions. Use snapshot imports for historical inspection in a target-free session. Import restores registry entries present in the bundle; questions embedded in Evidence do not automatically become Unknown registry entries.",
     importEvidenceBundleInputSchema,
   ),
   session(
