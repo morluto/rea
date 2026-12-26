@@ -84,6 +84,23 @@ it.each([2, 3, 4])(
   },
 );
 
+it("keeps a unit with a reserved zero abbreviation tag incomplete", () => {
+  const abbrev = abbrevTable([
+    { code: 1, tag: 0, children: false, attributes: [] },
+  ]);
+  const parsed = walk(compileUnit({ code: 1 }), abbrev);
+  expect(parsed.units[0]).toMatchObject({
+    tag: null,
+    die_complete: false,
+    issues: [
+      {
+        code: "abbrev_malformed",
+        detail: "Abbreviation tag must be nonzero",
+      },
+    ],
+  });
+});
+
 it("reads a unit DIE and stops when a later length does not frame the next unit", () => {
   const named = namedUnit({ name: "kept.c" });
   const parsed = walk(
