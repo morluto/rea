@@ -106,6 +106,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Apple privacy manifests](guides/apple/privacy-manifests.md)
 - [Apple provisioning profiles](guides/apple/provisioning-profiles.md)
 - [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
