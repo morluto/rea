@@ -5,6 +5,7 @@ type Declaration = AndroidNativeDeclarations["methods"][number];
 
 export interface AndroidJnaClass {
   readonly mapping: Registration["mapping"];
+  readonly registrationObserved: boolean;
   readonly library_names: string[];
   readonly other_name_sources: string[];
   readonly custom_options: boolean;
@@ -12,8 +13,9 @@ export interface AndroidJnaClass {
 
 const UNREGISTERED: AndroidJnaClass = {
   mapping: "interface",
+  registrationObserved: false,
   library_names: [],
-  other_name_sources: ["No Native.load call for this interface was found"],
+  other_name_sources: [],
   custom_options: false,
 };
 
@@ -29,6 +31,7 @@ export const androidJnaClasses = (
       ];
       classes.set(name, {
         mapping: registration.mapping,
+        registrationObserved: true,
         library_names: merged("library_names"),
         other_name_sources: merged("other_name_sources"),
         custom_options:
@@ -59,4 +62,22 @@ export const androidJnaSymbols = ({
   );
 };
 
-export const androidJnaLibraryFile = (name: string): string => `lib${name}.so`;
+export const androidJnaUnresolvedClassUnknowns = (
+  registrations: readonly Registration[],
+  mapping: Registration["mapping"],
+): string[] => {
+  const call = mapping === "direct" ? "Native.register" : "load";
+  const target = mapping === "direct" ? "class" : "interface";
+  return [
+    ...new Set(
+      registrations
+        .filter((registration) => registration.mapping === mapping)
+        .flatMap((registration) => registration.other_class_sources),
+    ),
+  ].map(
+    (source) => `A JNA ${call} call could bind this ${target} from: ${source}.`,
+  );
+};
+
+export const androidJnaLibraryFile = (name: string): string =>
+  name.includes("/") || /.+\.so(?:\.|$)/u.test(name) ? name : `lib${name}.so`;
