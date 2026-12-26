@@ -124,17 +124,9 @@ export const projectCliCommandOutput = <Output>(
   context: CliCommandOutputProjectionContext,
 ): Output => {
   const candidate = output as JsonValue;
-  if (!isRecord(candidate)) return output;
-  if (typeof candidate.code === "string" && isRecord(candidate.details))
-    return projectErrorRecord(candidate, context) as Output;
-  const { error } = candidate;
-  if (isRecord(error) && typeof error.code === "string") {
-    const nested = projectErrorRecord(error, context);
-    return nested === error
-      ? output
-      : ({ ...candidate, error: nested } as Output);
-  }
-  return output;
+  return isRecord(candidate) && typeof candidate.code === "string"
+    ? (projectErrorRecord(candidate, context) as Output)
+    : output;
 };
 
 const projectErrorRecord = (
@@ -626,18 +618,6 @@ const recordedControlValues = (
     }
   }
   return found;
-};
-
-export const failurePartialObservation = (
-  output: unknown,
-  operation: string,
-): Record<string, JsonValue> | undefined => {
-  const failure = output as JsonValue;
-  if (!isRecord(failure) || !isRecord(failure.details)) return undefined;
-  const partial = failure.details.partial_observation;
-  return isRecord(partial) && partial.operation === operation
-    ? partial
-    : undefined;
 };
 
 export const cliResultControlsIn = (

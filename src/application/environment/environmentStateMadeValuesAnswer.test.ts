@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
+import { bookClock } from "../../../tests/fixtures/environmentStateWrites.js";
+import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 
 import {
@@ -11,56 +13,54 @@ import {
 import {
   objectBody,
   servedFrom,
+  type Served,
 } from "../../../tests/fixtures/environmentStateServing.js";
+
+const createTask = (tasks: Served, title: string) =>
+  objectBody(
+    tasks.answer("post_projects_tasks_by_id", { id: "5", body: { title } })
+      .body,
+  );
+const readTask = (tasks: Served, receipt: JsonObject) =>
+  objectBody(
+    tasks.answer("get_tasks_by_id", { id: String(receipt["id"]) }).body,
+  );
+
+const countedTasks = (edit: (task: JsonObject) => JsonObject) =>
+  servedFrom(
+    THREE_COUNTED_TASK_ROWS.map(([method, path, response, ...rest]) => [
+      method,
+      path,
+      Array.isArray(response)
+        ? response.map((task) => edit(objectBody(task)))
+        : edit(objectBody(response)),
+      ...rest,
+    ]),
+  );
 
 describe("served creates that count and make values", () => {
   it("numbers created tasks on from the recorded counter and makes each one's subscription", () => {
     const tasks = servedFrom(COUNTED_TASK_ROWS);
-    const plan = tasks.state.writes.get("post_projects_tasks_by_id");
-    expect(plan).toMatchObject({
+    expect(tasks.state.writes.get("post_projects_tasks_by_id")).toMatchObject({
       served: true,
       checked_record_ordinals: [4, 7],
     });
-    expect(plan?.rules.find(({ field }) => field === "index")).toEqual({
-      field: "index",
-      rule: "sequence",
-      scope: "collection",
-      start: 15,
+    const first = createTask(tasks, "Restock the fog-horn spares");
+    const second = createTask(tasks, "Paint the gallery rail");
+    expect(first).toMatchObject({ index: 15, identifier: "#15" });
+    expect(second).toMatchObject({ index: 16, identifier: "#16" });
+    expect(second["id"]).not.toEqual(first["id"]);
+    expect(readTask(tasks, first)["subscription"]).toMatchObject({
+      id: 21,
+      entity: "task",
+      entity_id: first["id"],
+      created: bookClock(9),
     });
-    expect(plan?.rules.find(({ field }) => field === "identifier")).toEqual({
-      field: "identifier",
-      rule: "template",
-      from: "index",
-    });
-    expect(
-      plan?.rules.find(({ field }) => field === "subscription"),
-    ).toMatchObject({
-      rule: "made-object",
-      clocks: ["created"],
-      own: ["entity_id"],
-      counts: [{ member: "id", start: 21 }],
-    });
-    const first = objectBody(
-      tasks.answer("post_projects_tasks_by_id", {
-        id: "5",
-        body: { title: "Restock the fog-horn spares" },
-      }).body,
-    );
-    const second = objectBody(
-      tasks.answer("post_projects_tasks_by_id", {
-        id: "5",
-        body: { title: "Paint the gallery rail" },
-      }).body,
-    );
-    expect([first["index"], first["identifier"]]).toEqual([15, "#15"]);
-    expect([second["index"], second["identifier"]]).toEqual([16, "#16"]);
-    const read = objectBody(
-      tasks.answer("get_tasks_by_id", { id: String(second["id"]) }).body,
-    );
-    expect(read["subscription"]).toMatchObject({
+    expect(readTask(tasks, second)["subscription"]).toMatchObject({
       id: 22,
       entity: "task",
       entity_id: second["id"],
+      created: bookClock(10),
     });
   });
 
@@ -174,9 +174,7 @@ it("reads a created book by its zero-padded sequence id", () => {
 it.each(["index", "subscription"])(
   "preserves zero padding in the %s counter",
   (field) => {
-    const padded = (value: JsonValue | undefined): JsonValue => {
-      if (Array.isArray(value)) return value.map(padded);
-      const task = objectBody(value);
+    const tasks = countedTasks((task) => {
       if (field === "index") {
         const index = String(task["index"]).padStart(3, "0");
         return { ...task, index, identifier: `#${index}` };
@@ -185,39 +183,20 @@ it.each(["index", "subscription"])(
       const subscription = objectBody(task["subscription"]);
       const id = String(subscription["id"]).padStart(4, "0");
       return { ...task, subscription: { ...subscription, id } };
-    };
-    const tasks = servedFrom(
-      THREE_COUNTED_TASK_ROWS.map(([method, path, response, ...rest]) => [
-        method,
-        path,
-        padded(response),
-        ...rest,
-      ]),
-    );
-    expect(tasks.state.writes.get("post_projects_tasks_by_id")).toMatchObject({
-      served: true,
     });
-    const receipt = objectBody(
-      tasks.answer("post_projects_tasks_by_id", {
-        id: "5",
-        body: { title: "Replace the wick" },
-      }).body,
-    );
+    const receipt = createTask(tasks, "Replace the wick");
     if (field === "index") {
       expect(receipt).toMatchObject({ index: "015", identifier: "#015" });
     } else {
-      const read = tasks.answer("get_tasks_by_id", {
-        id: String(receipt["id"]),
+      expect(readTask(tasks, receipt)).toMatchObject({
+        subscription: { id: "0021" },
       });
-      expect(read.body).toMatchObject({ subscription: { id: "0021" } });
     }
   },
 );
 
 it("keeps counters for slash-bearing made object paths independent", () => {
-  const withCounters = (value: JsonValue | undefined): JsonValue => {
-    if (Array.isArray(value)) return value.map(withCounters);
-    const task = objectBody(value);
+  const tasks = countedTasks((task) => {
     if (task["subscription"] === null)
       return { ...task, "subscription/entry": null };
     const subscription = objectBody(task["subscription"]);
@@ -228,29 +207,8 @@ it("keeps counters for slash-bearing made object paths independent", () => {
       subscription: { ...fields, "entry/id": id },
       "subscription/entry": { ...fields, id: id + 100 },
     };
-  };
-  const tasks = servedFrom(
-    THREE_COUNTED_TASK_ROWS.map(([method, path, response, ...rest]) => [
-      method,
-      path,
-      withCounters(response),
-      ...rest,
-    ]),
-  );
-  expect(tasks.state.writes.get("post_projects_tasks_by_id")).toMatchObject({
-    served: true,
   });
-  const create = (title: string) => {
-    const receipt = objectBody(
-      tasks.answer("post_projects_tasks_by_id", {
-        id: "5",
-        body: { title },
-      }).body,
-    );
-    return objectBody(
-      tasks.answer("get_tasks_by_id", { id: String(receipt["id"]) }).body,
-    );
-  };
+  const create = (title: string) => readTask(tasks, createTask(tasks, title));
   expect(create("Check the lantern")).toMatchObject({
     subscription: { "entry/id": 21 },
     "subscription/entry": { id: 121 },

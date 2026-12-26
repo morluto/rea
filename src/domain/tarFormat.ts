@@ -8,6 +8,7 @@ export const TAR_BLOCK_BYTES = 512;
 const TAR_MAGIC_OFFSET = 257;
 const TAR_MAGIC = "ustar";
 const TAR_CHECKSUM_OFFSET = 148;
+const TAR_TYPEFLAG_OFFSET = 156;
 const TAR_CHECKSUM_BYTES = 8;
 const SAFE_OCTAL_PREFIX_DIGITS = 17;
 
@@ -148,11 +149,19 @@ const tarHeaderNumbers = (block: Uint8Array) => {
   return { mode: Number(mode & 0o7777n), uid, gid, size, mtime };
 };
 
+const isGnuVolumeLabelBlock = (block: Uint8Array): boolean =>
+  block[TAR_TYPEFLAG_OFFSET] === TAR_TYPEFLAGS.gnuVolumeLabel &&
+  isZeroBlock(block.subarray(TAR_MAGIC_OFFSET, TAR_BLOCK_BYTES)) &&
+  tarHeaderChecksumMatches(block);
+
+const tarBlockDialect = (block: Uint8Array): TarHeaderDialect | undefined =>
+  tarHeaderDialect(block) ?? (isGnuVolumeLabelBlock(block) ? "gnu" : undefined);
+
 export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   if (block.length !== TAR_BLOCK_BYTES)
     return { state: "invalid", reason: "header block is incomplete" };
   if (isZeroBlock(block)) return { state: "zero" };
-  const dialect = tarHeaderDialect(block);
+  const dialect = tarBlockDialect(block);
   if (dialect === undefined)
     return {
       state: "invalid",
@@ -175,7 +184,7 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
           ? name
           : Buffer.concat([prefix, Buffer.from("/"), name]),
       ...numbers,
-      typeflag: block[156]!,
+      typeflag: block[TAR_TYPEFLAG_OFFSET]!,
       linkname: fieldBytes(block, 157, 100),
       uname: fieldBytes(block, 265, 32),
       gname: fieldBytes(block, 297, 32),
@@ -293,9 +302,10 @@ export const recognizeTarPrefix = (
   | { readonly state: "recognized"; readonly compression: "none" | "gzip" }
   | { readonly state: "refused"; readonly reason: string }
   | undefined => {
+  const first = prefix.subarray(0, TAR_BLOCK_BYTES);
   const block =
-    prefix.length >= TAR_BLOCK_BYTES && tarHeaderDialect(prefix) !== undefined
-      ? parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES))
+    first.length === TAR_BLOCK_BYTES && tarBlockDialect(first) !== undefined
+      ? parseTarHeaderBlock(first)
       : undefined;
   if (block?.state === "header")
     return { state: "recognized", compression: "none" };
@@ -319,6 +329,7 @@ export const TAR_TYPEFLAGS = {
   gnuLongName: 0x4c,
   gnuLongLink: 0x4b,
   gnuVolumeLabel: 0x56,
+  gnuDumpDirectory: 0x44,
   gnuSparse: 0x53,
 } as const;
 
@@ -367,19 +378,25 @@ export const walkPaxRecords = (
   return undefined;
 };
 
-const PAX_BINARY_KEYWORDS = new Set(["path", "linkpath", "uname", "gname"]);
+const PAX_BINARY_KEYWORDS = new Set([
+  "path",
+  "linkpath",
+  "uname",
+  "gname",
+  "GNU.sparse.name",
+]);
 
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 
+export interface TarPaxHeader {
+  readonly records: TarPaxRecords;
+  readonly latin1: readonly string[];
+  readonly binary: boolean;
+}
+
 export const parsePaxRecords = (
   bytes: Uint8Array,
-):
-  | {
-      readonly records: TarPaxRecords;
-      readonly latin1: readonly string[];
-      readonly binary: boolean;
-    }
-  | { readonly reason: string } => {
+): TarPaxHeader | { readonly reason: string } => {
   const records = new Map<string, string>();
   const latin1 = new Set<string>();
   let binary = false;
