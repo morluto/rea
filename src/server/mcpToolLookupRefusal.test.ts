@@ -33,6 +33,7 @@ const fixture = async () => {
   await server.connect(remote);
   await client.connect(local);
   return {
+    client,
     dispatch,
     call: (name: string) => client.callTool({ name, arguments: {} }),
   };
@@ -78,3 +79,27 @@ it.each([
     expect(dispatch).toHaveBeenCalledTimes(1);
   },
 );
+
+it("preserves SDK validation for malformed calls to unavailable tools", async () => {
+  const { client, dispatch } = await fixture();
+  const malformed = async (name: string) => {
+    try {
+      await client.request({
+        method: "tools/call",
+        params: { name, arguments: [] },
+      });
+    } catch (cause) {
+      if (!(cause instanceof ProtocolError)) throw cause;
+      return { code: cause.code, message: cause.message };
+    }
+    throw new Error("Expected invalid tool arguments");
+  };
+  const control = await malformed("binary_session");
+  expect(control).toMatchObject({
+    code: ProtocolErrorCode.InvalidParams,
+    message: expect.stringContaining("arguments"),
+  });
+  expect(await malformed("missing_probe")).toEqual(control);
+  expect(await malformed("hidden_probe")).toEqual(control);
+  expect(dispatch).not.toHaveBeenCalled();
+});
