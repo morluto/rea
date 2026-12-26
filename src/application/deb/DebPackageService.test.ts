@@ -1,21 +1,39 @@
 import { expect, it } from "vitest";
 
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import { inspectDebPackageInputSchema } from "../../domain/deb/debPackage.js";
+import type { DebPackage } from "../../domain/deb/debPackage.js";
 import { ok } from "../../domain/result.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import { DebPackageService } from "./DebPackageService.js";
-import { debPackageFixture } from "../../deb/DebPackage.fixture.js";
-import { parseDebPackage } from "../../deb/DebPackageParser.js";
-import { DEB_PACKAGE_PROVIDER_IDENTITY as identity } from "../../deb/DebPackageProviderIdentity.js";
 
+const identity = {
+  id: "rea-deb-package",
+  name: "Debian package reader",
+  version: "1",
+};
 const path = "/artifacts/hello.deb";
-const bytes = debPackageFixture();
-const report = await parseDebPackage(
-  bytes,
-  { path, sha256: "a".repeat(64), bytes: bytes.length },
-  inspectDebPackageInputSchema.parse({ path }),
-);
+const report: DebPackage = {
+  artifact: { path, sha256: "a".repeat(64), bytes: 4096 },
+  ar: {
+    magic: "!<arch>\n",
+    format_version: "2.0",
+    members: [],
+    extra_member_names: [],
+  },
+  control: null,
+  data_entries: [],
+  md5sums_cross_check: null,
+  issues: [],
+  coverage: {
+    status: "partial",
+    ar_members: 3,
+    control_entries: 2,
+    data_entries: 5,
+    examined_control_bytes: 128,
+    examined_data_bytes: 256,
+  },
+  limitations: ["Only the archive counts were retained."],
+};
 
 const serviceFor = (
   inspect: DebPackagePort["inspect"] = () => Promise.resolve(ok(report)),
@@ -38,7 +56,7 @@ it("records the selected artifact as observed Evidence", async () => {
 
 it.each(
   Object.entries({
-    max_file_bytes: bytes.length,
+    max_file_bytes: report.artifact.bytes,
     max_ar_members: report.coverage.ar_members,
     max_control_entries: report.coverage.control_entries,
     max_data_entries: report.coverage.data_entries,
