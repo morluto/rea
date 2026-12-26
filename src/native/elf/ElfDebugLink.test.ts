@@ -487,3 +487,40 @@ it("cannot verify when neither CRC32 nor build-id is comparable", async () => {
   expect(report.verification?.crc32.observed_hex).toBe("314f0306");
   expect(report.limitations).toContain(ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION);
 });
+
+it.each([
+  "name prefix",
+  "name continuation",
+  "CRC",
+  "alternate build ID",
+  "XZ magic",
+] as const)(
+  "rejects a short %s read inside an admitted ELF debug section",
+  async (part) => {
+    const name = "d".repeat(MAX_ELF_DEBUG_LINK_NAME_BYTES + 513);
+    const debuglink = debuglinkSection(name, 0xaabbccdd, true);
+    const buildId = Buffer.alloc(20, 0xad);
+    const image = elfDebugLinkFixture({
+      debuglink,
+      debugaltlink: debugaltlinkSection(name, buildId),
+      debugdata: XZ_DEBUGDATA_STUB,
+    });
+    const start = image.indexOf(debuglink);
+    const target = {
+      "name prefix": start,
+      "name continuation": start + MAX_ELF_DEBUG_LINK_NAME_BYTES + 1 + 3 + 4,
+      CRC: start + debuglink.length - 4,
+      "alternate build ID": image.indexOf(buildId),
+      "XZ magic": image.indexOf(XZ_DEBUGDATA_STUB),
+    }[part];
+    expect(target).toBeGreaterThanOrEqual(0);
+    await expect(
+      parse(image, {}, async (offset, length) =>
+        image.subarray(offset, offset + length - (offset === target ? 1 : 0)),
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);

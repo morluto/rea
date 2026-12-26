@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { runDerivedOperation } from "./runDerivedOperation.js";
+import { err, ok } from "../domain/result.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -43,7 +44,7 @@ describe("derived MCP operation boundary", () => {
         },
       },
       "compare",
-      () => completed,
+      () => ok(completed),
       (value) => value,
     );
     expect(result).toMatchObject({
@@ -52,8 +53,8 @@ describe("derived MCP operation boundary", () => {
         _tag: "AnalysisCancelledError",
         operation: "compare",
         cause: reason,
-        partialObservation: completed.evidence,
       },
+      completedEvidence: completed.evidence,
       sourceEvidence: [source],
     });
     const ledger = new EvidenceLedger();
@@ -64,7 +65,10 @@ describe("derived MCP operation boundary", () => {
     );
     expect(retained.ok).toBe(false);
     expect(ledger.has(source.evidence_id)).toBe(true);
-    expect(retained.ok ? undefined : retained.error.cause).toBe(reason);
+    expect(retained).toMatchObject({
+      ok: false,
+      error: { cause: reason, partialObservation: completed.evidence },
+    });
   });
 });
 
@@ -79,7 +83,7 @@ describe("derived MCP operation progress and cancellation", () => {
       "compare",
       () => {
         computed = true;
-        return "impossible";
+        return ok("impossible");
       },
     );
 
@@ -99,7 +103,7 @@ describe("derived MCP operation progress and cancellation", () => {
       "compare",
       () => {
         controller.abort(reason);
-        return "must-not-publish";
+        return ok("must-not-publish");
       },
     );
 
@@ -118,7 +122,7 @@ describe("derived MCP operation progress and cancellation", () => {
     const result = await runDerivedOperation(
       context(controller, notifications),
       "compare",
-      () => "complete",
+      () => ok("complete"),
     );
 
     expect(result).toEqual({ ok: true, value: "complete" });
@@ -155,17 +159,24 @@ describe("derived MCP operation progress and cancellation", () => {
     },
   );
 
-  it("preserves a tagged integrity failure instead of replacing it with invalid input", async () => {
-    const failure = new EvidenceIntegrityError(
-      "Source Evidence does not match its digest",
-    );
-    const result = await runDerivedOperation(
-      context(new AbortController()),
-      "compare_artifacts",
-      () => {
-        throw failure;
-      },
-    );
-    expect(result).toEqual({ ok: false, error: failure });
-  });
+  it.each(["throws", "rejects", "returns", "resolves"] as const)(
+    "preserves the tagged integrity failure when the computation %s",
+    async (outcome) => {
+      const failure = new EvidenceIntegrityError(
+        "Source Evidence does not match its digest",
+      );
+      const result = await runDerivedOperation(
+        context(new AbortController()),
+        "compare_artifacts",
+        () => {
+          if (outcome === "throws") throw failure;
+          if (outcome === "rejects") return Promise.reject(failure);
+          if (outcome === "returns") return err(failure);
+          return Promise.resolve(err(failure));
+        },
+      );
+      if (result.ok) throw new Error("Expected an integrity failure");
+      expect(result.error).toBe(failure);
+    },
+  );
 });

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
+import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
   BinaryFormatFailure,
@@ -39,6 +40,7 @@ import {
   artifactReaderLimitFailure,
   malformedArtifactFor,
   truncatedArtifactFor,
+  unsupportedArtifact,
 } from "../resources/index.js";
 import {
   createExactArtifactRead,
@@ -86,9 +88,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   override readonly format: "nso" | "nro";
   readonly #expandedBytes: number | undefined;
   readonly #refusals = new Map<string, Refusal>();
-  readonly #admittedStored = new Set<string>();
-  #budget = 0;
-  #charged = 0;
 
   constructor(
     path: string,
@@ -154,13 +153,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     try {
       if (isAborted(signal)) throw cancellationFailure(signal.reason);
       const stored = entry.formatMetadata.file_size;
-      const refused = this.#admitStoredInput(
-        entry.adapterKey,
-        entry.formatMetadata.role,
-        stored,
-        entry.declaredSize,
-      );
-      if (refused !== undefined) throw refused.failure;
       const input = await readArtifactFileBytes(
         "nso",
         handle,
@@ -210,12 +202,8 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<SwitchExecutableMetadata, SwitchEntry>> {
     this.#refusals.clear();
-    this.#admittedStored.clear();
-    this.#charged = 0;
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
-    this.#budget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     const headerSize =
       this.format === "nso" ? NSO_HEADER_SIZE : NRO_HEADER_SIZE;
@@ -234,6 +222,18 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     const parsed = parseNsoHeader(headerBytes, fileSize);
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
+    const expansion = {
+      budget: new Budget(
+        this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
+      ),
+      required: header.segments.reduce(
+        (total, segment) =>
+          segment.compression === "lz4" && !segment.truncated
+            ? total + segment.fileSize + segment.size
+            : total,
+        0,
+      ),
+    };
     const entries: SwitchEntry[] = [];
     const limitations: string[] = [];
     let textPrefix: Buffer | undefined;
@@ -251,16 +251,19 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
           requiredBytes: segment.fileSize,
         });
       } else {
-        const loaded = await this.#loadNsoSegment(segment, read, signal);
+        const loaded = await this.#loadNsoSegment(
+          segment,
+          read,
+          expansion,
+          signal,
+        );
         if (loaded.ok) {
           observed = loaded.sha256;
           if (segment.name === "text") textPrefix = loaded.prefix;
         } else {
           entryLimitations.push(loaded.detail);
-          const cause =
-            loaded.limit ?? malformedArtifactFor("nso", "NSO")(loaded.detail);
           this.#refusals.set(adapterKey, () =>
-            unavailable(loaded.detail, cause),
+            unavailable(loaded.detail, loaded.failure),
           );
         }
       }
@@ -282,7 +285,8 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         sourcePath: path,
         kind: "file",
         declaredSize: segment.size,
-        compressedSize: segment.compressed ? segment.fileSize : null,
+        compressedSize:
+          segment.compression === "none" ? null : segment.fileSize,
         byteLength: segment.fileSize,
         executable: segment.name === "text",
         encrypted: false,
@@ -297,7 +301,8 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
           file_offset: segment.fileOffset,
           memory_offset: segment.memoryOffset,
           file_size: segment.fileSize,
-          compressed: segment.compressed,
+          compressed: segment.compression !== "none",
+          compression: segment.compression,
           declared_sha256: segment.sha256,
           observed_sha256: observed,
           hash_status: hashStatus,
@@ -334,6 +339,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
       );
+    for (const { offset, size } of header.nonzeroReservedHeaderRanges)
+      limitations.push(
+        `NSO reserved header range at byte offset ${String(offset)} (${String(size)} bytes) contains nonzero data with unknown meaning.`,
+      );
     const mod0Offset =
       textPrefix === undefined ? null : parseTextMod0Offset(textPrefix);
     return executableReport(header, entries, limitations, {
@@ -346,24 +355,43 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   async #loadNsoSegment(
     segment: NsoSegment,
     read: (offset: number, length: number) => Promise<Buffer>,
+    expansion: { readonly budget: Budget; readonly required: number },
     signal?: AbortSignal,
   ): Promise<
     | { readonly ok: true; readonly sha256: string; readonly prefix: Buffer }
     | {
         readonly ok: false;
         readonly detail: string;
-        readonly limit: ArtifactReaderFailure | undefined;
+        readonly failure: ArtifactReaderFailure;
       }
   > {
-    if (segment.compressed) {
-      const refused = this.#admitStoredInput(
-        `nso:${segment.name}`,
-        segment.name,
-        segment.fileSize,
-        segment.size,
-      );
-      if (refused !== undefined)
-        return { ok: false, detail: refused.detail, limit: refused.failure };
+    if (segment.compression === "zbic") {
+      const detail = `${segment.name} segment uses ZBIC compression (NSO flag bit 7, 0x80), which is not supported`;
+      return {
+        ok: false,
+        detail,
+        failure: unsupportedArtifact("nso", `NSO ${detail}`, {
+          offset: segment.fileOffset,
+          field: segment.name,
+          undecodedContent: true,
+        }),
+      };
+    }
+    if (segment.compression === "lz4") {
+      const { budget, required } = expansion;
+      if (!budget.tryCharge(segment.fileSize + segment.size)) {
+        return {
+          ok: false,
+          detail: `${segment.name} segment needs ${String(segment.fileSize)} stored bytes and ${String(segment.size)} decoded bytes, over the remaining artifact_limits.expanded_bytes budget of ${String(budget.remaining)}. All available compressed segments together require ${String(required)} bytes.`,
+          failure: artifactReaderLimitFailure(
+            "artifact_limits.expanded_bytes",
+            budget.maximum,
+            "bytes",
+            required,
+            "memory",
+          ),
+        };
+      }
       const input = await read(segment.fileOffset, segment.fileSize);
       let decoded: Buffer;
       try {
@@ -377,12 +405,14 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         if (
           cause instanceof BinaryFormatFailure ||
           cause instanceof BinaryResourceFailure
-        )
+        ) {
+          const detail = `${segment.name} segment LZ4 data is invalid: ${cause.message}`;
           return {
             ok: false,
-            detail: `${segment.name} segment LZ4 data is invalid: ${cause.message}`,
-            limit: undefined,
+            detail,
+            failure: malformedArtifactFor("nso", "NSO")(detail),
           };
+        }
         throw cause;
       }
       return {
@@ -560,39 +590,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
           ? null
           : { offset: assets.offset, version: assets.version },
     });
-  }
-
-  #admitStoredInput(
-    key: string,
-    name: string,
-    stored: number,
-    decoded: number,
-  ):
-    | { readonly detail: string; readonly failure: ArtifactReaderFailure }
-    | undefined {
-    if (
-      this.#admittedStored.has(key) &&
-      stored <= this.#budget &&
-      decoded <= this.#budget
-    )
-      return undefined;
-    const remaining = this.#budget - this.#charged;
-    if (decoded > remaining || stored > remaining - decoded) {
-      const detail = `${name} segment allocates ${String(stored)} stored bytes and ${String(decoded)} decoded bytes, over the remaining artifact_limits.expanded_bytes budget of ${String(remaining)}`;
-      return {
-        detail,
-        failure: artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          this.#budget,
-          "bytes",
-          this.#charged + stored + decoded,
-          "memory",
-        ),
-      };
-    }
-    this.#charged += stored + decoded;
-    this.#admittedStored.add(key);
-    return undefined;
   }
 }
 

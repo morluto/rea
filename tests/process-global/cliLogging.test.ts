@@ -6,8 +6,8 @@ import { ConfigurationError } from "../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
 import {
-  logProjected,
-  isCliOperationFailure,
+  logCliResult,
+  cliOperationFailurePayload,
   logCliCommand,
 } from "../../src/cliLogging.js";
 import { silentLogger } from "../../src/logger.js";
@@ -86,10 +86,10 @@ it("keeps independent verdicts when commands share an object", async () => {
 
 it("does not classify nested Evidence as command failure", () => {
   expect(
-    isCliOperationFailure({
+    cliOperationFailurePayload({
       result: projectAnalysisError(new ConfigurationError("source setting")),
     }),
-  ).toBe(false);
+  ).toBeUndefined();
 });
 
 describe("CLI command outcome classification", () => {
@@ -231,23 +231,27 @@ describe("CLI successful setup outcomes", () => {
 });
 
 describe("CLI structured failure output", () => {
-  it("sets a nonzero process status without replacing structured output", async () => {
-    const output = {
-      error: "Analysis failed",
-      ...projectAnalysisError(
-        new ArtifactOperationError("inspect_artifact", "integrity", {
-          logicalPath: "main.js",
-          declaredSha256: "a".repeat(64),
-          calculatedSha256: "b".repeat(64),
-          unpacked: false,
-        }),
-      ),
-    };
-
-    const outcome = await logProjected(silentLogger, "inspect-artifact", () =>
-      Promise.resolve(output),
+  it("applies the command label without replacing the failure projection", async () => {
+    const projection = projectAnalysisError(
+      new ArtifactOperationError("inspect_artifact", "integrity", {
+        logicalPath: "main.js",
+        declaredSha256: "a".repeat(64),
+        calculatedSha256: "b".repeat(64),
+        unpacked: false,
+      }),
     );
-    expect(outcome.value).toBe(output);
+
+    const outcome = await logCliResult(
+      silentLogger,
+      "inspect-artifact",
+      "Analysis failed",
+      async () => err(projection),
+    );
+    expect(outcome.value).toStrictEqual({
+      error: "Analysis failed",
+      ...projection,
+    });
+    expect(outcome.failurePayload).toBe(projection);
     expect(process.exitCode).toBe(1);
   });
 });

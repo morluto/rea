@@ -30,10 +30,7 @@ import {
   NATIVE_MACOS_TOOL_CONTRACTS,
   type NativeMacOSToolName,
 } from "../contracts/native/nativeToolContracts.js";
-import {
-  isMachOFormat,
-  type BinaryTarget,
-} from "../domain/binaryTargetTypes.js";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type {
   EvidenceLocation,
   EvidenceSubjectTarget,
@@ -59,11 +56,6 @@ import {
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
 import { plistDuplicateKeyLimitations } from "../domain/apple/plistDuplicateKeys.js";
-import {
-  codeSignArchitectureNamed,
-  machoKnownCodeSignArchitecture,
-  type CodeSignArchitecture,
-} from "../domain/apple/machoArchitectureSelection.js";
 import {
   inspectPlistSchema,
   type NativeCommandInvocation,
@@ -474,49 +466,6 @@ export const codeSignCaptureFailure = (
   isNonzeroUnsignedObservation(capture, snapshotPath, executablePaths)
     ? null
     : translateCodeSignExitFailure(capture, resources);
-
-export const codeSignArchitectures = (
-  format: string | null,
-  target: BinaryTarget,
-): { architectures: CodeSignArchitecture[]; unknownSlices: boolean } => {
-  if (target.kind === "executable" && target.format === "mach-o-universal") {
-    if (target.universalSlices === undefined)
-      return { architectures: [], unknownSlices: true };
-    const slices = target.universalSlices;
-    const known = slices.flatMap(
-      (_, index) => machoKnownCodeSignArchitecture(slices, index) ?? [],
-    );
-    return {
-      architectures: known,
-      unknownSlices: known.length !== slices.length,
-    };
-  }
-  const universal = /^Mach-O universal \(([^)\r\n]+)\)$/u.exec(
-    format ?? "",
-  )?.[1];
-  if (universal !== undefined) {
-    const architectures = universal
-      .split(/\s+/u)
-      .filter((architecture) => /^[A-Za-z][A-Za-z0-9_.]*$/u.test(architecture));
-    if (architectures.length > 0)
-      return {
-        architectures: [...new Set(architectures)].map(
-          codeSignArchitectureNamed,
-        ),
-        unknownSlices: false,
-      };
-  }
-  if (format?.startsWith("Mach-O thin ") === true)
-    return { architectures: [], unknownSlices: false };
-  if (target.kind !== "executable" || !isMachOFormat(target.format))
-    return { architectures: [], unknownSlices: false };
-  return {
-    architectures: target.availableArchitectures.map((architecture) =>
-      codeSignArchitectureNamed(architecture === "x86" ? "i386" : architecture),
-    ),
-    unknownSlices: false,
-  };
-};
 
 export const invocation = (
   capture: NativeCommandCapture,

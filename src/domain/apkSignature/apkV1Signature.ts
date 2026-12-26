@@ -36,7 +36,7 @@ export type ApkCentralDirectoryError =
     }
   | ParseFailureError<"limit">;
 
-const MAX_V1_SIGNATURE_ENTRIES = 4096;
+export const MAX_V1_SIGNATURE_ENTRIES = 4096;
 
 export const MAX_V1_SIGNERS = 32;
 
@@ -106,7 +106,13 @@ const compareStoredNames = (
   return al - bl;
 };
 
-const INDEX_BITS = 2 ** 24;
+export const duplicateNameKey = (hash: number, index: number): bigint =>
+  (BigInt(hash >>> 0) << 32n) | BigInt(index >>> 0);
+
+export const duplicateNameHash = (key: bigint): bigint => key >> 32n;
+
+export const duplicateNameIndex = (key: bigint): number =>
+  Number(key & 0xffff_ffffn);
 
 const duplicateNames = (
   bytes: Uint8Array,
@@ -116,14 +122,14 @@ const duplicateNames = (
   apksigRecords: number,
 ): ApkDuplicateNames => {
   const wellFormed = new Uint8Array(count);
-  const keys = new Float64Array(count);
+  const keys = new BigUint64Array(count);
   for (let i = 0; i < count; i += 1) {
     const start = starts[i] ?? 0;
     const stop = start + (lengths[i] ?? 0);
     const canonical = isCanonicalZipName(bytes, start, stop);
     wellFormed[i] = canonical ? 1 : 0;
     const hash = canonicalNameHash(bytes, start, stop, canonical);
-    keys[i] = (hash >>> 3) * INDEX_BITS + i;
+    keys[i] = duplicateNameKey(hash, i);
   }
   keys.sort();
   const stored = (i: number): StoredZipName => {
@@ -137,14 +143,14 @@ const duplicateNames = (
   const seen: number[] = [];
   const unread: number[] = [];
   for (let run = 0; run < count;) {
-    const hash = Math.floor((keys[run] ?? 0) / INDEX_BITS);
+    const hash = duplicateNameHash(keys[run] ?? 0n);
     let stop = run + 1;
-    while (stop < count && Math.floor((keys[stop] ?? 0) / INDEX_BITS) === hash)
+    while (stop < count && duplicateNameHash(keys[stop] ?? 0n) === hash)
       stop += 1;
     if (stop - run > 1) {
       const group = Array.from(
         keys.subarray(run, stop),
-        (key) => key % INDEX_BITS,
+        duplicateNameIndex,
       ).sort((a, b) => compare(a, b) || a - b);
       let previousSame = false;
       for (let k = 1; k < group.length; k += 1) {
@@ -188,6 +194,7 @@ export const centralDirectoryV1SignatureEntries = (
   totalEntries: number,
   apksigRecords: number = totalEntries,
   baseOffset = 0,
+  maxEntries = MAX_V1_SIGNATURE_ENTRIES,
 ): Result<ApkCentralDirectoryScan, ApkCentralDirectoryError> => {
   const end = centralDirectoryOffset + centralDirectorySize;
   if (
@@ -238,14 +245,14 @@ export const centralDirectoryV1SignatureEntries = (
       const rawName = bytes.subarray(nameStart, nameStart + nameLength);
       const name = decodeZipName(rawName);
       if (isV1SignatureMetadataName(name)) {
-        if (entries.length >= MAX_V1_SIGNATURE_ENTRIES)
+        if (entries.length >= maxEntries)
           return err(
             decodeLimit(
               "apk-v1-central-directory",
-              `The central directory holds more than ${String(MAX_V1_SIGNATURE_ENTRIES)} META-INF v1 signing entries.`,
+              `The central directory holds more than ${String(maxEntries)} META-INF v1 signing entries.`,
               {
                 name: "max_v1_signature_entries",
-                maximum: MAX_V1_SIGNATURE_ENTRIES,
+                maximum: maxEntries,
               },
               { offset: baseOffset + at },
             ),

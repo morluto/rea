@@ -79,7 +79,6 @@ import {
   supervisorOpenTimeoutSeconds,
 } from "./IdaProtocolValues.js";
 import { IdaWorkspace, sameIdaHostPath } from "./IdaWorkspace.js";
-import { parseIdaInput } from "./IdaInput.js";
 import { createEvidence } from "../domain/evidence.js";
 import {
   ArtifactReaderFailure,
@@ -382,44 +381,43 @@ export class IdaSessionClient implements AnalysisClient {
     );
   }
 
+  #executionRefusal(
+    operation: AnalysisOperation,
+    signal: AbortSignal | undefined,
+  ) {
+    if (this.#closed || this.#closing)
+      return new AnalysisProtocolError(
+        "IDA session is closing or closed; reopen the target.",
+      );
+    return isAborted(signal) ? cancelledBy(operation, signal) : undefined;
+  }
+
   async #execute(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
     readyOnly = false,
   ) {
-    if (this.#closed || this.#closing)
-      return err(
-        new AnalysisProtocolError(
-          "IDA session is closing or closed; reopen the target.",
-        ),
-      );
-    if (isAborted(options?.signal))
-      return err(cancelledBy(operation, options?.signal));
-    if (operation !== "health" && !isIdaOperation(operation))
-      return err(
-        new AnalysisCapabilityUnavailableError(
-          "ida",
-          operation,
-          "This integration admits read-only analysis operations only.",
-        ),
-      );
-    const unavailableReason =
-      operation === "health"
-        ? undefined
-        : idaOperationUnavailableReason(
+    const refusal = this.#executionRefusal(operation, options?.signal);
+    if (refusal !== undefined) return err(refusal);
+    if (operation !== "health") {
+      const unavailableReason = isIdaOperation(operation)
+        ? idaOperationUnavailableReason(
             operation,
             idaCompatibilityProfile(this.config),
-          );
-    if (unavailableReason !== undefined)
-      return err(
-        new AnalysisCapabilityUnavailableError(
-          "ida",
-          operation,
-          unavailableReason,
-        ),
-      );
-    if (operation !== "health") {
+          )
+        : "This integration admits read-only analysis operations only.";
+      if (unavailableReason !== undefined)
+        return err(
+          new AnalysisCapabilityUnavailableError(
+            "ida",
+            operation,
+            unavailableReason,
+          ),
+        );
+      const { parseIdaInput } = await import("./IdaInput.js");
+      const interrupted = this.#executionRefusal(operation, options?.signal);
+      if (interrupted !== undefined) return err(interrupted);
       const parsed = parseIdaInput(operation, parameters);
       if (!parsed.ok) return parsed;
       parameters = parsed.value;
@@ -530,6 +528,8 @@ export class IdaSessionClient implements AnalysisClient {
           : {}),
         regexMatchingDeadline: this.regexSettings?.regexMatchingDeadline,
         regexWorkerHeapRequest: this.regexSettings?.regexWorkerHeapRequest,
+        stringPageTimeoutMs:
+          protocol === "modern" ? this.config.timeoutMs : undefined,
         signal: options?.signal,
         selectorOrigin: options?.selectorOrigin,
         x86Only: isX86OnlyTarget(this.target),

@@ -27,14 +27,14 @@ Every call runs six static byte detectors over the examined prefix
 (`min(file_size, max_scan_bytes)`) and records each detector's coverage in
 `detectors`:
 
-| Detector                       | Confidence | What it establishes                                                                                                                                                        |
-| ------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                                           |
-| `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name                              |
-| `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                        |
-| `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers, reserved slots zero or a Thumb handler in the Reset region) |
-| `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                           |
-| `elf-dynamic-table`            | `derived`  | Finds an ELF dynamic table left in a headerless image and the load base under which its symbol and string tables decode; it does not name a CPU                            |
+| Detector                       | Confidence | What it establishes                                                                                                                                                                                       |
+| ------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                                                                          |
+| `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name                                                             |
+| `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                                                       |
+| `cortex-m-vector-table`        | `inferred` | Checks M-profile vector tables at every 32 bytes (`initial_sp` in SRAM, odd Thumb Reset and exception handlers in the Reset region or in RAM, reserved slots zero or a Thumb handler in the Reset region) |
+| `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                                                          |
+| `elf-dynamic-table`            | `derived`  | Finds an ELF dynamic table left in a headerless image and the load base under which its symbol and string tables decode; it does not name a CPU                                                           |
 
 - **ESP-IDF images**: the header names the chip and entry point. Segments
   load at their own addresses, so the candidate proposes no single base;
@@ -49,14 +49,54 @@ Every call runs six static byte detectors over the examined prefix
   exists, `consensus` stays `mixed` with a bounded limitation rather than
   picking a winner. ILP32 64-bit ABIs such as x32 (`ELFCLASS32` + `EM_X86_64`)
   keep `elf_class: 32` in `tallies` while deriving a 64-bit instruction decoder.
-- **Cortex-M load-base candidates**: When a qualifying M-profile vector table is
-  present in the leading 64 KiB (including offset tables such as `0x100` boot2
-  prefixes or `0x200` MCUboot headers), `load_base_candidates` reports the
-  candidate `base_address`, `vector_table_address`, `initial_sp`, and
-  `reset_code_address`. Because the vector table does not identify a specific M
-  profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
+- **Cortex-M load-base candidates**: `load_base_candidates` lists each M-profile
+  vector table with its candidate `base_address`, `vector_table_address`,
+  `initial_sp`, and `reset_code_address`. `basis` says how REA chose the base:
+  - `function-pointers`: a program names its own functions by address. REA counts,
+    for every 32-byte step, how many possible code pointers in the examined bytes
+    land on a function start (`push` with `lr`). The bases that stand out have at
+    least 8 matches and at least twice as many as the bases below them. A file with
+    several programs can have several. A table gets such a base only when all of
+    these hold for exactly one: its Reset and at least 80% of its handlers land on
+    code, its own address is in the same memory region and 128-byte aligned (a
+    file's only table may be unaligned), and the code belongs to this table's
+    program. Another table between it and its Reset can mean that the code is
+    another revision's. Any table there whose Reset is in the same memory region
+    counts, and so does a damaged one that keeps its stack pointer, the same Reset
+    and its HardFault entry. REA then accepts the base only when the bytes before
+    that second table support it on their own: at least 8 pointers stored there land
+    on function starts there, and at least twice as many as at any of the 32 nearest
+    bases.
+    `function_pointers` gives the matches, and the most that any other base has. This finds firmware that starts after a bootloader or
+    a SoftDevice, such as `0x8004000` or `0x26000`, or behind an update header.
+  - `standard-flash-window` or `page-aligned-minimum-handler`: the pointers and
+    the handlers do not agree on one base, so REA reports the first common address
+    that fits. `function_pointers` is `null` and the note calls the address a
+    guess. Confirm it from device or build information before relying on absolute
+    references. Only tables in the first 64 KiB, at an offset that is a multiple
+    of 128, get a guess, and never one that puts Reset on blank bytes.
+
+  Tables with counts come first. All counts come from the examined bytes, so raise
+  `max_scan_bytes` when the file is longer. REA cannot place small programs with
+  few function pointers, programs whose handlers come before their table, or
+  tables whose offset is not a multiple of 32. When a file holds the start of one
+  revision and then another whose first words are erased, the base fits the code
+  of the second.
+
+  The search compares every possible pointer with every function start that could
+  match it. `max_pointer_comparisons` bounds that work, not the short check of the
+  bytes before a second table. When the search needs more than `max_pointer_comparisons`, coverage is
+  `partial` and `limitations` says which value finishes the check, or to lower
+  `max_scan_bytes` when that value is above the ceiling.
+
+- **Opening the candidate**: Because the vector table does not identify a specific
+  M profile (`armv6-m` vs. `armv7-m` vs. `armv8-m.main`), `open_binary_arguments`
   leaves `architecture_variant` unresolved (`architecture_variant_required: true`)
-  for the caller to select.
+  for the caller to select. `entry_point_required` is `true` when the table is not
+  128-byte aligned, which `open_binary` needs to read Reset itself. The note then
+  gives the Reset address to pass as `entry_point`. When REA lists several
+  vector tables, such as a bootloader and an application, `open_binary_arguments`
+  is `null`: choose a row of `load_base_candidates` and use its addresses.
 - **Instruction census margin**: `instruction_census` reports per-signature hit
   counts, alignment, density per KiB, `leader_profile_id`,
   `runner_up_profile_id`, and `margin_hits` across qualifying profiles. Profiles
@@ -165,7 +205,8 @@ the scan range unchanged.
 
 ## Budgets and recovery
 
-| Parameter        | Default | Minimum | Ceiling | Controls                                                       |
-| ---------------- | ------: | ------: | ------: | -------------------------------------------------------------- |
-| `max_file_bytes` |  64 MiB |    16 B | 256 MiB | Whole-file admission size (`details.limit` parameter recovery) |
-| `max_scan_bytes` |   4 MiB |    64 B |  64 MiB | Prefix bytes examined (`partial` coverage when smaller)        |
+| Parameter                 |     Default | Minimum |        Ceiling | Controls                                                                                   |
+| ------------------------- | ----------: | ------: | -------------: | ------------------------------------------------------------------------------------------ |
+| `max_file_bytes`          |      64 MiB |    16 B |        256 MiB | Whole-file admission size (`details.limit` parameter recovery)                             |
+| `max_scan_bytes`          |       4 MiB |    64 B |         64 MiB | Prefix bytes examined (`partial` coverage when smaller)                                    |
+| `max_pointer_comparisons` | 268,435,456 |       1 | 68,719,476,736 | Work allowed for checking Cortex-M load addresses (`partial` coverage when more is needed) |

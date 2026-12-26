@@ -107,8 +107,16 @@ export class WindowedFileInspection<
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     try {
-      return await this.#resources.run(() => this.#inspect(rawInput, options));
+      return await this.#resources.run(
+        () => this.#inspect(rawInput, options),
+        options?.signal,
+      );
     } catch (cause: unknown) {
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(artifactFileCancellationError(this.spec.operation, cause));
       const failure = new AnalysisOutputError(
         this.spec.operation,
         `A retained ${this.spec.descriptorLabel} file descriptor could not be released before inspection.`,

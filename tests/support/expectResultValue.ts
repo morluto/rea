@@ -8,6 +8,13 @@ export const expectResultValue = <Value, Failure>(
   return result.value;
 };
 
+export const expectResultError = <Failure>(
+  result: Result<unknown, Failure>,
+): Failure => {
+  if (result.ok) throw new Error("Expected a failed result");
+  return result.error;
+};
+
 export const expectOk = <
   T extends
     | { readonly ok: true; readonly value: { readonly result: unknown } }

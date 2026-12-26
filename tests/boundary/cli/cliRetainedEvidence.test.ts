@@ -260,7 +260,8 @@ it.each([
       rerun: { complete: ["--detail", "complete"] },
     });
     expect(first.evidence_bundle).toBeUndefined();
-    expect((await run()).delivery.evidence_id).toBe(first.delivery.evidence_id);
+    expect((await run()).delivery.retained).toBe("not-retained");
+    expect(await readdir(root)).toEqual(before);
   },
 );
 
@@ -474,7 +475,7 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
         detail: undefined,
         evidenceOutput: undefined,
         sensitiveValues: [marked],
-      }),
+      }).then(({ value }) => value),
     { retention: { directory, capBytes: 1024 * 1024 * 1024 } },
   )) as Output;
   expect(output.delivery).toMatchObject({ retained: "not-retained" });
@@ -494,7 +495,7 @@ it("never uses a cache whose path holds a value marked sensitive", async () => {
         detail: undefined,
         evidenceOutput: undefined,
         sensitiveValues: [marked],
-      }),
+      }).then(({ value }) => value),
     {
       retention: {
         directory: join(linkRoot, "evidence"),
@@ -521,12 +522,14 @@ it("withdraws the publication receipt of a bundle the cache discards", async () 
   const capBytes = Buffer.byteLength(JSON.stringify(inspected.value)) + 16;
   const { output, receipt } = await withCliEvidencePublication(
     async () => ({
-      output: (await publishCliAnalysisEvidence(inspected, {
-        operation: "inspect_byte_entropy",
-        signal: new AbortController().signal,
-        detail: undefined,
-        evidenceOutput: undefined,
-      })) as Output,
+      output: (
+        await publishCliAnalysisEvidence(inspected, {
+          operation: "inspect_byte_entropy",
+          signal: new AbortController().signal,
+          detail: undefined,
+          evidenceOutput: undefined,
+        })
+      ).value as Output,
       receipt: cliEvidencePublicationReceipt(),
     }),
     { retention: { directory, capBytes } },
@@ -782,7 +785,7 @@ it("builds over-budget failure Evidence only when retention is enabled", async (
       signal: new AbortController().signal,
       detail: undefined,
       evidenceOutput: undefined,
-    });
+    }).then(({ value }) => value);
 
   expect(await withCliEvidencePublication(publish)).toEqual(failure);
   expect(buildEvidence).not.toHaveBeenCalled();
@@ -842,21 +845,23 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   ) =>
     withCliEvidencePublication(
       async () => ({
-        output: (await publishCliAnalysisEvidence(
-          {
-            ...err(input.error ?? failure),
-            sourceEvidence: [sourceRecord],
-          },
-          {
-            operation: "inspect_byte_entropy",
-            signal: input.signal ?? new AbortController().signal,
-            detail: undefined,
-            evidenceOutput: undefined,
-            ...(input.sensitiveValues === undefined
-              ? {}
-              : { sensitiveValues: input.sensitiveValues }),
-          },
-        )) as FailureOutput,
+        output: (
+          await publishCliAnalysisEvidence(
+            {
+              ...err(input.error ?? failure),
+              sourceEvidence: [sourceRecord],
+            },
+            {
+              operation: "inspect_byte_entropy",
+              signal: input.signal ?? new AbortController().signal,
+              detail: undefined,
+              evidenceOutput: undefined,
+              ...(input.sensitiveValues === undefined
+                ? {}
+                : { sensitiveValues: input.sensitiveValues }),
+            },
+          )
+        ).value as FailureOutput,
         receipt: cliEvidencePublicationReceipt(),
       }),
       {
@@ -1025,7 +1030,7 @@ it.each([false, true])(
           detail: undefined,
           evidenceOutput,
         },
-      );
+      ).then(({ value }) => value);
     const deliver = (
       sources: readonly Evidence[],
       capBytes = 1024 * 1024 * 1024,

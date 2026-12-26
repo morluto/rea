@@ -3,7 +3,6 @@ import { matchNativeFunctionsInputSchema } from "./native/functionMatchingContra
 import { z } from "zod";
 
 import { artifactFamilyClusteringInputSchema } from "./artifactFamilyClusteringContracts.js";
-import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
   callPathRequestSchema,
@@ -243,7 +242,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "get_evidence_bundle",
     toolEffects(),
-    `Read retained Evidence and tracked questions without rerunning providers; detail links with linked_evidence_id finds direct referrers, even if the cited ID is missing here. Default complete returns an importable canonical bundle. detail summary lists record metadata; offset or limit pages matches in canonical Evidence ID order with page.next_offset, while omitting both returns every match. Summary matching-record and link counts cover all filtered records. detail records pages complete records with unchanged IDs and missing direct evidence_links, but is not an importable bundle. detail links inspects retained/missing links without payloads; traversal retained-closure follows retained links; link_status defaults to all with linked_evidence_id, otherwise missing. Summary/records/links source filters accept Evidence ID, operation, target SHA-256, analysis-profile digest or canonical procedure address. ${evidenceProcedureFilterGuidance} Metadata keeps retention distinct from truncated/unavailable source coverage. Use a discovered evidence_id with a compatible inspect_analysis_view to read selected facts.`,
+    `Read retained Evidence and tracked questions without rerunning providers. complete returns the importable canonical bundle. summary lists metadata in Evidence ID order, all matches unless offset/limit pages via page.next_offset. Counts cover all matches. records pages complete records with original IDs and missing direct evidence_links (not importable). links shows retained/missing edges without payloads. linked_evidence_id finds direct referrers even for missing IDs. link_status defaults to all with that filter, otherwise missing. traversal retained-closure follows retained links. For summary/links, compact:true may share fields via groups[row.group] (zero-based). Filter summary/records/links by source ID, operation, target SHA-256, analysis-profile digest or procedure address. ${evidenceProcedureFilterGuidance} Retention does not imply source coverage. Use evidence_id with a compatible inspect_analysis_view for selected facts.`,
     getEvidenceBundleInputSchema,
   ),
   {

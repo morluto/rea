@@ -6,6 +6,7 @@ import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
+  admittedByteSource,
   assertArtifactReadActive,
   yieldArtifactRead,
 } from "../../resources/index.js";
@@ -179,7 +180,7 @@ const readLinkName = async (
     prefixLength,
   );
   const found = prefix.indexOf(0);
-  if (found >= 0 || prefix.length < prefixLength) return { prefix, nul: found };
+  if (found >= 0) return { prefix, nul: found };
 
   for (let offset = prefix.length; offset < location.bytes;) {
     const length = Math.min(
@@ -193,7 +194,6 @@ const readLinkName = async (
     );
     const nul = chunk.indexOf(0);
     if (nul >= 0) return { prefix, nul: offset + nul };
-    if (chunk.length < length) break;
     offset += length;
   }
   return { prefix, nul: -1 };
@@ -255,8 +255,6 @@ const parseDebuglink = async (
     crcOffset,
     DEBUGLINK_CRC_BYTES,
   );
-  if (crcBytes.length !== DEBUGLINK_CRC_BYTES)
-    return closedDebuglink("malformed", "debuglink_truncated", location);
   const crc = new BinaryReader(crcBytes, little, "elf").u32(0);
   let reason: Report["debuglink"]["reason"] = null;
   if (nul === 0) reason = "debuglink_empty_name";
@@ -898,16 +896,17 @@ export const parseElfDebugLinkFromHandle = async (
   );
   const locate = (name: (typeof DEBUG_SECTION_NAMES)[number]): LocatedSection =>
     locateSection(source.size, debugSections.get(name) ?? [], namesComplete);
+  const debugSource = admittedByteSource("ELF debug section", source);
   const debuglink = await parseDebuglink(
-    source,
+    debugSource,
     locate(".gnu_debuglink"),
     image.byte_order === "little",
   );
   const debugaltlink = await parseDebugaltlink(
-    source,
+    debugSource,
     locate(".gnu_debugaltlink"),
   );
-  const debugdata = await parseDebugdata(source, locate(".gnu_debugdata"));
+  const debugdata = await parseDebugdata(debugSource, locate(".gnu_debugdata"));
   const examinedSections = DEBUG_SECTION_NAMES.reduce(
     (count, name) => count + (debugSections.get(name)?.length ?? 0),
     0,

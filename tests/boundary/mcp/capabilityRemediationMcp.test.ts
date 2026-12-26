@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterAll, expect, it, onTestFinished } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -22,6 +21,7 @@ import { startJebMcpFixture } from "../../fixtures/jebMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -152,12 +152,10 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "selection-remediation", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "selection-remediation",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -166,8 +164,6 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
     const released = await ida.closeOwnedResources();
     if (!released.ok) throw released.error;
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
 
   const { error } = parseMcpToolError(
     (await client.callTool({

@@ -1,5 +1,5 @@
+import { cliOutcomeFromResult, cliFailureOutcome } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
 import type { CliInstance } from "./types.js";
 import { z } from "zod";
@@ -15,8 +15,6 @@ import { inspectWithService } from "./contractCommandRunners.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { Result } from "../domain/result.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
@@ -58,6 +56,18 @@ const registerElectronFuseCommand = (cli: CliInstance, logger: Logger): void =>
           description:
             "Local Electron .app, Electron Framework binary, PE executable, or ELF executable",
         },
+        max_file_bytes: {
+          description:
+            "Maximum regular-file bytes admitted for reading (default 1 GiB, up to 4 GiB)",
+        },
+        max_sentinels_per_slice: {
+          description:
+            "Maximum Electron fuse sentinels kept per slice (default 32, up to 4096)",
+        },
+        max_fuses: {
+          description:
+            "Maximum decoded fuse entries kept across all slices (default 65536, up to 262144)",
+        },
       },
     },
     inspectWithService(
@@ -95,7 +105,8 @@ const registerElectronActiveCommand = (
     async (_document, context) => {
       const { signal, operation } = context;
       const parsed = admittedContractInput(context);
-      if (!parsed.ok) return cliError(parsed.error);
+      if (!parsed.ok)
+        return cliFailureOutcome(parsed.error, "Electron analysis failed");
       const { captureElectronScenario } =
         await import("../application/javascript/ElectronActiveObservationService.js");
       const provider =
@@ -116,9 +127,7 @@ const registerElectronActiveCommand = (
         operation,
         signal,
       );
-      return result.ok
-        ? result.value
-        : { error: "Electron analysis failed", ...result.error };
+      return cliOutcomeFromResult(result, "Electron analysis failed");
     },
   );
 };
@@ -155,9 +164,7 @@ export const registerJavaScriptRuntimeReconciliationCommand = (
             : reconciled;
         },
       );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
+      return cliOutcomeFromResult(result, "Application workflow failed");
     },
   );
 
@@ -251,7 +258,8 @@ const observeElectron =
   ) =>
   async (_input: unknown, context: ContractCommandContext) => {
     const admitted = admittedContractInput(context);
-    if (!admitted.ok) return cliError(admitted.error);
+    if (!admitted.ok)
+      return cliFailureOutcome(admitted.error, "Electron analysis failed");
     const input = admitted.value as z.output<Schema>;
     const provider = await createCliElectronObservationProvider(environment);
     return finishAnalysisCommand(
@@ -264,7 +272,7 @@ const observeElectron =
       provider.identity().id,
       contract.name,
       context.signal,
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromResult);
   };
 
 const createCliElectronObservationProvider = async (
@@ -274,11 +282,3 @@ const createCliElectronObservationProvider = async (
     await import("../composition/electronObservation.js");
   return createElectronObservationProvider(environment);
 };
-
-const cliError = (
-  error: Parameters<typeof projectAnalysisError>[0],
-  label = "Electron analysis failed",
-): JsonValue => ({
-  error: label,
-  ...projectAnalysisError(error),
-});

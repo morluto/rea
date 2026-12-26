@@ -16,6 +16,8 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
+  gateOutputs,
+  runRequiredGate,
   scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
@@ -44,25 +46,10 @@ const workflow = async (filename?: string) =>
     })
     .parse(await readWorkflow(filename));
 
-it("reuses the selected build and saves no npm cache in provider lanes", async () => {
+it("tunes only warm Linux ARM64 provider installs and reuses the selected build without saving npm caches", async () => {
   const { runs } = z
-    .object({
-      runs: z.object({
-        steps: z.array(
-          z.object({
-            uses: z.string().optional(),
-            with: z.record(z.string(), z.unknown()).optional(),
-          }),
-        ),
-      }),
-    })
-    .parse(
-      parse(
-        await readRepoFile(
-          "../../../.github/actions/prepare-provider-verification/action.yml",
-        ),
-      ),
-    );
+    .object({ runs: z.object({ steps: stepsSchema }) })
+    .parse(await action("prepare-provider-verification"));
   const stepUsing = (action: string) =>
     runs.steps.find(({ uses }) => uses === action)?.with;
   expect(stepUsing("./.github/actions/npm-cache")?.save ?? "false").toBe(
@@ -71,6 +58,33 @@ it("reuses the selected build and saves no npm cache in provider lanes", async (
   expect(stepUsing("./.github/actions/portable-build-cache")).toEqual({
     build_cache_artifact: "${{ inputs.build_cache_artifact }}",
   });
+  const install = runs.steps.find(({ run }) => run?.includes("npm ci"));
+  expect(install?.env?.CACHE_HIT).toBe(
+    "${{ steps.npm-cache.outputs.cache-hit }}",
+  );
+  const run = z.string().parse(install?.run);
+  const limit = "--max-old-space-size=768";
+  for (const [os, arch, hit, workers, options] of [
+    ["Linux", "ARM64", "true", "1", `--max-semi-space-size=16 ${limit}`],
+    ["Linux", "ARM64", "false", "2", limit],
+    ["Linux", "X64", "true", "2", limit],
+    ["macOS", "ARM64", "true", "2", limit],
+  ] as const) {
+    const { stdout } = await executeWorkflowFixture(
+      "bash",
+      ["-ec", 'npm() { echo "$*|$UV_THREADPOOL_SIZE|$NODE_OPTIONS"; }\n' + run],
+      {
+        env: {
+          RUNNER_OS: os,
+          RUNNER_ARCH: arch,
+          CACHE_HIT: hit,
+          UV_THREADPOOL_SIZE: "2",
+          NODE_OPTIONS: limit,
+        },
+      },
+    );
+    expect(stdout.trim()).toBe(`ci|${workers}|${options}`);
+  }
 });
 
 const action = async (name: string): Promise<unknown> =>
@@ -646,11 +660,14 @@ it("requires each named SQLite compatibility test while retaining both directory
       "tests/boundary/sqlite/",
     ]),
   );
-  const steps = z
-    .array(z.object({ run: z.string().optional() }))
-    .parse((await workflow("sqlite-runtime.yml")).jobs.sqlite?.steps);
+  const steps = stepsSchema.parse(
+    (await workflow("sqlite-runtime.yml")).jobs.sqlite?.steps,
+  );
   const sqlite = steps.find((step) =>
     step.run?.includes("npm run test:sqlite:run"),
+  );
+  expect(sqlite?.env?.NODE_COMPILE_CACHE).toBe(
+    "${{ runner.temp }}/sqlite-bytecode",
   );
   expect(sqlite?.run?.trim().split("\n")).toEqual([
     "npm run --ignore-scripts --if-present pretest:sqlite",
@@ -1201,13 +1218,16 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
+  expect(full?.run).toBe(
+    "node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary",
+  );
 });
 
 it("retains and uploads the verified package only on full Linux x64 runs", async () => {
   const { jobs } = await workflow();
   const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
   const verifiers = steps.filter(
-    (step) => step.run?.trim() === "npm run verify:package",
+    (step) => step.run?.trim() === "node --run verify:package",
   );
   const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",
@@ -1272,34 +1292,16 @@ it.each([
   async (selected, result, passes) => {
     const lane = "sqlite-runtime";
     const { needs } = await requiredNeeds();
-    const jobs: Record<
-      string,
-      { result: string; outputs?: Record<string, string> }
-    > = Object.fromEntries(needs.map((name) => [name, { result: "success" }]));
+    const jobs: Record<string, unknown> = Object.fromEntries(
+      needs.map((name) => [name, { result: "success" }]),
+    );
     jobs.changes = {
       result: "success",
-      outputs: {
-        ...Object.fromEntries(
-          (await scopeFlags()).map((flag) => [flag, "false"]),
-        ),
-        tier: "fast",
-        test_mode: "full",
-        sqlite: selected,
-      },
+      outputs: await gateOutputs(selected === "true" ? ["sqlite"] : []),
     };
     if (result === "missing") delete jobs[lane];
     else jobs[lane] = { result };
-    const execution = executeWorkflowFixture(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL("../../../scripts/ci/required.mjs", import.meta.url),
-        ),
-      ],
-      {
-        env: { ...workflowFixtureEnvironment(), CI_JOBS: JSON.stringify(jobs) },
-      },
-    );
+    const execution = runRequiredGate(jobs);
     if (passes) await expect(execution).resolves.toMatchObject({ stderr: "" });
     else
       await expect(execution).rejects.toMatchObject({
@@ -1315,16 +1317,10 @@ it("matches Windows test coverage using the case-insensitive checkout path", asy
   await mkdir(reportDirectory, { recursive: true });
   const reportPath = join(reportDirectory, "test-timings.json");
   const windowsRoot = "D:\\a\\rea\\rea";
-  const flags = await scopeFlags();
   const jobs = {
     changes: {
       result: "success",
-      outputs: {
-        ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
-        code: "true",
-        tier: "fast",
-        test_mode: "selected",
-      },
+      outputs: { ...(await gateOutputs(["code"])), test_mode: "selected" },
     },
     static: { result: "success" },
     build: { result: "success", outputs: { windows_curated: "true" } },
@@ -1348,23 +1344,7 @@ it("matches Windows test coverage using the case-insensitive checkout path", asy
       }),
     );
     return write.then(() =>
-      executeWorkflowFixture(
-        process.execPath,
-        [
-          fileURLToPath(
-            new URL("../../../scripts/ci/required.mjs", import.meta.url),
-          ),
-        ],
-        {
-          cwd: root,
-          env: {
-            ...workflowFixtureEnvironment(),
-            CI_JOBS: JSON.stringify(jobs),
-            GITHUB_EVENT_NAME: "pull_request",
-            CI_QUALIFICATION_DIRECTORY: "",
-          },
-        },
-      ),
+      runRequiredGate(jobs, { cwd: root, event: "pull_request" }),
     );
   };
   await expect(
@@ -1382,31 +1362,13 @@ it("matches Windows test coverage using the case-insensitive checkout path", asy
 
 it("rejects incomplete or malformed classification even when available jobs succeeded", async () => {
   const flags = await scopeFlags();
-  const valid = {
-    ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
-    tier: "fast",
-    test_mode: "full",
-  };
+  const valid = await gateOutputs();
   const run = (outputs: unknown) =>
-    executeWorkflowFixture(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL("../../../scripts/ci/required.mjs", import.meta.url),
-        ),
-      ],
-      {
-        env: {
-          ...workflowFixtureEnvironment(),
-          CI_JOBS: JSON.stringify({
-            changes: { result: "success", outputs },
-            static: { result: "success" },
-            test: { result: "skipped" },
-          }),
-          CI_QUALIFICATION_DIRECTORY: "",
-        },
-      },
-    );
+    runRequiredGate({
+      changes: { result: "success", outputs },
+      static: { result: "success" },
+      test: { result: "skipped" },
+    });
   await expect(run(valid)).resolves.toMatchObject({ stderr: "" });
   await expect(
     run({ ...valid, qualification_run_id: "true" }),
@@ -1417,12 +1379,10 @@ it("rejects incomplete or malformed classification even when available jobs succ
       stderr: expect.stringContaining("valid tier"),
     });
   }
-  for (const flag of flags) {
-    await expect(run({ ...valid, [flag]: undefined })).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(`scope outputs: ${flag}`),
-    });
-  }
+  await expect(run({ tier: "fast", test_mode: "full" })).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(`scope outputs: ${flags.join(", ")}\n`),
+  });
   for (const value of ["", "TRUE", true, null]) {
     await expect(run({ ...valid, sqlite: value })).rejects.toMatchObject({
       code: 1,
@@ -1446,43 +1406,19 @@ it("fails fast only for ordinary PR matrices and rejects partial portable feedba
       "${{ github.event_name == 'pull_request' && needs.changes.outputs.tier == 'fast' }}",
   });
   expect(jobs["package-e2e"]?.strategy).toMatchObject({ "fail-fast": false });
-  const flags = await scopeFlags();
-  for (const result of ["skipped", "missing"]) {
-    const needs: Record<string, unknown> = {
-      changes: {
-        result: "success",
-        outputs: {
-          ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
-          tier: "fast",
-          test_mode: "full",
-          code: "true",
-        },
-      },
-      static: { result: "success" },
-      build: { result: "success" },
-      test: { result: "success" },
-      ...(result === "missing" ? {} : { "test-shard": { result } }),
-    };
+  for (const result of ["skipped", "missing"])
     await expect(
-      executeWorkflowFixture(
-        process.execPath,
-        [
-          fileURLToPath(
-            new URL("../../../scripts/ci/required.mjs", import.meta.url),
-          ),
-        ],
-        {
-          env: {
-            ...workflowFixtureEnvironment(),
-            CI_JOBS: JSON.stringify(needs),
-          },
-        },
-      ),
+      runRequiredGate({
+        changes: { result: "success", outputs: await gateOutputs(["code"]) },
+        static: { result: "success" },
+        build: { result: "success" },
+        test: { result: "success" },
+        ...(result === "missing" ? {} : { "test-shard": { result } }),
+      }),
     ).rejects.toMatchObject({
       code: 1,
       stderr: expect.stringContaining("test-shard"),
     });
-  }
 });
 
 it("runs a selected PR subset in planner-owned groups and still gates it", async () => {
@@ -1517,7 +1453,7 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     REA_CI_TEST_HISTORY_DIRECTORY: ".cache/ci-test-history",
   });
 
-  const flags = await scopeFlags();
+  const planned = await gateOutputs(["code"]);
   const gate = (
     outputs: Record<string, unknown>,
     results: Record<
@@ -1526,40 +1462,22 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     >,
     event = "pull_request",
   ) =>
-    executeWorkflowFixture(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL("../../../scripts/ci/required.mjs", import.meta.url),
-        ),
-      ],
+    runRequiredGate(
       {
-        env: {
-          ...workflowFixtureEnvironment(),
-          GITHUB_EVENT_NAME: event,
-          CI_QUALIFICATION_DIRECTORY: "",
-          CI_JOBS: JSON.stringify({
-            changes: {
-              result: "success",
-              outputs: {
-                ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
-                tier: "fast",
-                code: "true",
-                test_mode: "selected",
-                ...outputs,
-              },
-            },
-            static: { result: "success" },
-            test: { result: "success" },
-            ...Object.fromEntries(
-              Object.entries(results).map(([name, result]) => [
-                name,
-                typeof result === "string" ? { result } : result,
-              ]),
-            ),
-          }),
+        changes: {
+          result: "success",
+          outputs: { ...planned, test_mode: "selected", ...outputs },
         },
+        static: { result: "success" },
+        test: { result: "success" },
+        ...Object.fromEntries(
+          Object.entries(results).map(([name, result]) => [
+            name,
+            typeof result === "string" ? { result } : result,
+          ]),
+        ),
       },
+      { event },
     );
   const ran = { build: "success", "test-shard": "success" };
   const applePlan = { apple: "true", confirm_apple_tests: "true" };
@@ -1687,6 +1605,7 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
 
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
   const { jobs, needs } = await requiredNeeds();
+  const CI_FLAGS = await scopeFlags();
   const { CI_LANES } = await import(
     new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
   );
@@ -1785,56 +1704,46 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
     }
   }
 
-  const executeGate = (context: Record<string, unknown>) =>
-    executeWorkflowFixture(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL("../../../scripts/ci/required.mjs", import.meta.url),
-        ),
-      ],
+  const executeGate = (outputs: Record<string, string>, passed: string[]) =>
+    runRequiredGate(
       {
-        env: {
-          ...workflowFixtureEnvironment(),
-          GITHUB_EVENT_NAME: "push",
-          CI_JOBS: JSON.stringify(context),
-          CI_QUALIFICATION_DIRECTORY: "",
-        },
+        ...Object.fromEntries(
+          needs.map((name) => [
+            name,
+            { result: passed.includes(name) ? "success" : "skipped" },
+          ]),
+        ),
+        changes: { result: "success", outputs },
       },
+      { event: "push" },
     );
-  for (const [scope, required] of Object.entries(expected)) {
-    const context: Record<string, unknown> = Object.fromEntries(
-      needs.map((name) => [name, { result: "skipped" }]),
-    );
-    context.changes = { result: "success", outputs: plan("fast", [scope]) };
-    context.static = { result: "success" };
-    for (const name of required.fast) context[name] = { result: "success" };
-    await expect(executeGate(context), scope).resolves.toMatchObject({
-      stderr: "",
-    });
-    for (const name of required.fast) {
-      await expect(
-        executeGate({ ...context, [name]: { result: "skipped" } }),
-        `${scope}: ${name}`,
-      ).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(name),
-      });
-    }
-  }
-  const fullContext: Record<string, unknown> = Object.fromEntries(
-    needs.map((name) => [name, { result: "success" }]),
-  );
-  fullContext.changes = { result: "success", outputs: full };
-  await expect(executeGate(fullContext)).resolves.toMatchObject({ stderr: "" });
-  for (const name of new Set(
-    Object.values(expected).flatMap(({ full }) => full),
-  )) {
+  for (const [scope, { fast }] of Object.entries(expected)) {
+    const outputs = plan("fast", [scope]);
     await expect(
-      executeGate({ ...fullContext, [name]: { result: "skipped" } }),
-      name,
-    ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(name) });
+      executeGate(outputs, ["static", ...fast]),
+      scope,
+    ).resolves.toMatchObject({ stderr: "" });
+    await expect(executeGate(outputs, []), scope).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        `CI lanes did not pass: ${[...new Set(["static", ...fast])].join(", ")}\n`,
+      ),
+    });
   }
+  const lanes = [
+    ...new Set([
+      "static",
+      "static-deep",
+      ...CI_FLAGS.flatMap((flag) => expected[flag]?.full ?? []),
+    ]),
+  ];
+  await expect(executeGate(full, lanes)).resolves.toMatchObject({ stderr: "" });
+  await expect(executeGate(full, [])).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      `CI lanes did not pass: ${lanes.join(", ")}\n`,
+    ),
+  });
 });
 
 it("requires every client schema engine and adds meta-validation only for full builds", async () => {

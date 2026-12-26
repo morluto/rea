@@ -56,6 +56,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Wohin führt „Notizen exportieren“?", "german"],
             ["Où va « Exporter les notes » ?", "french"],
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
+            ["检查 CSV 写入函数", "zh-writer"],
+            ["在終端機中使用 REA", "zh-cli"],
+            ["弄清楚 导出的笔记写到哪里。", "zh-notes"],
+            ["點選之後， 會發生什麼？", "zh-click"],
             ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
             ["ഡെസ്\u200cക്\u200cടോപ്പ് ആപ്പിനായി ഒരു പരിസ്ഥിതി നിർമ്മിക്കുക", "desktop"],
             ["ماذا يحدث عندما تنقر Export؟", "browser-ar"],
@@ -148,6 +152,25 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra ｾｯﾄｱｯﾌﾟ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("检查CSV写入函数"), []);
+  document.documentElement.lang = "zh-CN";
+  for (const query of [
+    "检查 CSV 写入函数",
+    "检查csv写入函数",
+    "ＣＳＶ写入",
+    "写入函数 检查",
+  ]) {
+    assert.deepEqual(await lookup(query), ["#zh-writer"], query);
+    assert.match(
+      list.children[0].children[0].textContent,
+      /^检查 CSV 写入函数 · /,
+    );
+  }
+  assert.deepEqual(await lookup("Exportnotes"), []);
+  assert.deepEqual(await lookup("弄清楚导出的笔记"), ["#zh-notes"]);
+  document.documentElement.lang = "zh-TW";
+  assert.deepEqual(await lookup("在終端機中使用REA"), ["#zh-cli"]);
+  assert.deepEqual(await lookup("點選之後，會發生什麼？"), ["#zh-click"]);
   document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);

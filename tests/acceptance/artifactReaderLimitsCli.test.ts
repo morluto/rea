@@ -15,12 +15,16 @@ import {
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
 import { tarFixture } from "../fixtures/tar.js";
+import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import {
   ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
   androidVbmetaDescriptorCountOverflow,
 } from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
+import { buildAndroidSparseImage } from "../../src/domain/firmware/androidSparseImage.fixture.js";
+import { buildSyntheticAndroidDtbo } from "../fixtures/androidDtbo.js";
+import { buildRomfsImage } from "../../src/domain/firmware/romfs.fixture.js";
 import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import {
   artifactExtractionResultSchema,
@@ -28,7 +32,9 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { buildExt4Image } from "../fixtures/ext4Image.js";
 import { buildGodotPck } from "../fixtures/godotPck.js";
+import { buildJimage } from "../fixtures/jimage.js";
 import { buildWxapkg } from "../fixtures/wxapkg.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
 
@@ -55,10 +61,7 @@ interface ReaderCase {
   readonly raised: ArtifactReaderLimitsInput;
   readonly parameter: string;
   readonly value: number;
-  readonly expansion?: {
-    readonly bytes: number;
-    readonly boundary: "capacity" | "memory";
-  };
+  readonly expansionBytes?: number;
 }
 
 const readers: readonly ReaderCase[] = [
@@ -83,7 +86,7 @@ const readers: readonly ReaderCase[] = [
 
   {
     format: "bun-standalone",
-    expansion: { bytes: 43, boundary: "capacity" },
+    expansionBytes: 43,
     create: () =>
       elfAppendedBunPayload(
         bunModuleGraphPayload({
@@ -118,7 +121,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "node-sea",
-    expansion: { bytes: 11, boundary: "memory" },
+    expansionBytes: 11,
     create: () =>
       nodeSeaElf({
         main: "first",
@@ -132,6 +135,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "godot-pck",
+    expansionBytes: 13,
     create: () =>
       buildGodotPck(2, [{ path: "res://main.gd", data: "extends Node\n" }]),
     lower: { godot: { directory_bytes: 1 } },
@@ -141,7 +145,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "deno-standalone",
-    expansion: { bytes: 8, boundary: "capacity" },
+    expansionBytes: 8,
     create: () =>
       denoElf(
         buildDenoSection({
@@ -159,7 +163,7 @@ const readers: readonly ReaderCase[] = [
   },
   {
     format: "wxapkg",
-    expansion: { bytes: 7, boundary: "memory" },
+    expansionBytes: 7,
     create: () =>
       buildWxapkg([
         { path: "/app.js", data: "app" },
@@ -171,8 +175,29 @@ const readers: readonly ReaderCase[] = [
     value: 1,
   },
   {
+    format: "jimage",
+    expansionBytes: 9,
+    create: () =>
+      buildJimage(
+        [
+          { module: "java.base", path: "A.class", data: "class" },
+          {
+            module: "java.base",
+            path: "B.class",
+            data: "more",
+            decompressor: "zip",
+          },
+        ],
+        { tree: true },
+      ),
+    lower: { jimage: { index_bytes: 1 } },
+    raised: { jimage: { index_bytes: 4096 } },
+    parameter: "artifact_limits.jimage.index_bytes",
+    value: 1,
+  },
+  {
     format: "iso9660",
-    expansion: { bytes: 25, boundary: "capacity" },
+    expansionBytes: 25,
     create: () =>
       buildIso9660Image({
         files: [
@@ -187,6 +212,21 @@ const readers: readonly ReaderCase[] = [
     value: 1,
   },
   {
+    format: "ext4",
+    expansionBytes: 25,
+    create: () =>
+      buildExt4Image([
+        { path: "first.bin", data: Buffer.alloc(5) },
+        { path: "second.bin", data: Buffer.alloc(7) },
+        { path: "dir", directory: true },
+        { path: "dir/last.bin", data: Buffer.alloc(13) },
+      ]).bytes,
+    lower: { ext4: { directory_bytes: 1 } },
+    raised: { ext4: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.ext4.directory_bytes",
+    value: 1,
+  },
+  {
     format: "tar",
     create: () =>
       tarFixture([
@@ -196,6 +236,14 @@ const readers: readonly ReaderCase[] = [
     lower: { tar: { metadata_bytes: 1 } },
     raised: { tar: { metadata_bytes: 4096 } },
     parameter: "artifact_limits.tar.metadata_bytes",
+    value: 1,
+  },
+  {
+    format: "ubi-image",
+    create: () => twoVolumeUbiImage(),
+    lower: { ubi_image: { eraseblock_count: 1 } },
+    raised: { ubi_image: { eraseblock_count: 16 } },
+    parameter: "artifact_limits.ubi_image.eraseblock_count",
     value: 1,
   },
   {
@@ -213,8 +261,27 @@ const readers: readonly ReaderCase[] = [
   },
 ];
 
-for (const { format, create, expansion } of readers) {
-  if (expansion === undefined) continue;
+const expansionCases = [
+  ...readers,
+  {
+    format: "android-dtbo",
+    create: () =>
+      buildSyntheticAndroidDtbo({ entries: [{ payload: Buffer.alloc(72) }] }),
+    expansionBytes: 72,
+  },
+  {
+    format: "android-sparse-image",
+    create: () =>
+      buildAndroidSparseImage({
+        blockSize: 4,
+        chunks: [{ type: "raw", data: Buffer.alloc(72) }],
+      }),
+    expansionBytes: 72,
+  },
+];
+
+for (const { format, create, expansionBytes } of expansionCases) {
+  if (expansionBytes === undefined) continue;
   test(`reports an exact ${format} expansion budget for a single retry`, async ({
     cli,
     workspace,
@@ -231,27 +298,88 @@ for (const { format, create, expansion } of readers) {
           JSON.stringify({ expanded_bytes }),
         ],
       });
-    const refused = await inspect(1);
+    const refused = await inspect(expansionBytes - 1);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
       details: {
-        boundary: expansion.boundary,
+        boundary: "capacity",
         reader_limit: {
           parameter: "artifact_limits.expanded_bytes",
-          effective_value: 1,
-          required_value: expansion.bytes,
+          effective_value: expansionBytes - 1,
+          required_value: expansionBytes,
           can_increase: true,
         },
       },
     });
-    const recovered = await inspect(expansion.bytes);
+    const recovered = await inspect(expansionBytes);
     expect(recovered.exitCode, recovered.stderr).toBe(0);
     expect(readInspection(recovered.json).inventory.manifest.root_format).toBe(
       format,
     );
   });
 }
+
+test("distinguishes a partial romfs walk from a complete expansion total", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("image.romfs");
+  const { bytes, headerOffsets } = buildRomfsImage({
+    includeRootDotEntries: false,
+    entries: [
+      { kind: "file", name: "first", content: Buffer.alloc(5) },
+      { kind: "symlink", name: "alias", target: "first" },
+      { kind: "file", name: "second", content: Buffer.alloc(7) },
+      { kind: "file", name: "third", content: Buffer.alloc(13) },
+    ],
+  });
+  const inspect = (expanded_bytes: number) =>
+    cli.run({
+      arguments: [
+        "inspect-artifact",
+        path,
+        "--json",
+        "--artifact-limits",
+        JSON.stringify({ expanded_bytes }),
+      ],
+    });
+  await writeFile(path, bytes);
+  const complete = await inspect(1);
+  expect(complete.exitCode).toBe(1);
+  expect(complete.json).toHaveProperty(
+    "details.reader_limit.required_value",
+    25,
+  );
+  expect(complete.json).not.toHaveProperty("details.reader_limit.lower_bound");
+
+  const second = headerOffsets.get("second")!;
+  bytes.writeUInt32BE(second | 2, second);
+  await writeFile(path, bytes);
+  const partial = await inspect(1);
+  expect(partial.exitCode).toBe(1);
+  expect(partial.json).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      boundary: "capacity",
+      reader_limit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 1,
+        lower_bound: 12,
+        can_increase: true,
+      },
+    },
+  });
+  expect(partial.json).not.toHaveProperty(
+    "details.reader_limit.required_value",
+  );
+
+  const retried = await inspect(12);
+  expect(retried.exitCode, retried.stderr).toBe(0);
+  const { inventory } = readInspection(retried.json);
+  expect(inventory.coverage.status).toBe("unknown");
+  expect(inventory.manifest.root_sha256).toBe(digest(bytes));
+});
 
 test("rejects malformed directory dimensions before suggesting a budget increase", async ({
   cli,

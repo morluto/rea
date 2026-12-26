@@ -209,7 +209,7 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
       formatMetadata: rootMetadata,
       coverage: {
         status:
-          gaps.length === 0 && initial.size === header.totalSize
+          gaps.length === 0 && !header.hasUndecodedBytes
             ? "complete"
             : "unknown",
         limitations: [

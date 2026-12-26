@@ -9,16 +9,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
-import {
-  configureClientConfiguration,
-  inspectClientConfiguration,
-} from "../../../src/application/SetupClientConfiguration.js";
-import { detectClients } from "../../../src/application/SetupHost.js";
+import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
+import { detectClients } from "../../fixtures/setupClientDetection.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { writeProjectConfiguration } from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  clientConfigurationFile,
+  clientRegistrationStatus,
+} from "../../support/clientConfigurationFile.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 beforeEach(clearClientLocationEnvironment);
@@ -27,11 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const readStatusesWithEmptyEnvironment = (home: string) =>
-  readClientRegistrationStatuses(home, undefined, {
-    platform: HOST_PLATFORM.platform,
-    environment: {},
-  });
+const piStatus = (home: string) => clientRegistrationStatus(home, "pi");
 
 const piPath = (
   home: string,
@@ -46,14 +43,8 @@ const piLauncherEntry = (argv: readonly string[]) => ({
   args: argv.slice(1),
 });
 
-const writePiRegistration = (
-  path: string,
-  argv: readonly string[],
-): Promise<void> =>
-  writeFile(
-    path,
-    JSON.stringify({ mcpServers: { rea: piLauncherEntry(argv) } }),
-  );
+const piConfiguration = (rea: unknown) =>
+  JSON.stringify({ mcpServers: { rea } });
 
 const writePiProjectServers = async (
   projectDirectory: string,
@@ -159,7 +150,7 @@ const piClient = async () => {
   const client = piPath(home, process.platform, {});
   if (client?.markerPath === undefined) throw new Error("missing Pi client");
   await mkdir(client.markerPath, { recursive: true });
-  return { home, client };
+  return clientConfigurationFile(home, client, command);
 };
 
 const trustPiProject = async (home: string, projectDir: string) => {
@@ -171,38 +162,34 @@ const trustPiProject = async (home: string, projectDir: string) => {
   );
 };
 
+const openTrustedProject = async (home: string) => {
+  const directory = await createTestTempDirectory("rea-pi-project-");
+  vi.spyOn(process, "cwd").mockReturnValue(directory);
+  await trustPiProject(home, directory);
+  return directory;
+};
+
 describe("Pi registration semantics", () => {
   it.each([false, true])(
     "preserves an explicit enabled setting (%s) and reports how to enable a disabled server",
     async (enabled) => {
-      const { home, client } = await piClient();
-      await writeFile(
-        client.configPath,
-        JSON.stringify({
-          mcpServers: {
-            rea: { ...piLauncherEntry(command), enabled, timeout: 45 },
-          },
-        }),
+      const { home, write, read, setup } = await piClient();
+      await write(
+        piConfiguration({ ...piLauncherEntry(command), enabled, timeout: 45 }),
       );
 
       const environment = { REA_GHIDRA_STARTUP_TIMEOUT_MS: "17000" };
-      expect(
-        await configureClientConfiguration(client, environment, command),
-      ).toMatchObject({ status: "configured" });
-      const saved = await readFile(client.configPath, "utf8");
+      expect(await setup(environment)).toMatchObject({ status: "configured" });
+      const saved = await read();
       expect(JSON.parse(saved).mcpServers.rea).toMatchObject({
         enabled,
         timeout: 45,
         env: environment,
       });
-      expect(
-        await configureClientConfiguration(client, environment, command),
-      ).toEqual({ status: "unchanged" });
-      expect(await readFile(client.configPath, "utf8")).toBe(saved);
+      expect(await setup(environment)).toEqual({ status: "unchanged" });
+      expect(await read()).toBe(saved);
 
-      const status = (await readStatusesWithEmptyEnvironment(home)).find(
-        ({ client: name }) => name === "pi",
-      );
+      const status = await piStatus(home);
       if (!enabled)
         expect(status).toMatchObject({
           state: "stale",
@@ -212,7 +199,7 @@ describe("Pi registration semantics", () => {
   );
 
   it("reports a missing launcher before advising how to enable Pi's server", async () => {
-    const { home, client } = await piClient();
+    const { home, write } = await piClient();
     const script = join(
       home,
       "npm-cache",
@@ -223,21 +210,14 @@ describe("Pi registration semantics", () => {
       "scripts",
       "rea.mjs",
     );
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            ...piLauncherEntry([process.execPath, script, "mcp"]),
-            enabled: false,
-          },
-        },
+    await write(
+      piConfiguration({
+        ...piLauncherEntry([process.execPath, script, "mcp"]),
+        enabled: false,
       }),
     );
 
-    const status = (await readStatusesWithEmptyEnvironment(home)).find(
-      ({ client: name }) => name === "pi",
-    );
+    const status = await piStatus(home);
     expect(status).toMatchObject({ state: "stale", command_identity: "owned" });
     expect(status?.remediation).toMatch(
       /npx cache entry that npm has removed.*Open \/mcp in Pi and enable the REA server\./u,
@@ -245,20 +225,17 @@ describe("Pi registration semantics", () => {
   });
 
   it("preserves unrelated content and OMP-only lists during setup, repeat, and uninstall", async () => {
-    const { home, client } = await piClient();
+    const { home, write, read, readBackup, setup, uninstall } =
+      await piClient();
     const original = `{"autoEnableCodemode": false,
   "mcpServers": { "other": { "command": "other-server" } },
   "enabledServers": ["other"],
   "disabledServers": ["rea", "other"]
 }\n`;
-    await writeFile(client.configPath, original);
-    expect(
-      await configureClientConfiguration(client, {}, command),
-    ).toMatchObject({ status: "configured" });
-    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
-      original,
-    );
-    const configured = await readFile(client.configPath, "utf8");
+    await write(original);
+    expect(await setup()).toMatchObject({ status: "configured" });
+    expect(await readBackup()).toBe(original);
+    const configured = await read();
     expect(JSON.parse(configured)).toEqual({
       autoEnableCodemode: false,
       mcpServers: {
@@ -272,24 +249,14 @@ describe("Pi registration semantics", () => {
       enabledServers: ["other"],
       disabledServers: ["rea", "other"],
     });
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await setup()).toEqual({
       status: "unchanged",
     });
-    expect(await readFile(client.configPath, "utf8")).toBe(configured);
-    expect(
-      (await readStatusesWithEmptyEnvironment(home)).find(
-        ({ client: name }) => name === "pi",
-      ),
-    ).toMatchObject({ state: "aligned" });
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
-    expect(JSON.parse(await readFile(client.configPath, "utf8"))).toEqual(
-      JSON.parse(original),
-    );
-    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
-      original,
-    );
+    expect(await read()).toBe(configured);
+    expect(await piStatus(home)).toMatchObject({ state: "aligned" });
+    expect((await uninstall()).status).toBe("removed");
+    expect(JSON.parse(await read())).toEqual(JSON.parse(original));
+    expect(await readBackup()).toBe(original);
   });
 
   it.each([
@@ -303,9 +270,8 @@ describe("Pi registration semantics", () => {
   ])(
     "doctor handles type %s and enabled %s despite foreign activation settings",
     async (type, enabled, state) => {
-      const { home, client } = await piClient();
-      await writeFile(
-        client.configPath,
+      const { home, write } = await piClient();
+      await write(
         JSON.stringify({
           mcpServers: {
             rea: {
@@ -319,8 +285,7 @@ describe("Pi registration semantics", () => {
           enabledServers: ["rea"],
         }),
       );
-      const statuses = await readStatusesWithEmptyEnvironment(home);
-      expect(statuses.find(({ client: name }) => name === "pi")).toMatchObject({
+      expect(await piStatus(home)).toMatchObject({
         state,
       });
     },
@@ -347,51 +312,39 @@ describe("Pi strict JSON parsing", () => {
   ])(
     "rejects an existing Pi configuration with %s before any mutation",
     async (_description, original) => {
-      const { home, client } = await piClient();
-      await writeFile(client.configPath, original);
+      const { home, client, write, read, expectNoBackup, inspect, uninstall } =
+        await piClient();
+      await write(original);
       expect(parseClientConfiguration(original, "pi").ok).toBe(false);
-      expect(
-        await inspectClientConfiguration(client, {}, command),
-      ).toMatchObject({ status: "invalid" });
+      expect(await inspect()).toMatchObject({ status: "invalid" });
       expect(await configureClientConfiguration(client, {})).toEqual({
         status: "failed",
         reason: "readback",
       });
-      expect(await readFile(client.configPath, "utf8")).toBe(original);
-      await expect(
-        readFile(`${client.configPath}.rea.backup`),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-      expect(
-        (await readStatusesWithEmptyEnvironment(home)).find(
-          ({ client: name }) => name === "pi",
-        ),
-      ).toMatchObject({ state: "invalid" });
-      expect(
-        await systemUninstallHost(home).removeClient(client),
-      ).toMatchObject({
+      expect(await read()).toBe(original);
+      await expectNoBackup();
+      expect(await piStatus(home)).toMatchObject({ state: "invalid" });
+      expect(await uninstall()).toMatchObject({
         name: "pi",
         status: "failed",
         detail: expect.stringContaining("not valid JSON"),
       });
-      expect(await readFile(client.configPath, "utf8")).toBe(original);
-      await expect(
-        readFile(`${client.configPath}.rea.backup`),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await read()).toBe(original);
+      await expectNoBackup();
     },
   );
 
   it("initializes a missing Pi configuration as valid strict JSON without a backup", async () => {
-    const { home, client } = await piClient();
+    const { home, client, read, expectNoBackup, inspect, setup, uninstall } =
+      await piClient();
     await expect(readFile(client.configPath)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    expect(await inspectClientConfiguration(client, {}, command)).toEqual({
+    expect(await inspect()).toEqual({
       status: "create",
     });
-    expect(
-      await configureClientConfiguration(client, {}, command),
-    ).toMatchObject({ status: "configured" });
-    const created = await readFile(client.configPath, "utf8");
+    expect(await setup()).toMatchObject({ status: "configured" });
+    const created = await read();
     expect(() => JSON.parse(created)).not.toThrow();
     expect(JSON.parse(created)).toEqual({
       mcpServers: {
@@ -402,23 +355,17 @@ describe("Pi strict JSON parsing", () => {
         },
       },
     });
-    await expect(
-      readFile(`${client.configPath}.rea.backup`),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    await expectNoBackup();
+    expect(await setup()).toEqual({
       status: "unchanged",
     });
-    expect(await readFile(client.configPath, "utf8")).toBe(created);
-    expect(
-      (await readStatusesWithEmptyEnvironment(home)).find(
-        ({ client: name }) => name === "pi",
-      ),
-    ).toMatchObject({ state: "aligned" });
-    expect(await systemUninstallHost(home).removeClient(client)).toMatchObject({
+    expect(await read()).toBe(created);
+    expect(await piStatus(home)).toMatchObject({ state: "aligned" });
+    expect(await uninstall()).toMatchObject({
       name: "pi",
       status: "removed",
     });
-    expect(JSON.parse(await readFile(client.configPath, "utf8"))).toEqual({
+    expect(JSON.parse(await read())).toEqual({
       mcpServers: {},
     });
   });
@@ -453,17 +400,14 @@ const expectedPiProjectStatus = (state: string, configPath: string) => ({
 describe("Pi project-scoped discovery and overrides", () => {
   it("discovers project-scoped registration and reports scope: project", async () => {
     const home = await createTestTempDirectory("rea-pi-project-home-");
-    const projectDir = await createTestTempDirectory("rea-pi-project-cwd-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const projectDir = await openTrustedProject(home);
 
     const projectConfigPath = await writePiProjectServers(projectDir, {
       rea: piLauncherEntry(command),
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject({
+    const status = await piStatus(home);
+    expect(status).toMatchObject({
       client: "pi",
       state: "aligned",
       scope: "project",
@@ -473,20 +417,13 @@ describe("Pi project-scoped discovery and overrides", () => {
   });
 
   it("evaluates a project full replacement over a user registration", async () => {
-    const { home, client } = await piClient();
-    const projectDir = await createTestTempDirectory("rea-pi-project-cwd-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const { home, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
 
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@1.0.0", "mcp"],
-          },
-        },
+    await write(
+      piConfiguration({
+        command: "npx",
+        args: ["-y", "rea-agents@1.0.0", "mcp"],
       }),
     );
 
@@ -494,32 +431,22 @@ describe("Pi project-scoped discovery and overrides", () => {
       rea: piLauncherEntry(command),
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject(
+    const status = await piStatus(home);
+    expect(status).toMatchObject(
       expectedPiProjectStatus("aligned", projectConfigPath),
     );
   });
 
   it("evaluates a project full replacement even when the shadowed user row has invalid REA environment", async () => {
-    const { home, client } = await piClient();
-    const projectDir = await createTestTempDirectory(
-      "rea-pi-invalid-user-env-",
-    );
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const { home, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
 
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@1.0.0", "mcp"],
-            env: {
-              REA_GHIDRA_STARTUP_TIMEOUT_MS: "bad",
-            },
-          },
+    await write(
+      piConfiguration({
+        command: "npx",
+        args: ["-y", "rea-agents@1.0.0", "mcp"],
+        env: {
+          REA_GHIDRA_STARTUP_TIMEOUT_MS: "bad",
         },
       }),
     );
@@ -528,9 +455,8 @@ describe("Pi project-scoped discovery and overrides", () => {
       rea: piLauncherEntry(command),
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject(
+    const status = await piStatus(home);
+    expect(status).toMatchObject(
       expectedPiProjectStatus("aligned", projectConfigPath),
     );
   });
@@ -564,44 +490,34 @@ it.runIf(process.platform === "win32")(
 
 describe("Pi project-scoped partial overrides", () => {
   it("applies a partial project override onto a user registration and directs remediation to the project file", async () => {
-    const { home, client } = await piClient();
-    const projectDir = await createTestTempDirectory("rea-pi-project-cwd-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const { home, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
 
-    await writePiRegistration(client.configPath, command);
+    await write(piConfiguration(piLauncherEntry(command)));
 
     const projectConfigPath = await writePiProjectServers(projectDir, {
       rea: { enabled: false },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject(
+    const status = await piStatus(home);
+    expect(status).toMatchObject(
       expectedPiProjectStatus("stale", projectConfigPath),
     );
-    expect(piStatus?.remediation).toContain(
+    expect(status?.remediation).toContain(
       "REA setup writes only user-level client configuration and does not modify project-scoped configuration",
     );
-    expect(piStatus?.remediation).not.toContain("Run rea setup");
+    expect(status?.remediation).not.toContain("Run rea setup");
   });
 
   it("names the invalid project file when a flags-only override carries environment fields", async () => {
-    const { home, client } = await piClient();
-    const projectDir = await createTestTempDirectory("rea-pi-project-cwd-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const { home, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
 
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: command[0],
-            args: command.slice(1),
-            enabled: true,
-          },
-        },
+    await write(
+      piConfiguration({
+        command: command[0],
+        args: command.slice(1),
+        enabled: true,
       }),
     );
 
@@ -612,9 +528,8 @@ describe("Pi project-scoped partial overrides", () => {
       },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject(
+    const status = await piStatus(home);
+    expect(status).toMatchObject(
       expectedPiProjectStatus("invalid", projectConfigPath),
     );
   });
@@ -622,28 +537,14 @@ describe("Pi project-scoped partial overrides", () => {
 
 describe("Pi project-scoped inherited environment validation", () => {
   it("reports user-scoped invalid status when trusted project partial override inherits invalid user environment", async () => {
-    const home = await createTestTempDirectory("rea-pi-project-home-");
-    const projectDir = await createTestTempDirectory("rea-pi-project-cwd-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
-
-    const client = supportedClients(home, HOST_PLATFORM.platform).find(
-      ({ name }) => name === "pi",
-    );
-    if (client === undefined) throw new Error("missing pi client");
-
-    await mkdir(dirname(client.configPath), { recursive: true });
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@1.0.0", "mcp"],
-            env: {
-              REA_GHIDRA_PROGRAM_NAME: "sample",
-            },
-          },
+    const { home, client, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
+    await write(
+      piConfiguration({
+        command: "npx",
+        args: ["-y", "rea-agents@1.0.0", "mcp"],
+        env: {
+          REA_GHIDRA_PROGRAM_NAME: "sample",
         },
       }),
     );
@@ -652,40 +553,23 @@ describe("Pi project-scoped inherited environment validation", () => {
       rea: { enabled: true },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject({
+    const status = await piStatus(home);
+    expect(status).toMatchObject({
       client: "pi",
       state: "invalid",
       config_path: client.configPath,
     });
-    expect(piStatus?.scope).toBeUndefined();
-    expect(piStatus?.remediation).toContain(client.configPath);
-    expect(piStatus?.remediation).not.toContain(projectConfigPath);
+    expect(status?.scope).toBeUndefined();
+    expect(status?.remediation).toContain(client.configPath);
+    expect(status?.remediation).not.toContain(projectConfigPath);
   });
 
   it("reports user-scoped invalid status when trusted project partial override inherits invalid user registration schema", async () => {
-    const home = await createTestTempDirectory("rea-pi-project-schema-home-");
-    const projectDir = await createTestTempDirectory(
-      "rea-pi-project-schema-cwd-",
-    );
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
-
-    const client = supportedClients(home, HOST_PLATFORM.platform).find(
-      ({ name }) => name === "pi",
-    );
-    if (client === undefined) throw new Error("missing pi client");
-
-    await mkdir(dirname(client.configPath), { recursive: true });
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: 123,
-          },
-        },
+    const { home, client, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
+    await write(
+      piConfiguration({
+        command: 123,
       }),
     );
 
@@ -693,16 +577,15 @@ describe("Pi project-scoped inherited environment validation", () => {
       rea: { enabled: false },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject({
+    const status = await piStatus(home);
+    expect(status).toMatchObject({
       client: "pi",
       state: "invalid",
       config_path: client.configPath,
     });
-    expect(piStatus?.scope).toBeUndefined();
-    expect(piStatus?.remediation).not.toContain(projectConfigPath);
-    expect(piStatus?.remediation).not.toContain(
+    expect(status?.scope).toBeUndefined();
+    expect(status?.remediation).not.toContain(projectConfigPath);
+    expect(status?.remediation).not.toContain(
       "REA setup writes only user-level configuration",
     );
   });
@@ -711,19 +594,15 @@ describe("Pi project-scoped inherited environment validation", () => {
 it.each(["user", "project"] as const)(
   "attributes a native Pi transport rejection to its %s selector",
   async (scope) => {
-    const { home, client } = await piClient();
-    const project = await createTestTempDirectory("rea-pi-transport-source-");
-    vi.spyOn(process, "cwd").mockReturnValue(project);
-    await trustPiProject(home, project);
+    const { home, client, write } = await piClient();
+    const project = await openTrustedProject(home);
     const projectPath = join(project, ".pi", "mcp.json");
     await mkdir(dirname(projectPath), { recursive: true });
     const launcher = { command: command[0], args: command.slice(1) };
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: { ...launcher, type: scope === "user" ? "http" : "stdio" },
-        },
+    await write(
+      piConfiguration({
+        ...launcher,
+        type: scope === "user" ? "http" : "stdio",
       }),
     );
     await writeFile(
@@ -738,9 +617,8 @@ it.each(["user", "project"] as const)(
       }),
     );
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
     const expectedPath = scope === "user" ? client.configPath : projectPath;
-    const status = statuses.find(({ client: name }) => name === "pi");
+    const status = await piStatus(home);
     expect(status).toMatchObject({
       state: "invalid",
       config_path: expectedPath,
@@ -753,11 +631,9 @@ it.each(["user", "project"] as const)(
 );
 
 it("attributes a Pi replacement with a missing launcher to the project file", async () => {
-  const { home, client } = await piClient();
-  const project = await createTestTempDirectory("rea-pi-replacement-source-");
-  vi.spyOn(process, "cwd").mockReturnValue(project);
-  await trustPiProject(home, project);
-  await writePiRegistration(client.configPath, command);
+  const { home, write } = await piClient();
+  const project = await openTrustedProject(home);
+  await write(piConfiguration(piLauncherEntry(command)));
   const configPath = join(project, ".pi", "mcp.json");
   await mkdir(dirname(configPath), { recursive: true });
   await writeFile(
@@ -782,20 +658,17 @@ it("attributes a Pi replacement with a missing launcher to the project file", as
 describe("Pi standalone partial override validation", () => {
   it("reports invalid with project-scoped remediation for a standalone partial override without a user registration", async () => {
     const home = await createTestTempDirectory("rea-pi-project-home-");
-    const projectDir = await createTestTempDirectory("rea-pi-project-cwd-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const projectDir = await openTrustedProject(home);
 
     const projectConfigPath = await writePiProjectServers(projectDir, {
       rea: { enabled: true },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject(
+    const status = await piStatus(home);
+    expect(status).toMatchObject(
       expectedPiProjectStatus("invalid", projectConfigPath),
     );
-    expect(piStatus?.remediation).toContain(
+    expect(status?.remediation).toContain(
       "REA setup writes only user-level configuration and does not modify project-scoped configuration",
     );
   });
@@ -803,30 +676,27 @@ describe("Pi standalone partial override validation", () => {
 
 describe("Pi project-scoped launcher provenance and fallback", () => {
   it("keeps user launcher provenance when project only sets flags and advises user setup for version drift", async () => {
-    const { home, client } = await piClient();
-    const projectDir = await createTestTempDirectory("rea-pi-stale-user-");
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const { home, write } = await piClient();
+    const projectDir = await openTrustedProject(home);
 
     const staleCommand = ["npx", "-y", "rea-agents@1.0.0", "mcp"];
 
-    await writePiRegistration(client.configPath, staleCommand);
+    await write(piConfiguration(piLauncherEntry(staleCommand)));
 
     const projectConfigPath = await writePiProjectServers(projectDir, {
       rea: { enabled: true },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject({
+    const status = await piStatus(home);
+    expect(status).toMatchObject({
       client: "pi",
       state: "stale",
       scope: "project",
       launcher_scope: "user",
       config_path: projectConfigPath,
     });
-    expect(piStatus?.remediation).toContain("rea setup --client pi");
-    expect(piStatus?.remediation).not.toContain(projectConfigPath);
+    expect(status?.remediation).toContain("rea setup --client pi");
+    expect(status?.remediation).not.toContain(projectConfigPath);
   });
 
   it.each([
@@ -836,34 +706,29 @@ describe("Pi project-scoped launcher provenance and fallback", () => {
   ])(
     "keeps both repairs when Pi disables a project override of $reference",
     async ({ reference, expected }) => {
-      const { home, client } = await piClient();
-      const projectDir = await createTestTempDirectory(
-        "rea-pi-disabled-user-launcher-cwd-",
-      );
-      vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-      await trustPiProject(home, projectDir);
+      const { home, client, write } = await piClient();
+      const projectDir = await openTrustedProject(home);
 
       const staleCommand = ["npx", "-y", reference, "mcp"];
 
-      await writePiRegistration(client.configPath, staleCommand);
+      await write(piConfiguration(piLauncherEntry(staleCommand)));
 
       const projectConfigPath = await writePiProjectServers(projectDir, {
         rea: { enabled: false },
       });
 
-      const statuses = await readStatusesWithEmptyEnvironment(home);
-      const piStatus = statuses.find(({ client }) => client === "pi");
-      expect(piStatus).toMatchObject({
+      const status = await piStatus(home);
+      expect(status).toMatchObject({
         client: "pi",
         state: "stale",
         scope: "project",
         launcher_scope: "user",
         config_path: projectConfigPath,
       });
-      expect(piStatus?.remediation).toContain(
+      expect(status?.remediation).toContain(
         expected === "user-registration-file" ? client.configPath : expected,
       );
-      expect(piStatus?.remediation).toContain(projectConfigPath);
+      expect(status?.remediation).toContain(projectConfigPath);
     },
   );
 });
@@ -877,11 +742,7 @@ describe("Pi project-scoped package launcher repair", () => {
     "advises migrating a package runner at version $version with enabled=$enabled",
     async ({ version, enabled }) => {
       const { home } = await piClient();
-      const projectDir = await createTestTempDirectory(
-        "rea-pi-disabled-project-launcher-cwd-",
-      );
-      vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-      await trustPiProject(home, projectDir);
+      const projectDir = await openTrustedProject(home);
 
       const reference = `rea-agents@${version}`;
       const staleCommand = ["npx", "-y", reference, "mcp"];
@@ -894,18 +755,17 @@ describe("Pi project-scoped package launcher repair", () => {
         },
       });
 
-      const statuses = await readStatusesWithEmptyEnvironment(home);
-      const piStatus = statuses.find(({ client }) => client === "pi");
-      expect(piStatus).toMatchObject(
+      const status = await piStatus(home);
+      expect(status).toMatchObject(
         expectedPiProjectStatus("stale", projectConfigPath),
       );
-      expect(piStatus?.remediation).toContain(
+      expect(status?.remediation).toContain(
         `Replace the launcher in ${projectConfigPath} with the installed JavaScript runtime and REA entry script`,
       );
-      expect(piStatus?.remediation).toContain(reference);
-      expect(piStatus?.remediation).toContain("rea setup --client pi");
+      expect(status?.remediation).toContain(reference);
+      expect(status?.remediation).toContain("rea setup --client pi");
       if (!enabled)
-        expect(piStatus?.remediation).toContain(
+        expect(status?.remediation).toContain(
           `Update or remove the rea registration in ${projectConfigPath}`,
         );
       else {
@@ -917,8 +777,7 @@ describe("Pi project-scoped package launcher repair", () => {
             },
           }),
         );
-        const migrated = await readStatusesWithEmptyEnvironment(home);
-        expect(migrated.find(({ client }) => client === "pi")).toMatchObject({
+        expect(await piStatus(home)).toMatchObject({
           state: "aligned",
           scope: "project",
           remediation: null,
@@ -931,28 +790,23 @@ describe("Pi project-scoped package launcher repair", () => {
 describe("Pi project-scoped fallback on sibling servers", () => {
   it("falls back to user missing when project file only has sibling servers", async () => {
     const home = await createTestTempDirectory("rea-pi-sibling-only-home-");
-    const projectDir = await createTestTempDirectory(
-      "rea-pi-sibling-only-cwd-",
-    );
-    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
-    await trustPiProject(home, projectDir);
+    const projectDir = await openTrustedProject(home);
 
     await writePiProjectServers(projectDir, {
       other: { command: "other-cmd" },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client }) => client === "pi");
+    const status = await piStatus(home);
     const client = supportedClients(home, HOST_PLATFORM.platform).find(
       ({ name }) => name === "pi",
     );
-    expect(piStatus).toMatchObject({
+    expect(status).toMatchObject({
       client: "pi",
       state: "missing",
       scope: "user",
       config_path: client?.configPath,
     });
-    expect(piStatus?.remediation).toContain(
+    expect(status?.remediation).toContain(
       "Run rea setup --client pi to add the REA registration",
     );
   });
@@ -960,20 +814,19 @@ describe("Pi project-scoped fallback on sibling servers", () => {
 
 describe("Pi project trust enforcement", () => {
   it("does not select project configuration when Pi project trust is untrusted or unknown", async () => {
-    const { home, client } = await piClient();
+    const { home, client, write } = await piClient();
     const projectDir = await createTestTempDirectory("rea-pi-untrusted-");
     vi.spyOn(process, "cwd").mockReturnValue(projectDir);
 
     const alignedCommand = command;
-    await writePiRegistration(client.configPath, alignedCommand);
+    await write(piConfiguration(piLauncherEntry(alignedCommand)));
 
     const projectConfigPath = await writePiProjectServers(projectDir, {
       rea: { enabled: false },
     });
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject({
+    const status = await piStatus(home);
+    expect(status).toMatchObject({
       client: "pi",
       state: "aligned",
       scope: "user",
@@ -981,8 +834,7 @@ describe("Pi project trust enforcement", () => {
     });
 
     await trustPiProject(home, projectDir);
-    const trustedStatuses = await readStatusesWithEmptyEnvironment(home);
-    const trustedPiStatus = trustedStatuses.find(({ client: c }) => c === "pi");
+    const trustedPiStatus = await piStatus(home);
     expect(trustedPiStatus).toMatchObject(
       expectedPiProjectStatus("stale", projectConfigPath),
     );
@@ -991,10 +843,10 @@ describe("Pi project trust enforcement", () => {
 
 describe("Pi project trust error handling", () => {
   it("preserves named trust failures in doctor when trust.json is malformed", async () => {
-    const { home, client } = await piClient();
+    const { home, write } = await piClient();
     const alignedCommand = command;
     await mkdir(join(home, ".pi", "agent"), { recursive: true });
-    await writePiRegistration(client.configPath, alignedCommand);
+    await write(piConfiguration(piLauncherEntry(alignedCommand)));
 
     const projectDir = await createTestTempDirectory("rea-pi-malformed-trust-");
     await writePiProjectServers(projectDir, {
@@ -1006,19 +858,16 @@ describe("Pi project trust error handling", () => {
 
     vi.spyOn(process, "cwd").mockReturnValue(projectDir);
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject(
-      expectedPiProjectStatus("invalid", trustPath),
-    );
-    expect(piStatus?.remediation).toContain("malformed");
+    const status = await piStatus(home);
+    expect(status).toMatchObject(expectedPiProjectStatus("invalid", trustPath));
+    expect(status?.remediation).toContain("malformed");
   });
 
   it("reports invalid project settings in doctor when settings.json is malformed", async () => {
-    const { home, client } = await piClient();
+    const { home, write } = await piClient();
     const alignedCommand = command;
     await mkdir(join(home, ".pi", "agent"), { recursive: true });
-    await writePiRegistration(client.configPath, alignedCommand);
+    await write(piConfiguration(piLauncherEntry(alignedCommand)));
 
     const projectDir = await createTestTempDirectory(
       "rea-pi-malformed-settings-",
@@ -1032,12 +881,11 @@ describe("Pi project trust error handling", () => {
 
     vi.spyOn(process, "cwd").mockReturnValue(projectDir);
 
-    const statuses = await readStatusesWithEmptyEnvironment(home);
-    const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject(
+    const status = await piStatus(home);
+    expect(status).toMatchObject(
       expectedPiProjectStatus("invalid", settingsPath),
     );
-    expect(piStatus?.remediation).toContain("malformed");
+    expect(status?.remediation).toContain("malformed");
   });
 });
 
