@@ -99,11 +99,45 @@ export const parseMsfBlockMap = (
   }),
 });
 
+export class MsfStreamTable {
+  readonly #sizes: Uint32Array;
+  readonly #starts: Uint32Array;
+  readonly #blocks: Uint32Array;
+
+  constructor(sizes: Uint32Array, starts: Uint32Array, blocks: Uint32Array) {
+    this.#sizes = sizes;
+    this.#starts = starts;
+    this.#blocks = blocks;
+  }
+
+  get count(): number {
+    return this.#sizes.length;
+  }
+
+  bytes(index: number): number | null | undefined {
+    const size = this.#sizes[index];
+    if (size === undefined) return undefined;
+    return size === NIL_STREAM_BYTES ? null : size;
+  }
+
+  stream(index: number): MsfStream | undefined {
+    const bytes = this.bytes(index);
+    if (bytes === undefined) return undefined;
+    return {
+      bytes,
+      blocks: this.#blocks.subarray(
+        this.#starts[index]!,
+        this.#starts[index + 1]!,
+      ),
+    };
+  }
+}
+
 export const parseMsfDirectory = (
   superblock: MsfSuperblock,
   bytes: Buffer,
   claims: MsfBlockClaims,
-): readonly MsfStream[] => {
+): MsfStreamTable => {
   const reader = new BinaryReader(bytes, true, PDB_FORMAT);
   const count = reader.u32(0);
   const sizesEnd = MSF_INDEX_BYTES + count * MSF_INDEX_BYTES;
@@ -113,36 +147,40 @@ export const parseMsfDirectory = (
       `MSF stream directory declares ${String(count)} streams, more than its ${String(bytes.length)} bytes hold.`,
       { field: "NumStreams" },
     );
-  const streams: MsfStream[] = [];
+  const sizes = new Uint32Array(count);
+  const starts = new Uint32Array(count + 1);
+  const indexBytes = bytes.length - sizesEnd;
+  const blocks = new Uint32Array(indexBytes / MSF_INDEX_BYTES);
   let at = sizesEnd;
+  let used = 0;
   for (let index = 0; index < count; index++) {
     const size = reader.u32(MSF_INDEX_BYTES + index * MSF_INDEX_BYTES);
     const owner = `stream[${String(index)}]`;
-    const nil = size === NIL_STREAM_BYTES;
-    const blocks = nil ? 0 : msfBlocksFor(size, superblock.blockSize);
-    if (at + blocks * MSF_INDEX_BYTES > bytes.length)
+    const blockCount =
+      size === NIL_STREAM_BYTES ? 0 : msfBlocksFor(size, superblock.blockSize);
+    if (at + blockCount * MSF_INDEX_BYTES > bytes.length)
       throw malformedInput(
         PDB_FORMAT,
-        `${owner} of ${String(size)} bytes needs ${String(blocks)} block indexes, more than the stream directory still holds.`,
+        `${owner} of ${String(size)} bytes needs ${String(blockCount)} block indexes, more than the stream directory still holds.`,
         { field: owner },
       );
-    streams.push({
-      bytes: nil ? null : size,
-      blocks: readBlockIndexes(reader, claims, {
-        owner,
-        offset: at,
-        count: blocks,
-      }),
-    });
-    at += blocks * MSF_INDEX_BYTES;
+    sizes[index] = size;
+    starts[index] = used;
+    for (let block = 0; block < blockCount; block++) {
+      const value = reader.u32(at + block * MSF_INDEX_BYTES);
+      claims.claim(value, owner);
+      blocks[used++] = value;
+    }
+    at += blockCount * MSF_INDEX_BYTES;
   }
+  starts[count] = used;
   if (at !== bytes.length)
     throw malformedInput(
       PDB_FORMAT,
       `MSF stream directory has ${String(bytes.length - at)} bytes after the block indexes its stream sizes require.`,
       { field: "NumDirectoryBytes" },
     );
-  return streams;
+  return new MsfStreamTable(sizes, starts, blocks.subarray(0, used));
 };
 
 export function* msfStreamRanges(

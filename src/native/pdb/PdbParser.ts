@@ -27,6 +27,7 @@ import {
   parseMsfDirectory,
   type MsfByteRange,
   type MsfStream,
+  type MsfStreamTable,
 } from "../../domain/pdb/msfDirectory.js";
 import {
   parseMsfSuperblock,
@@ -137,35 +138,33 @@ const pageModules = async (
 };
 
 const pageStreams = (
-  streams: readonly MsfStream[],
+  streams: MsfStreamTable,
   input: InspectPdbInput,
-): Page<PdbStream> => ({
-  total: streams.length,
-  rows:
-    input.view === "streams"
-      ? streams
-          .slice(input.offset, input.offset + input.limit)
-          .map(({ bytes, blocks }, index) => ({
-            index: input.offset + index,
-            bytes,
-            blocks: blocks.length,
-          }))
-      : [],
-});
+): Page<PdbStream> => {
+  const rows: PdbStream[] = [];
+  if (input.view === "streams") {
+    const end = Math.min(streams.count, input.offset + input.limit);
+    for (let index = input.offset; index < end; index++) {
+      const { bytes, blocks } = streams.stream(index)!;
+      rows.push({ index, bytes, blocks: blocks.length });
+    }
+  }
+  return { total: streams.count, rows };
+};
 
 const unreadContent = (
-  streams: readonly MsfStream[],
+  streams: MsfStreamTable,
   dbi: DbiHeader | null,
 ): PdbUnreadContent[] => {
   const at = (
     content: PdbUnreadContent["content"],
     stream: number | null,
   ): PdbUnreadContent => {
-    const found = stream === null ? undefined : streams[stream];
+    const bytes = stream === null ? undefined : streams.bytes(stream);
     return {
       content,
-      stream: found === undefined ? null : stream,
-      stream_bytes: found?.bytes ?? null,
+      stream: bytes === undefined ? null : stream,
+      stream_bytes: bytes ?? null,
     };
   };
   return [
@@ -203,7 +202,7 @@ export const parsePdbFromHandle = async (
 ): Promise<Pdb> => {
   const { superblock, streams } = await readContainer(handle);
   const read = (index: number, start: number, length: number) => {
-    const stream = streams[index];
+    const stream = streams.stream(index);
     const available = (stream?.bytes ?? 0) - start;
     return stream === undefined || available <= 0
       ? Promise.resolve(EMPTY)
@@ -215,7 +214,7 @@ export const parsePdbFromHandle = async (
   const identity = parsePdbInfo(
     await read(PDB_INFO_STREAM, 0, PDB_INFO_HEADER_BYTES),
   );
-  const dbiBytes = streams[DBI_STREAM]?.bytes ?? 0;
+  const dbiBytes = streams.bytes(DBI_STREAM) ?? 0;
   const dbi =
     dbiBytes === 0
       ? null
@@ -245,7 +244,7 @@ export const parsePdbFromHandle = async (
     dbi: dbi === null ? null : dbiFacts(dbi),
     pe_match: null,
     coverage: {
-      streams: { status: "complete", total: streams.length },
+      streams: { status: "complete", total: streams.count },
       modules: { status: "complete", total: modules.total },
       not_read: unreadContent(streams, dbi),
     },
