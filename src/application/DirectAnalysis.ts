@@ -33,10 +33,7 @@ import {
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
-import {
-  createInvestigationEvidenceClosureChecker,
-  collectInvestigationEvidenceClosure,
-} from "./investigation/InvestigationEvidence.js";
+import { collectInvestigationEvidenceClosure } from "./investigation/InvestigationEvidence.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
 import {
@@ -383,6 +380,7 @@ const runAnalysis = async (
     )(config.value, logger);
   }
   let publishedSnapshot: PublishedEvidenceFile | undefined;
+  let replayedSnapshot = false;
   let sourceEvidence: readonly Evidence[] | undefined;
   const captureSources = (
     evidence: Evidence,
@@ -504,24 +502,16 @@ const runAnalysis = async (
           evidenceProfile,
         });
         if (cached !== undefined) {
-          const records = new Map(
-            snapshot.evidence_bundle.records.map((record) => [
-              record.evidence_id,
-              record,
-            ]),
+          const records = indexEvidenceById(snapshot.evidence_bundle.records);
+          const collected = collectInvestigationEvidenceClosure(
+            { evidenceForAnalysis: (id) => records.get(id) },
+            cached.evidence_links,
           );
-          const checkClosure = createInvestigationEvidenceClosureChecker({
-            evidenceForAnalysis: (id) => records.get(id),
-          });
-          if (checkClosure(cached.evidence_links)) {
-            const evidence = withEvidenceCallerInputPath(cached, path);
-            const captured = captureSources(
-              evidence,
-              snapshot.evidence_bundle.records,
-            );
-            if (!captured.ok)
-              return err(captured.error.retainPartialObservation(evidence));
-            return ok(evidence);
+          if (collected.result.ok) {
+            replayedSnapshot = true;
+            if (options.includeEvidenceSources || collected.records.length > 0)
+              sourceEvidence = collected.records;
+            return ok(withEvidenceCallerInputPath(cached, path));
           }
         }
       }
@@ -626,6 +616,11 @@ const runAnalysis = async (
         if (!released || published?.path === undefined)
           return err(written.error.retainPartialObservation(evidence));
       }
+      if (sourceEvidence === undefined && evidence.evidence_links.length > 0)
+        sourceEvidence = collectInvestigationEvidenceClosure(
+          session,
+          evidence.evidence_links,
+        ).records;
     }
     return ok(evidence);
   };
@@ -667,6 +662,12 @@ const runAnalysis = async (
     result.error.retainDiagnostics({
       analysis_snapshot: { ...publishedSnapshot },
     });
+  const sources = {
+    ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
+    ...(replayedSnapshot || publishedSnapshot !== undefined
+      ? { snapshotAvailable: true as const }
+      : {}),
+  };
   if (outcome.cleanupError !== undefined) {
     if (result.ok && publishedSnapshot !== undefined)
       outcome.cleanupError.retainDiagnostics({
@@ -674,12 +675,12 @@ const runAnalysis = async (
       });
     return {
       ...directAnalysisCleanupFailure(result, outcome.cleanupError, path),
-      ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
+      ...sources,
     };
   }
   return {
     ...(result.ok ? result : directAnalysisFailure(result.error, path)),
-    ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
+    ...sources,
   };
 };
 

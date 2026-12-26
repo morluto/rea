@@ -704,15 +704,17 @@ record. When that record cites linked Evidence this invocation does not carry,
 the delivery adds a sibling `source_closure` block, the same shape a failed
 publication uses:
 
-- `publication` is `not_published`: no bundle was written, and the cited
-  records do not survive the invocation.
+- `publication` is `not_published` when no standalone bundle was written.
+  A saved analysis snapshot can still hold linked records.
 - `records` stays empty and `omitted` names each cited identity, `not_inlined`
   when this invocation captured it without delivering it and `not_captured`
   when it never held it, such as a provider source the session released.
   `omitted_count` counts every identity and `omitted` lists up to 64 of them.
-- `recovery` names the option that keeps them: rerun the same command with
-  `--evidence_output <new-bundle-path>` to save the next result and the linked
-  records available to that run. The new observation may differ.
+- When the command saves or reuses a snapshot, follow `recovery` to
+  [export the snapshot Evidence](../getting-started/cli.md#use-snapshot-evidence-in-file-based-workflows)
+  and check the cited IDs. Only records in that snapshot can be recovered
+  this way. To save a new observation and its available sources, run the
+  command with `--evidence_output <new-bundle-path>`. The result may differ.
 
 The note sits next to the record. Its bytes count against the agent result
 budget, while the record's bytes, Evidence ID and field paths stay the same.

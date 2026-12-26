@@ -2333,6 +2333,55 @@ it.each([true, false])(
   },
 );
 
+it("recovers cited records from saved and replayed snapshots without starting another provider", async () => {
+  const fixture = await createSnapshotReplayFixture("rea-snapshot-recovery-");
+  const provider = fixture.createProvider({
+    supportedOperations: ["procedure_pseudo_code"],
+    sourceEvidence: true,
+  });
+  const dependencies = fixture.dependencies(provider);
+  const operation = "procedure_pseudo_code";
+  const parameters = { procedure: "0x1000", document: "fixture" };
+  const delivery = {
+    operation,
+    signal: new AbortController().signal,
+    detail: "complete" as const,
+    evidenceOutput: undefined,
+  };
+  for (const pass of ["saved", "replayed"]) {
+    const result = await runDirectAnalysis(
+      dependencies,
+      fixture.path,
+      operation,
+      parameters,
+      { snapshotPath: fixture.snapshotPath },
+    );
+    if (!result.ok) throw result.error;
+    const { value } = await publishCliAnalysisEvidence(result, delivery);
+    const [sourceId] = result.value.evidence_links;
+    expect(sourceId).toBeDefined();
+    expect(value, pass).toMatchObject({
+      evidence_id: result.value.evidence_id,
+      source_closure: {
+        publication: "not_published",
+        complete: false,
+        omitted: [{ evidence_id: sourceId, reason: "not_inlined" }],
+        records: [],
+        recovery: expect.stringMatching(
+          /open_binary.*snapshot_path.*export_evidence_bundle/u,
+        ),
+      },
+    });
+    expect(value).not.toHaveProperty("snapshotAvailable");
+    const saved = await readAnalysisSnapshot(fixture.snapshotPath);
+    if (!saved.ok) throw saved.error;
+    expect(
+      saved.value.evidence_bundle.records.map((record) => record.evidence_id),
+    ).toContain(sourceId);
+    expect(fixture.starts).toHaveLength(1);
+  }
+});
+
 it("replays source-bearing direct analysis only while snapshot source Evidence is present", async () => {
   const fixture = await createSnapshotReplayFixture(
     "rea-direct-source-replay-",
@@ -2394,6 +2443,22 @@ it("replays source-bearing direct analysis only while snapshot source Evidence i
   expect(published.records.map((record) => record.evidence_id).sort()).toEqual(
     [first.evidence_id, ...first.evidence_links].sort(),
   );
+  const refused = await publishCliAnalysisEvidence(replayed, {
+    operation: "procedure_pseudo_code",
+    signal: new AbortController().signal,
+    detail: "complete",
+    evidenceOutput: outputPath,
+  });
+  expect(refused.value).toMatchObject({
+    details: {
+      source_closure: {
+        publication: "not_published",
+        records: [{ evidence_id: sourceId }],
+        recovery: expect.stringContaining("export_evidence_bundle"),
+      },
+    },
+  });
+  expect(JSON.parse(await readFile(outputPath, "utf8"))).toEqual(published);
   expect(fixture.starts).toHaveLength(initialStarts);
 
   const withoutSource = {
@@ -2438,10 +2503,13 @@ it("preserves captured sources when a transitive source is missing", async () =>
     fixture.path,
     "procedure_pseudo_code",
     { procedure: "0x1000", document: "fixture" },
-    { includeEvidenceSources: true },
+    { includeEvidenceSources: true, snapshotPath: fixture.snapshotPath },
   );
   expect(result.ok).toBe(false);
   expect(result.sourceEvidence).toHaveLength(1);
+  await expect(readFile(fixture.snapshotPath)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   const outputPath = join(dirname(fixture.snapshotPath), "missing-source.json");
   const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "procedure_pseudo_code",
@@ -2458,6 +2526,9 @@ it("preserves captured sources when a transitive source is missing", async () =>
       };
     };
   };
+  expect(failure.details.source_closure).toMatchObject({
+    recovery: expect.not.stringContaining("snapshot_path"),
+  });
   expect(failure.details.source_closure.complete).toBe(false);
   expect(
     failure.details.source_closure.records.map((record) => record.evidence_id),

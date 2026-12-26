@@ -653,7 +653,12 @@ in the investigation bundle.
 Open the matching target with the saved provider and analysis profile, supplying
 the snapshot as `snapshot_path` to `open_binary`. Then call
 `export_evidence_bundle` in that MCP session. Use the resulting standalone
-Evidence bundle with file-based comparison or inspection. When a reader
+Evidence bundle with file-based comparison or inspection. If a CLI result
+reports missing sources in `source_closure`, check the cited Evidence IDs
+against the exported records before repeating the analysis. A snapshot can
+omit sources outside its selected records.
+
+When a reader
 recognizes a snapshot in an Evidence file slot, its diagnostic identifies
 the observed artifact kind. Restoring the snapshot validates its contents and
 checks its binding to the target, provider and profile.

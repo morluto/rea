@@ -19,6 +19,8 @@ export const analysisEvidenceSources = (
 
 const SOURCE_CLOSURE_INLINE_BYTES = 64 * 1024;
 const SOURCE_CLOSURE_LISTED_OMISSIONS = 64;
+const SNAPSHOT_SOURCE_CLOSURE_RECOVERY =
+  "No standalone bundle was written. Reopen the matching target and profile with open_binary, passing your --snapshot file as snapshot_path. Call export_evidence_bundle and check the cited Evidence IDs. Only saved records can be recovered this way. A new observation may differ.";
 const SOURCE_CLOSURE_RECOVERY =
   "No bundle was written and this invocation retains nothing after exit. Keep any records shown here, or run the operation again after following remediation; that is a new observation and may differ.";
 const DELIVERED_SOURCE_CLOSURE_RECOVERY =
@@ -112,11 +114,14 @@ const collectSourceClosure = (
 export const analysisSourceClosure = (
   request: SourceClosureRequest,
   captured: readonly Evidence[],
+  snapshotAvailable = false,
 ): SourceClosure | undefined => {
   const delivered = request.kind === "delivered";
-  const recovery = delivered
-    ? DELIVERED_SOURCE_CLOSURE_RECOVERY
-    : SOURCE_CLOSURE_RECOVERY;
+  const recovery = snapshotAvailable
+    ? SNAPSHOT_SOURCE_CLOSURE_RECOVERY
+    : delivered
+      ? DELIVERED_SOURCE_CLOSURE_RECOVERY
+      : SOURCE_CLOSURE_RECOVERY;
   try {
     const record = delivered
       ? ok(request.evidence)

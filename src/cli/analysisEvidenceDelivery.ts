@@ -66,6 +66,7 @@ import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 
 interface CliEvidencePublication {
+  readonly snapshotAvailable?: true;
   readonly view?: AnalysisViewRequest;
   readonly operation: string;
   readonly signal: AbortSignal;
@@ -152,11 +153,15 @@ const NOTE_MEMBER_OVERHEAD_BYTES = 1;
 
 const sourceClosureFor = async (
   request: SourceClosureRequest,
-  captured: readonly Evidence[] = [],
+  input: CliEvidencePublication,
 ): Promise<SourceClosure | undefined> => {
   const { analysisSourceClosure } =
     await import("../application/AnalysisEvidenceSources.js");
-  return analysisSourceClosure(request, captured);
+  return analysisSourceClosure(
+    request,
+    input.sourceEvidence ?? [],
+    input.snapshotAvailable,
+  );
 };
 
 const withUndeliveredSourceClosure = async (
@@ -173,7 +178,7 @@ const withUndeliveredSourceClosure = async (
       observation: details.partial_observation,
       inlineRecords: (input.sensitiveValues?.length ?? 0) === 0,
     },
-    input.sourceEvidence,
+    input,
   );
   return closure === undefined
     ? failure
@@ -186,6 +191,10 @@ export const publishCliAnalysisEvidence = (
     | DirectAnalysisResult<Evidence>,
   input: CliEvidencePublication,
 ): Promise<CliOutcome> => {
+  const publication: CliEvidencePublication =
+    "snapshotAvailable" in result && result.snapshotAvailable
+      ? { ...input, snapshotAvailable: true }
+      : input;
   const capturedSources = [
     ...(input.sourceEvidence ?? []),
     ...(result.sourceEvidence ?? []),
@@ -193,8 +202,8 @@ export const publishCliAnalysisEvidence = (
   return publishCliEvidenceOutcome(
     result.ok ? new CliOutcome(result.value) : directFailureOutcome(result),
     capturedSources.length === 0
-      ? input
-      : { ...input, sourceEvidence: capturedSources },
+      ? publication
+      : { ...publication, sourceEvidence: capturedSources },
   );
 };
 
@@ -228,10 +237,7 @@ export const publishCliEvidenceOutcome = async (
   }
   const sourceClosure =
     evidenceOutput === undefined
-      ? await sourceClosureFor(
-          { kind: "delivered", evidence: complete },
-          input.sourceEvidence,
-        )
+      ? await sourceClosureFor({ kind: "delivered", evidence: complete }, input)
       : undefined;
   const noteBytes =
     sourceClosure === undefined

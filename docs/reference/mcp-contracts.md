@@ -2192,7 +2192,9 @@ is included or embedded in the observation. On inspection failure,
 `collection_failure` names the error type and closure stays unknown. Captured
 records can still be returned, but record and omission fields can be absent if
 collection itself failed. The original operation failure remains primary.
-The one-shot process retains nothing after exit; rerunning is a new observation.
+When a command saved or reused an analysis snapshot, `recovery` explains how
+to export it and check for the cited IDs. The one-shot process releases its
+in-memory records on exit. A new observation may differ.
 
 ## Request scope and local effects
 
