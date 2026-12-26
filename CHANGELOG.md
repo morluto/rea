@@ -117,6 +117,7 @@
 - Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained file-string rows when an automatic MCP summary is cancelled. The full string results remain recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building retained Evidence snapshots when a full bundle request or reconstruction verification is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Import historical Evidence and Unknown revisions from a validated analysis snapshot without reopening the target. [#8655](https://github.com/morluto/rea/issues/8655).
 - Stop checking missing direct links when an MCP Evidence record request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop inventory validation and occurrence counting when an MCP inventory summary is cancelled. The retained inventory stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 

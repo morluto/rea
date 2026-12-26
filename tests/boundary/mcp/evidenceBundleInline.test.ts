@@ -1,14 +1,24 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createCacheProvider,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import { readAnalysisSnapshot } from "../../../src/application/binary/AnalysisSnapshotFiles.js";
+import { buildGamecubeDol } from "../../../src/domain/gamecubeDol.fixture.js";
+import { residualUnknownSchema } from "../../../src/domain/residualUnknown.js";
+import { ok } from "../../../src/domain/result.js";
+import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import {
   createEvidenceBundle,
@@ -54,6 +64,180 @@ it("preserves BOM recovery through public bundle import", async () => {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
   }
 });
+
+it.each(["compact", "off"])(
+  "recovers exact history from an incompatible snapshot in a fresh %s MCP session",
+  async (profile) => {
+    const root = await createTestTempDirectory("rea-snapshot-history-mcp-");
+    const targetPath = join(root, "game.dol");
+    const path = join(root, "snapshot.json");
+    await writeFile(targetPath, buildGamecubeDol());
+    const source = await createApplicationMcpHarness({
+      session: createTestBinarySession(createCacheProvider([])),
+    });
+    structured(
+      await source.client.callTool({
+        name: "open_binary",
+        arguments: { path: targetPath, format: "gamecube-dol" },
+      }),
+    );
+    const observation = await source.client.callTool({
+      name: "address_name",
+      arguments: { address: "0x80003100", document: "game.dol" },
+    });
+    expect(observation.isError, JSON.stringify(observation)).not.toBe(true);
+    const fields = {
+      severity: "medium",
+      supporting_evidence_ids: [structured(observation).evidence_id],
+      contradicting_evidence_ids: [],
+      required_authority: null,
+      required_confidence: "observed",
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+    };
+    const initial = residualUnknownSchema.parse(
+      structured(
+        await source.client.callTool({
+          name: "record_unknown",
+          arguments: {
+            question: "What called this entry point?",
+            domain: "snapshot",
+            ...fields,
+          },
+        }),
+      ).result,
+    );
+    const changed = residualUnknownSchema.parse(
+      structured(
+        await source.client.callTool({
+          name: "update_unknown",
+          arguments: {
+            unknown_id: initial.unknown_id,
+            expected_revision: initial.revision,
+            status: "investigating",
+            resolution: null,
+            ...fields,
+          },
+        }),
+      ).result,
+    );
+    structured(
+      await source.client.callTool({
+        name: "close_binary",
+        arguments: { snapshot_path: path },
+      }),
+    );
+    const original = await readFile(path);
+    const read = await readAnalysisSnapshot(path);
+    if (!read.ok) throw read.error;
+    const history = read.value.evidence_bundle;
+    expect(history.unknowns).toEqual([initial, changed]);
+    const [entry] = read.value.entries;
+    if (entry === undefined) throw new Error("Expected cached provider work");
+
+    const updatedProvider = createCacheProvider([]);
+    const providerIdentity = createFixtureProviderIdentity();
+    const updatedProfile = createAnalysisProfile(providerIdentity, {
+      fixture: "updated",
+    });
+    const updated = await createApplicationMcpHarness({
+      session: createTestBinarySession(updatedProvider, {
+        resolveAnalysisProfile: () =>
+          Promise.resolve(ok({ profile: updatedProfile })),
+      }),
+    });
+    const mismatch = await updated.client.callTool({
+      name: "open_binary",
+      arguments: {
+        path: targetPath,
+        format: "gamecube-dol",
+        snapshot_path: path,
+      },
+    });
+    expect(parseMcpToolError(mismatch)).toMatchObject({
+      error: {
+        code: "evidence_integrity_mismatch",
+        details: {
+          binding_mismatch: {
+            profile_digest: { selected: updatedProfile.digest },
+          },
+        },
+        remediation: { action: expect.stringContaining("snapshot: true") },
+      },
+    });
+    await unlink(targetPath);
+
+    const receiver = await createApplicationMcpHarness({
+      session: createTestBinarySession(() => {
+        throw new Error("Historical import must not start a provider");
+      }),
+      serverOptions: {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+      },
+    });
+    const { client, session } = receiver;
+    const corrupt = join(root, "corrupt.json");
+    const wrongQueryId = `${entry.query_id.slice(0, -1)}${entry.query_id.endsWith("0") ? "1" : "0"}`;
+    const corruptBytes = JSON.stringify({
+      ...read.value,
+      entries: [{ ...entry, query_id: wrongQueryId }],
+    });
+    await writeFile(corrupt, corruptBytes);
+    const rejected = await client.callTool({
+      name: "import_evidence_bundle",
+      arguments: { path: corrupt, snapshot: true },
+    });
+    expect(parseMcpToolError(rejected)).toMatchObject({
+      error: {
+        code: "evidence_integrity_mismatch",
+        details: {
+          reason: expect.stringContaining("query identifier does not match"),
+        },
+      },
+    });
+    expect(session.exportEvidenceBundle()).toEqual(createEvidenceBundle([]));
+    expect(await readFile(corrupt, "utf8")).toBe(corruptBytes);
+
+    const imported = await client.callTool({
+      name: "import_evidence_bundle",
+      arguments: { path, snapshot: true },
+    });
+    expect(
+      toolContract("import_evidence_bundle").outputSchema.parse(
+        imported.structuredContent,
+      ),
+    ).toMatchObject({
+      result: {
+        imported: history.records.length,
+        unknowns_added: 2,
+        total: history.records.length,
+      },
+    });
+    expect(
+      structured(
+        await client.callTool({ name: "binary_session", arguments: {} }),
+      ).result,
+    ).toMatchObject({ open: false });
+    expect(
+      structured(
+        await client.callTool({ name: "list_unknowns", arguments: {} }),
+      ).result,
+    ).toMatchObject({ items: [changed] });
+    expect(session.exportEvidenceBundle()).toEqual(history);
+    const exportedPath = join(root, "history.json");
+    structured(
+      await client.callTool({
+        name: "export_evidence_bundle",
+        arguments: { path: exportedPath },
+      }),
+    );
+    expect(
+      parseEvidenceBundle(JSON.parse(await readFile(exportedPath, "utf8"))),
+    ).toEqual(history);
+    expect((await readFile(path)).equals(original)).toBe(true);
+  },
+);
 
 it("retains complete Evidence across rejected and successful MCP bundle imports", async () => {
   const root = await createTestTempDirectory("rea-evidence-bundle-mcp-");

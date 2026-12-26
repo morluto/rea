@@ -31,12 +31,12 @@ import {
 import type { JsonObjectMemberReader } from "../JsonInputFile.js";
 
 type SnapshotFailure = EvidenceFileError | EvidenceIntegrityError;
-const READ_OPERATION = "open_binary";
 
 export const readAnalysisSnapshot = async (
   path: string,
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
+  operation = "open_binary",
 ): Promise<
   Result<
     AnalysisSnapshot,
@@ -75,7 +75,7 @@ export const readAnalysisSnapshot = async (
       ],
       signal,
       resources,
-      READ_OPERATION,
+      operation,
       { combineScans: true },
     );
     if (!loaded.ok) return loaded;
@@ -89,8 +89,7 @@ export const readAnalysisSnapshot = async (
     signal?.throwIfAborted();
     return ok(snapshot);
   } catch (cause: unknown) {
-    if (signal?.aborted === true)
-      return err(cancelledBy(READ_OPERATION, signal));
+    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
     return err(snapshotValidationError(cause));
   }
 };
