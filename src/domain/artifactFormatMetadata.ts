@@ -157,6 +157,10 @@ import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jvmClassMetadataSchema,
+  z.strictObject({
+    kind: z.literal("document-header"),
+    leading_bytes: z.string().regex(/^(?:[0-9a-f]{2}){1,16}$/u),
+  }),
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -308,6 +312,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "document-header":
+    "The leading bytes are part of the document covered by content comparison.",
   "jvm-class":
     "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":

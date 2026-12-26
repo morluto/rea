@@ -1,3 +1,7 @@
+import {
+  recognizeArtifactDocument,
+  type ArtifactDocumentFormat,
+} from "./artifactDocument.js";
 import { hasBamlHeader } from "./managed/baml.js";
 import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
 import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
@@ -136,6 +140,8 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "windows-shortcut",
   "python-pyc",
   "delphi-map",
+  "maven-pom",
+  "openapi-json",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -161,6 +167,7 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  readonly documentFormat?: ArtifactDocumentFormat | null | undefined;
   readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
@@ -583,6 +590,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "anvil-region" }
       : undefined,
+  recognizeArtifactDocument,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
 export type RecognizedArtifactFormat = ArtifactClaim["format"];

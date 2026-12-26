@@ -1,3 +1,4 @@
+import { MAX_JSON_DEPTH } from "./jsonValue.js";
 import { u32 } from "../../tests/fixtures/netTrace.js";
 import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
@@ -379,6 +380,68 @@ it("decides an auditd claim on a multi-megabyte prefix without overflowing the s
     Buffer.alloc(4 * 1024 * 1024, 0x41),
   ]);
   expect(recognize(record)).toMatchObject(recognizedFormat("auditd-log"));
+});
+
+it("uses the Maven project identity and declared text encoding", () => {
+  expect(
+    recognize(
+      Buffer.from(
+        "\uFEFF<project><artifactId>例</artifactId></project>",
+        "utf16le",
+      ),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
+  expect(
+    recognize(
+      Buffer.from(
+        '<?xml version="1.0" encoding="ISO-8859-1"?><project><artifactId>café</artifactId></project>',
+        "latin1",
+      ),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
+  expect(
+    recognize(
+      Buffer.from('<m:project xmlns:m="http://maven.apache.org/POM/4.1.0"/>'),
+    ),
+  ).toMatchObject(recognizedFormat("maven-pom"));
+});
+
+it("checks the depth of the final value and the complete JSON number", () => {
+  const nested = (depth: number) =>
+    Buffer.from(
+      `{"openapi":"3.1.0","x":${"[".repeat(depth)}true${"]".repeat(depth)}}`,
+    );
+  expect(recognize(nested(MAX_JSON_DEPTH - 1))).toMatchObject(
+    recognizedFormat("openapi-json"),
+  );
+  expect(recognize(nested(MAX_JSON_DEPTH))).toBeUndefined();
+  expect(
+    recognize(Buffer.from('{"openapi":"3.1.0","x":1e9999}')),
+  ).toBeUndefined();
+  expect(
+    recognize(Buffer.from('{"openapi":"3.1.0","x":-1e9999}')),
+  ).toBeUndefined();
+});
+
+it("uses the decoded last root OpenAPI version", () => {
+  expect(
+    recognize(Buffer.from('{"openapi":null,"open\\u0061pi":"3.0.12"}')),
+  ).toMatchObject(recognizedFormat("openapi-json"));
+});
+
+it.each([
+  "<project/>",
+  "<project><nested><modelVersion>4.0.0</modelVersion></nested></project>",
+  '<project xmlns="urn:other"><artifactId>a</artifactId></project>',
+  "<project><artifactId>x</artifactId>",
+  "<!DOCTYPE project><project><artifactId>x</artifactId></project>",
+  '{"info":{"openapi":"3.1.0"}}',
+  '{"openapi":"3.3.0"}',
+  '{"openapi":"3.0.0","openapi":false}',
+  '{"openapi":"3.1.0"}{}',
+  '\uFEFF{"openapi":"3.1.0"}',
+])("does not offer a dedicated document reader for %s", (source) => {
+  expect(recognize(Buffer.from(source))).toBeUndefined();
 });
 
 it("recognizes a Kubernetes audit log by its first event and leaves other JSON alone", () => {

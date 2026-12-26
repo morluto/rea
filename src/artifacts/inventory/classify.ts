@@ -439,7 +439,11 @@ const classifyRootFormat = async (
   readonly jvmClass?: JvmClassMetadata;
 }> => {
   const { handle } = source;
-  const probe = createArtifactClassificationProbe(asarHeaderAdmission);
+  const probe = createArtifactClassificationProbe(
+    asarHeaderAdmission,
+    "root",
+    source.initial.size,
+  );
   const chunk = Buffer.alloc(64 * 1024);
   while (probe.length < probe.limit) {
     abortIfNeeded(signal);

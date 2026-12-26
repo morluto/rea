@@ -576,6 +576,7 @@ const buildInventorySnapshot = async (
   input.nodes.set(rootNode.artifact_id, rootNode);
   rekeyOccurrences(rootNode.artifact_id, input.occurrences);
   const rootOccurrence = rootOccurrenceFor(rootNode, {
+    prefix: rootDigest?.prefix,
     size: metadata.size,
     executable: hostExecutableMarking(path, metadata),
     format: rootFormat,
