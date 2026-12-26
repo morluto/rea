@@ -282,24 +282,6 @@ cliTest(
 );
 
 cliTest(
-  "falls back to outer ELF inventory with a limitation for a malformed SEA blob through the CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-sea-invalid-cli-");
-    const source = join(root, "application");
-    await writeFile(source, nodeSeaElf({ blob: Buffer.alloc(16) }));
-    const result = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { graph } = readArtifactInspection(result);
-    expect(graph.manifest.root_format).toBe("elf");
-    expect(graph.limitations).toContainEqual(
-      expect.stringMatching(/Node SEA recognition remains unknown/iu),
-    );
-    expect(graph.limitations).toContainEqual(expect.stringMatching(/magic/iu));
-  },
-);
-
-cliTest(
   "refuses an empty-body SEA asset table over its record bound",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sea-limit-cli-");

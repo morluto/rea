@@ -7,7 +7,9 @@ import {
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import { createHistoricalSourceGraph } from "../referenceSourceGraph.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { compareSourceToBundle } from "./sourceToBundleComparison.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import { compareSourceToBundle } from "../../../tests/support/sourceToBundle.js";
+import { compareSourceToBundleSteps } from "./sourceToBundleComparison.js";
 import { resolveJavaScriptSourceMapUrl } from "./javascriptSourceMapPaths.js";
 import {
   SOURCE_TO_BUNDLE_SIGNAL_WEIGHTS,
@@ -72,7 +74,9 @@ describe("historical source to bundle comparison", () => {
       },
     };
 
-    const first = compareSourceToBundle(input);
+    const steps = compareSourceToBundleSteps(input);
+    expect(steps.next().done).toBe(false);
+    const first = completeSteps(steps);
     const second = compareSourceToBundle(input);
 
     expect(first).toEqual(second);
