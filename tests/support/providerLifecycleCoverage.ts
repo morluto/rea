@@ -385,7 +385,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/binaryDiagnostics/FileStringsService.test.ts",
-        "honors cancellation %s and closes any admitted descriptor",
+        "forwards the caller's cancellation to the inspection",
       ),
     ),
   ),
