@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { assertArtifactReadActive } from "../resources/ArtifactFileOperation.js";
+import { openRegularFile } from "../filesystem/RegularFile.js";
 import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -12,8 +13,15 @@ import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgem
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 const MFT_DEFAULT_RECORD_BYTES = 1024;
-import { linkedMftFixture } from "../../tests/fixtures/ntfsMftExtension.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { MFT_INLINE_HEADER_LIMIT } from "../domain/windows/ntfsMft.js";
+import {
+  linkedMftFixture,
+  mftFileNameAttribute,
+  mftFileRecord,
+  mftListEntry,
+  residentMftAttribute,
+} from "../../tests/fixtures/ntfsMftExtension.js";
 import {
   ArtifactFileSource,
   translateArtifactFailure,
@@ -401,4 +409,76 @@ it("reports a $MFT stream that shrinks during decoding as a changed file, not ma
     spy.mockRestore();
     await reader.close();
   }
+});
+
+it("classifies a short positional record read as read-coverage integrity", async () => {
+  const uncachedExtensionIndex = MFT_INLINE_HEADER_LIMIT;
+  const externalRecordMft = Buffer.concat([
+    mftFileRecord(0, 2, [
+      mftFileNameAttribute(1, "local"),
+      residentMftAttribute(
+        0x20,
+        2,
+        mftListEntry(0x30, 3, uncachedExtensionIndex, 7),
+      ),
+    ]),
+    ...Array.from({ length: MFT_INLINE_HEADER_LIMIT - 1 }, (_, i) =>
+      recordBytes({ index: i + 1 }),
+    ),
+    mftFileRecord(
+      uncachedExtensionIndex,
+      7,
+      [mftFileNameAttribute(3, "linked")],
+      { baseReference: 2n << 48n },
+    ),
+  ]);
+  const path = await writeMft("linked-short-read", externalRecordMft);
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new NtfsMftArtifactReader(path, admitted);
+  const originalRead = admitted.handle.read.bind(admitted.handle);
+  const partialBytes = 16;
+  const targetOffset = uncachedExtensionIndex * MFT_DEFAULT_RECORD_BYTES;
+  let injectedOffset: number | null | undefined;
+  let injectedLength: number | undefined;
+  const readSpy = vi.spyOn(admitted.handle, "read").mockImplementation((async (
+    buffer: NodeJS.ArrayBufferView,
+    offset: number,
+    length: number,
+    position: number | null,
+  ) => {
+    if (position === targetOffset && length === MFT_DEFAULT_RECORD_BYTES) {
+      injectedOffset = position;
+      injectedLength = length;
+      return originalRead(buffer, offset, partialBytes, position);
+    }
+    if (injectedOffset !== undefined) {
+      return { bytesRead: 0, buffer };
+    }
+    return originalRead(buffer, offset, length, position);
+  }) as typeof admitted.handle.read);
+  let failure: unknown;
+  try {
+    failure = await reader
+      .entries()
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+  } finally {
+    readSpy.mockRestore();
+    await reader.close();
+    await admitted.handle.close();
+  }
+  expect(admitted.handle.fd).toBe(-1);
+  expect(injectedOffset).toBe(targetOffset);
+  expect(injectedLength).toBe(MFT_DEFAULT_RECORD_BYTES);
+  expect(failure).toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+    message: expect.stringContaining(
+      `byte offset ${String(targetOffset)} returned ${String(partialBytes)} bytes instead of 1024`,
+    ),
+  });
 });
