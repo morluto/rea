@@ -966,9 +966,17 @@ it.each([
     expect(result.call_edges).toEqual([]);
     expect(result.field_accesses).toMatchObject(
       opcode === "ldsfld"
-        ? [{ opcode, field_token: "0x2b000001", field_name: null }]
+        ? [
+            {
+              opcode,
+              field_token: "0x2b000001",
+              field_name: null,
+              field_declaring_type: null,
+            },
+          ]
         : [],
     );
+    expect(result.coverage.state).toBe("partial");
     expect(result.coverage.issues).toContainEqual(
       expect.objectContaining({
         code: "invalid-row",

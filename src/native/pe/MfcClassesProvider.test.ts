@@ -153,6 +153,53 @@ describe.each<MfcMachine>(["x86", "x64", "arm64"])("%s images", (machine) => {
     });
     expect(report.limitations).toContain(MFC_CLASS_LIMITATIONS.ordinal);
   });
+
+  it("resolves base getters that load the MFC 4.2 record from the import table", async () => {
+    const { report, classNamed } = await inspect(
+      [
+        { name: "CMyPage", base: { ordinal: 1856, loaded: true } },
+        { name: "CMySubPage", base: "CMyPage", vftables: [{}] },
+      ],
+      { machine, getters: true },
+    );
+    expect(report.base_links).toBe("getter");
+    expect(report.coverage).toMatchObject({
+      status: "complete",
+      total_classes: 2,
+      unresolved_bases: 0,
+    });
+    expect(classNamed("CMyPage").base).toMatchObject({
+      kind: "import",
+      module: "mfc140u.dll",
+      name: null,
+      ordinal: 1856,
+    });
+    expect(classNamed("CMySubPage").base).toMatchObject({
+      kind: "record",
+      name: "CMyPage",
+    });
+  });
+
+  it("accepts a getter that returns no base only for CObject", async () => {
+    const { report, classNamed } = await inspect(
+      [
+        { ...root(machine), base: { returns: null } },
+        { name: "CShape", base: "CObject" },
+        { name: "COther", base: { returns: null }, vftables: [{}] },
+      ],
+      { machine, getters: true },
+    );
+    expect(report.base_links).toBe("getter");
+    expect(report.classes.map(({ name }) => name)).toEqual([
+      "CObject",
+      "CShape",
+      "COther",
+    ]);
+    expect(classNamed("CObject").base).toEqual({ kind: "root" });
+    expect(classNamed("CShape").base).toMatchObject({ name: "CObject" });
+    expect(classNamed("COther").base).toMatchObject({ kind: "unknown" });
+    expect(report.coverage.unresolved_bases).toBe(1);
+  });
 });
 
 describe("vftable links", () => {
@@ -313,6 +360,166 @@ it("keeps an imported base without a name when the import table is damaged", asy
         { name: "CDoc", base: { kind: "import", module: null, ordinal: null } },
       ],
       limitations: expect.arrayContaining([MFC_CLASS_LIMITATIONS.imports]),
+    },
+  });
+});
+
+it("leaves a loaded base unknown when the import table is damaged", async () => {
+  const image = buildMfcImage([
+    { name: "CDoc", base: { ordinal: 5, loaded: true }, vftables: [{}] },
+  ]);
+  image.bytes.writeUInt32LE(0x7ffffff0, 0x98 + 112 + 8);
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", unresolved_bases: 1 },
+      classes: [{ name: "CDoc", base: { kind: "unknown" } }],
+    },
+  });
+});
+
+it("leaves a base unknown when its getter loads something other than an import", async () => {
+  const image = buildMfcImage([
+    { name: "CDoc", base: { ordinal: 5, loaded: true }, vftables: [{}] },
+  ]);
+  const load = image.bytes.indexOf(Buffer.from([0x48, 0x8b, 0x05]));
+  image.bytes.writeInt32LE(
+    image.bytes.readInt32LE(load + 3) + 0x1000,
+    load + 3,
+  );
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", unresolved_bases: 1 },
+      classes: [{ name: "CDoc", base: { kind: "unknown" } }],
+    },
+  });
+});
+
+const loaded = { ordinal: 5, loaded: true } as const;
+const returnsNull = { returns: null } as const;
+const word = (value: number) => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(value);
+  return bytes;
+};
+
+it.each<{
+  readonly name: string;
+  readonly machine: MfcMachine;
+  readonly base: NonNullable<MfcFixtureClass["base"]>;
+  readonly at: number;
+  readonly bytes: Uint8Array;
+}>([
+  {
+    name: "x86 code that stores to the slot",
+    machine: "x86",
+    base: loaded,
+    at: 0,
+    bytes: Buffer.from([0xa3]),
+  },
+  {
+    name: "x86 code that continues after the load",
+    machine: "x86",
+    base: loaded,
+    at: 5,
+    bytes: Buffer.from([0x90]),
+  },
+  {
+    name: "x64 code that continues after the load",
+    machine: "x64",
+    base: loaded,
+    at: 7,
+    bytes: Buffer.from([0x90]),
+  },
+  {
+    name: "ARM64 code that loads 32 bits",
+    machine: "arm64",
+    base: loaded,
+    at: 7,
+    bytes: Buffer.from([0xb9]),
+  },
+  {
+    name: "ARM64 code that loads another register",
+    machine: "arm64",
+    base: loaded,
+    at: 4,
+    bytes: Buffer.from([0x01]),
+  },
+  {
+    name: "ARM64 code that continues after the load",
+    machine: "arm64",
+    base: loaded,
+    at: 8,
+    bytes: word(0xd503201f),
+  },
+  {
+    name: "x86 code that combines two registers",
+    machine: "x86",
+    base: returnsNull,
+    at: 1,
+    bytes: Buffer.from([0xc1]),
+  },
+  {
+    name: "x86 code that continues after clearing the result",
+    machine: "x86",
+    base: returnsNull,
+    at: 2,
+    bytes: Buffer.from([0x90]),
+  },
+  {
+    name: "ARM64 code that returns one",
+    machine: "arm64",
+    base: returnsNull,
+    at: 0,
+    bytes: word(0xd2800020),
+  },
+  {
+    name: "ARM64 code that continues after clearing the result",
+    machine: "arm64",
+    base: returnsNull,
+    at: 4,
+    bytes: word(0xd503201f),
+  },
+])("does not take $name for a base getter", async (scenario) => {
+  const { machine, base, at, bytes } = scenario;
+  const image = buildMfcImage([{ ...root(machine), base, vftables: [{}] }], {
+    machine,
+  });
+  const baseField = image.records.get("CObject")! + 2 * image.width + 8;
+  const getter = image.bytes.readUInt32LE(image.fileOffset(baseField)) & 0xffff;
+  image.bytes.set(bytes, image.fileOffset(getter) + at);
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      classes: [
+        { name: "CObject", base: { kind: "unknown", rva: hex(getter) } },
+      ],
+    },
+  });
+});
+
+it.each([
+  { name: "returns null", bytes: [0x33, 0xc0, 0xc3] },
+  {
+    name: "returns a loaded value",
+    bytes: [0x48, 0x8b, 0x05, 0, 0, 0, 0, 0xc3],
+  },
+])("reports a Serialize slot that $name as code", async ({ bytes }) => {
+  const image = buildMfcImage([
+    { name: "CObject", size: 8, vftables: [{ serialize: 1 }] },
+  ]);
+  const serialize = image.serializers.get("CObject")!;
+  image.bytes.set(bytes, image.fileOffset(serialize));
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      classes: [
+        {
+          name: "CObject",
+          vftables: [{ serialize: { kind: "code", rva: hex(serialize) } }],
+        },
+      ],
     },
   });
 });
