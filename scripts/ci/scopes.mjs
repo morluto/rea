@@ -126,6 +126,8 @@ const CLI_LAUNCHER_INPUTS = [
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
 const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
+const VERIFIER_FIXTURE = "scripts/lib/verifier-fixture.mjs";
+const VERIFIER_FILE_SHA256 = "scripts/lib/verifier-file-sha256.mjs";
 const VERIFIER_COMMAND_OWNER = "scripts/lib/verifier-command-owner.mts";
 const VERIFIER_COMMAND_INPUTS = [
   "scripts/lib/verify-commands.mjs",
@@ -143,6 +145,8 @@ const PATH_SCOPES = {
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
+    VERIFIER_FIXTURE,
+    VERIFIER_FILE_SHA256,
     MCP_VERIFIER_RESULTS,
     OWNED_MCP_STDIO,
     UBUNTU_ARCHIVE_ACTION,
@@ -178,6 +182,7 @@ const PATH_SCOPES = {
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
+    VERIFIER_FIXTURE,
     MCP_VERIFIER_RESULTS,
     OWNED_MCP_STDIO,
     "tests/boundary/signals/**",
@@ -485,7 +490,7 @@ const PATH_SCOPES = {
     PACKAGE_COMMAND_VERIFIER_INPUTS,
     "scripts/lib/verify-package-listing.mjs",
     "scripts/lib/verifier-cleanup.mjs",
-    "scripts/lib/verifier-fixture.mjs",
+    VERIFIER_FIXTURE,
     VERIFIER_RUN,
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
@@ -897,6 +902,8 @@ const PATH_SCOPES = {
   web_network: [
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
+    VERIFIER_FIXTURE,
+    VERIFIER_FILE_SHA256,
     MCP_VERIFIER_RESULTS,
     OWNED_MCP_STDIO,
     ".github/workflows/real-web-network-captures.yml",
@@ -1010,7 +1017,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-agentenv.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-agentenv-environment.mjs",
-    "scripts/lib/verifier-fixture.mjs",
+    VERIFIER_FIXTURE,
     "scripts/lib/verifier-source-loader.mjs",
     PACKAGE_COMMAND_VERIFIER_INPUTS,
     "src/{application,server}/environment/**",
@@ -1242,7 +1249,7 @@ export const CI_LANES = {
       ...ARTIFACT_VERIFIER_INPUTS,
       "src/resources/AnalysisCleanupLease.ts",
       "scripts/lib/verifier-cleanup.mjs",
-      "scripts/lib/verifier-fixture.mjs",
+      VERIFIER_FIXTURE,
     ],
   }),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
@@ -1254,10 +1261,7 @@ export const CI_LANES = {
     ["android_metadata"],
     {
       testInputs: true,
-      earlyInputs: [
-        "scripts/lib/fixture-download.mjs",
-        "scripts/lib/verifier-file-sha256.mjs",
-      ],
+      earlyInputs: ["scripts/lib/fixture-download.mjs", VERIFIER_FILE_SHA256],
     },
   ),
   android_cli_mcp: sameJobs(PATH_SCOPES.android_cli_mcp, ["android_metadata"], {
@@ -1271,7 +1275,7 @@ export const CI_LANES = {
       "src/server/serviceToolBindings.ts",
       "scripts/lib/mcp-verification-environment.mjs",
       "scripts/lib/verifier-cleanup.mjs",
-      "scripts/lib/verifier-fixture.mjs",
+      VERIFIER_FIXTURE,
       "scripts/lib/verifier-source-loader.mjs",
       "scripts/lib/verify-commands.mjs",
       "scripts/lib/verifier-command-owner.mts",
