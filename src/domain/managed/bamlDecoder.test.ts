@@ -1291,6 +1291,119 @@ it("does not resolve static resources in a dictionary whose keys are misplaced",
   expect(shifted.limitations).toHaveLength(1);
 });
 
+it("does not charge the names it leaves unresolved in a misplaced dictionary", () => {
+  const border = knownType("System.Windows.Controls.Border");
+  const background = knownProperty("Control.Background");
+  const name = "R".repeat(2000);
+  const value = Buffer.concat([
+    baml.elementStart(border),
+    ...Array.from({ length: 10 }, () =>
+      baml.propertyWithStaticResourceId(background, 0),
+    ),
+    baml.elementEnd(),
+  ]);
+  const document = bamlDocument(
+    baml.stringInfo(0, "A"),
+    baml.stringInfo(1, name),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    baml.deferable(
+      baml.keyString(0, 0),
+      baml.optimizedStaticResource(0, 1),
+      baml.keyType(border, value.length),
+      value,
+    ),
+    baml.elementEnd(),
+  );
+  const { resource_references: references } = decode(document, {
+    max_text_bytes: 8192,
+  });
+  expect(references).toHaveLength(10);
+  expect(new Set(references.map(({ key }) => key))).toEqual(
+    new Set(["#staticResource0"]),
+  );
+});
+
+it("reports a key whose value element follows DocumentEnd", () => {
+  const { elements, limitations } = decode(
+    bamlDocument(
+      baml.stringInfo(0, "Accent"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 1),
+        Buffer.from([0x02]),
+        baml.elementStart(knownType("System.Windows.Controls.Grid")),
+      ),
+    ),
+  );
+  expect(elements.map(({ key }) => key)).toEqual([null]);
+  expect(limitations).toContainEqual(
+    expect.stringContaining(
+      "1 dictionary key(s) match no value element: Accent.",
+    ),
+  );
+});
+
+it.each([
+  ["Byte 0x0 is not a BAML record type", [0x00]],
+  ["Text size is too small", [0x10, 0x00]],
+  ["Text record is truncated", [0x10, 0x05, 0x01]],
+])("refuses a record with broken framing: %s", (message, record) => {
+  const document = Buffer.concat([
+    bamlDocument().subarray(0, -1),
+    Buffer.from(record),
+  ]);
+  expect(() => decode(document)).toThrow(message);
+});
+
+it("reports the first malformed record after dictionary keys", () => {
+  const document = Buffer.concat([
+    bamlDocument(
+      baml.stringInfo(0, "Accent"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.elementStart(knownType("System.Windows.Controls.Grid")),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ).subarray(0, -1),
+    Buffer.from([0x10, 0x03, 0x01, 0xff, 0xff]),
+  ]);
+  expect(() => decode(document)).toThrow("Text is not valid UTF-8");
+});
+
+it("reports a key that points into nested deferred content", () => {
+  const dictionary = knownType("System.Windows.ResourceDictionary");
+  const inner = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Controls.Grid")),
+    baml.elementEnd(),
+  ]);
+  const before = Buffer.concat([
+    baml.elementStart(dictionary),
+    baml.deferable(baml.keyString(1, 0)),
+  ]);
+  const { elements, limitations } = decode(
+    bamlDocument(
+      baml.stringInfo(0, "Outer"),
+      baml.stringInfo(1, "Inner"),
+      baml.elementStart(dictionary),
+      baml.deferable(
+        baml.keyString(0, before.length),
+        baml.elementStart(dictionary),
+        baml.deferable(baml.keyString(1, 0), inner),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(elements.map(({ key }) => key)).toEqual([null, null, "Inner"]);
+  expect(limitations).toEqual([
+    expect.stringContaining(
+      "1 dictionary key(s) match no value element: Outer.",
+    ),
+  ]);
+});
+
 const eventAndBindingDocument = () =>
   bamlDocument(
     baml.assemblyInfo(1, "App, Version=1.0.0.0"),

@@ -4,9 +4,11 @@ import { invariantViolation } from "../internalInvariant.js";
 import {
   decodeLimit,
   malformedInput,
+  type ParseFailureError,
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
+import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
   BAML_FORMAT,
@@ -92,6 +94,13 @@ type RecordName = (typeof RECORD_LAYOUTS)[number][0];
 const RECORD = Object.fromEntries(
   RECORD_LAYOUTS.map(([name], index) => [name, index]),
 ) as Record<RecordName, number>;
+
+const ELEMENT_START_RECORDS: ReadonlySet<number> = new Set([
+  RECORD.ElementStart,
+  RECORD.NamedElementStart,
+  RECORD.KeyElementStart,
+  RECORD.StaticResourceStart,
+]);
 
 const RUNTIME_NAME_USAGE = 3;
 const EXTENSION_ID_MASK = 0x0fff;
@@ -213,7 +222,6 @@ interface KeyEntry {
   key: string | null;
   readonly valuePosition: number;
   readonly statics: string[];
-  attached: boolean;
 }
 
 interface DeferredSection {
@@ -222,26 +230,118 @@ interface DeferredSection {
   readonly keys: KeyEntry[];
   keyDepth: number;
   values: Map<number, KeyEntry> | null;
+  misplaced: boolean;
   current: KeyEntry | null;
 }
+
+interface RecordFrame {
+  readonly type: number;
+  readonly name: RecordName;
+  readonly dataStart: number;
+  readonly end: number;
+}
+
+const frameRecord = (
+  reader: BinaryReader,
+  bytes: Buffer,
+  offset: number,
+): Result<
+  RecordFrame,
+  ParseFailureError<"malformed"> | ParseFailureError<"truncated">
+> => {
+  const type = reader.u8(offset);
+  const layout = RECORD_LAYOUTS[type];
+  if (layout === undefined || layout[1] === null)
+    return err(
+      malformedInput(
+        BAML_FORMAT,
+        `Byte 0x${type.toString(16)} is not a BAML record type`,
+        { offset, field: "record.type" },
+      ),
+    );
+  const [name, width] = layout;
+  let dataStart = offset + 1;
+  let end: number;
+  if (width === "variable") {
+    const size = readInt7(bytes, dataStart);
+    if (!size.ok)
+      return err(
+        size.error === "truncated"
+          ? truncatedInput(BAML_FORMAT, `${String(name)} size is truncated`, {
+              offset: dataStart,
+              field: "record.size",
+              extent: {
+                availableBytes: bytes.length - dataStart,
+                requiredBytes: bytes.length - dataStart + 1,
+              },
+            })
+          : malformedInput(
+              BAML_FORMAT,
+              `${String(name)} size is not a 7-bit integer`,
+              {
+                offset: dataStart,
+                field: "record.size",
+              },
+            ),
+      );
+    if (size.value.value < size.value.size)
+      return err(
+        malformedInput(BAML_FORMAT, `${String(name)} size is too small`, {
+          offset: dataStart,
+          field: "record.size",
+        }),
+      );
+    end = dataStart + size.value.value;
+    dataStart += size.value.size;
+  } else {
+    end = dataStart + width;
+  }
+  if (end > bytes.length)
+    return err(
+      truncatedInput(BAML_FORMAT, `${String(name)} record is truncated`, {
+        offset,
+        field: "record",
+        extent: {
+          availableBytes: bytes.length - offset,
+          requiredBytes: end - offset,
+        },
+      }),
+    );
+  return ok({ type, name, dataStart, end });
+};
+
+const openedElementSections = (
+  reader: BinaryReader,
+  bytes: Buffer,
+  firstRecord: number,
+  maxRecords: number,
+): ReadonlyMap<number, number | null> => {
+  const opened = new Map<number, number | null>();
+  const sections: { readonly start: number; readonly end: number }[] = [];
+  let offset = firstRecord;
+  for (
+    let records = 0;
+    offset < bytes.length && records < maxRecords;
+    records += 1
+  ) {
+    const frame = frameRecord(reader, bytes, offset);
+    if (!frame.ok || frame.value.type === RECORD.DocumentEnd) break;
+    const { type, dataStart, end } = frame.value;
+    while (sections.length > 0 && offset >= sections.at(-1)!.end)
+      sections.pop();
+    if (ELEMENT_START_RECORDS.has(type))
+      opened.set(offset, sections.at(-1)?.start ?? null);
+    else if (type === RECORD.DeferableContentStart)
+      sections.push({ start: offset, end: end + reader.i32(dataStart) });
+    offset = end;
+  }
+  return opened;
+};
 
 export const decodeBaml = (
   bytes: Buffer,
   artifact: BamlDocument["artifact"],
   limits: Pick<BamlLimits, "max_records" | "max_elements" | "max_text_bytes">,
-): BamlDocument => {
-  const misplacedSections = new Set<number>();
-  const document = decodeRecords(bytes, artifact, limits, misplacedSections);
-  return misplacedSections.size === 0
-    ? document
-    : decodeRecords(bytes, artifact, limits, misplacedSections);
-};
-
-const decodeRecords = (
-  bytes: Buffer,
-  artifact: BamlDocument["artifact"],
-  limits: Pick<BamlLimits, "max_records" | "max_elements" | "max_text_bytes">,
-  misplacedSections: Set<number>,
 ): BamlDocument => {
   const reader = new BinaryReader(bytes, true, BAML_FORMAT);
   if (bytes.length < 4)
@@ -401,11 +501,9 @@ const decodeRecords = (
   };
   const staticResource = (index: number): string => {
     const section = deferred.findLast(
-      ({ start, values, current }) =>
-        current !== null || (values !== null && misplacedSections.has(start)),
+      ({ misplaced, current }) => misplaced || current !== null,
     );
-    if (section !== undefined && misplacedSections.has(section.start))
-      return `#staticResource${String(index)}`;
+    if (section?.misplaced === true) return `#staticResource${String(index)}`;
     const key = section?.current?.statics[index];
     if (key === undefined) unresolved.add(`static resource ${String(index)}`);
     return key ?? `#staticResource${String(index)}`;
@@ -470,10 +568,7 @@ const decodeRecords = (
       properties: [],
       content: [],
     };
-    if (section !== undefined && value !== undefined) {
-      value.attached = true;
-      section.current = value;
-    }
+    if (section !== undefined && value !== undefined) section.current = value;
     charge(element.type, element.property);
     elements.push(element);
     const frame: ElementFrame = {
@@ -643,15 +738,20 @@ const decodeRecords = (
   };
 
   const detachedKeys: string[] = [];
-  const closeSection = (section: DeferredSection): void => {
-    for (const { key, attached } of section.keys)
-      if (!attached) {
-        detachedKeys.push(key ?? "(element key)");
-        misplacedSections.add(section.start);
-      }
+  const reportDetachedKeys = (
+    section: DeferredSection,
+    keys: readonly KeyEntry[],
+  ): void => {
+    if (keys.length === 0) return;
+    section.misplaced = true;
+    for (const { key } of keys) detachedKeys.push(key ?? "(element key)");
   };
+  const closeSection = (section: DeferredSection): void => {
+    if (section.values === null) reportDetachedKeys(section, section.keys);
+  };
+  let elementSections: ReadonlyMap<number, number | null> | undefined;
 
-  let offset = featureEnd + 12;
+  let offset = headerBytes;
   let records = 0;
   let ended = false;
   while (offset < bytes.length) {
@@ -664,57 +764,9 @@ const decodeRecords = (
         { offset },
       );
     const recordStart = offset;
-    const type = reader.u8(offset);
-    const layout = RECORD_LAYOUTS[type];
-    if (layout === undefined || layout[1] === null)
-      throw malformedInput(
-        BAML_FORMAT,
-        `Byte 0x${type.toString(16)} is not a BAML record type`,
-        { offset, field: "record.type" },
-      );
-    const [name, width] = layout;
-    let dataStart = offset + 1;
-    let end: number;
-    if (width === "variable") {
-      const size = readInt7(bytes, dataStart);
-      if (!size.ok)
-        throw size.error === "truncated"
-          ? truncatedInput(BAML_FORMAT, `${String(name)} size is truncated`, {
-              offset: dataStart,
-              field: "record.size",
-              extent: {
-                availableBytes: bytes.length - dataStart,
-                requiredBytes: bytes.length - dataStart + 1,
-              },
-            })
-          : malformedInput(
-              BAML_FORMAT,
-              `${String(name)} size is not a 7-bit integer`,
-              {
-                offset: dataStart,
-                field: "record.size",
-              },
-            );
-      if (size.value.value < size.value.size)
-        throw malformedInput(BAML_FORMAT, `${String(name)} size is too small`, {
-          offset: dataStart,
-          field: "record.size",
-        });
-      end = dataStart + size.value.value;
-      dataStart += size.value.size;
-    } else {
-      end = dataStart + width;
-    }
-    if (end > bytes.length)
-      throw truncatedInput(BAML_FORMAT, `${String(name)} record is truncated`, {
-        offset: recordStart,
-        field: "record",
-        extent: {
-          availableBytes: bytes.length - recordStart,
-          requiredBytes: end - recordStart,
-        },
-      });
-    const recordName: RecordName = name;
+    const frame = frameRecord(reader, bytes, recordStart);
+    if (!frame.ok) throw frame.error;
+    const { type, name: recordName, dataStart, end } = frame.value;
     recordCounts[recordName] = (recordCounts[recordName] ?? 0) + 1;
     const cursor = new RecordCursor(reader, dataStart, end, recordName);
 
@@ -738,6 +790,22 @@ const decodeRecords = (
       for (const entry of section.keys)
         values.set(recordStart + entry.valuePosition, entry);
       section.values = values;
+      if (section.keys.length > 0) {
+        elementSections ??= openedElementSections(
+          reader,
+          bytes,
+          headerBytes,
+          limits.max_records,
+        );
+        const opened = elementSections;
+        reportDetachedKeys(
+          section,
+          section.keys.filter((entry) => {
+            const at = recordStart + entry.valuePosition;
+            return values.get(at) !== entry || opened.get(at) !== section.start;
+          }),
+        );
+      }
     }
 
     switch (type) {
@@ -829,7 +897,6 @@ const decodeRecords = (
             key: null,
             valuePosition,
             statics: [],
-            attached: false,
           });
           section.keyDepth += 1;
         }
@@ -861,7 +928,6 @@ const decodeRecords = (
             key,
             valuePosition,
             statics: [],
-            attached: false,
           });
         }
         break;
@@ -898,6 +964,7 @@ const decodeRecords = (
           keys: [],
           keyDepth: 0,
           values: null,
+          misplaced: false,
           current: null,
         });
         break;
