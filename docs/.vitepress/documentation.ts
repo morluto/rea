@@ -525,6 +525,11 @@ export const documentationSections = [
         "/bethesda-archives",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Java Card CAP files",
+        "/java-card-cap",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
