@@ -5,8 +5,11 @@ on:
     paths:
       - .github/workflows/real-jvm-source.yml
       - scripts/verify-jvm.mjs
+      - scripts/lib/owned-mcp-stdio.mjs
       - scripts/lib/mcp-verifier-results.mjs
       - scripts/lib/verifier-run.mjs
+      - scripts/lib/verify-commands.mjs
+      - scripts/lib/verifier-command-owner.mts
       - scripts/verify/jvm/**
       - scripts/lib/complete-evidence.mjs
       - scripts/lib/verifier-cleanup.mjs

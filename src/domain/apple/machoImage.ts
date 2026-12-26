@@ -43,6 +43,7 @@ const requireMachoCommandTable = (bytes: Buffer, fileBytes: number) => {
       format: "macho",
       field: "header",
       offset: 0,
+      extent: parsed.error.extent,
     });
   if (parsed.value === null) throw notMachoImage();
   const table = parsed.value;
@@ -55,6 +56,14 @@ const requireMachoCommandTable = (bytes: Buffer, fileBytes: number) => {
         format: "macho",
         field: "Mach-O load commands",
         offset: table.headerSize,
+        ...(issue.kind === "extent"
+          ? {
+              extent: {
+                availableBytes: fileBytes - table.headerSize,
+                requiredBytes: table.commandBytes,
+              },
+            }
+          : {}),
       },
     );
   return table;

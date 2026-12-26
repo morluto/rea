@@ -216,13 +216,15 @@ global installation. For other installations, follow
 - Run `rea uninstall --project DIR` to remove REA-owned registrations from
   supported project files in that directory. This keeps user registrations,
   ancestor files and skills in place.
-- Run `rea uninstall --purge-data` to remove user registrations and managed
-  skills and clear REA's default caches and state. This option applies to
-  user scope only. REA keeps a custom `REA_KUNA_CACHE_DIR` and retains cache
-  paths that are symlinks.
-  This includes the compiled Ghidra bridge cache at
+- Run `rea uninstall --purge-data` to remove user registrations, managed
+  skills, and selected REA caches and state. This user-scope option clears
+  `~/.rea/cache`, `~/.rea/state`, and some provider caches. REA keeps a
+  custom `REA_KUNA_CACHE_DIR` and retains cache paths that are symlinks.
+  The selected caches include the compiled Ghidra bridge cache at
   `~/Library/Caches/rea/ghidra-bridge` on macOS or
   `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge` on Linux.
+  The default [retained-Evidence cache](../reference/limits-and-recovery.md#agent-result-budget)
+  stays in place.
 
 Uninstall keeps the installed package, analysis engines, Node.js, saved
 provider settings, Evidence, captures, unrelated skills and other MCP servers.

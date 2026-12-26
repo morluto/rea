@@ -637,6 +637,17 @@ it.each([
   },
 );
 
+it.each([
+  ["src/resources/AnalysisCleanupLease.ts", true],
+  ["scripts/lib/verifier-cleanup.mjs", true],
+  ["scripts/lib/verifier-fixture.mjs", true],
+  ["scripts/verify-go-binary.mjs", true],
+  ["scripts/lib/verifier-run.mjs", true],
+  ["scripts/lib/release-package-canary.mjs", false],
+])("routes real Go verification for %s", async (path, selected) => {
+  expect(await classifyPaths([path])).toMatchObject({ go_binary: selected });
+});
+
 it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
@@ -2016,6 +2027,34 @@ it.each([
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
   ),
+  ...(
+    [
+      ["scripts/lib/verify-commands.mjs", false],
+      ["scripts/lib/verifier-command-owner.mts", true],
+    ] as const
+  ).map(([path, sourceMap]): [string, Record<string, boolean>] => [
+    path,
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      apple: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      web_network: false,
+      web_runtime: false,
+      web_source_map: sourceMap,
+      apk_signature: false,
+      website: false,
+    },
+  ]),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -2478,6 +2517,27 @@ it.each<[string[], object]>([
   expect(await classifyPaths(paths)).toMatchObject(expected);
 });
 
+it.each([
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "src/browser/CdpBrowserProvider.ts",
+    "src/browser/CdpConnection.ts",
+    "src/browser/CdpProviderOperations.ts",
+    "src/domain/browserObservation.ts",
+  ),
+  [
+    "scripts/verify-web-network-captures.mjs",
+    { web_runtime: false, web_source_map: false, web_network: true },
+  ],
+])("routes real Chrome verifiers for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
 const verifyEvm = "node scripts/verify-evm-interface.mjs";
 const hostChecks = { code: true, runtime: true, package: true };
 const noHosts = { code: true, package: false, evm: false, browser: false };
@@ -2854,7 +2914,27 @@ it.each([
   ),
   [
     "scripts/lib/owned-mcp-stdio.mjs",
-    { code: true, readiness: true, runtime: true, package: false },
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      apple: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      agentenv: false,
+      web_runtime: false,
+      web_source_map: false,
+    },
   ],
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
@@ -2975,11 +3055,14 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
     .parse(workflow.on);
   expect(
     [
+      "scripts/lib/owned-mcp-stdio.mjs",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
       "scripts/lib/verifier-cleanup.mjs",
       "scripts/lib/verifier-fixture.mjs",
       "scripts/lib/verifier-run.mjs",
+      "scripts/lib/verify-commands.mjs",
+      "scripts/lib/verifier-command-owner.mts",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),

@@ -279,9 +279,8 @@ it("reports unknown NRO flag bits as unknown coverage while keeping its assets",
   const { entries } = await collectEntriesWithCoverage(reader);
   const icon = entries.find((entry) => entry.path === "assets/icon.jpg");
   if (icon === undefined) throw new Error("The NRO icon was not listed.");
-  expect(await buffer(await reader.open(icon))).toEqual(
-    Buffer.from("icon-bytes"),
-  );
+  const iconBytes = await buffer(await reader.open(icon));
+  expect(iconBytes.equals(Buffer.from("icon-bytes"))).toBe(true);
 });
 
 it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {

@@ -681,6 +681,20 @@ describe("FIT fixed limits", () => {
   });
 });
 
+it("reports nonzero structure padding beside the image inventory", () => {
+  const file = fitFixture({ images: [{ name: "kernel", data: FIT_KERNEL }] });
+  const clean = read(file);
+  const padding = file.readUInt32BE(8) + 5;
+  file[padding] = 1;
+  expect(read(file)).toEqual({
+    ...clean,
+    limitations: [
+      ...clean.limitations,
+      `FDT structure padding contains 1 nonzero byte. The first is at file offset ${String(padding)}.`,
+    ],
+  });
+});
+
 it("bounds dangling-reference diagnostics while preserving every declared reference", () => {
   const name = "c".repeat(4096);
   const references = Array.from({ length: 16_384 }, () => "missing");

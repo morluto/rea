@@ -62,7 +62,7 @@ import {
 import { AdbDeviceAnalysisService } from "../application/adb/AdbDeviceAnalysisService.js";
 import { registerGuidedPrompts } from "./registerPrompts.js";
 import { registerSessionTools } from "./registerSessionTools.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
+import type { AvailabilityPolicy } from "../application/CapabilityAvailability.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
 import {
   withAdmittedAnalysis,
