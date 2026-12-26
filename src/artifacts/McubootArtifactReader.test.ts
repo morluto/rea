@@ -340,6 +340,18 @@ it.each([
     } finally {
       await reader.close();
     }
+
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "mcuboot",
+      outputRoot: join(path, "..", "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    const written = await readFile(join(extracted.output_root, "payload.bin"));
+    expect(written.equals(payload)).toBe(true);
   },
 );
 
