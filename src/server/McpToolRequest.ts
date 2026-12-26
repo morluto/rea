@@ -15,6 +15,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { callerAnalysisParameters } from "../application/AnalysisInput.js";
 import { isDigest } from "../domain/digests.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import type { ProjectedErrorEncoding } from "./ToolResultDelivery.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 
@@ -39,6 +40,7 @@ export class McpToolRequest {
     readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;
+  #pendingInput: unknown;
   #finishHandler: () => void = () => undefined;
   readonly #handlerDone = new Promise<void>((resolve) => {
     this.#finishHandler = resolve;
@@ -57,7 +59,9 @@ export class McpToolRequest {
     readonly id: RequestId,
     readonly tool: string,
     knownMetadataDigest?: unknown,
+    arguments_?: unknown,
   ) {
+    this.#pendingInput = arguments_;
     if (isDigest(knownMetadataDigest))
       this.knownMetadata = { digest: knownMetadataDigest };
   }
@@ -90,11 +94,15 @@ export class McpToolRequest {
       : AbortSignal.any([signal, this.cancellation.signal]);
   }
 
-  get handlerStarted(): boolean {
-    return this.#handlerStarted;
+  exceededInputLimit(maximum: number): boolean {
+    return (
+      this.#pendingInput !== undefined &&
+      !fitsMcpInputLimit(this.#pendingInput, maximum)
+    );
   }
 
   beginHandler(): void {
+    this.#pendingInput = undefined;
     this.#handlerStarted = true;
   }
 
@@ -107,10 +115,12 @@ export class McpToolRequest {
   }
 
   finishPublication(): void {
+    this.#pendingInput = undefined;
     this.#finishPublication();
   }
 
   cancel(reason: CallerAbort | OwnerCancellation): void {
+    this.#pendingInput = undefined;
     this.cancellation.abort(reason);
     if (!this.#publicationStarted) this.#finishPublication();
   }
