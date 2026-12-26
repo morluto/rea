@@ -56,18 +56,19 @@ describe("satisfiesNodeRange", () => {
 });
 
 describe("the published engines range", () => {
-  it("stays inside the grammar the dispatcher can evaluate", async () => {
+  it("uses the supported grammar and applies engine floors and gaps with build metadata", async () => {
     const packageJson = JSON.parse(
       await readFile(new URL("../../../package.json", import.meta.url), "utf8"),
     ) as { readonly engines?: { readonly node?: unknown } };
     const range = packageJson.engines?.node;
 
-    expect(typeof range).toBe("string");
-    const clauses = (range as string)
-      .split("||")
-      .map((clause) => clause.trim());
+    if (typeof range !== "string") throw new Error("Expected a Node.js range");
+    const clauses = range.split("||").map((clause) => clause.trim());
     expect(clauses.length).toBeGreaterThan(0);
     for (const clause of clauses)
       expect(clause).toMatch(/^(?:>=|\^)\d+\.\d+\.\d+$/u);
+    expect(satisfiesNodeRange(range, "22.23.4+vendor.1")).toBe(true);
+    expect(satisfiesNodeRange(range, "22.23.3+vendor.1")).toBe(false);
+    expect(satisfiesNodeRange(range, "25.0.0+vendor.1")).toBe(false);
   });
 });
