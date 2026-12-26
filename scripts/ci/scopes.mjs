@@ -115,6 +115,7 @@ const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 const PATH_SCOPES = {
   python: [
     "bridge/**/*.py",
+    "tests/conformance/binary-ninja/*.py",
     "tests/support/analysis-efficiency/**",
     "scripts/run-python-tests.py",
   ],

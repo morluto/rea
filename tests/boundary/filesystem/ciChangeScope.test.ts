@@ -2140,6 +2140,7 @@ it.each([
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
   ],
+  ["tests/conformance/binary-ninja/probe_headless_api.py", { python: true }],
   [
     ".github/actions/prepare-provider-verification/action.yml",
     {
