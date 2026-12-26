@@ -671,4 +671,55 @@ describe("CMSIS-SVD peripherals", () => {
       "Synthesized address 0x30000000 matches 4000 CMSIS-SVD peripherals (S0, S1, S10, S100, S1000, S1001, S1002, S1003, and 3992 more); peripheral_name and register_name remain null.",
     );
   });
+
+  it.each([
+    ["PRFM with an immediate offset", 0xf980_0001, [12, 16]],
+    ["PRFUM", 0xf880_0001, [12, 16]],
+    ["PRFM with a register offset", 0xf8a3_6801, [12, 16]],
+    ["invalid prefetch register option", 0xf8a3_2801, [16]],
+    ["unallocated unsigned offset with size=2", 0xb9c0_0001, [16]],
+    ["unallocated unsigned offset with size=3", 0xf9c0_0001, [16]],
+    ["unallocated unscaled offset with size=2", 0xb8c0_0001, [16]],
+    ["unallocated unscaled offset with size=3", 0xf8c0_0001, [16]],
+    ["unsupported pre-index writeback", 0xf8a0_1c01, []],
+  ])(
+    "tracks ARM64 registers across %s",
+    (_form, instruction, expectedOffsets) => {
+      const stream = Buffer.alloc(20);
+      stream.writeUInt32LE(0x9004_8000, 0);
+      stream.writeUInt32LE(0x9004_8001, 4);
+      stream.writeUInt32LE(instruction, 8);
+      stream.writeUInt32LE(0xb940_0022, 12);
+      stream.writeUInt32LE(0xb940_0002, 16);
+      const result = parseFirmwareMmioSynthesis({
+        artifact: {
+          path: "/fw/arm64.bin",
+          sha256: "a".repeat(64),
+          bytes: stream.length,
+        },
+        architecture: "arm64",
+        baseAddressHex: "0x0",
+        scanOffset: 0,
+        maxScanBytes: stream.length,
+        maxWindowInstructions: 8,
+        mmioOnly: true,
+        scanBytes: stream,
+        svdSupplied: false,
+        svdPeripherals: [],
+        svdSkipped: [],
+      });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.value.accesses).toMatchObject(
+          expectedOffsets.map((instructionOffset) => ({
+            instruction_offset: instructionOffset,
+            source: { pattern: "adrp+ldr" },
+            access_kind: "load",
+            access_width_bytes: 4,
+            address: "0x9000000",
+          })),
+        );
+      }
+    },
+  );
 });

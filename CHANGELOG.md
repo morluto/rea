@@ -1679,6 +1679,7 @@
 - Count limit-named class expressions in typed and grouped declarations in the source architecture check. [#21725](https://github.com/morluto/rea/pull/21725). Thanks @XiaoBinGan.
 
 - Keep firmware vector reads within the architecture’s address space and report coverage for the bytes actually read.
+- Avoid spurious memory-mapped I/O findings when 64-bit Arm firmware contains prefetch hints, unallocated instruction words, or unsupported instructions that update a base register.
 
 - Report MIPS hardware instructions in branch delay slots when Ghidra lists them with a leading underscore, such as `_mtc0`, instead of leaving them out of `inspect_procedure_hardware_instructions`. Address-normalized assembly in `compare_functions` now also masks referenced addresses in those instructions. Thanks @mvanhorn.
 
