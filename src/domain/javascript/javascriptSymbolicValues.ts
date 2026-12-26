@@ -62,6 +62,7 @@ export type SymbolicValue = (
     }
   | {
       readonly kind: "namespace";
+      readonly loaderAuthority?: "candidate";
       readonly bindingId: string;
       readonly environment: SymbolicEnvironment;
       readonly runtimeValueUnknown?: true;

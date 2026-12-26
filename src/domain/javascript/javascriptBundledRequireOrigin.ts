@@ -42,6 +42,7 @@ import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 const BOOTSTRAP_RUNTIME = "webpack-bootstrap";
 
 interface BootstrapExternals {
+  readonly replacedKeys: ReadonlySet<string>;
   readonly loaderProven: boolean;
   readonly loaderBindingIds: ReadonlySet<string>;
   readonly interopGetterBindingIds: ReadonlySet<string>;
@@ -147,16 +148,6 @@ export const semanticBundledRequireOriginCandidate = (
       : undefined;
   }
   return undefined;
-};
-
-export const semanticWebpackExportGetterLoaders = (
-  call: t.CallExpression,
-  state: JavaScriptSemanticAnalysisState,
-): ReadonlySet<string> => {
-  const proof = bootstrapExternals(call, state);
-  return proof?.loaderProven === true
-    ? proof.exportGetterBindingIds
-    : new Set();
 };
 
 export const webpackLoaderMemberWrites = (
@@ -508,7 +499,7 @@ const isParameterlessArrow = (
 ): node is t.ArrowFunctionExpression =>
   t.isArrowFunctionExpression(node) && node.params.length === 0;
 
-const bootstrapExternals = (
+export const bootstrapExternals = (
   call: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
 ): BootstrapExternals | null => {
@@ -579,6 +570,7 @@ const proveBootstrapExternals = (
       );
   }
   return {
+    replacedKeys: integrity.replacedKeys,
     loaderProven: integrity.contained && integrity.cachedKeys?.size !== 0,
     loaderBindingIds,
     ...canonicalWebpackRuntimeHelpers(loaderBindingIds, bootstrap.body, state),

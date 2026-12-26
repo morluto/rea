@@ -237,9 +237,10 @@ export const encodeToolResultCooperatively = async (
   try {
     while (true) {
       const step = steps.next();
-      if (step.done) return step.value;
+      if (step.done && !step.value.ok) return step.value;
       await dispatchQueuedInterrupts();
       if (signal.aborted) return undefined;
+      if (step.done) return step.value;
     }
   } finally {
     steps.return(undefined as never);
@@ -266,10 +267,6 @@ export const encodeSuccessToolResult = async (
     signal,
   });
   if (encoded === undefined) throw signal.reason;
-  if (encoded.ok) {
-    await dispatchQueuedInterrupts();
-    signal.throwIfAborted();
-  }
   return encoded;
 };
 
