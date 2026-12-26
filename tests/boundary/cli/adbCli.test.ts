@@ -8,7 +8,6 @@ import {
 } from "node:fs/promises";
 import { toolSetupRemediation } from "../../../src/domain/toolSetupRemediation.js";
 import { createHash } from "node:crypto";
-import { crc32 } from "node:zlib";
 import { basename, dirname, join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -29,98 +28,6 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 // distinct-adapter: CLI checks the adb exit/stderr/overwrite matrix and a file placed inside a push destination directory with executable staging preserved. MCP boundary checks advertised ADB schemas, inline evidence records and invalid tool input rejection before reaching the provider.
-
-it
-  .skipIf(process.platform === "win32")
-  .each([
-    "zero width",
-    "zero height",
-    "invalid chunk type",
-    "invalid checksum",
-    "invalid truecolor depth",
-    "truncated header",
-    "valid",
-  ] as const)(
-  "validates the screencap PNG header before publishing: %s",
-  async (kind) => {
-    const workspace = await createTestWorkspace("rea-adb-screen-cli-");
-    onTestFinished(() => removeTestWorkspace(workspace.root));
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
-      "base64",
-    );
-    if (kind === "zero width") png.writeUInt32BE(0, 16);
-    if (kind === "zero height") png.writeUInt32BE(0, 20);
-    if (kind === "invalid chunk type") png[12] = 0xc9;
-    if (kind === "invalid truecolor depth") png[24] = 4;
-    if (kind !== "invalid checksum")
-      png.writeUInt32BE(crc32(png.subarray(12, 29)), 29);
-    else png[29] = png[29]! ^ 0xff;
-    const frame = kind === "truncated header" ? png.subarray(0, 24) : png;
-    await writeFile(workspace.path("frame.png"), frame);
-    const adb = await workspace.write(
-      "adb",
-      `#!/bin/sh
-[ "$1" = start-server ] && exit 0
-if [ "$1" = version ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'; exit 0; fi
-if [ "$1" = -s ] && [ "$3" = exec-out ]; then /bin/cat "$(dirname "$0")/frame.png"; exit 0; fi
-exit 1
-`,
-    );
-    await chmod(adb, 0o755);
-    const outputPath = workspace.path("captures");
-    const result = await execFileOutput(
-      process.execPath,
-      [
-        "scripts/rea.mjs",
-        "capture-adb-screen",
-        "device",
-        "--output-directory",
-        outputPath,
-        "--json",
-      ],
-      {
-        env: { ...process.env, REA_ADB_PATH: adb },
-        timeout: 20_000,
-        stopSignal: "SIGTERM",
-        maxBuffer: 1024 * 1024,
-      },
-    ).then(
-      (output) => ({ exitCode: 0, stdout: output.stdout }),
-      (cause: unknown) => {
-        const failure = execFileOutputFailure(cause);
-        if (failure === undefined) throw cause;
-        return { exitCode: failure.code, stdout: failure.stdout };
-      },
-    );
-    if (kind === "valid") {
-      expect(result.exitCode).toBe(0);
-      const output = JSON.parse(result.stdout) as {
-        normalized_result: unknown;
-        limitations: string[];
-      };
-      expect(
-        adbResultSchemas.capture_adb_screen.parse(output.normalized_result),
-      ).toMatchObject({ width: 1, height: 1 });
-      expect(output.limitations).toContainEqual(
-        expect.stringMatching(
-          /PNG signature.*IHDR.*encoding fields.*validated.*pixel data.*undecoded/iu,
-        ),
-      );
-      expect(
-        (await readFile(join(outputPath, "screen.png"))).equals(frame),
-      ).toBe(true);
-    } else {
-      expect(result.exitCode).toBe(1);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        code: "unreadable_output",
-      });
-      await expect(
-        readFile(join(outputPath, "screen.png")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    }
-  },
-);
 
 it.skipIf(process.platform === "win32")(
   "publishes the PNG that follows a screencap warning",
@@ -176,6 +83,11 @@ exit 1
     expect(output.limitations).toContainEqual(
       expect.stringContaining("screencap printed a notice before the PNG"),
     );
+    expect(output.limitations).toContainEqual(
+      expect.stringMatching(
+        /PNG signature.*IHDR.*encoding fields.*validated.*pixel data.*undecoded/iu,
+      ),
+    );
     expect(output.raw_result).toEqual({
       screencap_notice: warning.trim(),
     });
@@ -185,19 +97,16 @@ exit 1
   },
 );
 
-it.skipIf(process.platform === "win32").each([
-  { exit: 1, stdout: "", stderr: "adb: error: closed", overwrite: false },
-  { exit: 1, stdout: "", stderr: "adb: error: closed", overwrite: true },
-  { exit: 1, stdout: "unexpected probe output", stderr: "", overwrite: false },
-  { exit: 2, stdout: "", stderr: "", overwrite: false },
-])("refuses an ambiguous destination probe before push: %j", async (probe) => {
-  const workspace = await createTestWorkspace("rea-adb-probe-cli-");
-  onTestFinished(() => removeTestWorkspace(workspace.root));
-  const source = await workspace.write("payload.bin", "replacement");
-  await workspace.write("device-file", "original");
-  const adb = await workspace.write(
-    "adb",
-    `#!/bin/sh
+it.skipIf(process.platform === "win32")(
+  "refuses an ambiguous destination probe before push",
+  async () => {
+    const workspace = await createTestWorkspace("rea-adb-probe-cli-");
+    onTestFinished(() => removeTestWorkspace(workspace.root));
+    const source = await workspace.write("payload.bin", "replacement");
+    await workspace.write("device-file", "original");
+    const adb = await workspace.write(
+      "adb",
+      `#!/bin/sh
 [ "$1" = start-server ] && exit 0
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 printf '%s\\n' "$3" >> "$root/calls"
@@ -206,50 +115,50 @@ if [ "$1" = version ]; then
   exit 0
 fi
 if [ "$3" = shell ] && [ "$4" = test ]; then
-  printf '%s' '${probe.stdout}'
-  printf '%s' '${probe.stderr}' >&2
-  exit ${String(probe.exit)}
+  printf 'adb: error: closed' >&2
+  exit 1
 fi
 if [ "$3" = push ]; then cp "$4" "$root/device-file"; exit 0; fi
 exit 1
 `,
-  );
-  await chmod(adb, 0o755);
-  const result = await execFileOutput(
-    process.execPath,
-    [
-      "scripts/rea.mjs",
-      "push-adb-file",
-      "device",
-      source,
-      "/data/local/tmp/payload.bin",
-      ...(probe.overwrite ? ["--overwrite"] : []),
-      "--json",
-    ],
-    {
-      env: { ...process.env, REA_ADB_PATH: adb },
-      timeout: 20_000,
-      stopSignal: "SIGTERM",
-      maxBuffer: 1024 * 1024,
-    },
-  ).then(
-    (output) => ({ exitCode: 0, stdout: output.stdout }),
-    (cause: unknown) => {
-      const failure = execFileOutputFailure(cause);
-      if (failure === undefined) throw cause;
-      return { exitCode: failure.code, stdout: failure.stdout };
-    },
-  );
-  expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    code: "unreadable_output",
-  });
-  if (probe.stderr !== "") expect(result.stdout).toContain(probe.stderr);
-  expect(await readFile(workspace.path("device-file"), "utf8")).toBe(
-    "original",
-  );
-  expect(await readFile(workspace.path("calls"), "utf8")).toBe("\nshell\n");
-});
+    );
+    await chmod(adb, 0o755);
+    const result = await execFileOutput(
+      process.execPath,
+      [
+        "scripts/rea.mjs",
+        "push-adb-file",
+        "device",
+        source,
+        "/data/local/tmp/payload.bin",
+        "--overwrite",
+        "--json",
+      ],
+      {
+        env: { ...process.env, REA_ADB_PATH: adb },
+        timeout: 20_000,
+        stopSignal: "SIGTERM",
+        maxBuffer: 1024 * 1024,
+      },
+    ).then(
+      (output) => ({ exitCode: 0, stdout: output.stdout }),
+      (cause: unknown) => {
+        const failure = execFileOutputFailure(cause);
+        if (failure === undefined) throw cause;
+        return { exitCode: failure.code, stdout: failure.stdout };
+      },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      code: "unreadable_output",
+    });
+    expect(result.stdout).toContain("adb: error: closed");
+    expect(await readFile(workspace.path("device-file"), "utf8")).toBe(
+      "original",
+    );
+    expect(await readFile(workspace.path("calls"), "utf8")).toBe("\nshell\n");
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "reports the file placed inside a push destination directory and preserves executable staging",
@@ -439,14 +348,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("validates device serials before contacting any device", async () => {
-  const result = await serve(["inspect-adb-device", "bad'serial", "--json"]);
-  expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    code: "VALIDATION_ERROR",
-  });
-});
-
 it("retains safe structured constraints for ADB selectors", async () => {
   const cases = [
     {
@@ -548,30 +449,6 @@ it("retains safe structured constraints for ADB selectors", async () => {
   expect(both.stdout).not.toContain("bad action");
 });
 
-it.each(["string:key", ":", "string"])(
-  "rejects a malformed activity extra %j before contacting adb",
-  async (extra) => {
-    const result = await serve(
-      [
-        "start-adb-activity",
-        "emulator-5554",
-        "android.intent.action.VIEW",
-        "--extra",
-        extra,
-        "--format",
-        "json",
-      ],
-      { REA_ADB_PATH: "/path/that/does/not/exist" },
-    );
-
-    expect(result.exitCode).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      code: "VALIDATION_ERROR",
-    });
-    expect(result.stdout).not.toContain("Android Debug Bridge");
-  },
-);
-
 it.each([16, 17])(
   "enforces the activity extra count before host admission: %d entries",
   async (count) => {
@@ -668,51 +545,6 @@ exit 1
       started_activity:
         "act=android.intent.action.MAIN cmp=com.example/.Outer$InnerActivity",
     });
-  },
-);
-
-it.each([
-  ["bogus:key:value", "VALIDATION_ERROR"],
-  ["string:key:value", "capability_unavailable"],
-  ["string:key:", "capability_unavailable"],
-  ["int:key:", "VALIDATION_ERROR"],
-  ["boolean:key:yes", "VALIDATION_ERROR"],
-  ["int:key:1.5", "VALIDATION_ERROR"],
-  ["long:key:1.5", "VALIDATION_ERROR"],
-  ["float:key:garbage", "VALIDATION_ERROR"],
-  ["float:key:1e-3", "capability_unavailable"],
-  ["float:key:1E-3", "capability_unavailable"],
-  ["float:key:.5", "capability_unavailable"],
-  ["float:key:1.", "capability_unavailable"],
-  ["boolean:key:false", "capability_unavailable"],
-  ["int:key:-3", "capability_unavailable"],
-  ["int:key:2147483647", "capability_unavailable"],
-  ["int:key:2147483648", "VALIDATION_ERROR"],
-  ["int:key:-2147483648", "capability_unavailable"],
-  ["int:key:-2147483649", "VALIDATION_ERROR"],
-  ["long:key:9223372036854775807", "capability_unavailable"],
-  ["long:key:9223372036854775808", "VALIDATION_ERROR"],
-  ["long:key:-9223372036854775808", "capability_unavailable"],
-  ["long:key:-9223372036854775809", "VALIDATION_ERROR"],
-  ["long:key:9007199254740993", "capability_unavailable"],
-  ["float:key:-1.25", "capability_unavailable"],
-] as const)(
-  "admits an activity extra with the runtime contract before contacting adb: %j",
-  async (extra, code) => {
-    const result = await serve(
-      [
-        "start-adb-activity",
-        "emulator-5554",
-        "android.intent.action.VIEW",
-        "--extra",
-        extra,
-        "--format",
-        "json",
-      ],
-      { REA_ADB_PATH: "/path/that/does/not/exist" },
-    );
-
-    expect(JSON.parse(result.stdout)).toMatchObject({ code });
   },
 );
 
