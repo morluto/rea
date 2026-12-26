@@ -1,6 +1,4 @@
 import { expect, it } from "vitest";
-
-import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { discoverWebMcpToolsInputSchema } from "../../../src/domain/webMcpDiscovery.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -38,25 +36,29 @@ it.each([
       },
     });
     trackBrowser(browser);
-    const provider = closedAfterTest(new CdpBrowserProvider());
-    const result = await provider.discoverWebMcpTools(
-      discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        target_id: "allowed-page",
-        observation_ms: 0,
-      }),
-    );
-    if (!result.ok) throw result.error;
-    expect(
-      result.value.completeness.attach_limited_sections.includes(
-        "webmcp_tools",
-      ),
-    ).toBe(limited);
-    expect(
-      browser.commands.filter(
-        ({ method }) => method === "Target.attachToTarget",
-      ),
-    ).toHaveLength(1);
+    const provider = new CdpBrowserProvider();
+    try {
+      const result = await provider.discoverWebMcpTools(
+        discoverWebMcpToolsInputSchema.parse({
+          cdp_endpoint: browser.endpoint,
+          target_id: "allowed-page",
+          observation_ms: 0,
+        }),
+      );
+      if (!result.ok) throw result.error;
+      expect(
+        result.value.completeness.attach_limited_sections.includes(
+          "webmcp_tools",
+        ),
+      ).toBe(limited);
+      expect(
+        browser.commands.filter(
+          ({ method }) => method === "Target.attachToTarget",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await provider.close();
+    }
   },
 );
 

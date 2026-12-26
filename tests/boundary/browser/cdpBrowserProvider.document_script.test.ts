@@ -5,8 +5,6 @@ import { compareWebCapturesInputSchema } from "../../../src/domain/webCaptureDif
 
 import { describe, expect, it } from "vitest";
 
-import { closedAfterTest } from "../../support/closedAfterTest.js";
-
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { inspectWebPageInputSchema } from "../../../src/domain/browserObservation.js";
 import { discoverWebMcpToolsInputSchema } from "../../../src/domain/webMcpDiscovery.js";
@@ -93,7 +91,7 @@ it("gates script source reads and distinguishes empty text from malformed replie
         : undefined,
   });
   trackBrowser(browser);
-  const provider = closedAfterTest(new CdpBrowserProvider());
+  const provider = new CdpBrowserProvider();
   const input = inspectWebPageInputSchema.parse({
     cdp_endpoint: browser.endpoint,
     allowed_origins: [browser.allowedOrigin],
@@ -109,77 +107,81 @@ it("gates script source reads and distinguishes empty text from malformed replie
   const origin = browser.allowedOrigin;
   const nonempty = `${origin}/nonempty.js`;
   const empty = `${origin}/empty.js`;
-  const unapproved = await provider.inspectPage(input);
-  if (!unapproved.ok) throw unapproved.error;
-  const omitted = {
-    included: false,
-    reason: "source capture was not selected",
-  };
-  expect(scriptSources(unapproved.value.scripts.items)).toEqual({
-    [nonempty]: omitted,
-    [empty]: omitted,
-  });
-  expect(unapproved.value.completeness.excluded).toContainEqual({
-    section: "script_sources",
-    reason: "not_approved",
-    count: 2,
-  });
-  expect(browser.commands.map(({ method }) => method)).not.toContain(
-    "Debugger.getScriptSource",
-  );
+  try {
+    const unapproved = await provider.inspectPage(input);
+    if (!unapproved.ok) throw unapproved.error;
+    const omitted = {
+      included: false,
+      reason: "source capture was not selected",
+    };
+    expect(scriptSources(unapproved.value.scripts.items)).toEqual({
+      [nonempty]: omitted,
+      [empty]: omitted,
+    });
+    expect(unapproved.value.completeness.excluded).toContainEqual({
+      section: "script_sources",
+      reason: "not_approved",
+      count: 2,
+    });
+    expect(browser.commands.map(({ method }) => method)).not.toContain(
+      "Debugger.getScriptSource",
+    );
 
-  const approvedInput = { ...input, include_script_sources: true };
-  for (const reply of [{}, { scriptSource: null }]) {
-    malformedReply = reply;
-    const before = browser.commands.length;
-    expect(
-      await provider.inspectPage(approvedInput),
-      JSON.stringify(reply),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        operation: "inspect_web_page",
-        reason: "protocol_error",
-        command: "Debugger.getScriptSource",
-        pointer: "/scriptSource",
+    const approvedInput = { ...input, include_script_sources: true };
+    for (const reply of [{}, { scriptSource: null }]) {
+      malformedReply = reply;
+      const before = browser.commands.length;
+      expect(
+        await provider.inspectPage(approvedInput),
+        JSON.stringify(reply),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          operation: "inspect_web_page",
+          reason: "protocol_error",
+          command: "Debugger.getScriptSource",
+          pointer: "/scriptSource",
+        },
+      });
+      const commands = browser.commands.slice(before);
+      expect(commands).toContainEqual(
+        expect.objectContaining({
+          method: "Debugger.getScriptSource",
+          params: { scriptId: "empty" },
+        }),
+      );
+      expect(commands.map(({ method }) => method)).toContain(
+        "Target.detachFromTarget",
+      );
+      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    }
+
+    malformedReply = undefined;
+    const approved = await provider.inspectPage(approvedInput);
+    if (!approved.ok) throw approved.error;
+    expect(scriptSources(approved.value.scripts.items)).toMatchObject({
+      [nonempty]: {
+        included: true,
+        artifact: {
+          text: scriptText,
+          bytes: 40,
+          sha256:
+            "73b50401804ea39bee7e36e2067fc3e079c92873bdc3d1e35b578bad72e9e0d3",
+        },
+      },
+      [empty]: {
+        included: true,
+        artifact: {
+          text: "",
+          bytes: 0,
+          sha256:
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        },
       },
     });
-    const commands = browser.commands.slice(before);
-    expect(commands).toContainEqual(
-      expect.objectContaining({
-        method: "Debugger.getScriptSource",
-        params: { scriptId: "empty" },
-      }),
-    );
-    expect(commands.map(({ method }) => method)).toContain(
-      "Target.detachFromTarget",
-    );
-    await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+  } finally {
+    await provider.close();
   }
-
-  malformedReply = undefined;
-  const approved = await provider.inspectPage(approvedInput);
-  if (!approved.ok) throw approved.error;
-  expect(scriptSources(approved.value.scripts.items)).toMatchObject({
-    [nonempty]: {
-      included: true,
-      artifact: {
-        text: scriptText,
-        bytes: 40,
-        sha256:
-          "73b50401804ea39bee7e36e2067fc3e079c92873bdc3d1e35b578bad72e9e0d3",
-      },
-    },
-    [empty]: {
-      included: true,
-      artifact: {
-        text: "",
-        bytes: 0,
-        sha256:
-          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      },
-    },
-  });
 });
 
 it.each(["same-document", "replacement", "malformed"])(

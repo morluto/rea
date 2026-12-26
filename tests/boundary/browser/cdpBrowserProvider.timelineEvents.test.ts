@@ -1,8 +1,6 @@
 import { getEventListeners } from "node:events";
 import { describe, expect, it } from "vitest";
 
-import { closedAfterTest } from "../../support/closedAfterTest.js";
-
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { observeWebSessionInputSchema } from "../../../src/domain/browserSession.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
@@ -428,17 +426,21 @@ it("reports a termination observed while the final state is read after the windo
         : undefined,
   });
   trackBrowser(browser);
-  const provider = closedAfterTest(new CdpBrowserProvider());
-  const result = await provider.observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 1,
-    }),
-  );
-  if (!result.ok) throw result.error;
-  expect(result.value.window.end_reason).toBe("target_terminated");
+  const provider = new CdpBrowserProvider();
+  try {
+    const result = await provider.observeSession(
+      observeWebSessionInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+        observation_ms: 1,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.window.end_reason).toBe("target_terminated");
+  } finally {
+    await provider.close();
+  }
 });
 
 it("does not enable lifecycle events for a capture that ended before arming", async () => {
@@ -456,18 +458,22 @@ it("does not enable lifecycle events for a capture that ended before arming", as
         : undefined,
   });
   trackBrowser(browser);
-  const provider = closedAfterTest(new CdpBrowserProvider());
-  const result = await provider.observeSession(
-    observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 3_000_000_000,
-    }),
-  );
-  if (!result.ok) throw result.error;
-  expect(result.value.window.end_reason).toBe("target_terminated");
-  expect(browser.commands.map(({ method }) => method)).not.toContain(
-    "Page.setLifecycleEventsEnabled",
-  );
+  const provider = new CdpBrowserProvider();
+  try {
+    const result = await provider.observeSession(
+      observeWebSessionInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+        observation_ms: 3_000_000_000,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.window.end_reason).toBe("target_terminated");
+    expect(browser.commands.map(({ method }) => method)).not.toContain(
+      "Page.setLifecycleEventsEnabled",
+    );
+  } finally {
+    await provider.close();
+  }
 });

@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-
-import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -58,59 +56,63 @@ const inspectWithFrameEvent = async (
 it("applies exact origin selection while retaining caller-visible URLs", async () => {
   const browser = await startFakeCdpBrowser();
   trackBrowser(browser);
-  const provider = closedAfterTest(new CdpBrowserProvider());
+  const provider = new CdpBrowserProvider();
   const cdp_endpoint = browser.endpoint;
   const allowed = {
     target_id: "allowed-page",
     origin: browser.allowedOrigin,
     url: `${browser.allowedOrigin}/app?token=page-secret#fragment`,
   };
-  const unfiltered = await provider.listTargets(
-    listBrowserTargetsInputSchema.parse({ cdp_endpoint }),
-  );
-  if (!unfiltered.ok) throw unfiltered.error;
-  expect(unfiltered.value.targets).toMatchObject([
-    allowed,
-    {
-      target_id: "disallowed-page",
-      origin: "https://private.example.test",
-      url: "https://private.example.test/app?token=forbidden",
-    },
-  ]);
-  expect(unfiltered.value.excluded).toEqual({
-    disallowed_origin: 0,
-    unsupported_url: 1,
-    non_page: 1,
-  });
+  try {
+    const unfiltered = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({ cdp_endpoint }),
+    );
+    if (!unfiltered.ok) throw unfiltered.error;
+    expect(unfiltered.value.targets).toMatchObject([
+      allowed,
+      {
+        target_id: "disallowed-page",
+        origin: "https://private.example.test",
+        url: "https://private.example.test/app?token=forbidden",
+      },
+    ]);
+    expect(unfiltered.value.excluded).toEqual({
+      disallowed_origin: 0,
+      unsupported_url: 1,
+      non_page: 1,
+    });
 
-  const filtered = await provider.listTargets(
-    listBrowserTargetsInputSchema.parse({
-      cdp_endpoint,
-      allowed_origins: [browser.allowedOrigin],
-    }),
-  );
-  if (!filtered.ok) throw filtered.error;
-  expect(filtered.value.targets).toMatchObject([allowed]);
-  expect(filtered.value.excluded).toEqual({
-    disallowed_origin: 1,
-    unsupported_url: 1,
-    non_page: 1,
-  });
-  expect(JSON.stringify(filtered.value)).not.toContain("forbidden");
+    const filtered = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint,
+        allowed_origins: [browser.allowedOrigin],
+      }),
+    );
+    if (!filtered.ok) throw filtered.error;
+    expect(filtered.value.targets).toMatchObject([allowed]);
+    expect(filtered.value.excluded).toEqual({
+      disallowed_origin: 1,
+      unsupported_url: 1,
+      non_page: 1,
+    });
+    expect(JSON.stringify(filtered.value)).not.toContain("forbidden");
 
-  const inspected = await provider.inspectPage(
-    inspectWebPageInputSchema.parse({
-      cdp_endpoint,
+    const inspected = await provider.inspectPage(
+      inspectWebPageInputSchema.parse({
+        cdp_endpoint,
+        target_id: allowed.target_id,
+        observation_ms: 0,
+      }),
+    );
+    if (!inspected.ok) throw inspected.error;
+    expect(inspected.value.target).toMatchObject({
       target_id: allowed.target_id,
-      observation_ms: 0,
-    }),
-  );
-  if (!inspected.ok) throw inspected.error;
-  expect(inspected.value.target).toMatchObject({
-    target_id: allowed.target_id,
-    origin: allowed.origin,
-    url: `${browser.allowedOrigin}/app?token=frame-secret`,
-  });
+      origin: allowed.origin,
+      url: `${browser.allowedOrigin}/app?token=frame-secret`,
+    });
+  } finally {
+    await provider.close();
+  }
 });
 
 it.each([
@@ -162,7 +164,7 @@ it("lists only usable direct transports and accounts for exclusions before captu
     additionalPageWithoutWebSocket: true,
   });
   trackBrowser(browser);
-  const provider = closedAfterTest(new CdpBrowserProvider());
+  const provider = new CdpBrowserProvider();
   const cdp_endpoint = browser.endpoint;
   const allowed_origins = [browser.allowedOrigin];
   const visibleIds = ["allowed-page", "allowed-page-with-socket"];
@@ -170,79 +172,83 @@ it("lists only usable direct transports and accounts for exclusions before captu
     "otherwise allowed page target(s) lacked a validated direct CDP WebSocket";
   const requestedScope =
     "HTTP(S) page targets are listed only when their current URL matches an explicitly requested exact origin and they have a validated CDP transport.";
-  for (const scenario of [
-    {
-      origins: [],
-      ids: visibleIds,
-      disallowed: 0,
-      transportExclusions: ["2"],
-      scope:
-        "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed.",
-    },
-    {
-      origins: allowed_origins,
-      ids: visibleIds,
-      disallowed: 1,
-      transportExclusions: ["1"],
-      scope: requestedScope,
-    },
-    {
-      origins: ["https://unlisted.example.test"],
-      ids: [],
-      disallowed: 4,
-      transportExclusions: [],
-      scope: requestedScope,
-    },
-  ]) {
-    const listed = await provider.listTargets(
-      listBrowserTargetsInputSchema.parse({
-        cdp_endpoint,
-        allowed_origins: scenario.origins,
-      }),
-    );
-    if (!listed.ok) throw listed.error;
-    expect(listed.value.targets.map(({ target_id }) => target_id)).toEqual(
-      scenario.ids,
-    );
-    expect(listed.value.excluded).toEqual({
-      disallowed_origin: scenario.disallowed,
-      unsupported_url: 1,
-      non_page: 1,
-    });
-    expect(listed.value.limitations).toContain(scenario.scope);
-    expect(
-      listed.value.limitations.filter((message) =>
-        message.includes(transportNotice),
-      ),
-    ).toEqual(
-      scenario.transportExclusions.map(
-        (count) => `${count} ${transportNotice} and were excluded.`,
-      ),
-    );
-  }
-  expect(browser.commands).toEqual([]);
-  expect(browser.openedConnectionCount()).toBe(0);
+  try {
+    for (const scenario of [
+      {
+        origins: [],
+        ids: visibleIds,
+        disallowed: 0,
+        transportExclusions: ["2"],
+        scope:
+          "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed.",
+      },
+      {
+        origins: allowed_origins,
+        ids: visibleIds,
+        disallowed: 1,
+        transportExclusions: ["1"],
+        scope: requestedScope,
+      },
+      {
+        origins: ["https://unlisted.example.test"],
+        ids: [],
+        disallowed: 4,
+        transportExclusions: [],
+        scope: requestedScope,
+      },
+    ]) {
+      const listed = await provider.listTargets(
+        listBrowserTargetsInputSchema.parse({
+          cdp_endpoint,
+          allowed_origins: scenario.origins,
+        }),
+      );
+      if (!listed.ok) throw listed.error;
+      expect(listed.value.targets.map(({ target_id }) => target_id)).toEqual(
+        scenario.ids,
+      );
+      expect(listed.value.excluded).toEqual({
+        disallowed_origin: scenario.disallowed,
+        unsupported_url: 1,
+        non_page: 1,
+      });
+      expect(listed.value.limitations).toContain(scenario.scope);
+      expect(
+        listed.value.limitations.filter((message) =>
+          message.includes(transportNotice),
+        ),
+      ).toEqual(
+        scenario.transportExclusions.map(
+          (count) => `${count} ${transportNotice} and were excluded.`,
+        ),
+      );
+    }
+    expect(browser.commands).toEqual([]);
+    expect(browser.openedConnectionCount()).toBe(0);
 
-  for (const target_id of visibleIds) {
-    const inspected = await provider.inspectPage(
-      inspectWebPageInputSchema.parse({
-        cdp_endpoint,
-        allowed_origins,
-        target_id,
-        observation_ms: 0,
-      }),
-    );
-    if (!inspected.ok) throw inspected.error;
-    expect(inspected.value.target.target_id).toBe(target_id);
-    if (target_id === "allowed-page")
-      expect(inspected.value.network.requests).toHaveLength(1);
+    for (const target_id of visibleIds) {
+      const inspected = await provider.inspectPage(
+        inspectWebPageInputSchema.parse({
+          cdp_endpoint,
+          allowed_origins,
+          target_id,
+          observation_ms: 0,
+        }),
+      );
+      if (!inspected.ok) throw inspected.error;
+      expect(inspected.value.target.target_id).toBe(target_id);
+      if (target_id === "allowed-page")
+        expect(inspected.value.network.requests).toHaveLength(1);
+    }
+    const methods = browser.commands.map(({ method }) => method);
+    expect(methods).not.toContain("Target.attachToTarget");
+    expect(methods).not.toContain("Target.detachFromTarget");
+    expect(
+      browser.commands.every(({ sessionId }) => sessionId === undefined),
+    ).toBe(true);
+  } finally {
+    await provider.close();
   }
-  const methods = browser.commands.map(({ method }) => method);
-  expect(methods).not.toContain("Target.attachToTarget");
-  expect(methods).not.toContain("Target.detachFromTarget");
-  expect(
-    browser.commands.every(({ sessionId }) => sessionId === undefined),
-  ).toBe(true);
 });
 
 it.each([
