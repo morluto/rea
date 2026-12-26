@@ -1,19 +1,10 @@
 import { decodeDerPropertyList } from "../../domain/apple/derPropertyList.js";
 import type { Entitlements } from "../../domain/apple/provisioningEntitlements.js";
 import type { SignedEntitlementSlice } from "../../domain/apple/provisioningProfile.js";
-import {
-  validateFatSliceIdentity,
-  type FatSliceDeclaration,
-} from "../../domain/apple/machoContainer.js";
 import type { SignedEntitlements } from "../../domain/apple/signedEntitlementComparison.js";
 import { machoArchitectureName } from "../../domain/apple/machoCpuIdentity.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
-import {
-  frameLoadCommands,
-  readMachoContainer,
-  readSliceCommandTable,
-  type ReadAt,
-} from "../../domain/apple/machoLoadCommandReader.js";
+import type { ReadAt } from "../../domain/apple/machoLoadCommandReader.js";
 import { readMachoLinkeditDataCommand } from "../../domain/apple/machoLoadCommands.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import {
@@ -25,11 +16,15 @@ import {
   malformedInput,
   ParseFailureError,
 } from "../../domain/parseFailure.js";
-import { readFailureError } from "../../resources/index.js";
 import {
-  decodeProvisioningPropertyList,
+  machoSliceRanges,
+  readMachoSliceCommands,
+  type MachoSliceRange,
+} from "./MachoSlices.js";
+import {
+  decodeApplePropertyList,
   projectPropertyList,
-} from "./ProvisioningPropertyList.js";
+} from "./ApplePropertyList.js";
 
 const FORMAT = "code-signature";
 const EMBEDDED_SIGNATURE_MAGIC = 0xfade0cc0;
@@ -42,47 +37,7 @@ const MAX_ENTITLEMENT_BYTES = 4 * 1024 * 1024;
 
 type EntitlementForm = keyof typeof ENTITLEMENT_SLOTS;
 
-interface SliceRange {
-  readonly offset: number;
-  readonly size: number;
-  readonly architecture: string;
-  readonly issue: string | null;
-  readonly fat: FatSliceDeclaration | null;
-}
-
 const malformed = (detail: string) => malformedInput(FORMAT, detail);
-
-const sliceRanges = async (
-  readAt: ReadAt,
-  size: number,
-): Promise<readonly SliceRange[]> => {
-  const container = await readMachoContainer(readAt, size);
-  if (container.kind === "not-mach-o")
-    throw malformedInput("mach-o", "The executable is not a Mach-O file");
-  if (container.kind === "issue") throw readFailureError(container.failure);
-  if (container.kind === "thin")
-    return [
-      { offset: 0, size, architecture: "unknown", issue: null, fat: null },
-    ];
-  const { header, hidden } = container;
-  if (hidden?.status === "failed") throw readFailureError(hidden.failure);
-  return [
-    ...header.slices.map((declaration, index) => ({
-      declaration,
-      rangeIssue: header.rangeIssues[index] ?? null,
-    })),
-    ...(hidden === null ? [] : [hidden]),
-  ].map(({ declaration, rangeIssue }) => ({
-    offset: declaration.offset,
-    size: declaration.size,
-    architecture: machoArchitectureName(
-      declaration.cpuType,
-      declaration.cpuSubtype,
-    ),
-    issue: rangeIssue?.detail ?? null,
-    fat: declaration,
-  }));
-};
 
 const readSignatureBlobs = async (
   readAt: ReadAt,
@@ -136,7 +91,7 @@ const readSignatureBlobs = async (
 
 const readSlice = async (
   readAt: ReadAt,
-  range: SliceRange,
+  range: MachoSliceRange,
 ): Promise<SignedEntitlements> => {
   let { architecture } = range;
   const result = (
@@ -162,25 +117,14 @@ const readSlice = async (
   if (range.issue !== null)
     return result("unreadable", { reason: range.issue });
   try {
-    const table = await readSliceCommandTable(readAt, range.offset, range.size);
-    if (table.status === "failed") throw readFailureError(table.failure);
-    const conflict =
-      range.fat === null
-        ? null
-        : validateFatSliceIdentity(range.fat, table.header);
-    if (conflict !== null) throw malformed(conflict);
-    architecture = machoArchitectureName(
-      table.header.cpuType,
-      table.header.cpuSubtype,
-    );
     const signatures: { dataOffset: number; dataSize: number }[] = [];
-    const framed = frameLoadCommands(table, ({ command, body }) => {
+    await readMachoSliceCommands(readAt, range, ({ command, body }, header) => {
+      architecture = machoArchitectureName(header.cpuType, header.cpuSubtype);
       if (command !== LC.CODE_SIGNATURE) return;
       const data = readMachoLinkeditDataCommand(command, body, true);
       if (data === null) throw malformed("LC_CODE_SIGNATURE is too short");
       signatures.push(data);
     });
-    if (framed.status === "failed") throw readFailureError(framed.failure);
     const [signature, repeated] = signatures;
     if (signature === undefined) return result("unsigned");
     if (repeated !== undefined)
@@ -196,8 +140,7 @@ const readSlice = async (
       der === undefined
         ? undefined
         : projectPropertyList(decodeDerPropertyList(der)).values;
-    const text =
-      xml === undefined ? undefined : decodeProvisioningPropertyList(xml);
+    const text = xml === undefined ? undefined : decodeApplePropertyList(xml);
     const entitlements = binary ?? text?.values;
     if (entitlements === undefined) return result("no-entitlements", {}, {});
     return result(
@@ -227,7 +170,7 @@ export const readMachoEntitlements = async (
   const readAt: ReadAt = (offset, length) =>
     readByteSourceSlice(source, offset, length);
   const slices: SignedEntitlements[] = [];
-  for (const range of await sliceRanges(readAt, source.size))
+  for (const range of await machoSliceRanges(readAt, source.size))
     slices.push(await readSlice(readAt, range));
   return slices;
 };

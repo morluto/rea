@@ -3,14 +3,13 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 
 import {
+  ANDROID_SPARSE_FILE_HEADER_BYTES,
   ANDROID_SPARSE_IMAGE_LIMITATIONS,
   ANDROID_SPARSE_LISTED_CHUNKS,
   AndroidSparseImageAccumulator,
   androidSparseUnsupportedMajor,
   parseAndroidSparseChunk,
   parseAndroidSparseFileHeader,
-  parseAndroidSparseHeader,
-  parseAndroidSparseImage,
   recognizeAndroidSparseImage,
   type AndroidSparseRun,
 } from "./androidSparseImage.js";
@@ -21,6 +20,32 @@ import {
   mixedAndroidSparseImage,
   oneBlockFillAndroidSparseImage,
 } from "./androidSparseImage.fixture.js";
+
+const parseAndroidSparseImage = (bytes: Uint8Array) => {
+  const parsed = parseAndroidSparseFileHeader(
+    bytes.subarray(0, ANDROID_SPARSE_FILE_HEADER_BYTES),
+    bytes.length,
+  );
+  if (!parsed.ok) return parsed;
+  const header = parsed.value;
+  const accumulator = new AndroidSparseImageAccumulator(
+    header,
+    bytes.subarray(ANDROID_SPARSE_FILE_HEADER_BYTES, header.fileHeaderSize),
+  );
+  for (let index = 0; index < header.totalChunks; index += 1) {
+    const offset = accumulator.nextOffset;
+    const chunk = parseAndroidSparseChunk(
+      header,
+      bytes.subarray(offset, offset + header.chunkHeaderSize + 4),
+      offset,
+      bytes.length,
+      index,
+    );
+    if (!chunk.ok) return chunk;
+    accumulator.add(chunk.value);
+  }
+  return accumulator.finish(bytes.length);
+};
 
 const expand = (bytes: Buffer, runs: readonly AndroidSparseRun[]): Buffer =>
   Buffer.concat(
@@ -73,7 +98,7 @@ it("keeps larger header sizes and records their extra bytes as undecoded", () =>
       minorVersion: 1,
       fileHeaderSize: 32,
       chunkHeaderSize: 16,
-      chunks: [{ type: "raw", data: Buffer.from("WXYZ") }],
+      chunks: [{ type: "raw", data: Buffer.from("QRSTUVWX") }],
       trailing: Buffer.from([0xee, 0xee]),
     }),
   );
@@ -83,7 +108,7 @@ it("keeps larger header sizes and records their extra bytes as undecoded", () =>
     undecodedFileHeaderHex: "cdcdcdcd",
     chunkHeaderExtraBytes: 4,
     trailingBytes: 2,
-    runs: [{ kind: "raw", offset: 48, length: 4 }],
+    runs: [{ kind: "raw", offset: 48, length: 8 }],
   });
   expect(parsed.value.limitations).toEqual([
     ANDROID_SPARSE_IMAGE_LIMITATIONS.checksumUnverified,
@@ -311,10 +336,13 @@ it.each([
 
 it("accumulates chunk facts one chunk at a time and checks the walked count", () => {
   const bytes = mixedAndroidSparseImage();
-  const parsed = parseAndroidSparseHeader(bytes, bytes.length);
+  const parsed = parseAndroidSparseFileHeader(bytes, bytes.length);
   if (!parsed.ok) throw parsed.error;
-  const { header, undecoded } = parsed.value;
-  const accumulator = new AndroidSparseImageAccumulator(header, undecoded);
+  const header = parsed.value;
+  const accumulator = new AndroidSparseImageAccumulator(
+    header,
+    bytes.subarray(ANDROID_SPARSE_FILE_HEADER_BYTES, header.fileHeaderSize),
+  );
   for (let index = 0; index < header.totalChunks; index += 1) {
     if (index === header.totalChunks - 1) {
       const short = accumulator.finish(bytes.length);
@@ -339,9 +367,9 @@ it("accumulates chunk facts one chunk at a time and checks the walked count", ()
     accumulator.add(chunk.value);
   }
   const image = accumulator.finish(bytes.length);
-  const whole = parseAndroidSparseImage(bytes);
-  if (!image.ok || !whole.ok) throw new Error("sparse image did not parse");
-  expect(image.value).toEqual(whole.value);
+  const windowed = parseAndroidSparseImage(bytes);
+  if (!image.ok || !windowed.ok) throw new Error("sparse image did not parse");
+  expect(image.value).toEqual(windowed.value);
   expect(expand(bytes, image.value.runs)).toEqual(
     MIXED_ANDROID_SPARSE_EXPANDED,
   );
@@ -387,19 +415,21 @@ it("parses more than 1,048,576 valid chunks without a fixed chunk ceiling", () =
   expect(parsed.value.counts.fill).toBe(count);
 });
 
-it("parses the fixed header from 28 bytes when file_hdr_sz is larger", () => {
+it("distinguishes a fixed header read from a file cut before its extensions", () => {
   const bytes = buildAndroidSparseImage({ fileHeaderSize: 40 });
-  const parsed = parseAndroidSparseFileHeader(
-    bytes.subarray(0, 28),
-    bytes.length,
-  );
+  const fixed = bytes.subarray(0, 28);
+  const parsed = parseAndroidSparseFileHeader(fixed, bytes.length);
   if (!parsed.ok) throw parsed.error;
   expect(parsed.value.fileHeaderSize).toBe(40);
-  expect(
-    parseAndroidSparseHeader(bytes.subarray(0, 28), bytes.length),
-  ).toMatchObject({
+  expect(parseAndroidSparseFileHeader(fixed, fixed.length)).toMatchObject({
     ok: false,
-    error: { failure: { kind: "truncated", field: "file_hdr_sz" } },
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "file_hdr_sz",
+        extent: { availableBytes: 28, requiredBytes: 40 },
+      },
+    },
   });
 });
 

@@ -30,11 +30,17 @@ import {
 import { Zip64TailReader } from "./Zip64TailReader.js";
 import { readZipMemberData, zipMemberSize } from "./boundedZipMember.js";
 import type { JarManifestMetadata } from "../domain/formatMetadata/jarMetadata.js";
+import type { JavaCardCapMetadata } from "../domain/formatMetadata/javaCardCapMetadata.js";
+import { parseJavaCardComponentPath } from "../domain/java/javaCardCap.js";
 import { isJarManifestName } from "../domain/java/jarManifest.js";
 import {
   observeZipJarManifest,
   type ZipJarManifest,
 } from "./zipJarManifest.js";
+import {
+  ZipJavaCardComponents,
+  type JavaCardIdentityComponent,
+} from "./zipJavaCardCap.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -328,6 +334,20 @@ interface ZipArtifactReaderOptions {
   readonly memberNames?: ZipMemberNames;
 }
 
+interface ZipMemberCrcPolicy {
+  readonly manifest: ZipJarManifest | undefined;
+  readonly recoverableJavaCardComponent:
+    | JavaCardIdentityComponent["kind"]
+    | undefined;
+}
+
+interface StoredZipMember {
+  readonly source: Entry;
+  readonly metadata: ArtifactEntry;
+  readonly manifest?: ZipJarManifest;
+  readonly javaCardComponent?: JavaCardIdentityComponent;
+}
+
 export class ZipArtifactReader implements ArtifactReader {
   readonly format: ZipPackageFormat;
   readonly #source: NodeFileReader;
@@ -337,22 +357,16 @@ export class ZipArtifactReader implements ArtifactReader {
   readonly #traversalSteps = new Set<Promise<unknown>>();
   #closing = false;
   #closePromise: Promise<void> | undefined;
-  readonly #entries = new Map<
-    string,
-    {
-      readonly source: Entry;
-      readonly metadata: ArtifactEntry;
-      readonly manifest?: ZipJarManifest;
-    }
-  >();
+  readonly #entries = new Map<string, StoredZipMember>();
   readonly #expandedBytes: number | undefined;
   readonly #memberCount: number;
   readonly #integrity: ArtifactIntegrityPolicyName;
   readonly #memberNames: ZipMemberNames;
-  #jarManifest: JarManifestMetadata | undefined;
+  #rootMetadata: JarManifestMetadata | JavaCardCapMetadata | undefined;
+  #javaCardHeaderIndex: Promise<ReadonlySet<string> | undefined> | undefined;
 
-  formatMetadata(): JarManifestMetadata | undefined {
-    return this.#jarManifest;
+  formatMetadata(): JarManifestMetadata | JavaCardCapMetadata | undefined {
+    return this.#rootMetadata;
   }
 
   constructor(
@@ -429,6 +443,8 @@ export class ZipArtifactReader implements ArtifactReader {
     const paths = new ZipMemberPaths(this.#memberNames);
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
+    const javaCard =
+      this.format === "zip" ? new ZipJavaCardComponents() : undefined;
     const enumeration = this.#directoryRecords(signal);
     this.#enumerations.add(enumeration);
     try {
@@ -451,6 +467,7 @@ export class ZipArtifactReader implements ArtifactReader {
             : undefined;
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
+        const javaCardIdentity = javaCard?.add(entry, metadata.path);
         if (
           chargeDirectoryExpansion &&
           metadata.kind === "file" &&
@@ -485,6 +502,10 @@ export class ZipArtifactReader implements ArtifactReader {
             source: entry,
             metadata: copyArtifactEntry(metadata),
             ...(candidate && { manifest: candidate }),
+            ...(javaCardIdentity !== undefined &&
+              this.#integrity === "record-and-continue" && {
+                javaCardComponent: javaCardIdentity,
+              }),
           });
         yield metadata;
       }
@@ -509,7 +530,12 @@ export class ZipArtifactReader implements ArtifactReader {
         );
         this.#assertOpen(signal);
         await this.#source.verify();
-        this.#jarManifest = { ...observed, stored_name_overrides: "recorded" };
+        this.#rootMetadata = { ...observed, stored_name_overrides: "recorded" };
+      }
+      if (javaCard !== undefined) {
+        this.#rootMetadata = await javaCard.observe(coverage, signal);
+        this.#assertOpen(signal);
+        await this.#source.verify();
       }
       options?.onCoverage?.(paths.withLimitations(coverage));
     } finally {
@@ -547,14 +573,83 @@ export class ZipArtifactReader implements ArtifactReader {
     const { output, completion } = extractStream(
       source,
       () => this.#source.verify(),
+      (cause, activeSignal) =>
+        this.#classifyMemberFailure(
+          cause,
+          source.compressionMethod,
+          stored,
+          activeSignal,
+        ),
       signal,
-      stored.manifest,
     );
     this.#streams.set(output, completion);
     output.once("close", () => {
       void completion.then(() => this.#streams.delete(output));
     });
     return Promise.resolve(output);
+  }
+
+  async #classifyMemberFailure(
+    cause: unknown,
+    compressionMethod: number,
+    member: StoredZipMember,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const component = member.javaCardComponent;
+    let recoverableJavaCardComponent = component?.kind;
+    if (
+      component?.kind === "applet" &&
+      cause instanceof Error &&
+      cause.message === ERR_INVALID_CRC32 &&
+      !(await this.#hasListedJavaCardHeader(component.directory, signal))
+    )
+      recoverableJavaCardComponent = undefined;
+    return typedZipFailure(cause, compressionMethod, {
+      manifest: member.manifest,
+      recoverableJavaCardComponent,
+    });
+  }
+
+  async #hasListedJavaCardHeader(
+    directory: string,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    this.#assertOpen(signal);
+    const headers = await (this.#javaCardHeaderIndex ??=
+      this.#readJavaCardHeaderIndex().catch((cause: unknown) => {
+        this.#javaCardHeaderIndex = undefined;
+        throw cause;
+      }));
+    this.#assertOpen(signal);
+    await this.#source.verify();
+    this.#assertOpen(signal);
+    return headers?.has(directory) === true;
+  }
+
+  async #readJavaCardHeaderIndex(): Promise<ReadonlySet<string> | undefined> {
+    const paths = new ZipMemberPaths(this.#memberNames);
+    const headers = new Set<string>();
+    const enumeration = this.#directoryRecords();
+    this.#enumerations.add(enumeration);
+    try {
+      let seen = 0;
+      for await (const { entry, declaredEntries } of enumeration) {
+        this.#assertOpen();
+        if (declaredEntries > this.#memberCount || ++seen > this.#memberCount)
+          return undefined;
+        const member = paths.resolve(entry);
+        if (member?.kind !== "file") continue;
+        const component = parseJavaCardComponentPath(member.path);
+        if (component?.name.toLowerCase() === "header")
+          headers.add(component.directory);
+      }
+      await this.#source.verify();
+      this.#assertOpen();
+      return headers;
+    } finally {
+      this.#enumerations.delete(enumeration);
+      await enumeration.return();
+    }
   }
 
   close(): Promise<void> {
@@ -588,6 +683,7 @@ export class ZipArtifactReader implements ArtifactReader {
     try {
       await this.#source.closeHandle();
       this.#entries.clear();
+      this.#javaCardHeaderIndex = undefined;
     } catch (cause: unknown) {
       failures.push(cause);
     }
@@ -961,8 +1057,8 @@ const ZIP_DEFLATE_METHOD = 8;
 const extractStream = (
   entry: FileEntry,
   verifySource: () => Promise<StableRegularFileDescriptor>,
+  classifyFailure: (cause: unknown, signal: AbortSignal) => Promise<unknown>,
   signal?: AbortSignal,
-  manifest?: ZipJarManifest,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
   output.on("error", () => undefined);
@@ -981,11 +1077,15 @@ const extractStream = (
     listener?.[Symbol.dispose]();
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
-  const fail = (cause: unknown): void => {
-    output.destroy(
-      toError(typedZipFailure(cause, entry.compressionMethod, manifest)),
-    );
+  const destroy = (cause: unknown): void => {
+    output.destroy(toError(cause));
   };
+  let failure: Promise<void> | undefined;
+  const fail = (cause: unknown): Promise<void> =>
+    (failure ??= classifyFailure(cause, controller.signal).then(
+      destroy,
+      destroy,
+    ));
   const writable = new WritableStream<Uint8Array>({
     write: (chunk) => {
       assertArtifactReadActive(signal);
@@ -1052,10 +1152,11 @@ const ZIP_FAILURE_REASONS: ReadonlyMap<string, "malformed" | "unavailable"> =
 const typedZipFailure = (
   cause: unknown,
   compressionMethod?: number,
-  manifest?: ZipJarManifest,
+  crcPolicy?: ZipMemberCrcPolicy,
 ): unknown => {
   if (!(cause instanceof Error) || cause instanceof ArtifactReaderFailure)
     return cause;
+  const manifest = crcPolicy?.manifest;
   if (manifest && cause.message === ERR_INVALID_CRC32) {
     if (manifest.integrity === "fail")
       return malformedArtifact(
@@ -1070,6 +1171,13 @@ const typedZipFailure = (
       { cause },
     );
   }
+  const capComponent = crcPolicy?.recoverableJavaCardComponent;
+  if (capComponent !== undefined && cause.message === ERR_INVALID_CRC32)
+    return new ArtifactEntryContentUnavailable(
+      `Java Card CAP ${capComponent} failed its CRC32 check`,
+      `Java Card CAP ${capComponent} contents are unavailable because its CRC32 did not match.`,
+      { cause },
+    );
   if (
     compressionMethod !== undefined &&
     cause.message === ERR_UNSUPPORTED_COMPRESSION

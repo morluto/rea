@@ -298,19 +298,23 @@ exit 2
 it.each([0, 7])(
   "retains failed-probe cleanup across admission retry and resolves after owner close: exit=%s",
   async (exitCode) => {
+    const root = await createTestTempDirectory("rea-pcap-probe-");
+    const probe = join(
+      root,
+      isWindows ? "tshark-probe.cmd" : "tshark-probe.sh",
+    );
+    await writeFile(
+      probe,
+      isWindows
+        ? `@echo off\r\nif not "%~1"=="--version" exit /b 2\r\necho TShark ^(Wireshark^) 4.6.6\r\nexit /b ${exitCode}\r\n`
+        : `#!/bin/sh\n[ "$1" = "--version" ] || exit 2\nprintf 'TShark (Wireshark) 4.6.6\\n'\nexit ${exitCode}\n`,
+      { mode: 0o755 },
+    );
     let mayClean = false;
     let launches = 0;
+    let probeExitCode: number | null | undefined;
     const launcher: PcapCommandLauncher = async (spawn) => {
-      const launched = await spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: [
-          "-e",
-          `process.stdout.write("TShark (Wireshark) 4.6.6\\n"); process.exitCode = ${exitCode}`,
-        ],
-        windowsVerbatimArguments: false,
-        expectedCommand: process.execPath,
-      });
+      const launched = await spawnOwnedProviderProcess(spawn);
       launches++;
       if (launches !== 1) return launched;
       const cleanup =
@@ -320,14 +324,16 @@ it.each([0, 7])(
         ...launched,
         cleanup: async () => {
           const result = await cleanup();
-          if (!mayClean) throw new Error("injected tool-probe cleanup failure");
+          probeExitCode = launched.process.exitCode;
+          if (!mayClean && result.cleaned)
+            throw new Error("injected tool-probe cleanup failure");
           return result;
         },
       };
     };
     const provider = new PcapProvider({
       environment: {
-        REA_TSHARK_COMMAND: tsharkStub,
+        REA_TSHARK_COMMAND: probe,
         REA_CAPINFOS_COMMAND: capinfosStub,
       },
       launcher,
@@ -342,6 +348,10 @@ it.each([0, 7])(
       input: {},
     });
     if (result.ok) throw new Error("Expected retained tool-probe cleanup");
+    expect(
+      probeExitCode,
+      JSON.stringify(projectAnalysisError(result.error)),
+    ).toBe(exitCode);
     expect(result.error.cleanupIncomplete).toBe(true);
     if (exitCode === 0)
       expect(result.error.diagnostics).toMatchObject({
