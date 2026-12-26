@@ -349,9 +349,16 @@ class ReplyBudgetTest(unittest.TestCase):
             [],
             {},
             0,
+            -1234567890123456789,
+            2**64 - 1,
+            1.2e-23,
             None,
             True,
-            {"field": ["a", "é", "👋", "\n", "\\", '"', "x" * 4097]},
+            False,
+            "",
+            "a" * 4095 + "👋",
+            "a" * 4095 + "👋" + "\x00",
+            {"\x1f": ["é", "\n", "\r", "\\", '"', "\x7f", "\ud800", "x" * 4097]},
         ):
             frame = {"ok": True, "id": 1, "result": value}
             encoded = json.dumps(frame, ensure_ascii=True, separators=(",", ":"))
@@ -363,6 +370,13 @@ class ReplyBudgetTest(unittest.TestCase):
             self.assertGreaterEqual(
                 writer.frames[1]["error"]["details"]["bytes_at_least"], len(encoded)
             )
+
+    def test_nonfinite_numbers_still_fail_before_any_reply_is_written(self):
+        for value in (float("nan"), float("inf"), -float("inf")):
+            writer = Writer()
+            with self.assertRaises(ValueError):
+                bridge.send_reply(writer, {"ok": True, "id": 1, "result": value}, 256)
+            self.assertEqual(writer.frames, [])
 
     def test_collection_stops_before_materializing_every_function_and_allows_retry(self):
         class Inventory:
