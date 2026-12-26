@@ -15,7 +15,10 @@ import {
   peSectionTableExtent,
   readPeSectionHeader,
 } from "../../domain/peSectionHeader.js";
-import { readElfHeaderFacts } from "../../domain/elfFixedHeader.js";
+import {
+  admitElfFixedHeaderFacts,
+  readElfHeaderFacts,
+} from "../../domain/elfFixedHeader.js";
 import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclarations.js";
 import {
   elfSectionHeaderWidth,
@@ -878,6 +881,7 @@ const elfClaims = async (
   if (header === null) return [];
   const format = readElfHeaderFacts(header, fileSize);
   if (!format.ok) return [];
+  if (!admitElfFixedHeaderFacts(format.value, fileSize).ok) return [];
   const { elfClass, byteOrder } = format.value;
   const declarations = readElfRawTableDeclarations(header, format.value);
   if (!declarations.ok) return [];
