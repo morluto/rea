@@ -188,13 +188,16 @@ it("does not mistake an unsupported array extent identifier for the parameter na
   ]);
   expect(row!.coverage).toBe("partial");
 });
-it("reads an entry whose pragma precedes its body", () => {
-  const entry = `.entry k(.param .u32 input) .pragma "nounroll"; { .reg .b32 %r<3>; ret; }`;
+it.each([
+  ["before the body", '.pragma "nounroll"; {'],
+  ["inside the body", '{ .pragma "nounroll";'],
+])("reads a percent-prefixed entry with a pragma %s", (_place, opening) => {
+  const entry = `.entry %k(.param .u32 input) ${opening} .reg .b32 %r<3>; ret; }`;
   const [row] = [...readPtxKernels(entry, "object")];
   expect(row).toMatchObject({
     coverage: "complete",
     kernel: {
-      name: "k",
+      name: "%k",
       parameter_bytes: 4,
       registers: { virtual: [{ type: ".b32", count: 3 }] },
       location: { size: entry.length },
