@@ -1,12 +1,24 @@
 import { expect, it } from "vitest";
 
-import { tlv } from "../../../tests/fixtures/apkSignature/v1SignatureBlock.js";
+import {
+  indefinite,
+  tlv,
+} from "../../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import {
   derDictionary,
   derEntitlements,
   derValue,
 } from "../../../tests/fixtures/provisioningProfile.js";
 import { decodeDerPropertyList } from "./derPropertyList.js";
+
+it("refuses indefinite-length DER dictionaries and entries", () => {
+  const entry = tlv(0x30, derValue("a"), derValue(true));
+  for (const bytes of [
+    indefinite(0xb0, entry),
+    tlv(0xb0, indefinite(0x30, derValue("a"), derValue(true))),
+  ])
+    expect(() => decodeDerPropertyList(bytes)).toThrow(/definite length/u);
+});
 
 it("decodes the value types a DER profile uses", () => {
   expect(

@@ -120,6 +120,15 @@ const entitlements = (node: Asn1BerNode): Record<string, unknown> => {
   return dictionary(body);
 };
 
+const requireDefiniteEncoding = (node: Asn1BerNode): void => {
+  if (node.lengthForm === "indefinite")
+    throw malformed(
+      "DER value uses an indefinite length; DER requires definite lengths",
+      node,
+    );
+  for (const child of node.children) requireDefiniteEncoding(child);
+};
+
 export const decodeDerPropertyList = (
   bytes: Uint8Array,
 ): Record<string, unknown> => {
@@ -128,6 +137,7 @@ export const decodeDerPropertyList = (
     MAX_NODES,
     MAX_DEPTH,
   ).read();
+  requireDefiniteEncoding(root);
   if (root.end !== bytes.length)
     throw malformed(
       `${String(bytes.length - root.end)} byte(s) follow the encoded value`,
