@@ -166,7 +166,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         ...(unprotectedArea?.encryptionTlvs ?? []),
       ]),
     ];
-    const encrypted = header.encryptedFlag || encryptionTlvs.length > 0;
+    const declaresEncryption =
+      header.encryptedFlag || encryptionTlvs.length > 0;
     const declaredDigests = [
       ...(protectedArea?.digests ?? []),
       ...(unprotectedArea?.digests ?? []),
@@ -178,9 +179,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       header,
       protectedBytes,
       declaredDigests,
-      encrypted,
+      declaresEncryption,
       signal,
     );
+    const { encrypted } = digestResults;
 
     const trailingBytes = initial.size - imageEnd;
     let firstNonErased: number | undefined;
@@ -201,7 +203,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const limitations = [...digestResults.limitations];
     if (encrypted)
       limitations.push(
-        "MCUboot image declares payload encryption; payload.bin is marked encrypted, wrapped keys are not exported in metadata, and plaintext TLV hashes are not checked against ciphertext.",
+        "MCUboot image declares payload encryption; payload.bin is marked encrypted, wrapped keys are not exported in metadata, and TLV hashes do not establish the plaintext.",
+      );
+    else if (declaresEncryption)
+      limitations.push(
+        "MCUboot image declares payload encryption, but the stored bytes match its plaintext digest; payload.bin is stored unencrypted, and wrapped keys are not exported in metadata.",
       );
     if (header.compressedFlag)
       limitations.push(
@@ -280,7 +286,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         text: header.version.text,
       },
       pad1: header.pad1,
-      encrypted,
+      encrypted: declaresEncryption,
       compressed: header.compressedFlag,
       encryption_tlvs: encryptionTlvs,
       security_counter:
@@ -322,24 +328,29 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     header: McubootHeaderFields,
     protectedBytes: Buffer,
     declared: readonly McubootDeclaredDigest[],
-    encrypted: boolean,
+    declaresEncryption: boolean,
     signal: AbortSignal | undefined,
   ): Promise<{
     readonly digests: McubootMetadata["digests"];
     readonly limitations: readonly string[];
+    readonly encrypted: boolean;
   }> {
-    if (declared.length === 0) return { digests: [], limitations: [] };
-    if (encrypted)
-      return {
-        digests: declared.map((item) => ({
-          area: item.area,
-          algorithm: item.algorithm,
-          declared: item.declared.toString("hex"),
-          computed: null,
-          status: "encrypted-unverified" as const,
-        })),
-        limitations: [],
-      };
+    const unverified = {
+      digests: declared.map((item) => ({
+        area: item.area,
+        algorithm: item.algorithm,
+        declared: item.declared.toString("hex"),
+        computed: null,
+        status: "encrypted-unverified" as const,
+      })),
+      limitations: [],
+      encrypted: declaresEncryption,
+    };
+    if (
+      declared.length === 0 ||
+      (declaresEncryption && !digestCoversPlaintext(header))
+    )
+      return unverified;
 
     const hashers = new Map<
       "sha256" | "sha384" | "sha512",
@@ -371,6 +382,16 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     for (const [algorithm, hasher] of hashers)
       computedByAlgorithm.set(algorithm, hasher.digest("hex"));
 
+    if (
+      declaresEncryption &&
+      !declared.every(
+        (item) =>
+          computedByAlgorithm.get(item.algorithm) ===
+          item.declared.toString("hex"),
+      )
+    )
+      return unverified;
+
     const limitations: string[] = [];
     const digests: McubootMetadata["digests"] = [];
     for (const item of declared) {
@@ -393,9 +414,15 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         status: valid ? "valid" : "invalid",
       });
     }
-    return { digests, limitations };
+    return { digests, limitations, encrypted: false };
   }
 }
+
+const digestCoversPlaintext = ({
+  flagNames,
+}: Pick<McubootHeaderFields, "flagNames">): boolean =>
+  flagNames.includes("encrypted-aes128") &&
+  !flagNames.includes("encrypted-aes256");
 
 const entryFor = (
   role: McubootEntryMetadata["role"],

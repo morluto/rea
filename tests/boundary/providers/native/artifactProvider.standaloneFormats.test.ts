@@ -667,11 +667,15 @@ it("routes an MCUboot payload to open_binary only when its bytes are readable", 
       ),
     }),
   ]);
-  for (const [file, flags] of [
-    ["zephyr.enc.bin", 0x04],
-    ["zephyr.lzma.bin", 0x0200],
+  for (const [file, fixture] of [
+    ["zephyr.enc.bin", { flags: 0x04, corruptSha256: true }],
+    ["zephyr.lzma.bin", { flags: 0x0200 }],
   ] as const)
-    expect(
-      await inspectBytes(file, buildMcubootImage({ flags })),
-    ).toMatchObject({ format: "mcuboot", probes: [] });
+    expect(await inspectBytes(file, buildMcubootImage(fixture))).toMatchObject({
+      format: "mcuboot",
+      probes: [],
+    });
+  expect(
+    await inspectBytes("zephyr.clear.bin", buildMcubootImage({ flags: 0x04 })),
+  ).toMatchObject({ probes: [{ operation: "open_binary" }] });
 });

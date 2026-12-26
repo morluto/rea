@@ -111,7 +111,7 @@ the TLV area needs.
 
 ## Digest checks, encryption and raw-binary hand-off
 
-For unencrypted images, REA streams `[0 .. ih_hdr_size + ih_img_size)` plus any
+For images that do not declare encryption, REA streams `[0 .. ih_hdr_size + ih_img_size)` plus any
 protected TLV bytes through each declared digest algorithm (`sha256`, `sha384`,
 `sha512`). Under the default `fail` integrity policy, a digest mismatch fails
 inspection and extraction with `reason: "integrity"`. Under
@@ -134,7 +134,7 @@ When `ih_flags` sets `encrypted-aes128` or `encrypted-aes256`, or when either
 TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, `enc-x25519`, or
 `enc-x25519-sha512` record:
 
-- `encrypted` is `true`, and `encryption_tlvs` names the tag kinds without
+- Root `encrypted` is `true`, and `encryption_tlvs` names the tag kinds without
   copying wrapped key bytes into metadata.
 - `digests[].status` is `"encrypted-unverified"` (`computed: null`), because
   MCUboot hashes plaintext while `payload.bin` in an encrypted image holds
@@ -142,10 +142,22 @@ TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, `enc-x25519`, or
 - `payload.bin` is marked `encrypted: true` with `hash_status: "unavailable"`,
   refuses `extract-artifact`, and does not emit an `open_binary` next probe.
 
+An image can declare encryption and still store plaintext.
+`imgtool sign --encrypt KEY --clear` writes such an image, and upstream MCUboot
+leaves one in the primary slot after an encrypted update. When
+`encrypted-aes128` is set without `encrypted-aes256`, REA compares the declared
+digests with the stored bytes. If all of them match, `payload.bin` is a normal member with
+`encrypted: false`, the digests are `"valid"`, and a limitation notes the
+declared encryption. A damaged plaintext payload does not match, so it is
+reported as encrypted.
+
+REA does not make this comparison when `encrypted-aes256` is set. STM32 builds
+of MCUboot use the same bit for OTFDEC images, whose digest covers ciphertext.
+
 Compressed flags (`compressed-lzma1`, `compressed-lzma2`,
 `compressed-arm-thumb`) leave `payload.bin` stored as compressed bytes with an
 explicit limitation. Trailing `0xff` flash padding keeps inventory coverage
-`complete` with a limitation naming the byte count when the image is
+`complete` with a limitation naming the byte count when the payload is stored
 unencrypted and every declared digest is valid. An encrypted payload, or an
 invalid digest recorded under `record-and-continue`, leaves coverage `unknown`
 even when all trailing bytes are `0xff`; `trailing_erased_only` still reports
@@ -160,7 +172,7 @@ option, `imgtool` requires zeros there. Padding that is entirely `0x00` or
 `--erased-val`, adds a limitation with the offset of the first byte that breaks
 the fill and leaves coverage `unknown`.
 
-For an unencrypted, uncompressed image, extract `payload.bin` and pass it to
+For a payload stored unencrypted and uncompressed, extract `payload.bin` and pass it to
 `open_binary` with `format: "raw-binary"` and the target CPU architecture.
 Because `payload.bin` begins after the `ih_hdr_size`-byte MCUboot header, pass
 the slot's post-header load address (or `load_address` when nonzero); for
@@ -174,5 +186,6 @@ flag and version decoding, protected and unprotected TLV parsing (`sha256`,
 `sha384`, `sha512`, `keyhash` + signature pairing, `dependency`, `sec-cnt`,
 `enc-kw` key-byte omission, and 128-record inline bounding), `fail` versus
 `record-and-continue` digest mismatches, encrypted payload extraction refusal,
+plaintext payloads in images that declare encryption,
 header padding fills, `0xff` padding versus non-erased swap trailers, and truncated or malformed
 headers and TLV blocks. Tests use synthetic images.
