@@ -604,7 +604,8 @@ it("keeps a frame without imageOffset unjoined", async () => {
 it("uses the selected join budget even when report and join paths are identical", async () => {
   const root = await createTestTempDirectory("rea-ips-same-path-");
   const path = join(root, "report.ips");
-  await writeFile(path, appleIpsBytes());
+  const bytes = appleIpsBytes();
+  await writeFile(path, bytes);
   const service = closedAfterTest(createAppleIpsService());
   const result = await service.inspect({
     path,
@@ -617,7 +618,12 @@ it("uses the selected join budget even when report and join paths are identical"
     code: "resource_constraint",
     details: {
       partial_observation: { artifact: { path } },
-      reported_limits: { max_join_bytes: 2, selected_input: "join_path" },
+      reported_limits: {
+        max_join_bytes: 2,
+        selected_input: "join_path",
+        observed_file_bytes: bytes.length,
+      },
+      limit: { parameter: "max_join_bytes", required_value: bytes.length },
     },
   });
   expect(JSON.stringify(failure)).toContain("max_join_bytes");

@@ -52,11 +52,13 @@ export const decodeHarCapture = (
     negativeTimings,
     unavailableTimings,
     reqableOmissions,
+    failedRequests,
   } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
   const unavailableTimingEntries = new Set(unavailableTimings?.entries);
   const reqableOmissionEntries = new Set(reqableOmissions?.entries);
+  const failedRequestEntries = new Set(failedRequests?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -139,6 +141,11 @@ export const decodeHarCapture = (
         reqableOmissionEntries.has(ordinal)
           ? [
               `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
+            ]
+          : []),
+        ...(failedRequests !== undefined && failedRequestEntries.has(ordinal)
+          ? [
+              `This capture declares ${failedRequests.producer} and reports response.status 0 with an empty response.content, which its HAR writer emits when it has no response to record, such as after a refused connection. The recorded values are retained; only the validation copy fills in the missing size and media type. The entry records no response. Producer declarations are not authenticated.`,
             ]
           : []),
         ...(unmeasuredTimings !== null && unmeasuredTimingEntries.has(ordinal)
