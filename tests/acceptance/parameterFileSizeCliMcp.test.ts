@@ -1,0 +1,90 @@
+import { truncate, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect } from "vitest";
+import { MAX_INSPECT_WINDOWS_SHORTCUT_FILE_BYTES } from "../../src/domain/native/windowsShortcut.js";
+import { PYTHON_PYC_READ_BUDGETS } from "../../src/domain/python/pythonPyc.js";
+import { pythonPycFixture } from "../../src/python/PythonPyc.fixture.js";
+import { windowsShortcutBytes } from "../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { cliTest } from "../support/cli/cliFixture.js";
+
+cliTest.for([
+  {
+    operation: "inspect_windows_shortcut",
+    filename: "sample.lnk",
+    create: () => windowsShortcutBytes(),
+    maximum: MAX_INSPECT_WINDOWS_SHORTCUT_FILE_BYTES,
+  },
+  {
+    operation: "inspect_python_pyc",
+    filename: "sample.pyc",
+    create: () => pythonPycFixture(),
+    maximum: PYTHON_PYC_READ_BUDGETS.max_file_bytes.maximum,
+  },
+] as const)(
+  "$operation distinguishes exact file retries from inputs beyond the parameter range",
+  async ({ operation, filename, create, maximum }, { cli }) => {
+    const path = join(
+      await createTestTempDirectory("rea-file-size-"),
+      filename,
+    );
+    const bytes = create();
+    await writeFile(path, bytes);
+    const call = await cli.sharedMcpCall!();
+    const inspect = async (limit: number) => {
+      const result = await cli.run({
+        arguments: [
+          operation.replaceAll("_", "-"),
+          path,
+          "--max-file-bytes",
+          String(limit),
+          "--json",
+        ],
+      });
+      const reply = await call(operation, { path, max_file_bytes: limit });
+      return { result, reply };
+    };
+    const refused = async (limit: number, size: number) => {
+      const { result, reply } = await inspect(limit);
+      expect(result.exitCode).toBe(1);
+      const errors = [result.json, parseMcpToolError(reply).error];
+      for (const error of errors)
+        expect(error).toMatchObject({
+          code: "resource_constraint",
+          details: {
+            operation,
+            resource: "file-size",
+            reported_limits: {
+              max_file_bytes: limit,
+              observed_file_bytes: size,
+            },
+          },
+        });
+      return errors;
+    };
+
+    const selected = bytes.length - 1;
+    for (const error of await refused(selected, bytes.length))
+      expect(error).toMatchObject({
+        details: {
+          limit: { parameter: "max_file_bytes", required_value: bytes.length },
+          refusal: { kind: "adjustable_budget", required_value: bytes.length },
+        },
+      });
+
+    const { result, reply } = await inspect(bytes.length);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(reply.isError).not.toBe(true);
+
+    await truncate(path, maximum + 1);
+    for (const error of await refused(selected, maximum + 1)) {
+      expect(error).not.toHaveProperty("details.limit");
+      expect(error).toMatchObject({
+        details: {
+          refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+        },
+      });
+    }
+  },
+);

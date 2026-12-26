@@ -257,6 +257,7 @@ const relativeInspectionPaths = [
   ["inspect_native_initializers", "program"],
   ["inspect_nuget_nupkg", "pkg.nupkg"],
   ["inspect_provisioning_profile", "app.mobileprovision"],
+  ["inspect_privacy_manifests", "App.ipa"],
   ["inspect_python_wheel", "pkg.whl"],
   ["inspect_pe_certificates", "signed.exe"],
   ["inspect_pe_imports", "app.exe"],
