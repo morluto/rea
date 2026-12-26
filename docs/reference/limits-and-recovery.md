@@ -1055,6 +1055,16 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
+If a refusal includes `details.reader_limit`, check `can_increase` before
+retrying. A `required_value` is the known requirement for this limit.
+A `lower_bound` is the minimum observed so far, and a later read can require
+more. If neither is available, the requirement is unknown. For example,
+to pass `artifact_limits.expanded_bytes` of 25, use
+`--artifact-limits '{"expanded_bytes":25}'` in the CLI or
+`"artifact_limits":{"expanded_bytes":25}` in the MCP arguments.
+Keep the complete input. Changing the output page size does not raise a
+reader limit.
+
 `inspect_artifact` and `extract_artifact` accept per-format controls in
 `artifact_limits`. For the complete list of groups and keys, check the
 advertised input schema or the
