@@ -76,8 +76,7 @@ export const hasAndroidSuperGeometry = (
 const LEGACY_HEADER_BYTES = 128;
 const EXPANDED_HEADER_BYTES = 256;
 const HEADER_RESERVED_OFFSET = LEGACY_HEADER_BYTES + 4;
-// LpMetadataHeader.flags bit 0 marks a Virtual A/B device; later bits are undefined.
-const KNOWN_HEADER_FLAGS = 0x1;
+const VIRTUAL_AB_HEADER_FLAG = 0x1;
 const SHA256_BYTES = 32;
 
 type ReadRange = (offset: number, length: number) => Promise<Buffer>;
@@ -315,7 +314,8 @@ const readCopy = async (
           "metadata header reserved bytes",
         )
       : undefined;
-  const unknownFlags = flags === null ? 0 : (flags & ~KNOWN_HEADER_FLAGS) >>> 0;
+  const unknownFlags =
+    flags === null ? 0 : (flags & ~VIRTUAL_AB_HEADER_FLAG) >>> 0;
   return {
     copy,
     reserved,
