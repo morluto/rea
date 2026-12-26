@@ -783,6 +783,13 @@ const parseConfig = (
     "rootfs is not a JSON object; its diff IDs are not modeled",
     defects,
   );
+  const rootfsType = rootfs.type;
+  const rootfsLayers =
+    rootfsType === undefined || rootfsType === null || rootfsType === "layers";
+  if (!rootfsLayers)
+    defects.push(
+      `rootfs.type ${describeJsonValue(rootfsType)} is not "layers"; its diff IDs are not modeled`,
+    );
   const configField = <Field>(
     key: string,
     alternate: string,
@@ -820,7 +827,7 @@ const parseConfig = (
       volumes: configField("Volumes", "volumes", configKeys),
       labels: labelsField(config.Labels ?? config.labels, defects, charge),
       stop_signal: configField("StopSignal", "stopSignal", stringField),
-      rootfs_diff_ids: diffIdsOf(rootfs, defects, charge),
+      rootfs_diff_ids: diffIdsOf(rootfsLayers ? rootfs : {}, defects, charge),
       history: historyOf(value.history, defects, charge),
     },
     defects,

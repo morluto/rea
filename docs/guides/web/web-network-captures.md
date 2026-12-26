@@ -212,6 +212,16 @@ changes apply only to the validation copy, and the record's `limitations` say
 which values can be unknown. Other missing or malformed fields remain validation
 failures.
 
+Exports from Proxyman 2.5.3, 4.14.0 and 6.7.0 report `-1` for `timings.send`,
+`timings.wait` and `timings.receive`, and can report `serverIPAddress` as `""`.
+HAR allows `-1` only for the optional timings. REA accepts both from these
+observed versions. The reported values stay as recorded, the changes apply only
+to the validation copy, and the record's `limitations` say that the times or
+the server address are unknown. In the observed exports `timings.connect` is
+always `1`, and `time` can be `0` for a request that received a body, so do not
+read either value as a measured duration. Other negative times, other versions
+and other producers stay validation failures.
+
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
 

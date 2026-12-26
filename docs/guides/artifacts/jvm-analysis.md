@@ -19,6 +19,39 @@ can also contain `.dex` entries. The manifest flags those entries as outside
 the Java view. An archive with `.dex` entries and no direct `.class` entry
 requires a different selection or the Android workflow.
 
+## Check original debug metadata
+
+Use `inspect-jvm-debug-metadata` in the CLI or `inspect_jvm_debug_metadata` in
+MCP to check whether a class carries compiler-emitted line and local-variable
+tables before attaching a debugger. The command works without Java or Vineflower.
+
+```sh
+rea inspect-jvm-debug-metadata /work/Example.class --json
+rea inspect-jvm-debug-metadata /work/application.jar \
+  --jar-class '{"internal_name":"example/Worker","java_release":17}' --json
+```
+
+In MCP, pass the same `path` and, for a JAR, the `jar_class` object. A Java
+release selects the effective class according to the JAR manifest and stored
+member names. The report carries both the archive digest and the selected
+member's exact stored path, release, size, and digest. Release 8 identifies
+the base member. JAR validation follows REA's shared ZIP reader and rejects
+an incomplete directory or an ambiguous effective entry.
+
+Use `method_name` and `descriptor` to select an overload. A line number table
+can map one bytecode position to several lines. Local rows identify a slot and
+a half-open bytecode range, so two variables can use the same slot. Follow
+`next_method_offset` and each table's `next_row_offset` to continue. For a
+table page, filter to its method and pass the next offset as `row_offset`.
+If `report_budget_exhausted` is true and a table returns no rows, retry its
+current `row_offset` with an exact method name and descriptor,
+`method_limit: 1`, and `row_limit: 1`.
+
+`SourceFile` is the raw compiler declaration. It cannot identify a matching
+source file on disk by itself. `source_debug_extension` includes the payload
+digest and a page of its original bytes in hexadecimal. Pass its `next_offset`
+as `extension_offset` for more bytes. Treat the payload as opaque.
+
 ## Configure the launcher
 
 | Selection           | Value                                                                                                                                                 |
