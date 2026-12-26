@@ -28,7 +28,7 @@ import {
   artifactReaderLimitFailure,
   type ArtifactEntry,
 } from "../resources/index.js";
-import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { artifactSegmentSource } from "./ArtifactSegmentStream.js";
 import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
@@ -133,6 +133,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
         maxParts: this.limits.path_parts,
         maxNodes: this.limits.path_nodes,
       });
+      const expansion = new StoredArtifactExpansion();
       const pathBytes = new Budget(this.limits.path_bytes);
       const parsed = vpkEntries(tree, header, (bytes) => {
         pathBytes.charge(bytes, () =>
@@ -140,7 +141,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
             "artifact_limits.vpk.path_bytes",
             this.limits.path_bytes,
             "bytes",
-            pathBytes.used + bytes,
+            { lowerBound: pathBytes.used + bytes },
             "memory",
           ),
         );
@@ -160,7 +161,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
               "artifact_limits.vpk.entry_count",
               this.limits.entry_count,
               "count",
-              entries.length + 1,
+              { lowerBound: entries.length + 1 },
               "memory",
             );
           paths.reservePath(next.value.path);
@@ -172,18 +173,19 @@ export class VpkArtifactReader extends PositionalArtifactReader<
             archiveEntries += 1;
             archives.add(metadata.archive_index);
           }
-          entries.push(this.#entry(next.value, header, fileSize));
+          const entry = this.#entry(next.value, header, fileSize);
+          if (!this.#unavailable.has(entry.adapterKey))
+            expansion.add(entry.declaredSize);
+          entries.push(entry);
         }
         treeEnd = next.value;
       } catch (cause: unknown) {
         terminalFailure = treeStop(cause, signal);
       }
-      admitRepeatedStoredRanges(
-        entries,
-        (entry) =>
-          this.#unavailable.has(entry.adapterKey) ? null : entry.declaredSize,
+      expansion.admit(
         fileSize,
         this.expandedBytes,
+        terminalFailure === undefined ? "complete" : "partial",
       );
       const limitations = [
         vpkSizeLimitation(header, fileSize),

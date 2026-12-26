@@ -15,6 +15,7 @@ import {
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { DEFAULT_VPK_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { VPK_FIXTURE_ENTRIES, vpk } from "../domain/vpk.fixture.js";
+import { ArtifactReaderFailure } from "../resources/index.js";
 import { VpkArtifactReader } from "./VpkArtifactReader.js";
 
 const LOCAL = VPK_FIXTURE_ENTRIES.filter(
@@ -348,45 +349,32 @@ describe("VPK reader", () => {
   });
 
   it.each([
-    [
-      { ...DEFAULT_VPK_READER_LIMITS, tree_bytes: 16 },
-      undefined,
-      "artifact_limits.vpk.tree_bytes",
-    ],
-    [
-      { ...DEFAULT_VPK_READER_LIMITS, entry_count: 2 },
-      undefined,
-      "artifact_limits.vpk.entry_count",
-    ],
-    [
-      { ...DEFAULT_VPK_READER_LIMITS, path_bytes: 30 },
-      undefined,
-      "artifact_limits.vpk.path_bytes",
-    ],
-    [
-      { ...DEFAULT_VPK_READER_LIMITS, path_parts: 2 },
-      undefined,
-      "artifact_limits.vpk.path_parts",
-    ],
-    [
-      { ...DEFAULT_VPK_READER_LIMITS, path_nodes: 2 },
-      undefined,
-      "artifact_limits.vpk.path_nodes",
-    ],
-    [DEFAULT_VPK_READER_LIMITS, 8, "artifact_limits.expanded_bytes"],
+    [{ tree_bytes: 16 }, undefined, "vpk.tree_bytes", { required_value: 219 }],
+    [{ entry_count: 2 }, undefined, "vpk.entry_count", { lower_bound: 3 }],
+    [{ path_bytes: 30 }, undefined, "vpk.path_bytes", { lower_bound: 42 }],
+    [{ path_parts: 2 }, undefined, "vpk.path_parts", {}],
+    [{ path_nodes: 2 }, undefined, "vpk.path_nodes", {}],
+    [{}, 8, "expanded_bytes", { required_value: 44 }],
+    [{ entry_count: 2 }, 8, "expanded_bytes", { lower_bound: 31 }],
   ] as const)(
-    "names the limit that refused the package",
-    async (limits, expanded, parameter) => {
-      await expect(
-        readArtifactEntries(
-          new VpkArtifactReader(
-            await write(vpk()),
-            undefined,
-            limits,
-            expanded,
-          ),
+    "names the limit that refused the package and what it needs: %j",
+    async (limits, expanded, parameter, requirement) => {
+      const failure = await readArtifactEntries(
+        new VpkArtifactReader(
+          await write(vpk()),
+          undefined,
+          { ...DEFAULT_VPK_READER_LIMITS, ...limits },
+          expanded,
         ),
-      ).rejects.toMatchObject({ reason: "limit", readerLimit: { parameter } });
+      ).catch((cause: unknown) => cause);
+      if (!(failure instanceof ArtifactReaderFailure)) throw failure;
+      expect(failure.reason).toBe("limit");
+      const { readerLimit } = failure;
+      expect(readerLimit?.parameter).toBe(`artifact_limits.${parameter}`);
+      expect({
+        required_value: readerLimit?.required_value,
+        lower_bound: readerLimit?.lower_bound,
+      }).toEqual(requirement);
     },
   );
 });

@@ -20,13 +20,14 @@ export const chargeStreamedExpansion = (
 };
 
 export const admitArtifactExpansion = (
-  declared: number | bigint,
+  declared: number | bigint | { readonly lowerBound: bigint },
   encodedBytes: number,
   expandedBytes: number | undefined,
   boundary: "memory" | "capacity" = "capacity",
 ): number => {
   const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  if (declared > budget)
+  const bytes = typeof declared === "object" ? declared.lowerBound : declared;
+  if (bytes > budget)
     throw artifactReaderLimitFailure(
       "artifact_limits.expanded_bytes",
       budget,
@@ -44,9 +45,13 @@ export class StoredArtifactExpansion {
     if (size !== null) this.#bytes += BigInt(size);
   }
 
-  admit(encodedBytes: number, expandedBytes: number | undefined) {
+  admit(
+    encodedBytes: number,
+    expandedBytes: number | undefined,
+    listing: "complete" | "partial" = "complete",
+  ) {
     const budget = admitArtifactExpansion(
-      this.#bytes,
+      listing === "complete" ? this.#bytes : { lowerBound: this.#bytes },
       encodedBytes,
       expandedBytes,
     );

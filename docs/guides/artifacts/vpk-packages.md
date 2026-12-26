@@ -45,6 +45,9 @@ repeats it, so a small tree can expand to far more path text.
 `artifact_limits.vpk.path_nodes` (default 250000) bounds the distinct files and
 directories in the package's path tree.
 Members stored in this file count toward `artifact_limits.expanded_bytes`.
+A refusal reports the total as `reader_limit.required_value`. If the read stopped
+partway through the tree, `reader_limit.lower_bound` counts only the members
+before that point.
 
 ## Limitations
 
