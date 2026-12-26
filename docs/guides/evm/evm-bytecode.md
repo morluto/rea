@@ -209,7 +209,8 @@ rea inspect-evm-instructions ./runtime.hex hex cancun --json
 ```
 
 `fork` is required, because opcodes differ between forks. Choose `paris`,
-`shanghai` or `cancun`, or `unknown` when the fork is not established.
+`shanghai`, `cancun` or `prague`, or `unknown` when the fork is not established.
+Prague has the same opcodes as Cancun.
 
 - An opcode the selected fork does not have is `undefined` and ends its block.
   When a later supported fork adds it, `introduced_in` names that fork: `PUSH0`
@@ -227,7 +228,9 @@ rea inspect-evm-instructions ./runtime.hex hex cancun --json
 The sweep is linear, so trailing data such as compiler metadata is listed as
 instructions too. Neither a listed block nor a known edge shows that code is
 reachable. EOF (`EF00`) containers return `unsupported_target`. L2 opcode sets
-and forks after Cancun are not covered.
+and forks after Prague are not covered, so Osaka's `CLZ` (`0x1e`) is listed as
+`undefined`. An EIP-7702 delegation (`EF0100` and an address) is not code, but it
+is decoded as if it were.
 
 `max_file_bytes` defaults to 256 KiB, because decoded output is far larger than
 the bytecode. Results over the
@@ -332,7 +335,7 @@ timings. No contract is executed. This lane does not establish the complete
 Linux EVM provider's CLI/MCP, resource-limit or cleanup behavior.
 
 `npm run verify:evm:instructions` uses the same solc module for the instruction
-decoder. It compiles owned contracts for Paris, Shanghai and Cancun with
+decoder. It compiles owned contracts for Paris, Shanghai, Cancun and Prague with
 unoptimized, optimized and viaIR settings, then compares REA's instructions and
 block starts with the compiler's own opcode listing and function entry points.
 

@@ -78,6 +78,20 @@ describe("EVM disassembly", () => {
     });
   });
 
+  it("decodes every byte for Prague as it does for Cancun", () => {
+    const hex = Array.from({ length: 256 }, (_, byte) =>
+      byte.toString(16).padStart(2, "0"),
+    );
+    for (const byte of hex)
+      expect(decode(`${byte}00`, "prague")).toEqual(
+        decode(`${byte}00`, "cancun"),
+      );
+    expect(decode("1e00", "prague").instructions).toMatchObject([
+      { mnemonic: null, status: "undefined" },
+      { mnemonic: "STOP" },
+    ]);
+  });
+
   it("does not call an unassigned opcode settled when the fork is unknown", () => {
     expect(decode("1e00", "unknown")).toMatchObject({
       instructions: [{ mnemonic: null, status: "undefined" }, {}],

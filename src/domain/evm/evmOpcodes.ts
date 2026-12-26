@@ -1,4 +1,4 @@
-export const EVM_FORKS = ["paris", "shanghai", "cancun"] as const;
+export const EVM_FORKS = ["paris", "shanghai", "cancun", "prague"] as const;
 export type EvmFork = (typeof EVM_FORKS)[number];
 
 const numbered = (base: number, prefix: string, first: number, last: number) =>
