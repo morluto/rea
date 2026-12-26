@@ -2,7 +2,6 @@ import {
   DEFAULT_CPIO_READER_LIMITS,
   type CpioReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { ArtifactTraversalOmissionKind } from "../domain/artifactGraph.js";
 import { Budget } from "../domain/budget.js";
 import {
@@ -26,6 +25,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
+  createArtifactExpansionBudget,
   redundantSegmentsLimitation,
   malformedArtifact,
   normalizeArtifactPath,
@@ -153,8 +153,9 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     const limitations: string[] = [];
     const variants = new Set<CpioVariant>();
     const retained = new Budget(this.limits.metadata_bytes);
-    const expanded = new Budget(
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
+    const expanded = createArtifactExpansionBudget(
+      fileSize,
+      this.expandedBytes,
     );
     let terminalFailure: ArtifactReaderFailure | undefined;
     let endState = "eof" as CpioMetadata["end_state"];
