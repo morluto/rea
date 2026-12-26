@@ -4,6 +4,8 @@
 
 - Report newer Android sparse minor versions as unknown inventory coverage while keeping the decoded fields and expanded image readable. [#25009](https://github.com/morluto/rea/pull/25009). Thanks @XiaoBinGan.
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
+- Identify Maven POM and OpenAPI JSON files by content in `inspect-artifact` and suggest the matching reader, even when the files have been renamed.
+
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
 
 - Validate shared command examples only when requested and reuse the result for later tool listings. [#15080](https://github.com/morluto/rea/issues/15080).
