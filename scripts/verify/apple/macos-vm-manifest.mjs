@@ -1,15 +1,32 @@
-export const GUEST_MANIFEST_SCRIPT = String.raw`
+export const GUEST_SCRIPT_PRELUDE = String.raw`
 set -eu
 setopt pipefail
 tab=$'\t'
 fail() { print -u2 -r -- "$1"; exit 1; }
 row() { print -r -- "$1$tab$2"; }
 rows() { /usr/bin/awk -v k="$1" -v t="$tab" '{ print k t $0 }'; }
+`;
 
-row collected_at "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
-row product_version "$(/usr/bin/sw_vers -productVersion)"
-row build_version "$(/usr/bin/sw_vers -buildVersion)"
-row arch "$(/usr/bin/uname -m)"
+export const APPLE_ID_ACCOUNTS_SCRIPT = String.raw`
+plist=$(/usr/bin/defaults export MobileMeAccounts -) || fail "cannot export Apple ID accounts"
+accounts=$(print -r -- "$plist" | /usr/bin/plutil -extract Accounts raw -expect array -o - - 2>&1) || {
+  case $accounts in
+    *"No value at that key path"*) accounts=0 ;;
+    *) fail "cannot read Apple ID accounts: $accounts" ;;
+  esac
+}
+row apple_id_accounts "$accounts"
+`;
+
+export const GUEST_MANIFEST_SCRIPT = String.raw`${GUEST_SCRIPT_PRELUDE}
+collected_at=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)
+row collected_at "$collected_at"
+product_version=$(/usr/bin/sw_vers -productVersion)
+row product_version "$product_version"
+build_version=$(/usr/bin/sw_vers -buildVersion)
+row build_version "$build_version"
+arch=$(/usr/bin/uname -m)
+row arch "$arch"
 
 agent=$(command -v tart-guest-agent || print /opt/homebrew/bin/tart-guest-agent)
 version=$("$agent" --version)
@@ -24,14 +41,7 @@ case $membership in
   *) fail "cannot determine admin membership: $membership" ;;
 esac
 
-accounts=$(/usr/bin/defaults export MobileMeAccounts - | /usr/bin/plutil -extract Accounts raw -o - - 2>&1) || {
-  case $accounts in
-    *"No value at that key path"*) accounts=0 ;;
-    *) fail "cannot read Apple ID accounts: $accounts" ;;
-  esac
-}
-row apple_id_accounts "$accounts"
-
+${APPLE_ID_ACCOUNTS_SCRIPT}
 tcc() {
   local out
   out=$(/usr/bin/sqlite3 -readonly -separator "$tab" "$2" 'select service, client, auth_value from access order by service, client, auth_value') || fail "cannot read $2; the Tart guest agent needs Full Disk Access"

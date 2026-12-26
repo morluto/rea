@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 import {
+  APPLE_ID_ACCOUNTS_SCRIPT,
+  GUEST_SCRIPT_PRELUDE,
   assertIsolation,
   comparableManifest,
   manifestDifferences,
@@ -140,3 +143,47 @@ test("rejects admin users, Apple IDs and virtiofs mounts", () => {
     /virtiofs/,
   );
 });
+
+test(
+  "counts Apple ID accounts only from a successful, well-typed export",
+  { skip: process.platform !== "darwin" && "requires macOS plutil and zsh" },
+  () => {
+    const exporter = "/usr/bin/defaults export MobileMeAccounts -";
+    assert.ok(APPLE_ID_ACCOUNTS_SCRIPT.includes(exporter));
+    const script =
+      GUEST_SCRIPT_PRELUDE +
+      APPLE_ID_ACCOUNTS_SCRIPT.replace(
+        exporter,
+        `/bin/sh -c 'printf %s "$PLIST"; exit "$EXPORT_STATUS"'`,
+      );
+    const collect = (body, status = 0) =>
+      spawnSync("/bin/zsh", ["-c", script], {
+        encoding: "utf8",
+        env: {
+          PLIST: `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${body}</dict></plist>`,
+          EXPORT_STATUS: String(status),
+        },
+      });
+    for (const [body, count] of [
+      ["", 0],
+      ["<key>Accounts</key><array/>", 0],
+      ["<key>Accounts</key><array><dict/></array>", 1],
+    ]) {
+      const result = collect(body);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, `apple_id_accounts\t${count}\n`);
+    }
+    for (const value of [
+      "<string>x</string>",
+      "<dict/>",
+      "<integer>0</integer>",
+    ]) {
+      const result = collect(`<key>Accounts</key>${value}`);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /cannot read Apple ID accounts/u);
+    }
+    const failed = collect("", 17);
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /cannot export Apple ID accounts/u);
+  },
+);
