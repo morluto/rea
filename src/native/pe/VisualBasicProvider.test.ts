@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { inspectVisualBasicInputSchema } from "../../domain/native/visualBasic.js";
+import { artifactRangeReads } from "../../../tests/fixtures/artifactRangeReads.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   VB_FIXTURE_IMAGE_BASE,
@@ -697,6 +698,38 @@ describe("failures", () => {
     const result = await inspect(Buffer.from("not an executable"));
     if (result.ok) throw new Error("Expected a target failure");
     expect(result.error._tag).toBe("AnalysisTargetFailureError");
+  });
+
+  it("reports a short read of any structure as an integrity failure", async () => {
+    const root = await createTestTempDirectory("rea-visual-basic-short-read-");
+    const path = join(root, "sample.exe");
+    await writeFile(path, visualBasicFixture({ pcode: true }).bytes);
+    const read = async (shortAt?: number) => {
+      const fault = artifactRangeReads(shortAt);
+      const provider = new VisualBasicProvider(fault);
+      try {
+        const result = await provider.inspect(
+          inspectVisualBasicInputSchema.parse({ path }),
+        );
+        return { fault, result };
+      } finally {
+        await provider.close();
+      }
+    };
+    const complete = await read();
+    if (!complete.result.ok) throw complete.result.error;
+    expect(complete.result.value.coverage.status).toBe("complete");
+    expect(complete.fault.reads.length).toBeGreaterThan(0);
+    for (const [shortAt, { offset }] of complete.fault.reads.entries()) {
+      const { fault, result } = await read(shortAt);
+      if (result.ok)
+        throw new Error(`Expected a read-coverage failure at ${offset}`);
+      expect(result.error.cause, `offset ${offset}`).toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+      expect(fault.handles.map((file) => file.fd)).toEqual([-1]);
+    }
   });
 
   it("stops when cancelled", async () => {

@@ -3,6 +3,7 @@ import {
   PE_FILE_CEILING_BYTES,
 } from "../../domain/artifactReadBudget.js";
 import {
+  admittedByteSource,
   artifactFileCeilingConstraint,
   artifactFilePrimaryFacts,
   artifactParseFailure,
@@ -11,6 +12,7 @@ import {
   ArtifactResourceScope,
   closeArtifactScope,
   projectStableArtifactFailure,
+  type StableArtifactFileSystem,
   withStableArtifactHandle,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -108,6 +110,11 @@ type Miss = Pick<VisualBasicIssue, "reason" | "message">;
 export class VisualBasicProvider {
   readonly identity = VISUAL_BASIC_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
+  readonly #fileSystem: StableArtifactFileSystem | undefined;
+
+  constructor(options?: { readonly fileSystem?: StableArtifactFileSystem }) {
+    this.#fileSystem = options?.fileSystem;
+  }
 
   close(): Promise<void> {
     return closeArtifactScope(
@@ -136,6 +143,9 @@ export class VisualBasicProvider {
               retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
               signal: options?.signal,
               resourceScope: this.#resources,
+              ...(this.#fileSystem === undefined
+                ? {}
+                : { fileSystem: this.#fileSystem }),
               onIdentity: (identity) => {
                 observed = identity;
               },
@@ -146,7 +156,7 @@ export class VisualBasicProvider {
             async (handle) => {
               try {
                 const report = await inspectImage(
-                  handle,
+                  admittedByteSource("Visual Basic", handle),
                   {
                     path: input.path,
                     sha256: handle.sha256,
