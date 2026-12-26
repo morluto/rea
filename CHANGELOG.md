@@ -1566,6 +1566,8 @@
 
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
+- Report undefined UF2 flag bits as unknown coverage and keep readable payloads. [#24056](https://github.com/morluto/rea/pull/24056). Thanks @vishvesprabakar.
+
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
 
 - Report in setup and doctor when `gemini mcp disable` has turned REA off in Gemini CLI, and name the command that turns it back on. Thanks @mvanhorn.

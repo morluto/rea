@@ -173,6 +173,11 @@ overlaps the reserved 24-byte MD5 metadata and is excluded as invalid. A block
 excluded as invalid is not counted in `md5_block_count` or
 `extension_tag_block_count`; those count only blocks that pass framing.
 
+If a block passes framing but sets an undefined flag bit, REA reports unknown
+coverage. The limitation gives the number of affected blocks, the combined mask
+of undefined bits, and the first affected block and byte offset. Payloads that
+otherwise qualify for a region stay readable.
+
 The MD5 structure is not checked because it is not a checksum of the block's
 bytes in the file. It names a region of device flash, usually aligned to erase
 pages, whose MD5 a flashing tool compares to skip writing. Producers also
