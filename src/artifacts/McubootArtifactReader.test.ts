@@ -13,7 +13,10 @@ import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { MCUBOOT_INLINE_TLV_LIMIT } from "../domain/firmware/mcuboot.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
-import { buildMcubootImage } from "../domain/firmware/mcuboot.fixture.js";
+import {
+  buildMcubootImage,
+  type McubootImageFixture,
+} from "../domain/firmware/mcuboot.fixture.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -240,6 +243,7 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
   );
   const encryptedImage = buildMcubootImage({
     flags: 0x04, // IH_F_ENCRYPTED_AES128
+    corruptSha256: true,
     unprotectedTlvs: [{ type: 0x31, value: wrappedKey }],
   });
   const path = await writeMcuboot("encrypted.bin", encryptedImage);
@@ -289,6 +293,89 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
       resourceScope,
     }),
   ).rejects.toThrow(/encrypted/iu);
+});
+
+it.each([
+  { name: "a flag and a key", flags: 0x04, keyed: true, tlvs: ["enc-kw"] },
+  { name: "only a flag", flags: 0x04, keyed: false, tlvs: [] },
+])(
+  "extracts a plaintext payload whose image declares encryption with $name",
+  async ({ flags, keyed, tlvs }) => {
+    const payload = Buffer.from("plaintext firmware");
+    const wrappedKey = Buffer.alloc(24, 0xa5);
+    const path = await writeMcuboot(
+      "clear.bin",
+      buildMcubootImage({
+        flags,
+        payload,
+        unprotectedTlvs: keyed ? [{ type: 0x31, value: wrappedKey }] : [],
+      }),
+    );
+
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("complete");
+    expect(JSON.stringify(snapshot)).not.toContain(wrappedKey.toString("hex"));
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "payload.bin"),
+    ).toMatchObject({ encrypted: false, hash_status: "verified" });
+
+    const reader = new McubootArtifactReader(path);
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(coverage).toEqual([
+        {
+          status: "complete",
+          limitations: [
+            expect.stringContaining("payload.bin is stored unencrypted"),
+          ],
+        },
+      ]);
+      expect(reader.formatMetadata()).toMatchObject({
+        encrypted: true,
+        encryption_tlvs: tlvs,
+        digests: [{ algorithm: "sha256", status: "valid" }],
+      });
+      const stored = await buffer(await reader.open(entries[0]!));
+      expect(stored.equals(payload)).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it.each<{ name: string; image: McubootImageFixture }>([
+  { name: "no digest", image: { flags: 0x04, includeSha256: false } },
+  {
+    name: "a second digest that does not match",
+    image: {
+      flags: 0x04,
+      unprotectedTlvs: [{ type: 0x12, value: Buffer.alloc(64) }],
+    },
+  },
+  { name: "the flag that STM32 uses for OTFDEC", image: { flags: 0x08 } },
+  { name: "both encryption flags", image: { flags: 0x0c } },
+  {
+    name: "a key without a flag",
+    image: { unprotectedTlvs: [{ type: 0x31, value: Buffer.alloc(24) }] },
+  },
+])("keeps a payload encrypted with $name", async ({ image }) => {
+  const path = await writeMcuboot("encrypted.bin", buildMcubootImage(image));
+  const { coverage, occurrences } = await scanCanonicalArtifactInventory(path);
+  expect(coverage.status).toBe("unknown");
+  expect(
+    occurrences.find((row) => row.logical_path === "payload.bin"),
+  ).toMatchObject({ encrypted: true, hash_status: "unavailable" });
+  const reader = new McubootArtifactReader(path);
+  try {
+    await collectEntriesWithCoverage(reader);
+    for (const digest of reader.formatMetadata()!.digests)
+      expect(digest).toMatchObject({
+        status: "encrypted-unverified",
+        computed: null,
+      });
+  } finally {
+    await reader.close();
+  }
 });
 
 it("lists a pure Ed25519 signature once and keeps its sig-pure flag as a TLV record", async () => {

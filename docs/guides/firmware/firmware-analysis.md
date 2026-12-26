@@ -796,4 +796,5 @@ address, flags, version, security counter, image dependencies, inline TLV
 summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
-permitting extraction. See [MCUboot images](mcuboot-images.md).
+permitting extraction. An image that declares encryption but stores plaintext
+can be extracted. See [MCUboot images](mcuboot-images.md).
