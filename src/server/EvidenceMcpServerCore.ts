@@ -37,10 +37,10 @@ import {
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import { toolReturnsTargetContent } from "../contracts/toolEffects.js";
 import {
-  mcpInputRefusal,
+  advertisedSchema,
   inputIssueDiagnostic,
-  type InputValidation,
-} from "./mcpInputRefusal.js";
+} from "./toolRegistrationSchema.js";
+import { mcpInputRefusal, type InputValidation } from "./mcpInputRefusal.js";
 import {
   projectedErrorEncoding,
   type ToolResultDelivery,
@@ -82,17 +82,6 @@ import { isRecord } from "../kernel/isRecord.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
-
-export const advertisedSchema = (
-  jsonSchema: StandardSchemaWithJSON["~standard"]["jsonSchema"],
-): StandardSchemaWithJSON => ({
-  "~standard": {
-    version: 1,
-    vendor: "rea",
-    jsonSchema,
-    validate: (value) => ({ value }),
-  },
-});
 
 const hasAdvertisedInputJsonSchema = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) return false;

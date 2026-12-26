@@ -5,7 +5,7 @@ import {
   type GzipFailure,
 } from "../../domain/compression/gzipMember.js";
 import type { CPIO_COMPRESSIONS } from "../../domain/formatMetadata/macosPkgMetadata.js";
-import { withoutCurrentDirectoryPrefix } from "../../resources/index.js";
+import { withoutRedundantSegments } from "../../resources/index.js";
 
 import {
   MACOS_PKG_FORMAT,
@@ -233,7 +233,7 @@ const resolveHardLinks = (
 ): number => {
   const links = records.map(({ index, linkCount }) => {
     const member = members[index]!;
-    const name = withoutCurrentDirectoryPrefix(member.name);
+    const name = withoutRedundantSegments(member.name);
     const leaf = name.lastIndexOf("/") + 1;
     const base = name.startsWith("._", leaf)
       ? name.slice(0, leaf) + name.slice(leaf + 2)

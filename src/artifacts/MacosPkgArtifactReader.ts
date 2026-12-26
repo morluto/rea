@@ -49,7 +49,7 @@ import {
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -212,7 +212,7 @@ const basename = (path: string): string => {
 };
 
 const cpioRelativePath = (name: string): string | null => {
-  const stripped = withoutCurrentDirectoryPrefix(name);
+  const stripped = withoutRedundantSegments(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 
@@ -474,8 +474,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
-    this.#expansionBudgetBytes =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+    this.#expansionBudgetBytes = artifactExpansionBudgetBytes(
+      initial.size,
+      this.#expandedBytes,
+    );
     const metadata = emptyMetadata();
     const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {

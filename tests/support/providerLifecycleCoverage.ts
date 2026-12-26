@@ -1115,7 +1115,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/analysisView/AnalysisViewService.test.ts",
-        "returns typed cancellation when a running file request is aborted",
+        "preserves file cancellation %s",
       ),
     ),
   ),
