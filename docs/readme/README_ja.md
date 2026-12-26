@@ -96,6 +96,15 @@ PC-98 のゲームが弾の輪をどう並べ、プレイヤーに向けて狙�
 [事例を読む](https://rea.tools/ja/showcase/th04/) ·
 [再構築リポジトリ](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut のプロジェクト下書きへの参照を探す
+
+CapCut Desktop 9.8.0 がローカルの下書きファイルを参照する箇所を調べます。調査ではエディターのライブラリから `draft_info.json` と
+`draft_content.json` が見つかりました。ReaCut は REA の調査結果をアプリ内のエージェントライブラリに記録しています。デモでは、ReaCut
+で字幕を作成する流れを確認できます。
+[調査結果を読む](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[字幕作成のデモを見る](https://reacut.app/#agent) ·
+[ReaCut のリポジトリ](https://github.com/Xiangyu-CAS/ReaCut)
+
 [すべての事例を見る](https://rea.tools/ja/showcase/)
 
 REA で面白いものを調べましたか？対象、あなたの質問、わかったことを添えて、[issue](https://github.com/morluto/rea/issues) や [pull request](https://github.com/morluto/rea/pulls) で共有してください。

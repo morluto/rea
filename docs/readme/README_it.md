@@ -125,6 +125,16 @@ verso il giocatore.
 [Leggi il caso di studio](https://rea.tools/it/showcase/th04/) ·
 [Repository della ricostruzione](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Trovare i riferimenti alle bozze dei progetti CapCut
+
+Individua dove CapCut Desktop 9.8.0 fa riferimento ai file di bozza locali. L’indagine
+ha trovato `draft_info.json` e `draft_content.json` nella libreria dell’editor. ReaCut
+registra i risultati di REA nella libreria degli agenti dell’applicazione. La demo di
+ReaCut mostra come si creano i sottotitoli.
+[Leggi l’indagine](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Guarda la demo dei sottotitoli](https://reacut.app/#agent) ·
+[Repository di ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Vedi tutti i casi di studio](https://rea.tools/it/showcase/)
 
 Hai usato REA su qualcosa di interessante? Condividilo in una

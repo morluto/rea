@@ -123,6 +123,16 @@ Ontdek hoe de PC-98-game een ring van kogels verdeelt en op de speler richt.
 [Lees de casestudy](https://rea.tools/nl/showcase/th04/) ·
 [Repository van de reconstructie](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Verwijzingen naar CapCut-projectconcepten vinden
+
+Zoek uit waar CapCut Desktop 9.8.0 naar lokale conceptbestanden verwijst. In het
+onderzoek zijn `draft_info.json` en `draft_content.json` aangetroffen in de bibliotheek
+van de editor. ReaCut legt de bevindingen van REA vast in de agentbibliotheek van de
+app. In de demo zie je hoe ReaCut ondertitels maakt.
+[Lees het onderzoek](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Bekijk de ondertiteldemo](https://reacut.app/#agent) ·
+[ReaCut-repository](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Bekijk alle casestudy's](https://rea.tools/nl/showcase/)
 
 Heb je REA voor iets interessants gebruikt? Deel het in een

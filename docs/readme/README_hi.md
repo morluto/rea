@@ -122,6 +122,16 @@ DownUnderCTF के masked squares चैलेंज में जाँचे�
 ओर कैसे मोड़ता है। [केस स्टडी पढ़ें](https://rea.tools/hi/showcase/th04/) ·
 [रीकंस्ट्रक्शन रिपॉज़िटरी](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut प्रोजेक्ट के ड्राफ़्ट के संदर्भ ढूँढना
+
+पता लगाएँ कि CapCut Desktop 9.8.0 स्थानीय ड्राफ़्ट फ़ाइलों का संदर्भ कहाँ देता है। जाँच
+में एडिटर की लाइब्रेरी में `draft_info.json` और `draft_content.json` मिले। ReaCut, REA
+के निष्कर्ष ऐप की एजेंट लाइब्रेरी में दर्ज करता है। ReaCut का डेमो सबटाइटल बनाने का
+तरीका दिखाता है।
+[जाँच पढ़ें](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[सबटाइटल का डेमो देखें](https://reacut.app/#agent) ·
+[ReaCut रिपॉज़िटरी](https://github.com/Xiangyu-CAS/ReaCut)
+
 [सभी केस स्टडी देखें](https://rea.tools/hi/showcase/)
 
 REA से कुछ दिलचस्प किया? उसे किसी [issue](https://github.com/morluto/rea/issues)

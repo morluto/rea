@@ -130,6 +130,16 @@ player-നെ എങ്ങനെ ലക്ഷ്യമാക്കുന്ന�
 [Case study വായിക്കുക](https://rea.tools/ml/showcase/th04/) ·
 [പുനർനിർമ്മാണ repository](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut പ്രോജക്റ്റ് ഡ്രാഫ്റ്റുകളിലേക്കുള്ള പരാമർശങ്ങൾ കണ്ടെത്തുക
+
+CapCut Desktop 9.8.0 പ്രാദേശിക ഡ്രാഫ്റ്റ് ഫയലുകളെ എവിടെയാണ് പരാമർശിക്കുന്നതെന്ന്
+കണ്ടെത്തുക. അന്വേഷണത്തിൽ എഡിറ്ററിന്റെ ലൈബ്രറിയിൽ `draft_info.json`, `draft_content.json`
+എന്നിവ കണ്ടെത്തി. ReaCut, REA-യുടെ കണ്ടെത്തലുകൾ ആപ്പിലെ ഏജന്റ് ലൈബ്രറിയിൽ
+രേഖപ്പെടുത്തുന്നു. സബ്‌ടൈറ്റിലുകൾ തയ്യാറാക്കുന്ന രീതി ReaCut-ന്റെ ഡെമോയിൽ കാണാം.
+[അന്വേഷണം വായിക്കുക](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[സബ്‌ടൈറ്റിൽ ഡെമോ കാണുക](https://reacut.app/#agent) ·
+[ReaCut ശേഖരം](https://github.com/Xiangyu-CAS/ReaCut)
+
 [എല്ലാ കേസ് സ്റ്റഡികളും കാണുക](https://rea.tools/ml/showcase/)
 
 രസകരമായ എന്തിലെങ്കിലും REA ഉപയോഗിച്ചോ? Target, നിങ്ങളുടെ ചോദ്യം, നിങ്ങൾ

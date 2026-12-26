@@ -126,6 +126,16 @@ Dowiedz się, jak gra na PC-98 rozmieszcza pierścień pocisków i celuje nim w
 gracza. [Przeczytaj studium przypadku](https://rea.tools/pl/showcase/th04/) ·
 [Repozytorium odtworzonej implementacji](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Znajdowanie odwołań do szkiców projektów CapCut
+
+Sprawdź, gdzie CapCut Desktop 9.8.0 odwołuje się do lokalnych plików szkiców. W
+bibliotece edytora odnaleziono `draft_info.json` i `draft_content.json`. ReaCut zapisuje
+ustalenia REA w bibliotece agenta w aplikacji. Pokaz ReaCut przedstawia proces tworzenia
+napisów.
+[Przeczytaj analizę](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Obejrzyj pokaz tworzenia napisów](https://reacut.app/#agent) ·
+[Repozytorium ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Zobacz wszystkie studia przypadków](https://rea.tools/pl/showcase/)
 
 Użyłeś REA do czegoś ciekawego? Podziel się tym w

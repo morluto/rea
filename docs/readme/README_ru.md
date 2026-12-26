@@ -124,6 +124,16 @@ npx rea-agents setup
 игрока. [Читать разбор](https://rea.tools/ru/showcase/th04/) ·
 [Репозиторий реконструкции](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Поиск ссылок на черновики проектов CapCut
+
+Узнайте, где CapCut Desktop 9.8.0 обращается к локальным файлам черновиков. Исследование
+обнаружило `draft_info.json` и `draft_content.json` в библиотеке редактора. ReaCut
+сохраняет результаты REA в библиотеке агентов приложения. Демонстрация ReaCut
+показывает, как создаются субтитры.
+[Читать исследование](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Посмотреть демонстрацию субтитров](https://reacut.app/#agent) ·
+[Репозиторий ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Все примеры](https://rea.tools/ru/showcase/)
 
 Исследовали с помощью REA что-то интересное? Расскажите об этом в
