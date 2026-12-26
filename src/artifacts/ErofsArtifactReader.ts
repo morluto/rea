@@ -104,9 +104,10 @@ export class ErofsArtifactReader extends FilesystemImageArtifactReader<
     fileSize: number,
   ): string[] {
     const limitations: string[] = [];
-    if (superblock.reservedBytes !== null)
+    const { reservedBytes } = superblock;
+    if (reservedBytes !== null)
       limitations.push(
-        `EROFS superblock reserved bytes at 0x468..0x47F contain ${String(superblock.reservedBytes.count)} nonzero byte(s), the first at offset 0x${superblock.reservedBytes.firstOffset.toString(16)}; they are not interpreted.`,
+        `EROFS superblock reserved fields contain ${String(reservedBytes.count)} nonzero byte(s), the first at offset 0x${reservedBytes.firstOffset.toString(16)}. These bytes were not interpreted.`,
       );
     const declared = superblock.blockCount * superblock.blockSize;
     if (fileSize < declared)

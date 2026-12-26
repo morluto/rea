@@ -55,18 +55,37 @@ const tree: readonly ErofsFixtureNode[] = [
   { path: "empty" },
 ];
 
-it("reports nonzero reserved superblock bytes as unknown coverage", async () => {
-  for (const offset of [104, 127]) {
+it.each([
+  [[104, 127], "468"],
+  [[106, 107, 120], "46a"],
+  [[127], "47f"],
+] as const)(
+  "reports the count and first offset for EROFS reserved bytes at %j",
+  async (offsets, first) => {
     const { bytes } = buildErofsImage(tree);
-    bytes[1024 + offset] = 1;
+    for (const offset of offsets) bytes[1024 + offset] = 1;
+    bytes.writeUInt32LE(0xffffffff, 1024 + 108);
     const image = await listing(bytes);
     expect(image.coverage).toEqual({
       status: "unknown",
       limitations: [
-        `EROFS superblock reserved bytes at 0x468..0x47F contain 1 nonzero byte(s), the first at offset 0x${(1024 + offset).toString(16)}; they are not interpreted.`,
+        `EROFS superblock reserved fields contain ${String(offsets.length)} nonzero byte(s), the first at offset 0x${first}. These bytes were not interpreted.`,
       ],
     });
-  }
+    expectImageContent(image.contents.get("build.prop"), text);
+    expect([...image.entries.keys()]).toContain("bin/tool");
+  },
+);
+
+it("keeps the shared xattr prefix and build time out of the reserved bytes", async () => {
+  const { bytes } = buildErofsImage(tree);
+  bytes.writeUInt32LE(0x20, 1024 + 8);
+  bytes[1024 + 91] = 2;
+  bytes[1024 + 105] = 1;
+  bytes.writeUInt32LE(0x01020304, 1024 + 108);
+  const image = await listing(bytes);
+  expect(image.coverage).toEqual({ status: "complete", limitations: [] });
+  expectImageContent(image.contents.get("bin/tool"), large);
 });
 
 it("lists the tree with owners, links and special nodes", async () => {
