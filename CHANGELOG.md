@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Retain APK rotation-lineage nodes with unknown capability flag bits and report those bits as uninterpreted limitations instead of rejecting the lineage. [#25027](https://github.com/morluto/rea/pull/25027). Thanks @XiaoBinGan.
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).

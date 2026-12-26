@@ -46,7 +46,6 @@ export const APK_SCHEME_MAX_ELEMENTS = 4096;
 export const APK_SCHEME_MAX_SIGNERS = 32;
 export const APK_SCHEME_MAX_LINEAGE_NODES = 32;
 const LINEAGE_VERSION = 1;
-const LINEAGE_CAPABILITY_BITS = 0x1f;
 
 export interface ApkSchemeLimits {
   readonly maxElements?: number | undefined;
@@ -297,8 +296,6 @@ export const decodeRotationLineage = (
     const flags = nodeReader.u32();
     if (signedData === null || flags === null)
       return malformed("lineage node malformed");
-    if ((flags & ~LINEAGE_CAPABILITY_BITS) !== 0)
-      return malformed("lineage node flags contain undefined capability bits");
     const signedReader = new LeReader(signedData);
     const certificate = signedReader.lenChunk();
     if (certificate === null) return malformed("lineage certificate missing");

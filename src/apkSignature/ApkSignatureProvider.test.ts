@@ -596,6 +596,45 @@ const registerSigningStructureFailureCases = () => {
     });
   });
 
+  it("retains lineage nodes with unknown capability bits and reports those bits", async () => {
+    const flags = 0x20;
+    const node = lp([
+      ...lp([...lp([1, 2]), ...u32(0x0103)]),
+      ...u32(flags),
+      ...u32(0x0103),
+      ...lp([1]),
+    ]);
+    const lineage = [...u32(0x3ba06f8c), ...u32(1), ...node];
+    const result = await provider.inspect({
+      path: await write(
+        "lineage-unknown-flags.apk",
+        syntheticSigned([{ id: V31, value: v3Value([lineage]) }]),
+      ),
+    });
+    if (!result.ok) throw new Error(`expected ok: ${result.error.message}`);
+    const report = apkSignatureResultSchema.parse(result.value.result);
+    expect(report.schemes["v3.1"].signers[0]!.rotation).toMatchObject({
+      present: true,
+      decode_error: null,
+      lineage: [
+        {
+          flags,
+          unknown_flags: flags,
+          capabilities: {
+            installed_data: false,
+            shared_uid: false,
+            permission: false,
+            rollback: false,
+            auth: false,
+          },
+        },
+      ],
+    });
+    expect(result.value.limitations.join(" ")).toContain(
+      "Rotation lineage nodes set unknown capability flag bits 0x20",
+    );
+  });
+
   it("names v3.1 when its block is malformed", async () => {
     const result = await provider.inspect({
       path: await write(
