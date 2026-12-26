@@ -500,6 +500,8 @@
 
 - Skip MP3 streams that declare 5.5 kHz in `SoundStreamHead2` and report incomplete SWF coverage. Later valid streams remain available.
 
+- Report unknown SWF inventory coverage when a streaming sound header declares a reserved compression format. Valid streams before and after the skipped data remain readable. [#25301](https://github.com/morluto/rea/pull/25301). Thanks @ShuaixinHuang.
+
 - Report MP3 event sounds with the forbidden 5.5 kHz rate as malformed SWF data. [#24774](https://github.com/morluto/rea/pull/24774). Thanks @XiaoBinGan.
 
 - Reject reserved SWF event sound formats and name the invalid format in the error. Defined codecs without a converter still keep their original payloads. [#24701](https://github.com/morluto/rea/pull/24701). Thanks @XiaoBinGan.
