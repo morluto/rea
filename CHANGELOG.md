@@ -963,6 +963,8 @@
 
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
+- Reuse parsed MFT slots when correlating NTFS journal references.
+
 - Report recognized binary plist headers cut to two through seven bytes as truncated in `inspect_artifact`. [#22012](https://github.com/morluto/rea/pull/22012). Thanks @sx4im.
 
 - Report byte bounds for truncated binary plist objects and give the minimum size for the header and trailer together. [#24190](https://github.com/morluto/rea/pull/24190). Thanks @xu91102.
