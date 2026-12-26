@@ -40,7 +40,7 @@
 
 - Start a managed-only session without loading Ghidra, Hopper, IDA and Kuna implementations. [#15080](https://github.com/morluto/rea/issues/15080).
 
-- Read the certificates of Google installers that carry an installer tag. REA called the file malformed because the added tag certificate writes out the default `critical` value of an extension. Thanks @Plastic-time.
+- Read the certificates of Google installers that carry an installer tag. REA called the file malformed because the added tag certificate writes out the default `critical` value of an extension. [#25398](https://github.com/morluto/rea/pull/25398). Thanks @Plastic-time.
 
 - Name the MFC base classes of programs built with MFC 4.2, such as `mmc.exe` and `eudcedit.exe`, and list the classes that `inspect-mfc-classes` left out of `mfc42u.dll` and the 64-bit `certmgr.dll`. [#25376](https://github.com/morluto/rea/pull/25376). Thanks @Plastic-time.
 
