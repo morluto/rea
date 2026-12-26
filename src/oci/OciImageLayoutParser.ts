@@ -11,6 +11,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
   isOciConfigMediaType,
@@ -183,18 +184,19 @@ const descriptorSizeDefect = (value: unknown): string | undefined => {
     return undefined;
   return size === undefined
     ? "lacks a size"
-    : `size ${describeSizeValue(size)} is not a non-negative integer`;
+    : `size ${describeJsonValue(size)} is not a non-negative integer`;
 };
 
-const describeSizeValue = (size: unknown): string => {
-  if (typeof size === "number" || typeof size === "boolean")
-    return String(size);
-  if (size === null) return "null";
-  if (typeof size === "string")
-    return size.length <= 32
-      ? JSON.stringify(size)
-      : `(a ${String(size.length)}-character string)`;
-  if (Array.isArray(size)) return `(an array of ${String(size.length)} items)`;
+const describeJsonValue = (value: unknown): string => {
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  if (value === null) return "null";
+  if (typeof value === "string")
+    return value.length <= 32
+      ? JSON.stringify(value)
+      : `(a ${String(value.length)}-character string)`;
+  if (Array.isArray(value))
+    return `(an array of ${String(value.length)} items)`;
   return "(an object)";
 };
 
@@ -1038,6 +1040,15 @@ const inventoryOciImageLayout = async (
       malformedInput(
         OCI_IMAGE_LAYOUT_FORMAT,
         "oci-layout is missing imageLayoutVersion.",
+      ).failure,
+      layoutObservation,
+    );
+  if (layoutVersion !== "1.0.0")
+    throw new OciImageLayoutRefusal(
+      unsupportedInput(
+        OCI_IMAGE_LAYOUT_FORMAT,
+        `oci-layout imageLayoutVersion ${describeJsonValue(layoutVersion)} is unsupported. Expected "1.0.0".`,
+        { field: "imageLayoutVersion" },
       ).failure,
       layoutObservation,
     );

@@ -1,4 +1,7 @@
-import { ProtocolErrorCode } from "@modelcontextprotocol/server";
+import {
+  specTypeSchemas,
+  type JSONRPCRequest,
+} from "@modelcontextprotocol/server";
 import { discoveryNameCapacity } from "./mcpRecoveryAdmission.js";
 import { toolPackForFamilies } from "../contracts/mcpToolPacks.js";
 import {
@@ -16,13 +19,14 @@ export interface ExcludedToolFamily {
   readonly selected: ReadonlySet<string>;
 }
 
-export type DisabledToolReason =
+export type ToolLookupFailure =
+  | { readonly kind: "unknown" }
   | { readonly kind: "unloaded" }
   | ExcludedToolFamily;
 
 export interface McpToolLookup {
   readonly advertised: () => AdvertisedToolCatalog;
-  readonly disabledReason: (name: string) => DisabledToolReason | undefined;
+  readonly lookupFailure: (name: string) => ToolLookupFailure | undefined;
 }
 
 export const excludedFamilyRecovery = (
@@ -48,17 +52,19 @@ export const excludedFamilyRecovery = (
 };
 
 export const mcpToolLookupRefusal = (
-  requested: string,
-  error: { readonly code: number; readonly message: string },
+  request: JSONRPCRequest,
   lookup: McpToolLookup,
-  maximumInputElements?: number,
+  maximumInputElements: number,
 ): string | undefined => {
-  if (error.code !== ProtocolErrorCode.InvalidParams) return undefined;
-  if (error.message === `Tool ${requested} not found`)
-    return formatUnknownMcpToolMessage(requested, lookup.advertised());
-  if (error.message !== `Tool ${requested} disabled`) return undefined;
-  const reason = lookup.disabledReason(requested);
+  const requested = request.params?.["name"];
+  if (typeof requested !== "string") return undefined;
+  const reason = lookup.lookupFailure(requested);
   if (reason === undefined) return undefined;
+  const envelope =
+    specTypeSchemas.CallToolRequest["~standard"].validate(request);
+  if (envelope.issues !== undefined) return undefined;
+  if (reason.kind === "unknown")
+    return formatUnknownMcpToolMessage(requested, lookup.advertised());
   if (reason.kind === "unloaded") {
     const quoted = JSON.stringify(requested);
     const exact = discoveryNameCapacity(maximumInputElements) > 0;

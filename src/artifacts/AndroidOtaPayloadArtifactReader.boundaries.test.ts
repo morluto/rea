@@ -6,6 +6,8 @@ import { buffer } from "node:stream/consumers";
 import { scheduler } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
@@ -25,20 +27,16 @@ const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-ota-boundary-", "payload.bin", bytes);
 
 it("reports the unsupported version at explicit OTA reader admission", async () => {
-  const reader = new AndroidOtaPayloadArtifactReader(
-    await fixture(v1AndroidOtaPayload()),
+  const reader = closedAfterTest(
+    new AndroidOtaPayloadArtifactReader(await fixture(v1AndroidOtaPayload())),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "unavailable",
-      cause: {
-        kind: "unsupported",
-        message: expect.stringContaining("Android OTA payload major version 1"),
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "unavailable",
+    cause: {
+      kind: "unsupported",
+      message: expect.stringContaining("Android OTA payload major version 1"),
+    },
+  });
 });
 
 it("applies the manifest allowance only when the declared bytes fit the file", async () => {
@@ -50,22 +48,18 @@ it("applies the manifest allowance only when the declared bytes fit the file", a
   for (const offset of [0, 1]) {
     const path = await fixture(header);
     await truncate(path, header.length + manifestSize - offset);
-    const reader = new AndroidOtaPayloadArtifactReader(path);
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject(
-        offset === 0
-          ? { reason: "limit", boundary: "capacity" }
-          : {
-              reason: "truncated",
-              parseFailure: {
-                kind: "truncated",
-                format: "android-ota-payload",
-              },
+    const reader = closedAfterTest(new AndroidOtaPayloadArtifactReader(path));
+    await expect(collectEntries(reader)).rejects.toMatchObject(
+      offset === 0
+        ? { reason: "limit", boundary: "capacity" }
+        : {
+            reason: "truncated",
+            parseFailure: {
+              kind: "truncated",
+              format: "android-ota-payload",
             },
-      );
-    } finally {
-      await reader.close();
-    }
+          },
+    );
   }
 });
 

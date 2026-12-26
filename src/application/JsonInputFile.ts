@@ -44,7 +44,7 @@ import {
   measuredHeapConstraint,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { hostCapacityFacts } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 type JsonInputFileFailure =
@@ -571,12 +571,7 @@ const jsonReadFailure = (
     cause instanceof AnalysisResourceConstraintError
   )
     return cause;
-  if (
-    hostRangeErrorKind(cause) === "host-capacity" &&
-    cause instanceof Error &&
-    (cause.message === "Invalid string length" ||
-      ("code" in cause && cause.code === "ERR_STRING_TOO_LONG"))
-  )
+  if (cause instanceof Error && hostCapacityFacts(cause).stringLimit)
     return new AnalysisResourceConstraintError(
       operation,
       "memory",

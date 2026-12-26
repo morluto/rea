@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 import { expect, it, vi } from "vitest";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { NodeCaptureAdapter } from "../browser/history/NodeCaptureAdapter.js";
 import { HistoricalCaptureDecoder } from "../browser/history/HistoricalCaptureDecoder.js";
@@ -92,81 +93,80 @@ it("reports the heap the selected adapter launches when decoder environment diff
     capture_path: capturePath,
     format: "har",
   });
-  const decoder = new HistoricalCaptureDecoder(
-    [launched, other],
-    process.platform === "win32" && process.env.SystemRoot !== undefined
-      ? { SystemRoot: process.env.SystemRoot }
-      : {},
+  const decoder = closedAfterTest(
+    new HistoricalCaptureDecoder(
+      [launched, other],
+      process.platform === "win32" && process.env.SystemRoot !== undefined
+        ? { SystemRoot: process.env.SystemRoot }
+        : {},
+    ),
   );
-  try {
-    const command = vi
-      .spyOn(launched, "command")
-      .mockImplementation(async (requestPath) => {
-        const runtimePath = join(requestPath, "..");
-        await writeFile(
-          join(runtimePath, "reply.json"),
-          JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
-        );
-        return {
-          command: process.execPath,
-          arguments: ["-e", "process.exit(0)"],
-        };
-      });
-    const reported = await decoder.inspect(input);
-    if (!reported.ok)
-      throw new Error(projectAnalysisError(reported.error).message);
-    const limitations = reported.value.limitations.join("\n");
-    expect(limitations).toMatch(
-      /REA_CAPTURE_DECODER_OLD_GENERATION_MIB.*256 MiB.*source setting/iu,
-    );
 
-    command.mockRejectedValue(heapExhaustion());
-    const exhausted = await decoder.inspect(input);
-    if (exhausted.ok) throw new Error("Heap exhaustion must fail inspection");
-    const projected = projectAnalysisError(exhausted.error);
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      details: { resource: "memory" },
+  const command = vi
+    .spyOn(launched, "command")
+    .mockImplementation(async (requestPath) => {
+      const runtimePath = join(requestPath, "..");
+      await writeFile(
+        join(runtimePath, "reply.json"),
+        JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
+      );
+      return {
+        command: process.execPath,
+        arguments: ["-e", "process.exit(0)"],
+      };
     });
-    expect(projected.remediation.action).toContain(
-      "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
-    );
-    expect(projected.remediation.action).toContain("--max-old-space-size=256");
-    expect(projected.remediation.action).toContain("update_analysis_settings");
-    expect(projected.remediation.action).toContain("launch seed");
-    expect(projected.remediation.action).toContain(
-      "capture.decoder_old_generation_mib",
-    );
-    expect(projected.remediation.action).toMatch(
-      /removes inherited NODE_OPTIONS/iu,
-    );
-    expect(projected.remediation.action).toMatch(/Bun.*V8 flags are ignored/iu);
-    expect(projected.remediation.action).toMatch(/Windows.*512 MiB reserve/iu);
-    expect(projected.remediation.action).toMatch(
-      /Other Bun hosts enforce no decoder heap limit/iu,
-    );
-    if (process.versions.bun === undefined)
-      expect(projected.details).toMatchObject({
-        limit: {
-          setting: "capture.decoder_old_generation_mib",
-          effective_value: 256,
-          source: "setting",
-          unit: "MiB",
-          applies_at: "next_worker",
-          agent_editable: true,
-          update_mode: "runtime",
-          pending_restart: false,
-          minimum: CAPTURE_DECODER_SEMI_SPACE_MIB,
-          maximum: MAXIMUM_CAPTURE_DECODER_OLD_GENERATION_MIB,
-        },
-        reported_limits: {
-          old_generation_heap_mib: 256,
-          old_generation_heap_source: "setting",
-        },
-      });
-  } finally {
-    await decoder.close();
-  }
+  const reported = await decoder.inspect(input);
+  if (!reported.ok)
+    throw new Error(projectAnalysisError(reported.error).message);
+  const limitations = reported.value.limitations.join("\n");
+  expect(limitations).toMatch(
+    /REA_CAPTURE_DECODER_OLD_GENERATION_MIB.*256 MiB.*source setting/iu,
+  );
+
+  command.mockRejectedValue(heapExhaustion());
+  const exhausted = await decoder.inspect(input);
+  if (exhausted.ok) throw new Error("Heap exhaustion must fail inspection");
+  const projected = projectAnalysisError(exhausted.error);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    details: { resource: "memory" },
+  });
+  expect(projected.remediation.action).toContain(
+    "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
+  );
+  expect(projected.remediation.action).toContain("--max-old-space-size=256");
+  expect(projected.remediation.action).toContain("update_analysis_settings");
+  expect(projected.remediation.action).toContain("launch seed");
+  expect(projected.remediation.action).toContain(
+    "capture.decoder_old_generation_mib",
+  );
+  expect(projected.remediation.action).toMatch(
+    /removes inherited NODE_OPTIONS/iu,
+  );
+  expect(projected.remediation.action).toMatch(/Bun.*V8 flags are ignored/iu);
+  expect(projected.remediation.action).toMatch(/Windows.*512 MiB reserve/iu);
+  expect(projected.remediation.action).toMatch(
+    /Other Bun hosts enforce no decoder heap limit/iu,
+  );
+  if (process.versions.bun === undefined)
+    expect(projected.details).toMatchObject({
+      limit: {
+        setting: "capture.decoder_old_generation_mib",
+        effective_value: 256,
+        source: "setting",
+        unit: "MiB",
+        applies_at: "next_worker",
+        agent_editable: true,
+        update_mode: "runtime",
+        pending_restart: false,
+        minimum: CAPTURE_DECODER_SEMI_SPACE_MIB,
+        maximum: MAXIMUM_CAPTURE_DECODER_OLD_GENERATION_MIB,
+      },
+      reported_limits: {
+        old_generation_heap_mib: 256,
+        old_generation_heap_source: "setting",
+      },
+    });
 });
 
 it.each([

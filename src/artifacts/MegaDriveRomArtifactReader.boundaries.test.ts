@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import {
   createTestTempDirectory,
@@ -34,12 +36,8 @@ const sparse = async (logicalSize: number): Promise<string> => {
 };
 
 const readFirstEntry = async (path: string) => {
-  const reader = new MegaDriveRomArtifactReader(path);
-  try {
-    return await reader.entries()[Symbol.asyncIterator]().next();
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new MegaDriveRomArtifactReader(path));
+  return await reader.entries()[Symbol.asyncIterator]().next();
 };
 
 const readRejected = async (bytes: Buffer) =>

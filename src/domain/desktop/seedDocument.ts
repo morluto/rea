@@ -256,15 +256,26 @@ export const openSeedDocument = (
     );
   const path = `${home}/${document}`;
   const opens = { kind: "seed", document } as const;
-  if (slot.kind === "standalone")
+  if (slot.kind === "standalone" && slot.index === expanded.value.argv.length)
     return { argv: [...argvSpelled, path], opens };
   if (
     slot.index < firstArgument ||
     !expanded.value.argv.every((argument, index) => argv[index] === argument)
   )
     return none(
-      "the embedded file argument could not be located in the captured launch command",
+      slot.kind === "embedded"
+        ? "the embedded file argument could not be located in the captured launch command"
+        : "the file argument position could not be located in the captured launch command",
     );
+  if (slot.kind === "standalone")
+    return {
+      argv: [
+        ...argvSpelled.slice(0, slot.index),
+        path,
+        ...argvSpelled.slice(slot.index),
+      ],
+      opens,
+    };
   const replaceCount = slot.prefix.length + slot.suffix.length > 0 ? 1 : 0;
   return {
     argv: [
