@@ -47,7 +47,8 @@ describe("native initializer stable filesystem boundary", () => {
   it("reads a stable file and returns typed budget failures", async () => {
     const root = await createTestTempDirectory("rea-native-init-budget-");
     const path = join(root, "program");
-    await writeFile(path, elf64PieInitializers());
+    const bytes = elf64PieInitializers();
+    await writeFile(path, bytes);
     const service = createNativeInitializersService();
     const read = await service.inspect({ path });
     if (!read.ok) throw read.error;
@@ -58,7 +59,11 @@ describe("native initializer stable filesystem boundary", () => {
     });
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
-    expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(tooSmall.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: { max_file_bytes: 64, observed_file_bytes: bytes.length },
+      limit: { parameter: "max_file_bytes", required_value: bytes.length },
+    });
   });
 });
 

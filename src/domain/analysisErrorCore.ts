@@ -292,11 +292,18 @@ export const parameterFileSizeConstraint = (
   reason: string,
   limit: AnalysisParameterLimit,
   observedBytes: bigint | undefined,
-  options?: AnalysisErrorOptions,
+  {
+    reportedLimitContext,
+    ...options
+  }: AnalysisErrorOptions & {
+    readonly reportedLimitContext?: Readonly<Record<string, JsonValue>>;
+  } = {},
 ): AnalysisResourceConstraintError => {
+  const observation = fileSizeObservation(observedBytes);
   const reportedLimits = {
+    ...reportedLimitContext,
     [limit.parameter]: limit.effective_value,
-    ...fileSizeObservation(observedBytes),
+    ...observation,
   };
   const fileSizeCeiling = parameterFileSizeCeiling(limit, observedBytes);
   if (fileSizeCeiling !== undefined)
@@ -307,7 +314,7 @@ export const parameterFileSizeConstraint = (
       fileSizeCeiling,
       { ...options, reportedLimits },
     );
-  const required = reportedLimits.observed_file_bytes;
+  const required = observation.observed_file_bytes;
   return new AnalysisResourceConstraintError(
     operation,
     "file-size",
