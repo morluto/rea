@@ -1045,7 +1045,10 @@ export const bink2Layout = (
           ),
         ]
       : [...frameLimitations, ...fitted.limitations],
-    regionsExamined: tableBeyondDeclaredEnd ? "unknown" : "complete",
+    regionsExamined:
+      tableBeyondDeclaredEnd || frameLimitations.length > 0
+        ? "unknown"
+        : "complete",
   };
 };
 

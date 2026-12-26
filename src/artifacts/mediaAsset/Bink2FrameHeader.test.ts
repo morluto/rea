@@ -25,6 +25,7 @@ it.each([
     bytes.writeUInt32LE(numerator, 28);
     bytes.writeUInt32LE(denominator, 32);
     const result = await read(bytes);
+    expect(result.coverage[0]?.status).toBe("unknown");
     expect(result.coverage[0]?.limitations).toEqual([
       expect.stringContaining(
         `frame rate ${String(numerator)}/${String(denominator)}`,
@@ -42,22 +43,27 @@ it.each([
   },
 );
 
-it("compares the largest frame with the declared size even with trailing bytes", async () => {
-  const bytes = bink2Fixture(2);
-  bytes.writeUInt32LE(bytes.length + 1, 12);
-  const result = await read(Buffer.concat([bytes, Buffer.alloc(16)]));
-  expect(result.metadata).toMatchObject({
-    largest_frame_size: bytes.length + 1,
-    extent_check: "trailing-bytes",
-  });
-  expect(result.coverage[0]?.limitations).toEqual(
-    expect.arrayContaining([
+it.each([0, 16])(
+  "compares the largest frame with the declared size with %i trailing bytes",
+  async (extra) => {
+    const bytes = bink2Fixture(2);
+    bytes.writeUInt32LE(bytes.length + 1, 12);
+    const result = await read(Buffer.concat([bytes, Buffer.alloc(extra)]));
+    expect(result.metadata).toMatchObject({
+      largest_frame_size: bytes.length + 1,
+      extent_check: extra === 0 ? "consistent" : "trailing-bytes",
+    });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations).toContainEqual(
       expect.stringContaining("largest frame"),
-      expect.stringContaining("16 byte(s) follow"),
-    ]),
-  );
-  expect(result.contents.get("frames.bin")).toEqual(bytes.subarray(60));
-});
+    );
+    if (extra > 0)
+      expect(result.coverage[0]?.limitations).toContainEqual(
+        expect.stringContaining("16 byte(s) follow"),
+      );
+    expect(result.contents.get("frames.bin")).toEqual(bytes.subarray(60));
+  },
+);
 
 it("retains frame diagnostics when the audio track tables do not fit", async () => {
   const bytes = bink2Fixture(2);
