@@ -2075,6 +2075,45 @@ running is recorded and acted on as soon as the listener and its providers are
 owned, so startup never ends without cleanup; a second signal during startup
 exits immediately.
 
+### Idle release for stdio
+
+By default, `rea mcp` keeps the runtime and its in-memory state for the whole
+stdio session. To release it when a client stays connected but idle, set
+`REA_MCP_IDLE_RELEASE_MS` to a whole number of milliseconds from `1` to
+`2147483647`. For example, use `60000` for one minute. An unset or empty value
+or `0` leaves this off. Other values print a warning on stderr and leave it
+off. HTTP ignores this setting.
+
+**Releasing the runtime ends the active target and any other state held only
+in memory.** Keep the default if you need that state between requests. An idle
+interval starts when neither side has unanswered work. Cancelling one request
+does not end the others. After the interval, a small process keeps the client
+connection open while the runtime drains and exits. If shutdown takes longer
+than 35 seconds, a request that needs the runtime gets an error. Retry after
+cleanup finishes. A replacement starts only after the old process closes.
+
+When the client finishes writing to stdin, the connection forwards complete
+requests already received and relays the runtime's replies. An input error or
+a broken output stream interrupts forwarding and starts cleanup immediately.
+
+The connection can answer `ping` locally and reuse cached `initialize`,
+`server/discover`, `tools/list`, `prompts/list`, `resources/list` and
+`resources/templates/list` results. Other requests start the runtime as needed.
+It receives the client's initialization again. Stateless clients send their
+protocol information with each request. On startup, the runtime checks
+listings served from cache and signals changes with `list_changed`. A changed
+listing stays live for that runtime. On release the client is notified to
+refresh it. A request left unanswered after the runtime closes gets a JSON-RPC
+error.
+
+Set `REA_MCP_IDLE_CACHE_DIR` to choose the cache folder. The default is
+`%LOCALAPPDATA%\rea\mcp-idle-front` on Windows,
+`~/Library/Caches/rea/mcp-idle-front` on macOS and
+`$XDG_CACHE_HOME/rea/mcp-idle-front` elsewhere (under `~/.cache` when unset).
+The cache separates launch commands, package versions, `REA_*` and `MCP_*`
+configuration, discovery and initialization, protocol versions and client
+capabilities.
+
 ## Progress and cancellation
 
 REA accepts ordinary `tools/call` progress tokens. The numeric `progress` counts
