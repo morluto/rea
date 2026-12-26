@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   createJsonValueByteSizer,
   jsonValueByteLength,
@@ -45,6 +45,30 @@ it("preserves exact admission and stops at a proven byte-budget overflow", () =>
     },
   };
   expect(jsonValueByteLength(owned, 32)).toBeGreaterThan(32);
+});
+
+it("rejects oversized strings and row keys without encoding a prefix", () => {
+  const text = "x".repeat(64 * 1024) + "雪😀";
+  const budget = 50 * 1024;
+  const sizeRow = createJsonValueByteSizer();
+  expect(jsonValueByteLength(text, 0)).toBe(2);
+  expect(jsonValueByteLength(text, budget + 0.5)).toBe(budget + 1);
+  for (const value of [text, { field: text }, { [text]: true }]) {
+    const exact = Buffer.byteLength(JSON.stringify(value));
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      for (const size of [jsonValueByteLength, sizeRow]) {
+        const measured = size(value, budget);
+        expect(measured).toBeGreaterThan(budget);
+        expect(measured).toBeLessThan(exact);
+      }
+      expect(stringify).not.toHaveBeenCalled();
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(sizeRow(value, exact - 1)).toBeGreaterThan(exact - 1);
+    expect(sizeRow(value, exact)).toBe(exact);
+  }
 });
 
 it("returns a remembered root's size without walking it, and looks up only the root", () => {

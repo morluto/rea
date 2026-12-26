@@ -13,12 +13,17 @@ export const rememberJsonValueByteLength = (
 const ROW_KEY_CACHE_ENTRIES = 64;
 const ROW_KEY_CACHE_BYTES = 64;
 
+const measureStringBytes = (value: string, budget: number): number =>
+  value.length + 2 > budget
+    ? Math.max(2, Math.floor(budget) + 1)
+    : jsonStringByteLength(value, budget);
+
 const measureJsonValueBytes = (
   value: JsonValue,
   budget: number,
   keyLengths?: Map<string, number>,
 ): number => {
-  if (typeof value === "string") return jsonStringByteLength(value, budget);
+  if (typeof value === "string") return measureStringBytes(value, budget);
   if (Array.isArray(value)) {
     let bytes = 2 + Math.max(0, value.length - 1);
     for (let index = 0; index < value.length && bytes <= budget; index++) {
@@ -33,7 +38,7 @@ const measureJsonValueBytes = (
       if (bytes > budget) break;
       const remaining = budget - bytes;
       const cached = keyLengths?.get(key);
-      const keyBytes = cached ?? jsonStringByteLength(key, remaining);
+      const keyBytes = cached ?? measureStringBytes(key, remaining);
       if (
         cached === undefined &&
         keyLengths !== undefined &&
