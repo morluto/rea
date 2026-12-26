@@ -1,57 +1,78 @@
+import { joinCoverageStatus } from "../coverage.js";
 import type { ApplicationGraphEvidence } from "../javascript/javascriptApplicationEvidenceSchemas.js";
-import type {
-  ManagedArtifactInspection,
-  ManagedMemberInspection,
-  ManagedNativeBoundaryInspection,
+import {
+  managedInspectionCoverage,
+  type ManagedArtifactInspection,
+  type ManagedInspectionState,
+  type ManagedMemberInspection,
+  type ManagedNativeBoundaryInspection,
 } from "./managedArtifact.js";
 import { managedTokenScopesMatch } from "./managedInspectionEvidence.js";
 
-type ManagedCoverageState = "complete" | "partial" | "unavailable";
+export type OmittedCallReason =
+  | "member-ref"
+  | "method-spec"
+  | "unknown-target"
+  | "method-reference"
+  | "absent-node"
+  | "self-call";
 
-/** Source observations used to derive managed graph coverage. */
+export type OmittedFieldAccessReason = "member-ref" | "absent-node";
+
+export interface ManagedRelationOmissions {
+  readonly callSites: Readonly<Record<OmittedCallReason, number>>;
+  readonly fieldAccessSites: Readonly<Record<OmittedFieldAccessReason, number>>;
+}
+
+export const omittedRelationSites = (
+  omissions: ManagedRelationOmissions | null,
+): number =>
+  omissions === null
+    ? 0
+    : [
+        ...Object.values(omissions.callSites),
+        ...Object.values(omissions.fieldAccessSites),
+      ].reduce((total, count) => total + count, 0);
+
 export interface ManagedGraphCoverageSources {
   readonly artifact: ManagedArtifactInspection | null;
   readonly members: ManagedMemberInspection | null;
   readonly boundaries: ManagedNativeBoundaryInspection | null;
 }
 
-/** Whether any supplied source has incomplete coverage. */
 export interface ManagedGraphProjectionOmissions {
-  readonly partialInput: boolean;
+  readonly inputStates: readonly ManagedInspectionState[];
   readonly unscopedTokenRelationships: boolean;
-  /** Declaring types the member Evidence selected; null when it inspected every type. */
   readonly selectedTypes: readonly string[] | null;
+  readonly methodRows: ManagedMemberInspection["method_rows"] | undefined;
+  readonly relations: ManagedRelationOmissions | null;
 }
 
-const omitsAny = (omissions: ManagedGraphProjectionOmissions): boolean =>
-  omissions.partialInput ||
-  omissions.unscopedTokenRelationships ||
-  omissions.selectedTypes !== null;
+type GraphCoverage = ApplicationGraphEvidence["coverage"];
 
-const completeCoverage = (): ApplicationGraphEvidence["coverage"] => ({
-  status: "complete",
-  truncated: false,
-  omitted_count: 0,
+const graphCoverage = <
+  Status extends GraphCoverage["status"],
+  Count extends (GraphCoverage & { status: Status })["omitted_count"],
+>(
+  status: Status,
+  omittedCount: Count,
+) => ({
+  status,
+  truncated: false as const,
+  omitted_count: omittedCount,
   limits: [],
 });
 
-/** Preserve the source parser's coverage state on projected observations. */
 export const managedSourceCoverage = (
-  state: ManagedCoverageState,
+  state: ManagedInspectionState,
 ): ApplicationGraphEvidence["coverage"] =>
-  state === "complete"
-    ? completeCoverage()
-    : {
-        status: state,
-        truncated: false,
-        omitted_count: null,
-        limits: [],
-      };
+  state === "complete" ? graphCoverage(state, 0) : graphCoverage(state, null);
 
-/** Determine whether any supplied managed inspection was partial. */
 export const assessManagedGraphOmissions = (
   sources: ManagedGraphCoverageSources,
+  relations: ManagedRelationOmissions | null,
 ): ManagedGraphProjectionOmissions => ({
+  relations,
   unscopedTokenRelationships:
     sources.members !== null &&
     sources.boundaries !== null &&
@@ -63,32 +84,36 @@ export const assessManagedGraphOmissions = (
       sources.members.identity_scope.requires_mvid,
       sources.boundaries.identity_scope.requires_mvid,
     ),
-  partialInput: [
-    sources.members?.coverage.state,
-    sources.boundaries?.coverage.state,
-    sources.artifact?.coverage.state,
-  ].some((state) => state !== undefined && state !== "complete"),
+  inputStates: [sources.members, sources.boundaries, sources.artifact].flatMap(
+    (source) => (source === null ? [] : [source.coverage.state]),
+  ),
   selectedTypes: sources.members?.selection?.type_names ?? null,
+  methodRows:
+    sources.members === null ||
+    (sources.members.method_rows !== null &&
+      sources.members.method_rows.offset === 0 &&
+      sources.members.method_rows.count === sources.members.method_rows.total)
+      ? undefined
+      : sources.members.method_rows,
 });
 
-/** Derive graph coverage solely from the coverage of supplied source evidence. */
 export const managedGraphEvidenceCoverage = (
   omissions: ManagedGraphProjectionOmissions,
-): ApplicationGraphEvidence["coverage"] =>
-  omitsAny(omissions)
-    ? {
-        status: "partial",
-        truncated: false,
-        omitted_count: null,
-        limits: [],
-      }
-    : completeCoverage();
-
-/** Report whether all supplied source evidence was complete. */
-export const managedGraphResultCoverage = (
-  omissions: ManagedGraphProjectionOmissions,
-) => ({
-  status: omitsAny(omissions)
-    ? ("partial" as const)
-    : ("complete-within-inputs" as const),
-});
+): ApplicationGraphEvidence["coverage"] => {
+  const input = joinCoverageStatus([
+    "complete",
+    ...omissions.inputStates.map(managedInspectionCoverage),
+  ]);
+  if (input === "unknown") return graphCoverage(input, null);
+  if (
+    input === "partial" ||
+    omissions.unscopedTokenRelationships ||
+    omissions.selectedTypes !== null ||
+    omissions.methodRows !== undefined
+  )
+    return graphCoverage("partial", null);
+  const counted = omittedRelationSites(omissions.relations);
+  return counted > 0
+    ? graphCoverage("partial", counted)
+    : graphCoverage("complete", 0);
+};

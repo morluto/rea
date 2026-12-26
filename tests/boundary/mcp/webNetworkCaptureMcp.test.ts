@@ -1,17 +1,35 @@
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, it, onTestFinished } from "vitest";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCaptureService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
+import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
+import {
+  createTestMcp,
+  linkFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
 
-it("publishes valid SDK schemas and retains historical inline Evidence with the supplied session", async () => {
-  const service = new WebNetworkCaptureService({
+const syntheticCaptureService = () =>
+  new WebNetworkCaptureService({
     inspect: () =>
       Promise.resolve(
         ok({
@@ -31,6 +49,9 @@ it("publishes valid SDK schemas and retains historical inline Evidence with the 
         }),
       ),
   });
+
+it("retains completed capture evidence when the client cancels its summary", async () => {
+  const service = syntheticCaptureService();
   const session = createTestBinarySession(() => {
     throw new Error("Binary provider must not start");
   });
@@ -38,7 +59,90 @@ it("publishes valid SDK schemas and retains historical inline Evidence with the 
     { kind: "session", session },
     { webNetworkCapture: service },
   );
-  const client = new Client({
+  const client = await linkFixtureClient(server, {
+    name: "capture-summary-cancellation",
+    version: "1",
+  });
+  const controller = new AbortController();
+  const inspect = service.inspect.bind(service);
+  const observed = vi
+    .spyOn(service, "inspect")
+    .mockImplementationOnce(async (input, options) => {
+      const result = await inspect(input, options);
+      if (!result.ok) return result;
+      const signal = options?.signal;
+      if (signal === undefined)
+        throw new Error("Expected an MCP request signal");
+      controller.abort();
+      if (!signal.aborted)
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      return result;
+    });
+  const finished = createDeferred<CallToolResult>();
+  const deliverError = ToolResultDelivery.prototype.toPartialErrorToolResult;
+  const deliverSuccess =
+    ToolResultDelivery.prototype.toSummarizableEvidenceToolResult;
+  const error = vi
+    .spyOn(ToolResultDelivery.prototype, "toPartialErrorToolResult")
+    .mockImplementation(async function (this: ToolResultDelivery, ...args) {
+      const result = await deliverError.apply(this, args);
+      if (this === server.delivery) finished.resolve(result);
+      return result;
+    });
+  const success = vi
+    .spyOn(ToolResultDelivery.prototype, "toSummarizableEvidenceToolResult")
+    .mockImplementation(async function (this: ToolResultDelivery, ...args) {
+      const result = await deliverSuccess.apply(this, args);
+      if (this === server.delivery) finished.resolve(result);
+      return result;
+    });
+  onTestFinished(async () => {
+    controller.abort();
+    observed.mockRestore();
+    error.mockRestore();
+    success.mockRestore();
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  await expect(
+    client.callTool(
+      {
+        name: "inspect_web_network_capture",
+        arguments: {
+          capture_path: "/capture.har",
+          format: "har",
+          detail: "summary",
+        },
+      },
+      { signal: controller.signal },
+    ),
+  ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+  const response = await finished.promise;
+  expect(success).not.toHaveBeenCalled();
+  const failure = parseCancelledMcpDelivery(response);
+  const reference = retainedEvidenceDetailsSchema.parse(
+    failure.details,
+  ).partial_observation;
+  expect(session.evidenceById(reference.evidence_id)).toMatchObject({
+    operation: "inspect_web_network_capture",
+    normalized_result: { format: "har", total_records: 0, records: [] },
+  });
+  await expect(client.ping()).resolves.toEqual({});
+});
+
+it("publishes valid SDK schemas and retains historical inline Evidence with the supplied session", async () => {
+  const service = syntheticCaptureService();
+  const session = createTestBinarySession(() => {
+    throw new Error("Binary provider must not start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { webNetworkCapture: service },
+  );
+  const client = await linkFixtureClient(server, {
     name: "historical-capture-contract",
     version: "1",
   });
@@ -47,31 +151,25 @@ it("publishes valid SDK schemas and retains historical inline Evidence with the 
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_web_network_capture",
   );
-  if (advertised?.outputSchema === undefined)
+  if (advertised === undefined)
     throw new Error("Capture inspection must advertise both schemas");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = advertised.outputSchema;
+  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+    advertised.name,
+  );
   expect(ajv.validateSchema(inputSchema)).toBe(true);
   expect(ajv.validateSchema(outputSchema)).toBe(true);
   const args = { capture_path: "/capture.har", format: "har" };
   expect(ajv.validate(inputSchema, args)).toBe(true);
-  const response = await client.callTool({
-    name: "inspect_web_network_capture",
-    arguments: args,
-  });
+  const response = await client.callTool(
+    { name: "inspect_web_network_capture", arguments: args },
+    { toolDefinition: withCanonicalOutputSchema(advertised) },
+  );
   expect(response.isError).not.toBe(true);
-  expect(
-    ajv.validate(outputSchema, response.structuredContent),
-    JSON.stringify(ajv.errors),
-  ).toBe(true);
   const parsed = toolContract("inspect_web_network_capture").outputSchema.parse(
     response.structuredContent,
   );
@@ -90,15 +188,88 @@ it("publishes valid SDK schemas and retains historical inline Evidence with the 
     name: "inspect_web_network_capture",
     arguments: { ...args, capture_path: "relative.har" },
   });
-  expect(invalid.isError).toBe(true);
+  expect(parseMcpToolError(invalid).error).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+  });
   const invalidSensitive = await client.callTool({
     name: "inspect_web_network_capture",
     arguments: { ...args, sensitive_values: ["secret"], mysecret: true },
   });
-  expect(invalidSensitive.isError).toBe(true);
   expect(parseMcpToolError(invalidSensitive)).toMatchObject({
-    error: { code: "invalid_request", details: { issues: [{ path: [] }] } },
+    error: {
+      code: "invalid_request",
+      category: "invalid_input",
+      details: { issues: [{ path: [] }] },
+    },
   });
   expect(JSON.stringify(invalidSensitive)).not.toContain("secret");
   expect(ajv.validate(inputSchema, { ...args, mysecret: true })).toBe(false);
 });
+
+it.each([false, true])(
+  "advertises offline capture inspection without a browser provider (browser load failure %s)",
+  async (failed) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Binary provider must not start");
+    });
+    const mcp = createTestMcp();
+    onTestFinished(async () => {
+      await mcp.close();
+      await session.close();
+    });
+    const client = await mcp.connect(
+      createServer(
+        { kind: "session", session },
+        {
+          webNetworkCapture: syntheticCaptureService(),
+          ...(failed
+            ? {
+                optionalProviderLoadFailures: {
+                  browserObservation: {
+                    providerId: "rea-cdp-browser",
+                    reason: "synthetic browser import failure",
+                  },
+                },
+              }
+            : {}),
+        },
+      ),
+    );
+    const status = await client.callTool({
+      name: "binary_session",
+      arguments: {},
+    });
+    const availability = expandToolAvailability(
+      sessionOutputSchemas.binary_session.parse(status.structuredContent).result
+        .tool_availability,
+    );
+    const entry = (name: string) =>
+      availability.find((tool) => tool.name === name);
+    expect(entry("inspect_web_network_capture")).toMatchObject({
+      available: true,
+      reason: "available",
+    });
+    expect(entry("list_browser_targets")).toMatchObject({
+      available: false,
+      reason: failed ? "provider_unavailable" : "provider_missing",
+    });
+
+    const response = await client.callTool({
+      name: "inspect_web_network_capture",
+      arguments: { capture_path: "/capture.har", format: "har" },
+    });
+    expect(response.isError).not.toBe(true);
+    const capture = webNetworkCaptureSchema.parse(
+      toolContract("inspect_web_network_capture").outputSchema.parse(
+        response.structuredContent,
+      ).normalized_result,
+    );
+    expect(capture).toMatchObject({ format: "har", total_records: 0 });
+    const live = await client.callTool({
+      name: "list_browser_targets",
+      arguments: { cdp_endpoint: "http://127.0.0.1:9222" },
+    });
+    expect(live.isError).toBe(true);
+  },
+);

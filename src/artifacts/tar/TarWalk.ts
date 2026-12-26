@@ -1,0 +1,661 @@
+import { setImmediate } from "node:timers/promises";
+
+import { bufferView } from "../../domain/binaryContainer.js";
+import { Budget } from "../../domain/budget.js";
+import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
+import { isStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  isTarDirectoryHeader,
+  parsePaxRecords,
+  parseTarHeaderBlock,
+  TAR_BLOCK_BYTES,
+  TAR_TYPEFLAGS,
+  tarHeaderDialect,
+  tarPaddedSize,
+  tarStoredDataBytes,
+  type TarHeaderDialect,
+  type TarPaxRecords,
+} from "../../domain/tarFormat.js";
+import type {
+  ArtifactLinkTarget,
+  ArtifactTraversalOmissionKind,
+} from "../../domain/artifactGraph.js";
+import type { TarReaderLimits } from "../../domain/artifactReaderLimits.js";
+import {
+  artifactReaderLimitFailure,
+  artifactParseFailure,
+  assertArtifactReadActive,
+  currentDirectoryPrefixLimitation,
+  withoutCurrentDirectoryPrefix,
+} from "../../resources/index.js";
+import {
+  countNonZeroBytes,
+  TarStreamEnded,
+  type TarByteStream,
+  type TrailingCarrierBytes,
+} from "./TarByteStream.js";
+
+const MEMBER_OVERHEAD_BYTES = 512;
+const PAX_ENTRY_OVERHEAD_BYTES = 64;
+const SCAN_CHUNK_BYTES = 64 * 1024;
+
+export interface TarMember {
+  readonly kind: "file" | "directory" | "symlink";
+  readonly path: string;
+  readonly sourcePath: string;
+  readonly headerOffset: number;
+  readonly dataOffset: number;
+  readonly size: number;
+  readonly typeflag: string;
+  readonly mode: number;
+  readonly uid: number | null;
+  readonly gid: number | null;
+  readonly mtime: number | null;
+  readonly uname: string | null;
+  readonly gname: string | null;
+  readonly linkName: string | null;
+  readonly linkTarget?: ArtifactLinkTarget;
+  readonly limitations: readonly string[];
+}
+
+export type TarEndState = "end-marker" | "eof" | "malformed" | "truncated";
+
+export interface TarWalk {
+  readonly members: readonly TarMember[];
+  readonly omissions: readonly {
+    readonly path: string;
+    readonly kind: ArtifactTraversalOmissionKind;
+  }[];
+  readonly dialects: readonly TarHeaderDialect[];
+  readonly paxHeaders: number;
+  readonly endState: TarEndState;
+  readonly endOffset: number;
+  readonly firstNonzeroPadding: number | undefined;
+  readonly trailingNonZeroBytes: number;
+  readonly streamBytes: number;
+  readonly limitations: readonly string[];
+}
+
+const decodeName = (
+  bytes: Uint8Array,
+  field: string,
+  limitations: string[],
+): string => {
+  const view = bufferView(bytes);
+  if (isStrictUtf8(view)) return view.toString("utf8");
+  limitations.push(
+    `tar ${field} is not UTF-8; decoded as Latin-1; raw hex: ${view.toString("hex")}.`,
+  );
+  return view.toString("latin1");
+};
+
+const safeNumber = (value: bigint): number | null =>
+  value <= BigInt(Number.MAX_SAFE_INTEGER) &&
+  value >= BigInt(Number.MIN_SAFE_INTEGER)
+    ? Number(value)
+    : null;
+
+const paxSeconds = (value: string | undefined): bigint | undefined =>
+  value !== undefined && /^-?[0-9]+(?:\.[0-9]+)?$/u.test(value)
+    ? BigInt(value.split(".")[0]!)
+    : undefined;
+
+const GNU_SPARSE_HEADER_EXTENDED_OFFSET = 482;
+const GNU_SPARSE_EXTENSION_EXTENDED_OFFSET = 504;
+
+const skipGnuSparseExtensions = async (
+  header: Buffer,
+  stream: TarByteStream,
+  signal: AbortSignal | undefined,
+): Promise<"complete" | "truncated"> => {
+  let extended = header[GNU_SPARSE_HEADER_EXTENDED_OFFSET] !== 0;
+  while (extended) {
+    const block = await stream.read(TAR_BLOCK_BYTES, signal);
+    if (block.length < TAR_BLOCK_BYTES) return "truncated";
+    extended = block[GNU_SPARSE_EXTENSION_EXTENDED_OFFSET] !== 0;
+  }
+  return "complete";
+};
+
+const paxValue = (
+  base: TarPaxRecords,
+  records: TarPaxRecords | undefined,
+  key: string,
+): string | undefined => {
+  const value = records?.get(key);
+  return value === "" ? undefined : (value ?? base.get(key));
+};
+
+const invalidPaxNumber = (
+  base: TarPaxRecords,
+  records: TarPaxRecords | undefined,
+): string | undefined => {
+  for (const key of ["size", "uid", "gid"] as const) {
+    const value = paxValue(base, records, key);
+    if (value !== undefined && decimal(value) === undefined) return key;
+  }
+  const mtime = paxValue(base, records, "mtime");
+  return mtime !== undefined && paxSeconds(mtime) === undefined
+    ? "mtime"
+    : undefined;
+};
+
+const applyPaxInPlace = (
+  target: Map<string, string>,
+  records: TarPaxRecords,
+): number => {
+  let sparseDelta = 0;
+  for (const [key, value] of records) {
+    if (key.startsWith("GNU.sparse."))
+      sparseDelta += Number(value !== "") - Number(target.has(key));
+    if (value === "") target.delete(key);
+    else target.set(key, value);
+  }
+  return sparseDelta;
+};
+
+const hasSparsePax = (
+  base: TarPaxRecords,
+  globalSparseKeywords: number,
+  records: TarPaxRecords | undefined,
+): boolean => {
+  let remaining = globalSparseKeywords;
+  if (records !== undefined)
+    for (const [key, value] of records) {
+      if (!key.startsWith("GNU.sparse.")) continue;
+      if (value !== "") return true;
+      if (base.has(key)) remaining--;
+    }
+  return remaining > 0;
+};
+
+const paxRecordBytes = (key: string, value: string): number =>
+  Buffer.byteLength(key) + Buffer.byteLength(value) + PAX_ENTRY_OVERHEAD_BYTES;
+
+const mergedPaxBytesDelta = (
+  base: TarPaxRecords,
+  records: TarPaxRecords,
+): number => {
+  let bytes = 0;
+  for (const [key, value] of records) {
+    const previous = base.get(key);
+    if (value === "") {
+      if (previous !== undefined) bytes -= paxRecordBytes(key, previous);
+    } else if (previous === undefined) bytes += paxRecordBytes(key, value);
+    else bytes += Buffer.byteLength(value) - Buffer.byteLength(previous);
+  }
+  return bytes;
+};
+
+const decimal = (value: string | undefined): bigint | undefined =>
+  value !== undefined && /^[0-9]+$/u.test(value) ? BigInt(value) : undefined;
+
+const typeflagText = (typeflag: number): string =>
+  typeflag === 0 ? "\u0000" : String.fromCharCode(typeflag);
+
+const tarFormatFailure = (detail: string, offset: number): unknown =>
+  artifactParseFailure(malformedInput("tar", detail, { offset }), undefined);
+
+const tarTruncatedHeaderFailure = (
+  detail: string,
+  availableBytes: number,
+): unknown =>
+  artifactParseFailure(
+    truncatedInput("tar", detail, {
+      offset: 0,
+      field: "header",
+      extent: { availableBytes, requiredBytes: TAR_BLOCK_BYTES },
+    }),
+    undefined,
+  );
+
+const extendedHeaderLimit = (limits: TarReaderLimits, size: bigint): Error =>
+  artifactReaderLimitFailure(
+    "artifact_limits.tar.extended_header_bytes",
+    limits.extended_header_bytes,
+    "bytes",
+    size,
+    "memory",
+  );
+
+const retainedMetadataLimit = (limits: TarReaderLimits) => (): Error =>
+  artifactReaderLimitFailure(
+    "artifact_limits.tar.metadata_bytes",
+    limits.metadata_bytes,
+    "bytes",
+    undefined,
+    "memory",
+  );
+
+const OMITTED_TYPEFLAGS: ReadonlyMap<number, ArtifactTraversalOmissionKind> =
+  new Map([
+    [TAR_TYPEFLAGS.characterDevice, "character-device"],
+    [TAR_TYPEFLAGS.blockDevice, "block-device"],
+    [TAR_TYPEFLAGS.fifo, "fifo"],
+  ]);
+
+const countTrailingNonZero = async (
+  stream: TarByteStream,
+  signal: AbortSignal | undefined,
+): Promise<number> => {
+  let nonZero = 0;
+  for (let chunks = 0; ; chunks++) {
+    if (chunks % 64 === 63) await setImmediate();
+    const chunk = await stream.read(SCAN_CHUNK_BYTES, signal);
+    if (chunk.length === 0) return nonZero;
+    nonZero += countNonZeroBytes(chunk);
+  }
+};
+
+export const walkTar = async (
+  stream: TarByteStream,
+  signal: AbortSignal | undefined,
+  limits: TarReaderLimits,
+): Promise<TarWalk> => {
+  const members: TarMember[] = [];
+  const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
+  const limitations: string[] = [];
+  let prefixedMembers = 0;
+  const dialects = new Set<TarHeaderDialect>();
+  let paxHeaders = 0;
+  const retained = new Budget(limits.metadata_bytes);
+  const metadataLimit = retainedMetadataLimit(limits);
+  const global = new Map<string, string>();
+  let globalSparseKeywords = 0;
+  let chargedGlobalPax = 0;
+  let local: TarPaxRecords | undefined;
+  let globalLinkIsLatin1 = false;
+  let localLinkIsLatin1 = false;
+  let localLimitations: string[] = [];
+  let chargedLocalLimitations = 0;
+  let longName: Uint8Array | undefined;
+  let longLink: Uint8Array | undefined;
+  let endState: TarEndState | undefined;
+  let endOffset = 0;
+  let firstNonzeroPadding: number | undefined;
+  const consumePadding = async (size: number): Promise<boolean> => {
+    const length = tarPaddedSize(size) - size;
+    if (length === 0) return true;
+    if (firstNonzeroPadding !== undefined)
+      return (await stream.skip(length, signal)) === length;
+    const start = stream.position;
+    const bytes = await stream.read(length, signal);
+    const index = bytes.findIndex((byte) => byte !== 0);
+    if (index !== -1) {
+      firstNonzeroPadding = start + index;
+      limitations.push(
+        `The first nonzero byte in block padding is at tar stream offset ${String(firstNonzeroPadding)}. It is outside the declared data.`,
+      );
+    }
+    return bytes.length === length;
+  };
+  let trailingNonZeroBytes = 0;
+  const recordCarrierTail = (tail: TrailingCarrierBytes) => {
+    if (tail.nonZeroBytes <= 0) return;
+    trailingNonZeroBytes += tail.nonZeroBytes;
+    limitations.push(
+      `${String(tail.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(tail.offset)}; they were not inventoried.`,
+    );
+  };
+  const stop = (state: TarEndState, offset: number, detail?: string) => {
+    endState = state;
+    endOffset = offset;
+    if (detail !== undefined) limitations.push(detail);
+  };
+  const stopMalformedMember = (offset: number, reason: string) =>
+    stop(
+      "malformed",
+      offset,
+      `Tar ${reason} at offset ${String(offset)}; members after it were not inventoried.`,
+    );
+  try {
+    for (let index = 0; endState === undefined; index++) {
+      if (index % 256 === 255) await setImmediate();
+      assertArtifactReadActive(signal);
+      const headerOffset = stream.position;
+      const block = await stream.read(TAR_BLOCK_BYTES, signal);
+      if (block.length === 0) {
+        stop(
+          "eof",
+          headerOffset,
+          `Tar stream ended at offset ${String(headerOffset)} without its end-of-archive marker; members after the last header may be missing.`,
+        );
+        recordCarrierTail(await stream.trailingCarrierNonZero(signal));
+        break;
+      }
+      if (block.length < TAR_BLOCK_BYTES) {
+        if (headerOffset === 0) {
+          if (tarHeaderDialect(block) !== undefined)
+            throw tarTruncatedHeaderFailure(
+              `Tar header at offset 0 is cut off after ${String(block.length)} byte(s); the archive is truncated.`,
+              block.length,
+            );
+          throw tarFormatFailure("first header block is incomplete", 0);
+        }
+        stop(
+          "truncated",
+          headerOffset,
+          `Tar header at offset ${String(headerOffset)} is cut off after ${String(block.length)} byte(s); the archive is truncated.`,
+        );
+        break;
+      }
+      const parsed = parseTarHeaderBlock(block);
+      if (parsed.state === "zero") {
+        const secondBlock = await stream.read(TAR_BLOCK_BYTES, signal);
+        const secondBlockNonZero = countNonZeroBytes(secondBlock);
+        if (secondBlock.length < TAR_BLOCK_BYTES) {
+          stop(
+            "truncated",
+            headerOffset,
+            `Tar end-of-archive marker at offset ${String(headerOffset)} has only ${String(secondBlock.length)} byte(s) in its second zero block.`,
+          );
+        } else if (secondBlockNonZero > 0) {
+          stop(
+            "malformed",
+            headerOffset,
+            `Tar end-of-archive marker at offset ${String(headerOffset)} has a non-zero second block.`,
+          );
+        } else if (
+          local !== undefined ||
+          longName !== undefined ||
+          longLink !== undefined
+        ) {
+          stopMalformedMember(
+            headerOffset,
+            "per-file extension has no following member",
+          );
+        } else {
+          stop("end-marker", headerOffset);
+        }
+        const tarTrailing =
+          secondBlockNonZero + (await countTrailingNonZero(stream, signal));
+        if (tarTrailing > 0) {
+          trailingNonZeroBytes += tarTrailing;
+          limitations.push(
+            `${String(tarTrailing)} non-zero byte(s) follow the tar end-of-archive marker at offset ${String(headerOffset)}; they were not inventoried.`,
+          );
+        }
+        recordCarrierTail(await stream.trailingCarrierNonZero(signal));
+        break;
+      }
+      if (parsed.state === "invalid") {
+        if (headerOffset === 0)
+          throw tarFormatFailure(`first ${parsed.reason}`, 0);
+        stopMalformedMember(headerOffset, parsed.reason);
+        break;
+      }
+      const header = parsed.header;
+      dialects.add(header.dialect);
+      const typeflag = header.typeflag;
+      const extension =
+        typeflag === TAR_TYPEFLAGS.paxLocal ||
+        typeflag === TAR_TYPEFLAGS.paxGlobal ||
+        typeflag === TAR_TYPEFLAGS.gnuLongName ||
+        typeflag === TAR_TYPEFLAGS.gnuLongLink;
+      const records = local;
+      const invalidPax = extension
+        ? undefined
+        : invalidPaxNumber(global, records);
+      if (invalidPax !== undefined) {
+        stop(
+          "malformed",
+          headerOffset,
+          `Tar pax record ${invalidPax} is not a valid number for the member at offset ${String(headerOffset)}; members from it on were not inventoried.`,
+        );
+        break;
+      }
+      const declaredSize =
+        (extension ? undefined : decimal(paxValue(global, records, "size"))) ??
+        header.size;
+      const size = safeNumber(declaredSize);
+      if (size === null || tarPaddedSize(size) > Number.MAX_SAFE_INTEGER) {
+        const detail = `member size ${String(declaredSize)} is not a safe byte count`;
+        if (headerOffset === 0) throw tarFormatFailure(detail, 0);
+        stopMalformedMember(headerOffset, detail);
+        break;
+      }
+      const dataOffset = stream.position;
+      if (extension) {
+        if (
+          (typeflag === TAR_TYPEFLAGS.paxLocal && local !== undefined) ||
+          (typeflag === TAR_TYPEFLAGS.gnuLongName && longName !== undefined) ||
+          (typeflag === TAR_TYPEFLAGS.gnuLongLink && longLink !== undefined)
+        ) {
+          stopMalformedMember(
+            headerOffset,
+            "per-file extension follows another of the same type before its member",
+          );
+          break;
+        }
+        if (declaredSize > BigInt(limits.extended_header_bytes))
+          throw extendedHeaderLimit(limits, declaredSize);
+        const data = await stream.read(size, signal);
+        if (data.length < size || !(await consumePadding(size))) {
+          stop(
+            "truncated",
+            headerOffset,
+            `Tar extended header at offset ${String(headerOffset)} declares ${String(size)} byte(s) but the stream ends first; the archive is truncated.`,
+          );
+          break;
+        }
+        if (
+          typeflag === TAR_TYPEFLAGS.paxLocal ||
+          typeflag === TAR_TYPEFLAGS.paxGlobal
+        ) {
+          paxHeaders++;
+          const pax = parsePaxRecords(data);
+          if ("reason" in pax) {
+            stopMalformedMember(headerOffset, pax.reason);
+            break;
+          }
+          let latin1Bytes = 0;
+          const latin1 = pax.latin1.map((key) => {
+            const raw = Buffer.from(pax.records.get(key)!, "latin1");
+            const charset = pax.binary
+              ? "under hdrcharset=BINARY"
+              : "without hdrcharset=BINARY";
+            const prefix = `tar pax ${key} is not UTF-8 ${charset}; decoded as Latin-1; raw hex: `;
+            const bytes = prefix.length + 2 * raw.length + 1;
+            retained.charge(bytes, metadataLimit);
+            latin1Bytes += bytes;
+            return `${prefix}${raw.toString("hex")}.`;
+          });
+          if (typeflag === TAR_TYPEFLAGS.paxGlobal) {
+            const nextBytes = Math.max(
+              0,
+              chargedGlobalPax + mergedPaxBytesDelta(global, pax.records),
+            );
+            if (nextBytes > chargedGlobalPax)
+              retained.charge(nextBytes - chargedGlobalPax, metadataLimit);
+            else if (nextBytes < chargedGlobalPax)
+              retained.refund(chargedGlobalPax - nextBytes);
+            chargedGlobalPax = nextBytes;
+            globalSparseKeywords += applyPaxInPlace(global, pax.records);
+            if (pax.records.has("linkpath"))
+              globalLinkIsLatin1 = pax.latin1.includes("linkpath");
+            limitations.push(...latin1);
+          } else {
+            chargedLocalLimitations = latin1Bytes;
+            local = pax.records;
+            localLinkIsLatin1 = pax.latin1.includes("linkpath");
+            localLimitations = latin1;
+          }
+        } else {
+          const end = data.indexOf(0);
+          const value = data.subarray(0, end === -1 ? data.length : end);
+          if (typeflag === TAR_TYPEFLAGS.gnuLongName) longName = value;
+          else longLink = value;
+        }
+        continue;
+      }
+      const memberLimitations = localLimitations;
+      const chargedMemberLimitations = chargedLocalLimitations;
+      const name =
+        paxValue(global, records, "path") ??
+        decodeName(longName ?? header.name, "name", memberLimitations);
+      const linkBytes = longLink ?? header.linkname;
+      const paxLink = paxValue(global, records, "linkpath");
+      const paxLinkIsLatin1 =
+        local?.has("linkpath") === true
+          ? localLinkIsLatin1
+          : globalLinkIsLatin1;
+      const linkName =
+        paxLink ??
+        (linkBytes.length === 0
+          ? null
+          : decodeName(linkBytes, "link name", memberLimitations));
+      const sparse = hasSparsePax(global, globalSparseKeywords, local);
+      local = undefined;
+      localLimitations = [];
+      chargedLocalLimitations = 0;
+      longName = undefined;
+      longLink = undefined;
+      if (typeflag === TAR_TYPEFLAGS.gnuSparse && header.dialect === "gnu") {
+        const extensions = await skipGnuSparseExtensions(block, stream, signal);
+        if (extensions === "truncated") {
+          stop(
+            "truncated",
+            headerOffset,
+            `Tar GNU sparse member at offset ${String(headerOffset)} is cut off inside its sparse map; the archive is truncated.`,
+          );
+          break;
+        }
+      }
+      const stored = tarStoredDataBytes(typeflag, name, size);
+      const skipped = await stream.skip(stored, signal);
+      if (skipped < stored) {
+        stop(
+          "truncated",
+          headerOffset,
+          `Tar member ${JSON.stringify(name)} at offset ${String(headerOffset)} declares ${String(stored)} byte(s) but the stream ends after ${String(skipped)}; the archive is truncated and the member was not inventoried.`,
+        );
+        break;
+      }
+      const sourcePath = name;
+      const path = withoutCurrentDirectoryPrefix(name);
+      const role = memberRole(typeflag, name, sparse);
+      const symlinkBytes =
+        "member" in role && role.member === "symlink"
+          ? paxLink === undefined
+            ? Buffer.from(linkBytes)
+            : Buffer.from(paxLink, paxLinkIsLatin1 ? "latin1" : "utf8")
+          : undefined;
+      if ("omit" in role || role.member === "root")
+        retained.refund(chargedMemberLimitations);
+      const keepsMetadata = "member" in role && role.member !== "root";
+      const paxUser = keepsMetadata
+        ? paxValue(global, records, "uname")
+        : undefined;
+      const paxGroup = keepsMetadata
+        ? paxValue(global, records, "gname")
+        : undefined;
+      if ("omit" in role || role.member !== "root")
+        retained.charge(
+          MEMBER_OVERHEAD_BYTES +
+            2 * (Buffer.byteLength(path) + Buffer.byteLength(linkName ?? "")) +
+            2 * ((paxUser?.length ?? 0) + (paxGroup?.length ?? 0)) +
+            4 * (symlinkBytes?.length ?? 0),
+          metadataLimit,
+        );
+      if ("omit" in role)
+        omissions.push({ path: path.replace(/\/+$/u, ""), kind: role.omit });
+      else if (role.member !== "root") {
+        if (path !== sourcePath) prefixedMembers += 1;
+        members.push({
+          kind: role.member,
+          path,
+          sourcePath,
+          headerOffset,
+          dataOffset,
+          size: role.member === "file" ? stored : 0,
+          typeflag: typeflagText(typeflag),
+          mode: header.mode,
+          uid: safeNumber(
+            decimal(paxValue(global, records, "uid")) ?? header.uid,
+          ),
+          gid: safeNumber(
+            decimal(paxValue(global, records, "gid")) ?? header.gid,
+          ),
+          mtime: safeNumber(
+            paxSeconds(paxValue(global, records, "mtime")) ?? header.mtime,
+          ),
+          uname:
+            paxUser ??
+            (header.uname.length === 0
+              ? null
+              : decodeName(header.uname, "user name", memberLimitations)),
+          gname:
+            paxGroup ??
+            (header.gname.length === 0
+              ? null
+              : decodeName(header.gname, "group name", memberLimitations)),
+          linkName,
+          ...(symlinkBytes === undefined
+            ? {}
+            : {
+                linkTarget: {
+                  text: isStrictUtf8(symlinkBytes) ? (linkName ?? "") : null,
+                  hex: symlinkBytes.toString("hex"),
+                },
+              }),
+          limitations: memberLimitations,
+        });
+      }
+      if (!(await consumePadding(stored))) {
+        stop(
+          "truncated",
+          stream.position,
+          `Tar stream ends inside the block padding after member ${JSON.stringify(name)}; the archive is truncated.`,
+        );
+        break;
+      }
+    }
+  } catch (cause: unknown) {
+    if (!(cause instanceof TarStreamEnded)) throw cause;
+    if (stream.position === 0) throw artifactParseFailure(cause, signal);
+    endState = cause.kind;
+    endOffset = stream.position;
+    limitations.push(
+      `${cause.message}; tar members after that point were not inventoried.`,
+    );
+    while (
+      members.length > 0 &&
+      members.at(-1)!.dataOffset + members.at(-1)!.size > stream.position
+    )
+      members.pop();
+  }
+  if (prefixedMembers > 0)
+    limitations.push(currentDirectoryPrefixLimitation("tar", prefixedMembers));
+  return {
+    members,
+    omissions,
+    dialects: [...dialects].sort(),
+    paxHeaders,
+    endState: endState ?? "eof",
+    endOffset,
+    firstNonzeroPadding,
+    trailingNonZeroBytes,
+    streamBytes: stream.position,
+    limitations,
+  };
+};
+
+const memberRole = (
+  flag: number,
+  name: string,
+  sparse: boolean,
+):
+  | { readonly member: TarMember["kind"] | "root" }
+  | { readonly omit: ArtifactTraversalOmissionKind } => {
+  const directory = isTarDirectoryHeader(flag, name);
+  if (flag === TAR_TYPEFLAGS.gnuVolumeLabel) return { member: "root" };
+  if (directory && /^(?:\.\/?)?$/u.test(name)) return { member: "root" };
+  if (sparse) return { omit: "unsupported" };
+  if (directory) return { member: "directory" };
+  if (flag === TAR_TYPEFLAGS.symlink) return { member: "symlink" };
+  const omitted = OMITTED_TYPEFLAGS.get(flag);
+  if (omitted !== undefined) return { omit: omitted };
+  if ((TAR_TYPEFLAGS.regular as readonly number[]).includes(flag))
+    return { member: "file" };
+  return { omit: "unsupported" };
+};

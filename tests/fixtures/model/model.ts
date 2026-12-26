@@ -1,4 +1,30 @@
-/** Source-built declarations with independent expected byte layouts; no model loader. */
+import {
+  uint32BE,
+  uint32LE,
+} from "../../../src/native/BinaryInteger.fixture.js";
+
+export const ggufKLayouts = [
+  { id: 10, name: "Q2_K", bytes64: 24, bytes256: 84 },
+  { id: 11, name: "Q3_K", bytes64: 28, bytes256: 110 },
+  { id: 12, name: "Q4_K", bytes64: 38, bytes256: 144 },
+  { id: 13, name: "Q5_K", bytes64: 46, bytes256: 176 },
+  { id: 14, name: "Q6_K", bytes64: 54, bytes256: 210 },
+  { id: 15, name: "Q8_K", bytes64: 76, bytes256: 292 },
+] as const;
+
+export const ggufShiftedTypeLayouts = [
+  { id: 16, integerBytes: 1, modernName: "IQ2_XXS", modernBytes256: 66 },
+  { id: 17, integerBytes: 2, modernName: "IQ2_XS", modernBytes256: 74 },
+  { id: 18, integerBytes: 4, modernName: "IQ3_XXS", modernBytes256: 98 },
+  { id: 19, integerBytes: 4, modernName: "IQ1_S", modernBytes256: 50 },
+  { id: 20, integerBytes: 4, modernName: "IQ4_NL", modernBytes256: 144 },
+  { id: 21, integerBytes: 4, modernName: "IQ3_S", modernBytes256: 110 },
+  { id: 22, integerBytes: 4, modernName: "IQ2_S", modernBytes256: 82 },
+  { id: 23, integerBytes: 4, modernName: "IQ4_XS", modernBytes256: 136 },
+  { id: 24, integerBytes: 4, modernName: "I8", modernBytes256: 256 },
+  { id: 25, integerBytes: 4, modernName: "I16", modernBytes256: 512 },
+] as const;
+
 export const ggufFixture = (
   options: {
     bigEndian?: boolean;
@@ -16,12 +42,7 @@ export const ggufFixture = (
 ) => {
   const big = options.bigEndian ?? false;
   const alignment = options.alignment ?? 32;
-  const u32 = (n: number) => {
-    const b = Buffer.alloc(4);
-    if (big) b.writeUInt32BE(n);
-    else b.writeUInt32LE(n);
-    return b;
-  };
+  const u32 = (value: number) => (big ? uint32BE(value) : uint32LE(value));
   const u64 = (n: bigint) => {
     const b = Buffer.alloc(8);
     if (big) b.writeBigUInt64BE(n);
@@ -77,17 +98,17 @@ export const ggufFixture = (
       ]),
     ),
   ]);
-  const dataOffset =
-    tensors.length === 0
-      ? header.length
-      : Math.ceil(header.length / alignment) * alignment;
+  const dataOffset = Math.ceil(header.length / alignment) * alignment;
   const length = Math.max(
     dataOffset,
     ...tensors.map((t) => dataOffset + Number(t.offset) + t.bytes),
   );
-  const bytes = Buffer.alloc(length, 0xa5);
+  const bytes = Buffer.alloc(length);
   header.copy(bytes);
-  bytes.fill(0, header.length, dataOffset);
+  for (const { offset, bytes: extent } of tensors) {
+    const start = dataOffset + Number(offset);
+    bytes.fill(0xa5, start, start + extent);
+  }
   return { bytes, header, dataOffset, u32, u64, text };
 };
 

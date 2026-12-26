@@ -1,28 +1,27 @@
+import { appendToMapList } from "../appendToMapList.js";
+import type { jsonValueType } from "../jsonShape.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
-  compareUnicodeCodePoints as compare,
-  compositeKey,
-} from "../unicodeCodePointOrder.js";
-import { ROUTE_RULES, type RouteRule } from "./webNetworkRouteTemplates.js";
+  spelledLikeObserved,
+  spellingSummary,
+  type SpellingSummary,
+} from "./environmentManifestSpelling.js";
+import type { RouteRule } from "./webNetworkRouteTemplates.js";
+import { isPostgrestNamedSegment } from "./postgrestQuery.js";
+import { appendAll } from "../appendAll.js";
 
-/** Opt-in template rules applied after the four exact format rules. */
 export const TEMPLATE_RULES = [
   "after-uid-literal",
   "opaque-token",
   "sibling-variance",
   "sibling-pair-variance",
+  "prefix-variance",
 ] as const;
 export type TemplateRule = (typeof TEMPLATE_RULES)[number];
-export type ManifestRule = RouteRule | TemplateRule;
+type SharedRule = Exclude<TemplateRule, "prefix-variance">;
 
-export type JsonTypeName =
-  | "string"
-  | "number"
-  | "boolean"
-  | "object"
-  | "array"
-  | "null";
+export type JsonTypeName = ReturnType<typeof jsonValueType>;
 
-/** Value-free top-level JSON key types of one recorded request body. */
 export interface BodyShape {
   readonly type: "object";
   readonly properties: Readonly<Record<string, JsonTypeName>>;
@@ -32,22 +31,24 @@ export interface LiteralPart {
   readonly kind: "literal";
   readonly value: string;
 }
-export interface ParamPart {
+interface ParamFields {
   readonly kind: "param";
-  readonly rule: ManifestRule;
   readonly values: ReadonlySet<string>;
-  /** Which half of a sibling-pair-variance pair; fixed when the pair forms so later merges cannot change it. */
   readonly pairRole?: "namespace" | "name";
 }
+export type ParamPart =
+  | (ParamFields & { readonly rule: RouteRule | SharedRule })
+  | (ParamFields & {
+      readonly rule: "prefix-variance";
+      readonly sharedRule: SharedRule;
+    });
 export type RoutePart = LiteralPart | ParamPart;
 
-/** One candidate tool: a merged request-line group on the primary origin. */
 export interface ToolGroup {
   readonly method: string;
   readonly origin: string;
   readonly api_surface_template: string;
   readonly parts: readonly RoutePart[];
-  /** Record positions in admission order; the first is the earliest record. */
   readonly positions: readonly number[];
   readonly statuses: ReadonlySet<number>;
   readonly contentTypes: ReadonlySet<string>;
@@ -56,7 +57,7 @@ export interface ToolGroup {
 }
 
 const OPAQUE_TOKEN = /^(?=.*\d)(?=.*[a-z])[a-z0-9]{12,}$/u;
-const VERSION_TOKEN = /^v\d/u;
+export const VERSION_TOKEN = /^v\d/u;
 const STOP_WORDS = new Set([
   "search",
   "settings",
@@ -71,14 +72,15 @@ const STOP_WORDS = new Set([
   "dto",
   "markdown",
 ]);
-const DROPPED_NAME_LITERALS = new Set(["api", "apis", "namespaces", "default"]);
-const TOOL_NAME_LIMIT = 60;
-/** Longest route sibling-variance compares; every position rebuilds a key over the whole route. */
 export const SIBLING_VARIANCE_SEGMENT_LIMIT = 32;
-const BASE_RULES: ReadonlySet<string> = new Set(ROUTE_RULES);
+export const SEGMENT_LIMITED_RULES = [
+  "sibling-variance",
+  "sibling-pair-variance",
+  "prefix-variance",
+] as const;
 const OPT_IN_RULES: ReadonlySet<string> = new Set(TEMPLATE_RULES);
 
-const param = (rule: ManifestRule, values: Iterable<string>): ParamPart => ({
+const param = (rule: SharedRule, values: Iterable<string>): ParamPart => ({
   kind: "param",
   rule,
   values: new Set(values),
@@ -102,10 +104,9 @@ const earliest = (groups: readonly ToolGroup[]): ToolGroup =>
       : best,
   );
 
-/** Merge groups around `shape`; literal siblings of its templated positions become observed values. */
 const mergeGroups = (
   groups: readonly ToolGroup[],
-  shape = earliest(groups),
+  shape: ToolGroup,
 ): ToolGroup => {
   if (groups.length === 1) return groups[0]!;
   const primary = earliest(groups);
@@ -139,19 +140,23 @@ const mergeGroups = (
   };
 };
 
-const rebucket = (groups: readonly ToolGroup[]): ToolGroup[] => {
+const rebucket = (
+  groups: readonly ToolGroup[],
+  keyOf: (part: RoutePart) => unknown = partKey,
+  shapeOf: (bucket: readonly ToolGroup[]) => ToolGroup = earliest,
+): ToolGroup[] => {
   const buckets = new Map<string, ToolGroup[]>();
   for (const group of groups) {
     const key = compositeKey([
       group.method,
       group.origin,
-      ...group.parts.map(partKey),
+      ...group.parts.map(keyOf),
     ]);
-    const bucket = buckets.get(key);
-    if (bucket === undefined) buckets.set(key, [group]);
-    else bucket.push(group);
+    appendToMapList(buckets, key, group);
   }
-  return [...buckets.values()].map((bucket) => mergeGroups(bucket));
+  return [...buckets.values()].map((bucket) =>
+    mergeGroups(bucket, shapeOf(bucket)),
+  );
 };
 
 const templateAfterUidLiteral = (parts: readonly RoutePart[]): RoutePart[] =>
@@ -165,27 +170,38 @@ const templateAfterUidLiteral = (parts: readonly RoutePart[]): RoutePart[] =>
       : part;
   });
 
-const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] =>
-  parts.map((part) =>
+const literalNames = (parts: readonly RoutePart[]): (string | undefined)[] =>
+  parts.map((part) => (part.kind === "literal" ? part.value : undefined));
+
+const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] => {
+  const literals = literalNames(parts);
+  return parts.map((part, index) =>
     part.kind === "literal" &&
     OPAQUE_TOKEN.test(part.value) &&
-    !VERSION_TOKEN.test(part.value)
+    !VERSION_TOKEN.test(part.value) &&
+    !isPostgrestNamedSegment(literals, index)
       ? param("opaque-token", [part.value])
       : part,
   );
+};
 
 const literalAt = (group: ToolGroup, position: number): string => {
   const part = group.parts[position];
   return part?.kind === "literal" ? part.value : "";
 };
 
-/** The siblings whose literal looks like an identifier: each carries a digit or colon, or three or more are hyphenated names under a plural literal. Stop words never qualify. */
 const identifierLikeSiblings = (
   literal: readonly ToolGroup[],
   position: number,
 ): ReadonlySet<ToolGroup> => {
   const eligible = new Set<ToolGroup>();
-  const previous = literal[0]?.parts[position - 1];
+  const sampleParts = literal[0]?.parts;
+  if (
+    sampleParts !== undefined &&
+    isPostgrestNamedSegment(literalNames(sampleParts), position)
+  )
+    return eligible;
+  const previous = sampleParts?.[position - 1];
   const plural = previous?.kind === "literal" && previous.value.endsWith("s");
   const hyphenated: ToolGroup[] = [];
   for (const group of literal) {
@@ -204,7 +220,6 @@ const optInParamAt = (group: ToolGroup, position: number): boolean => {
   return part?.kind === "param" && OPT_IN_RULES.has(part.rule);
 };
 
-/** Merge the identifier-like literal siblings into one sibling-variance parameter; other literals stay their own tools. */
 const mergeLiteralSiblings = (
   literal: readonly ToolGroup[],
   position: number,
@@ -216,21 +231,15 @@ const mergeLiteralSiblings = (
   const shape = withParts(
     first,
     first.parts.map((part, index) =>
-      index === position
-        ? param("sibling-variance", [literalAt(first, position)])
-        : part,
+      index === position ? param("sibling-variance", []) : part,
     ),
   );
   return [
-    mergeGroups(
-      groups.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
+    mergeGroups(groups, shape),
     ...literal.filter((group) => !eligible.has(group)),
   ];
 };
 
-/** Fold literal siblings into an opt-in parameter only; format-rule parameters absorb no literal. */
 const mergeSiblings = (
   bucket: readonly ToolGroup[],
   position: number,
@@ -256,20 +265,20 @@ const mergeSiblings = (
   ];
 };
 
-/** Merge groups that differ in exactly one identifier-like segment at index two or later. */
-const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
-  const beyondLimit = groups.filter(
-    (group) => group.parts.length > SIBLING_VARIANCE_SEGMENT_LIMIT,
-  );
-  let current = groups.filter(
-    (group) => group.parts.length <= SIBLING_VARIANCE_SEGMENT_LIMIT,
-  );
+const mergeSiblingPositions = (
+  groups: readonly ToolGroup[],
+  width: 1 | 2,
+  mergeBucket: (bucket: readonly ToolGroup[], position: number) => ToolGroup[],
+  eligible?: (group: ToolGroup, position: number) => boolean,
+): ToolGroup[] => {
+  let current = [...groups];
   const longest = Math.max(0, ...current.map((group) => group.parts.length));
-  for (let position = 2; position < longest; position += 1) {
+  for (let position = 2; position + width <= longest; position += 1) {
     const buckets = new Map<string, ToolGroup[]>();
     const output: ToolGroup[] = [];
+    const end = position + width;
     for (const group of current) {
-      if (position >= group.parts.length) {
+      if (end > group.parts.length || eligible?.(group, position) === false) {
         output.push(group);
         continue;
       }
@@ -278,27 +287,23 @@ const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
         group.origin,
         group.parts.length,
         ...group.parts.map((part, index) =>
-          index === position ? null : partKey(part),
+          index >= position && index < end ? null : partKey(part),
         ),
       ]);
-      const bucket = buckets.get(key);
-      if (bucket === undefined) buckets.set(key, [group]);
-      else bucket.push(group);
+      appendToMapList(buckets, key, group);
     }
     for (const bucket of buckets.values())
-      output.push(...mergeSiblings(bucket, position));
+      appendAll(output, mergeBucket(bucket, position));
     current = output;
   }
-  return [...current, ...beyondLimit];
+  return current;
 };
 
-/** Fewest distinct literal pairs that make two adjacent positions one templated pair. */
+const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] =>
+  mergeSiblingPositions(groups, 1, mergeSiblings);
+
 export const SIBLING_PAIR_MINIMUM = 3;
 
-/**
- * Both positions are literals that are neither stop words nor versions, right after a plural literal
- * and before another literal: a trailing pair such as `/users/alice/followers` names a sub-resource.
- */
 const pairCandidate = (group: ToolGroup, position: number): boolean => {
   const previous = group.parts[position - 1];
   const first = group.parts[position];
@@ -316,7 +321,6 @@ const pairCandidate = (group: ToolGroup, position: number): boolean => {
   );
 };
 
-/** Merge one bucket when its pairs are distinct enough and both positions vary; otherwise keep its tools. */
 const mergePairBucket = (
   bucket: readonly ToolGroup[],
   position: number,
@@ -341,57 +345,154 @@ const mergePairBucket = (
     first.parts.map((part, index) =>
       index === position || index === position + 1
         ? {
-            ...param("sibling-pair-variance", [literalAt(first, index)]),
+            ...param("sibling-pair-variance", []),
             pairRole: index === position ? "namespace" : "name",
           }
         : part,
     ),
   );
-  return [
-    mergeGroups(
-      bucket.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
-  ];
+  return [mergeGroups(bucket, shape)];
 };
 
-/** Merge groups that differ in two adjacent literals after a plural literal, such as `/repos/{owner}/{repo}/…`. */
-const mergeSiblingPairs = (groups: readonly ToolGroup[]): ToolGroup[] => {
-  const beyondLimit = groups.filter(
-    (group) => group.parts.length > SIBLING_VARIANCE_SEGMENT_LIMIT,
-  );
-  let current = groups.filter(
-    (group) => group.parts.length <= SIBLING_VARIANCE_SEGMENT_LIMIT,
-  );
-  const longest = Math.max(0, ...current.map((group) => group.parts.length));
-  for (let position = 2; position + 1 < longest; position += 1) {
-    const buckets = new Map<string, ToolGroup[]>();
-    const output: ToolGroup[] = [];
-    for (const group of current) {
-      if (!pairCandidate(group, position)) {
-        output.push(group);
-        continue;
-      }
-      const key = compositeKey([
-        group.method,
-        group.origin,
-        group.parts.length,
-        ...group.parts.map((part, index) =>
-          index === position || index === position + 1 ? null : partKey(part),
-        ),
-      ]);
-      const bucket = buckets.get(key);
-      if (bucket === undefined) buckets.set(key, [group]);
-      else bucket.push(group);
-    }
-    for (const bucket of buckets.values())
-      output.push(...mergePairBucket(bucket, position));
-    current = output;
+const mergeSiblingPairs = (groups: readonly ToolGroup[]): ToolGroup[] =>
+  mergeSiblingPositions(groups, 2, mergePairBucket, pairCandidate);
+
+const nameKey = (part: RoutePart): unknown =>
+  part.kind === "literal"
+    ? part.value
+    : [
+        "param",
+        part.rule === "prefix-variance" ? part.sharedRule : part.rule,
+        part.pairRole ?? null,
+      ];
+
+const prefixKey = (group: ToolGroup, position: number): string =>
+  compositeKey([group.origin, ...group.parts.slice(0, position).map(nameKey)]);
+
+interface SharedDonor {
+  readonly part: ParamPart & { readonly rule: SharedRule };
+  readonly values: Set<string>;
+}
+
+const isShared = (
+  part: RoutePart | undefined,
+): part is ParamPart & { readonly rule: SharedRule } =>
+  part?.kind === "param" &&
+  part.rule !== "prefix-variance" &&
+  OPT_IN_RULES.has(part.rule);
+
+type SharedPosition = readonly (SharedDonor & {
+  readonly spelling: SpellingSummary;
+})[];
+
+const sharedPositions = (
+  groups: readonly ToolGroup[],
+  position: number,
+  inRecordOrder: readonly number[],
+): Map<string, SharedPosition> => {
+  const donors = new Map<string, Map<string, SharedDonor>>();
+  for (const index of inRecordOrder) {
+    const group = groups[index]!;
+    const part = group.parts[position];
+    if (!isShared(part)) continue;
+    const key = prefixKey(group, position);
+    const byRule = donors.get(key) ?? new Map<string, SharedDonor>();
+    donors.set(key, byRule);
+    const rule = compositeKey([nameKey(part)]);
+    const known = byRule.get(rule);
+    if (known === undefined)
+      byRule.set(rule, { part, values: new Set(part.values) });
+    else for (const value of part.values) known.values.add(value);
   }
-  return [...current, ...beyondLimit];
+  return new Map(
+    [...donors].map(([key, byRule]) => [
+      key,
+      [...byRule.values()].map((donor) => ({
+        ...donor,
+        spelling: spellingSummary(donor.values),
+      })),
+    ]),
+  );
 };
 
-/** Apply the selected opt-in rules in fixed order; every merge is an inference. */
+const donorFor = (
+  value: string,
+  donors: SharedPosition,
+): SharedDonor | undefined =>
+  value === "" || STOP_WORDS.has(value) || VERSION_TOKEN.test(value)
+    ? undefined
+    : (donors.find((donor) => donor.values.has(value)) ??
+      donors.find((donor) => spelledLikeObserved(value, donor.spelling)));
+
+const sharedShape = (bucket: readonly ToolGroup[]): ToolGroup => {
+  const first = earliest(bucket);
+  return withParts(
+    first,
+    first.parts.map((part, index) =>
+      part.kind === "param" && part.rule === "prefix-variance"
+        ? (bucket.map((group) => group.parts[index]).find(isShared) ?? part)
+        : part,
+    ),
+  );
+};
+
+const mergePrefixVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
+  let current = [...groups];
+  const inRecordOrder = groups
+    .map((_, index) => index)
+    .sort(
+      (left, right) =>
+        (groups[left]!.positions[0] ?? 0) - (groups[right]!.positions[0] ?? 0),
+    );
+  const longest = groups.reduce(
+    (length, group) => Math.max(length, group.parts.length),
+    0,
+  );
+  for (let position = 0; position < longest; position += 1) {
+    const shared = sharedPositions(current, position, inRecordOrder);
+    if (shared.size === 0) continue;
+    current = current.map((group) => {
+      const part = group.parts[position];
+      const donors =
+        part?.kind === "literal"
+          ? shared.get(prefixKey(group, position))
+          : undefined;
+      const known =
+        part?.kind === "literal" && donors !== undefined
+          ? donorFor(part.value, donors)
+          : undefined;
+      if (part?.kind !== "literal" || known === undefined) return group;
+      const templated: ParamPart = {
+        ...known.part,
+        rule: "prefix-variance",
+        sharedRule: known.part.rule,
+        values: new Set([part.value]),
+      };
+      return withParts(
+        group,
+        group.parts.map((other, index) =>
+          index === position ? templated : other,
+        ),
+      );
+    });
+  }
+  return rebucket(current, nameKey, sharedShape);
+};
+
+const withinSegmentLimit = (
+  groups: readonly ToolGroup[],
+  pass: (groups: readonly ToolGroup[]) => ToolGroup[],
+): ToolGroup[] => [
+  ...pass(
+    groups.filter(
+      (group) => group.parts.length <= SIBLING_VARIANCE_SEGMENT_LIMIT,
+    ),
+  ),
+  ...groups.filter(
+    (group) => group.parts.length > SIBLING_VARIANCE_SEGMENT_LIMIT,
+  ),
+];
+
 export const applyTemplateRules = (
   groups: readonly ToolGroup[],
   rules: ReadonlySet<TemplateRule>,
@@ -406,155 +507,11 @@ export const applyTemplateRules = (
       withParts(group, templateOpaqueTokens(group.parts)),
     );
   current = rebucket(current);
-  // Pairs merge first: a single-position merge could otherwise template one
-  // half of a pair and leave too few literal pairs to recognize.
-  if (rules.has("sibling-pair-variance")) current = mergeSiblingPairs(current);
-  if (rules.has("sibling-variance")) current = mergeSiblingVariance(current);
+  if (rules.has("sibling-pair-variance"))
+    current = withinSegmentLimit(current, mergeSiblingPairs);
+  if (rules.has("sibling-variance"))
+    current = withinSegmentLimit(current, mergeSiblingVariance);
+  if (rules.has("prefix-variance"))
+    current = withinSegmentLimit(current, mergePrefixVariance);
   return current;
 };
-
-const sanitizeToken = (text: string): string =>
-  text
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9_]+/gu, "_")
-    .replaceAll(/_+/gu, "_")
-    .replace(/^_/u, "")
-    .replace(/_$/u, "");
-
-const singular = (word: string): string => {
-  if (word.endsWith("ies") && word.length > 3) return `${word.slice(0, -3)}y`;
-  if (word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
-  return word;
-};
-
-const paramBaseName = (parts: readonly RoutePart[], index: number): string => {
-  const part = parts[index];
-  if (part?.kind !== "param") return "";
-  switch (part.rule) {
-    case "numeric":
-      return "id";
-    case "uuid":
-      return "uuid";
-    case "hex":
-      return "hash";
-    case "iso-date":
-      return "date";
-    case "after-uid-literal":
-    case "opaque-token":
-      return "uid";
-    case "sibling-variance": {
-      const previous = parts[index - 1];
-      const stem =
-        previous?.kind === "literal"
-          ? sanitizeToken(singular(previous.value))
-          : "";
-      return stem.length > 0 ? `${stem}_id` : "id";
-    }
-    case "sibling-pair-variance": {
-      // The role was fixed when the pair formed; the plural literal precedes the pair's first half.
-      const role = part.pairRole ?? "namespace";
-      const plural = parts[role === "name" ? index - 2 : index - 1];
-      const stem =
-        plural?.kind === "literal" ? sanitizeToken(singular(plural.value)) : "";
-      return stem.length > 0 ? `${stem}_${role}` : role;
-    }
-  }
-};
-
-/** Parameter names in segment order; repeated names get numeric suffixes. */
-export const parameterNames = (parts: readonly RoutePart[]): string[] => {
-  const used = new Map<string, number>();
-  return parts.flatMap((part, index) => {
-    if (part.kind !== "param") return [];
-    const base = paramBaseName(parts, index);
-    const count = used.get(base) ?? 0;
-    used.set(base, count + 1);
-    return [count === 0 ? base : `${base}_${String(count + 1)}`];
-  });
-};
-
-/** Format-rule placeholders keep their api-surface spelling; opt-in rules use the parameter name. */
-export const pathTemplate = (
-  parts: readonly RoutePart[],
-  names: readonly string[],
-): string => {
-  let next = 0;
-  return `/${parts
-    .map((part) => {
-      if (part.kind === "literal") return part.value;
-      const name = names[next] ?? "";
-      next += 1;
-      return BASE_RULES.has(part.rule) ? `{${part.rule}}` : `{${name}}`;
-    })
-    .join("/")}`;
-};
-
-/** Names assigned in one manifest and the next suffix to try for each colliding truncated base. */
-export interface ToolNameRegistry {
-  readonly used: Set<string>;
-  readonly nextSuffix: Map<string, number>;
-}
-export const toolNameRegistry = (): ToolNameRegistry => ({
-  used: new Set(),
-  nextSuffix: new Map(),
-});
-/** Deterministic tool name from the method and route literals, unique within a manifest. */
-export const toolName = (
-  method: string,
-  parts: readonly RoutePart[],
-  names: readonly string[],
-  registry: ToolNameRegistry,
-): string => {
-  const literals = parts.flatMap((part, index) => {
-    if (part.kind !== "literal") return [];
-    const value = part.value;
-    if (
-      value.length === 0 ||
-      DROPPED_NAME_LITERALS.has(value) ||
-      VERSION_TOKEN.test(value) ||
-      (value === "uid" && parts[index + 1]?.kind === "param")
-    )
-      return [];
-    return [value.split(".")[0] ?? ""];
-  });
-  const base =
-    sanitizeToken(
-      [
-        method.toLowerCase(),
-        ...literals,
-        ...(names.length > 0 ? ["by", ...names] : []),
-      ].join("_"),
-    ) || "tool";
-  const truncate = (text: string, limit: number): string =>
-    text.slice(0, limit).replace(/_+$/u, "");
-  let candidate = truncate(base, TOOL_NAME_LIMIT);
-  if (registry.used.has(candidate)) {
-    let suffix = 2;
-    for (;;) {
-      const tail = `_${String(suffix)}`;
-      const prefix = truncate(base, TOOL_NAME_LIMIT - tail.length);
-      // Suffixes can truncate distinct full names to the same prefix. Share
-      // progress for that actual candidate family, separately for each width:
-      // a longer suffix can change the prefix and must not skip free short names.
-      const namespace = compositeKey([prefix, tail.length]);
-      const next = registry.nextSuffix.get(namespace) ?? suffix;
-      if (next > suffix) {
-        suffix = next;
-        continue;
-      }
-      candidate = `${prefix}${tail}`;
-      registry.nextSuffix.set(namespace, suffix + 1);
-      if (!registry.used.has(candidate)) break;
-      suffix += 1;
-    }
-  }
-  registry.used.add(candidate);
-  return candidate;
-};
-
-/** Sort tools by template then method with locale-independent ordering. */
-export const compareTools = (
-  left: { readonly template: string; readonly method: string },
-  right: { readonly template: string; readonly method: string },
-): number =>
-  compare(left.template, right.template) || compare(left.method, right.method);

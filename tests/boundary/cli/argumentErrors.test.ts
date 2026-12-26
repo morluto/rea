@@ -1,0 +1,88 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
+import {
+  cliCommand,
+  registerCliCommand,
+} from "../../../src/cli/commandRegistry.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { estimateTokenCount } from "tokenx";
+import { expect, it } from "vitest";
+
+import {
+  cliArgumentFailure,
+  renderCliCommandFailure,
+} from "../../../src/cli/argumentErrors.js";
+import { readCliOutputArguments } from "../../../src/cli/cliOutput.js";
+import type { CallToAction } from "../../../src/cli/outputEnvelope.js";
+import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
+import { serveCli } from "./cliServeHarness.js";
+
+const render = (flags: readonly string[], cta?: CallToAction): string => {
+  const cli = createCommandCli();
+  registerCliCommand(cli, "doctor", {
+    run: () => new CliOutcome(undefined),
+  });
+  return renderCliCommandFailure(
+    cliArgumentFailure(cli.name, "doctor", {
+      kind: "parse",
+      message: "Unknown flag: --bogus",
+    }),
+    {
+      cli: cli.name,
+      entry: cliCommand(cli, "doctor")!,
+      duration: "1ms",
+      stdoutIsTerminal: false,
+      controls: readCliOutputArguments(parseCliGlobalArguments([...flags])),
+      cta,
+    },
+  );
+};
+
+const cta: CallToAction = {
+  description: "Inspect the declared flags.",
+  commands: [{ command: "rea doctor --help" }],
+};
+
+it("counts the argument failure exactly as it would be printed", () => {
+  for (const format of ["json", "yaml", "toon", "md"])
+    for (const extra of [[], ["--full-output"]])
+      for (const action of [undefined, cta]) {
+        const flags = ["--format", format, ...extra];
+        const printed = render(flags, action);
+        const counted = render([...flags, "--token-count"], action);
+        expect(counted).toBe(`${estimateTokenCount(printed)}\n`);
+      }
+});
+
+it("counts the full-output envelope rather than the bare failure", () => {
+  const bare = render(["--format", "json", "--token-count"]);
+  const full = render(["--format", "json", "--full-output", "--token-count"]);
+  expect(JSON.parse(render(["--format", "json", "--full-output"]))).toEqual({
+    ok: false,
+    error: {
+      code: "PARSE_ERROR",
+      message: "Unknown flag: --bogus",
+      retryable: false,
+    },
+    meta: { command: "doctor", duration: "1ms" },
+  });
+  expect(Number(full)).toBeGreaterThan(Number(bare));
+});
+
+it("counts the emitted YAML argument validation failure", async () => {
+  const args = ["analyze", "--format", "yaml"];
+  const emitted = await serveCli(args);
+  expect(emitted.exitCode).toBe(1);
+  expect(emitted.stdout).toContain("VALIDATION_ERROR");
+
+  const counted = await serveCli([...args, "--token-count"]);
+  expect(counted).toEqual({
+    exitCode: 1,
+    stdout: `${estimateTokenCount(emitted.stdout)}\n`,
+  });
+});
+
+it("keeps JSON Lines argument failures as error records", () => {
+  expect(render(["--format", "jsonl", "--token-count"])).toBe(
+    render(["--format", "jsonl"]),
+  );
+});

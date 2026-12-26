@@ -3,7 +3,12 @@ import type {
   JavaScriptStaticPathContext,
 } from "./javascriptStaticAnalysisTypes.js";
 
-/** One inert literal or unresolved expression observed in Electron syntax. */
+interface ElectronFindingLocation {
+  readonly module_key: string | null;
+  readonly module_runtime?: string;
+  readonly location: JavaScriptSourceRange;
+}
+
 export type ElectronStaticValue =
   | {
       readonly status: "literal";
@@ -16,13 +21,11 @@ export type ElectronStaticValue =
       readonly expression: string;
     };
 
-/** One explicitly present BrowserWindow webPreference. */
 export interface ElectronWebPreference {
   readonly name: string;
   readonly value: ElectronStaticValue;
 }
 
-/** A statically resolved BrowserWindow preload declaration, or its absence. */
 export type ElectronBrowserWindowPreload =
   | {
       readonly preload_path: string;
@@ -33,40 +36,45 @@ export type ElectronBrowserWindowPreload =
       readonly preload_resolution_context: null;
     };
 
-/** Statically visible BrowserWindow construction and preference surface. */
-export type ElectronBrowserWindowFinding = ElectronBrowserWindowPreload & {
-  readonly options_status: "object-literal" | "dynamic" | "missing";
-  readonly web_preferences_status: "object-literal" | "dynamic" | "missing";
-  readonly web_preferences: readonly ElectronWebPreference[];
-  /** Object syntax supporting constant substitution, separate from construction. */
-  readonly resolution_sources?: readonly JavaScriptSourceRange[];
-  readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
-};
+export type ElectronWindowConstructor =
+  | "BrowserWindow"
+  | "BaseWindow"
+  | "BrowserView"
+  | "WebContentsView";
 
-/** Literal, dynamic, or unsupported contextBridge API key syntax. */
+export type ElectronBrowserWindowFinding = ElectronBrowserWindowPreload &
+  ElectronFindingLocation & {
+    /**
+     * Constructor that produced this surface. Absent means `BrowserWindow`; the
+     * others are named so the construction site is never read as a window API.
+     */
+    readonly window_constructor?: Exclude<
+      ElectronWindowConstructor,
+      "BrowserWindow"
+    >;
+    readonly options_status: "object-literal" | "dynamic" | "missing";
+    readonly web_preferences_status: "object-literal" | "dynamic" | "missing";
+    readonly web_preferences: readonly ElectronWebPreference[];
+    readonly resolution_sources?: readonly JavaScriptSourceRange[];
+    readonly loader_authority?: "candidate";
+  };
+
 export type ElectronContextBridgeApiKey =
   | { readonly api_key: string; readonly api_key_expression: null }
   | { readonly api_key: null; readonly api_key_expression: string }
   | { readonly api_key: null; readonly api_key_expression: null };
 
-/** One contextBridge API declaration without executing its API object. */
-export type ElectronContextBridgeFinding = ElectronContextBridgeApiKey & {
-  readonly resolution_basis?: "wrapper-substitution";
-  readonly world: "main" | "isolated";
-  readonly world_id: ElectronStaticValue | null;
-  readonly api_status: "object-literal" | "dynamic" | "missing";
-  readonly members: readonly string[];
-  readonly unknown_members: number;
-  readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
-};
+export type ElectronContextBridgeFinding = ElectronContextBridgeApiKey &
+  ElectronFindingLocation & {
+    readonly resolution_basis?: "wrapper-substitution";
+    readonly world: "main" | "isolated";
+    readonly world_id: ElectronStaticValue | null;
+    readonly api_status: "object-literal" | "dynamic" | "missing";
+    readonly members: readonly string[];
+    readonly unknown_members: number;
+    readonly loader_authority?: "candidate";
+  };
 
-/** Electron IPC operation identity and its semantic communication mode. */
 export type ElectronIpcDescriptor =
   | {
       readonly side: "renderer";
@@ -114,28 +122,37 @@ type ElectronIpcHandler =
       readonly handler_location: JavaScriptSourceRange;
     };
 
-interface ElectronIpcFindingContext {
-  /** Absent on direct syntax observations; wrappers require inferred evidence. */
+export interface ElectronIpcReceiver {
+  readonly kind: "web-contents" | "main-frame";
+  readonly owner_location: JavaScriptSourceRange;
+}
+
+interface ElectronIpcFindingContext extends ElectronFindingLocation {
+  readonly receiver?: ElectronIpcReceiver;
   readonly resolution_basis?: "wrapper-substitution";
-  readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
-  /** Outer syntax invocation when a wrapper produced this underlying IPC call. */
+  readonly loader_authority?: "candidate";
+  readonly handler_source_sha256?: string;
   readonly invocation_location?: JavaScriptSourceRange;
 }
 
-/** One statically visible Electron IPC send, invocation, listener, or handler. */
 export type ElectronIpcFinding = ElectronIpcDescriptor &
   ElectronIpcHandler &
   ElectronIpcFindingContext &
   (
-    | { readonly channel: string; readonly channel_expression: null }
-    | { readonly channel: null; readonly channel_expression: string }
+    | {
+        readonly channel: string;
+        readonly channel_expression: null;
+        readonly channel_basis?: "static-value";
+      }
+    | {
+        readonly channel: null;
+        readonly channel_expression: string;
+        readonly invocation_channels?: "literal";
+        readonly guarded_invocation_channels?: readonly string[];
+      }
   );
 
-/** Static check involving an IPC sender, frame, process, URL, or origin. */
-export interface ElectronSenderValidationFinding {
+export interface ElectronSenderValidationFinding extends ElectronFindingLocation {
   readonly subject:
     | "sender-url"
     | "sender-origin"
@@ -146,21 +163,14 @@ export interface ElectronSenderValidationFinding {
   readonly mechanism: string;
   readonly expected: ElectronStaticValue;
   readonly enforcement: "unknown";
-  readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
+  readonly loader_authority?: "candidate";
 }
 
-interface ElectronUtilityProcessFindingState {
+interface ElectronUtilityProcessFindingState extends ElectronFindingLocation {
   readonly service_name: string | null;
-  readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
+  readonly loader_authority?: "candidate";
 }
 
-/** One utilityProcess.fork declaration and its statically visible entrypoint. */
 export type ElectronUtilityProcessFinding = ElectronUtilityProcessFindingState &
   (
     | {
@@ -175,25 +185,53 @@ export type ElectronUtilityProcessFinding = ElectronUtilityProcessFindingState &
       }
   );
 
-/** JavaScript-side binding or re-export requested from one native .node addon. */
-export interface ElectronNativeAddonBindingFinding {
+export interface ElectronNativeAddonBindingFinding extends ElectronFindingLocation {
   readonly specifier: string;
   readonly binding_kind: "import" | "require" | "re-export";
   readonly module_kind: "import" | "require";
-  /** Exact requested addon member keys; namespace and dynamic access are separate. */
   readonly members: readonly string[];
-  /** Omitted in legacy findings; omission means unknown, not false. */
   readonly namespace_access?: boolean;
   readonly dynamic_member_access?: boolean;
-  readonly module_key: string | null;
-  /** Recovered factory runtime; absent in older or unbundled findings. */
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
+  readonly loader_authority?: "candidate";
 }
 
-/** All Electron-specific facts collected during one shared AST traversal. */
+export interface ElectronProtocolFinding extends ElectronFindingLocation {
+  readonly api: string;
+  readonly role:
+    | "os-default-client"
+    | "privileged-scheme"
+    | "handler"
+    | "interceptor";
+  readonly scheme: ElectronStaticValue;
+  readonly session: "default-protocol" | "default-session";
+  readonly enabled_privileges: readonly string[] | null;
+  readonly loader_authority?: "candidate";
+}
+
+export type ElectronDynamicCodeSource =
+  | {
+      readonly source_path: string;
+      readonly source_path_base?:
+        | "source-directory"
+        | "literal-path"
+        | undefined;
+      readonly source_resolution_context: JavaScriptStaticPathContext;
+      readonly source_expression: null;
+    }
+  | {
+      readonly source_path: null;
+      readonly source_resolution_context: null;
+      readonly source_expression: string;
+    };
+
+export interface ElectronDynamicCodeFinding extends ElectronFindingLocation {
+  readonly api: "vm.Script" | "vm.compileFunction";
+  readonly cached_data_status: "declared" | "absent" | "unknown";
+  readonly cached_data: ElectronDynamicCodeSource;
+  readonly source_text: ElectronStaticValue;
+}
+
 export interface ElectronStaticFindings {
-  /** Calls that may replace the application path used by Electron loadFile. */
   readonly app_path_changes?: readonly ElectronAppPathChangeFinding[];
   readonly browser_windows: readonly ElectronBrowserWindowFinding[];
   readonly context_bridge_apis: readonly ElectronContextBridgeFinding[];
@@ -201,15 +239,13 @@ export interface ElectronStaticFindings {
   readonly sender_validations: readonly ElectronSenderValidationFinding[];
   readonly utility_processes: readonly ElectronUtilityProcessFinding[];
   readonly native_addon_bindings: readonly ElectronNativeAddonBindingFinding[];
-  /** Source-bound candidate paths through bundled exports and IPC closures. */
+  readonly protocols: readonly ElectronProtocolFinding[];
+  readonly dynamic_code?: readonly ElectronDynamicCodeFinding[];
   readonly call_paths?: readonly ElectronCallPath[];
 }
 
-/** An Electron application path setter invocation or bound delegate capture. */
-export interface ElectronAppPathChangeFinding {
-  readonly module_key: string | null;
-  readonly module_runtime?: string;
-  readonly location: JavaScriptSourceRange;
+export interface ElectronAppPathChangeFinding extends ElectronFindingLocation {
+  readonly loader_authority?: "candidate";
 }
 
 export interface ElectronCallPathStep {
@@ -226,11 +262,10 @@ export interface ElectronCallPathStep {
   readonly module_runtime: string | null;
 }
 
-/** A statically substituted candidate, never a runtime reachability claim. */
 export interface ElectronCallPath {
+  readonly loader_authority?: "candidate";
   readonly entry_kind: "bridge-member" | "ipc-handler";
   readonly entry: string;
-  /** Exact bridge API and property segments; `entry` remains display text. */
   readonly entry_path?: readonly string[];
   readonly channel: string | null;
   readonly terminal: string;

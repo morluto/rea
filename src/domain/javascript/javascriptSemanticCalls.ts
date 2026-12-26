@@ -9,12 +9,15 @@ import type {
   JavaScriptSemanticClosureCapture,
   JavaScriptSemanticFrontier,
 } from "./javascriptSemanticIr.js";
-import { semanticReferenceRole } from "./javascriptSemanticProjection.js";
+import { semanticIdentifierRole } from "./javascriptSemanticProjection.js";
 import { createSemanticCallableStack } from "./javascriptSemanticCallableStack.js";
-import { semanticStaticPropertyKey } from "./javascriptAstValues.js";
+import {
+  javaScriptExpressionWrapperTarget,
+  readExactJavaScriptLiteral,
+  semanticStaticPropertyKey,
+} from "./javascriptAstValues.js";
 import {
   resolveSemanticBindingState,
-  isUnshadowedGlobal,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
@@ -22,12 +25,15 @@ import {
   type LocalCallableResolution,
   parameterBindings,
   resolveLocalCallables,
+  unwrapPureSemanticSequenceExpression,
 } from "./javascriptSemanticCallResolution.js";
-import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
+import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
+import { semanticCallableResultKind } from "./javascriptSemanticCallableResults.js";
 import { assignedSemanticResultBindings } from "./javascriptSemanticDataEffectHelpers.js";
+import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
+import { isSemanticDirectEvalSite } from "./javascriptSemanticEffectRecord.js";
 
-/** Local call, flow, capture, and unsupported-frontier facts. */
 export interface JavaScriptSemanticCallAnalysis {
   readonly callSites: readonly JavaScriptSemanticCallSite[];
   readonly argumentFlows: readonly JavaScriptSemanticArgumentFlow[];
@@ -61,7 +67,6 @@ interface CallCollectionContext {
   readonly ancestors: t.Node[];
 }
 
-/** Recover direct-call and lexical-capture candidates from inert syntax. */
 export const collectJavaScriptSemanticCalls = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -89,7 +94,7 @@ export const collectJavaScriptSemanticCalls = (
   const callableStack = createSemanticCallableStack((callableId) =>
     callableById.get(callableId),
   );
-  traverseJavaScriptAst(program, {
+  traverseJavaScriptValueAst(program, state.erasedSyntaxNodes, {
     enter: (node, parent) => {
       callableStack.enter(node, parent);
       const owner = enclosingFunction(callableStack.callables);
@@ -109,14 +114,30 @@ export const collectJavaScriptSemanticCalls = (
       callableStack.exit(node);
     },
   });
-  return {
-    callSites: output.callSites,
-    argumentFlows: output.argumentFlows,
-    callReturnFlows: output.callReturnFlows,
-    callResultFlows: output.callResultFlows,
-    closureCaptures: output.closureCaptures,
-    frontiers: output.frontiers,
-  };
+  return output;
+};
+
+const callResultIsUsed = (
+  call: t.Node,
+  parent: t.Node | null,
+  ancestors: readonly t.Node[],
+): boolean => {
+  let current = parent;
+  let child = call;
+  let index = ancestors.length - 1;
+  while (
+    current !== null &&
+    javaScriptExpressionWrapperTarget(current) !== undefined
+  ) {
+    child = current;
+    index -= 1;
+    current = index >= 0 ? (ancestors[index] ?? null) : null;
+  }
+  if (t.isExpressionStatement(current)) return false;
+  return !(
+    t.isForStatement(current) &&
+    (current.init === child || current.update === child)
+  );
 };
 
 const collectCallSite = (
@@ -134,13 +155,14 @@ const collectCallSite = (
     bindingCache: context.bindingResolutionCache,
   });
   const callSiteId = semanticCallSiteId(node);
-  const argumentsValue = retainedArguments(node.arguments);
+  const argumentsValue = retainedArguments(node.arguments, state);
   const site: JavaScriptSemanticCallSite = {
     callSiteId,
     kind: t.isNewExpression(node) ? "construct" : "call",
     callerCallableId: owner?.callableId ?? null,
     location: range(node),
     calleeLocation: range(node.callee),
+    resultUsed: callResultIsUsed(node, parent, context.ancestors),
     resolution:
       resolution.callableIds.length === 1 && resolution.complete
         ? "exact"
@@ -205,18 +227,45 @@ const retainedArguments = (
     | t.ArgumentPlaceholder
     | null
   )[],
+  state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticCallSite["arguments"] => {
   const retained: JavaScriptSemanticCallSite["arguments"][number][] = [];
   for (const [index, node] of nodes.entries()) {
-    // Babel recovery can leave null slots; retain the other argument positions.
     if (node === null) continue;
+    const valueNode =
+      t.isExpression(node) && !t.isSpreadElement(node)
+        ? unwrapPureSemanticSequenceExpression(node, state)
+        : null;
     retained.push({
       index,
       location: range(node),
+      valueExpressionLocation: valueNode === null ? null : range(valueNode),
       spread: t.isSpreadElement(node),
+      ...(valueNode === null ? {} : directLiteral(valueNode, state)),
     });
   }
   return retained;
+};
+
+const directLiteral = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): {
+  readonly literal?: string | number | boolean | null;
+  readonly literalResourceLimit?: "primitive-bytes";
+} => {
+  const literal = readExactJavaScriptLiteral(node);
+  if (!literal.found) return {};
+  const parsed = semanticPrimitiveSet([literal.value], state.precision);
+  if (parsed.status === "literal") return { literal: parsed.value };
+  if (
+    parsed.status === "unknown" &&
+    parsed.resourceLimit === "primitive-bytes"
+  ) {
+    state.observations.valueResourceLimits.add(parsed.resourceLimit);
+    return { literalResourceLimit: parsed.resourceLimit };
+  }
+  return {};
 };
 
 const collectArgumentFlows = (
@@ -285,6 +334,22 @@ const collectReturnFlows = (
   for (const callableId of site.calleeCallableIds) {
     const callable = callableById.get(callableId);
     if (callable === undefined) continue;
+    const source = state.callableNodesById.get(callableId);
+    const kind =
+      source === undefined ? "value" : semanticCallableResultKind(source);
+    if (kind !== "value") {
+      addFrontier(
+        {
+          kind: "dynamic-call",
+          callableId: site.callerCallableId,
+          location: site.location,
+          reason: `Direct invocation produces ${kind}; body results require separate consumption.`,
+        },
+        state,
+        output,
+      );
+      continue;
+    }
     for (const returnSite of callable.returnSites) {
       output.callReturnFlows.push({
         callSiteId: site.callSiteId,
@@ -310,7 +375,8 @@ const collectCapture = (
     owner.bodyScopeId === null
   )
     return;
-  if (semanticReferenceRole(node, parent) === null) return;
+  if (semanticIdentifierRole(node, parent, () => context.ancestors) === null)
+    return;
   const binding = resolveSemanticBindingState(state, node, node.name);
   if (
     binding === undefined ||
@@ -361,12 +427,6 @@ const collectDynamicProperty = (
     );
 };
 
-/**
- * `with (o) { … }` and `eval("…")` decide at runtime which bindings exist, so
- * every name inside them is unresolvable statically. Recording the frontier
- * is what keeps the analyzer from presenting an empty or partial resolution as
- * an observed fact — silence here would read as "nothing to resolve".
- */
 const collectDynamicScope = (
   node: t.Node,
   owner: JavaScriptSemanticCallable | undefined,
@@ -375,7 +435,7 @@ const collectDynamicScope = (
 ): void => {
   const reason = t.isWithStatement(node)
     ? "`with` introduces a runtime binding environment; names inside are not statically resolvable."
-    : state.opaqueEffects.sites.has(node)
+    : isSemanticDirectEvalSite(node, state)
       ? "`eval` can change bindings and reachable objects at runtime; its effects are not statically resolvable."
       : null;
   if (reason === null) return;
@@ -423,7 +483,6 @@ const enclosingFunction = (
 const semanticCallSiteId = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
 ): string =>
-  // Join once so retained IDs do not keep a chain of intermediate strings.
   [
     "call",
     t.isNewExpression(node) ? "construct" : "call",

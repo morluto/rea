@@ -1,3 +1,5 @@
+import type { AnalysisViewParent } from "../../src/domain/analysisView/analysisViewParent.js";
+import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import type { JsonValue } from "../../src/domain/jsonValue.js";
 import {
   apiSurfaceHar,
@@ -5,10 +7,13 @@ import {
   environmentStateHar,
 } from "./historicalHar.js";
 import { webNetworkCaptureSchema } from "../../src/domain/webNetworkCapture.js";
-import { BINARY_LAYOUT_TEST_PROVIDER } from "./binaryDiagnostics/layout.js";
-import { binaryLayoutFixture } from "./binaryDiagnostics/layout.js";
+import {
+  BINARY_LAYOUT_TEST_PROVIDER,
+  binaryLayoutFixture,
+} from "./binaryDiagnostics/layout.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../src/domain/investigationProviders.js";
 import type { JavaScriptApplicationAnalysisResult } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import {
@@ -19,10 +24,9 @@ import { createJavaScriptSemanticGraph } from "../../src/domain/javascript/javas
 import type { BinaryLayout } from "../../src/domain/native/binaryLayout.js";
 import { binaryLayoutSchema } from "../../src/domain/native/binaryLayout.js";
 import { ghidraFunctionDossier } from "../../src/domain/ghidraValues.fixture.js";
-import { functionDossierSchema } from "../../src/domain/hopperValues.js";
+import { functionDossierSchema } from "../../src/domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../../src/domain/relationshipCoverage.js";
 
-/** Canonical portable Evidence; no native provider is started by this fixture. */
 export const analysisViewNativeEvidence = (
   relationshipCoverage?: RelationshipCoverage,
 ): Evidence =>
@@ -90,7 +94,6 @@ const layoutSymbol = (
   section_index: 1,
 });
 
-/** Layout fixture with duplicate section/symbol names for selected-view tests. */
 export const analysisViewLayoutFixture = (): BinaryLayout =>
   binaryLayoutSchema.parse({
     ...binaryLayoutFixture("/artifacts/view-source.elf"),
@@ -111,7 +114,6 @@ export const analysisViewLayoutFixture = (): BinaryLayout =>
     ],
   });
 
-/** Wrap a layout observation as inspect_binary_layout Evidence. */
 export const analysisViewLayoutEvidence = (
   layout: BinaryLayout = analysisViewLayoutFixture(),
 ): Evidence =>
@@ -134,14 +136,12 @@ export const analysisViewLayoutEvidence = (
     },
   );
 
-/** Minimal authenticated JavaScript application analysis used by view tests. */
 export const analysisViewJavaScriptAnalysis =
   (): JavaScriptApplicationAnalysisResult =>
     javascriptApplicationAnalysisResultSchema.parse(
       JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE.normalized_result,
     );
 
-/** Application analysis whose module observations include source text. */
 export const analysisViewJavaScriptAnalysisWithSource =
   (): JavaScriptApplicationAnalysisResult => {
     const analysis = analysisViewJavaScriptAnalysis();
@@ -169,18 +169,9 @@ export const analysisViewJavaScriptAnalysisWithSource =
       coverage: analysis.graph.coverage,
       limitations: analysis.graph.limitations,
     });
-    const { graph_id: _graphId, ...semantic } = analysis.semantic_graph;
-    return javascriptApplicationAnalysisResultSchema.parse({
-      ...analysis,
-      graph,
-      semantic_graph: createJavaScriptSemanticGraph({
-        ...semantic,
-        application_graph_id: graph.graph_id,
-      }),
-    });
+    return analysisViewBindJavaScriptGraphs(analysis, graph);
   };
 
-/** Rebind a companion semantic graph after replacing the application graph. */
 export const analysisViewBindJavaScriptGraphs = (
   analysis: JavaScriptApplicationAnalysisResult,
   graph: ReturnType<typeof createJavaScriptApplicationGraph>,
@@ -196,7 +187,6 @@ export const analysisViewBindJavaScriptGraphs = (
   });
 };
 
-/** Wrap JavaScript application analysis as producer Evidence. */
 export const analysisViewJavaScriptEvidence = (
   analysis: JavaScriptApplicationAnalysisResult = analysisViewJavaScriptAnalysis(),
 ): Evidence =>
@@ -206,11 +196,7 @@ export const analysisViewJavaScriptEvidence = (
       format: analysis.format,
       sha256: analysis.root_artifact_sha256,
     },
-    {
-      id: "rea-javascript-application",
-      name: "REA JavaScript application analyzer",
-      version: "1",
-    },
+    { ...JAVASCRIPT_APPLICATION_PROVIDER },
     {
       predicateType: "rea.javascript-application-analysis",
       operation: "analyze_javascript_application",
@@ -222,7 +208,6 @@ export const analysisViewJavaScriptEvidence = (
     },
   );
 
-/** Capture parent with explicit producer ordinals, including excluded URL values. */
 export const analysisViewCaptureFixture = () =>
   webNetworkCaptureSchema.parse({
     artifact: {
@@ -258,10 +243,11 @@ export const analysisViewCaptureFixture = () =>
 
 export const analysisViewCaptureEvidence = (
   capture = analysisViewCaptureFixture(),
+  sensitiveValueCount = 0,
 ): Evidence =>
   createEvidence(
     capture.artifact.sha256 === null
-      ? undefined
+      ? unknownTarget("not-observed")
       : {
           path: capture.artifact.path,
           sha256: capture.artifact.sha256,
@@ -270,13 +256,12 @@ export const analysisViewCaptureEvidence = (
     { id: "fixture", name: "fixture", version: "1" },
     {
       operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 0 },
+      parameters: { sensitive_value_count: sensitiveValueCount },
       result: capture,
       confidence: "observed",
     },
   );
 
-/** A small encoded capture whose many short objects expand during validation. */
 export const analysisViewObjectDenseCapture = (headerCount = 100_000) => {
   const capture = analysisViewCaptureFixture();
   capture.records = capture.records.slice(0, 1);
@@ -294,7 +279,6 @@ export const analysisViewObjectDenseCapture = (headerCount = 100_000) => {
   return capture;
 };
 
-/** Capture parent decoded from the Grafana-shaped HAR with producer ordinals intact. */
 export const environmentManifestCaptureFixture = (
   entries: readonly JsonValue[] = environmentManifestHar().log.entries,
 ) => {
@@ -310,6 +294,126 @@ export const environmentManifestCaptureFixture = (
   return capture;
 };
 
-/** The same capture with distinct start times, as the environment-state view orders it. */
+export const environmentStateStartOrderCases = [
+  {
+    spelling: "minute-only offset timestamps",
+    starts: ["2026-10-20T09:00Z", "2026-10-20T09:02Z", "2026-10-20T09:01Z"],
+  },
+  {
+    spelling: "ten-digit fractional timestamps",
+    starts: [
+      "2026-10-20T09:00:00.0000000001Z",
+      "2026-10-20T09:00:00.0000000003Z",
+      "2026-10-20T09:00:00.0000000002Z",
+    ],
+  },
+] as const;
+
+export const environmentStatePreWriteEntries = (starts: readonly string[]) =>
+  starts.map((startedDateTime, ordinal) => ({
+    startedDateTime,
+    time: 0,
+    request: {
+      method: ordinal === 2 ? "PATCH" : "GET",
+      url: "http://app.example/api/settings",
+      ...(ordinal === 2
+        ? {
+            postData: {
+              mimeType: "application/json",
+              text: '{"theme":"dark"}',
+            },
+          }
+        : {}),
+    },
+    response: {
+      status: 200,
+      content: {
+        mimeType: "application/json",
+        text: ordinal === 0 ? '{"theme":"light"}' : '{"theme":"dark"}',
+      },
+    },
+  }));
+
+export const loopbackCapture = (): Evidence =>
+  analysisViewCaptureEvidence(
+    JSON.parse(
+      JSON.stringify(environmentManifestCaptureFixture()).replaceAll(
+        /https?:\/\/grafana\.example/gu,
+        "http://127.0.0.1:3000",
+      ),
+    ) as ReturnType<typeof environmentManifestCaptureFixture>,
+  );
+
 export const environmentStateCaptureFixture = () =>
   environmentManifestCaptureFixture(environmentStateHar().log.entries);
+
+export const captureParent = (
+  evidence: Evidence = analysisViewCaptureEvidence(
+    environmentStateCaptureFixture(),
+  ),
+): AnalysisViewParent => ({
+  predicateType: evidence.predicate_type,
+  evidenceId: evidence.evidence_id,
+  operation: evidence.operation,
+  normalizedResult: evidence.normalized_result,
+  subject: evidence.subject,
+  limitations: [],
+  parameters: evidence.parameters,
+});
+
+export type TimedCaptureRow = readonly [
+  method: string,
+  path: string,
+  body?: JsonValue,
+  status?: number,
+  request?: JsonValue | undefined,
+  durationMs?: number,
+  startOffsetSeconds?: number | undefined,
+];
+
+export const timedCaptureEvidence = (
+  rows: readonly TimedCaptureRow[],
+): Evidence =>
+  analysisViewCaptureEvidence(
+    environmentManifestCaptureFixture(
+      rows.map(
+        (
+          [
+            method,
+            path,
+            body = null,
+            status = 200,
+            sent,
+            durationMs = 5,
+            startOffsetSeconds,
+          ],
+          index,
+        ) => {
+          const startedDateTime = new Date(
+            Date.parse("2026-10-17T18:00:00.000Z") +
+              (startOffsetSeconds ?? index) * 1000,
+          ).toISOString();
+          const text = sent === undefined ? undefined : JSON.stringify(sent);
+          return {
+            startedDateTime,
+            time: durationMs,
+            request: {
+              method,
+              url: `http://app.example${path}`,
+              bodySize: text === undefined ? 0 : Buffer.byteLength(text),
+              ...(text === undefined
+                ? {}
+                : { postData: { mimeType: "application/json", text } }),
+            },
+            response: {
+              status,
+              content: {
+                mimeType: "application/json",
+                text: typeof body === "string" ? body : JSON.stringify(body),
+              },
+            },
+          };
+        },
+      ),
+    ),
+  );

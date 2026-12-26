@@ -1,30 +1,85 @@
-import { createHash } from "node:crypto";
-
-import canonicalize from "canonicalize";
 import { z } from "zod";
 
 import {
   hasCompleteInventoryCoverage,
+  parseArtifactInventoryEvidence,
+  ArtifactInventoryCarrierError,
   type ParsedInventorySet,
 } from "./artifactInventoryEvidence.js";
-import { evidenceSchema } from "./evidence.js";
-import { digestSchema } from "./digests.js";
-import { prefixedDigestSchema } from "./digests.js";
 import {
-  bridgeCandidateCoverageSchema,
   projectCartesianCandidates,
+  type bridgeCandidateCoverageSchema,
 } from "./bridgeCandidateProjection.js";
+import { evidenceInputSchema } from "./evidenceReference.js";
+import { getEvidenceInputContract } from "./evidenceInputContract.js";
+import { AnalysisInputError } from "./analysisErrorCore.js";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
+import { err, ok, type Result } from "./result.js";
+import { digestSchema, prefixedDigestSchema } from "./digests.js";
 
-/** Evidence-scoped identifier schemas shared by application graph projections. */
 export const projectionEvidenceIdSchema = prefixedDigestSchema("ev");
 export const projectionPathSchema = z.string().min(1);
 
-/** Inventory pages accepted by every application graph projection. */
 export const applicationInventoryProjectionInputSchema = z.strictObject({
-  inventory_evidence: z.array(evidenceSchema).min(1),
+  inventory_evidence: z.array(evidenceInputSchema).min(1),
 });
 
-/** One authenticated inventory entry retained by application graph projections. */
+const applicationInventoryRequestSchema = getEvidenceInputContract(
+  applicationInventoryProjectionInputSchema,
+).frameSchema;
+
+export const readApplicationInventoryProjection = (
+  input: unknown,
+  operation: string,
+): Result<ParsedInventorySet, AnalysisInputError | EvidenceIntegrityError> => {
+  const frame = applicationInventoryRequestSchema.safeParse(input);
+  if (!frame.success)
+    return err(
+      analysisInputErrorFromIssues(operation, frame.error.issues, input, {
+        cause: frame.error,
+      }),
+    );
+  try {
+    return ok(parseArtifactInventoryEvidence(frame.data.inventory_evidence));
+  } catch (cause: unknown) {
+    if (cause instanceof EvidenceIntegrityError) return err(cause);
+    if (!(cause instanceof ArtifactInventoryCarrierError)) throw cause;
+    return err(
+      new AnalysisInputError(operation, { cause, userMessage: cause.message }, [
+        {
+          path: [
+            "inventory_evidence",
+            ...(cause.index === undefined ? [] : [cause.index, "operation"]),
+          ],
+          reason: "invalid_value",
+          message: cause.message,
+        },
+      ]),
+    );
+  }
+};
+
+export const invalidInventoryRootFormat = (
+  operation: string,
+  message: string,
+): Result<never, AnalysisInputError> =>
+  err(
+    new AnalysisInputError(operation, {}, [
+      {
+        path: [
+          "inventory_evidence",
+          0,
+          "normalized_result",
+          "manifest",
+          "root_format",
+        ],
+        reason: "invalid_value",
+        message,
+      },
+    ]),
+  );
+
 export const projectedComponentSchema = z.strictObject({
   path: projectionPathSchema,
   artifact_id: prefixedDigestSchema("art"),
@@ -32,7 +87,6 @@ export const projectedComponentSchema = z.strictObject({
   format: z.string().min(1),
 });
 
-/** Inventoried paths whose content identity is unavailable, retained as unknown. */
 export const unavailableComponentSchema = z.strictObject({
   path: projectionPathSchema,
   artifact_id: z.null(),
@@ -44,7 +98,6 @@ export const unavailableComponentSchema = z.strictObject({
 
 export type ProjectedComponent = z.infer<typeof projectedComponentSchema>;
 
-/** Path-pair hypotheses connecting managed content to a native library. */
 export const projectedBridgeCandidateSchema = <
   Basis extends readonly [string, ...string[]],
 >(
@@ -56,26 +109,58 @@ export const projectedBridgeCandidateSchema = <
     basis: z.enum(basis),
   });
 
-/** Coverage status combining inventory completeness with a projection budget. */
-export const projectionCoverage = (
-  inventory: ParsedInventorySet["inventory"],
-  budgetComplete: boolean,
-): {
-  status: "complete-within-inventory" | "partial";
-  /** True when all manifest graph-member counts are present, independent of source coverage. */
-  inventory_complete: boolean;
-} => ({
-  status:
-    hasCompleteInventoryCoverage(inventory, "container-entries") &&
-    budgetComplete
-      ? ("complete-within-inventory" as const)
-      : ("partial" as const),
-  inventory_complete: inventory.complete,
+export const projectManagedNativeCandidates = <Basis extends string>(
+  managed: readonly ProjectedComponent[],
+  native: readonly ProjectedComponent[],
+  basis: (path: string) => Basis,
+) =>
+  projectCartesianCandidates({
+    groups: [{ left: managed, right: native }],
+    createCandidate: (managed_path, target) => ({
+      managed_path,
+      native_path: target.path,
+      basis: basis(target.path),
+    }),
+  });
+
+export const projectionCoverageSchema = z.strictObject({
+  status: z.enum(["complete-within-inventory", "partial"]),
+  inventory_complete: z.boolean(),
 });
 
-/** One occurrence, preserving entry kind and either authenticated or unavailable content. */
+export const projectionCoverage = (
+  inventory: ParsedInventorySet["inventory"],
+  bridges: z.infer<typeof bridgeCandidateCoverageSchema>,
+  unavailableCount: number,
+) => {
+  const sourceComplete = hasCompleteInventoryCoverage(
+    inventory,
+    "container-entries",
+  );
+  const coverage: z.infer<typeof projectionCoverageSchema> = {
+    status:
+      sourceComplete && bridges.status === "complete" && unavailableCount === 0
+        ? "complete-within-inventory"
+        : "partial",
+    inventory_complete: inventory.complete,
+  };
+  return {
+    coverage,
+    sourceLimitations: sourceComplete
+      ? []
+      : ["Source inventory coverage is partial; absence is unknown."],
+    bridgeLimitations:
+      bridges.status === "partial"
+        ? [
+            `Bridge candidate pairs exceeded the projection safety budget; ${bridges.omitted_candidates} hypotheses are omitted. Component arrays still include every component from the supplied inventory pages.`,
+          ]
+        : [],
+  };
+};
+
 export type ProjectedInventoryEntry = {
   readonly path: string;
+  readonly sourcePath?: string;
   readonly kind: ParsedInventorySet["inventory"]["occurrences"][number]["entry_kind"];
 } & (
   | { readonly component: ProjectedComponent; readonly unavailable: undefined }
@@ -83,24 +168,34 @@ export type ProjectedInventoryEntry = {
       readonly component: undefined;
       readonly unavailable: z.infer<typeof unavailableComponentSchema>;
     }
+  | { readonly component: undefined; readonly unavailable: undefined }
 );
 
-/** Interpret identity once, before application-specific attribution and classification. */
 export const projectedInventoryEntries = (
   inventory: ParsedInventorySet["inventory"],
-): ProjectedInventoryEntry[] => {
+): {
+  readonly entries: ProjectedInventoryEntry[];
+  readonly fileComponents: ProjectedComponent[];
+  readonly unresolved: string[];
+} => {
   const nodes = new Map(
     inventory.nodes.map((node) => [node.artifact_id, node]),
   );
-  return inventory.occurrences
+  const unresolved: string[] = [];
+  const entries = inventory.occurrences
     .filter(({ logical_path }) => logical_path !== ".")
     .map((occurrence): ProjectedInventoryEntry => {
       const path = occurrence.logical_path;
-      const kind = occurrence.entry_kind;
+      const identity = {
+        path,
+        kind: occurrence.entry_kind,
+        ...(occurrence.source_path === undefined
+          ? {}
+          : { sourcePath: occurrence.source_path }),
+      };
       if (occurrence.artifact_id === null)
         return {
-          path,
-          kind,
+          ...identity,
           component: undefined,
           unavailable: {
             path,
@@ -112,13 +207,14 @@ export const projectedInventoryEntries = (
           },
         };
       const node = nodes.get(occurrence.artifact_id);
-      if (node === undefined)
-        throw new TypeError(
-          "Application projection occurrence has no artifact node",
+      if (node === undefined) {
+        unresolved.push(
+          `Inventory occurrence ${JSON.stringify(path)} references ${occurrence.artifact_id} (${occurrence.artifact_format}), whose node is outside the supplied pages. Its content SHA-256 and component classification remain unknown; the source Evidence retains the occurrence.`,
         );
+        return { ...identity, component: undefined, unavailable: undefined };
+      }
       return {
-        path,
-        kind,
+        ...identity,
         component: {
           path,
           artifact_id: node.artifact_id,
@@ -128,9 +224,10 @@ export const projectedInventoryEntries = (
         unavailable: undefined,
       };
     });
+  const fileComponents = projectedFileComponents(entries);
+  return { entries, fileComponents, unresolved };
 };
 
-/** Directory trees and links retain inventory identity but are not file components. */
 export const projectedFileComponents = (
   entries: readonly ProjectedInventoryEntry[],
 ): ProjectedComponent[] =>
@@ -139,13 +236,3 @@ export const projectedFileComponents = (
       ? [component]
       : [],
   );
-
-export { bridgeCandidateCoverageSchema, projectCartesianCandidates };
-
-/** Digest a canonical JSON projection payload for its stable identifier. */
-export const projectionDigest = (value: unknown, label: string): string => {
-  const encoded = canonicalize(value);
-  if (encoded === undefined)
-    throw new TypeError(`${label} is not canonical JSON`);
-  return createHash("sha256").update(encoded).digest("hex");
-};

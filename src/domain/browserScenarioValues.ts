@@ -1,6 +1,8 @@
+import { timerDurationMsSchema } from "./analysisResourceLimits.js";
 import { z } from "zod";
 
 import { IDENTIFIER_PATTERN } from "./stringPatterns.js";
+import { jsonValueSchema } from "./jsonValue.js";
 
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { browserNetworkContentSelectionSchema } from "./browserNetworkEvidence.js";
@@ -11,11 +13,15 @@ import {
 } from "./browserScenarioCaptureLimits.js";
 
 import {
-  browserEndpointSchema,
+  browserObservationEndpointSchema,
+  browserTargetIdSchema,
   browserOriginSchema,
+  browserResponseStatusSchema,
 } from "./browserObservation.js";
 
 export const scenarioIdentifierSchema = z.string().regex(IDENTIFIER_PATTERN);
+
+export const BROWSER_SCENARIO_START_STEP_ID = "scenario_start";
 
 const browserScenarioBaseUrlSchema = z
   .string()
@@ -27,7 +33,11 @@ const browserScenarioBaseUrlSchema = z
     } catch (cause: unknown) {
       // Invalid input is reported through the zod issue.
       void cause;
-      context.addIssue({ code: "custom", message: "Invalid browser URL" });
+      context.addIssue({
+        code: "custom",
+        message:
+          "Browser URLs must be absolute HTTP(S) URLs, such as https://app.example.test/",
+      });
       return z.NEVER;
     }
     if (
@@ -61,7 +71,174 @@ const queryEntrySchema = z.strictObject({
   value: browserScenarioValueSchema,
 });
 
-/** URL with ordinary inline details and optional structured secret query references. */
+export const BROWSER_SCENARIO_REQUEST_METHODS = [
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+] as const;
+
+const FORBIDDEN_REQUEST_HEADERS = new Set([
+  "accept-charset",
+  "accept-encoding",
+  "access-control-request-headers",
+  "access-control-request-method",
+  "connection",
+  "content-length",
+  "cookie",
+  "cookie2",
+  "date",
+  "dnt",
+  "expect",
+  "host",
+  "keep-alive",
+  "origin",
+  "referer",
+  "set-cookie",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "user-agent",
+  "via",
+]);
+
+export const HEADER_FIELD_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/u;
+
+const unsettableRequestHeaderReason = (name: string): string | undefined => {
+  const lower = name.toLowerCase();
+  if (FORBIDDEN_REQUEST_HEADERS.has(lower))
+    return `A page's fetch cannot set ${name}: the browser controls it. Remove it from the request step.`;
+  const prefix = ["proxy-", "sec-"].find((reserved) =>
+    lower.startsWith(reserved),
+  );
+  return prefix === undefined
+    ? undefined
+    : `A page's fetch cannot set ${name}: names starting with Proxy- or Sec- are reserved for the browser. Remove it from the request step.`;
+};
+
+const browserScenarioPageValueSchemas = [
+  z.strictObject({
+    source: z.literal("cookie"),
+    name: z
+      .string()
+      .min(1)
+      .describe("Cookie the browser holds for the request URL."),
+  }),
+  z.strictObject({
+    source: z.literal("local_storage"),
+    key: z.string().min(1).describe("Local storage key on the start origin."),
+    json_pointer: z
+      .string()
+      .regex(/^(?:\/.*)?$/u)
+      .optional()
+      .describe(
+        "Parse the stored value as JSON and use the string or number at this pointer; empty selects the whole value.",
+      ),
+  }),
+] as const;
+
+const START_ORIGIN_PATH = /^\x2F(?:[^\x2F\x5C]|$)/u;
+
+export const SAVED_PLACEHOLDER = /\{saved:([A-Za-z][A-Za-z0-9._-]*)\}/gu;
+
+export const SAVED_URL_PLACEHOLDER =
+  /(?:\{|%7[Bb])saved(?::|%3[Aa])([A-Za-z][A-Za-z0-9._-]*)(?:\}|%7[Dd])/gu;
+
+export const savedPlaceholderNames = (
+  text: string,
+  placeholder: RegExp = SAVED_PLACEHOLDER,
+): readonly string[] =>
+  [...text.matchAll(placeholder)].map(([, name]) => name!);
+
+const savedValueSchema = z.strictObject({
+  source: z.literal("saved"),
+  name: scenarioIdentifierSchema,
+});
+
+export const browserScenarioRequestValueSchema = z.discriminatedUnion(
+  "source",
+  [...browserScenarioValueSchema.options, savedValueSchema],
+);
+export type BrowserScenarioRequestValue = z.infer<
+  typeof browserScenarioRequestValueSchema
+>;
+
+const basicCredentialPartSchema = z.discriminatedUnion("source", [
+  ...browserScenarioRequestValueSchema.options,
+  z.strictObject({ source: z.literal("cookie"), name: z.string().min(1) }),
+  z.strictObject({
+    source: z.literal("local_storage"),
+    key: z.string().min(1),
+    json_pointer: z
+      .string()
+      .regex(/^(?:\/.*)?$/u)
+      .optional(),
+  }),
+]);
+export type BrowserScenarioCredentialPart = z.infer<
+  typeof basicCredentialPartSchema
+>;
+
+export const validBasicCredentialUsername = (username: string): boolean =>
+  !username.includes(":");
+
+const basicCredentialsSchema = z.strictObject({
+  source: z.literal("basic_credentials"),
+  parts: z
+    .array(basicCredentialPartSchema)
+    .length(2)
+    .describe("Username, then password."),
+});
+
+const saveEntrySchema = z.strictObject({
+  name: scenarioIdentifierSchema,
+  json_pointer: z.string().regex(/^(?:\/.*)?$/u),
+  secret: z.boolean().default(false),
+});
+export type BrowserScenarioSaveEntry = z.infer<typeof saveEntrySchema>;
+
+const saveResponseSchema = z
+  .strictObject({
+    method: z.enum(BROWSER_SCENARIO_REQUEST_METHODS),
+    path: z
+      .string()
+      .regex(START_ORIGIN_PATH)
+      .describe("`{*}` matches one segment; the query is ignored."),
+    save: z.array(saveEntrySchema).min(1),
+  })
+  .describe(
+    "Save values from a newly observed matching 2xx JSON response; matching does not prove the UI caused it. Multiple observed matches fail.",
+  );
+export type BrowserScenarioSaveResponse = z.infer<typeof saveResponseSchema>;
+
+const requestHeaderSchema = z.strictObject({
+  name: z
+    .string()
+    .regex(/^[!#$%&'*+.^_`\x7C~0-9A-Za-z\x2D]+$/u)
+    .superRefine((name, context) => {
+      const reason = unsettableRequestHeaderReason(name);
+      if (reason !== undefined)
+        context.addIssue({ code: "custom", message: reason });
+    }),
+  value: z.discriminatedUnion("source", [
+    ...browserScenarioValueSchema.options,
+    ...browserScenarioPageValueSchemas,
+    savedValueSchema,
+    basicCredentialsSchema,
+  ]),
+  prefix: z
+    .string()
+    .regex(HEADER_FIELD_VALUE, {
+      message: "A header value cannot carry line breaks or control characters",
+    })
+    .optional()
+    .describe("Text sent before the value, such as `Bearer `."),
+});
+export type BrowserScenarioRequestHeader = z.infer<typeof requestHeaderSchema>;
+
 export const browserScenarioUrlSchema = z.strictObject({
   url: browserScenarioBaseUrlSchema,
   query: z.array(queryEntrySchema).default([]),
@@ -83,8 +260,8 @@ export const browserScenarioBrowserSchema = z.discriminatedUnion("mode", [
   }),
   z.strictObject({
     mode: z.literal("connect"),
-    cdp_endpoint: browserEndpointSchema,
-    target_id: z.string().trim().min(1),
+    cdp_endpoint: browserObservationEndpointSchema,
+    target_id: browserTargetIdSchema,
   }),
 ]);
 
@@ -92,8 +269,8 @@ export const browserScenarioEnvironmentSchema = z
   .strictObject({
     viewport: z
       .strictObject({
-        width: z.number().int().positive().default(1_280),
-        height: z.number().int().positive().default(720),
+        width: z.int().positive().default(1_280),
+        height: z.int().positive().default(720),
         device_scale_factor: z.number().positive().default(1),
       })
       .default({ width: 1_280, height: 720, device_scale_factor: 1 }),
@@ -149,7 +326,12 @@ const locatorSchema = z.discriminatedUnion("kind", [
       "tab",
       "textbox",
     ]),
-    name: z.string().min(1),
+    name: z
+      .string()
+      .min(1)
+      .describe(
+        "The exact full accessible name of the element with this role.",
+      ),
   }),
   z.strictObject({
     kind: z.literal("css"),
@@ -157,16 +339,9 @@ const locatorSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-// Playwright forwards these intervals to Node timers.
-const MAX_BROWSER_SCENARIO_TIMEOUT_MS = 2_147_483_647;
-
 const stepBase = {
   step_id: scenarioIdentifierSchema,
-  timeout_ms: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_BROWSER_SCENARIO_TIMEOUT_MS)
+  timeout_ms: timerDurationMsSchema
     .optional()
     .describe(
       "Optional action deadline in milliseconds; omitted means wait until completion or request cancellation.",
@@ -185,7 +360,8 @@ export const browserScenarioActionSchema = z.discriminatedUnion("action", [
     action: z.literal("click"),
     locator: locatorSchema,
     button: z.enum(["left", "middle", "right"]).default("left"),
-    click_count: z.number().int().positive().default(1),
+    click_count: z.int().positive().default(1),
+    save_response: saveResponseSchema.optional(),
   }),
   z.strictObject({
     ...stepBase,
@@ -198,6 +374,7 @@ export const browserScenarioActionSchema = z.discriminatedUnion("action", [
     action: z.literal("press"),
     locator: locatorSchema,
     key: z.string().min(1),
+    save_response: saveResponseSchema.optional(),
   }),
   z.strictObject({
     ...stepBase,
@@ -217,16 +394,50 @@ export const browserScenarioActionSchema = z.discriminatedUnion("action", [
     state: z.enum(["attached", "detached", "visible", "hidden"]),
   }),
   z.strictObject({
+    ...stepBase,
+    action: z.literal("request"),
+    method: z.enum(BROWSER_SCENARIO_REQUEST_METHODS),
+    path: z
+      .string()
+      .regex(START_ORIGIN_PATH)
+      .describe(
+        "Path, and optional literal query, on the start URL's origin, such as /api/folders; it must resolve to that origin.",
+      ),
+    query: z.array(queryEntrySchema).default([]),
+    headers: z.array(requestHeaderSchema).default([]),
+    json: jsonValueSchema
+      .optional()
+      .describe(
+        "JSON request body, sent with Content-Type application/json unless a header sets one; not allowed for GET or HEAD.",
+      ),
+    save: z
+      .array(saveEntrySchema)
+      .default([])
+      .describe(
+        "Values to save from the JSON response. Later steps send one as `{saved:name}` in a request path, goto URL or JSON string, or as a header value.",
+      ),
+    expected_status: z
+      .array(
+        browserResponseStatusSchema.refine(
+          (status) => status < 300 || status > 399,
+          {
+            message:
+              "Request steps follow no redirects, so a 3xx status cannot complete one",
+          },
+        ),
+      )
+      .min(1)
+      .optional()
+      .describe(
+        "Statuses that complete the step. When omitted, any non-redirect response can complete the step.",
+      ),
+  }),
+  z.strictObject({
     step_id: scenarioIdentifierSchema,
     action: z.literal("wait_for_timeout"),
-    duration_ms: z
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_BROWSER_SCENARIO_TIMEOUT_MS)
-      .describe(
-        "Wait this many milliseconds; the wait ends early on cancellation.",
-      ),
+    duration_ms: timerDurationMsSchema.describe(
+      "Wait this many milliseconds; the wait ends early on cancellation.",
+    ),
   }),
 ]);
 export type BrowserScenarioAction = z.infer<typeof browserScenarioActionSchema>;
@@ -269,7 +480,7 @@ export const browserScenarioStorageSchema = z
   })
   .default({ cookies: [], local_storage: [], session_storage: [] })
   .describe(
-    "Optional initial cookies, local storage, or session storage. Defaults to empty; every supplied value and origin must be declared and within the allowed origins.",
+    "Optional initial cookies, local storage, or session storage. Select each cookie destination and each storage origin directly. Defaults to empty.",
   );
 
 export const browserScenarioSecretSchema = z.strictObject({
@@ -277,8 +488,8 @@ export const browserScenarioSecretSchema = z.strictObject({
   environment_variable: z
     .string()
     .min(1)
-    .refine(
-      (name) => !name.includes("=") && !name.includes("\0"),
+    .regex(
+      /^[^=\x00]+$/u,
       "Environment variable names cannot contain '=' or NUL",
     ),
 });

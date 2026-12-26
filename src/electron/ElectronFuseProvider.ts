@@ -1,42 +1,36 @@
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
-import type { ElectronFusePort } from "../application/electron/ElectronFusePort.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import type { ElectronFusePort } from "../ports/electron/ElectronFusePort.js";
 import { createElectronFuseEvidence } from "../domain/electron/electronFuseEvidence.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import {
+  ArtifactResourceScope,
   assertArtifactReadActive,
-  ArtifactFileCancelled,
-  ArtifactFileCleanupFailure,
-} from "../artifacts/ArtifactFileOperation.js";
+  artifactFileCompletion,
+} from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import {
   describeElectronFuseFindings,
   electronFuseReportSchema,
   type ElectronFuseReport,
-  type InspectElectronFusesInput,
+  type InspectElectronFusesRequest,
 } from "../domain/electron/electronFuses.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { resolveElectronFuseTarget } from "./ElectronFusePath.js";
 import {
+  ELECTRON_FUSE_LIMITS,
   electronFuseReadLimitation,
   readElectronFuseImage,
   type ElectronFuseImage,
 } from "./ElectronFuseReader.js";
-import {
-  ELECTRON_FUSE_PROVIDER_IDENTITY,
-  electronFuseFailure,
-} from "./ElectronFuseFailures.js";
-
-export { ELECTRON_FUSE_PROVIDER_IDENTITY };
+import { electronFuseFailure } from "./ElectronFuseFailures.js";
+import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "./ElectronFuseProviderIdentity.js";
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Read packaged Electron fuse wires from one selected local file or app bundle. */
 export class ElectronFuseProvider implements ElectronFusePort {
   readonly identity = ELECTRON_FUSE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  /** Retry the same failed descriptor owners, awaiting active reads first. */
   async close(): Promise<void> {
     try {
       await this.#resources.close();
@@ -46,7 +40,7 @@ export class ElectronFuseProvider implements ElectronFusePort {
   }
 
   async inspect(
-    input: InspectElectronFusesInput,
+    input: InspectElectronFusesRequest,
     options?: ExecutionOptions,
   ): Promise<Result<ElectronFuseReport, AnalysisError>> {
     try {
@@ -57,9 +51,17 @@ export class ElectronFuseProvider implements ElectronFusePort {
   }
 
   async #inspectFile(
-    input: InspectElectronFusesInput,
+    input: InspectElectronFusesRequest,
     options?: ExecutionOptions,
   ): Promise<Result<ElectronFuseReport, AnalysisError>> {
+    const limits = {
+      maxFileBytes:
+        input.max_file_bytes ?? ELECTRON_FUSE_LIMITS.maximumFileBytes,
+      maxSentinelsPerSlice:
+        input.max_sentinels_per_slice ??
+        ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice,
+      maxFuses: input.max_fuses ?? ELECTRON_FUSE_LIMITS.maximumFuses,
+    };
     let resolvedPath = input.path;
     let completed: ElectronFuseReport | undefined;
     try {
@@ -73,27 +75,27 @@ export class ElectronFuseProvider implements ElectronFusePort {
       const image = await readElectronFuseImage(located.file.path, {
         resources: this.#resources,
         selection: located.file,
+        maxFileBytes: limits.maxFileBytes,
+        maxSentinelsPerSlice: limits.maxSentinelsPerSlice,
+        maxFuses: limits.maxFuses,
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
       });
-      completed = reportFor(image, located.selectedPath, resolvedPath);
+      completed = reportFor(image, located.selectedPath, resolvedPath, limits);
       assertArtifactReadActive(options?.signal);
       return ok(completed);
     } catch (cause: unknown) {
       const failure = electronFuseFailure(cause, input.path);
-      // Only this reader's completed physical outcome supplies partial fuse facts.
-      const outcome =
-        cause instanceof ArtifactFileCleanupFailure
-          ? (cause as ArtifactFileCleanupFailure<ElectronFuseImage>)
-              .fileCleanupFailure.outcome
-          : cause instanceof ArtifactFileCancelled
-            ? (cause as ArtifactFileCancelled<ElectronFuseImage>)
-                .fileCancellation.outcome
-            : undefined;
+      const completion = artifactFileCompletion(cause);
       const report =
         completed ??
-        (outcome?.kind === "completed"
-          ? reportFor(outcome.value, input.path, resolvedPath)
-          : undefined);
+        (completion === undefined
+          ? undefined
+          : reportFor(
+              completion.value as ElectronFuseImage,
+              input.path,
+              resolvedPath,
+              limits,
+            ));
       if (report !== undefined) {
         failure.retainPartialObservation(
           createElectronFuseEvidence(input, report, this.identity),
@@ -108,6 +110,11 @@ const reportFor = (
   image: ElectronFuseImage,
   selectedPath: string,
   resolvedPath: string,
+  limits: {
+    readonly maxFileBytes: number;
+    readonly maxSentinelsPerSlice: number;
+    readonly maxFuses: number;
+  },
 ): ElectronFuseReport => {
   const findings = describeElectronFuseFindings(image.slices, image.format);
   const parsed = electronFuseReportSchema.safeParse({
@@ -120,7 +127,7 @@ const reportFor = (
     },
     slices: image.slices,
     runtime_implications: findings.runtime_implications,
-    limitations: [...findings.limitations, electronFuseReadLimitation()],
+    limitations: [...findings.limitations, electronFuseReadLimitation(limits)],
   });
   if (!parsed.success)
     throw new AnalysisOutputError(

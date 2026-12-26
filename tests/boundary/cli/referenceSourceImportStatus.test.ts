@@ -4,15 +4,17 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const unsupportedHostOutput = {
+const unsupportedHostOutput = expect.objectContaining({
   error: "Import failed",
-  category: "unsupported_host",
+  category: "unsupported_provider",
   message: expect.stringContaining(
     "Safe no-follow file opens are unavailable on this host.",
   ),
-};
+});
 
 const permissionChecksUnavailable =
   process.platform === "win32" || process.getuid?.() === 0;
@@ -48,7 +50,13 @@ describe("compiled Windows reference-source import", () => {
           scenario.fullOutput
             ? expect.objectContaining({
                 ok: false,
-                error: unsupportedHostOutput,
+                error: expect.objectContaining({
+                  code: "capability_unavailable",
+                  category: "unsupported_provider",
+                  message: expect.stringContaining(
+                    "Safe no-follow file opens are unavailable on this host.",
+                  ),
+                }),
               })
             : unsupportedHostOutput,
         );
@@ -67,6 +75,43 @@ describe("compiled Windows reference-source import", () => {
   }
 });
 
+cliTest(
+  "reports a rejected analysis setting before opening the source tree",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-reference-setting-");
+    const setting = "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES";
+    const result = await cli.run({
+      arguments: [
+        "import-reference-source",
+        join(root, "missing"),
+        "--json",
+        "--full-output",
+      ],
+      cwd: root,
+      environment: {
+        HOME: root,
+        USERPROFILE: root,
+        XDG_CONFIG_HOME: root,
+        XDG_CACHE_HOME: root,
+        [setting]: "0",
+        REA_LOG_LEVEL: "info",
+      },
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      ok: false,
+      error: {
+        code: "configuration_invalid",
+        details: { settings: [{ setting }] },
+      },
+    });
+    expect(JSON.parse(result.stderr.trim())).toMatchObject({
+      command: "import-reference-source",
+      status: "error",
+    });
+  },
+);
+
 describe("compiled reference-source import preflight failures", () => {
   for (const scenario of [
     { rootKind: "missing", fullOutput: false, logging: false },
@@ -80,7 +125,6 @@ describe("compiled reference-source import preflight failures", () => {
         const directory = await createTestTempDirectory(
           "rea-reference-cli-status-",
         );
-        // Exercise JSON escaping on POSIX too; Windows paths already need it.
         const root = join(
           directory,
           process.platform === "win32" ? "input" : "input\\escaped",
@@ -108,7 +152,6 @@ describe("compiled reference-source import preflight failures", () => {
             ? "Reference source root could not be resolved"
             : "Reference source root is not a directory";
         const invalidRootOutput = {
-          error: "Import failed",
           category: "invalid_input",
           message: expect.stringContaining(rootReason),
         };
@@ -118,8 +161,20 @@ describe("compiled reference-source import preflight failures", () => {
             error: invalidRootOutput,
           });
         } else {
-          expect(result.json).toMatchObject(invalidRootOutput);
+          expect(result.json).toMatchObject({
+            ...invalidRootOutput,
+            error: "Import failed",
+          });
         }
+        const projection = scenario.fullOutput
+          ? (result.json as { error: unknown }).error
+          : result.json;
+        expect(
+          (scenario.fullOutput
+            ? analysisErrorProjectionSchema
+            : analysisCliErrorEnvelopeSchema
+          ).safeParse(projection).success,
+        ).toBe(true);
         const messagePath = scenario.fullOutput ? "error.message" : "message";
         expect(result.json).toHaveProperty(
           messagePath,

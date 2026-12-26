@@ -1,65 +1,140 @@
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import type {
   AnalysisProfileResolution,
   ProviderIdentity,
-} from "../application/AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
+import { createFunctionCoordinateContext } from "../domain/native/functionCoordinateContext.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  MachODebugCompanion,
+} from "../domain/binaryTargetTypes.js";
 import {
-  AnalysisCancelledError,
-  AnalysisUnsupportedTargetError,
-} from "../domain/analysisErrorCore.js";
+  machODebugCompanionCommitmentSchema,
+  type MachODebugCompanionCommitment,
+} from "../domain/machoDebugCompanion.js";
+import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
+import { resolveGhidraComImport } from "./GhidraComImport.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
+import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
   isLegacyMipsAdmission,
+  ghidraMipsAnalysisThreads,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
+  isGhidraMipsGnuFloatTarget,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
+import { ghidraXtensaProfileParameters } from "./GhidraXtensaProfile.js";
 import {
   ghidraPowerPcLanguage,
   ghidraPowerPcProfileParameters,
 } from "./GhidraPowerPcProfile.js";
-import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
-
 import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+  ghidraArmLanguageOverride,
+  ghidraArmProfileParameters,
+} from "./GhidraArmProfile.js";
+import {
+  GHIDRA_RAW_ENTRY_CONTEXT,
+  ghidraRawBinaryLanguage,
+  ghidraVariantProcessorLabels,
+} from "./GhidraRawBinaryLanguage.js";
+import { isLegacyRawLoad, rawLoadIdentity } from "../domain/rawBinary.js";
+import {
+  GHIDRA_GAMECUBE_DOL_LANGUAGE,
+  ghidraDolLanguage,
+  ghidraDolLanguageUnsupportedReason,
+  ghidraDolProfileParameters,
+} from "./GhidraDolProfile.js";
+
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraPspExtension } from "./GhidraPspExtension.js";
 import {
   NATIVE_AOT_MAX_REPORT_BYTES,
   NATIVE_AOT_MAX_SOURCE_BYTES,
   NATIVE_AOT_MAX_WORKING_MEMORY_BYTES,
-  NATIVE_AOT_MAX_WORK_UNITS,
-  NATIVE_AOT_PROFILE_CONTRACT_REVISION,
+  NATIVE_AOT_BASE_WORK_UNITS,
+  NATIVE_AOT_WORK_UNITS_PER_SOURCE_BYTE,
 } from "../domain/native/nativeAotPe.js";
 
-const callRelationshipCoverage = "function-body-call-coverage-v5";
-const functionBoundaryObservations = "ghidra-function-boundary-limitations-v4";
-const instructionReferenceCoverage =
-  "exact-address-incoming-without-synthetic-entry-v2";
+const sharedAnalysisSemantics = () => ({
+  producer: ghidraProducerIdentity(),
+  annotation_policy: "atomic-function-entry-metadata",
+});
+const loaderRelocationSemantics = "volatile-unapplied-relocation-destinations";
+const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
 
-/**
- * The processor language REA pins for this target, or undefined when Ghidra may
- * select from the header. The committed profile and the session readback both
- * compare against this single owner rather than re-deriving a lane.
- */
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
   ghidraMipsLanguageOverride(target) ??
+  ghidraArmLanguageOverride(target) ??
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
 
-/** Resolve version-bound, deterministic semantics before Ghidra imports a target. */
+/** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
+export const ghidraEffectiveImportLanguage = (
+  target: BinaryTarget,
+  configured: GhidraLanguageOverride | undefined,
+  pinned: GhidraLanguageOverride | undefined,
+): GhidraLanguageOverride | undefined =>
+  configured !== undefined &&
+  configured.compilerSpecId === undefined &&
+  pinned?.languageId === configured.languageId &&
+  isGhidraMipsGnuFloatTarget(target)
+    ? pinned
+    : (configured ?? pinned);
+
+const languageOverrideConflict = (
+  override: GhidraLanguageOverride,
+  constraint: string,
+  pinned?: GhidraLanguageOverride,
+): ConfigurationError =>
+  new ConfigurationError(constraint, {
+    settings: [
+      ...(pinned?.languageId === override.languageId
+        ? []
+        : [{ setting: "REA_GHIDRA_LANGUAGE_ID", constraint }]),
+      ...(override.compilerSpecId === undefined ||
+      pinned?.compilerSpecId === override.compilerSpecId
+        ? []
+        : [{ setting: "REA_GHIDRA_COMPILER_SPEC_ID", constraint }]),
+    ],
+  });
+
+const binaryLoaderPolicy = (
+  target: Extract<BinaryTarget, { format: "raw-binary" | "gamecube-dol" }>,
+  installation: GhidraInstallationInspection,
+): Readonly<Record<string, JsonValue>> => ({
+  target_kind: target.kind,
+  target_format: target.format,
+  architecture: target.architecture,
+  available_architectures: [...target.availableArchitectures].sort(),
+  import_mode: "ephemeral-source-immutable",
+  ...sharedAnalysisSemantics(),
+  no_return_repair:
+    installation.platform === "win32"
+      ? "disabled-windows-p0"
+      : "returning-imports-decoded-return",
+  process_launch:
+    installation.platform === "win32"
+      ? "official-headless-script"
+      : "inspected-jvm-launch-support",
+  decompiler_jump_loads: true,
+});
+
 export const resolveGhidraAnalysisProfile = async (
   target: BinaryTarget,
   identity: ProviderIdentity,
@@ -67,36 +142,33 @@ export const resolveGhidraAnalysisProfile = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   languageOverride?: GhidraLanguageOverride,
-  disabledAnalyzers?: readonly string[],
+  analysis: GhidraAnalysisOverrides = {},
 ): Promise<Result<AnalysisProfileResolution, AnalysisError>> => {
   if (signal?.aborted === true)
-    return Promise.resolve(
-      err(new AnalysisCancelledError("open_binary", { cause: signal.reason })),
-    );
+    return Promise.resolve(err(cancelledBy("open_binary", signal)));
   if (target.kind !== "executable")
     return Promise.resolve(ok({ profile: null }));
   if (installation.status === "unavailable")
     return Promise.resolve(
       err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
     );
-  const mipsReason = ghidraProcessorUnsupportedReason(target);
-  if (mipsReason !== null)
+  const processorReason = ghidraProcessorUnsupportedReason(target);
+  if (processorReason !== null)
     return Promise.resolve(
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "resolve_analysis_profile",
           target.path,
-          mipsReason,
+          target.format,
+          processorReason,
         ),
       ),
     );
-  // A caller-selected generic processor cannot override this verified PSP loader.
   if (isGhidraPspTarget(target) && languageOverride !== undefined)
     return err(
-      new AnalysisUnsupportedTargetError(
-        "resolve_analysis_profile",
-        target.path,
-        "The bounded PSP Allegrex profile does not accept REA_GHIDRA_LANGUAGE_ID overrides.",
+      languageOverrideConflict(
+        languageOverride,
+        "The bounded PSP Allegrex profile does not accept processor or compiler specification overrides.",
       ),
     );
   const pspExtension = isGhidraPspTarget(target)
@@ -104,64 +176,94 @@ export const resolveGhidraAnalysisProfile = async (
     : null;
   if (pspExtension !== null && !pspExtension.ok) return pspExtension;
   const provider = { ...identity, version: installation.providerVersion };
-  const analyzerParameters =
-    disabledAnalyzers === undefined || disabledAnalyzers.length === 0
-      ? { analyzer_preset: "ghidra-default" }
-      : {
-          analyzer_preset: `ghidra-default+disabled:${disabledAnalyzers.join(",")}`,
-          analysis_options: { disabled_analyzers: [...disabledAnalyzers] },
-        };
+  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) => {
+    const threads = ghidraMipsAnalysisThreads(
+      target,
+      {
+        platform: installation.platform,
+        languageId: parameters.language_id,
+      },
+      analysis.analyzerOptions,
+    );
+    return createGhidraProfile(
+      provider,
+      {
+        ...parameters,
+        ...(threads === undefined ? {} : { analysis_threads: threads }),
+      },
+      target,
+    );
+  };
+  const analyzerParameters = ghidraAnalyzerParameters(analysis);
+  if (target.format === "gamecube-dol") {
+    const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
+    if (reason !== null && languageOverride !== undefined)
+      return Promise.resolve(
+        err(
+          languageOverrideConflict(languageOverride, reason, {
+            languageId: GHIDRA_GAMECUBE_DOL_LANGUAGE.languageId,
+            ...(languageOverride.compilerSpecId === undefined
+              ? {}
+              : { compilerSpecId: languageOverride.compilerSpecId }),
+          }),
+        ),
+      );
+    const language = ghidraDolLanguage(languageOverride);
+    return Promise.resolve(
+      ok({
+        profile: createProfile({
+          ...binaryLoaderPolicy(target, installation),
+          loader: "BinaryLoader",
+          language_id: language.languageId,
+          compiler_spec_id: language.compilerSpecId ?? "language-default",
+          language_selection:
+            languageOverride === undefined ? "provider-pinned" : "configured",
+          entry_point: target.entryPoint,
+          ...ghidraDolProfileParameters(target.dol),
+          ...analyzerParameters,
+        }),
+      }),
+    );
+  }
   if (target.format === "raw-binary") {
     if (languageOverride !== undefined)
       return Promise.resolve(
         err(
-          new AnalysisUnsupportedTargetError(
-            "resolve_analysis_profile",
-            target.path,
-            "REA_GHIDRA_LANGUAGE_ID cannot override the admitted raw-binary import.",
+          languageOverrideConflict(
+            languageOverride,
+            "Processor or compiler specification overrides cannot replace the admitted raw-binary import.",
           ),
         ),
       );
-    const language = ghidraRawBinaryLanguage(target.architecture);
+    const { rawLoad } = target;
+    const language = ghidraRawBinaryLanguage(
+      target.architecture,
+      rawLoad.architectureVariant,
+    );
+    const identity = rawLoadIdentity(rawLoad);
+    const processorLabels = ghidraVariantProcessorLabels(
+      rawLoad.architectureVariant,
+    );
     return Promise.resolve(
       ok({
-        profile: createAnalysisProfile(provider, {
-          target_kind: target.kind,
-          target_format: target.format,
-          architecture: target.architecture,
-          available_architectures: [...target.availableArchitectures].sort(),
-          import_mode: "ephemeral-source-immutable",
-          annotation_policy: "atomic-function-entry-metadata-v1",
-          load_image_observations: "source-mappings-entry-context-v2",
-          function_body_evidence: "complete-inclusive-ranges-v1",
-          function_references: "complete-body-and-entry-reference-manager-v2",
-          call_relationship_coverage: callRelationshipCoverage,
-          function_dossier_coverage:
-            "observed-facets-and-call-relationships-v1",
-          string_inventory_evidence: "defined-data-coverage-v1",
-          location_resolution: "explicit-address-exact-entry-symbol-first-v3",
-          procedure_file_offset_resolution:
-            "address-first-unique-target-source-mapping-v2",
-          instruction_flow_evidence: "decoded-return-pcode-v1",
-          instruction_references: instructionReferenceCoverage,
-          function_boundary_observations: functionBoundaryObservations,
-          no_return_repair:
-            installation.platform === "win32"
-              ? "disabled-windows-p0"
-              : "returning-imports-decoded-return-v2",
-          process_launch:
-            installation.platform === "win32"
-              ? "official-headless-script-v1"
-              : "inspected-jvm-launch-support-v1",
-          load_image_evidence: "independent-raw-mapping-context-v4",
-          jump_table_evidence: "typed-case-default-blocks-v1",
-          decompiler_jump_loads: true,
+        profile: createProfile({
+          ...binaryLoaderPolicy(target, installation),
           loader: "BinaryLoader",
           language_id: language.languageId,
           compiler_spec_id: language.compilerSpecId,
-          language_selection: "caller-supplied-v1",
-          entry_point: target.entryPoint,
-          entry_seed: "external-entry-and-function-before-analysis-v1",
+          language_selection: "caller-supplied",
+          ...(identity === undefined
+            ? { entry_point: rawLoad.entryPoint }
+            : { raw_load: identity }),
+          ...(rawLoad.entryIsaMode === undefined
+            ? {}
+            : {
+                entry_context:
+                  GHIDRA_RAW_ENTRY_CONTEXT[rawLoad.entryIsaMode].commitment,
+              }),
+          ...(processorLabels === undefined
+            ? {}
+            : { processor_labels: processorLabels }),
           ...analyzerParameters,
         }),
       }),
@@ -176,6 +278,7 @@ export const resolveGhidraAnalysisProfile = async (
   if (
     pinnedLanguage !== undefined &&
     target.architecture !== "powerpc" &&
+    target.architecture !== "arm" &&
     !callerMaySelectLegacyMipsLanguage &&
     languageOverride !== undefined &&
     (languageOverride.languageId !== pinnedLanguage.languageId ||
@@ -183,31 +286,39 @@ export const resolveGhidraAnalysisProfile = async (
         languageOverride.compilerSpecId !== pinnedLanguage.compilerSpecId))
   )
     return err(
-      new AnalysisUnsupportedTargetError(
-        "resolve_analysis_profile",
-        target.path,
+      languageOverrideConflict(
+        languageOverride,
         `The caller-selected processor or compiler specification is outside the verified ${
           target.architecture === "riscv"
             ? "generic little-endian RISC-V"
             : "endian-matched MIPS32"
         } profile. The requested override has not been changed.`,
+        pinnedLanguage,
       ),
     );
-  const selectedLanguage = languageOverride ?? pinnedLanguage;
-  // DOS imports already force an admitted loader, language, and context.
+  const selectedLanguage = ghidraEffectiveImportLanguage(
+    target,
+    languageOverride,
+    pinnedLanguage,
+  );
   if (dos && languageOverride !== undefined)
     return Promise.resolve(
       err(
-        new AnalysisUnsupportedTargetError(
-          "resolve_analysis_profile",
-          target.path,
-          "REA_GHIDRA_LANGUAGE_ID cannot override the admitted DOS real-mode import.",
+        languageOverrideConflict(
+          languageOverride,
+          "Processor or compiler specification overrides cannot replace the admitted DOS real-mode import.",
         ),
       ),
     );
+  const debugCompanion = ghidraTargetDebugCompanion(target);
+  const comImport = dosCom
+    ? await resolveGhidraComImport(target, resources, signal)
+    : undefined;
+  if (comImport !== undefined && !comImport.ok) return comImport;
+  const com = comImport?.ok === true ? comImport.value : undefined;
   return Promise.resolve(
     ok({
-      profile: createAnalysisProfile(provider, {
+      profile: createProfile({
         target_kind: target.kind,
         target_format: target.format,
         ...(target.format === "pe"
@@ -215,9 +326,10 @@ export const resolveGhidraAnalysisProfile = async (
               executable_role: target.executableRole ?? null,
               managed: target.managed ?? null,
               native_aot_metadata: {
-                contract_revision: NATIVE_AOT_PROFILE_CONTRACT_REVISION,
                 source_bytes: NATIVE_AOT_MAX_SOURCE_BYTES,
-                work_units: NATIVE_AOT_MAX_WORK_UNITS,
+                base_work_units: NATIVE_AOT_BASE_WORK_UNITS,
+                work_units_per_source_byte:
+                  NATIVE_AOT_WORK_UNITS_PER_SOURCE_BYTE,
                 working_memory_bytes: NATIVE_AOT_MAX_WORKING_MEMORY_BYTES,
                 report_bytes: NATIVE_AOT_MAX_REPORT_BYTES,
               },
@@ -227,55 +339,45 @@ export const resolveGhidraAnalysisProfile = async (
         available_architectures: [
           ...(target.availableArchitectures ?? []),
         ].sort(),
-        import_mode: "ephemeral-source-immutable",
-        ...(target.format === "pe"
-          ? { pdb_observations: "program-info-v5" }
+        ...(debugCompanion !== undefined
+          ? {
+              debug_companion: {
+                source_path: debugCompanion.sourcePath,
+                uuid: debugCompanion.uuid,
+                member_sha256: debugCompanion.memberSha256,
+              },
+            }
           : {}),
+        import_mode: "ephemeral-source-immutable",
         ...(installation.platform === "win32" &&
         target.format === "pe" &&
         (target.architecture === "arm" || target.architecture === "arm64")
           ? {
               windows_arm_pe_import:
                 selectedLanguage === undefined
-                  ? "loader-selected-language-v1"
-                  : "explicit-language-v1",
+                  ? "loader-selected-language"
+                  : "explicit-language",
               windows_arm_pe_machine: target.peMachine ?? null,
             }
           : {}),
-        annotation_policy: "atomic-function-entry-metadata-v1",
-        load_image_observations: "source-mappings-entry-context-v2",
-        function_body_evidence: "complete-inclusive-ranges-v1",
-        function_references: "complete-body-and-entry-reference-manager-v2",
-        call_relationship_coverage: callRelationshipCoverage,
-        function_dossier_coverage: "observed-facets-and-call-relationships-v1",
-        string_inventory_evidence: "defined-data-coverage-v1",
-        location_resolution: "explicit-address-exact-entry-symbol-first-v3",
-        procedure_file_offset_resolution:
-          "address-first-unique-target-source-mapping-v2",
-        instruction_flow_evidence: "decoded-return-pcode-v1",
-        instruction_references: instructionReferenceCoverage,
-        function_boundary_observations: functionBoundaryObservations,
+        ...sharedAnalysisSemantics(),
+        loader_relocation_semantics:
+          installation.platform === "win32"
+            ? readOnlyLoaderRelocationSemantics
+            : loaderRelocationSemantics,
         no_return_repair:
           installation.platform === "win32"
             ? "disabled-windows-p0"
-            : "returning-imports-decoded-return-v2",
+            : "returning-imports-decoded-return",
         process_launch:
           installation.platform === "win32"
-            ? "official-headless-script-v1"
-            : "inspected-jvm-launch-support-v1",
-        ...(dos
-          ? {
-              load_image_evidence: dosCom
-                ? "independent-com-mapping-context-v1"
-                : "independent-mz-mapping-relocations-v2",
-            }
-          : {}),
-        jump_table_evidence: "typed-case-default-blocks-v1",
+            ? "official-headless-script"
+            : "inspected-jvm-launch-support",
         decompiler_jump_loads: true,
         loader: dosMz
           ? "MzLoader"
-          : dosCom
-            ? "BinaryLoader"
+          : com !== undefined
+            ? com.loader
             : "auto-from-header",
         language_id: dos
           ? "x86:LE:16:Real Mode"
@@ -288,33 +390,38 @@ export const resolveGhidraAnalysisProfile = async (
         ...(languageOverride === undefined
           ? pinnedLanguage === undefined
             ? {}
-            : { language_selection: "provider-pinned-v1" }
-          : { language_selection: "configured-v1" }),
+            : { language_selection: "provider-pinned" }
+          : { language_selection: "configured" }),
         ...(dos
           ? {
-              load_segment: "0x1000",
+              load_segment: com?.loadSegment ?? "0x1000",
               address_coordinates: "linear-byte-offset",
+              ...(com === undefined ? {} : { load_address: com.loadAddress }),
             }
           : {}),
-        ...(dosCom
-          ? {
+        ...(com === undefined
+          ? {}
+          : {
               entry_offset: "0x100",
               register_context: {
-                CS: "0x1000",
-                DS: "0x1000",
-                ES: "0x1000",
-                SS: "0x1000",
+                CS: com.segmentRegister,
+                DS: com.segmentRegister,
+                ES: com.segmentRegister,
+                SS: com.segmentRegister,
               },
-              entry_seed: "external-entry-and-function-before-analysis-v1",
-            }
-          : {}),
+              ...(com.fallback === undefined
+                ? {}
+                : { loader_fallback: com.fallback }),
+            }),
         ...analyzerParameters,
         ...ghidraMipsProfileParameters(target, languageOverride),
+        ...ghidraArmProfileParameters(target),
         ...ghidraRiscvProfileParameters(target),
+        ...ghidraXtensaProfileParameters(target),
         ...ghidraPowerPcProfileParameters(target),
         ...(pspExtension?.ok === true
           ? {
-              mips_support_lane: "psp-elf32-exec-eabi32-allegrex-v2",
+              mips_support_lane: "psp-elf32-exec-eabi32-allegrex",
               loader: "PspElfLoader",
               language_id: "Allegrex:LE:32:default",
               compiler_spec_id: "default",
@@ -326,13 +433,33 @@ export const resolveGhidraAnalysisProfile = async (
   );
 };
 
-/** Read the import-language commitment back from a resolved profile. */
+export const ghidraTargetDebugCompanion = (
+  target: BinaryTarget,
+): MachODebugCompanion | undefined =>
+  target.format === "mach-o" || target.format === "mach-o-universal"
+    ? target.debugCompanion
+    : undefined;
+
+export const ghidraDebugCompanionCommitmentSchema =
+  machODebugCompanionCommitmentSchema;
+export type GhidraDebugCompanionCommitment = MachODebugCompanionCommitment;
+
+export const sameGhidraDebugCompanion = (
+  committed: GhidraDebugCompanionCommitment | undefined,
+  companion: MachODebugCompanion | undefined,
+): boolean =>
+  committed === undefined || companion === undefined
+    ? committed === companion
+    : committed.source_path === companion.sourcePath &&
+      committed.uuid === companion.uuid &&
+      committed.member_sha256 === companion.memberSha256;
+
 export const ghidraProfileLanguageOverride = (
   parameters: Readonly<Record<string, unknown>>,
 ): GhidraLanguageOverride | undefined => {
   if (
-    parameters.language_selection !== "configured-v1" &&
-    parameters.language_selection !== "provider-pinned-v1"
+    parameters.language_selection !== "configured" &&
+    parameters.language_selection !== "provider-pinned"
   )
     return undefined;
   const languageId = parameters.language_id;
@@ -344,7 +471,58 @@ export const ghidraProfileLanguageOverride = (
     : { languageId, compilerSpecId };
 };
 
-/** Whether a committed profile and the active configuration select the same language. */
+export const ghidraProfilePinnedLanguage = (
+  parameters: Readonly<Record<string, unknown>>,
+): GhidraLanguageOverride | undefined =>
+  parameters.language_selection === "provider-pinned"
+    ? ghidraProfileLanguageOverride(parameters)
+    : undefined;
+
+export interface GhidraAnalysisOverrides {
+  readonly disabledAnalyzers?: readonly string[];
+  readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
+}
+
+const ghidraAnalyzerParameters = ({
+  disabledAnalyzers,
+  analyzerOptions,
+}: GhidraAnalysisOverrides): Readonly<Record<string, JsonValue>> => {
+  const disabled =
+    disabledAnalyzers === undefined || disabledAnalyzers.length === 0
+      ? undefined
+      : disabledAnalyzers;
+  const options =
+    analyzerOptions === undefined || analyzerOptions.length === 0
+      ? undefined
+      : analyzerOptions;
+  const preset = `${
+    disabled === undefined
+      ? "ghidra-default"
+      : ghidraDisabledAnalyzerPreset(disabled)
+  }${options === undefined ? "" : "+analyzer-options"}`;
+  return disabled === undefined && options === undefined
+    ? { analyzer_preset: preset }
+    : {
+        analyzer_preset: preset,
+        analysis_options: {
+          ...(disabled === undefined
+            ? {}
+            : { disabled_analyzers: [...disabled] }),
+          ...(options === undefined
+            ? {}
+            : {
+                analyzer_options: options.map(
+                  ({ analyzer, option, value }) => ({
+                    analyzer,
+                    option,
+                    value,
+                  }),
+                ),
+              }),
+        },
+      };
+};
+
 export const sameGhidraLanguageOverride = (
   left: GhidraLanguageOverride | undefined,
   right: GhidraLanguageOverride | undefined,
@@ -352,7 +530,6 @@ export const sameGhidraLanguageOverride = (
   left?.languageId === right?.languageId &&
   left?.compilerSpecId === right?.compilerSpecId;
 
-/** Read the analyzer-option commitment back from a resolved profile. */
 export const ghidraProfileDisabledAnalyzers = (
   parameters: Readonly<Record<string, unknown>>,
 ): readonly string[] | undefined => {
@@ -365,7 +542,6 @@ export const ghidraProfileDisabledAnalyzers = (
     : undefined;
 };
 
-/** Whether a committed profile and the active configuration disable the same analyzers. */
 export const sameGhidraDisabledAnalyzers = (
   left: readonly string[] | undefined,
   right: readonly string[] | undefined,
@@ -374,3 +550,53 @@ export const sameGhidraDisabledAnalyzers = (
     ? left === right
     : left.length === right.length &&
       left.every((name, index) => name === right[index]);
+
+const createGhidraProfile = (
+  provider: Parameters<typeof createAnalysisProfile>[0],
+  parameters: Readonly<Record<string, JsonValue>>,
+  target: BinaryTarget,
+) =>
+  createAnalysisProfile(provider, {
+    ...parameters,
+    ...(target.kind === "executable" && target.format !== "mach-o-universal"
+      ? {
+          function_coordinate_context: createFunctionCoordinateContext({
+            loader: parameters.loader ?? null,
+            language_id: parameters.language_id ?? null,
+            compiler_spec_id: parameters.compiler_spec_id ?? null,
+            load_segment: parameters.load_segment ?? null,
+            address_coordinates: parameters.address_coordinates ?? null,
+            ...(target.format === "raw-binary" &&
+            !isLegacyRawLoad(target.rawLoad)
+              ? { base_address: target.rawLoad.baseAddress }
+              : { entry_point: parameters.entry_point ?? null }),
+            ...(parameters.entry_context === undefined
+              ? {}
+              : { entry_context: parameters.entry_context }),
+          }),
+        }
+      : {}),
+  });
+
+export const existingGhidraAnalysisProfile = (
+  target: BinaryTarget,
+  provider: Parameters<typeof createAnalysisProfile>[0],
+  project: JsonValue,
+) => {
+  const mipsElf = ghidraMipsProfileParameters(target).mips_elf;
+  return createAnalysisProfile(provider, {
+    target_kind: target.kind,
+    target_format: target.format,
+    architecture: target.architecture ?? null,
+    ...(mipsElf === undefined ? {} : { mips_elf: mipsElf }),
+    import_mode: "existing-project-private-copy",
+    ...sharedAnalysisSemantics(),
+    selected_project_relationship_coverage: "prior-analysis-unknown",
+    annotation_policy: "read-only-existing-project",
+    loader_relocation_semantics: readOnlyLoaderRelocationSemantics,
+    existing_project: project,
+    original_analysis: { completeness: "unknown", settings: "unknown" },
+    no_return_repair: "disabled-existing-project",
+    process_launch: "inspected-jvm-launch-support",
+  });
+};

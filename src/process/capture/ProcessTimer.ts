@@ -1,9 +1,8 @@
-/** A timer owned by one process capture or replay endpoint. */
+import { MAX_NODE_TIMER_DELAY_MS } from "../../domain/analysisResourceLimits.js";
 export interface ProcessTimer {
   cancel(): void;
 }
 
-/** Injectable timer primitive for deterministic long-delay tests. */
 export type ProcessTimerScheduler = (
   callback: () => void,
   delayMs: number,
@@ -14,7 +13,6 @@ const systemTimerScheduler: ProcessTimerScheduler = (callback, delayMs) => {
   return { cancel: () => clearTimeout(timer) };
 };
 
-/** Schedule a delay using consecutive Node timers without shortening long waits. */
 export const scheduleProcessDelay = (
   delayMs: number,
   callback: () => void,
@@ -22,14 +20,13 @@ export const scheduleProcessDelay = (
 ): ProcessTimer => {
   if (!Number.isSafeInteger(delayMs) || delayMs < 0)
     throw new RangeError("Process delay must be a nonnegative safe integer");
-  const maximumTimerDelay = 2_147_483_647;
   let remaining = delayMs;
   let timer: ProcessTimer | undefined;
   let cancelled = false;
 
   const scheduleNext = (): void => {
     if (cancelled) return;
-    const interval = Math.min(remaining, maximumTimerDelay);
+    const interval = Math.min(remaining, MAX_NODE_TIMER_DELAY_MS);
     timer = schedule(() => {
       if (cancelled) return;
       remaining -= interval;
@@ -47,7 +44,6 @@ export const scheduleProcessDelay = (
   };
 };
 
-/** Create an owned interval that shares process-capture cancellation handling. */
 export const scheduleProcessInterval = (
   callback: () => void,
   intervalMs: number,

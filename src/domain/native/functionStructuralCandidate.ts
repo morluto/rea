@@ -1,20 +1,18 @@
-import type { Evidence } from "../evidence.js";
-import type { FunctionDossier } from "../hopperValues.js";
+import { evidenceFileTarget, type Evidence } from "../evidence.js";
+import type { FunctionDossier } from "../native/functionDossier.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import {
-  isAutoName,
-  normalizeCfg,
-} from "../functionComparisonNormalization.js";
+import { normalizeCfg } from "../functionComparisonNormalization.js";
+import { hasStableNativeSymbol } from "./nativeSymbol.js";
 import { assessFunctionCallCoverage } from "../functionCallCoverage.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 
-/** An observed structural signature proposes candidates; it never proves identity. */
 export const functionStructuralCandidate = (
   evidence: Evidence,
   dossier: FunctionDossier,
 ): string | null => {
+  const architecture = evidenceFileTarget(evidence)?.architecture;
   if (
-    evidence.subject?.architecture == null ||
+    architecture == null ||
     dossier.facet_availability?.cfg?.available !== true ||
     dossier.facet_availability?.callees?.available !== true ||
     dossier.facet_availability?.strings_names?.available !== true ||
@@ -25,12 +23,11 @@ export const functionStructuralCandidate = (
     evidence.analysis_profile === null
   )
     return null;
-  const cfg = normalizeCfg(dossier.basic_blocks);
+  const cfg = normalizeCfg(dossier.basic_blocks, dossier.procedure.address);
   if (
     cfg === null ||
-    cfg.length === 0 ||
     dossier.callees.some(
-      (callee) => isAutoName(callee.name) || callee.name.length === 0,
+      (callee) => !hasStableNativeSymbol(callee.name, callee.symbol),
     )
   )
     return null;
@@ -41,12 +38,11 @@ export const functionStructuralCandidate = (
     ...dossier.referenced_strings.map((value) => value.value),
     ...(dossier.swift_string_literals ?? []).map((value) => value.value),
   ].sort(compareUnicodeCodePoints);
-  // Empty leaf functions otherwise produce huge uninformative CFG-only buckets.
   if (calls.length === 0 && strings.length === 0) return null;
   return digestCanonicalValue({
-    algorithm: "observed-cfg-calls-strings-v1",
+    algorithm: "observed-cfg-calls-strings-v2",
     profile: evidence.analysis_profile.digest,
-    architecture: evidence.subject.architecture,
+    architecture,
     cfg,
     calls,
     strings,

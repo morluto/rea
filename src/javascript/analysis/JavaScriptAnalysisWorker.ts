@@ -1,8 +1,42 @@
-import type { JavaScriptSemanticProjectionCapacity } from "../../domain/javascript/javascriptSemanticFileProjection.js";
-import { createHash, randomUUID } from "node:crypto";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  runtimeExhaustionReport,
+  type RuntimeExhaustion,
+} from "../../process/RuntimeExhaustion.js";
+import {
+  DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
+  javaScriptMemberMutationAllowanceField,
+  isJavaScriptMemberMutationRefusal,
+  javaScriptMemberMutationRefusal,
+  reportsJavaScriptMemberMutationRefusal,
+} from "../../domain/javascript/javascriptSemanticWorkAllowance.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../../domain/analysisResourceLimits.js";
+import {
+  artifactFileCleanupError,
+  ArtifactResourceScope,
+} from "../../resources/index.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import {
+  retainProcessInspectionCleanup,
+  processInspectionCancellationError,
+} from "../../providers/OwnedCommandCleanup.js";
+import { darwinOwnershipPrerequisite } from "../../providers/ownedProcessAvailability.js";
+import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
+import { safeParseUtf8Json } from "../../domain/safeJson.js";
+import { Budget } from "../../domain/budget.js";
+import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
+import { WorkerFrameSignal } from "../../process/WorkerFrameSignal.js";
+import {
+  Utf8NdjsonLineBuffer,
+  Utf8NdjsonOversizeError,
+} from "../../process/Utf8NdjsonLineBuffer.js";
+import type {
+  JavaScriptSemanticProjectionCapacity,
+  JavaScriptSemanticFileProjection,
+} from "../../domain/javascript/javascriptSemanticFileProjection.js";
+import { randomUUID } from "node:crypto";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { StringDecoder } from "node:string_decoder";
+import { writeJavaScriptAnalysisSourceTransfer } from "./JavaScriptAnalysisSourceTransfer.js";
 import { fileURLToPath } from "node:url";
 import { getHeapStatistics } from "node:v8";
 import { z } from "zod";
@@ -10,25 +44,33 @@ import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptA
 import type { JavaScriptStaticAnalysis } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { estimateJavaScriptStaticApplicationProjection } from "../../domain/javascript/javascriptApplicationProjectionResources.js";
 import type { JavaScriptModuleSemanticIr } from "../../domain/javascript/javascriptModuleSemanticIr.js";
-import type { JavaScriptSemanticFileProjection } from "../../domain/javascript/javascriptSemanticFileProjection.js";
 import type {
   JavaScriptAnalyzedSource,
+  JavaScriptSourceProjectionFit,
   JavaScriptSourceAnalysisFailure,
   JavaScriptSourceAnalysisLimits,
+  JavaScriptRevokedStaticProjection,
 } from "../../domain/javascript/javascriptSourceAnalysis.js";
+import type { JavaScriptPackageType } from "../../domain/javascript/javascriptSourceParser.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisTimeoutError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  AnalysisCapabilityUnavailableError,
+  cancelledBy,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
+import type { ProcessInspectionDiagnostic } from "../../process/ProcessOwnership.js";
 import { ok, err, type Result } from "../../domain/result.js";
 import { javaScriptRuntime } from "../../domain/runtimeVersion.js";
-import { PrivateRuntimeRootUnavailableError } from "../../process/PrivateRuntimeRootUnavailableError.js";
+import {
+  RuntimeControlUnavailableError,
+  runtimeControlCapabilityError,
+} from "../../domain/runtimeControlUnavailableError.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../process/JavaScriptWorkerMemoryLimit.js";
 import {
   spawnOwnedProviderProcess,
@@ -38,31 +80,46 @@ import {
 import {
   OwnedWorkerRuntime,
   OwnedWorkerRuntimeCleanupError,
+  WorkerCleanupRegistry,
+  processWorkerCleanup,
 } from "../../process/OwnedWorkerRuntime.js";
 import { prepareProcessOwnershipInspection } from "../../process/ProcessOwnershipObservation.js";
-import {
-  ProviderStartupDeadline,
-  waitForAbortableDelay,
-} from "../../process/ProviderDeadline.js";
+import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import {
   readJavaScriptAnalysisTransfer,
-  JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES,
+  javaScriptForwardedTransferRecovery,
   javaScriptTransferRetentionBytes,
+  measureJavaScriptAnalysisTransfer,
 } from "./JavaScriptAnalysisTransfer.js";
+import type {
+  JavaScriptSourceCacheEntryMetadata,
+  JavaScriptSourceTransferMetrics,
+} from "./JavaScriptSourceAnalysisCache.js";
+import {
+  JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES,
+  JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
+  JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
+  JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM,
+  JAVASCRIPT_WORKER_HEAP_MIB_MINIMUM,
+  javaScriptWorkerHeapExhaustionRecovery,
+} from "../../domain/javascript/javascriptAnalysisResourceControls.js";
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerMessageSchema,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
   type JavaScriptWorkerMessage,
 } from "./JavaScriptAnalysisWorkerProtocol.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "analyze_javascript_application";
 const PROVIDER = "javascript-static-analysis";
 const MIB = 1024 * 1024;
 const STATIC_CHECKPOINT_RETENTION_EXPANSION = 6;
-/** The worker runs on this executable; Bun accepts but ignores V8 heap flags. */
+const STATIC_CAPACITY_SHARE = 0.75;
 const WORKER_HEAP_FLAGS_ENFORCED =
   javaScriptRuntime(process.versions).id === "node";
 
@@ -81,18 +138,26 @@ type WorkerPrimaryFailure =
       readonly code: number | null;
       readonly signal: NodeJS.Signals | null;
       readonly heapExhaustion: boolean;
+      readonly exhaustion?: RuntimeExhaustion;
     };
 
-/** One sequential owned worker, retained between source files and closed after analysis. */
+export const isRecoverableJavaScriptWorkerFailure = (
+  purpose: "analysis" | "preload-discovery" | "structure-only",
+  result: Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>,
+): boolean =>
+  purpose === "preload-discovery" &&
+  !result.ok &&
+  isJavaScriptMemberMutationRefusal(result.error.error);
+
 export class JavaScriptAnalysisWorker {
   readonly #runId = `rea-javascript-analysis-${randomUUID()}`;
   readonly #runtime: OwnedWorkerRuntime;
+  readonly #inspectionResources = new ArtifactResourceScope();
   #ready = false;
   #heapLimitBytes = 0;
   #frames: JavaScriptWorkerMessage[] = [];
-  #frameWaiters = new Set<(outcome: "frame" | "failure") => void>();
-  #pending = "";
-  #decoder = new StringDecoder("utf8");
+  readonly #frameSignal = new WorkerFrameSignal();
+  readonly #lines = new Utf8NdjsonLineBuffer(() => DEFAULTS.protocolBytes);
   #primaryFailure: WorkerPrimaryFailure | undefined;
   #activeJobId: string | undefined;
   #activeJobPhase = "startup";
@@ -100,70 +165,89 @@ export class JavaScriptAnalysisWorker {
   #terminalResponseId: string | undefined;
   #phase = "startup";
   #lastFailure: AnalysisError | undefined;
-  #estimatedRetainedBytes = 0;
+  #staticProjectionReservations: {
+    sourceIndex: number;
+    path: string;
+    bytes: number;
+  }[] = [];
+  #revokedStaticProjections: JavaScriptRevokedStaticProjection[] = [];
+  #nextSourceIndex = 0;
   #applicationProjectionFailure: AnalysisResourceConstraintError | undefined;
-  #parentCapacityExhausted = false;
+  #parentCapacityExhaustion: Readonly<Record<string, number>> | undefined;
   #sourcesRemaining: number | undefined;
   #deadline: ProviderStartupDeadline | undefined;
-  readonly #resultBudgetBytes: number;
-  /** Null when the runtime enforces the V8 heap flags instead. */
+  #retained = new Budget(0);
+  #staticCapacityBytes = 0;
+  #lastTransferMetrics: JavaScriptSourceTransferMetrics | undefined;
+  #lastGraphCharge = 0;
   readonly #processMemoryLimitBytes: number | null;
   readonly #onStdout = (chunk: Buffer | string): void => {
     if (this.#deadline?.interruption !== undefined) return;
     this.#observeMemoryLimit();
     try {
-      this.#pending +=
-        typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
-      let newline: number;
-      while ((newline = this.#pending.indexOf("\n")) >= 0) {
-        const line = this.#pending.slice(0, newline);
-        this.#pending = this.#pending.slice(newline + 1);
-        if (
-          Buffer.byteLength(line) > DEFAULTS.protocolBytes ||
-          this.#frames.length >= 16
-        ) {
+      for (const line of this.#lines.pushRaw(
+        typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+      )) {
+        if (!line.ok) throw line.error;
+        if (this.#frames.length >= 16) {
           this.#latchOutputFailure(
             "JavaScript worker exceeded its control-frame budget",
           );
           return;
         }
-        const raw: unknown = JSON.parse(line);
+        const raw: unknown = JSON.parse(line.value);
         const frame = javaScriptWorkerMessageSchema.parse(raw);
         this.#frames.push(frame);
         this.#observeJobFrame(frame);
-        this.#wakeFrameWaiters("frame");
+        this.#frameSignal.wake("frame");
       }
-      if (Buffer.byteLength(this.#pending) > DEFAULTS.protocolBytes)
-        this.#latchOutputFailure(
-          "JavaScript worker control frame is unterminated or oversized",
-        );
     } catch (cause: unknown) {
-      this.#latchOutputFailure(message(cause));
+      this.#latchOutputFailure(
+        cause instanceof Utf8NdjsonOversizeError
+          ? cause.boundary === "tail"
+            ? "JavaScript worker control frame is unterminated or oversized"
+            : "JavaScript worker exceeded its control-frame budget"
+          : errorMessage(cause),
+      );
     }
   };
+
+  readonly #workerCleanup: WorkerCleanupRegistry;
 
   constructor(
     readonly limits: JavaScriptSourceAnalysisLimits = DEFAULTS,
     readonly launcher: typeof spawnOwnedProviderProcess = spawnOwnedProviderProcess,
     sourceCount?: number,
+    workerCleanup: WorkerCleanupRegistry = processWorkerCleanup,
   ) {
+    this.#workerCleanup = workerCleanup;
     this.#runtime = new OwnedWorkerRuntime({
       rootPrefix: "rea-javascript-analysis-",
-      launcher,
+      launcher: (options) =>
+        this.#inspectionResources.run(async () => {
+          try {
+            return await launcher(options);
+          } catch (cause: unknown) {
+            throw this.#inspectionFailure(cause, this.#deadline);
+          }
+        }),
+      cleanupRegistry: workerCleanup,
       supervisorOptions: {
         captureStdout: false,
         maxDiagnosticBytes: 256 * 1024,
+        runtime: "v8",
         onDiagnostic: (event) => this.#observeProcessDiagnostic(event),
+        onMemoryLimit: () => this.#observeMemoryLimit(),
       },
       onInputFailure: (cause) => this.#latchInputFailure(cause),
     });
     if (
       !Number.isSafeInteger(limits.heapMb) ||
-      limits.heapMb < 128 ||
-      limits.heapMb > 16_384 ||
+      limits.heapMb < JAVASCRIPT_WORKER_HEAP_MIB_MINIMUM ||
+      limits.heapMb > JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM ||
       !Number.isSafeInteger(limits.timeoutMs) ||
       limits.timeoutMs <= 0 ||
-      limits.timeoutMs > 2_147_483_647
+      limits.timeoutMs > MAX_NODE_TIMER_DELAY_MS
     )
       throw new RangeError(
         "JavaScript worker requires valid heap and execution limits",
@@ -179,33 +263,126 @@ export class JavaScriptAnalysisWorker {
     this.#processMemoryLimitBytes = javaScriptWorkerMemoryLimitBytes(
       limits.heapMb,
     );
-    // Reserve host-side control, schema/Evidence work and a maximum record's
-    // transient copies. Admission also accounts for retained earlier files.
-    this.#resultBudgetBytes = Math.max(
-      0,
-      Math.floor(
-        (getHeapStatistics().heap_size_limit -
-          process.memoryUsage().heapUsed -
-          24 * JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES) /
-          2,
-      ),
+    this.#refreshResultBudget();
+  }
+
+  /**
+   * Whether this idle process can analyze another application. A failed,
+   * cancelled, or still-open job must not be reused.
+   */
+  canReuse(): boolean {
+    return (
+      this.#ready &&
+      this.#activeJobId === undefined &&
+      this.#primaryFailure === undefined &&
+      this.#lastFailure === undefined &&
+      this.#frames.length === 0 &&
+      this.#lines.pendingBytes === 0 &&
+      this.#runtime.inputFailure === undefined &&
+      !this.#runtime.hasPendingCleanup &&
+      !this.#inspectionResources.hasPending &&
+      this.#runtime.supervisor !== undefined
     );
   }
 
-  /** Analyze inert source; hard worker failure does not terminate this process. */
+  /**
+   * Reset per-analysis admission for one idle process. The worker heap limit
+   * stays the one selected at launch; callers must not reuse across limits.
+   */
+  prepareForAnotherAnalysis(sourceCount: number): boolean {
+    if (!this.canReuse()) return false;
+    if (!Number.isSafeInteger(sourceCount) || sourceCount < 0)
+      throw new RangeError(
+        "JavaScript worker source count must be a nonnegative safe integer",
+      );
+    this.#sourcesRemaining = sourceCount;
+    this.#staticProjectionReservations = [];
+    this.#revokedStaticProjections = [];
+    this.#nextSourceIndex = 0;
+    this.#parentCapacityExhaustion = undefined;
+    this.#applicationProjectionFailure = undefined;
+    this.#lastGraphCharge = 0;
+    this.#refreshResultBudget();
+    return true;
+  }
+
+  settleGraphRetention(
+    retainedProjection: JavaScriptSemanticFileProjection | null,
+  ): void {
+    const charged = this.#lastGraphCharge;
+    this.#lastGraphCharge = 0;
+    if (charged === 0) return;
+    if (
+      retainedProjection === null ||
+      (retainedProjection.nodes.length === 0 &&
+        retainedProjection.relations.length === 0 &&
+        retainedProjection.unknowns.length === 0 &&
+        retainedProjection.fingerprints.length === 0 &&
+        retainedProjection.evidenceContexts.length === 0)
+    ) {
+      this.#retained.refund(charged);
+      return;
+    }
+    const transfer = measureJavaScriptAnalysisTransfer(
+      null,
+      retainedProjection,
+    );
+    const retainedEstimate = javaScriptTransferRetentionBytes(
+      transfer.graphBytes,
+      transfer.graphRecords,
+    );
+    const refund = Math.max(0, charged - retainedEstimate);
+    if (refund > 0) this.#retained.refund(refund);
+  }
+
+  #remainingJsonDecodeBytes(): number {
+    return Math.max(
+      0,
+      Math.floor((this.#remainingParentHeapBytes() - 68 * MIB) / 16),
+    );
+  }
+
+  #remainingParentHeapBytes(): number {
+    const { heap_size_limit, used_heap_size } = getHeapStatistics();
+    return heap_size_limit - used_heap_size;
+  }
+
+  #refreshResultBudget(): void {
+    const capacity = Math.max(
+      0,
+      this.#remainingParentHeapBytes() -
+        24 * JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES,
+    );
+    this.#retained = new Budget(Math.floor(capacity / 2));
+    this.#staticCapacityBytes = Math.floor(capacity * STATIC_CAPACITY_SHARE);
+  }
+
+  get lastTransferMetrics(): JavaScriptSourceTransferMetrics | undefined {
+    return this.#lastTransferMetrics;
+  }
+
   async analyze(
     file: JavaScriptArtifactFile,
     capacity: JavaScriptSemanticProjectionCapacity,
     signal?: AbortSignal,
+    onPhase?: (phase: string) => Promise<void>,
+    packageType: JavaScriptPackageType = "unknown",
+    purpose: "analysis" | "preload-discovery" | "structure-only" = "analysis",
+    prepareProjection?: JavaScriptSourceProjectionFit,
   ): Promise<
     Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>
   > {
     let javascript: JavaScriptStaticAnalysis | null = null;
     let module: JavaScriptModuleSemanticIr | null = null;
     let projection: JavaScriptSemanticFileProjection | null = null;
+    let staticBytes = 0;
     const id = randomUUID();
+    const sourceIndex = this.#nextSourceIndex++;
+    this.#lastTransferMetrics = undefined;
+    this.#lastGraphCharge = 0;
     this.#applicationProjectionFailure = undefined;
-    this.#parentCapacityExhausted = false;
+    this.#parentCapacityExhaustion = undefined;
+    this.#revokedStaticProjections = [];
     if (this.#sourcesRemaining !== undefined)
       this.#sourcesRemaining = Math.max(0, this.#sourcesRemaining - 1);
     let deadline: ProviderStartupDeadline | undefined;
@@ -214,15 +391,19 @@ export class JavaScriptAnalysisWorker {
       JavaScriptSourceAnalysisFailure
     >;
     try {
-      if (signal?.aborted === true)
-        throw new AnalysisCancelledError(OPERATION, { cause: signal.reason });
+      if (signal?.aborted === true) throw cancelledBy(OPERATION, signal);
       if (!file.text.included || file.kind !== "javascript")
         throw new TypeError(
           "JavaScript analysis worker requires included JavaScript text",
         );
-      // Host ownership preparation is outside the parser execution deadline.
-      await prepareProcessOwnershipInspection(signal);
-      await OwnedWorkerRuntime.retryPending();
+      await this.#inspectionResources.run(async () => {
+        try {
+          await prepareProcessOwnershipInspection(signal);
+        } catch (cause: unknown) {
+          throw this.#inspectionFailure(cause);
+        }
+      });
+      await this.#workerCleanup.retry();
       deadline = new ProviderStartupDeadline(this.limits.timeoutMs, signal);
       this.#deadline = deadline;
       await this.#start(deadline);
@@ -230,34 +411,53 @@ export class JavaScriptAnalysisWorker {
       const supervisor = this.#runtime.supervisor;
       if (rootPath === undefined || supervisor === undefined)
         throw new TypeError("JavaScript worker resources were not acquired");
-      if (this.#frames.length !== 0 || this.#pending !== "")
+      if (this.#frames.length !== 0 || this.#lines.pendingBytes !== 0)
         throw new AnalysisOutputError(
           OPERATION,
           "JavaScript worker has unsolicited or incomplete control frames",
         );
       supervisor.resetOutput();
       this.#phase = "source-transfer";
-      await writeFile(join(rootPath, `${id}.source`), file.text.value, {
-        flag: "wx",
-        mode: 0o600,
-        signal: deadline.signal,
-      });
+      await writeJavaScriptAnalysisSourceTransfer(
+        join(rootPath, `${id}.source`),
+        file.text.value,
+        { signal: deadline.signal },
+      );
       const { text: _text, ...metadata } = file;
       let offeredResultBudget = 0;
       const request = javaScriptWorkerRequestSchema.parse({
         id,
         node_budget: capacity.nodes,
         unknown_budget: capacity.unknowns,
-        text_sha256: createHash("sha256").update(file.text.value).digest("hex"),
+        ...(this.limits.semanticPrecision === undefined
+          ? {}
+          : { semantic_precision: this.limits.semanticPrecision }),
+        member_mutation_allowance: javaScriptMemberMutationAllowanceField(
+          this.limits.memberMutationAllowance ??
+            DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
+        ),
+        text_sha256: sha256Hex(file.text.value),
         file: metadata,
+        package_type: packageType,
+        purpose,
       });
       const frame = `${JSON.stringify(request)}\n`;
       if (Buffer.byteLength(frame) > DEFAULTS.protocolBytes)
         throw new AnalysisResourceConstraintError(
           OPERATION,
           "transport",
-          `Source identity for ${file.path} exceeds the worker request byte budget`,
+          `Source identity for ${file.path} exceeds the ${String(DEFAULTS.protocolBytes)}-byte worker request ceiling. This release has no runtime override.`,
           { worker_request_bytes: DEFAULTS.protocolBytes },
+          fixedAllowanceOptions(
+            "The JavaScript worker request frame allowance",
+            "bytes",
+            {
+              limit: DEFAULTS.protocolBytes,
+              unit: "bytes",
+              narrowing:
+                "Analyze a source whose identity frame fits the allowance; raising max_heap_mb does not raise it.",
+            },
+          ),
         );
       const stdin = supervisor.launch.process.stdin;
       if (stdin === undefined || stdin === null)
@@ -273,13 +473,15 @@ export class JavaScriptAnalysisWorker {
       );
       for (;;) {
         const response = await this.#next(deadline, file.path);
-        if (response.kind === "ready" || response.id !== id)
+        if (response.kind === "ready")
           throw new AnalysisOutputError(
             OPERATION,
             "JavaScript worker response names a different source job",
           );
+        if (response.id !== id) continue;
         if (response.kind === "phase") {
           this.#phase = response.phase;
+          await onPhase?.(response.phase);
           continue;
         }
         if (response.kind === "static") {
@@ -288,18 +490,18 @@ export class JavaScriptAnalysisWorker {
               OPERATION,
               "JavaScript worker emitted a duplicate static checkpoint",
             );
-          javascript = await this.#readCheckpoint(id, file.path, response);
-          if (this.#parentCapacityExhausted)
-            throw new AnalysisResourceConstraintError(
-              OPERATION,
-              "memory",
-              `The parent's result capacity was exhausted after retaining static facts for ${file.path}; remaining sources were not analyzed`,
-              {
-                ...this.#limits(),
-                parent_result_budget_bytes: this.#resultBudgetBytes,
-                parent_result_budget_exhausted: true,
-              },
-            );
+          const previousPhase = this.#phase;
+          this.#phase = "checkpoint-read";
+          staticBytes = response.bytes;
+          javascript = await this.#readCheckpoint(
+            id,
+            file.path,
+            sourceIndex,
+            response,
+          );
+          this.#phase = previousPhase;
+          const exhausted = this.#parentCapacityFailure(file.path);
+          if (exhausted !== undefined) throw exhausted;
           offeredResultBudget =
             this.#applicationProjectionFailure !== undefined &&
             this.#sourcesRemaining !== undefined &&
@@ -309,6 +511,14 @@ export class JavaScriptAnalysisWorker {
           const admission = javaScriptWorkerAdmissionSchema.parse({
             id,
             semantic_result_budget_bytes: offeredResultBudget,
+            ...(prepareProjection === undefined
+              ? {}
+              : {
+                  projection_fit: {
+                    capacity: prepareProjection.capacity,
+                    maximum_transfer_bytes: this.#remainingJsonDecodeBytes(),
+                  },
+                }),
           });
           await new Promise<void>((resolve, reject) =>
             stdin.write(`${JSON.stringify(admission)}\n`, (error) =>
@@ -340,12 +550,17 @@ export class JavaScriptAnalysisWorker {
             "JavaScript worker completed before a static checkpoint",
           );
         if (response.descriptor === null) {
+          this.#lastTransferMetrics = {
+            staticBytes,
+            moduleBytes: 0,
+            moduleRecords: 0,
+            graphBytes: 0,
+            graphRecords: 0,
+          };
           result = ok({ javascript, module: null, projection: null });
           break;
         }
         const descriptor = response.descriptor;
-        // JSON bytes alone omit object/array overhead and the later graph/Evidence
-        // sealing/serialization copies. Reserve a conservative expansion budget.
         const moduleEstimate = javaScriptTransferRetentionBytes(
           descriptor.module_bytes,
           descriptor.module_records,
@@ -363,84 +578,102 @@ export class JavaScriptAnalysisWorker {
             javascript,
             module: null,
             projection: null,
-            error: new AnalysisResourceConstraintError(
-              OPERATION,
-              "memory",
-              `Completed module facts for ${file.path} exceed the parent's remaining result budget; static facts were retained`,
-              {
-                ...this.#limits(),
-                parent_result_budget_bytes: this.#resultBudgetBytes,
-                parent_available_result_budget_bytes: remaining,
-                module_transfer_bytes: descriptor.module_bytes,
-                module_retention_estimate_bytes: moduleEstimate,
-              },
-              {
-                remediationAction:
-                  "Use the retained static facts or analyze fewer source files. This limit belongs to the parent result budget; increasing the worker heap alone does not increase it.",
-              },
+            error: this.#moduleBudgetError(
+              file.path,
+              remaining,
+              descriptor.module_bytes,
+              moduleEstimate,
             ),
           });
           break;
         }
-        const retainGraph = moduleEstimate + graphEstimate <= remaining;
+        const canDecodeGraph =
+          moduleEstimate + graphEstimate <= remaining ||
+          (prepareProjection !== undefined &&
+            descriptor.bytes <= this.#remainingJsonDecodeBytes());
         this.#phase = "result-admission";
         const decoded = await readJavaScriptAnalysisTransfer(
-          join(rootPath, `${id}.records`),
+          join(rootPath, String(id) + ".records"),
           descriptor,
           file,
           deadline.signal,
-          retainGraph ? capacity : null,
+          canDecodeGraph ? capacity : null,
         );
         module = decoded.module;
-        projection = decoded.projection;
-        this.#estimatedRetainedBytes +=
-          moduleEstimate + (retainGraph ? graphEstimate : 0);
+        const prepared =
+          decoded.projection === null
+            ? undefined
+            : prepareProjection?.prepare(
+                decoded.projection,
+                response.source_projection_limits,
+              );
+        const candidate =
+          prepared === undefined ? decoded.projection : prepared.projection;
+        const fitted =
+          prepared === undefined
+            ? undefined
+            : measureJavaScriptAnalysisTransfer(null, candidate);
+        const retainedGraphEstimate =
+          fitted === undefined
+            ? graphEstimate
+            : javaScriptTransferRetentionBytes(
+                fitted.graphBytes,
+                fitted.graphRecords,
+              );
+        const retainGraph =
+          canDecodeGraph && moduleEstimate + retainedGraphEstimate <= remaining;
+        projection = retainGraph ? candidate : null;
+        this.#retained.chargeOverCommitting(
+          moduleEstimate + (retainGraph ? retainedGraphEstimate : 0),
+        );
+        this.#lastGraphCharge = retainGraph ? retainedGraphEstimate : 0;
+        if (retainGraph) {
+          this.#lastTransferMetrics = {
+            staticBytes,
+            moduleBytes: descriptor.module_bytes,
+            moduleRecords: descriptor.module_records,
+            graphBytes: descriptor.graph_bytes,
+            graphRecords: descriptor.graph_records,
+          };
+          prepared?.admitted();
+        }
         result = retainGraph
-          ? ok({ javascript, module, projection: decoded.projection })
+          ? ok({ javascript, module, projection })
           : err({
               javascript,
               module,
-              projection,
-              error: new AnalysisResourceConstraintError(
-                OPERATION,
-                "memory",
-                `Semantic graph for ${file.path} exceeds the parent's remaining result budget; static and module facts were retained`,
-                {
-                  ...this.#limits(),
-                  parent_result_budget_bytes: this.#resultBudgetBytes,
-                  parent_available_result_budget_bytes: remaining,
-                  module_retention_estimate_bytes: moduleEstimate,
-                  graph_retention_estimate_bytes: graphEstimate,
-                  graph_transfer_bytes: descriptor.graph_bytes,
-                  graph_records: descriptor.graph_records,
-                },
-                {
-                  remediationAction:
-                    "Use the retained static and module facts or analyze fewer source files. This limit belongs to the parent result budget; increasing the worker heap alone does not increase it.",
-                },
+              projection: null,
+              error: this.#graphBudgetError(
+                file.path,
+                remaining,
+                moduleEstimate,
+                retainedGraphEstimate,
+                fitted?.graphBytes ?? descriptor.graph_bytes,
+                fitted?.graphRecords ?? descriptor.graph_records,
               ),
             });
         break;
       }
-      // An allocation failure may surface as a protocol failure or be caught
-      // inside the worker; any reached limit makes this file's result partial.
       this.#observeMemoryLimit();
       if (this.#primaryFailure?.kind === "memory")
         throw this.#projectPrimaryFailure(file.path);
     } catch (cause: unknown) {
-      const error = this.#failure(cause, file.path, deadline, signal);
-      if (
-        this.#primaryFailure !== undefined &&
-        deadline?.interruption === "cancelled"
-      )
-        error.retainSecondaryFailure(
-          new AnalysisCancelledError(OPERATION, {
-            cause: deadline.signal.reason,
+      const error = this.#failure(cause, file.path, deadline);
+      if (deadline?.interruption === "cancelled")
+        analysisErrorWithCancellation(
+          error,
+          cancelledBy(OPERATION, deadline.signal, {
             capturedOutput: this.#captured(),
           }),
         );
+      else if (
+        deadline?.interruption === "timeout" &&
+        !(error instanceof AnalysisTimeoutError)
+      )
+        error.retainSecondaryFailure(
+          this.#timeoutError(deadline.signal.reason, false),
+        );
       this.#lastFailure = error;
-      // Complete checkpoints remain readable after a child crash or cancellation.
       const cleanup = await this.#stop(error);
       if (
         cleanup === undefined &&
@@ -448,7 +681,7 @@ export class JavaScriptAnalysisWorker {
         this.#runtime.rootPath !== undefined
       ) {
         try {
-          javascript = await this.#readCheckpoint(id, file.path);
+          javascript = await this.#readCheckpoint(id, file.path, sourceIndex);
         } catch (checkpointCause: unknown) {
           void checkpointCause;
         }
@@ -459,11 +692,10 @@ export class JavaScriptAnalysisWorker {
       if (this.#deadline === deadline) this.#deadline = undefined;
       if (this.#activeJobId === id) this.#activeJobId = undefined;
     }
-    if (result.ok) this.#lastFailure = undefined;
+    if (result.ok || isRecoverableJavaScriptWorkerFailure(purpose, result))
+      this.#lastFailure = undefined;
     else if (!(result.error.error instanceof ProviderCleanupError))
       this.#lastFailure = result.error.error;
-    // Child stop must be verified before temporary files are released. On
-    // cleanup uncertainty, close retains this owner for a later retry.
     const rootPath = this.#runtime.rootPath;
     if (rootPath !== undefined && !this.#runtime.hasPendingCleanup) {
       try {
@@ -471,9 +703,18 @@ export class JavaScriptAnalysisWorker {
           await rm(join(rootPath, `${id}.${suffix}`), { force: true });
       } catch (cause: unknown) {
         this.#runtime.retainForCleanup();
-        const error = this.#cleanupError(message(cause));
+        const previous = result.ok ? undefined : result.error.error;
+        const primary = signal?.aborted
+          ? analysisErrorWithCancellation(
+              previous,
+              cancelledBy(OPERATION, signal, {
+                capturedOutput: this.#captured(),
+              }),
+            )
+          : previous;
+        const error = this.#cleanupError(errorMessage(cause), primary);
         this.#runtime.bindCleanupFailure(error);
-        return err({
+        result = err({
           javascript,
           module,
           projection,
@@ -481,21 +722,242 @@ export class JavaScriptAnalysisWorker {
         });
       }
     }
-    if (this.#applicationProjectionFailure !== undefined)
-      return result.ok
-        ? ok({
-            ...result.value,
-            applicationProjectionFailure: this.#applicationProjectionFailure,
-          })
-        : err({
-            ...result.error,
-            applicationProjectionFailure: this.#applicationProjectionFailure,
-          });
+    if (signal?.aborted === true) {
+      const error = analysisErrorWithCancellation(
+        result.ok ? undefined : result.error.error,
+        cancelledBy(OPERATION, signal, { capturedOutput: this.#captured() }),
+      );
+      if (result.ok) this.#lastFailure = error;
+      result = err({ error, javascript, module, projection });
+    }
+    if (
+      this.#applicationProjectionFailure !== undefined ||
+      this.#revokedStaticProjections.length > 0
+    ) {
+      return this.#attachProjectionFields(result);
+    }
     return result;
   }
 
-  /** Verify process cleanup, then release the private runtime; failed close is retryable. */
+  async admitCachedSource(
+    file: JavaScriptArtifactFile,
+    purpose: "analysis" | "preload-discovery" | "structure-only",
+    meta: JavaScriptSourceCacheEntryMetadata,
+    loadCached: () => Promise<JavaScriptAnalyzedSource | undefined>,
+    signal?: AbortSignal,
+    prepareProjection?: JavaScriptSourceProjectionFit,
+  ): Promise<
+    | Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>
+    | undefined
+  > {
+    this.#lastTransferMetrics = undefined;
+    this.#lastGraphCharge = 0;
+    if (isAborted(signal)) {
+      const error = cancelledBy(OPERATION, signal, {
+        capturedOutput: this.#captured(),
+      });
+      this.#lastFailure = error;
+      return err({
+        error,
+        javascript: null,
+        module: null,
+        projection: null,
+      });
+    }
+    const decodeBytes = this.#remainingJsonDecodeBytes();
+    if (meta.staticBytes > decodeBytes) {
+      this.#nextSourceIndex++;
+      this.#applicationProjectionFailure = undefined;
+      this.#parentCapacityExhaustion = undefined;
+      this.#revokedStaticProjections = [];
+      if (this.#sourcesRemaining !== undefined)
+        this.#sourcesRemaining = Math.max(0, this.#sourcesRemaining - 1);
+      const error = this.#checkpointHeapError(meta.staticBytes);
+      this.#lastFailure = error;
+      return err({
+        error,
+        javascript: null,
+        module: null,
+        projection: null,
+      });
+    }
+    if (meta.bytes > decodeBytes) return undefined;
+
+    const cached = await loadCached();
+    if (isAborted(signal)) {
+      const error = cancelledBy(OPERATION, signal, {
+        capturedOutput: this.#captured(),
+      });
+      this.#lastFailure = error;
+      return err({
+        error,
+        javascript: null,
+        module: null,
+        projection: null,
+      });
+    }
+    if (cached === undefined) return undefined;
+
+    const sourceIndex = this.#nextSourceIndex++;
+    this.#applicationProjectionFailure = undefined;
+    this.#parentCapacityExhaustion = undefined;
+    this.#revokedStaticProjections = [];
+    if (this.#sourcesRemaining !== undefined)
+      this.#sourcesRemaining = Math.max(0, this.#sourcesRemaining - 1);
+
+    const javascript = this.#admitStaticFacts(
+      cached.javascript,
+      meta.staticBytes,
+      file.path,
+      sourceIndex,
+    );
+    const exhausted = this.#parentCapacityFailure(file.path);
+    let result: Result<
+      JavaScriptAnalyzedSource,
+      JavaScriptSourceAnalysisFailure
+    >;
+    if (exhausted !== undefined) {
+      result = err({
+        error: exhausted,
+        javascript,
+        module: null,
+        projection: null,
+      });
+    } else if (cached.module === null) {
+      result = ok({ javascript, module: null, projection: null });
+    } else {
+      const offeredResultBudget =
+        this.#applicationProjectionFailure !== undefined &&
+        this.#sourcesRemaining !== undefined &&
+        this.#sourcesRemaining > 0
+          ? 0
+          : this.#remainingResultBudget();
+      const moduleEstimate = javaScriptTransferRetentionBytes(
+        meta.moduleBytes,
+        meta.moduleRecords,
+      );
+      const prepared =
+        cached.projection === null
+          ? undefined
+          : prepareProjection?.prepare(cached.projection);
+      const candidate =
+        prepared === undefined ? cached.projection : prepared.projection;
+      const fitted =
+        prepared === undefined
+          ? undefined
+          : measureJavaScriptAnalysisTransfer(null, candidate);
+      const graphEstimate =
+        candidate === null
+          ? 0
+          : javaScriptTransferRetentionBytes(
+              fitted?.graphBytes ?? meta.graphBytes,
+              fitted?.graphRecords ?? meta.graphRecords,
+            );
+      const remaining = Math.min(
+        offeredResultBudget,
+        this.#remainingResultBudget(),
+      );
+      if (moduleEstimate > remaining) {
+        result = err({
+          javascript,
+          module: null,
+          projection: null,
+          error: this.#moduleBudgetError(
+            file.path,
+            remaining,
+            meta.moduleBytes,
+            moduleEstimate,
+          ),
+        });
+      } else {
+        const retainGraph = moduleEstimate + graphEstimate <= remaining;
+        this.#retained.chargeOverCommitting(
+          moduleEstimate + (retainGraph ? graphEstimate : 0),
+        );
+        this.#lastGraphCharge = retainGraph ? graphEstimate : 0;
+        if (retainGraph) prepared?.admitted();
+        result =
+          cached.projection === null || retainGraph
+            ? ok({
+                javascript,
+                module: cached.module,
+                projection: candidate,
+              })
+            : err({
+                javascript,
+                module: cached.module,
+                projection: null,
+                error: this.#graphBudgetError(
+                  file.path,
+                  remaining,
+                  moduleEstimate,
+                  graphEstimate,
+                  meta.graphBytes,
+                  meta.graphRecords,
+                ),
+              });
+      }
+    }
+    if (result.ok || isRecoverableJavaScriptWorkerFailure(purpose, result))
+      this.#lastFailure = undefined;
+    else if (!(result.error.error instanceof ProviderCleanupError))
+      this.#lastFailure = result.error.error;
+    return this.#attachProjectionFields(result);
+  }
+
+  #attachProjectionFields(
+    outcome: Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>,
+  ): Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure> {
+    if (
+      this.#applicationProjectionFailure === undefined &&
+      this.#revokedStaticProjections.length === 0
+    )
+      return outcome;
+    const projectionFields = {
+      ...(this.#applicationProjectionFailure === undefined
+        ? {}
+        : {
+            applicationProjectionFailure: this.#applicationProjectionFailure,
+          }),
+      ...(this.#revokedStaticProjections.length === 0
+        ? {}
+        : { revokedStaticProjections: this.#revokedStaticProjections }),
+    };
+    return outcome.ok
+      ? ok({ ...outcome.value, ...projectionFields })
+      : err({ ...outcome.error, ...projectionFields });
+  }
+
   async close(): Promise<void> {
+    const [inspection, runtime] = await Promise.allSettled([
+      this.#inspectionResources.close(),
+      this.#closeRuntime(),
+    ]);
+    const inspectionError =
+      inspection.status === "rejected"
+        ? this.#failure(
+            inspection.reason,
+            "process ownership inspection",
+            undefined,
+          )
+        : undefined;
+    if (runtime.status === "rejected") {
+      const runtimeError =
+        runtime.reason instanceof AnalysisError
+          ? runtime.reason
+          : this.#failure(runtime.reason, "worker close", undefined);
+      if (inspectionError !== undefined)
+        throw analysisErrorWithCleanupDependencies(
+          runtimeError,
+          inspectionError,
+          OPERATION,
+        );
+      throw runtimeError;
+    }
+    if (inspectionError !== undefined) throw inspectionError;
+  }
+
+  async #closeRuntime(): Promise<void> {
     try {
       await this.#runtime.close();
       this.#ready = false;
@@ -507,6 +969,7 @@ export class JavaScriptAnalysisWorker {
           this.#lastFailure,
           cause.cleanupResources,
           cause.processId,
+          cause.inspection,
         );
         cause.bindCleanupFailure(error);
         throw error;
@@ -589,8 +1052,6 @@ export class JavaScriptAnalysisWorker {
         snapshot !== undefined &&
         (snapshot.exitCode !== undefined || snapshot.signal !== undefined)
       ) {
-        // Exit does not complete the protocol: descendants may still hold its pipes
-        // or write a final response. The operation deadline bounds this wait.
         const outcome = await this.#waitForFrameOrOutputClose(
           supervisor,
           deadline,
@@ -610,13 +1071,14 @@ export class JavaScriptAnalysisWorker {
         if (outcome === "frame") continue;
         throw this.#selectedWorkerFailure(path);
       }
-      await waitForAbortableDelay(10, deadline.signal);
+      await this.#frameSignal.wait(deadline.signal);
     }
   }
 
   async #readCheckpoint(
     id: string,
     sourcePath: string,
+    sourceIndex: number,
     expected?: { readonly bytes: number; readonly sha256: string },
   ): Promise<JavaScriptStaticAnalysis> {
     const rootPath = this.#runtime.rootPath;
@@ -632,57 +1094,193 @@ export class JavaScriptAnalysisWorker {
         OPERATION,
         "JavaScript static checkpoint byte count exceeds or differs from its declared budget",
       );
-    if (
-      bytes * 16 + 4 * MIB >
-      getHeapStatistics().heap_size_limit -
-        process.memoryUsage().heapUsed -
-        64 * MIB
-    )
-      throw new AnalysisResourceConstraintError(
-        OPERATION,
-        "memory",
-        "The parent's remaining heap cannot safely decode the completed JavaScript static checkpoint",
-        { ...this.#limits(), checkpoint_bytes: bytes },
-      );
-    const text = await readFile(path, "utf8");
-    if (
-      expected !== undefined &&
-      createHash("sha256").update(text).digest("hex") !== expected.sha256
-    )
+    if (bytes * 16 + 4 * MIB > this.#remainingParentHeapBytes() - 64 * MIB)
+      throw this.#checkpointHeapError(bytes);
+    const checkpoint = await readFile(path);
+    if (expected !== undefined && sha256Hex(checkpoint) !== expected.sha256)
       throw new AnalysisOutputError(
         OPERATION,
         "JavaScript static checkpoint digest does not match",
       );
-    const value: unknown = JSON.parse(text);
-    const facts = javaScriptWorkerStaticAnalysisSchema.parse(value);
-    const remaining = this.#remainingTotalResultBudget();
+    const decoded = safeParseUtf8Json(checkpoint);
+    if (!decoded.ok) throw decoded.cause;
+    const facts = javaScriptWorkerStaticAnalysisSchema.parse(decoded.value);
+    return this.#admitStaticFacts(facts, bytes, sourcePath, sourceIndex);
+  }
+
+  #checkpointHeapError(bytes: number): AnalysisResourceConstraintError {
+    return new AnalysisResourceConstraintError(
+      OPERATION,
+      "memory",
+      "The parent's remaining heap cannot safely decode the completed JavaScript static checkpoint",
+      { ...this.#limits(), checkpoint_bytes: bytes },
+      {
+        measuredExhaustion: true,
+        remediationAction: JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
+      },
+    );
+  }
+
+  #moduleBudgetError(
+    filePath: string,
+    remaining: number,
+    moduleBytes: number,
+    moduleEstimate: number,
+  ): AnalysisResourceConstraintError {
+    return new AnalysisResourceConstraintError(
+      OPERATION,
+      "memory",
+      `Completed module facts for ${filePath} exceed the parent's remaining result budget; static facts were retained`,
+      {
+        ...this.#limits(),
+        parent_result_budget_bytes: this.#retained.maximum,
+        parent_available_result_budget_bytes: remaining,
+        module_transfer_bytes: moduleBytes,
+        module_retention_estimate_bytes: moduleEstimate,
+      },
+      {
+        measuredExhaustion: true,
+        remediationAction: `Use the retained static facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
+      },
+    );
+  }
+
+  #graphBudgetError(
+    filePath: string,
+    remaining: number,
+    moduleEstimate: number,
+    graphEstimate: number,
+    graphBytes: number,
+    graphRecords: number,
+  ): AnalysisResourceConstraintError {
+    return new AnalysisResourceConstraintError(
+      OPERATION,
+      "memory",
+      `Semantic graph for ${filePath} exceeds the parent's remaining result budget; static and module facts were retained`,
+      {
+        ...this.#limits(),
+        parent_result_budget_bytes: this.#retained.maximum,
+        parent_available_result_budget_bytes: remaining,
+        module_retention_estimate_bytes: moduleEstimate,
+        graph_retention_estimate_bytes: graphEstimate,
+        graph_transfer_bytes: graphBytes,
+        graph_records: graphRecords,
+      },
+      {
+        measuredExhaustion: true,
+        remediationAction: `Use the retained static and module facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
+      },
+    );
+  }
+
+  #admitStaticFacts(
+    facts: JavaScriptStaticAnalysis,
+    bytes: number,
+    sourcePath: string,
+    sourceIndex: number,
+  ): JavaScriptStaticAnalysis {
     const retainedBytes = bytes * STATIC_CHECKPOINT_RETENTION_EXPANSION;
-    this.#parentCapacityExhausted = retainedBytes > remaining;
-    this.#estimatedRetainedBytes += retainedBytes;
+    const { heap_size_limit, used_heap_size } = getHeapStatistics();
+    const liveAvailable =
+      heap_size_limit -
+      used_heap_size -
+      24 * JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES;
+    const staticCeiling =
+      retainedBytes + used_heap_size <= liveAvailable
+        ? this.#staticCapacityBytes
+        : this.#retained.maximum;
+    const needed = retainedBytes - (staticCeiling - this.#retained.used);
+    if (needed > 0 && retainedBytes <= liveAvailable) {
+      let start = this.#staticProjectionReservations.length;
+      let reclaimable = 0;
+      while (start > 0 && reclaimable < needed) {
+        start--;
+        reclaimable += this.#staticProjectionReservations[start]!.bytes;
+      }
+      if (reclaimable >= needed) {
+        const revoked = this.#staticProjectionReservations.splice(start);
+        for (const reservation of revoked) {
+          this.#retained.refund(reservation.bytes);
+          this.#revokedStaticProjections.push({
+            sourceIndex: reservation.sourceIndex,
+            error: new AnalysisResourceConstraintError(
+              OPERATION,
+              "memory",
+              `Expanded application relationships for ${reservation.path} were omitted to retain static facts for later sources`,
+              { parent_result_budget_bytes: this.#retained.maximum },
+              {
+                measuredExhaustion: true,
+                remediationAction: `Read the retained static facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
+              },
+            ),
+          });
+        }
+      }
+    }
+    const remaining = Math.max(
+      0,
+      Math.min(staticCeiling - this.#retained.used, liveAvailable),
+    );
+    this.#parentCapacityExhaustion =
+      retainedBytes > remaining
+        ? {
+            parent_static_capacity_bytes: staticCeiling,
+            parent_available_static_capacity_bytes: remaining,
+            parent_used_heap_bytes: used_heap_size,
+            static_retention_estimate_bytes: retainedBytes,
+          }
+        : undefined;
+    this.#retained.chargeOverCommitting(retainedBytes);
     const expandedBytes = estimateJavaScriptStaticApplicationProjection(
       facts,
       bytes,
       sourcePath,
     );
     const availableResultBudget = this.#remainingResultBudget();
-    if (expandedBytes <= availableResultBudget)
-      this.#estimatedRetainedBytes += expandedBytes;
-    else
+    if (expandedBytes <= availableResultBudget) {
+      this.#retained.chargeOverCommitting(expandedBytes);
+      this.#staticProjectionReservations.push({
+        sourceIndex,
+        path: sourcePath,
+        bytes: expandedBytes,
+      });
+    } else
       this.#applicationProjectionFailure = new AnalysisResourceConstraintError(
         OPERATION,
         "memory",
         `Expanded application relationships for ${sourcePath} exceed the parent's result budget; complete static facts were retained on the file node`,
         {
-          parent_result_budget_bytes: this.#resultBudgetBytes,
+          parent_result_budget_bytes: this.#retained.maximum,
           parent_available_result_budget_bytes: availableResultBudget,
           application_projection_required_bytes: expandedBytes,
         },
         {
-          remediationAction:
-            "Read the complete static facts on the file node or analyze fewer source files. Expanded application relationships exceed the parent result budget; increasing the worker heap alone does not increase it.",
+          measuredExhaustion: true,
+          remediationAction: `Read the complete static facts on the file node or analyze fewer source files. Expanded application relationships exceed the parent result budget. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
         },
       );
     return facts;
+  }
+
+  #parentCapacityFailure(
+    path: string,
+  ): AnalysisResourceConstraintError | undefined {
+    if (this.#parentCapacityExhaustion === undefined) return undefined;
+    return new AnalysisResourceConstraintError(
+      OPERATION,
+      "memory",
+      `The parent's result capacity was exhausted after retaining static facts for ${path}; remaining sources were not analyzed`,
+      {
+        ...this.#limits(),
+        parent_result_budget_bytes: this.#retained.maximum,
+        ...this.#parentCapacityExhaustion,
+        parent_result_budget_exhausted: true,
+      },
+      {
+        measuredExhaustion: true,
+        remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
+      },
+    );
   }
 
   #limits() {
@@ -694,8 +1292,7 @@ export class JavaScriptAnalysisWorker {
               ? {}
               : { worker_heap_limit_bytes: this.#heapLimitBytes }),
           }
-        : // Bun enforces no worker heap limit; report it as unavailable.
-          { worker_heap_limit_bytes: null }),
+        : { worker_heap_limit_bytes: null }),
       ...(this.#processMemoryLimitBytes === null
         ? {}
         : {
@@ -711,18 +1308,19 @@ export class JavaScriptAnalysisWorker {
     return new AnalysisResourceConstraintError(
       OPERATION,
       "memory",
-      `Owned JavaScript worker reached its ${this.#processMemoryLimitBytes === null ? "" : `${String(this.#processMemoryLimitBytes)}-byte `}process memory limit while analyzing ${path} during ${this.#phase}`,
+      `Owned JavaScript worker reached its ${this.#processMemoryLimitBytes === null ? "" : `${String(this.#processMemoryLimitBytes)}-byte `}process memory limit while analyzing ${path} during ${this.#phase}. That limit is max_heap_mb ${String(this.limits.heapMb)} MiB plus a 512 MiB Bun runtime reserve`,
       this.#limits(),
-      { capturedOutput: this.#captured() },
+      {
+        capturedOutput: this.#captured(),
+        limit: analysisSettingLimit(
+          "javascript.max_heap_mb",
+          this.limits.heapMb,
+          this.limits.heapSource,
+        ),
+      },
     );
   }
   #remainingResultBudget(): number {
-    // One sequential worker produces one next checkpoint at a time. Reserve
-    // its maximum protocol size at the same retained expansion used on receipt;
-    // earlier checkpoints are already charged to estimatedRetainedBytes.
-    // Reserving every unexamined source's maximum would reject useful results
-    // merely because many small files remain. Actual retained growth and live
-    // heap capacity are checked again for every checkpoint and transfer.
     const checkpointReserve =
       DEFAULTS.checkpointBytes * STATIC_CHECKPOINT_RETENTION_EXPANSION;
     const staticReserve =
@@ -735,9 +1333,8 @@ export class JavaScriptAnalysisWorker {
     return Math.max(
       0,
       Math.min(
-        this.#resultBudgetBytes - this.#estimatedRetainedBytes,
-        getHeapStatistics().heap_size_limit -
-          process.memoryUsage().heapUsed -
+        this.#retained.remaining,
+        this.#remainingParentHeapBytes() -
           24 * JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES,
       ),
     );
@@ -771,40 +1368,42 @@ export class JavaScriptAnalysisWorker {
         );
       return;
     }
-    if (
-      event.type === "output" &&
-      event.stream === "stderr" &&
-      this.#primaryFailure?.kind === "exit" &&
-      /heap out of memory|heap limit|allocation failed/iu.test(
-        this.#runtime.supervisor?.snapshot().stderr.text ?? "",
-      )
-    ) {
-      this.#primaryFailure = { ...this.#primaryFailure, heapExhaustion: true };
-      this.#wakeFrameWaiters("failure");
+    const reported =
+      event.type === "output"
+        ? this.#runtime.supervisor?.snapshot().runtimeExhaustion
+        : undefined;
+    if (reported !== undefined && this.#primaryFailure?.kind === "exit") {
+      this.#primaryFailure = {
+        ...this.#primaryFailure,
+        heapExhaustion: true,
+        exhaustion: reported,
+      };
+      this.#frameSignal.wake("failure");
     }
-    if (event.type === "exit" && (event.code !== 0 || event.signal !== null)) {
-      if (this.#primaryFailure === undefined)
-        this.#primaryFailure = {
-          kind: "exit",
-          code: event.code,
-          signal: event.signal,
-          heapExhaustion:
-            /heap out of memory|heap limit|allocation failed/iu.test(
-              event.snapshot.stderr.text,
-            ),
-        };
-      else if (
-        this.#primaryFailure.kind === "exit" &&
-        /heap out of memory|heap limit|allocation failed/iu.test(
-          event.snapshot.stderr.text,
-        )
-      ) {
-        this.#primaryFailure = {
-          ...this.#primaryFailure,
-          heapExhaustion: true,
-        };
-        this.#wakeFrameWaiters("failure");
+    if (event.type === "exit") {
+      if (event.code !== 0 || event.signal !== null) {
+        if (this.#primaryFailure === undefined)
+          this.#primaryFailure = {
+            kind: "exit",
+            code: event.code,
+            signal: event.signal,
+            heapExhaustion: event.snapshot.runtimeExhaustion !== undefined,
+            ...(event.snapshot.runtimeExhaustion === undefined
+              ? {}
+              : { exhaustion: event.snapshot.runtimeExhaustion }),
+          };
+        else if (
+          this.#primaryFailure.kind === "exit" &&
+          event.snapshot.runtimeExhaustion !== undefined
+        ) {
+          this.#primaryFailure = {
+            ...this.#primaryFailure,
+            heapExhaustion: true,
+            exhaustion: event.snapshot.runtimeExhaustion,
+          };
+        }
       }
+      this.#frameSignal.wake("failure");
     }
   }
   #observeMemoryLimit(): void {
@@ -823,7 +1422,7 @@ export class JavaScriptAnalysisWorker {
         this.#primaryFailure?.kind === "memory" ||
         this.#primaryFailure?.kind === "exit"
       )
-        this.#wakeFrameWaiters("failure");
+        this.#frameSignal.wake("failure");
     }
   }
   #observeJobFrame(frame: JavaScriptWorkerMessage): void {
@@ -849,7 +1448,7 @@ export class JavaScriptAnalysisWorker {
             kind: "output",
             reason: "JavaScript worker completed before a static checkpoint",
           };
-        this.#wakeFrameWaiters("failure");
+        this.#frameSignal.wake("failure");
         return;
       }
       this.#terminalResponseId = frame.id;
@@ -868,48 +1467,20 @@ export class JavaScriptAnalysisWorker {
     if (this.#deadline?.interruption !== undefined) return;
     if (this.#primaryFailure === undefined)
       this.#primaryFailure = { kind: "output", reason };
-    this.#wakeFrameWaiters("failure");
+    this.#frameSignal.wake("failure");
   }
   #latchInputFailure(cause: Error): void {
     if (this.#deadline?.interruption !== undefined) return;
     if (this.#primaryFailure === undefined)
       this.#primaryFailure = { kind: "input", cause };
-    this.#wakeFrameWaiters("failure");
+    this.#frameSignal.wake("failure");
   }
   async #waitForFrameOrOutputClose(
     supervisor: ProviderProcessSupervisor,
     deadline: ProviderStartupDeadline,
   ): Promise<"frame" | "failure" | "closed" | "interrupted"> {
     if (this.#frames.length !== 0) return "frame";
-    let wakeFrame!: (outcome: "frame" | "failure") => void;
-    const frameArrival = new Promise<"frame" | "failure">((resolve) => {
-      wakeFrame = resolve;
-      this.#frameWaiters.add(wakeFrame);
-    });
-    const outputCloseController = new AbortController();
-    const interruptOutputClose = () =>
-      outputCloseController.abort(deadline.signal.reason);
-    if (deadline.signal.aborted) interruptOutputClose();
-    else
-      deadline.signal.addEventListener("abort", interruptOutputClose, {
-        once: true,
-      });
-    try {
-      const outputClose = supervisor
-        .waitForOutputClose(undefined, outputCloseController.signal)
-        .then((closed): "closed" | "interrupted" =>
-          closed ? "closed" : "interrupted",
-        );
-      return await Promise.race([frameArrival, outputClose]);
-    } finally {
-      outputCloseController.abort();
-      deadline.signal.removeEventListener("abort", interruptOutputClose);
-      this.#frameWaiters.delete(wakeFrame);
-    }
-  }
-  #wakeFrameWaiters(outcome: "frame" | "failure"): void {
-    for (const wake of this.#frameWaiters) wake(outcome);
-    this.#frameWaiters.clear();
+    return this.#frameSignal.waitForOutputClose(supervisor, deadline.signal);
   }
   #selectedWorkerFailure(path: string): AnalysisError {
     if (this.#primaryFailure !== undefined)
@@ -930,33 +1501,74 @@ export class JavaScriptAnalysisWorker {
   #interruptionFailure(
     path: string,
     deadline: ProviderStartupDeadline,
+    inspectionFailure?: unknown,
   ): AnalysisError {
     if (this.#primaryFailure !== undefined)
       return this.#projectPrimaryFailure(path);
     return deadline.interruption === "timeout"
-      ? new AnalysisTimeoutError(OPERATION, this.limits.timeoutMs, {
-          capturedOutput: this.#captured(),
-          userMessage: `JavaScript source analysis reached its ${String(this.limits.timeoutMs)}ms per-source server/provider deadline (analysis_timeout_ms), not the MCP client deadline.`,
-          remediationAction:
-            "Reuse accessible partial_observation Evidence to avoid recomputation; reading it is not a prerequisite for a corrected retry. Increase analysis_timeout_ms through MCP, or use rea analyze-javascript-application <input_path> --analysis-timeout-ms <milliseconds> on the CLI. Alternatively, reduce semantic limits or select exact inventoried source_paths (CLI: --source-path on that command). Omit source_paths to analyze all sources; an empty array is invalid. detail: summary reduces response size, not analysis work. Allow execution, cleanup and delivery headroom in the MCP client tool deadline; increasing that client deadline alone does not change this server budget. Resolve any reported incomplete cleanup before retrying.",
-        })
-      : new AnalysisCancelledError(OPERATION, {
-          cause: deadline.signal.reason,
+      ? this.#timeoutError(inspectionFailure)
+      : cancelledBy(OPERATION, deadline.signal, {
           capturedOutput: this.#captured(),
         });
+  }
+  #timeoutError(
+    cause: unknown,
+    withCapturedOutput = true,
+  ): AnalysisTimeoutError {
+    return new AnalysisTimeoutError(OPERATION, this.limits.timeoutMs, {
+      ...(cause === undefined ? {} : { cause }),
+      limit: analysisSettingLimit(
+        "javascript.analysis_timeout_ms",
+        this.limits.timeoutMs,
+        this.limits.timeoutSource,
+      ),
+      related: { parameters: ["source_paths"] },
+      ...(withCapturedOutput ? { capturedOutput: this.#captured() } : {}),
+      diagnostics: { phase: this.#phase },
+      userMessage: `JavaScript source analysis reached its ${String(this.limits.timeoutMs)}ms per-source server/provider deadline (analysis_timeout_ms), not the MCP client deadline. The last observed phase was ${this.#phase}.`,
+      remediationAction:
+        "Reuse accessible partial_observation Evidence to avoid recomputation; reading it is not a prerequisite for a corrected retry. Increase analysis_timeout_ms on the next call. Alternatively, reduce semantic limits or select exact inventoried source_paths. Omit source_paths to analyze all sources; an empty array is invalid. detail: summary reduces response size, not analysis work. Allow execution, cleanup and delivery headroom in the MCP client tool deadline; increasing that client deadline alone does not change this server budget. Resolve any reported incomplete cleanup before retrying.",
+    });
   }
   #workerExitFailure(
     path: string,
     failure: Extract<WorkerPrimaryFailure, { kind: "exit" }>,
   ): AnalysisError {
-    if (failure.heapExhaustion)
+    if (failure.heapExhaustion) {
+      const recovery = javaScriptWorkerHeapExhaustionRecovery({
+        heapFlagsEnforced: WORKER_HEAP_FLAGS_ENFORCED,
+        heapMb: this.limits.heapMb,
+        path,
+        phase: this.#phase,
+      });
       return new AnalysisResourceConstraintError(
         OPERATION,
         "memory",
-        `Owned JavaScript worker exhausted its heap while analyzing ${path} during ${this.#phase}`,
+        recovery.reason,
         this.#limits(),
-        { capturedOutput: this.#captured() },
+        {
+          capturedOutput: this.#captured(),
+          ...(failure.exhaustion === undefined
+            ? {}
+            : {
+                diagnostics: {
+                  runtime_exhaustion_report: runtimeExhaustionReport(
+                    failure.exhaustion,
+                  ),
+                },
+              }),
+          ...(WORKER_HEAP_FLAGS_ENFORCED
+            ? {
+                limit: analysisSettingLimit(
+                  "javascript.max_heap_mb",
+                  this.limits.heapMb,
+                  this.limits.heapSource,
+                ),
+              }
+            : { remediationAction: recovery.remediationAction }),
+        },
       );
+    }
     return new ProviderAdapterError(PROVIDER, OPERATION, {
       capturedOutput: this.#captured(),
       diagnostics: {
@@ -990,61 +1602,118 @@ export class JavaScriptAnalysisWorker {
     response: Extract<JavaScriptWorkerMessage, { kind: "failure" }>,
     phase: string,
   ): AnalysisError {
-    if (response.reason === "resource")
+    if (response.reason === "io")
+      return new ProviderAdapterError(PROVIDER, OPERATION, {
+        capturedOutput: this.#captured(),
+        userMessage: `Owned JavaScript worker storage failed for ${path} during ${phase}. Retained observations and cleanup status are reported separately.`,
+        remediationAction:
+          "Check the availability and permissions of REA's private temporary storage, correct the reported I/O failure, and retry. Changing the selected source is not required by this storage failure.",
+        diagnostics: {
+          source_path: path,
+          phase,
+          worker_failure_reason: response.reason,
+          message: response.message,
+        },
+      });
+    if (response.reason === "resource") {
+      const reported = response.limits;
+      const limits = { ...this.#limits(), ...reported };
+      const checkpointBytes = reported?.checkpoint_limit_bytes;
+      const parentBudget =
+        reported?.semantic_result_budget_bytes !== undefined ||
+        reported?.parent_result_budget_bytes !== undefined;
+      const recovery =
+        javaScriptForwardedTransferRecovery(reported) ??
+        (typeof checkpointBytes === "number"
+          ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
+          : parentBudget
+            ? {
+                measuredExhaustion: true,
+                remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
+              }
+            : undefined);
+      if (reportsJavaScriptMemberMutationRefusal(reported))
+        return javaScriptMemberMutationRefusal(
+          OPERATION,
+          this.limits.memberMutationAllowance ??
+            DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
+          limits,
+        );
       return new AnalysisResourceConstraintError(
         OPERATION,
         response.resource ?? "memory",
         response.message,
-        { ...this.#limits(), ...response.limits },
+        limits,
+        recovery,
       );
+    }
     return new AnalysisOutputError(
       OPERATION,
       `${path} during ${phase}: ${response.message}`,
       { capturedOutput: this.#captured() },
     );
   }
+  #inspectionFailure(
+    cause: unknown,
+    deadline?: ProviderStartupDeadline,
+  ): AnalysisError {
+    const failure = this.#failure(
+      cause,
+      "process ownership inspection",
+      undefined,
+    );
+    const primary =
+      failure instanceof AnalysisCancelledError &&
+      deadline?.interruption === "timeout"
+        ? this.#interruptionFailure(
+            "process ownership inspection",
+            deadline,
+            cause,
+          )
+        : failure;
+    return retainProcessInspectionCleanup(
+      cause,
+      primary,
+      this.#inspectionResources,
+      OPERATION,
+    );
+  }
+
   #failure(
     cause: unknown,
     path: string,
     deadline: ProviderStartupDeadline | undefined,
-    signal: AbortSignal | undefined,
   ): AnalysisError {
-    if (
-      deadline?.interruption === "cancelled" &&
-      cause === deadline.signal.reason
-    )
-      return this.#interruptionFailure(path, deadline);
-    if (
-      deadline === undefined &&
-      signal?.aborted === true &&
-      cause === signal.reason
-    )
-      return new AnalysisCancelledError(OPERATION, {
-        cause: signal.reason,
-        capturedOutput: this.#captured(),
-      });
     if (cause instanceof OwnedWorkerRuntimeCleanupError) {
       const error = this.#cleanupError(
         cause.message,
         this.#lastFailure,
         cause.cleanupResources,
         cause.processId,
+        cause.inspection,
       );
       cause.bindCleanupFailure(error);
       return error;
     }
-    // Ownership preparation is abortable before the worker deadline exists.
-    if (deadline?.interruption !== undefined)
-      return this.#interruptionFailure(path, deadline);
+    const cancellation = processInspectionCancellationError(cause, OPERATION);
+    if (cancellation !== undefined)
+      return deadline?.interruption === "timeout"
+        ? this.#timeoutError(cause)
+        : cancellation.capturedOutput === undefined
+          ? cancellation.retainCapturedOutput(this.#captured())
+          : cancellation;
+    const fileCleanup = artifactFileCleanupError(cause, PROVIDER, OPERATION);
+    if (fileCleanup !== undefined) return fileCleanup;
     if (
-      deadline === undefined &&
-      signal?.aborted === true &&
-      !(cause instanceof ProviderCleanupError)
+      cause instanceof AnalysisError &&
+      (deadline === undefined || this.#phase === "startup")
     )
-      return new AnalysisCancelledError(OPERATION, {
-        cause: signal.reason,
-        capturedOutput: this.#captured(),
-      });
+      return cause;
+    if (
+      this.#phase !== "checkpoint-read" &&
+      deadline?.interruption !== undefined
+    )
+      return this.#interruptionFailure(path, deadline);
     const inputFailure = this.#runtime.inputFailure;
     if (inputFailure !== undefined)
       return new AnalysisOutputError(
@@ -1052,8 +1721,6 @@ export class JavaScriptAnalysisWorker {
         `Owned JavaScript worker request stream failed during ${this.#phase}`,
         { cause: inputFailure, capturedOutput: this.#captured() },
       );
-    // A reached process limit explains the worker's exit, broken pipe or
-    // truncated frame better than the symptom it produced.
     if (
       this.#memoryLimitReached() &&
       !(cause instanceof AnalysisResourceConstraintError)
@@ -1067,25 +1734,23 @@ export class JavaScriptAnalysisWorker {
     )
       return new AnalysisOutputError(
         OPERATION,
-        `${path} during ${this.#phase}: ${message(cause)}`,
+        `${path} during ${this.#phase}: ${errorMessage(cause)}`,
         { cause, capturedOutput: this.#captured() },
       );
-    return cause instanceof PrivateRuntimeRootUnavailableError
-      ? new AnalysisCapabilityUnavailableError(
-          PROVIDER,
-          OPERATION,
-          cause.message,
-          { cause, retryable: cause.retryable },
-        )
-      : new ProviderAdapterError(PROVIDER, OPERATION, {
-          cause,
-          capturedOutput: this.#captured(),
-          diagnostics: {
-            source_path: path,
-            phase: this.#phase,
-            message: message(cause),
-          },
-        });
+    if (cause instanceof RuntimeControlUnavailableError)
+      return runtimeControlCapabilityError(PROVIDER, OPERATION, cause);
+    const prerequisite = darwinOwnershipPrerequisite(cause)?.details;
+    return new ProviderAdapterError(PROVIDER, OPERATION, {
+      cause,
+      ...prerequisite,
+      capturedOutput: prerequisite?.capturedOutput ?? this.#captured(),
+      diagnostics: {
+        ...prerequisite?.diagnostics,
+        source_path: path,
+        phase: this.#phase,
+        message: errorMessage(cause),
+      },
+    });
   }
   #cleanupError(
     reason: string,
@@ -1096,6 +1761,7 @@ export class JavaScriptAnalysisWorker {
     ],
     processId: number | null = this.#runtime.supervisor?.launch.process.pid ??
       null,
+    inspection?: ProcessInspectionDiagnostic,
   ): ProviderCleanupError {
     return new ProviderCleanupError(
       PROVIDER,
@@ -1103,6 +1769,14 @@ export class JavaScriptAnalysisWorker {
       {
         reason,
         worker_pid: processId,
+        ...(inspection === undefined
+          ? {}
+          : {
+              inspection: {
+                ...inspection,
+                arguments: [...inspection.arguments],
+              },
+            }),
         ...(original === undefined
           ? {}
           : {
@@ -1119,6 +1793,10 @@ export class JavaScriptAnalysisWorker {
       },
       {
         operation: OPERATION,
+        ...(inspection === undefined
+          ? {}
+          : { remediationAction: inspection.remediation_action }),
+        ...(original === undefined ? {} : { cleanupPrimary: original }),
         cause: new Error(
           reason,
           original === undefined ? undefined : { cause: original },
@@ -1132,7 +1810,13 @@ export class JavaScriptAnalysisWorker {
     const stopped = await this.#runtime.stop();
     if (stopped.status === "incomplete") {
       this.#resetState();
-      const error = this.#cleanupError(stopped.reason, original);
+      const error = this.#cleanupError(
+        stopped.reason,
+        original,
+        undefined,
+        undefined,
+        stopped.cleanupResult?.inspection,
+      );
       this.#runtime.bindCleanupFailure(error);
       return error;
     }
@@ -1144,15 +1828,11 @@ export class JavaScriptAnalysisWorker {
   #resetState(): void {
     this.#ready = false;
     this.#frames = [];
-    this.#frameWaiters.clear();
-    this.#pending = "";
-    this.#decoder = new StringDecoder("utf8");
+    this.#frameSignal.clear();
+    this.#lines.reset();
     this.#primaryFailure = undefined;
     this.#activeJobId = undefined;
     this.#staticResponseId = undefined;
     this.#terminalResponseId = undefined;
   }
 }
-
-const message = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);

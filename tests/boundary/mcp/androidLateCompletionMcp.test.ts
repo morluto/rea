@@ -1,18 +1,20 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { z } from "zod";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { ToolResultDelivery } from "../../../src/server/toolResult.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 import {
   createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("retains completed Android Evidence through the MCP cancellation delivery path", async () => {
   const fixture = await createJadxProtocolFixture();
@@ -53,9 +55,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
       },
     },
   );
-  const client = new Client({ name: "android-late-completion", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "android-late-completion",
+    version: "1",
+  });
   onTestFinished(async () => {
     controller.abort();
     vi.restoreAllMocks();
@@ -63,8 +66,6 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
     await server.close();
     await session.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const request = {
     name: "inspect_android_package",
     arguments: { path: fixture.apk },
@@ -73,33 +74,28 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   expect(controlReply.isError).not.toBe(true);
   const control = parseEvidence(controlReply.structuredContent);
   const delivered = createDeferred<CallToolResult>();
-  const deliver = server.delivery.toRecordedPartialErrorToolResult.bind(
+  const deliver = server.delivery.toPartialErrorToolResult.bind(
     server.delivery,
   );
   vi.spyOn(
     ToolResultDelivery.prototype,
-    "toRecordedPartialErrorToolResult",
-  ).mockImplementation((...args) => {
-    const result = deliver(...args);
+    "toPartialErrorToolResult",
+  ).mockImplementation(async (...args) => {
+    const result = await deliver(...args);
     delivered.resolve(result);
     return result;
   });
   cancelOnCompletion = true;
   await expect(
     client.callTool(request, { signal: controller.signal }),
-  ).rejects.toThrow();
-  // The SDK suppresses a cancelled reply; observe the server's canonical
-  // recording/delivery boundary rather than treating client rejection as proof.
-  const { error } = parseMcpToolError(await delivered.promise);
-  expect(error.code).toBe("cancelled");
-  const reference = z
-    .object({
-      partial_observation: z.object({
-        kind: z.literal("retained-evidence"),
-        evidence_id: z.string(),
-      }),
-    })
-    .parse(error.details).partial_observation;
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
+  const error = parseCancelledMcpDelivery(await delivered.promise);
+  const reference = retainedEvidenceDetailsSchema.parse(
+    error.details,
+  ).partial_observation;
   expect(session.evidenceById(reference.evidence_id)).toMatchObject({
     operation: control.operation,
     normalized_result: control.normalized_result,

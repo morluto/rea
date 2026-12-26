@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
-import { onlyCallable } from "./javascriptSemanticAnalysis.fixture.js";
+import {
+  onlyBinding,
+  onlyCallable,
+} from "./javascriptSemanticAnalysis.fixture.js";
 const returned = (body: string) =>
   onlyCallable(analyzeJavaScriptSemantics(body), "run").returnSites[0]?.value;
 
@@ -12,6 +15,8 @@ it.each([
   'function run(){class value {} eval("value=2");return value;}',
 
   'export function run() { let value=1; eval("value=2"); return value; }',
+  'function run() { let value=1; const eval=globalThis.eval; eval("value=2"); return value; }',
+  'function run() { let value=1; const {eval}=globalThis; eval("value=2"); return value; }',
   'export function run() { const value={n:1}; eval("value.n=2"); return value.n; }',
   'export function run() { const value={n:1}; const alias=value; eval("value.n=2"); return alias.n; }',
   'export function run() { let value=1; function change(){ eval("value=2"); } change(); return value; }',
@@ -19,6 +24,23 @@ it.each([
 ])("does not retain stale exact values after direct eval: %s", (source) => {
   expect(returned(source)).toMatchObject({ status: "unknown" });
 });
+
+it("retains uncertainty for outer function declarations across eval-bearing calls", () => {
+  const ir = analyzeJavaScriptSemantics(
+    'function value(){} function run(){const saved=value;eval("value=2");return saved;} run();run();',
+  );
+  expect(onlyBinding(ir, "saved").provenance.status).toBe("ambiguous");
+});
+
+it.each(["||=", "??="])(
+  "does not treat %s as a fresh reset before eval",
+  (operator) => {
+    const ir = analyzeJavaScriptSemantics(
+      `let value; function run(){value ${operator} 1;const saved=(0,value);eval('value=require("node:fs")');return saved;}run();run();`,
+    );
+    expect(onlyBinding(ir, "saved").provenance.status).toBe("ambiguous");
+  },
+);
 
 it.each([
   'eval("var value=2"); function run(){const value=1;return value;}',
@@ -29,6 +51,8 @@ it.each([
   'export function run() { let value=1; (0,eval)("value=2"); return value; }',
   'export function run() { let value=1; eval?.("value=2"); return value; }',
   'function run() { let value=1; function eval(x) {} eval("value=2"); return value; }',
+  'function run() { let value=1; const eval=()=>{}; eval("value=2"); return value; }',
+  'function run(eval) { let value=1; eval("value=2"); return value; }',
   'function other() { let value=3; eval("value=4"); } export function run() { let value=1; return value; }',
   'export function run() { let value=1; function other() { let value=3; eval("value=4"); } other(); return value; }',
   'export function run() { let value=1; const saved=value; eval("value=2"); return saved; }',

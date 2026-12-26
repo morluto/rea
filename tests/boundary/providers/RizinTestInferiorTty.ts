@@ -5,6 +5,9 @@ import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSess
 
 let ttyPathPromise: Promise<string> | undefined;
 
+export const rizinTestTtyPathPattern =
+  process.platform === "darwin" ? /\/dev\/ttys[0-9a-z]+/u : /\/dev\/pts\/\d+/u;
+
 export const rizinTestInferiorTty = (): Promise<string> => {
   if (process.platform === "win32")
     return Promise.reject(
@@ -29,8 +32,6 @@ export const rizinTestInferiorTty = (): Promise<string> => {
         resolveExit();
       }),
     );
-    // MCP workers reuse this module across files. A file-scoped afterAll would
-    // leave later files holding a cached path whose native TTY was destroyed.
     onTestFinished(async () => {
       clearTimeout(timer);
       ttyPathPromise = undefined;
@@ -39,11 +40,7 @@ export const rizinTestInferiorTty = (): Promise<string> => {
     });
     terminal.onData((chunk) => {
       output += chunk;
-      const pattern =
-        process.platform === "darwin"
-          ? /\/dev\/ttys[0-9a-z]+/u
-          : /\/dev\/pts\/\d+/u;
-      const match = pattern.exec(output);
+      const match = rizinTestTtyPathPattern.exec(output);
       if (match !== null) {
         clearTimeout(timer);
         resolve(match[0]);
@@ -53,7 +50,6 @@ export const rizinTestInferiorTty = (): Promise<string> => {
   return ttyPathPromise;
 };
 
-/** These fixture processes do not launch or attach an inferior. */
 export const stopFakeNoInferior = async (
   session: Parameters<typeof stopOwnedDebuggerProcess>[0],
   debuggerName: string,
@@ -62,7 +58,7 @@ export const stopFakeNoInferior = async (
   stopOwnedDebuggerProcess(
     {
       ...session,
-      inferiorStateUnknown: () => false,
+      verifiedInferior: () => "none_observed" as const,
       detachInferior: async () => ({ status: "no-inferior" }),
     },
     debuggerName,
@@ -76,8 +72,6 @@ export const createRizinTestManager = (
   new RizinDebugSessionManager(
     { ...process.env, ...environment },
     {
-      // These fake-provider tests model Linux protocol behavior independently of
-      // the host running the suite. Real-provider coverage checks the host platform.
       platform: "linux",
       stopProcess: stopFakeNoInferior,
       ...options,

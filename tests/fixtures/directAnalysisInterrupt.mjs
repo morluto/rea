@@ -1,3 +1,4 @@
+import { projectCliAnalysisResult } from "../../dist/cli/projectCliAnalysisResult.js";
 import { parseConfig } from "../../dist/config/parseConfig.js";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import {
 import { BinarySession } from "../../dist/application/binary/BinarySession.js";
 import { SessionProviderRouter } from "../../dist/application/binary/SessionProviderRouter.js";
 import { AnalysisProviderRegistry } from "../../dist/application/binary/AnalysisProviderRegistry.js";
-import { createAnalysisExecution } from "../../dist/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../dist/ports/AnalysisProvider.js";
 import { AnalysisCancelledError } from "../../dist/domain/analysisErrorCore.js";
 import { err, ok } from "../../dist/domain/result.js";
 
@@ -89,21 +90,19 @@ const dependencies = {
 };
 const interruptListeners = process.listenerCount("SIGINT");
 const terminateListeners = process.listenerCount("SIGTERM");
-// The production provider owns sockets/process handles; keep this fixture alive
-// while its replacement waits only on a signal.
 const keepAlive = setInterval(() => {}, 1000);
 const result =
   mode === "direct"
     ? await runDirectAnalysis(dependencies, target, "read_bytes", {
         address: "0x0",
         length: 1,
-      })
+      }).then(projectCliAnalysisResult)
     : await runProviderAnalysis(
         dependencies,
         target,
         mode === "managed" ? "inspect_managed_artifact" : "procedure_address",
         mode === "managed" ? {} : { procedure: "fixture" },
-      );
+      ).then(projectCliAnalysisResult);
 clearInterval(keepAlive);
 if (
   process.listenerCount("SIGINT") !== interruptListeners ||

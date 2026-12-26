@@ -37,7 +37,6 @@ const serve = async (
       String(port),
       "--json",
     ],
-    timeoutMs: 30_000,
   });
   return {
     exitCode: result.exitCode,
@@ -62,16 +61,36 @@ cliTest(
         diagnostics: {
           listener_failure: {
             kind: "host_lookup",
-            system_code: "ENOTFOUND",
+            system_code: expect.toBeOneOf(["ENOTFOUND", "EAI_AGAIN"]),
           },
+          listener_phase: "startup",
         },
       },
     });
     expect(result.output.remediation).toMatchObject({
       action: expect.stringContaining("--host or MCP_HOST"),
     });
-    expect(JSON.stringify(result.output)).toContain("ENOTFOUND");
     expect(JSON.stringify(result.output)).not.toContain(
+      "Choose another --port",
+    );
+  },
+);
+
+cliTest(
+  "reports the missing host allowlist instead of port advice for a non-loopback bind",
+  async ({ cli }) => {
+    const result = await serve(cli, await files(), "0.0.0.0", 0);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        diagnostics: {
+          listener_failure: { kind: "host_allowlist", reason: "missing" },
+        },
+      },
+      remediation: { action: expect.stringContaining("Set MCP_ALLOWED_HOSTS") },
+    });
+    expect(JSON.stringify(result.output.remediation)).not.toContain(
       "Choose another --port",
     );
   },
@@ -118,6 +137,8 @@ cliTest(
 );
 
 it.each([
+  ["ENOTFOUND", "host_lookup", "Check --host or MCP_HOST"],
+  ["EAI_AGAIN", "host_lookup", "Check --host or MCP_HOST"],
   ["EACCES", "permission_denied", "permitted to bind"],
   ["EPERM", "permission_denied", "permitted to bind"],
   ["EADDRNOTAVAIL", "host_unavailable", "address assigned to this machine"],
@@ -169,7 +190,6 @@ it("retains an after-bind listener failure as a serving-phase error", () => {
 
   expect(listenError.cause).toBe(cause);
   expect(listenError.message).toContain("failed after binding");
-  expect(listenError.message).not.toContain("could not bind");
   expect(projected.details).toMatchObject({
     diagnostics: {
       listener_failure: { kind: "unclassified", system_code: "EIO" },

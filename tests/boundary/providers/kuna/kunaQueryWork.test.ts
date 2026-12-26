@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { phaseArrival } from "../../../support/lifecycleHarness.js";
+import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
 
 import { KunaQueryWork } from "../../../../src/kuna/KunaQueryWork.js";
 import { KunaRunSlots } from "../../../../src/kuna/KunaRunSlots.js";
@@ -6,7 +8,6 @@ import { KunaTargetCommands } from "../../../../src/kuna/KunaTargetCommands.js";
 
 it("does not materialize values for a cancelled queued regex query", async () => {
   const lifetime = new AbortController();
-  // This test exercises worker admission only; no native command reads this target.
   const commands = new KunaTargetCommands(
     {
       path: "/unused/program",
@@ -23,24 +24,22 @@ it("does not materialize values for a cancelled queued regex query", async () =>
     own: (promise) => promise,
     runSlots: new KunaRunSlots(1),
   });
-  let admitted!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    admitted = resolve;
-  });
+  const workerAdmission = phaseArrival();
   const slow = work.match({
     operation: "search_strings",
     pattern: "^(a+)+$",
     caseSensitive: true,
     values: () => {
-      admitted();
+      workerAdmission.arrive();
       return [`${"a".repeat(40)}!`];
     },
   });
-  try {
-    await ready;
-    const cancelled = new AbortController();
+  const cancelled = new AbortController();
+  let queued: ReturnType<typeof work.match> | undefined;
+  await withVerifierCleanup(async () => {
+    await workerAdmission.reached(slow, "regex worker admission");
     let materialized = false;
-    const queued = work.match({
+    queued = work.match({
       operation: "search_procedures",
       pattern: "value",
       caseSensitive: true,
@@ -61,9 +60,17 @@ it("does not materialize values for a cancelled queued regex query", async () =>
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
-  } finally {
-    lifetime.abort();
-    await slow;
-    expect(await commands.close()).toEqual({ ok: true, value: null });
-  }
+  }, [
+    () => cancelled.abort(),
+    () => lifetime.abort(),
+    async () => {
+      await queued;
+    },
+    async () => {
+      await slow;
+    },
+    async () => {
+      expect(await commands.close()).toEqual({ ok: true, value: null });
+    },
+  ]);
 });

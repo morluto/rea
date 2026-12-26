@@ -1,35 +1,39 @@
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { lstat, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
-import { readStableArtifact } from "../../artifacts/readStableArtifact.js";
-import { normalizeArtifactPath } from "../../artifacts/ArtifactPaths.js";
-import type { WebScriptArtifactPort } from "../../application/WebScriptArtifactPort.js";
-import type { ExecutionOptions } from "../../application/AnalysisProvider.js";
-import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
+import { dirname, join } from "node:path";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+  normalizeArtifactPath,
+} from "../../resources/index.js";
+import type { WebScriptArtifactPort } from "../../ports/WebScriptArtifactPort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  AnalysisInputError,
+} from "../../domain/analysisErrorCore.js";
+import { isPathWithinRoot } from "../../domain/localPath.js";
 import { err, ok } from "../../domain/result.js";
 import type { SelectedWebScriptInput } from "../../domain/webScriptArtifacts.js";
 import { webScriptExportManifestSchema } from "../../domain/webScriptExport.js";
 import {
   decodeWebArtifact,
-  readWebArtifactJson,
+  WebArtifactAcquisition,
   webArtifactReadError,
-  WebArtifactFormatFailure,
   type WebArtifactReadContext,
 } from "./WebArtifactReads.js";
 
-/** Read one digest-verified captured source under the manifest's current location. */
 export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
   constructor(
     readonly operation: WebArtifactReadContext["operation"],
     readonly resources = new ArtifactResourceScope(),
+    readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {}
 
   close(): Promise<void> {
     return this.resources.close();
   }
 
-  /** Read the selected source; relocated exports retain their reported original root. */
   async load(input: SelectedWebScriptInput, options?: ExecutionOptions) {
     try {
       return await this.resources.run(() => this.#load(input, options));
@@ -50,55 +54,84 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
   }
 
   async #load(input: SelectedWebScriptInput, options?: ExecutionOptions) {
+    const acquisition = new WebArtifactAcquisition();
     let field: readonly (string | number)[] = ["manifest_path"];
-    let targetPath = input.manifest_path;
+    const manifestPath = input.manifest_path;
+    let targetPath = manifestPath;
     let callerSelected = true;
     try {
-      const manifestBytes = await readWebArtifactJson(
-        input.manifest_path,
+      const manifestBytes = await acquisition.readJson(
+        "manifest",
+        manifestPath,
         32 * 1024 * 1024,
         options?.signal,
         this.resources,
       );
       const manifest = webScriptExportManifestSchema.parse(manifestBytes.value);
+      const manifestFile = {
+        path: manifestPath,
+        sha256: manifestBytes.sha256,
+        bytes: manifestBytes.bytes.length,
+      };
+      acquisition.record("manifest", manifestFile, "manifest-validated");
       field = ["script_index"];
       const selected = manifest.scripts[input.script_index];
       if (selected === undefined)
-        throw new WebArtifactFormatFailure(
-          `No script at index ${String(input.script_index)}; manifest contains ${String(manifest.scripts.length)} scripts.`,
+        return err(
+          acquisition.retain(
+            new AnalysisInputError(this.operation, undefined, [
+              manifest.scripts.length === 0
+                ? {
+                    path: ["script_index"],
+                    reason: "invalid_value",
+                    message: "The selected manifest contains no scripts.",
+                  }
+                : {
+                    path: ["script_index"],
+                    reason: "out_of_range",
+                    minimum: 0,
+                    maximum: manifest.scripts.length - 1,
+                    message: `No script at index ${String(input.script_index)}; the manifest contains ${String(manifest.scripts.length)} scripts.`,
+                  },
+            ]),
+          ),
         );
       if (selected.content.state !== "exported")
         return err(
-          new AnalysisCapabilityUnavailableError(
-            "web-module-artifacts",
-            this.operation,
-            "selected_source_unavailable",
-            {
-              userMessage: `Selected script ${String(input.script_index)} has unavailable source bytes (${selected.content.reason}): ${selected.content.message} Capture source bytes before tracing this script.`,
-            },
+          acquisition.retain(
+            new AnalysisCapabilityUnavailableError(
+              "web-module-artifacts",
+              this.operation,
+              "selected_source_unavailable",
+              {
+                userMessage: `Selected script ${String(input.script_index)} has unavailable source bytes (${selected.content.reason}): ${selected.content.message} Capture source bytes before tracing this script.`,
+              },
+            ),
           ),
         );
+      callerSelected = false;
       const portable = normalizeArtifactPath(selected.content.relative_path);
       if (portable !== selected.content.relative_path)
         throw new ArtifactReaderFailure(
           "path",
           `Selected source path changes during normalization: ${selected.content.relative_path}`,
         );
-      if (process.platform === "win32" && portable.includes("\\"))
+      if (this.platform === "win32" && portable.includes("\\"))
         throw new ArtifactReaderFailure(
           "path",
           `Windows source path cannot contain backslashes as literal name characters: ${JSON.stringify(portable)}`,
         );
-      const root = resolve(dirname(input.manifest_path));
+      const selectedParent = dirname(manifestPath);
+      targetPath = selectedParent;
+      const root = await realpath(selectedParent);
       const sourcePath = join(root, "files", portable);
       targetPath = sourcePath;
-      callerSelected = false;
       await assertContained(root, sourcePath);
-      const sourceBytes = await readStableArtifact(
+      const sourceBytes = await acquisition.read(
+        "source",
         sourcePath,
         16 * 1024 * 1024,
         options?.signal,
-        undefined,
         this.resources,
       );
       await assertContained(root, sourcePath);
@@ -109,7 +142,7 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
         throw new ArtifactReaderFailure(
           "integrity",
           `Selected source identity mismatch: ${sourcePath}; expected sha256=${selected.content.sha256}, bytes=${String(selected.content.bytes)}; observed sha256=${sourceBytes.sha256}, bytes=${String(sourceBytes.bytes.length)}.`,
-          undefined,
+          { integrityCheck: "member-identity" },
           {
             logicalPath: selected.content.relative_path,
             declaredSha256: selected.content.sha256,
@@ -117,27 +150,22 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
             unpacked: false,
           },
         );
+      const sourceFile = {
+        path: sourcePath,
+        sha256: sourceBytes.sha256,
+        bytes: sourceBytes.bytes.length,
+      };
+      acquisition.record("source", sourceFile, "source-verified");
       const source = decodeWebArtifact(sourceBytes.bytes);
-      return ok({
-        manifest,
-        manifestFile: {
-          path: input.manifest_path,
-          sha256: manifestBytes.sha256,
-          bytes: manifestBytes.bytes.length,
-        },
-        sourceFile: {
-          path: sourcePath,
-          sha256: sourceBytes.sha256,
-          bytes: sourceBytes.bytes.length,
-        },
-        source,
-      });
+      return ok({ manifest, manifestFile, sourceFile, source });
     } catch (cause: unknown) {
       return err(
-        webArtifactReadError(
-          cause,
-          { operation: this.operation, field, targetPath, callerSelected },
-          options?.signal,
+        acquisition.retain(
+          webArtifactReadError(
+            cause,
+            { operation: this.operation, field, targetPath, callerSelected },
+            options?.signal,
+          ),
         ),
       );
     }
@@ -145,14 +173,8 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
 }
 
 const assertContained = async (root: string, path: string): Promise<void> => {
-  const canonicalRoot = await realpath(root);
   const canonicalFile = await realpath(path);
-  const fromRoot = relative(canonicalRoot, canonicalFile);
-  if (
-    fromRoot === ".." ||
-    fromRoot.startsWith(`..${sep}`) ||
-    isAbsolute(fromRoot)
-  )
+  if (!isPathWithinRoot(root, canonicalFile))
     throw new ArtifactReaderFailure(
       "path",
       `Selected source escapes its manifest directory: ${path}`,

@@ -1,15 +1,27 @@
+import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import type { ProcessInspectionFailure } from "./ProcessInspectionCleanup.js";
+import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import {
+  assertProcessOwnershipInspectionActive,
+  ProcessOwnershipInspectionCancelled,
+  ProcessOwnershipIdentityBatchFailure,
+} from "./ProcessInspectionCancellation.js";
 import {
   prepareProcessOwnershipInspection,
   systemProcessOwnershipHost,
 } from "./ProcessOwnershipObservation.js";
 import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
-import type { Readable, Writable } from "node:stream";
+import { finished, Transform, Writable } from "node:stream";
+import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import type {
   OwnedProviderProcessSpawnOptions,
   ProviderProcessSnapshot,
+  ProcessDiagnosticBudget,
   ProviderProcessStopResult,
+  ProviderProcessInspectionCleanup,
+  ProcessTerminationPolicy,
   SpawnedOwnedProviderProcess,
 } from "./ProviderProcess.js";
 import {
@@ -21,26 +33,29 @@ import {
   type OwnedProcessGroup,
   type ProcessCleanupFailure,
 } from "./ProcessOwnership.js";
-import { ABORTED, waitForAbortable } from "./AbortablePromise.js";
-import {
-  ProviderStartupDeadline,
-  waitForAbortableDelay,
-} from "./ProviderDeadline.js";
+import { AbortedWait, waitForAbortable } from "./AbortablePromise.js";
+import type { ManagedRuntime } from "./RuntimeExhaustion.js";
+import { ProviderStartupDeadline } from "./ProviderDeadline.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { launcherFailureOf, type LauncherFailure } from "./launchFailure.js";
 
-/** A short-lived command failed its lifecycle or complete-output contract. */
 export class OwnedCommandFailure extends Error {
   readonly #cancellation: { readonly reason: unknown } | undefined;
 
-  /** Opaque caller reason observed by the owner, distinct from physical causes. */
   get cancellation(): { readonly reason: unknown } | undefined {
     return this.#cancellation;
   }
   readonly processError: Error | undefined;
   readonly cleanupResult: ProcessCleanupFailure | undefined;
   readonly collectionFailure: boolean;
-  readonly preparationFailure:
-    | DarwinProcessOwnershipInspectionError
-    | undefined;
+  readonly #preparationFailure: ProcessInspectionFailure | undefined;
+  get preparationFailure(): ProcessInspectionFailure | undefined {
+    return this.#preparationFailure;
+  }
+  readonly #inspectionCleanup: ProviderProcessInspectionCleanup | undefined;
+  get inspectionCleanup(): ProviderProcessInspectionCleanup | undefined {
+    return this.#inspectionCleanup;
+  }
 
   constructor(
     readonly reason: "cancelled" | "timeout" | "output-limit" | "process",
@@ -52,7 +67,8 @@ export class OwnedCommandFailure extends Error {
       readonly processError?: Error | undefined;
       readonly cleanupResult?: ProcessCleanupFailure;
       readonly collectionFailure?: boolean;
-      readonly preparationFailure?: DarwinProcessOwnershipInspectionError;
+      readonly preparationFailure?: ProcessInspectionFailure;
+      readonly inspectionCleanup?: ProviderProcessInspectionCleanup;
     },
     readonly resources: readonly string[] = [],
     readonly cleanupOwner?: ProviderProcessSupervisor,
@@ -65,11 +81,11 @@ export class OwnedCommandFailure extends Error {
     this.processError = options?.processError;
     this.cleanupResult = options?.cleanupResult;
     this.collectionFailure = options?.collectionFailure ?? false;
-    this.preparationFailure = options?.preparationFailure;
+    this.#preparationFailure = options?.preparationFailure;
+    this.#inspectionCleanup = options?.inspectionCleanup;
   }
 }
 
-/** Report recorded launch identities; these labels do not authorize signaling. */
 export const ownedCommandResources = (
   ownership: OwnedProcessGroup,
   directory?: string,
@@ -80,92 +96,116 @@ export const ownedCommandResources = (
   `process-group:${ownership.processGroupId}`,
 ];
 
-/** Output handling for one owned command. */
+export type OwnedCommandStdin = "pipe" | "closed-pipe" | Buffer;
+
 interface OwnedCommandLimits {
-  /** Retained stderr bytes, plus stdout bytes unless a sink consumes stdout. */
-  readonly diagnosticBytes: number;
-  /** Accept an ordinary nonzero exit after output closes without other process errors. */
+  readonly diagnosticBytes: ProcessDiagnosticBudget;
+  readonly runtime?: ManagedRuntime;
+  readonly stdin?: OwnedCommandStdin;
   readonly acceptNonZeroExit?: boolean;
-  /** Interpret complete physical output synchronously before awaited final cleanup. */
   readonly observeCompleted?: (snapshot: ProviderProcessSnapshot) => void;
-  /**
-   * Receives stdout instead of the retained snapshot, for output parsed as it
-   * arrives. The command completes only after the sink finishes. The sink
-   * records its own rejections and keeps accepting, so the command's outcome
-   * stays authoritative; a failing stream is a collection failure.
-   */
   readonly stdout?: Writable;
+  readonly maxStdoutBytes?: number;
+  readonly termination?: ProcessTerminationPolicy;
 }
 
-/** Keep independently bounded macOS helper compilation outside a short command deadline.
- * Other platforms still prepare inside runOwnedCommand: Linux ps has no separate deadline.
- */
 export const prepareOwnedCommand = async (
   signal?: AbortSignal,
 ): Promise<void> => {
   if (systemProcessOwnershipHost.platform !== "darwin") return;
   try {
-    signal?.throwIfAborted();
+    assertProcessOwnershipInspectionActive(signal);
     await prepareProcessOwnershipInspection(signal);
   } catch (cause: unknown) {
     throwCommandPreparationFailure(
       cause,
-      signal,
       signal?.aborted === true ? "cancelled" : undefined,
     );
   }
 };
 
-/** Both preparation stages preserve physical failures, opaque cancellation and exact owners. */
-function throwCommandPreparationFailure(
+export function throwCommandPreparationFailure(
   cause: unknown,
-  signal: AbortSignal | undefined,
   interruption: "cancelled" | "timeout" | undefined,
 ): never {
-  // A caller's raw abort reason remains opaque even if it is a typed error.
+  const cancellation = ProcessOwnershipInspectionCancelled.from(cause);
   const preparationFailure =
-    cause instanceof DarwinProcessOwnershipInspectionError &&
-    !(signal?.aborted === true && cause === signal.reason)
+    cause instanceof DarwinProcessOwnershipInspectionError ||
+    cause instanceof RegularFileCleanupFailure ||
+    cause instanceof ProcessOwnershipIdentityBatchFailure
       ? cause
-      : undefined;
-  // Preparation owns its physical outcome and any retained helper resources.
+      : cancellation;
   if (
-    preparationFailure !== undefined &&
-    preparationFailure.cancellation === undefined
+    preparationFailure instanceof RegularFileCleanupFailure ||
+    (preparationFailure instanceof ProcessOwnershipIdentityBatchFailure &&
+      preparationFailure.origin === "physical") ||
+    (preparationFailure instanceof DarwinProcessOwnershipInspectionError &&
+      preparationFailure.cancellation === undefined)
   )
     throw preparationFailure;
-  if (interruption !== undefined)
+  const preparationCancellation =
+    preparationFailure instanceof DarwinProcessOwnershipInspectionError
+      ? preparationFailure.cancellation
+      : undefined;
+  if (cancellation !== undefined || preparationCancellation !== undefined)
     throw new OwnedCommandFailure(
-      interruption,
-      interruption === "cancelled"
+      interruption ?? "cancelled",
+      interruption !== "timeout"
         ? "Command cancelled during ownership preparation."
         : "Command deadline elapsed during ownership preparation.",
       null,
       null,
       {
         cause,
-        ...(interruption === "cancelled"
-          ? {
-              cancellation: { reason: signal?.reason },
-            }
-          : {}),
+        ...(interruption === "timeout"
+          ? {}
+          : {
+              cancellation: {
+                reason:
+                  cancellation === undefined
+                    ? preparationCancellation?.reason
+                    : cancellation.reason,
+              },
+            }),
         ...(preparationFailure === undefined ? {} : { preparationFailure }),
       },
     );
   throw cause;
 }
 
-/** Execute a single owned process with independent cleanup and bounded diagnostic retention. */
+export const preparationHostCapacityFailure = (
+  cause: unknown,
+): LauncherFailure | undefined => {
+  if (cause instanceof OwnedCommandFailure && cause.cancellation !== undefined)
+    return undefined;
+  const preparation =
+    cause instanceof OwnedCommandFailure ? cause.preparationFailure : cause;
+  if (
+    !(preparation instanceof DarwinProcessOwnershipInspectionError) ||
+    preparation.cancellation !== undefined
+  )
+    return undefined;
+  const launch = launcherFailureOf(preparation.cause);
+  return launch?.kind === "host-exhausted" ? launch : undefined;
+};
+
+type IncompleteCommandCleanup = Extract<
+  ProviderProcessStopResult,
+  { status: "incomplete" }
+>;
+type RetainCommandCleanup = (
+  owner: ProviderProcessSupervisor,
+  result: IncompleteCommandCleanup,
+) => void;
+
 export const runOwnedCommand = async (
   spawn: OwnedProviderProcessSpawnOptions,
-  limits: OwnedCommandLimits & { readonly timeoutMs: number },
+  limits: OwnedCommandLimits & {
+    readonly timeoutMs: number | null;
+  },
   options: {
     readonly signal?: AbortSignal | undefined;
-    /** Synchronously accept unresolved cleanup ownership; execution still returns its original outcome. Must not throw. */
-    readonly retainCleanup?: (
-      owner: ProviderProcessSupervisor,
-      result: Extract<ProviderProcessStopResult, { status: "incomplete" }>,
-    ) => void;
+    readonly retainCleanup?: RetainCommandCleanup;
     readonly launcher?: (
       input: OwnedProviderProcessSpawnOptions,
     ) => Promise<SpawnedOwnedProviderProcess>;
@@ -180,20 +220,53 @@ export const runOwnedCommand = async (
       null,
       { cancellation: { reason: callerSignal.reason } },
     );
-  const deadline = new ProviderStartupDeadline(limits.timeoutMs, callerSignal);
+  const deadline =
+    limits.timeoutMs === null
+      ? undefined
+      : new ProviderStartupDeadline(limits.timeoutMs, callerSignal);
+  const control = deadline ?? {
+    signal: callerSignal ?? new AbortController().signal,
+    get interruption(): "cancelled" | undefined {
+      return callerSignal?.aborted === true ? "cancelled" : undefined;
+    },
+  };
   try {
     return await collectOwnedCommand(
       spawn,
       limits,
       options.launcher ?? spawnOwnedProviderProcess,
-      deadline,
+      control,
       callerSignal,
       options.retainCleanup,
     );
   } finally {
-    deadline.dispose();
+    deadline?.dispose();
   }
 };
+
+interface CommandProcessFailure {
+  readonly message: string;
+  readonly cause?: unknown;
+  readonly processError?: Error | undefined;
+}
+
+const exitFailure = (signal: ProviderProcessSnapshot["signal"]) => ({
+  message:
+    signal === null
+      ? "Command failed; inspect its exit status and diagnostics."
+      : `Command terminated by ${signal}.`,
+});
+
+const observedProcessFailure = (
+  failure: CommandProcessFailure,
+  snapshot: ProviderProcessSnapshot | null,
+  collectionFailure: boolean,
+): OwnedCommandFailure =>
+  new OwnedCommandFailure("process", failure.message, snapshot, null, {
+    ...("cause" in failure ? { cause: failure.cause } : {}),
+    processError: failure.processError,
+    collectionFailure,
+  });
 
 const collectOwnedCommand = async (
   spawn: OwnedProviderProcessSpawnOptions,
@@ -201,34 +274,42 @@ const collectOwnedCommand = async (
   launcher: (
     input: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>,
-  deadline: ProviderStartupDeadline,
+  deadline: Pick<ProviderStartupDeadline, "signal" | "interruption">,
   callerSignal?: AbortSignal,
-  retainCleanup?: (
-    owner: ProviderProcessSupervisor,
-    result: Extract<ProviderProcessStopResult, { status: "incomplete" }>,
-  ) => void,
+  retainCleanup?: RetainCommandCleanup,
 ): Promise<ProviderProcessSnapshot> => {
   const signal = deadline.signal;
   let launched: SpawnedOwnedProviderProcess;
   try {
     launched = await launcher({
       ...spawn,
+      ...(limits.stdin === undefined ? {} : { stdin: "pipe" }),
       signal,
     });
   } catch (cause: unknown) {
-    throwCommandPreparationFailure(cause, signal, deadline.interruption);
+    throwCommandPreparationFailure(cause, deadline.interruption);
   }
   let exceeded = false;
   let outputLimitObservedBeforeInterruption = false;
-  let processFailure: string | undefined;
-  let processError: Error | undefined;
+  let processFailure: CommandProcessFailure | undefined;
   let processFailureBeforeInterruption:
-    | {
-        readonly message: string;
-        readonly processError: Error | undefined;
-        readonly collectionFailure: boolean;
-      }
+    | (CommandProcessFailure & { readonly collectionFailure: boolean })
     | undefined;
+  const waitWake = new AbortController();
+  const wakeSignal = AbortSignal.any([signal, waitWake.signal]);
+  const wakeMonitor = (): void => {
+    if (!waitWake.signal.aborted)
+      waitWake.abort(OwnerCancellation.noLongerNeeded);
+  };
+  const recordCollectionFailure = (failure: CommandProcessFailure): void => {
+    processFailure ??= failure;
+    if (deadline.interruption === undefined)
+      processFailureBeforeInterruption ??= {
+        ...processFailure,
+        collectionFailure: true,
+      };
+    wakeMonitor();
+  };
   const supervisor = new ProviderProcessSupervisor(
     {
       ...launched,
@@ -240,21 +321,21 @@ const collectOwnedCommand = async (
     {
       captureStdout: limits.stdout === undefined,
       maxDiagnosticBytes: limits.diagnosticBytes,
+      ...(limits.runtime === undefined ? {} : { runtime: limits.runtime }),
       onDiagnostic: (event) => {
         if (event.type === "output" && event.truncated === true) {
           exceeded = true;
           if (deadline.interruption === undefined)
             outputLimitObservedBeforeInterruption = true;
+          wakeMonitor();
         }
         if (event.type === "error") {
-          processFailure ??= event.message;
-          processError ??= event.cause;
-          if (deadline.interruption === undefined)
-            processFailureBeforeInterruption ??= {
-              message: processFailure,
-              processError,
-              collectionFailure: true,
-            };
+          recordCollectionFailure({
+            message: event.message,
+            ...(event.cause === undefined
+              ? {}
+              : { cause: event.cause, processError: event.cause }),
+          });
         }
         if (event.type === "exit" && deadline.interruption === undefined) {
           const acceptedNonzeroExit =
@@ -267,55 +348,66 @@ const collectOwnedCommand = async (
             (event.code !== null && event.code !== 0 && !acceptedNonzeroExit)
           )
             processFailureBeforeInterruption ??= {
-              message:
-                "Command failed; inspect its exit status and diagnostics.",
-              processError: undefined,
+              ...exitFailure(event.signal),
               collectionFailure: false,
             };
         }
       },
     },
   );
-  // A command that fails or is interrupted destroys its sink with its stdout.
   const abandoned = new AbortController();
+  const collectionSignal = AbortSignal.any([signal, abandoned.signal]);
   const consumed = consumeStdout(
     launched.process.stdout,
     limits.stdout,
-    AbortSignal.any([signal, abandoned.signal]),
+    collectionSignal,
+    limits.maxStdoutBytes === undefined
+      ? undefined
+      : {
+          maxBytes: limits.maxStdoutBytes,
+          exceeded: () => {
+            exceeded = true;
+            if (deadline.interruption === undefined)
+              outputLimitObservedBeforeInterruption = true;
+            wakeMonitor();
+          },
+        },
   );
-  void consumed.then((failed) => {
-    processFailure ??= failed;
-    if (failed !== undefined && deadline.interruption === undefined)
-      processFailureBeforeInterruption ??= {
-        message: processFailure ?? failed,
-        processError,
-        collectionFailure: true,
-      };
+  void consumed.then((failure) => {
+    if (failure !== undefined) recordCollectionFailure(failure);
   });
+  let inputFailure: CommandProcessFailure | undefined;
+  const inputCompleted =
+    limits.stdin === "closed-pipe" || Buffer.isBuffer(limits.stdin)
+      ? finishCommandInput(launched.process.stdin, limits.stdin, (cause) => {
+          inputFailure ??= {
+            cause,
+            message: `stdin stream failed: ${errorMessage(cause)}`,
+            processError: cause instanceof Error ? cause : undefined,
+          };
+          recordCollectionFailure(inputFailure);
+          abandoned.abort(OwnerCancellation.noLongerNeeded);
+        })
+      : Promise.resolve();
   let failure: OwnedCommandFailure | undefined;
-  const throwInterruptionOrObservedFailure = (
+  const interruptionOrObservedFailure = (
     interruption: "cancelled" | "timeout" | undefined,
     snapshot: ProviderProcessSnapshot | null = null,
-  ): void => {
+  ): OwnedCommandFailure | undefined => {
     if (interruption === undefined) return;
     if (outputLimitObservedBeforeInterruption)
-      throw new OwnedCommandFailure(
+      return new OwnedCommandFailure(
         "output-limit",
         "Command diagnostic output exceeded its complete-output budget.",
         snapshot,
       );
     if (processFailureBeforeInterruption !== undefined)
-      throw new OwnedCommandFailure(
-        "process",
-        processFailureBeforeInterruption.message,
+      return observedProcessFailure(
+        processFailureBeforeInterruption,
         snapshot,
-        null,
-        {
-          processError: processFailureBeforeInterruption.processError,
-          collectionFailure: processFailureBeforeInterruption.collectionFailure,
-        },
+        processFailureBeforeInterruption.collectionFailure,
       );
-    throw new OwnedCommandFailure(
+    return new OwnedCommandFailure(
       interruption,
       interruption === "cancelled"
         ? "Command cancelled."
@@ -328,25 +420,27 @@ const collectOwnedCommand = async (
     );
   };
   try {
-    while (!(await supervisor.waitForOutputClose(10))) {
-      throwInterruptionOrObservedFailure(deadline.interruption);
+    while (!(await supervisor.waitForOutputClose(undefined, wakeSignal))) {
+      const interrupted = interruptionOrObservedFailure(deadline.interruption);
+      if (interrupted !== undefined) throw interrupted;
       if (exceeded)
         throw new OwnedCommandFailure(
           "output-limit",
           "Command diagnostic output exceeded its complete-output budget.",
         );
       if (processFailure !== undefined)
-        throw new OwnedCommandFailure("process", processFailure, null, null, {
-          processError,
-          collectionFailure: true,
-        });
-      await waitForAbortableDelay(25, signal);
+        throw observedProcessFailure(processFailure, null, true);
+      if (waitWake.signal.aborted) break;
     }
-    // Output has closed, but the sink may still be parsing what it buffered.
-    const sinkFailure = await waitForAbortable(consumed, signal);
-    if (sinkFailure !== ABORTED) processFailure ??= sinkFailure;
+    const sinkFailure = await waitForAbortable(consumed, collectionSignal);
+    if (!(sinkFailure instanceof AbortedWait)) processFailure ??= sinkFailure;
+    await waitForAbortable(inputCompleted, collectionSignal);
     const snapshot = supervisor.snapshot();
-    throwInterruptionOrObservedFailure(deadline.interruption, snapshot);
+    const interrupted = interruptionOrObservedFailure(
+      deadline.interruption,
+      snapshot,
+    );
+    if (interrupted !== undefined) throw interrupted;
     if (exceeded)
       throw new OwnedCommandFailure(
         "output-limit",
@@ -359,18 +453,16 @@ const collectOwnedCommand = async (
       snapshot.exitCode !== undefined &&
       snapshot.exitCode !== 0 &&
       snapshot.signal === null;
+    if (processFailure !== undefined)
+      throw observedProcessFailure(processFailure, snapshot, true);
     if (
-      processFailure !== undefined ||
-      ((snapshot.exitCode !== 0 || snapshot.signal !== null) &&
-        !acceptedNonzeroExit)
+      (snapshot.exitCode !== 0 || snapshot.signal !== null) &&
+      !acceptedNonzeroExit
     )
-      throw new OwnedCommandFailure(
-        "process",
-        processFailure ??
-          "Command failed; inspect its exit status and diagnostics.",
+      throw observedProcessFailure(
+        exitFailure(snapshot.signal),
         snapshot,
-        null,
-        { processError, collectionFailure: processFailure !== undefined },
+        false,
       );
     limits.observeCompleted?.(snapshot);
   } catch (cause: unknown) {
@@ -385,83 +477,194 @@ const collectOwnedCommand = async (
             { cause },
           );
   }
-  // A finished sink ignores this; an unfinished one is destroyed.
-  abandoned.abort();
-  const stopped = await supervisor.stop();
+  wakeMonitor();
+  abandoned.abort(OwnerCancellation.noLongerNeeded);
+  const stopped = await supervisor.stop(
+    limits.termination === undefined ? {} : { termination: limits.termination },
+  );
   const snapshot = supervisor.snapshot();
-  const cancellation =
+  if (failure === undefined && inputFailure !== undefined)
+    failure =
+      interruptionOrObservedFailure(deadline.interruption, snapshot) ??
+      observedProcessFailure(inputFailure, snapshot, true);
+  const observedCancellation =
     failure?.cancellation ??
     (callerSignal?.aborted ? { reason: callerSignal.reason } : undefined);
-  if (stopped.status === "incomplete" && retainCleanup !== undefined)
-    retainCleanup(supervisor, stopped);
-  else if (stopped.status === "incomplete")
-    throw new OwnedCommandFailure(
-      failure?.reason ?? "process",
-      failure?.message ?? "Command cleanup failed.",
-      snapshot,
-      stopped.reason,
-      {
-        cancellation,
-        ...(failure === undefined
-          ? {}
-          : { cause: failure, processError: failure.processError }),
-        ...(stopped.cleanupResult === undefined
-          ? {}
-          : { cleanupResult: stopped.cleanupResult }),
-        ...(failure?.collectionFailure === true
-          ? { collectionFailure: true }
-          : {}),
-      },
-      ownedCommandResources(launched.ownership, spawn.cwd),
-      supervisor,
-    );
-  if (failure !== undefined)
-    throw new OwnedCommandFailure(
-      failure.reason,
-      failure.message,
-      snapshot,
-      failure.cleanupFailure,
-      {
-        cause: failure,
-        cancellation,
-        processError: failure.processError,
-        ...(failure.cleanupResult === undefined
-          ? {}
-          : { cleanupResult: failure.cleanupResult }),
-        ...(failure.collectionFailure ? { collectionFailure: true } : {}),
-      },
-      failure.resources,
-    );
-  if (callerSignal?.aborted)
-    throw new OwnedCommandFailure(
-      "cancelled",
-      "Command cancelled.",
-      snapshot,
-      null,
-      {
-        cancellation: { reason: callerSignal.reason },
-      },
-    );
-  return snapshot;
+  let unresolved: IncompleteCommandCleanup | undefined;
+  if (stopped.status === "incomplete") {
+    if (retainCleanup === undefined) unresolved = stopped;
+    else retainCleanup(supervisor, stopped);
+  }
+  const primary =
+    failure ?? finalCleanupFailure(callerSignal, deadline, unresolved);
+  if (primary === undefined) return snapshot;
+
+  const details = unresolved ?? failure;
+  throw new OwnedCommandFailure(
+    primary.reason,
+    primary.message,
+    snapshot,
+    unresolved?.reason ?? failure?.cleanupFailure,
+    {
+      ...(failure === undefined ? {} : { cause: failure }),
+      cancellation: primary.cancellation ?? observedCancellation,
+      processError: failure?.processError,
+      collectionFailure: failure?.collectionFailure ?? false,
+      ...(details?.cleanupResult === undefined
+        ? {}
+        : { cleanupResult: details.cleanupResult }),
+      ...(details?.inspectionCleanup === undefined
+        ? {}
+        : { inspectionCleanup: details.inspectionCleanup }),
+    },
+    unresolved === undefined
+      ? failure?.resources
+      : ownedCommandResources(launched.ownership, spawn.cwd),
+    unresolved === undefined ? undefined : supervisor,
+  );
 };
 
-/**
- * Pipe stdout into its sink until `signal` aborts, which destroys both; settles
- * with a failure message, never rejects.
- */
+const finalCleanupFailure = (
+  callerSignal: AbortSignal | undefined,
+  deadline: Pick<ProviderStartupDeadline, "interruption">,
+  unresolved: IncompleteCommandCleanup | undefined,
+):
+  | Pick<OwnedCommandFailure, "reason" | "message" | "cancellation">
+  | undefined => {
+  if (callerSignal?.aborted)
+    return {
+      reason: "cancelled",
+      message:
+        unresolved === undefined
+          ? "Command cancelled."
+          : "Command cancelled during final cleanup.",
+      cancellation: { reason: callerSignal.reason },
+    };
+  if (deadline.interruption === "timeout")
+    return {
+      reason: "timeout",
+      message: "Command deadline elapsed during final cleanup.",
+      cancellation: undefined,
+    };
+  if (unresolved === undefined) return;
+  return {
+    reason: "process",
+    message: `Command cleanup failed (${unresolved.reason}).`,
+    cancellation: undefined,
+  };
+};
+
+const finishCommandInput = (
+  input: Writable | null | undefined,
+  payload: "closed-pipe" | Buffer,
+  failed: (cause: unknown) => void,
+): Promise<void> => {
+  if (input === null || input === undefined) {
+    failed(new Error("stdin stream is unavailable"));
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const failure = (cause: unknown): void => {
+      failed(cause);
+      resolve();
+    };
+    input.on("error", failure);
+    finished(input, { readable: false }, (cause) => {
+      if (cause !== undefined && cause !== null) failure(cause);
+      else if (!input.writableFinished)
+        failure(new Error("closed before writable finalization completed"));
+      else resolve();
+    });
+    try {
+      if (payload === "closed-pipe") input.end();
+      else input.end(payload);
+    } catch (cause: unknown) {
+      failure(cause);
+    }
+  });
+};
+
+export class OwnedCommandStdoutBytes extends Writable {
+  readonly #chunks: Buffer[] = [];
+  #length = 0;
+  #free = 0;
+
+  get bytes(): Buffer {
+    return Buffer.concat(this.#chunks, this.#length);
+  }
+
+  override _write(
+    chunk: Buffer,
+    _encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ): void {
+    const copied = Math.min(this.#free, chunk.byteLength);
+    if (copied > 0) {
+      const last = this.#chunks[this.#chunks.length - 1]!;
+      chunk.copy(last, last.length - this.#free, 0, copied);
+      this.#free -= copied;
+    }
+    if (copied < chunk.byteLength) {
+      const remaining = chunk.byteLength - copied;
+      const capacity = Math.max(
+        remaining,
+        Math.min(this.#length, Buffer.poolSize),
+      );
+      const block = Buffer.allocUnsafe(capacity);
+      chunk.copy(block, 0, copied);
+      this.#chunks.push(block);
+      this.#free = capacity - remaining;
+    }
+    this.#length += chunk.byteLength;
+    callback();
+  }
+}
+
+const stdoutLimit = (limit: {
+  readonly maxBytes: number;
+  readonly exceeded: () => void;
+}): Transform => {
+  let passed = 0;
+  let reported = false;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      const remaining = limit.maxBytes - passed;
+      if (chunk.byteLength <= remaining) {
+        passed += chunk.byteLength;
+        callback(null, chunk);
+        return;
+      }
+      if (remaining > 0) this.push(chunk.subarray(0, remaining));
+      passed = limit.maxBytes;
+      if (!reported) {
+        reported = true;
+        limit.exceeded();
+      }
+      callback();
+    },
+  });
+};
+
 const consumeStdout = (
   stdout: Readable | null,
   sink: Writable | undefined,
   signal: AbortSignal,
-): Promise<string | undefined> => {
+  limit?: Parameters<typeof stdoutLimit>[0],
+): Promise<CommandProcessFailure | undefined> => {
   if (sink === undefined) return Promise.resolve(undefined);
   if (stdout === null) {
     sink.destroy();
-    return Promise.resolve("stdout stream is unavailable");
+    return Promise.resolve({ message: "stdout stream is unavailable" });
   }
-  return pipeline(stdout, sink, { signal }).then(
+  return (
+    limit === undefined
+      ? pipeline(stdout, sink, { signal })
+      : pipeline(stdout, stdoutLimit(limit), sink, { signal })
+  ).then(
     () => undefined,
-    (cause: unknown) =>
-      `stdout stream failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    (cause: unknown) => ({
+      message: `stdout stream failed: ${errorMessage(cause)}`,
+      cause,
+    }),
   );
 };

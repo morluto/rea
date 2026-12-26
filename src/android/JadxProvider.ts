@@ -1,22 +1,42 @@
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
-import type { RetainedResourceScope } from "../application/AnalysisProvider.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
+import {
+  fileStatStamp,
+  sameFileStatStamp,
+  type FileStatStamp,
+} from "../filesystem/FileStatStamp.js";
+import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
+import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { throwIfJadxInterrupted } from "./JadxInterruption.js";
-import { chmod, copyFile } from "node:fs/promises";
+import { waitForCommandTurn } from "../process/AbortablePromise.js";
+import type { BigIntStats } from "node:fs";
+import { chmod, copyFile, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AndroidAnalysisPort } from "../application/android/AndroidAnalysisPort.js";
-import type { ExecutionOptions } from "../application/AnalysisProvider.js";
+import type { AndroidAnalysisPort } from "../ports/android/AndroidAnalysisPort.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
+  cancelledBy,
+  carriedReason,
+  OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  analysisErrorWithCleanupFailure,
+} from "../domain/analysisErrorCleanup.js";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
+import type { AndroidMappingSource } from "../domain/android/androidMapping.js";
+import {
+  readAndroidMapping,
+  type AndroidMappingReadDeadline,
+} from "./AndroidMappingFile.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -42,33 +62,18 @@ import {
 } from "./JadxConfiguration.js";
 import type { JadxLauncher } from "./JadxMcpTransport.js";
 
+import { JADX_JVM_BASE_ARGUMENTS } from "./JadxJavaProbe.js";
 import { JadxSession } from "./JadxSession.js";
 import { captureJadxFailure } from "./JadxFailure.js";
+import {
+  JADX_BRIDGE_SOURCE_URL,
+  jadxBridgeIdentity,
+  type JadxBridgeIdentity,
+} from "./JadxRelease.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-const BRIDGE_SOURCE = fileURLToPath(
-  new URL("../../bridge/android/ReaJadxBridge.java", import.meta.url),
-);
+const BRIDGE_SOURCE = fileURLToPath(JADX_BRIDGE_SOURCE_URL);
 type Outcome = Awaited<ReturnType<AndroidAnalysisPort["execute"]>>;
-
-const waitForTurn = (
-  predecessor: Promise<void>,
-  request: AndroidRequest,
-  signal?: AbortSignal,
-): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const abort = () =>
-      reject(
-        new AnalysisCancelledError(request.operation, {
-          cause: signal?.reason,
-        }),
-      );
-    signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted === true) abort();
-    void predecessor.then(() => {
-      signal?.removeEventListener("abort", abort);
-      resolve();
-    });
-  });
 
 const androidTargetChanged = (
   operation: string,
@@ -121,9 +126,41 @@ interface PendingCleanup {
   root: JadxWorkspaceRoot | undefined;
   readonly fileHandles: Map<OwnedFileHandle, string>;
   readonly previousError: AnalysisError | undefined;
-  readonly operationCause: unknown;
-  reportedErrors: WeakRef<AnalysisError>[];
+  readonly admissionDescriptors: AdmissionDescriptors | undefined;
+  readonly release: AnalysisCleanupRelease;
 }
+
+interface AdmissionDescriptors {
+  readonly owners: ReadonlySet<OwnedFileHandle>;
+  readonly release: AnalysisCleanupRelease;
+}
+
+const retainedCleanupOwners = (
+  cause: unknown,
+): ReadonlySet<OwnedFileHandle> => {
+  const owners = new Set<OwnedFileHandle>();
+  const visit = (value: unknown, seen: Set<unknown>): void => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    if (!(value instanceof RegularFileCleanupFailure)) return;
+    owners.add(value.owner);
+    if (value.outcome.kind === "failed") visit(value.outcome.cause, seen);
+  };
+  visit(cause, new Set());
+  return owners;
+};
+
+const admissionDescriptorsOf = (
+  cause: unknown,
+  fileHandles: ReadonlyMap<OwnedFileHandle, string>,
+): AdmissionDescriptors | undefined => {
+  const owners = new Set(
+    [...retainedCleanupOwners(cause)].filter((owner) => fileHandles.has(owner)),
+  );
+  return owners.size === 0
+    ? undefined
+    : { owners, release: new AnalysisCleanupRelease() };
+};
 
 const cleanupResources = (resources: PendingCleanup): readonly string[] => [
   ...(resources.session === undefined
@@ -133,23 +170,24 @@ const cleanupResources = (resources: PendingCleanup): readonly string[] => [
   ...resources.fileHandles.values(),
 ];
 
-/** The retained acquisition record owns both retry and current resource attribution. */
 const cleanupFailure = (
   resources: PendingCleanup,
   cleanup: ProviderCleanupError,
 ): AnalysisError =>
-  (resources.previousError === undefined
-    ? cleanup
-    : analysisErrorWithCleanupFailure(
-        resources.previousError,
-        cleanup,
-        resources.operation,
-      )
-  ).bindCleanupResourceOwner({
-    get cleanupResources() {
-      return cleanupResources(resources);
-    },
-  });
+  resources.release.bind(
+    (resources.previousError === undefined
+      ? cleanup
+      : analysisErrorWithCleanupFailure(
+          resources.previousError,
+          cleanup,
+          resources.operation,
+        )
+    ).bindCleanupResourceOwner({
+      get cleanupResources() {
+        return cleanupResources(resources);
+      },
+    }),
+  );
 
 const cleanup = async (
   resources: PendingCleanup,
@@ -161,21 +199,22 @@ const cleanup = async (
     await session?.close();
     resources.session = undefined;
   } catch (cause) {
-    // Still drain independent hash descriptors, but keep the workspace until
-    // this session's process ownership is proven stopped.
     sessionCloseFailed = true;
     sessionCloseCause = cause;
   }
+  const admission = resources.admissionDescriptors;
   const fileCloseCauses: unknown[] = [];
   for (const owner of resources.fileHandles.keys()) {
     try {
       await owner.close();
-      if (
-        resources.operationCause instanceof RegularFileCleanupFailure &&
-        resources.operationCause.owner === owner
-      )
-        resources.previousError?.resolveCleanup();
       resources.fileHandles.delete(owner);
+      if (
+        admission !== undefined &&
+        [...admission.owners].every(
+          (candidate) => !resources.fileHandles.has(candidate),
+        )
+      )
+        admission.release.confirm();
     } catch (cause: unknown) {
       fileCloseCauses.push(cause);
     }
@@ -190,13 +229,9 @@ const cleanup = async (
       cleanupResources(resources),
       {
         reason: cleanupCauses
-          .map((failure) =>
-            failure instanceof Error ? failure.message : String(failure),
-          )
+          .map((failure) => errorMessage(failure))
           .join("; "),
-        cleanup_causes: cleanupCauses.map((failure) =>
-          failure instanceof Error ? failure.message : String(failure),
-        ),
+        cleanup_causes: cleanupCauses.map((failure) => errorMessage(failure)),
         provider_cleanup: cleanupCauses.map((failure) =>
           failure instanceof ProviderCleanupError
             ? (failure.diagnostics ?? null)
@@ -221,7 +256,7 @@ const cleanup = async (
       "jadx",
       cleanupResources(resources),
       {
-        reason: cause instanceof Error ? cause.message : String(cause),
+        reason: errorMessage(cause),
       },
       { operation: resources.operation, cause },
     );
@@ -230,6 +265,16 @@ const cleanup = async (
   return ok(undefined);
 };
 
+interface VerifiedFileDigest {
+  readonly stamp: FileStatStamp;
+  readonly sha256: string;
+}
+
+const MAX_VERIFIED_DIGEST_ENTRIES = 16;
+
+const isRegularNonSymlinkFile = (observed: BigIntStats): boolean =>
+  observed.isFile() && !observed.isSymbolicLink();
+
 interface RetainedSession {
   readonly key: string;
   readonly root: JadxWorkspaceRoot;
@@ -237,37 +282,39 @@ interface RetainedSession {
   readonly snapshot: string;
   readonly jarHash: string;
   readonly bridgeHash: string;
+  readonly bridgeIdentity: JadxBridgeIdentity;
 }
 
-/** One serialized, immutable APK session per REA instance, retired on idle or shutdown. */
 export class JadxProvider implements AndroidAnalysisPort {
   #tail: Promise<void> = Promise.resolve();
   #pendingCleanup: PendingCleanup | undefined;
   #retained: RetainedSession | undefined;
+  #mappingCache: AndroidMappingSource | undefined;
+  readonly #verifiedDigests = new Map<string, VerifiedFileDigest>();
   #idle: NodeJS.Timeout | undefined;
   readonly #shutdown = new AbortController();
   readonly #prerequisites = new ArtifactResourceScope();
   readonly #inspections = new Set<
     Promise<Awaited<ReturnType<typeof inspectJadxAvailability>>>
   >();
-  readonly #prerequisiteOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#prerequisites.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#prerequisites.run(operation),
-  };
-  #closePromise: Promise<void> | undefined;
+  readonly #prerequisiteOwner = this.#prerequisites.forCloseOwners();
+  readonly #closeAttempt = new RetryableClose();
   constructor(
     readonly environment: Readonly<Record<string, string | undefined>>,
     readonly launcher?: JadxLauncher,
+    readonly settings?: AnalysisSettingsReader,
+    readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Report actual local prerequisites without starting JADX or opening a target. */
   inspectAvailability(signal?: AbortSignal) {
-    const pending = inspectJadxAvailability(this.environment, {
+    const environment = snapshotEnvironment(
+      this.environment,
+      this.host.platform,
+    );
+    const pending = inspectJadxAvailability(environment, {
+      host: this.host,
+      operationTimeoutMs:
+        this.settings?.().overrides["jadx.operation_timeout_ms"],
       resourceOwner: this.#prerequisiteOwner,
       signal:
         signal === undefined
@@ -275,25 +322,20 @@ export class JadxProvider implements AndroidAnalysisPort {
           : AbortSignal.any([signal, this.#shutdown.signal]),
     });
     this.#inspections.add(pending);
-    void pending.then(
-      () => this.#inspections.delete(pending),
-      () => this.#inspections.delete(pending),
-    );
+    const remove = (): void => {
+      this.#inspections.delete(pending);
+    };
+    void pending.then(remove, remove);
     return pending;
   }
 
-  /** Serialize expensive work and bind both raw and normalized results to the APK. */
   async execute(
     target: BinaryTarget,
     request: AndroidRequest,
     options?: ExecutionOptions,
   ): Promise<Outcome> {
     if (this.#shutdown.signal.aborted)
-      return err(
-        new AnalysisCancelledError(request.operation, {
-          cause: this.#shutdown.signal.reason,
-        }),
-      );
+      return err(cancelledBy(request.operation, this.#shutdown.signal));
     const signal =
       options?.signal === undefined
         ? this.#shutdown.signal
@@ -304,41 +346,59 @@ export class JadxProvider implements AndroidAnalysisPort {
       release = resolve;
     });
     try {
-      await waitForTurn(predecessor, request, signal);
+      await waitForCommandTurn(predecessor, signal, request.operation);
     } catch (cause) {
       void predecessor.then(release);
       return err(
         cause instanceof AnalysisError
           ? cause
-          : new AnalysisCancelledError(request.operation, { cause }),
+          : cancelledBy(request.operation, carriedReason(cause)),
       );
     }
     try {
-      if (signal.aborted)
-        return err(
-          new AnalysisCancelledError(request.operation, {
-            cause: signal.reason,
-          }),
-        );
+      if (signal.aborted) return err(cancelledBy(request.operation, signal));
       clearTimeout(this.#idle);
-      if (this.#pendingCleanup !== undefined) {
-        const retired = await this.#retire();
-        if (!retired.ok) return retired;
-      }
-      const outcome = await this.#execute(target, request, { signal });
-      if (outcome.ok) this.#scheduleIdle();
+      const retired =
+        this.#pendingCleanup === undefined
+          ? ok(undefined)
+          : await this.#retire();
+      const cleanup = await this.#retryPrerequisiteCleanup(request.operation);
+      const outcome: Outcome =
+        !retired.ok && !cleanup.ok
+          ? err(
+              analysisErrorWithCleanupDependencies(
+                retired.error,
+                cleanup.error,
+                request.operation,
+              ),
+            )
+          : !retired.ok
+            ? retired
+            : !cleanup.ok
+              ? cleanup
+              : signal.aborted
+                ? err(cancelledBy(request.operation, signal))
+                : await this.#execute(target, request, { signal });
+      if (
+        outcome.ok ||
+        this.#retained !== undefined ||
+        this.#mappingCache !== undefined ||
+        this.#prerequisites.hasPending ||
+        this.#pendingCleanup !== undefined
+      )
+        this.#scheduleIdle();
       return outcome;
     } finally {
       release();
     }
   }
 
-  /** Cancel queued/active operations and join the owned engine and workspace cleanup. */
   close(): Promise<void> {
-    this.#shutdown.abort();
+    this.#shutdown.abort(OwnerCancellation.ownerClosed);
     clearTimeout(this.#idle);
-    this.#closePromise ??= this.#tail
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      this.#tail.then(async () => {
+        this.#mappingCache = undefined;
         await Promise.allSettled(this.#inspections);
         const retired = await this.#retire();
         try {
@@ -350,20 +410,16 @@ export class JadxProvider implements AndroidAnalysisPort {
             "close_binary",
           );
           if (!retired.ok)
-            throw analysisErrorWithCleanupFailure(
+            throw analysisErrorWithCleanupDependencies(
               retired.error,
               cleanup,
               "close_binary",
-            ).bindCleanupDependencies([retired.error, cleanup]);
+            );
           throw cleanup;
         }
         if (!retired.ok) throw retired.error;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   async #retire(): Promise<Result<void, AnalysisError>> {
@@ -374,8 +430,8 @@ export class JadxProvider implements AndroidAnalysisPort {
         root: this.#retained.root,
         fileHandles: new Map(),
         previousError: undefined,
-        operationCause: undefined,
-        reportedErrors: [],
+        admissionDescriptors: undefined,
+        release: new AnalysisCleanupRelease(),
       };
       this.#retained = undefined;
     }
@@ -383,25 +439,52 @@ export class JadxProvider implements AndroidAnalysisPort {
     const pending = this.#pendingCleanup;
     const result = await cleanup(pending);
     if (result.ok) {
-      for (const reportedError of pending.reportedErrors)
-        reportedError.deref()?.resolveCleanup();
-      pending.reportedErrors = [];
+      pending.release.confirm();
       this.#pendingCleanup = undefined;
-    } else {
-      pending.reportedErrors = [
-        ...pending.reportedErrors.filter(
-          (reportedError) => reportedError.deref() !== undefined,
-        ),
-        new WeakRef(result.error),
-      ];
     }
     return result;
+  }
+
+  async #readMapping(
+    request: AndroidRequest,
+    signal: AbortSignal,
+    deadline: AndroidMappingReadDeadline,
+  ): Promise<Result<AndroidMappingSource | undefined, AnalysisError>> {
+    if (
+      !("mapping_path" in request.input) ||
+      request.input.mapping_path === undefined
+    )
+      return ok(undefined);
+    const read = await readAndroidMapping(
+      request.input.mapping_path,
+      request.operation,
+      this.#prerequisites,
+      signal,
+      this.#mappingCache,
+      deadline,
+    );
+    if (read.ok) this.#mappingCache = read.value;
+    return read;
+  }
+
+  async #retryPrerequisiteCleanup(
+    operation: string,
+  ): Promise<Result<void, AnalysisError>> {
+    if (!this.#prerequisites.hasPending) return ok(undefined);
+    try {
+      await this.#prerequisites.retryCleanup();
+      return ok(undefined);
+    } catch (cause: unknown) {
+      return err(analysisClientFailureForOperation(cause, "jadx", operation));
+    }
   }
 
   #scheduleIdle(): void {
     this.#idle = setTimeout(() => {
       this.#tail = this.#tail.then(async () => {
+        this.#mappingCache = undefined;
         await this.#retire();
+        await this.#retryPrerequisiteCleanup("close_binary");
       });
     }, 60_000);
     this.#idle.unref();
@@ -410,20 +493,28 @@ export class JadxProvider implements AndroidAnalysisPort {
   async #execute(
     target: BinaryTarget,
     request: AndroidRequest,
-    options?: ExecutionOptions,
+    options: ExecutionOptions,
   ): Promise<Outcome> {
-    // The deadline is fixed per provider environment; an unusable value is
-    // refused before any file handle, workspace, or engine is acquired.
-    const timeoutMs = resolveJadxOperationTimeout(
+    const environment = snapshotEnvironment(
       this.environment,
+      this.host.platform,
+    );
+    const timeoutMs = resolveJadxOperationTimeout(
+      environment,
       request.operation,
+      this.settings?.().overrides["jadx.operation_timeout_ms"],
     );
     if (!timeoutMs.ok) return timeoutMs;
     const timeout = AbortSignal.timeout(timeoutMs.value);
     const signal =
-      options?.signal === undefined
+      options.signal === undefined
         ? timeout
         : AbortSignal.any([options.signal, timeout]);
+    const mapping = await this.#readMapping(request, signal, {
+      timeout,
+      timeoutMs: timeoutMs.value,
+    });
+    if (!mapping.ok) return mapping;
     let root: JadxWorkspaceRoot | undefined;
     let session: JadxSession | undefined;
     const fileHandles: PendingCleanup["fileHandles"] = new Map();
@@ -440,31 +531,55 @@ export class JadxProvider implements AndroidAnalysisPort {
           `Target ${target.path} is ${target.format}; provide one standalone APK.`,
         );
       const configuration = await resolveJadxConfigurationInputs(
-        this.environment,
+        environment,
         request.operation,
+        this.host,
         signal,
       );
       throwIfJadxInterrupted(signal);
-      const jarHash = await hashAndroidSource(
+      const jarHash = await this.#verifiedFileDigest(
         configuration.jar,
-        request.operation,
         signal,
-        retainFailedClose(configuration.jar),
+        () =>
+          hashAndroidSource(
+            configuration.jar,
+            request.operation,
+            signal,
+            retainFailedClose(configuration.jar),
+          ),
       );
-      const bridgeHash = await hashAndroidSource(
+      const bridgeHash = await this.#verifiedFileDigest(
         BRIDGE_SOURCE,
-        request.operation,
         signal,
-        retainFailedClose(BRIDGE_SOURCE),
+        () =>
+          hashAndroidSource(
+            BRIDGE_SOURCE,
+            request.operation,
+            signal,
+            retainFailedClose(BRIDGE_SOURCE),
+          ),
       );
+      const identity = jadxBridgeIdentity();
+      if (!identity.ok)
+        throw new AnalysisCapabilityUnavailableError(
+          "jadx",
+          request.operation,
+          `${identity.error} (${BRIDGE_SOURCE}); reinstall REA to restore the packaged JADX bridge.`,
+        );
+      const bridgeIdentity = identity.value;
       let targetHash: string;
       try {
-        targetHash = (
-          await hashStableFile(target.path, {
-            signal,
-            retainFailedClose: retainFailedClose(target.path),
-          })
-        ).sha256;
+        targetHash = await this.#verifiedFileDigest(
+          target.path,
+          signal,
+          async () =>
+            (
+              await hashStableFile(target.path, {
+                signal,
+                retainFailedClose: retainFailedClose(target.path),
+              })
+            ).sha256,
+        );
       } catch (cause: unknown) {
         if (signal.aborted) throw cause;
         if (cause instanceof RegularFileChangedError)
@@ -482,11 +597,11 @@ export class JadxProvider implements AndroidAnalysisPort {
         java: configuration.java,
         arguments: configuration.jvmArguments,
         options: [
-          this.environment.JAVA_TOOL_OPTIONS,
-          this.environment._JAVA_OPTIONS,
-          this.environment.JDK_JAVA_OPTIONS,
-          this.environment.PATH,
-          this.environment.JAVA_HOME,
+          environment.JAVA_TOOL_OPTIONS,
+          environment._JAVA_OPTIONS,
+          environment.JDK_JAVA_OPTIONS,
+          environment.PATH,
+          environment.JAVA_HOME,
         ],
       });
       if (this.#retained !== undefined && this.#retained.key !== key) {
@@ -497,7 +612,7 @@ export class JadxProvider implements AndroidAnalysisPort {
       if (retained === undefined) {
         await validateJadxConfiguration(
           configuration,
-          this.environment,
+          environment,
           request.operation,
           {
             resourceOwner: this.#prerequisiteOwner,
@@ -505,17 +620,21 @@ export class JadxProvider implements AndroidAnalysisPort {
             operationDeadline: { signal: timeout, timeoutMs: timeoutMs.value },
           },
         );
-        root = await createJadxWorkspaceRoot();
+        root = await createJadxWorkspaceRoot(this.host.platform);
         const workspaceSignal =
           root.failureSignal === undefined
             ? signal
             : AbortSignal.any([signal, root.failureSignal]);
+        const retainSnapshot = (path: string, owner: OwnedFileHandle): void => {
+          fileHandles.set(owner, path);
+        };
         const engine = await snapshotAndroidEngine(
           configuration.jar,
           jarHash,
           root.path,
           request.operation,
           workspaceSignal,
+          retainSnapshot,
         );
         const snapshot = await snapshotAndroidTarget(
           target.path,
@@ -523,6 +642,7 @@ export class JadxProvider implements AndroidAnalysisPort {
           root.path,
           request.operation,
           workspaceSignal,
+          retainSnapshot,
         );
         const bridge = join(root.path, "ReaJadxBridge.java");
         await copyFile(BRIDGE_SOURCE, bridge);
@@ -543,17 +663,21 @@ export class JadxProvider implements AndroidAnalysisPort {
         session = new JadxSession(
           {
             command: configuration.java,
+            expectedCommand: null,
             arguments: [
+              ...JADX_JVM_BASE_ARGUMENTS,
               ...configuration.jvmArguments,
               "--class-path",
               engine.path,
               bridge,
             ],
             cwd: root.path,
-            hostEnvironment: this.environment,
+            hostEnvironment: environment,
             signal: workspaceSignal,
           },
           this.launcher,
+          this.environment,
+          this.settings,
         );
         retained = {
           key,
@@ -562,6 +686,7 @@ export class JadxProvider implements AndroidAnalysisPort {
           snapshot,
           jarHash: engine.sha256,
           bridgeHash,
+          bridgeIdentity,
         };
       }
       root = retained.root;
@@ -578,8 +703,12 @@ export class JadxProvider implements AndroidAnalysisPort {
           snapshot,
           jarHash: retained.jarHash,
           bridgeHash: retained.bridgeHash,
+          bridgeIdentity: retained.bridgeIdentity,
           signal: activeSignal,
           timeoutMs: timeoutMs.value,
+          mapping: mapping.value,
+          resources: this.#prerequisites,
+          deadline: timeout,
         }),
       );
       throwIfJadxInterrupted(activeSignal);
@@ -591,26 +720,70 @@ export class JadxProvider implements AndroidAnalysisPort {
         request,
         timeout,
         timeoutMs: timeoutMs.value,
-        signal: options?.signal,
+        signal: options.signal,
         session,
       });
-      // Admission can fail before selecting an existing session for execution.
       root ??= this.#retained?.root;
       session ??= this.#retained?.session;
       this.#retained = undefined;
+      const admissionDescriptors = admissionDescriptorsOf(cause, fileHandles);
+      const admissionFailure = (): AnalysisError =>
+        admissionDescriptors === undefined
+          ? failure()
+          : admissionDescriptors.release.bind(failure());
       this.#pendingCleanup = {
         operation: request.operation,
         session,
         root,
         fileHandles,
         get previousError() {
-          return failure();
+          return admissionFailure();
         },
-        operationCause: cause,
-        reportedErrors: [],
+        admissionDescriptors,
+        release: new AnalysisCleanupRelease(),
       };
       const retired = await this.#retire();
-      return retired.ok ? err(failure()) : retired;
+      return retired.ok ? err(admissionFailure()) : retired;
     }
+  }
+
+  async #verifiedFileDigest(
+    path: string,
+    signal: AbortSignal,
+    computeHash: () => Promise<string>,
+  ): Promise<string> {
+    const before = await lstat(path, { bigint: true }).catch(() => undefined);
+    const cached = this.#verifiedDigests.get(path);
+    if (
+      cached !== undefined &&
+      before !== undefined &&
+      isRegularNonSymlinkFile(before) &&
+      sameFileStatStamp(cached.stamp, before)
+    ) {
+      throwIfJadxInterrupted(signal);
+      return cached.sha256;
+    }
+    const sha256 = await computeHash();
+    if (before !== undefined && isRegularNonSymlinkFile(before)) {
+      const after = await lstat(path, { bigint: true }).catch(() => undefined);
+      if (
+        after !== undefined &&
+        isRegularNonSymlinkFile(after) &&
+        sameFileStatStamp(before, after)
+      ) {
+        if (
+          !this.#verifiedDigests.has(path) &&
+          this.#verifiedDigests.size >= MAX_VERIFIED_DIGEST_ENTRIES
+        ) {
+          const oldest = this.#verifiedDigests.keys().next().value;
+          if (oldest !== undefined) this.#verifiedDigests.delete(oldest);
+        }
+        this.#verifiedDigests.set(path, {
+          stamp: fileStatStamp(after),
+          sha256,
+        });
+      }
+    }
+    return sha256;
   }
 }

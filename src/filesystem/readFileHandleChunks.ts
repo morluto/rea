@@ -1,7 +1,8 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 
-/** Cancellation observed by the descriptor read, retaining the caller's exact reason. */
 export class FileReadCancelled extends Error {
   constructor(readonly reason: unknown) {
     super("File read cancelled", { cause: reason });
@@ -16,7 +17,6 @@ export interface FileHandleChunkOptions {
   readonly cancellationFailure?: (reason: unknown) => Error;
 }
 
-/** Physical descriptor coverage is separate from delivery of buffered stream bytes. */
 export type FileHandleReadCoverage =
   | { readonly kind: "incomplete"; readonly bytes: bigint }
   | {
@@ -29,7 +29,6 @@ export type FileHandleChunkStream = Readable & {
   readCoverage(): FileHandleReadCoverage;
 };
 
-/** Stream positional reads while leaving descriptor cleanup to its owner. */
 export const readFileHandleChunks = (
   handle: Pick<FileHandle, "read">,
   options: FileHandleChunkOptions = {},
@@ -43,7 +42,7 @@ export const readFileHandleChunks = (
     (end !== undefined && end < start)
   )
     throw new RangeError("Invalid file read range");
-  let readPending = false;
+  let readState: "idle" | "pending" | "failed" = "idle";
   let totalBytes = 0n;
   let coverage:
     | Extract<FileHandleReadCoverage, { kind: "complete" }>
@@ -52,7 +51,7 @@ export const readFileHandleChunks = (
     options.cancellationFailure?.(options.signal?.reason) ??
     new FileReadCancelled(options.signal?.reason);
   const assertActive = (): void => {
-    if (options.signal?.aborted) throw cancellationFailure();
+    if (isAborted(options.signal)) throw cancellationFailure();
   };
   const source = Readable.from(
     (async function* () {
@@ -65,12 +64,14 @@ export const readFileHandleChunks = (
             ? 64 * 1024
             : Number(remaining),
         );
-        readPending = true;
+        readState = "pending";
         let bytesRead: number;
         try {
           ({ bytesRead } = await handle.read(chunk, 0, chunk.length, position));
-        } finally {
-          readPending = false;
+          readState = "idle";
+        } catch (cause: unknown) {
+          readState = "failed";
+          throw cause;
         }
         totalBytes += BigInt(bytesRead);
         if (bytesRead === 0)
@@ -88,7 +89,13 @@ export const readFileHandleChunks = (
         assertActive();
         if (bytesRead === 0) return;
         position += BigInt(bytesRead);
-        yield chunk.subarray(0, bytesRead);
+        if (bytesRead <= chunk.length / 2) {
+          const compact = Buffer.allocUnsafeSlow(bytesRead);
+          chunk.copy(compact, 0, 0, bytesRead);
+          yield compact;
+        } else {
+          yield chunk.subarray(0, bytesRead);
+        }
       }
     })(),
     {
@@ -96,16 +103,15 @@ export const readFileHandleChunks = (
     },
   );
   const onAbort = (): void => {
-    // A native descriptor read cannot be interrupted. Its rejection remains
-    // primary; a fulfilled read observes cancellation before yielding bytes.
-    if (!readPending && !source.destroyed)
+    if (readState === "idle" && !source.destroyed)
       source.destroy(cancellationFailure());
   };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () =>
-    options.signal?.removeEventListener("abort", onAbort),
-  );
-  if (options.signal?.aborted) onAbort();
+  const signal = options.signal;
+  if (isAborted(signal)) onAbort();
+  else if (signal !== undefined) {
+    const subscription = addAbortListener(signal, onAbort);
+    source.once("close", () => subscription[Symbol.dispose]());
+  }
   return Object.assign(source, {
     readCoverage: (): FileHandleReadCoverage =>
       coverage ?? Object.freeze({ kind: "incomplete", bytes: totalBytes }),

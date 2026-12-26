@@ -4,8 +4,6 @@ import type {
   Il2cppMetadataRowCounts,
 } from "./Il2cppMetadataFile.js";
 
-// Minimum serialized row shapes; actual integer widths and the report envelope
-// are checked exactly after decoding. This lower bound never refuses a fitting report.
 const emptyRows = {
   images: { name: "", type_start: 0, type_count: 0 },
   types: {
@@ -25,14 +23,21 @@ const emptyRows = {
   string_literals: { value: "", value_base64: null },
 };
 
-/** Per-snapshot admission, before text expansion and each retained fact. */
+export const IL2CPP_GENERIC_INSTANCE_MINIMUM_BYTES = JSON.stringify({
+  state: "unknown",
+  address: null,
+  rva: null,
+  method_spec: 0,
+  method: 0,
+  name: null,
+}).length;
+
 export const createIl2cppMetadataAdmission = (
   limit: number,
   exceed: () => never,
   linked = false,
 ): Required<Il2cppMetadataReadOptions> => {
   let used = 0;
-  // Keys/decoded names/literal spans are immutable within this one decoder run.
   const lengths = new Map<string, number>();
   const text = (value: string): number => {
     const cached = lengths.get(value);

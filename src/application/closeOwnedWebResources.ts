@@ -1,8 +1,9 @@
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { providerCleanupErrorFromCloseRejections } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Attempt every web workflow cleanup owner and report all failures. */
 export const closeOwnedWebResources = async (
   close: readonly ((() => Promise<void>) | undefined)[],
   message: string,
@@ -21,18 +22,22 @@ export const closeOwnedWebResources = async (
     throw new ProviderCleanupError(
       "web-workflow",
       [],
-      { reason: failure instanceof Error ? failure.message : String(failure) },
+      { reason: errorMessage(failure) },
       { cause: failure, operation: "close_web_workflow" },
     );
   }
   if (failures.length > 1) {
     const normalized = failures.map((cause) => ({
       cause,
+      cleanupOwner:
+        cause instanceof AnalysisError &&
+        (cause.cleanupIncomplete || cause.hasCleanupOwner)
+          ? cause
+          : undefined,
       projection:
         cause instanceof AnalysisError
           ? projectAnalysisError(cause)
           : undefined,
-      resources: cause instanceof AnalysisError ? cause.cleanupResources : [],
     }));
     const recoveryActions = [
       ...new Set(
@@ -41,23 +46,20 @@ export const closeOwnedWebResources = async (
         ),
       ),
     ];
-    throw new ProviderCleanupError(
+    throw providerCleanupErrorFromCloseRejections(
       "web-workflow",
-      [...new Set(normalized.flatMap(({ resources }) => resources))],
+      normalized,
       {
         failures: normalized.map(
           ({ cause, projection }) =>
             projection ?? {
-              message: cause instanceof Error ? cause.message : String(cause),
+              message: errorMessage(cause),
             },
         ),
       },
       {
-        cause: new AggregateError(
-          normalized.map(({ cause }) => cause),
-          message,
-        ),
         operation: "close_web_workflow",
+        message,
         ...(recoveryActions.length === 0
           ? {}
           : { remediationAction: recoveryActions.join("; ") }),

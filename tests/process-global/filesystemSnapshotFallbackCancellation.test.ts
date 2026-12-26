@@ -14,8 +14,6 @@ const observation = vi.hoisted(() => ({
   handles: [] as FileHandle[],
 }));
 
-// Force the capability fallback while keeping actual filesystem IO. These
-// cases establish cancellation semantics, not native Windows compatibility.
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs")>();
   return {
@@ -54,7 +52,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-import { parseProcessScenario } from "../../src/domain/process/processScenario.js";
+import { processScenarioSchema } from "../../src/domain/process/processScenario.js";
 import {
   hashFile,
   snapshotRoots,
@@ -87,14 +85,12 @@ it.each(["hash", "snapshot"] as const)(
     observation.path = path;
     observation.controller = controller;
     observation.reason = reason;
-    // The final fallback inspection is the named lookup after the opened
-    // descriptor was inspected. Admission may perform other named lookups.
     observation.cancelAfterDescriptorInspection = true;
     const result =
       operation === "hash"
         ? hashFile(path, expected, 1_000, controller.signal)
         : snapshotRoots(
-            parseProcessScenario({
+            processScenarioSchema.parse({
               executable: process.execPath,
               working_directory: directory,
               filesystem_observation_paths: [path],
@@ -112,7 +108,14 @@ it.each(["hash", "snapshot"] as const)(
       const read = failure as ProcessCaptureReadFailure;
       expect(read.cause).toBe(reason);
       expect(read.userCategory).toBe("cancelled");
-      expect(read.outcome).toMatchObject({ kind: "failed", cause: reason });
+      expect(read.outcome).toMatchObject({
+        kind: "failed",
+        cause: {
+          _tag: "ProcessCaptureError",
+          reason: "cancelled",
+          cause: reason,
+        },
+      });
       expect(read.cleanupLeases).toEqual([]);
       expect(read.cleanupIncomplete).toBe(false);
     } else {

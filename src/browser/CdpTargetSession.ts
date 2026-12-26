@@ -1,9 +1,24 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import {
+  CDP_DISCOVERY_RESPONSE_TIMEOUT_MS,
+  DEFAULT_CDP_COMMAND_TIMEOUT_MS,
+} from "../domain/browserDeadline.js";
 import type { BrowserObservationEndpoint } from "../domain/browserObservation.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
-import { BrowserObservationError } from "../domain/browserObservationError.js";
+import {
+  AnalysisCancelledError,
+  isAborted,
+  OwnerCancellation,
+} from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
+import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpConnection } from "./CdpConnection.js";
+import type { CdpDomainDisableCommand } from "./protocol/CdpCommands.js";
+import {
+  observedFrameUrl,
+  type CdpFrameTree,
+} from "./protocol/CdpFrameTree.js";
 import {
   CdpTargetSessionOwner,
   bindCdpTransportCleanup,
@@ -17,99 +32,254 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 
-/** One CDP connection scoped either by a flat browser session or page socket. */
 export interface CdpTargetSession {
   readonly connection: CdpConnection;
   readonly sessionId: string | undefined;
+  readonly domainCleanup: ReadonlySet<CdpDomainDisableCommand>;
 }
 
-/** Discovery for one caller-selected endpoint and the browser socket that read it. */
+const createCdpTargetSession = (
+  connection: CdpConnection,
+  sessionId: string | undefined,
+): CdpTargetSession => ({
+  connection,
+  sessionId,
+  domainCleanup: connection.trackTargetDomains(sessionId),
+});
+
+export interface CdpDocumentIdentity {
+  readonly frameId: string;
+  readonly loaderId?: string | undefined;
+  readonly url?: string | undefined;
+}
+
+export type CdpDocumentComparison =
+  | "same"
+  | "same_document_navigation"
+  | "changed"
+  | "unknown";
+
+const knownLoader = (loaderId: string | undefined): string | undefined =>
+  loaderId === "" ? undefined : loaderId;
+
+export const compareCdpDocuments = (
+  selected: CdpDocumentIdentity,
+  observed: CdpDocumentIdentity,
+): CdpDocumentComparison => {
+  if (selected.frameId !== observed.frameId) return "changed";
+  const before = knownLoader(selected.loaderId);
+  const after = knownLoader(observed.loaderId);
+  if (before === undefined || after === undefined) return "unknown";
+  if (before !== after) return "changed";
+  return selected.url === observed.url ? "same" : "same_document_navigation";
+};
+
+export const cdpRootDocument = (
+  tree: CdpFrameTree,
+): CdpDocumentIdentity | undefined => {
+  const { frameId, identityIssue, parentRelation, loaderId, loaderIssue } =
+    tree.root.facts;
+  if (
+    frameId === null ||
+    identityIssue !== null ||
+    parentRelation !== "root" ||
+    loaderIssue !== null
+  )
+    return undefined;
+  return { frameId, loaderId, url: observedFrameUrl(tree.root.url) };
+};
+
+export const unverifiedDocumentLimitation = (
+  selected: CdpDocumentIdentity,
+): string =>
+  `The ${knownLoader(selected.loaderId) === undefined ? "initial" : "final"} document loader identity was unavailable, so document stability could not be verified. Retry after the page finishes loading.`;
+
+export class CdpDocumentTracker {
+  readonly selected: CdpDocumentIdentity;
+  #current: CdpDocumentIdentity;
+  #changed = false;
+  #unknown = false;
+
+  constructor(selected: CdpDocumentIdentity) {
+    this.selected = selected;
+    this.#current = selected;
+  }
+
+  get current(): CdpDocumentIdentity {
+    return this.#current;
+  }
+
+  get changed(): boolean {
+    return this.#changed;
+  }
+
+  get unknown(): boolean {
+    return this.#unknown;
+  }
+
+  observe(observed: CdpDocumentIdentity): CdpDocumentComparison {
+    const comparison = compareCdpDocuments(this.#current, observed);
+    if (comparison === "changed") this.#changed = true;
+    if (comparison === "unknown") this.#unknown = true;
+    this.#current = {
+      ...observed,
+      loaderId:
+        knownLoader(observed.loaderId) ??
+        (comparison === "changed" ? undefined : this.#current.loaderId),
+    };
+    return comparison;
+  }
+}
+
 export interface CdpOpenedEndpoint {
   readonly discovery: CdpEndpointDiscovery;
-  /**
-   * Browser socket kept for the target session, because a browser may ask
-   * the user to approve each socket. HTTP discovery opens no socket.
-   */
   readonly connection: CdpConnection | undefined;
+  readonly reusableBrowserSocket?: boolean;
 }
 
-/**
- * Discover one passive browser endpoint through its selected transport. A
- * browser socket's handshake and discovery share one discovery deadline.
- */
+interface CdpEndpointOptions {
+  readonly signal?: AbortSignal | undefined;
+  readonly discoveryTimeoutMs?: number;
+  readonly commandTimeoutMs?: number;
+  readonly owner?: CdpTargetSessionOwner;
+  readonly reuseBrowserSocket?: boolean;
+}
+
 export const openCdpEndpoint = async (
   endpoint: BrowserObservationEndpoint,
   operation: BrowserObservationOperation,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  owner?: CdpTargetSessionOwner,
+  {
+    signal,
+    discoveryTimeoutMs = CDP_DISCOVERY_RESPONSE_TIMEOUT_MS,
+    commandTimeoutMs,
+    owner,
+    reuseBrowserSocket: requestReuse,
+  }: CdpEndpointOptions = {},
 ): Promise<CdpOpenedEndpoint> => {
   if (endpoint.transport === "http_discovery")
     return {
-      discovery: await discoverCdpEndpoint(endpoint.url, operation, signal),
+      discovery: await discoverCdpEndpoint(
+        endpoint.url,
+        operation,
+        signal,
+        discoveryTimeoutMs,
+      ),
       connection: undefined,
     };
+  const reuseBrowserSocket = owner !== undefined && requestReuse === true;
+  const discoveryGuardTimeoutMs = Math.min(
+    MAX_NODE_TIMER_DELAY_MS,
+    discoveryTimeoutMs + 1_000,
+  );
+  const discoveryLimits = {
+    commandTimeoutMs: discoveryGuardTimeoutMs,
+    handshakeTimeoutMs: discoveryGuardTimeoutMs,
+  };
   return await withCdpDiscoveryDeadline(
     operation,
     signal,
     async (deadlineSignal) => {
-      const connection =
-        owner === undefined
-          ? await CdpConnection.connect(endpoint.url, operation, deadlineSignal)
-          : await owner.connect(
-              endpoint.url,
-              operation,
-              { signal: deadlineSignal },
-              "browser-endpoint",
-            );
-      try {
-        return {
-          discovery: await discoverCdpBrowserSocket(
-            connection,
+      const acquired = reuseBrowserSocket
+        ? await owner.acquireBrowserSocket(
             endpoint.url,
             operation,
-            deadlineSignal,
-          ),
-          connection,
+            { signal: deadlineSignal },
+            discoveryLimits,
+          )
+        : {
+            connection:
+              owner === undefined
+                ? await CdpConnection.connect(
+                    endpoint.url,
+                    operation,
+                    deadlineSignal,
+                    discoveryLimits,
+                  )
+                : await owner.connect(
+                    endpoint.url,
+                    operation,
+                    { signal: deadlineSignal },
+                    "browser-endpoint",
+                    discoveryLimits,
+                  ),
+            reused: false,
+          };
+      try {
+        const discovery = await discoverCdpBrowserSocket(
+          acquired.connection,
+          endpoint.url,
+          operation,
+          deadlineSignal,
+        );
+        const selectedTimeout =
+          commandTimeoutMs ?? DEFAULT_CDP_COMMAND_TIMEOUT_MS;
+        if (reuseBrowserSocket) {
+          owner.admitBrowserSocket(endpoint.url, acquired.connection);
+          return {
+            discovery,
+            connection: acquired.connection.withOperation(
+              operation,
+              selectedTimeout,
+            ),
+            reusableBrowserSocket: true,
+          };
+        }
+        acquired.connection.selectCommandTimeout(selectedTimeout);
+        return {
+          discovery,
+          connection: acquired.connection,
         };
       } catch (cause: unknown) {
-        if (owner === undefined) {
-          await connection.close();
-          throw cause;
-        }
-        try {
-          await owner.finish(connection);
-        } catch (cleanupCause: unknown) {
-          throw combineOpenFailure(cause, cleanupCause, operation);
-        }
-        throw cause;
+        const releaseLeaseOnly =
+          reuseBrowserSocket &&
+          isAborted(deadlineSignal) &&
+          cause instanceof AnalysisCancelledError &&
+          acquired.connection.isReusable();
+        return await failCdpOpenAfterCleanup(
+          acquired.connection,
+          cause,
+          operation,
+          owner,
+          reuseBrowserSocket
+            ? releaseLeaseOnly
+              ? "release"
+              : "evict"
+            : "finish",
+        );
       }
     },
-    timeoutMs,
+    discoveryTimeoutMs,
   );
 };
 
-/** Open one authorized target through its supported browser or page transport. */
 export const openCdpTargetSession = async (
-  discovery: CdpEndpointDiscovery,
+  endpoint: CdpOpenedEndpoint,
   target: CdpEndpointTarget,
   operation: BrowserObservationOperation,
-  signal?: AbortSignal,
-  limits?: { readonly maxPayloadBytes: number },
-  owner?: CdpTargetSessionOwner,
+  {
+    signal,
+    owner,
+    ...limits
+  }: {
+    readonly signal: AbortSignal | undefined;
+    readonly owner: CdpTargetSessionOwner;
+    readonly commandTimeoutMs: number;
+    readonly maxPayloadBytes?: number;
+  },
 ): Promise<CdpTargetSession> => {
-  const webSocket = cdpTargetWebSocket(discovery, target, operation);
-  const connection =
-    owner === undefined
-      ? await CdpConnection.connect(webSocket.url, operation, signal, limits)
-      : await owner.connect(
-          webSocket.url,
-          operation,
-          signal === undefined ? {} : { signal },
-          target.id,
-          limits,
-        );
-  if (webSocket.scope === "page") return { connection, sessionId: undefined };
+  const borrowed = endpoint.connection;
+  if (borrowed !== undefined)
+    return attachCdpTargetSession(borrowed, target, operation, signal, owner);
+  const webSocket = cdpTargetWebSocket(endpoint.discovery, target, operation);
+  const connection = await owner.connect(
+    webSocket.url,
+    operation,
+    signal === undefined ? {} : { signal },
+    target.id,
+    limits,
+  );
+  if (webSocket.scope === "page")
+    return createCdpTargetSession(connection, undefined);
   try {
     return await attachCdpTargetSession(
       connection,
@@ -119,17 +289,10 @@ export const openCdpTargetSession = async (
       owner,
     );
   } catch (cause: unknown) {
-    if (owner === undefined) throw cause;
-    try {
-      await owner.finish(connection);
-    } catch (cleanupCause: unknown) {
-      throw combineOpenFailure(cause, cleanupCause, operation);
-    }
-    throw cause;
+    return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
   }
 };
 
-/** Attach one target through an open browser socket, which the session then owns. */
 export const attachCdpTargetSession = async (
   connection: CdpConnection,
   target: CdpEndpointTarget,
@@ -138,20 +301,38 @@ export const attachCdpTargetSession = async (
   owner?: CdpTargetSessionOwner,
 ): Promise<CdpTargetSession> => {
   try {
-    const attached = await connection.send(
+    const { sessionId } = await connection.send(
       "Target.attachToTarget",
       { targetId: target.id, flatten: true },
       undefined,
       signal,
     );
-    return { connection, sessionId: attachedSessionId(attached, operation) };
+    return createCdpTargetSession(connection, sessionId);
   } catch (cause: unknown) {
-    if (owner === undefined) {
-      await connection.close();
-      throw cause;
-    }
+    if (owner === undefined)
+      return await failCdpOpenAfterCleanup(connection, cause, operation);
     throw cause;
   }
+};
+
+export const failCdpOpenAfterCleanup = async (
+  connection: CdpConnection,
+  primary: unknown,
+  operation: BrowserObservationOperation,
+  owner?: CdpTargetSessionOwner,
+  ownerDisposition: "finish" | "evict" | "release" = "finish",
+): Promise<never> => {
+  try {
+    if (owner === undefined) await connection.close();
+    else if (ownerDisposition === "release")
+      await owner.releaseBrowserSocket(connection);
+    else if (ownerDisposition === "evict")
+      await owner.evictBrowserSocket(connection);
+    else await owner.finish(connection);
+  } catch (cleanup: unknown) {
+    throw combineOpenFailure(primary, cleanup, operation);
+  }
+  throw primary;
 };
 
 const combineOpenFailure = (
@@ -170,82 +351,70 @@ const combineOpenFailure = (
         { cause: primary },
       );
 
-/** Disable enabled domains, detach browser sessions, and close REA's socket. */
 export const closeCdpTargetSession = async (
   targetSession: CdpTargetSession,
-  enabledDomains: readonly string[],
   signal?: AbortSignal,
   owner?: CdpTargetSessionOwner,
+  reuseBrowserSocket = false,
 ): Promise<void> => {
   if (owner !== undefined) {
-    await owner.finish(targetSession.connection, () =>
-      cleanupCdpTargetCommands(targetSession, enabledDomains, signal),
-    );
+    if (reuseBrowserSocket) {
+      await owner.releaseBrowserSocket(targetSession.connection, () =>
+        cleanupCdpTargetCommands(targetSession, signal),
+      );
+      return;
+    }
+    await owner.finish(targetSession.connection, async () => {
+      await cleanupCdpTargetCommands(targetSession, signal);
+    });
     return;
   }
-  await cleanupCdpTargetCommands(targetSession, enabledDomains, signal);
+  await cleanupCdpTargetCommands(targetSession, signal);
   await targetSession.connection.close();
 };
 
 const cleanupCdpTargetCommands = async (
   targetSession: CdpTargetSession,
-  enabledDomains: readonly string[],
   signal?: AbortSignal,
-): Promise<void> => {
+): Promise<boolean> => {
   const { connection, sessionId } = targetSession;
   const cleanup = new AbortController();
   const domainSignal =
     signal === undefined
       ? cleanup.signal
       : AbortSignal.any([cleanup.signal, signal]);
-  const timeout = setTimeout(() => cleanup.abort(), 1_000);
+  const timeout = setTimeout(
+    () => cleanup.abort(OwnerCancellation.deadlineElapsed),
+    1_000,
+  );
   timeout.unref();
   try {
-    if (signal?.aborted !== true) {
-      for (const domain of enabledDomains) {
-        if (domainSignal.aborted) break;
+    if (!isAborted(signal)) {
+      for (const command of [...targetSession.domainCleanup].reverse()) {
+        if (isAborted(domainSignal)) break;
         try {
-          await connection.send(
-            `${domain}.disable`,
-            {},
-            sessionId,
-            domainSignal,
-          );
+          await connection.send(command, {}, sessionId, domainSignal);
         } catch {
-          // Best-effort domain cleanup; transport close is the definitive boundary.
+          // Best-effort domain cleanup; session detachment or transport close follows.
         }
       }
     }
-    // Cancellation skips optional domain shutdown but still releases the
-    // attached session using its independent, bounded cleanup signal.
-    if (!cleanup.signal.aborted && sessionId !== undefined)
-      try {
-        await connection.send(
-          "Target.detachFromTarget",
-          { sessionId },
-          undefined,
-          cleanup.signal,
-        );
-      } catch {
-        // Best-effort detach; transport close is the definitive boundary.
-      }
+    if (sessionId === undefined) return true;
+    if (isAborted(cleanup.signal)) return false;
+    try {
+      await connection.send(
+        "Target.detachFromTarget",
+        { sessionId },
+        undefined,
+        cleanup.signal,
+      );
+      return true;
+    } catch (cause: unknown) {
+      if (isCdpSessionGoneRejection(cause)) return true;
+      return false;
+    }
   } finally {
     clearTimeout(timeout);
-    cleanup.abort();
+    cleanup.abort(OwnerCancellation.noLongerNeeded);
   }
-};
-
-const attachedSessionId = (
-  value: unknown,
-  operation: BrowserObservationOperation,
-): string => {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("sessionId" in value) ||
-    typeof value.sessionId !== "string" ||
-    value.sessionId.length === 0
-  )
-    throw new BrowserObservationError(operation, "protocol_error");
-  return value.sessionId;
 };

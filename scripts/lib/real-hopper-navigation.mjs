@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Verify native cursor readback and reject unrepresentable text before mutations. */
 export async function verifyHopperNavigationAndText(call, invalid, address) {
   const cursor = await call("current_address");
   const procedures = await call("list_procedures");
@@ -72,7 +71,10 @@ async function verifyNavigation(
     assert.ok(local.description.includes(local.stack_displacement));
     assert.doesNotMatch(local.description, /object at 0x/u);
   }
-  const dossier = await call("analyze_function", { procedure: address });
+  const dossier = await call("analyze_function", {
+    procedure: address,
+    detail: "complete",
+  });
   assert.deepEqual(dossier.procedure.locals, info.locals);
   assert.equal(dossier.procedure.classification, null);
   assert.equal(dossier.procedure.body.available, false);
@@ -91,10 +93,6 @@ async function verifyNavigation(
   );
   assert.equal(coordinates[0], address);
   assert.ok(coordinates[1], "fixture omitted a second instruction");
-  // The host toolchain controls the prologue encoding: without endbr64-style
-  // padding the first instruction is one byte, so address + 1 is itself an
-  // instruction boundary. Probe from inside the first multi-byte instruction
-  // so the interior coordinate is never an analyzed-object boundary.
   let anchor = 0;
   while (anchor + 1 < coordinates.length) {
     if (BigInt(coordinates[anchor + 1]) - BigInt(coordinates[anchor]) > 1n)

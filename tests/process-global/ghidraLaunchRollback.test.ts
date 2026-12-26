@@ -1,3 +1,4 @@
+import { createTestArtifactResourceScope } from "../fixtures/artifactResourceScope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const fault = vi.hoisted(() => ({
   failure: new Error("controlled manifest failure"),
   failManifest: true,
+  beforeManifestError: undefined as undefined | (() => Promise<void>),
 }));
 vi.mock("write-file-atomic", async (importOriginal) => {
   const actual = await importOriginal<{
@@ -17,8 +19,10 @@ vi.mock("write-file-atomic", async (importOriginal) => {
         fault.failManifest &&
         typeof args[0] === "string" &&
         args[0].endsWith("/ownership.json")
-      )
+      ) {
+        await fault.beforeManifestError?.();
         throw fault.failure;
+      }
       return actual.default(...args);
     },
   };
@@ -41,6 +45,7 @@ import {
   type ProcessCleanupFailure,
 } from "../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { phaseArrival, phaseGate } from "../support/lifecycleHarness.js";
 import { ghidraFixturePath } from "../boundary/providers/ghidra/ghidraClient.fixture.js";
 
 const owners: SpawnedOwnedProviderProcess[] = [];
@@ -49,6 +54,7 @@ let denyCleanup = true;
 beforeEach(() => {
   denyCleanup = true;
   fault.failManifest = true;
+  fault.beforeManifestError = undefined;
 });
 afterEach(async () => {
   denyCleanup = false;
@@ -115,22 +121,48 @@ const fixture = async (
   return { launcher, session };
 };
 
-it
-  .skipIf(process.platform === "win32")
-  .each([undefined, new Error("rollback rejected")] as const)(
-  "retains the process owner after rollback rejects with %s",
-  async (rejection) => {
-    const { launcher, session } = await fixture(async () => {
-      throw rejection;
+it.skipIf(process.platform === "win32").each([
+  { completion: "undefined rejection", rejection: undefined, cancel: false },
+  {
+    completion: "error rejection",
+    rejection: new Error("rollback rejected"),
+    cancel: false,
+  },
+  {
+    completion: "synchronous throw during cancellation",
+    rejection: undefined,
+    cancel: true,
+  },
+])(
+  "retains the process and primary failure after $completion",
+  async ({ rejection, cancel }) => {
+    const controller = new AbortController();
+    const { launcher, session } = await fixture(() => {
+      if (cancel) {
+        controller.abort(null);
+        throw rejection;
+      }
+      return Promise.reject(rejection);
     });
-    const result = await launcher.launch(session);
-    expect(result.ok).toBe(false);
+    const result = await launcher.launch(session, {
+      resourceScope: createTestArtifactResourceScope(),
+      signal: controller.signal,
+    });
     if (result.ok || !(result.error instanceof GhidraLaunchError))
       throw new Error("Expected launch failure");
-    expect(result.error.partialLaunch).toBeDefined();
-    expect(result.error).toMatchObject({
-      rollbackFailure: { kind: "rejected", cause: rejection },
+    expect(controller.signal.aborted).toBe(cancel);
+    expect(result.error.rollbackFailure).toEqual({
+      kind: "rejected",
+      cause: rejection,
     });
+    const aggregate = result.error.cause;
+    if (
+      !(aggregate instanceof AggregateError) ||
+      !(aggregate.cause instanceof GhidraLaunchError)
+    )
+      throw new Error("Expected launch and rollback failures");
+    expect(aggregate.errors).toEqual([aggregate.cause, rejection]);
+    expect(aggregate.cause.cause).toBe(fault.failure);
     expect(owners[0]?.process.exitCode).toBeNull();
     denyCleanup = false;
     expect(await result.error.partialLaunch?.cleanup?.()).toMatchObject({
@@ -143,7 +175,9 @@ it.skipIf(process.platform === "win32")(
   "retains structured mixed-member rollback evidence through session projection",
   async () => {
     const { launcher, session } = await fixture(async () => incomplete);
-    const result = await launcher.launch(session);
+    const result = await launcher.launch(session, {
+      resourceScope: createTestArtifactResourceScope(),
+    });
     if (result.ok || !(result.error instanceof GhidraLaunchError))
       throw new Error("Expected launch failure");
     expect(result.error.partialLaunch).toBeDefined();
@@ -167,11 +201,16 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "client adopts a rejected rollback owner and retries before removing its runtime",
-  async () => {
+it
+  .skipIf(process.platform === "win32")
+  .each(["rejection", "late cancellation"] as const)(
+  "client retains the failed runtime until retry after rollback %s",
+  async (scenario) => {
+    const controller = new AbortController();
     const { launcher } = await fixture(async () => {
-      throw undefined;
+      if (scenario === "rejection") throw undefined;
+      controller.abort(null);
+      return incomplete;
     });
     const target = await readFile(ghidraFixturePath);
     let runtimeRoot: string | undefined;
@@ -189,52 +228,38 @@ it.skipIf(process.platform === "win32")(
       startupTimeoutMs: 5000,
     });
     clients.push(client);
-    const result = await client.start();
-    expect(result).toMatchObject({
-      ok: false,
-      error: { kind: "start", cleanupFailure: { cleanupIncomplete: true } },
-    });
+    const result = await client.start(controller.signal);
     if (result.ok) throw new Error("Expected failed startup");
-    expect(owners[0]?.process.exitCode).toBeNull();
-    if (runtimeRoot === undefined)
-      throw new Error("Expected admitted runtime root");
+    expect(controller.signal.aborted).toBe(scenario === "late cancellation");
+    expect(result.error).toMatchObject({
+      kind: "start",
+      cleanupFailure: { cleanupIncomplete: true },
+    });
+    const failure = result.error.cause;
+    const aggregate =
+      failure instanceof GhidraLaunchError ? failure.cause : undefined;
+    if (
+      !(aggregate instanceof AggregateError) ||
+      !(aggregate.cause instanceof GhidraLaunchError)
+    )
+      throw new Error("Expected the original launch failure");
+    expect(aggregate.cause.cause).toBe(fault.failure);
+    expect(result.error.diagnostics).toMatchObject({
+      failure_cause: {
+        cause: { cause: { cause: { message: fault.failure.message } } },
+      },
+    });
+    const owned = owners[0]?.process;
+    if (owned === undefined || runtimeRoot === undefined)
+      throw new Error("Expected an admitted process and runtime root");
+    expect(owned.exitCode).toBeNull();
+    expect(owned.signalCode).toBeNull();
     await expect(access(runtimeRoot)).resolves.toBeUndefined();
     denyCleanup = false;
     expect(await client.close()).toMatchObject({ ok: true });
+    expect(owned.exitCode !== null || owned.signalCode !== null).toBe(true);
     expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
     await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "retains synchronous rollback rejection and the earlier failure during cancellation",
-  async () => {
-    const controller = new AbortController();
-    const { launcher, session } = await fixture(() => {
-      controller.abort(null);
-      throw undefined;
-    });
-    const result = await launcher.launch(session, {
-      signal: controller.signal,
-    });
-    if (result.ok || !(result.error instanceof GhidraLaunchError))
-      throw new Error("Expected launch failure");
-    expect(result.error.rollbackFailure).toEqual({
-      kind: "rejected",
-      cause: undefined,
-    });
-    expect(result.error.cause).toBeInstanceOf(AggregateError);
-    if (!(result.error.cause instanceof AggregateError))
-      throw new Error("Expected composite failure");
-    expect(result.error.cause.errors[0]).toMatchObject({
-      cause: fault.failure,
-    });
-    expect(result.error.cause.errors[1]).toBeUndefined();
-    expect(result.error.partialLaunch).toBeDefined();
-    denyCleanup = false;
-    expect(await result.error.partialLaunch?.cleanup?.()).toMatchObject({
-      cleaned: true,
-    });
   },
 );
 
@@ -324,6 +349,7 @@ it.skipIf(process.platform === "win32").each([null, "stop after spawn"])(
       () => controller.abort(reason),
     );
     const result = await launcher.launch(session, {
+      resourceScope: createTestArtifactResourceScope(),
       signal: controller.signal,
     });
     if (result.ok || !(result.error instanceof GhidraLaunchError))
@@ -372,5 +398,262 @@ it.skipIf(process.platform === "win32")(
     denyCleanup = false;
     expect(await client.close()).toMatchObject({ ok: true });
     expect(result.error.cleanupFailure?.cleanupIncomplete).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps the log coordinates of a started launch whose rollback succeeded",
+  async () => {
+    denyCleanup = false;
+    const { launcher, session } = await fixture(async () => incomplete);
+    const result = await launcher.launch(session, {
+      resourceScope: createTestArtifactResourceScope(),
+    });
+    if (result.ok || !(result.error instanceof GhidraLaunchError))
+      throw new Error("Expected launch failure");
+    expect(result.error.partialLaunch).toBeUndefined();
+    expect(result.error.logPaths).toEqual({
+      ghidraLogPath: join(session.runtimeRoot, "ghidra.log"),
+      scriptLogPath: join(session.runtimeRoot, "script.log"),
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32").each([
+  { scenario: "ownership write failure", failOwnership: true },
+  { scenario: "post-spawn cancellation", failOwnership: false },
+])(
+  "exports stdout and stderr when POSIX rollback completes after $scenario",
+  async ({ failOwnership }) => {
+    denyCleanup = false;
+    fault.failManifest = failOwnership;
+    const controller = new AbortController();
+    const diagnosticsDir = await createTestTempDirectory(
+      "rea-launch-rollback-diagnostics-",
+    );
+    const root = await createTestTempDirectory("rea-launch-rollback-");
+    const readyPath = join(root, "child-ready");
+    let sessionToken = "";
+    let launchResult:
+      | Awaited<ReturnType<GhidraHeadlessLauncher["launch"]>>
+      | undefined;
+    const launcher = new GhidraHeadlessLauncher({
+      configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+      environment: {},
+      platform: process.platform,
+      analyzeHeadlessPath: join(root, "support", "analyzeHeadless"),
+      javaHome: join(root, "jdk"),
+      bridgeScriptPath: join(root, "ReaGhidraBridge.java"),
+      javaLaunch: async () => ({
+        command: process.execPath,
+        arguments: [
+          "-e",
+          [
+            "const fs = require('node:fs');",
+            "fs.writeSync(1, 'startup:' + process.env.TEST_TOKEN + '\\n');",
+            "fs.writeSync(2, 'startup-err:' + process.env.TEST_TOKEN + '\\n');",
+            "fs.writeFileSync(process.env.READY_FILE, 'ready');",
+            "setInterval(() => {}, 1000);",
+          ].join(" "),
+        ],
+        environment: { TEST_TOKEN: sessionToken, READY_FILE: readyPath },
+      }),
+      spawnProcess: async (options) => {
+        const spawned = await spawnOwnedProviderProcess(options);
+        owners.push(spawned);
+        let earlyFailure: Error | undefined;
+        const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+          earlyFailure ??= new Error(
+            `Fixture child exited before signaling readiness (code=${String(code)}, signal=${String(signal)})`,
+          );
+        };
+        const onError = (cause: Error) => {
+          earlyFailure ??= cause;
+        };
+        spawned.process.once("exit", onExit);
+        spawned.process.once("error", onError);
+        try {
+          const deadline = Date.now() + 5_000;
+          while (Date.now() < deadline) {
+            if (earlyFailure !== undefined) throw earlyFailure;
+            try {
+              await access(readyPath);
+              break;
+            } catch {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+          }
+          if (earlyFailure !== undefined) throw earlyFailure;
+          await access(readyPath);
+        } finally {
+          spawned.process.off("exit", onExit);
+          spawned.process.off("error", onError);
+        }
+        if (!failOwnership) {
+          const signal = options.signal;
+          const aborted =
+            signal === undefined || signal.aborted
+              ? Promise.resolve()
+              : new Promise<void>((resolve) =>
+                  signal.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  }),
+                );
+          controller.abort("stop after spawn");
+          await aborted;
+        }
+        return spawned;
+      },
+    });
+    const target = await readFile(ghidraFixturePath);
+    let runtimeRoot: string | undefined;
+    const client = new GhidraClient({
+      launcher: {
+        launch: async (session, options) => {
+          sessionToken = session.token;
+          runtimeRoot = session.runtimeRoot;
+          launchResult = await launcher.launch(session, options);
+          return launchResult;
+        },
+      },
+      targetPath: ghidraFixturePath,
+      targetSha256: createHash("sha256").update(target).digest("hex"),
+      providerVersion: "test",
+      profileDigest: "b".repeat(64),
+      startupTimeoutMs: 5000,
+      diagnosticsDir,
+    });
+    clients.push(client);
+    const result = await client.start(controller.signal);
+    if (result.ok) throw new Error("Expected rollback failure");
+    expect(result.error.kind).toBe(failOwnership ? "start" : "cancelled");
+    expect(result.error.cleanupFailure).toBeUndefined();
+    if (
+      launchResult === undefined ||
+      launchResult.ok ||
+      !(launchResult.error instanceof GhidraLaunchError)
+    )
+      throw new Error("Expected launcher rollback error");
+    expect(launchResult.error.partialLaunch).toBeUndefined();
+    expect(launchResult.error.outputComplete).toBe(true);
+    const exportPath = result.error.diagnostics.diagnostics_export_path;
+    if (typeof exportPath !== "string" || runtimeRoot === undefined)
+      throw new Error("Expected diagnostic export path and runtime root");
+    const stdoutText = await readFile(join(exportPath, "stdout.log"), "utf8");
+    expect(stdoutText).toContain("startup:[REDACTED]");
+    expect(stdoutText).not.toContain(sessionToken);
+    const stderrText = await readFile(join(exportPath, "stderr.log"), "utf8");
+    expect(stderrText).toContain("startup-err:[REDACTED]");
+    expect(stderrText).not.toContain(sessionToken);
+    const manifest = JSON.parse(
+      await readFile(join(exportPath, "manifest.json"), "utf8"),
+    );
+    expect(manifest.files.stdout).toEqual({ status: "complete" });
+    expect(manifest.files.stderr).toEqual({ status: "complete" });
+    await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await client.close()).ok).toBe(true);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "exports stdout and stderr from a fast-exiting POSIX child before ownership write fails",
+  async () => {
+    denyCleanup = false;
+    fault.failManifest = true;
+    const diagnosticsDir = await createTestTempDirectory(
+      "rea-launch-rollback-fast-exit-",
+    );
+    const root = await createTestTempDirectory("rea-launch-rollback-");
+    const manifestGate = phaseGate<void, void>();
+    const childClosed = phaseArrival<void>();
+    fault.beforeManifestError = () => manifestGate.hold();
+    let sessionToken = "";
+    let launchResult:
+      | Awaited<ReturnType<GhidraHeadlessLauncher["launch"]>>
+      | undefined;
+    const launcher = new GhidraHeadlessLauncher({
+      configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+      environment: {},
+      platform: process.platform,
+      analyzeHeadlessPath: join(root, "support", "analyzeHeadless"),
+      javaHome: join(root, "jdk"),
+      bridgeScriptPath: join(root, "ReaGhidraBridge.java"),
+      javaLaunch: async () => ({
+        command: process.execPath,
+        arguments: [
+          "-e",
+          [
+            "const fs = require('node:fs');",
+            "fs.writeSync(1, 'fast-stdout:' + process.env.TEST_TOKEN + '\\n');",
+            "fs.writeSync(2, 'fast-stderr:' + process.env.TEST_TOKEN + '\\n');",
+            "process.exit(1);",
+          ].join(" "),
+        ],
+        environment: { TEST_TOKEN: sessionToken },
+      }),
+      spawnProcess: async (options) => {
+        const spawned = await spawnOwnedProviderProcess(options);
+        owners.push(spawned);
+        spawned.process.once("close", () => childClosed.arrive());
+        return spawned;
+      },
+    });
+    const target = await readFile(ghidraFixturePath);
+    let runtimeRoot: string | undefined;
+    const client = new GhidraClient({
+      launcher: {
+        launch: async (session, options) => {
+          sessionToken = session.token;
+          runtimeRoot = session.runtimeRoot;
+          launchResult = await launcher.launch(session, options);
+          return launchResult;
+        },
+      },
+      targetPath: ghidraFixturePath,
+      targetSha256: createHash("sha256").update(target).digest("hex"),
+      providerVersion: "test",
+      profileDigest: "b".repeat(64),
+      startupTimeoutMs: 5000,
+      diagnosticsDir,
+    });
+    clients.push(client);
+    const started = client.start();
+    let result: Awaited<typeof started>;
+    try {
+      await manifestGate.reached(started, "ownership.json write fault");
+      await childClosed.reached(started, "fast-exiting child close");
+      manifestGate.release();
+      result = await started;
+    } finally {
+      manifestGate.release();
+      await started.catch(() => undefined);
+    }
+    if (result.ok) throw new Error("Expected rollback failure");
+    expect(result.error.kind).toBe("start");
+    expect(result.error.cleanupFailure).toBeUndefined();
+    if (
+      launchResult === undefined ||
+      launchResult.ok ||
+      !(launchResult.error instanceof GhidraLaunchError)
+    )
+      throw new Error("Expected launcher rollback error");
+    expect(launchResult.error.partialLaunch).toBeUndefined();
+    expect(launchResult.error.outputComplete).toBe(true);
+    const exportPath = result.error.diagnostics.diagnostics_export_path;
+    if (typeof exportPath !== "string" || runtimeRoot === undefined)
+      throw new Error("Expected diagnostic export path and runtime root");
+    const stdoutText = await readFile(join(exportPath, "stdout.log"), "utf8");
+    const stderrText = await readFile(join(exportPath, "stderr.log"), "utf8");
+    expect(stdoutText).toContain("fast-stdout:[REDACTED]");
+    expect(stdoutText).not.toContain(sessionToken);
+    expect(stderrText).toContain("fast-stderr:[REDACTED]");
+    expect(stderrText).not.toContain(sessionToken);
+    const manifest = JSON.parse(
+      await readFile(join(exportPath, "manifest.json"), "utf8"),
+    );
+    expect(manifest.files.stdout).toEqual({ status: "complete" });
+    expect(manifest.files.stderr).toEqual({ status: "complete" });
+    await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await client.close()).ok).toBe(true);
   },
 );

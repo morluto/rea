@@ -1,3 +1,6 @@
+import { ResponseBodyCleanup } from "../../providers/ResponseBodyCleanup.js";
+import type { HttpHostname } from "../../domain/httpHostname.js";
+import { STATE_INTAKE_LIMIT_BYTES } from "../../application/environment/environmentStateDocument.js";
 import {
   DEFAULT_MAX_REQUEST_BODY_SIZE,
   fromJsonSchema,
@@ -7,22 +10,34 @@ import {
 } from "@modelcontextprotocol/server";
 import type { Logger } from "pino";
 
-import {
-  replayEnvironmentTool,
-  type ReplayArguments,
-} from "../../application/environment/environmentReplay.js";
+import type { ReplayArguments } from "../../application/environment/environmentReplay.js";
 import type { EnvironmentSource } from "../../application/environment/environmentSource.js";
 import {
+  servedCatalog,
+  type EnvironmentState,
+} from "../../application/environment/environmentState.js";
+import {
+  environmentToolAnswer,
+  type EnvironmentToolAnswer,
+} from "../../application/environment/environmentToolAnswer.js";
+import { EnvironmentStateStore } from "../../application/environment/environmentStateStore.js";
+import { ArtifactResourceScope } from "../../resources/index.js";
+import { transformAdvertisedInputJsonSchema } from "../../contracts/toolSchemaMetadata.js";
+import {
+  advertisedEnvironmentTool,
   environmentCard,
-  environmentToolDefinitions,
   REPLAY_CATALOG_INSTRUCTIONS,
   type EnvironmentCard,
   type EnvironmentToolDefinition,
 } from "../../application/environment/environmentTools.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { isExactJsonNumber } from "../../domain/exactJsonNumber.js";
+import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { safeParseJson } from "../../domain/safeJson.js";
-import type { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisOutputError,
+  isAborted,
+  type AnalysisResourceConstraintError,
+} from "../../domain/analysisErrorCore.js";
 import type { StreamableHttpListenError } from "../http/streamableHttpListenError.js";
 import { ok, type Result } from "../../domain/result.js";
 import { PRODUCT_IDENTITY } from "../../identity.js";
@@ -37,33 +52,41 @@ import {
   UNTRUSTED_CONTENT_INSTRUCTIONS,
 } from "../toolResultEncoding.js";
 import { RequestTrackingMcpServer } from "../RequestTrackingMcpServer.js";
+import {
+  stateDataPlane,
+  type RpcMethods,
+  type RpcOutcome,
+} from "./environmentDataPlane.js";
+import {
+  DEFAULT_STATE_INTAKE,
+  exactJsonReviver,
+  SERVER_ERROR,
+  type RpcError,
+  type StateFetcher,
+} from "./stateIntake.js";
 import { TargetContentTransport } from "./targetContentTransport.js";
+import {
+  bufferedJsonParts,
+  jsonParts,
+} from "../../domain/jsonSerialization.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
-/** Where the environment card is served. */
 export const ENVIRONMENT_CARD_PATH = "/.well-known/agent-env.json";
-/** The JSON-RPC data plane the card advertises; this increment answers every method as unknown. */
 export const ENVIRONMENT_RPC_PATH = "/agentenv";
 
 const METHOD_NOT_FOUND = -32601;
 const INVALID_REQUEST = -32600;
 const PARSE_ERROR = -32700;
-/** The SDK's code for a body over its bound, so `/agentenv` and `/mcp` refuse alike. */
 const PAYLOAD_TOO_LARGE = -32000;
 
-/** Every tool result of a replay server is target content, including errors the SDK builds itself. */
 class EnvironmentMcpServer extends RequestTrackingMcpServer {
   override connect(transport: Transport): Promise<void> {
     return super.connect(new TargetContentTransport(transport));
   }
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const MAX_RPC_BATCH_MESSAGES = 100;
 
-/** At most this many messages in one data-plane batch; a larger batch is refused whole. */
-export const MAX_RPC_BATCH_MESSAGES = 100;
-
-/** A JSON-RPC 2.0 request or notification: an id, when present, is a string, number or null; params are structured. */
 const isRpcMessage = (
   message: unknown,
 ): message is Readonly<Record<string, unknown>> =>
@@ -77,29 +100,31 @@ const isRpcMessage = (
   (!("params" in message) ||
     (typeof message.params === "object" && message.params !== null));
 
-/** Build the MCP server whose tools replay retained records; every result is target content. */
 export const createEnvironmentMcpServer = (
   name: string,
-  source: EnvironmentSource,
   tools: readonly EnvironmentToolDefinition[],
+  answer: EnvironmentToolAnswer,
 ): RequestTrackingMcpServer => {
-  // Tool names, descriptions and replies all come from the captured application, so the
-  // server carries REA's untrusted-content instructions plus a warning about its own catalog.
   const server = new EnvironmentMcpServer(
     { name, version: PRODUCT_IDENTITY.packageVersion },
     {
       instructions: `${UNTRUSTED_CONTENT_INSTRUCTIONS} ${REPLAY_CATALOG_INSTRUCTIONS}`,
     },
   );
-  for (const definition of tools)
+  for (const definition of tools) {
+    const advertised = advertisedEnvironmentTool(definition);
     server.registerTool(
       definition.name,
       {
-        description: definition.description,
-        inputSchema: fromJsonSchema<ReplayArguments>(definition.inputSchema),
+        description: advertised.description,
+        inputSchema: transformAdvertisedInputJsonSchema(
+          fromJsonSchema<ReplayArguments>(definition.inputSchema),
+          () => advertised.inputSchema,
+        ),
+        annotations: definition.annotations,
       },
       (args): CallToolResult => {
-        const replayed = replayEnvironmentTool(source, definition.tool, args);
+        const replayed = answer(definition.tool, args);
         if (!replayed.ok)
           return {
             isError: true,
@@ -117,41 +142,171 @@ export const createEnvironmentMcpServer = (
         };
       },
     );
+  }
   return server;
 };
 
-interface RpcErrorReply {
+type RpcReply = {
   readonly jsonrpc: "2.0";
   readonly id: string | number | null;
-  readonly error: { readonly code: number; readonly message: string };
-}
+} & RpcOutcome;
 
-/** The reply to one JSON-RPC message: invalid request, method not found, or none for a notification. */
-const rpcReply = (message: unknown): RpcErrorReply | undefined => {
-  const id =
-    isRecord(message) &&
-    (typeof message.id === "string" || typeof message.id === "number")
-      ? message.id
-      : null;
+export const MAX_RPC_RESPONSE_BYTES = 2 * STATE_INTAKE_LIMIT_BYTES;
+
+const replyIdOf = (message: unknown): string | number | null =>
+  isRecord(message) &&
+  (typeof message.id === "string" || typeof message.id === "number")
+    ? message.id
+    : null;
+
+const expectsReply = (message: unknown): boolean =>
+  !isRpcMessage(message) || "id" in message;
+
+const startRpc = (
+  message: unknown,
+  methods: RpcMethods | undefined,
+  signal: AbortSignal,
+): Promise<RpcReply | undefined> => {
+  const id = replyIdOf(message);
   if (!isRpcMessage(message))
-    return {
+    return Promise.resolve({
       jsonrpc: "2.0",
       id,
       error: { code: INVALID_REQUEST, message: "invalid request" },
-    };
-  if (!("id" in message)) return undefined;
-  return {
-    jsonrpc: "2.0",
-    id,
-    error: {
-      code: METHOD_NOT_FOUND,
-      message: `method not found: ${message.method}`,
-    },
+    });
+  const method = String(message.method);
+  const outcome =
+    methods === undefined
+      ? Promise.resolve(undefined)
+      : methods(method, message.params, signal);
+  const replies = expectsReply(message);
+  return outcome.then((settled): RpcReply | undefined =>
+    replies
+      ? {
+          jsonrpc: "2.0",
+          id,
+          ...(settled ?? {
+            error: {
+              code: METHOD_NOT_FOUND,
+              message: `method not found: ${method}`,
+            },
+          }),
+        }
+      : undefined,
+  );
+};
+
+const replyBytesFor = (id: RpcReply["id"], resultBytes: number): number =>
+  resultBytes +
+  Buffer.byteLength(
+    JSON.stringify({ jsonrpc: "2.0", id, result: "x" }),
+    "utf8",
+  ) -
+  3;
+
+const overBudget = (replyBytes: number): RpcError => ({
+  code: SERVER_ERROR,
+  message: `the reply would take this response past its ${String(MAX_RPC_RESPONSE_BYTES)}-byte budget; the call ran, so repeat a read in another request`,
+  data: { max_response_bytes: MAX_RPC_RESPONSE_BYTES, reply_bytes: replyBytes },
+});
+
+const refusalBytes = (message: unknown): number =>
+  Buffer.byteLength(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: replyIdOf(message),
+      error: overBudget(Number.MAX_SAFE_INTEGER),
+    }),
+    "utf8",
+  );
+
+const replyEncoder = (
+  messages: readonly unknown[],
+  framed: boolean,
+): ((reply: RpcReply) => string) => {
+  const refusals = messages.filter(expectsReply).map(refusalBytes);
+  let reserved = refusals.reduce((sum, bytes) => sum + bytes, 0);
+  let used = framed ? 2 + Math.max(0, refusals.length - 1) : 0;
+  let index = 0;
+  return ({ resultBytes, ...reply }) => {
+    reserved -= refusals[index] ?? 0;
+    index += 1;
+    const room = MAX_RPC_RESPONSE_BYTES - used - reserved;
+    const knownBytes =
+      resultBytes === undefined
+        ? undefined
+        : replyBytesFor(reply.id, resultBytes);
+    if (knownBytes !== undefined && knownBytes > room) {
+      const refused = JSON.stringify({
+        jsonrpc: "2.0",
+        id: reply.id,
+        error: overBudget(knownBytes),
+      });
+      const refusedBytes = Buffer.byteLength(refused, "utf8");
+      used += refusedBytes;
+      return refused;
+    }
+    const parts: string[] = [];
+    let bytes = 0;
+    for (const part of bufferedJsonParts(jsonParts(reply))) {
+      bytes += Buffer.byteLength(part, "utf8");
+      if (bytes <= room) parts.push(part);
+    }
+    if (bytes <= room) {
+      used += bytes;
+      return parts.join("");
+    }
+    const refused = JSON.stringify({
+      jsonrpc: "2.0",
+      id: reply.id,
+      error: overBudget(bytes),
+    });
+    const refusedBytes = Buffer.byteLength(refused, "utf8");
+    if (refusedBytes < bytes) {
+      used += refusedBytes;
+      return refused;
+    }
+    used += bytes;
+    return JSON.stringify(reply);
   };
 };
 
-/** Answer the data plane with a JSON-RPC method-not-found error for every request within the body bound. */
-const answerRpc = async (request: Request): Promise<Response> => {
+const jsonResponse = (text: string, status: number): Response =>
+  new Response(text, {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+const answerBatch = async (
+  messages: readonly unknown[],
+  methods: RpcMethods | undefined,
+  signal: AbortSignal,
+): Promise<Response> => {
+  if (messages.length === 0)
+    return jsonRpcErrorResponse(400, INVALID_REQUEST, "invalid request");
+  if (messages.length > MAX_RPC_BATCH_MESSAGES)
+    return jsonRpcErrorResponse(
+      400,
+      INVALID_REQUEST,
+      `batch exceeds ${String(MAX_RPC_BATCH_MESSAGES)} messages`,
+    );
+  const pending = messages.map((message) => startRpc(message, methods, signal));
+  for (const reply of pending) void reply.catch(() => undefined);
+  const encode = replyEncoder(messages, true);
+  const texts: string[] = [];
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    const reply = await next;
+    if (reply !== undefined) texts.push(encode(reply));
+  }
+  return texts.length === 0
+    ? new Response(null, { status: 202 })
+    : jsonResponse(`[${texts.join(",")}]`, 200);
+};
+
+const answerRpc = async (
+  request: Request,
+  methods: RpcMethods | undefined,
+): Promise<Response> => {
   const read = await readRequestBody(request, DEFAULT_MAX_REQUEST_BODY_SIZE);
   if (read.tooLarge)
     return jsonRpcErrorResponse(
@@ -159,88 +314,107 @@ const answerRpc = async (request: Request): Promise<Response> => {
       PAYLOAD_TOO_LARGE,
       `Request body must not exceed ${String(DEFAULT_MAX_REQUEST_BODY_SIZE)} bytes`,
     );
-  const parsed = safeParseJson(read.text, (key, value, context) =>
-    key === "id" &&
-    typeof value === "number" &&
-    !isExactJsonNumber(value, context?.source)
-      ? Symbol("unrepresentable RPC id")
-      : value,
-  );
+  const parsed = safeParseJson(read.text, exactJsonReviver);
   if (!parsed.ok) return jsonRpcErrorResponse(400, PARSE_ERROR, "parse error");
-  // A batch is answered message by message; notifications get no reply at all.
-  if (Array.isArray(parsed.value)) {
-    if (parsed.value.length === 0)
-      return jsonRpcErrorResponse(400, INVALID_REQUEST, "invalid request");
-    if (parsed.value.length > MAX_RPC_BATCH_MESSAGES)
-      return jsonRpcErrorResponse(
-        400,
-        INVALID_REQUEST,
-        `batch exceeds ${String(MAX_RPC_BATCH_MESSAGES)} messages`,
-      );
-    const replies = parsed.value
-      .map(rpcReply)
-      .filter((reply) => reply !== undefined);
-    return replies.length === 0
-      ? new Response(null, { status: 202 })
-      : Response.json(replies);
-  }
-  const reply = rpcReply(parsed.value);
+  if (Array.isArray(parsed.value))
+    return answerBatch(parsed.value, methods, request.signal);
+  const reply = await startRpc(parsed.value, methods, request.signal);
   return reply === undefined
     ? new Response(null, { status: 202 })
-    : Response.json(reply, {
-        status: reply.error.code === INVALID_REQUEST ? 400 : 200,
-      });
+    : jsonResponse(
+        replyEncoder([parsed.value], false)(reply),
+        "error" in reply && reply.error.code === INVALID_REQUEST ? 400 : 200,
+      );
 };
 
-/** The plain routes an agent environment serves beside `/mcp`. */
 export const environmentRoutes = (
   card: EnvironmentCard,
+  methods?: RpcMethods,
 ): readonly StreamableHttpRoute[] => [
   {
     method: "GET",
     path: ENVIRONMENT_CARD_PATH,
     handle: () => Response.json(card),
   },
-  { method: "POST", path: ENVIRONMENT_RPC_PATH, handle: answerRpc },
+  {
+    method: "POST",
+    path: ENVIRONMENT_RPC_PATH,
+    handle: (request) => answerRpc(request, methods),
+  },
 ];
 
 export interface ServeEnvironmentOptions {
   readonly source: EnvironmentSource;
   readonly host: string;
   readonly port: number;
+  readonly allowedHosts?: readonly HttpHostname[];
   readonly signal?: AbortSignal;
-  /** Served name; defaults to the manifest's environment name. */
   readonly environmentName?: string;
   readonly logger?: Logger;
-  /** Reports a listener failure after binding; the failure is logged either way. */
   readonly onerror?: (error: StreamableHttpListenError) => void;
+  readonly state?: EnvironmentState;
+  readonly fetchState?: StateFetcher;
 }
 
-/** A listening agent environment and the card it serves. */
 export interface ServedEnvironment extends StreamableHttpServer {
   readonly card: EnvironmentCard;
 }
 
-/** Serve one manifest as an agent environment until closed. */
+interface EnvironmentShutdownOwner {
+  readonly cleanupResources: readonly string[];
+  close(): Promise<void>;
+}
+
+const retainedEnvironmentShutdowns = new Set<EnvironmentShutdownOwner>();
+
 export const serveEnvironment = async (
   options: ServeEnvironmentOptions,
 ): Promise<Result<ServedEnvironment, AnalysisResourceConstraintError>> => {
   const { source, host, port, logger } = options;
   const name = options.environmentName ?? source.manifest.name;
-  const prepared = environmentToolDefinitions(
-    source.manifest,
-    source.evidenceId,
-    name,
+  const store =
+    options.state === undefined
+      ? undefined
+      : new EnvironmentStateStore(options.state);
+  const catalog = servedCatalog(source, options.state, name);
+  if (!catalog.ok) return catalog;
+  const { tools, dataPlane } = catalog.value;
+  const card = environmentCard(name, tools, dataPlane);
+  const answer = environmentToolAnswer(source, store);
+  const stopping = new AbortController();
+  const stop = (): void => {
+    stopping.abort(new Error("The agent environment is stopping"));
+  };
+  const stateFiles = new ArtifactResourceScope();
+  let responseStateChanged = (): void => undefined;
+  const stateResponses = new ResponseBodyCleanup("state response body", () =>
+    responseStateChanged(),
   );
-  if (!prepared.ok) return prepared;
-  const tools = prepared.value;
-  const card = environmentCard(name, tools);
   const served = await serveStreamableHttp({
     host,
     port,
+    ...(options.allowedHosts === undefined
+      ? {}
+      : { allowedHosts: options.allowedHosts }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
-    createMcpServer: () => createEnvironmentMcpServer(name, source, tools),
-    routes: environmentRoutes(card),
+    createMcpServer: () => createEnvironmentMcpServer(name, tools, answer),
+    routes: environmentRoutes(
+      card,
+      store === undefined
+        ? undefined
+        : stateDataPlane(
+            store,
+            {
+              ...DEFAULT_STATE_INTAKE,
+              ...(options.fetchState === undefined
+                ? {}
+                : { fetchState: options.fetchState }),
+            },
+            stopping.signal,
+            stateFiles,
+            stateResponses,
+          ),
+    ),
     ...(logger === undefined ? {} : { logger }),
     onerror: (error) => {
       logger?.error(
@@ -250,5 +424,131 @@ export const serveEnvironment = async (
       options.onerror?.(error);
     },
   });
-  return ok({ ...served, card });
+  let httpClosePending = false;
+  let stateClosePending = false;
+  let responseClosePending = false;
+  let settledSuccessful = false;
+  let closing: Promise<void> | undefined;
+  let shutdownRelease: AnalysisCleanupRelease | undefined;
+  const owner: EnvironmentShutdownOwner = {
+    get cleanupResources() {
+      const stateResources = stateFiles.cleanupResources;
+      const responseResources = stateResponses.cleanupResources;
+      return [
+        ...(httpClosePending ? [served.url] : []),
+        ...(stateClosePending
+          ? stateResources.length > 0
+            ? stateResources
+            : ["environment state-file scope"]
+          : []),
+        ...(responseClosePending
+          ? responseResources.length > 0
+            ? responseResources
+            : ["state response cleanup"]
+          : []),
+      ];
+    },
+    close: () => {
+      if (closing !== undefined) return closing;
+      const attempt = (async () => {
+        stop();
+        const failures: {
+          readonly stage: "http-server" | "state-files" | "state-responses";
+          readonly cause: unknown;
+        }[] = [];
+        try {
+          await served.close();
+          httpClosePending = false;
+        } catch (cause: unknown) {
+          httpClosePending = true;
+          failures.push({ stage: "http-server", cause });
+        }
+        try {
+          await stateFiles.close();
+          stateClosePending = false;
+        } catch (cause: unknown) {
+          stateClosePending = true;
+          failures.push({ stage: "state-files", cause });
+        }
+        try {
+          await stateResponses.close();
+          if (stateResponses.cleanupResources.length > 0)
+            throw new Error("State response cleanup remains pending");
+          responseClosePending = false;
+        } catch (cause: unknown) {
+          responseClosePending = true;
+          failures.push({ stage: "state-responses", cause });
+        }
+        if (failures.length > 0) {
+          retainedEnvironmentShutdowns.add(owner);
+          const failure = new AnalysisOutputError(
+            "environment-serve",
+            failures
+              .map(
+                ({ stage, cause }) =>
+                  `${stage}: ${cause instanceof Error ? cause.message : "Non-Error cleanup failure (original cause retained)."}`,
+              )
+              .join("; "),
+            {
+              cause:
+                failures.length === 1
+                  ? failures[0]?.cause
+                  : new AggregateError(
+                      failures.map(({ cause }) => cause),
+                      "Environment server and state-file cleanup both failed",
+                    ),
+              diagnostics: {
+                cleanup_stages: failures.map(({ stage }) => stage),
+              },
+              cleanup: {
+                reason: "Environment shutdown remains incomplete.",
+                resources: owner.cleanupResources,
+              },
+              remediationAction:
+                "Keep this REA process available for cleanup. Confirm the reported resources are released before starting a replacement environment server.",
+            },
+          ).bindCleanupResourceOwner(owner);
+          throw (shutdownRelease ??= new AnalysisCleanupRelease()).bind(
+            failure,
+          );
+        }
+        retainedEnvironmentShutdowns.delete(owner);
+        shutdownRelease?.confirm();
+        shutdownRelease = undefined;
+        settledSuccessful = true;
+      })();
+      closing = attempt;
+      void attempt.catch(() => {
+        if (closing === attempt) closing = undefined;
+      });
+      return attempt;
+    },
+  };
+  responseStateChanged = () => {
+    if (!isAborted(stopping.signal)) return;
+    if (stateResponses.cleanupResources.length > 0) {
+      responseClosePending = true;
+      retainedEnvironmentShutdowns.add(owner);
+      if (settledSuccessful) {
+        settledSuccessful = false;
+        closing = undefined;
+      }
+    } else if (
+      shutdownRelease === undefined &&
+      !httpClosePending &&
+      !stateClosePending
+    ) {
+      responseClosePending = false;
+      retainedEnvironmentShutdowns.delete(owner);
+    }
+  };
+  return ok({
+    ...served,
+    card,
+    prepareShutdown: () => {
+      stop();
+      return served.prepareShutdown();
+    },
+    close: owner.close,
+  });
 };

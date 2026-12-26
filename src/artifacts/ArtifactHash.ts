@@ -1,53 +1,94 @@
-import { createHash } from "node:crypto";
+import type { ArtifactIntegrityClaim } from "../domain/artifactIntegrity.js";
+import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
+import type { FileHandle } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import type { Readable } from "node:stream";
 
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
-import { streamChunkToBuffer } from "./StreamBytes.js";
+import {
+  abortIfNeeded,
+  digestReadableToCompletion,
+  hashStableRootArtifactHandle,
+  type StreamDigest,
+} from "../resources/index.js";
 import {
   createArtifactClassificationProbe,
   type ArtifactClassificationEvidence,
 } from "./ArtifactClassificationProbe.js";
 
-/** Full stream digest and byte count with bounded classification evidence. */
-export type HashResult = ArtifactClassificationEvidence & {
-  readonly sha256: string;
-  readonly bytes: number;
-  readonly md5?: string;
+export type HashResult = ArtifactClassificationEvidence & StreamDigest;
+
+let emptyClassification: ArtifactClassificationEvidence | undefined;
+
+const classifyEmptyStream = (): ArtifactClassificationEvidence => {
+  const facts = (emptyClassification ??=
+    createArtifactClassificationProbe().finish(0));
+  return {
+    ...facts,
+    prefix: Buffer.alloc(0),
+    suffix: Buffer.alloc(0),
+    asarHeader: { ...facts.asarHeader },
+    fatHeader: { ...facts.fatHeader },
+  };
 };
 
-/** Preserve the inventory cancellation reason at a stream boundary. */
-export const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw new ArtifactReaderFailure(
-      "cancelled",
-      "Artifact inventory cancelled",
-      { cause: signal.reason },
-    );
-};
-
-/** Hash every stream byte and retain its bounded classification prefix. */
 export const hashReadable = async (
   stream: Readable,
   signal?: AbortSignal,
-  integrityAlgorithm?: "sha256" | "md5",
+  integrityAlgorithm?: ArtifactIntegrityClaim["algorithm"],
+  asarHeaderAdmission?: AsarHeaderAdmission,
+  observeChunk?: (chunk: Buffer) => void,
 ): Promise<HashResult> => {
-  const hash = createHash("sha256");
-  const md5 = integrityAlgorithm === "md5" ? createHash("md5") : undefined;
-  const probe = createArtifactClassificationProbe();
-  let bytes = 0;
-  for await (const raw of stream) {
-    abortIfNeeded(signal);
-    const chunk = streamChunkToBuffer(raw);
-    bytes += chunk.length;
-    hash.update(chunk);
-    md5?.update(chunk);
-    probe.write(chunk);
-  }
+  const completed = await hashReadableToCompletion(
+    stream,
+    signal,
+    integrityAlgorithm,
+    asarHeaderAdmission,
+    observeChunk,
+  );
   abortIfNeeded(signal);
+  return completed;
+};
+
+export const hashReadableToCompletion = async (
+  stream: Readable,
+  signal?: AbortSignal,
+  integrityAlgorithm?: ArtifactIntegrityClaim["algorithm"],
+  asarHeaderAdmission?: AsarHeaderAdmission,
+  observeChunk?: (chunk: Buffer) => void,
+): Promise<HashResult> => {
+  let probe: ReturnType<typeof createArtifactClassificationProbe> | undefined;
+  const digest = await digestReadableToCompletion(
+    stream,
+    signal,
+    integrityAlgorithm,
+    (chunk) => {
+      observeChunk?.(chunk);
+      if (chunk.length > 0)
+        (probe ??= createArtifactClassificationProbe(
+          asarHeaderAdmission,
+          "member",
+        )).write(chunk);
+    },
+  );
   return {
-    sha256: hash.digest("hex"),
-    ...(md5 === undefined ? {} : { md5: md5.digest("hex") }),
-    bytes,
-    ...probe.finish(bytes),
+    ...digest,
+    ...(probe?.finish(digest.bytes) ?? classifyEmptyStream()),
   };
+};
+
+export const classifyStableRootArtifactHandle = async (
+  path: string,
+  handle: FileHandle,
+  initial: Stats,
+  signal?: AbortSignal,
+): Promise<HashResult> => {
+  const probe = createArtifactClassificationProbe(undefined);
+  const digest = await hashStableRootArtifactHandle(
+    path,
+    handle,
+    initial,
+    signal,
+    (chunk) => probe.write(chunk),
+  );
+  return { ...digest, ...probe.finish(digest.bytes) };
 };

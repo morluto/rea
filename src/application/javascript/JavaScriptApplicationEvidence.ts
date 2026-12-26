@@ -7,14 +7,16 @@ import type {
   AnalyzeJavaScriptApplicationInput,
   JavaScriptApplicationAnalysisResult,
 } from "../../domain/javascript/javascriptApplicationAnalysis.js";
-import { JAVASCRIPT_APPLICATION_PROVIDER } from "../InvestigationProviders.js";
+import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../domain/investigationProviders.js";
 import { freezeOwnedJsonSnapshotSteps } from "../../domain/immutableJson.js";
 import { rememberOwnedApplicationGraphEvidence } from "./JavaScriptApplicationEvidenceGraph.js";
 import { completeJavaScriptAnalysisSteps } from "./JavaScriptAnalysisControl.js";
-import { jsonValueValidationSteps } from "../../domain/jsonValue.js";
-import type { ProgressReporter } from "../ProgressReporter.js";
+import {
+  jsonValueValidationSteps,
+  type JsonValue,
+} from "../../domain/jsonValue.js";
+import type { ProgressReporter } from "../../ports/ProgressReporter.js";
 
-/** Create owned analysis Evidence while allowing request cancellation during sealing and hashing. */
 export const createOwnedJavaScriptApplicationEvidenceCooperatively = async (
   input: AnalyzeJavaScriptApplicationInput,
   result: JavaScriptApplicationAnalysisResult,
@@ -35,7 +37,6 @@ export const createOwnedJavaScriptApplicationEvidenceCooperatively = async (
     "validate_javascript_application_evidence",
     "Validating the immutable application Evidence JSON",
   );
-  // The Evidence envelope consumes the completed immutable validation cache.
   await completeJavaScriptAnalysisSteps(
     jsonValueValidationSteps(snapshot),
     signal,
@@ -86,31 +87,28 @@ const applicationObservation = (
   locations: [{ kind: "artifact-path", path: "artifact-root" }],
 });
 
+const recordedParameterKeys = [
+  "input_path",
+  "semantic_precision",
+  "semantic_analysis",
+  "format",
+  "integrity_policy",
+  "max_semantic_nodes",
+  "max_semantic_nodes_per_file",
+  "max_semantic_unknowns",
+  "max_semantic_unknowns_per_file",
+  "source_paths",
+  "max_heap_mb",
+  "analysis_timeout_ms",
+] as const satisfies readonly (keyof AnalyzeJavaScriptApplicationInput)[];
+
 const parameters = (
   input: AnalyzeJavaScriptApplicationInput,
-): EvidenceObservation["parameters"] => ({
-  input_path: input.input_path,
-  format: input.format,
-  integrity_policy: input.integrity_policy,
-  ...(input.max_semantic_nodes === undefined
-    ? {}
-    : { max_semantic_nodes: input.max_semantic_nodes }),
-  ...(input.max_semantic_nodes_per_file === undefined
-    ? {}
-    : { max_semantic_nodes_per_file: input.max_semantic_nodes_per_file }),
-  ...(input.max_semantic_unknowns === undefined
-    ? {}
-    : { max_semantic_unknowns: input.max_semantic_unknowns }),
-  ...(input.max_semantic_unknowns_per_file === undefined
-    ? {}
-    : { max_semantic_unknowns_per_file: input.max_semantic_unknowns_per_file }),
-  ...(input.source_paths === undefined
-    ? {}
-    : { source_paths: input.source_paths }),
-  ...(input.max_heap_mb === undefined
-    ? {}
-    : { max_heap_mb: input.max_heap_mb }),
-  ...(input.analysis_timeout_ms === undefined
-    ? {}
-    : { analysis_timeout_ms: input.analysis_timeout_ms }),
-});
+): EvidenceObservation["parameters"] => {
+  const recorded: Record<string, JsonValue> = {};
+  for (const key of recordedParameterKeys) {
+    const value = input[key];
+    if (value !== undefined) recorded[key] = value;
+  }
+  return recorded;
+};

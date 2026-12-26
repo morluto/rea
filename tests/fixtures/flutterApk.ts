@@ -4,7 +4,6 @@ import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { aotFixtureImage } from "../../src/flutter/FlutterBuild.fixture.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** Materialize real ZIP members with test-scoped exact-path cleanup. */
 export const createFlutterApk = async (
   name: string,
   files: ReadonlyArray<{ readonly path: string; readonly bytes: Buffer }>,
@@ -20,7 +19,11 @@ export const createFlutterApk = async (
   return path;
 };
 
-/** ZIP permits repeated names; the writer refuses them, so rewrite both records. */
+export const createSingleLibraryFlutterApk = (name: string): Promise<string> =>
+  createFlutterApk(name, [
+    { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },
+  ]);
+
 export const createDuplicateFlutterApk = async (): Promise<string> => {
   const path = await createFlutterApk("duplicates.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },

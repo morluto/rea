@@ -1,71 +1,100 @@
 import { z } from "zod";
+import { bundleResourceBoundResultSchema } from "./bundleResourceRoot.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
+import {
+  jsonObjectSchema,
+  jsonValueSchema,
+  type JsonValue,
+} from "../jsonValue.js";
 import { localPathStringSchema } from "../localPath.js";
+import { plistUidValue } from "./plistUid.js";
+import {
+  decodeLimit,
+  malformedInput,
+  ParseFailureError,
+} from "../parseFailure.js";
 import { projectPlistValue } from "./plistValue.js";
 
-/**
- * The selected file is intact but is another kind of file, so another tool
- * applies. A malformed NSKeyedArchiver archive is not this error.
- */
-export class KeyedArchiveKindError extends TypeError {
+export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   override readonly name = "KeyedArchiveKindError";
 
   constructor(
     message: string,
-    /** What the selected file is instead. */
-    readonly kind: "nib-archive" | "property-list",
+    readonly fileKind: "nib-archive" | "property-list",
   ) {
-    super(message);
+    super({
+      kind: "unsupported",
+      format: "keyed-archive",
+      detail: message,
+      undecodedContent: false,
+    });
   }
 }
 
-/** Select one archive within the active bundle and optionally one named root. */
 export const keyedArchiveInputSchema = z.strictObject({
-  path: localPathStringSchema.default("."),
+  path: localPathStringSchema
+    .optional()
+    .describe(
+      'Archive path relative to the active app bundle; required for bundles. For a standalone archive, omit it or use "." or the archive basename.',
+    ),
   root: z.string().optional(),
   offset: z.number().int().min(0).default(0),
-  limit: z.number().int().min(1).max(20_000).default(20_000),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(20_000)
+    .default(256)
+    .describe(
+      "Maximum objects per page. Defaults to 256; page with offset and the result next_offset, up to 20000 per page.",
+    ),
 });
 const linkSchema = z.strictObject({
-  source: z.number().int().nonnegative().nullable(),
-  path: z.array(z.union([z.string(), z.number().int().nonnegative()])),
-  target: z.number().int().nonnegative().nullable(),
+  source: z.int().nonnegative().nullable(),
+  path: z.array(z.union([z.string(), z.int().nonnegative()])),
+  target: z.int().nonnegative().nullable(),
   status: z.enum(["resolved", "nil", "unresolved", "malformed"]),
   raw: jsonValueSchema,
 });
-/** Archive object identity is its original $objects index, never a recursive copy. */
-export const keyedArchiveResultSchema = z.strictObject({
-  target_sha256: z.string(),
-  archive_path: z.string(),
-  archive_sha256: z.string(),
-  archive_format: z.enum(["binary-plist", "xml-plist"]),
-  roots: z.record(z.string(), jsonValueSchema),
-  objects: z.array(
-    z.strictObject({
-      id: z.number().int().nonnegative(),
-      kind: z.enum([
-        "nil",
-        "scalar",
-        "array",
-        "dictionary",
-        "class-descriptor",
-        "archived-object",
-      ]),
-      class_id: z.number().int().nonnegative().nullable(),
-      class_name: z.string().nullable(),
-      status: z.enum(["observed", "unknown-class", "unresolved-class", "nil"]),
-      value: jsonValueSchema,
-    }),
-  ),
-  references: z.array(linkSchema),
-  total_objects: z.number().int().nonnegative(),
-  total_references: z.number().int().nonnegative(),
-  offset: z.number().int().nonnegative(),
-  next_offset: z.number().int().nonnegative().nullable(),
-  truncated: z.boolean(),
-  limitations: z.array(z.string()),
-});
+export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
+  z.string(),
+  {
+    archive_path: z.string(),
+    archive_sha256: z.string(),
+    archive_format: z.enum(["binary-plist", "xml-plist"]),
+    archiver: z.string(),
+    roots: jsonObjectSchema,
+    objects: z.array(
+      z.strictObject({
+        id: z.int().nonnegative(),
+        kind: z.enum([
+          "nil",
+          "scalar",
+          "array",
+          "dictionary",
+          "class-descriptor",
+          "archived-object",
+        ]),
+        class_id: z.int().nonnegative().nullable(),
+        class_name: z.string().nullable(),
+        status: z.enum([
+          "observed",
+          "unknown-class",
+          "unresolved-class",
+          "nil",
+        ]),
+        value: jsonValueSchema,
+      }),
+    ),
+    references: z.array(linkSchema),
+    total_objects: z.int().nonnegative(),
+    total_references: z.int().nonnegative(),
+    offset: z.int().nonnegative(),
+    next_offset: z.int().nonnegative().nullable(),
+    truncated: z.boolean(),
+    limitations: z.array(z.string()),
+  },
+);
 
 const record = (
   value: JsonValue | undefined,
@@ -77,20 +106,20 @@ const record = (
   !wrappedScalars.has(value)
     ? value
     : undefined;
-/**
- * A UID decodes as a one-key `UID` (binary) or `CF$UID` (XML) dictionary with
- * a numeric value. Any other value means an ordinary dictionary, such as a
- * `$top` that holds a root encoded under the key `UID`.
- */
-const uid = (
-  value: JsonValue | undefined,
+
+const keyedArchiver = (
+  archive: Record<string, JsonValue> | undefined,
   wrappedScalars: WeakSet<object>,
-): number | undefined => {
-  const object = record(value, wrappedScalars);
-  if (object === undefined || Object.keys(object).length !== 1)
-    return undefined;
-  const marker = Object.hasOwn(object, "UID") ? object.UID : object["CF$UID"];
-  return typeof marker === "number" ? marker : undefined;
+): string | undefined => {
+  const archiver = archive?.$archiver;
+  if (typeof archiver !== "string") return undefined;
+  const top = archive?.$top;
+  return archiver === "NSKeyedArchiver" ||
+    (Array.isArray(archive?.$objects) &&
+      record(top, wrappedScalars) !== undefined &&
+      plistUidValue(top) === undefined)
+    ? archiver
+    : undefined;
 };
 
 const archiverMismatch = (
@@ -99,35 +128,73 @@ const archiverMismatch = (
   if (archive === undefined) return "its root is not a dictionary";
   if (!Object.hasOwn(archive, "$archiver")) return "it has no $archiver key";
   return typeof archive.$archiver === "string"
-    ? `its $archiver is ${JSON.stringify(archive.$archiver)}`
+    ? `its $archiver is ${JSON.stringify(archive.$archiver)} without an $objects table and $top roots`
     : "its $archiver is not a string";
 };
 
-/** Interpret decoded Foundation values without instantiating archive classes. */
+const KEYED_ARCHIVE_FORMAT = "keyed-archive";
+const MAX_OBJECT_TABLE_ENTRIES = 200_000;
+const MAX_VALUES_PER_SCAN = 200_000;
+const MAX_REFERENCE_EDGES = 200_000;
+
+const countNestedValues = (
+  pending: JsonValue[],
+  selects: (value: object) => boolean,
+): number => {
+  let count = 0;
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    if (item === null || typeof item !== "object") continue;
+    if (selects(item)) count += 1;
+    else
+      for (const child of Array.isArray(item) ? item : Object.values(item))
+        pending.push(child);
+  }
+  return count;
+};
+
 export const projectKeyedArchive = (
   value: unknown,
   selection: { root?: string | undefined; offset: number; limit: number },
 ) => {
-  // Classify generated scalar wrappers by their producer identity, never by
-  // a caller-controlled $plist_type field in an ordinary dictionary.
   const wrappedScalars = new WeakSet<object>();
-  const projected = projectPlistValue(value, (scalar) =>
-    wrappedScalars.add(scalar),
-  );
+  const decodedIntegers = new Map<object, string>();
+  const projected = projectPlistValue(value, (scalar) => {
+    wrappedScalars.add(scalar);
+    if (scalar.$plist_type === "integer" && typeof scalar.decimal === "string")
+      decodedIntegers.set(scalar, scalar.decimal);
+  });
   const archive = record(projected.value, wrappedScalars);
-  if (archive?.$archiver !== "NSKeyedArchiver")
+  const archiver = keyedArchiver(archive, wrappedScalars);
+  if (archive === undefined || archiver === undefined)
     throw new KeyedArchiveKindError(
-      `Selected property list is not an NSKeyedArchiver archive: ${archiverMismatch(archive)}`,
+      `Selected property list is not a keyed archive: ${archiverMismatch(archive)}`,
       "property-list",
     );
   if (!Array.isArray(archive.$objects))
-    throw new TypeError("Expected NSKeyedArchiver with an $objects array");
+    throw malformedInput(
+      KEYED_ARCHIVE_FORMAT,
+      "Expected NSKeyedArchiver with an $objects array",
+      { field: "$objects" },
+    );
   const table = archive.$objects;
-  if (table.length > 200_000)
-    throw new RangeError("Archive exceeds 200000 object-table entries");
+  if (table.length > MAX_OBJECT_TABLE_ENTRIES)
+    throw decodeLimit(
+      KEYED_ARCHIVE_FORMAT,
+      `Archive exceeds ${String(MAX_OBJECT_TABLE_ENTRIES)} object-table entries`,
+      {
+        name: "keyed-archive-object-table-entries",
+        maximum: MAX_OBJECT_TABLE_ENTRIES,
+      },
+    );
   const top = record(archive.$top, wrappedScalars);
   if (top === undefined || Object.keys(top).length === 0)
-    throw new TypeError("Keyed archive has no $top roots");
+    throw malformedInput(
+      KEYED_ARCHIVE_FORMAT,
+      "Keyed archive has no $top roots",
+      {
+        field: "$top",
+      },
+    );
   if (selection.root !== undefined && !Object.hasOwn(top, selection.root))
     throw new AnalysisInputError("inspect_keyed_archive", undefined, [
       {
@@ -143,18 +210,34 @@ export const projectKeyedArchive = (
       : { [selection.root]: top[selection.root] ?? null };
   const references: z.infer<typeof linkSchema>[] = [];
   type Pending = { value: JsonValue; path: (string | number)[] };
-  // `initial` is popped from the end, so callers list it in reverse order.
-  const scan = (source: number | null, initial: Pending[]) => {
-    const pending = initial;
+  const enqueueFields = (
+    fields: Record<string, JsonValue>,
+    path: Pending["path"],
+    pending: Pending[] = [],
+  ): Pending[] => {
+    for (const key of Object.keys(fields).sort().reverse()) {
+      const value = fields[key];
+      if (value !== undefined) pending.push({ value, path: [...path, key] });
+    }
+    return pending;
+  };
+  const scan = (source: number | null, pending: Pending[]) => {
     let visited = 0;
     while (pending.length > 0) {
       const item = pending.pop();
       if (item === undefined) break;
-      if (++visited > 200_000 || item.path.length > 128)
-        throw new RangeError(
-          "Archive exceeds 200000 values per object or 128 nesting levels",
+      if (++visited > MAX_VALUES_PER_SCAN)
+        throw decodeLimit(
+          KEYED_ARCHIVE_FORMAT,
+          `Archive exceeds ${String(MAX_VALUES_PER_SCAN)} values per object`,
+          {
+            name: "keyed-archive-values-per-object",
+            maximum: MAX_VALUES_PER_SCAN,
+          },
         );
-      const target = uid(item.value, wrappedScalars);
+
+      const fields = record(item.value, wrappedScalars);
+      const target = plistUidValue(fields);
       if (target !== undefined) {
         const index =
           Number.isSafeInteger(target) && target >= 0 ? target : null;
@@ -178,37 +261,25 @@ export const projectKeyedArchive = (
           if (child !== undefined)
             pending.push({ value: child, path: [...item.path, index] });
         }
-      } else {
-        const fields = record(item.value, wrappedScalars);
-        if (fields !== undefined)
-          for (const key of Object.keys(fields).sort().reverse()) {
-            const child = fields[key];
-            if (child !== undefined)
-              pending.push({ value: child, path: [...item.path, key] });
-          }
+      } else if (fields !== undefined) {
+        enqueueFields(fields, item.path, pending);
       }
-      if (references.length > 200_000)
-        throw new RangeError("Archive exceeds 200000 reference edges");
+      if (references.length > MAX_REFERENCE_EDGES)
+        throw decodeLimit(
+          KEYED_ARCHIVE_FORMAT,
+          `Archive exceeds ${String(MAX_REFERENCE_EDGES)} reference edges`,
+          {
+            name: "keyed-archive-reference-edges",
+            maximum: MAX_REFERENCE_EDGES,
+          },
+        );
     }
   };
-  // Root names belong to the `$top` map, not to the encoded value. Scanning
-  // that wrapper makes a sole scalar root named `UID` look like a UID marker.
-  // Seed one scan with each value under its key to preserve paths and share
-  // the existing aggregate visit budget across every root.
-  scan(
-    null,
-    Object.keys(roots)
-      .sort()
-      .reverse()
-      .flatMap((key) => {
-        const value = roots[key];
-        return value === undefined ? [] : [{ value, path: [key] }];
-      }),
-  );
+  scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
     const fields = record(value, wrappedScalars);
-    const classUid = uid(fields?.$class, wrappedScalars);
+    const classUid = plistUidValue(record(fields?.$class, wrappedScalars));
     const classId =
       classUid !== undefined && Number.isSafeInteger(classUid) && classUid >= 0
         ? classUid
@@ -251,6 +322,15 @@ export const projectKeyedArchive = (
     negativeZeroRealCount: projected.negativeZeroRealCount,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
+    decodedIntegerDecimals: [...decodedIntegers.values()],
+    emittedDecodedIntegerCount:
+      decodedIntegers.size === 0
+        ? 0
+        : countNestedValues(
+            [...Object.values(roots), ...page.map((object) => object.value)],
+            (item) => decodedIntegers.has(item),
+          ),
+    archiver,
     roots,
     objects: page,
     references: references.filter(

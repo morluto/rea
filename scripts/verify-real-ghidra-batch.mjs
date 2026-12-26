@@ -1,45 +1,64 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { estimateTokenCount } from "tokenx";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import { createWindowsGhidraFixtures } from "./create-ghidra-windows-fixture.mjs";
+import { windowsGhidraFixtureOptions } from "./lib/ghidra-windows-fixture-options.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceToolArguments,
+} from "./lib/complete-evidence.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import {
+  createVerifierRun,
+  completeVerifierCommandCleanup,
+} from "./lib/verifier-run.mjs";
 
-const exec = promisify(execFile);
-const run = createVerifierRun();
+assert.equal(process.argv.length, 2);
 assert.ok(process.platform === "darwin" || process.platform === "linux");
-const workspace = await mkdtemp(join(tmpdir(), "rea-ghidra-batch-"));
+const installation = await requireVerifierGhidraInstallation(process.env);
+const { filename } = windowsGhidraFixtureOptions(["--x86"]);
+const fixture = createWindowsGhidraFixtures().find(
+  (entry) => entry.filename === filename,
+);
+assert.ok(fixture);
+const run = createVerifierRun();
+const owner = await createVerifierCommands();
+const workspaceFixture = await VerifierFixture.open({
+  prefix: "rea-ghidra-batch-",
+});
+const commands = bindVerifierCommandInterruption(owner);
+const workspace = workspaceFixture.path;
 const runtime = join(workspace, "runtime");
-const entrypoint = resolve("scripts/rea.mjs");
-const target = resolve("build/fixtures/rea-ghidra-windows-x86.exe");
+const target = join(workspace, filename);
 const calls = join(workspace, "calls.json");
 const snapshot = join(workspace, "analysis.json");
+const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const environment = {
-  ...process.env,
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  HOME: workspace,
   TMPDIR: runtime,
   REA_LOG_LEVEL: "silent",
+  REA_PROCESS_RUN_ID: run.run_id,
+  REA_ANALYSIS_PROVIDER: "ghidra",
+  GHIDRA_INSTALL_DIR: installation.installDir,
+  JAVA_HOME: installation.javaHome,
+  JDK_JAVA_OPTIONS: `-Duser.home=${workspace}`,
 };
-let verifiedCleanup = false;
-
 const timed = async (label, arguments_) => {
   const started = performance.now();
-  const { stdout, stderr } = await exec(
+  const { stdout, stderr } = await commands.exec(
     "/usr/bin/time",
     [
       process.platform === "darwin" ? "-l" : "-v",
       process.execPath,
       entrypoint,
-      ...arguments_,
+      ...(await completeEvidenceCliArguments(arguments_)),
     ],
     { env: environment, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
   );
@@ -74,17 +93,15 @@ const timed = async (label, arguments_) => {
       stdout_bytes: Buffer.byteLength(stdout),
       estimated_output_tokens: estimateTokenCount(stdout),
       process_family_peak_memory:
-        "not measured; time reports an individual process maximum",
+        "Unmeasured. The time utility reports an individual process maximum.",
     },
   };
 };
 
-try {
+const verify = async () => {
   await mkdir(runtime);
-  await exec(process.execPath, ["scripts/create-ghidra-windows-fixture.mjs"]);
-  const digest = createHash("sha256")
-    .update(await readFile(target))
-    .digest("hex");
+  await writeFile(target, fixture.bytes);
+  const digest = createHash("sha256").update(fixture.bytes).digest("hex");
   const requests = [
     {
       id: "function",
@@ -102,10 +119,17 @@ try {
       arguments: { address: "0x401000", length: 8 },
     },
   ];
-  await writeFile(calls, JSON.stringify(requests));
+  const complete = await Promise.all(
+    requests.map(async (request) => ({
+      ...request,
+      arguments: await completeEvidenceToolArguments(
+        request.tool,
+        request.arguments,
+      ),
+    })),
+  );
+  await writeFile(calls, JSON.stringify(complete));
   const single = [];
-  // The first standalone import is a cold workflow. Later imports may benefit
-  // from the host's filesystem/JVM caches, but each still owns a fresh provider.
   for (const arguments_ of [
     ["function", target, "0x401000"],
     ["decompile", target, "0x401010"],
@@ -148,40 +172,63 @@ try {
   }
   const saved = JSON.parse(await readFile(snapshot, "utf8"));
   assert.ok(saved);
-  assert.deepEqual(await readdir(runtime), []);
-  // Cancellation is tested through the CLI boundary and the existing session
-  // lifecycle suite. This lane establishes real provider reuse and cleanup.
-  assert.equal(
-    createHash("sha256")
-      .update(await readFile(target))
-      .digest("hex"),
-    digest,
+  assert.ok((await readFile(target)).equals(fixture.bytes));
+  return {
+    host: `${process.platform}/${process.arch}`,
+    provider: { id: "ghidra", version: installation.providerVersion },
+    target_sha256: digest,
+    standalone: single.map(({ measurement }) => measurement),
+    batch: batch.measurement,
+    timing_scope:
+      "The three standalone commands ran first. Filesystem and JVM caches could benefit the batch.",
+    token_scope:
+      "tokenx estimates output only. Input schemas and live model usage were unmeasured.",
+    checks: [
+      "one_open_then_three_calls",
+      "equal_normalized_results",
+      "snapshot_saved",
+      "target_immutable",
+      "runtime_cleanup",
+      "process_lineage",
+    ],
+  };
+};
+let report;
+let primaryFailure;
+try {
+  report = await verify();
+} catch (cause) {
+  primaryFailure = cause;
+}
+try {
+  const completed = await completeVerifierCommandCleanup(
+    {
+      run,
+      workspaceFixture,
+      closeCommands: () => owner.close(),
+      primaryFailure,
+      label: "Ghidra batch",
+    },
+    async (completed) => {
+      try {
+        if (primaryFailure !== undefined) throw primaryFailure;
+        assert.deepEqual(await readdir(runtime), []);
+        commands.throwIfInterrupted();
+        commands.retainWorkspaceIfInterrupted(workspaceFixture);
+        await workspaceFixture.release();
+        return completed;
+      } catch (cause) {
+        throw workspaceFixture.retainedError(
+          `Ghidra batch verification failed. Inspect ${workspace}`,
+          { cause },
+        );
+      }
+    },
   );
-  verifiedCleanup = true;
+  commands.throwIfInterrupted();
   console.log(
-    JSON.stringify({
-      status: "passed",
-      provider: "Ghidra 12.1.4",
-      host: `${process.platform}/${process.arch}`,
-      target_sha256: digest,
-      standalone: single.map(({ measurement }) => measurement),
-      batch: batch.measurement,
-      timing_scope:
-        "Three fresh standalone imports compared with one batch after host-cache warming; not a controlled cold/warm speed benchmark.",
-      token_scope:
-        "tokenx estimates output only; no live agent/model or input-schema tokens measured. Successes preserve canonical structured values once with MCP metadata; errors retain their envelopes.",
-      checks: [
-        "one_open_then_three_calls",
-        "equal_normalized_results",
-        "snapshot_saved",
-        "target_immutable",
-        "runtime_cleanup",
-      ],
-      verifier_run: await completeVerifierRun(run),
-    }),
+    JSON.stringify({ ...report, status: "passed", verifier_run: completed }),
   );
 } finally {
-  if (verifiedCleanup) await rm(workspace, { recursive: true, force: true });
-  else
-    console.error(`Verification failed; retained diagnostics at ${workspace}`);
+  commands.finish();
 }

@@ -1,9 +1,17 @@
 import type { Result } from "../domain/result.js";
 
+const GHIDRA_JAVA_PROPERTIES_CODES = [
+  "trailing_escape",
+  "malformed_unicode_escape",
+] as const;
+
+export type GhidraJavaPropertiesCode =
+  (typeof GHIDRA_JAVA_PROPERTIES_CODES)[number];
+
 /** Parse Java Properties.load(InputStream) syntax from its ISO-8859-1 text. */
 export const parseGhidraJavaProperties = (
   content: string,
-): Result<ReadonlyMap<string, string>, string> => {
+): Result<ReadonlyMap<string, string>, GhidraJavaPropertiesCode> => {
   const values = new Map<string, string>();
   for (const line of logicalPropertyLines(content)) {
     let start = 0;
@@ -41,7 +49,6 @@ export const parseGhidraJavaProperties = (
 const isPropertyWhitespace = (value: string | undefined): boolean =>
   value === " " || value === "\t" || value === "\f";
 
-/** Join odd-backslash continuations while stripping leading continuation space. */
 function* logicalPropertyLines(content: string): Generator<string> {
   let physicalStart = 0;
   let logical = "";
@@ -54,12 +61,12 @@ function* logicalPropertyLines(content: string): Generator<string> {
       content[physicalEnd] !== "\r"
     )
       physicalEnd += 1;
-    let line = content.slice(physicalStart, physicalEnd);
+    const raw = content.slice(physicalStart, physicalEnd);
     let leading = 0;
-    while (isPropertyWhitespace(line[leading])) leading += 1;
+    while (isPropertyWhitespace(raw[leading])) leading += 1;
+    const line = raw.slice(leading);
     const comment =
-      !continuing && (line[leading] === "#" || line[leading] === "!");
-    if (continuing) line = line.slice(leading);
+      logical.length === 0 && (line[0] === "#" || line[0] === "!");
     let continued = false;
     if (!comment) {
       let slashes = 0;
@@ -83,12 +90,12 @@ function* logicalPropertyLines(content: string): Generator<string> {
         ? physicalEnd + 2
         : physicalEnd + 1;
   }
-  // Properties.load still consumes the accumulated line when EOF follows a
-  // continuation marker; the marker itself was already removed above.
   if (continuing) yield logical;
 }
 
-const decodePropertyEscapes = (value: string): Result<string, string> => {
+const decodePropertyEscapes = (
+  value: string,
+): Result<string, GhidraJavaPropertiesCode> => {
   let result = "";
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index];
@@ -97,8 +104,7 @@ const decodePropertyEscapes = (value: string): Result<string, string> => {
       continue;
     }
     const escaped = value[++index];
-    if (escaped === undefined)
-      return { ok: false, error: "Trailing escape in Java properties value" };
+    if (escaped === undefined) return { ok: false, error: "trailing_escape" };
     if (escaped === "t") result += "\t";
     else if (escaped === "n") result += "\n";
     else if (escaped === "r") result += "\r";
@@ -108,7 +114,7 @@ const decodePropertyEscapes = (value: string): Result<string, string> => {
       if (digits.length !== 4 || !/^[0-9a-f]{4}$/iu.test(digits))
         return {
           ok: false,
-          error: "Malformed Unicode escape in Java properties file",
+          error: "malformed_unicode_escape",
         };
       result += String.fromCharCode(Number.parseInt(digits, 16));
       index += 4;

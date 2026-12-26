@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
-import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -9,9 +8,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { firmwareResultSchemas } from "../../../dist/domain/firmware/firmwareAnalysis.js";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
-import { ArtifactResourceScope } from "../../../dist/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../dist/resources/ArtifactResourceScope.js";
 import { hashVerifierFile } from "../../lib/verifier-file-resources.mjs";
-import { closeVerifierResources } from "../../lib/verifier-cleanup.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
 const execFileAsync = promisify(execFile);
 const { join, resolve, dirname } = nodePath;
@@ -31,10 +34,6 @@ const FIXTURE_ROOT = resolve(
     join(REPO_ROOT, "_reference/firmware-integration/generated"),
 );
 
-// ---------------------------------------------------------------------------
-// Prerequisite checks
-// ---------------------------------------------------------------------------
-
 async function checkPrerequisites() {
   if (process.platform !== "linux") {
     throw new Error(
@@ -46,7 +45,7 @@ async function checkPrerequisites() {
     const value = process.env[name];
     if (value === undefined) {
       throw new Error(
-        `verify:firmware requires ${name}; see docs/firmware-analysis.md`,
+        `verify:firmware requires ${name}; see docs/guides/firmware/firmware-analysis.md`,
       );
     }
     await fs.access(value);
@@ -73,28 +72,25 @@ async function checkPrerequisites() {
 
 await checkPrerequisites();
 
-// ---------------------------------------------------------------------------
-// Shared state
-// ---------------------------------------------------------------------------
-
 const oracle = JSON.parse(
   await fs.readFile(join(FIXTURE_ROOT, "oracle.json"), "utf8"),
 );
 const firmwarePath = join(FIXTURE_ROOT, "firmware.bin");
 const fileResources = new ArtifactResourceScope();
 
-const workDir = await fs.mkdtemp(join(tmpdir(), "rea-real-firmware-"));
+const workFixture = await VerifierFixture.open({
+  prefix: "rea-real-firmware-",
+});
+const workDir = workFixture.path;
 const baseEnv = Object.fromEntries(
   Object.entries(process.env).filter(([, v]) => v !== undefined),
 );
-const mcpClient = new Client({
-  name: "rea-real-firmware-verifier",
-  version: "1",
-});
-
-// ---------------------------------------------------------------------------
-// Invocation helpers
-// ---------------------------------------------------------------------------
+const mcpClient = completeEvidenceClient(
+  new Client({
+    name: "rea-real-firmware-verifier",
+    version: "1",
+  }),
+);
 
 async function runCli(args, env = baseEnv) {
   const { stdout } = await execFileAsync(
@@ -120,12 +116,8 @@ async function callTool(name, args) {
   return result.structuredContent;
 }
 
-// ---------------------------------------------------------------------------
-// Result verifiers
-// ---------------------------------------------------------------------------
-
 function verifyRegions(evidence) {
-  assert.equal(evidence.subject.digest.sha256, oracle.sha256);
+  assert.equal(evidence.subject.identity.sha256, oracle.sha256);
 
   const parsed = firmwareResultSchemas.inspect_firmware_regions.parse(
     evidence.normalized_result,
@@ -141,7 +133,6 @@ function verifyRegions(evidence) {
   assert.equal(gzipRegion.reported_size, oracle.length);
   assert.equal(gzipRegion.size_basis, "provider_reported_validation_unknown");
 
-  // Strip provider-specific ids so CLI and MCP results compare equal.
   return parsed.regions.map((region) => {
     const { provider_id: _ignored, ...rest } = region;
     return rest;
@@ -179,10 +170,6 @@ const toContentIdentity = (parsed) =>
     sha256,
     size,
   }));
-
-// ---------------------------------------------------------------------------
-// Verification stages
-// ---------------------------------------------------------------------------
 
 async function stageCli() {
   const regionsEvidence = await runCli([
@@ -306,7 +293,6 @@ async function stageExt4() {
   }
   console.log("PASS real ext4 extraction with debugfs; no mounts");
 
-  // Keep the process-ownership utility available but hide every extractor.
   const emptyBin = join(workDir, "without-extractors");
   await fs.access("/bin/ps");
   await fs.mkdir(emptyBin);
@@ -338,7 +324,7 @@ async function stageExt4() {
 async function stageGhidra(mcpFiles) {
   if (process.env.GHIDRA_INSTALL_DIR === undefined) {
     throw new Error(
-      "Firmware Ghidra handoff requires GHIDRA_INSTALL_DIR and Java; see docs/ghidra.md",
+      "Firmware Ghidra handoff requires GHIDRA_INSTALL_DIR and Java; see docs/providers/ghidra-provider.md",
     );
   }
 
@@ -351,14 +337,16 @@ async function stageGhidra(mcpFiles) {
 
   const dossierRaw = await callTool("analyze_function", {
     procedure: "firmware_probe",
+    detail: "complete",
   });
   const dossier = parseEvidence(dossierRaw);
   assert.equal(
-    dossier.subject.digest.sha256,
+    dossier.subject.identity.sha256,
     oracle.files["usr/bin/probe"].sha256,
   );
 
   const pseudoRaw = await callTool("procedure_pseudo_code", {
+    detail: "complete",
     procedure: "firmware_probe",
   });
   assert.equal(parseEvidence(pseudoRaw).provider.id, "ghidra");
@@ -372,12 +360,9 @@ async function stageGhidra(mcpFiles) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
-
-let primaryError;
-try {
+workFixture.releaseAfter(() => mcpClient.close());
+workFixture.releaseAfter(() => fileResources.close());
+await withVerifierFixture(workFixture, async () => {
   assert.equal(
     (await hashVerifierFile(firmwarePath, fileResources)).sha256,
     oracle.sha256,
@@ -395,20 +380,4 @@ try {
     oracle.sha256,
     "Original firmware bytes must remain unchanged",
   );
-} catch (cause) {
-  primaryError = cause;
-  throw cause;
-} finally {
-  await closeVerifierResources(
-    [
-      async () => {
-        await closeVerifierResources([
-          () => mcpClient.close(),
-          () => fileResources.close(),
-        ]);
-        await fs.rm(workDir, { recursive: true, force: true });
-      },
-    ],
-    primaryError,
-  );
-}
+});

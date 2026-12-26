@@ -9,20 +9,19 @@ import type {
 
 export interface RetainedProcessOwnershipCandidate {
   readonly pid: number;
-  /** Undefined means the generation has never been established, not PID ownership. */
   readonly identity: string | undefined;
   readonly process: ProcessTableEntry;
   readonly applicability:
     | "token-verified"
     | "related-ownership-unresolved"
     | "identity-unresolved";
-  /** Why this generation remains in the ledger; capture anchors are only scope uncertainty. */
   readonly scopeEvidence:
     | "run-token"
     | "current-token-owned-parent"
     | "capture-leader-pid"
     | "captured-process-group-id"
     | "native-identity-unresolved"
+    | "unverified-table-relation"
     | "previously-related-generation";
   readonly token: ProcessRunTokenObservation;
   readonly relation:
@@ -33,9 +32,7 @@ export interface RetainedProcessOwnershipCandidate {
 
 export interface ProcessOwnershipEvidenceCoverage {
   readonly snapshotCount: number;
-  /** Rows supplied by the caller for the latest snapshot, not a completeness claim. */
   readonly listedRows: number;
-  /** Distinct PIDs given before/token/after reads, including retained-only PIDs. */
   readonly examinedPids: number;
   readonly retainedOnlyPids: number;
   readonly retainedOwned: number;
@@ -44,7 +41,17 @@ export interface ProcessOwnershipEvidenceCoverage {
   readonly processTableCoverage: "unreported-by-host";
 }
 
-/** Per-run facts retained across failed cleanup attempts; identity is required for authority. */
+const projectObservedRelation = (
+  relation: ProcessNativeRelationObservation | undefined,
+): RetainedProcessOwnershipCandidate["relation"] =>
+  relation?.state === "observed"
+    ? {
+        state: "observed",
+        parentPid: relation.parentPid,
+        processGroupId: relation.processGroupId,
+      }
+    : undefined;
+
 export class ProcessOwnershipEvidenceOwner {
   readonly #candidates = new Map<number, RetainedProcessOwnershipCandidate>();
   #snapshotCount = 0;
@@ -67,10 +74,6 @@ export class ProcessOwnershipEvidenceOwner {
     return this.#coverage;
   }
 
-  /**
-   * Reconcile facts from one explicit snapshot. Unrelated transient rows are
-   * never retained; unknown related candidates remain evidence, not authority.
-   */
   reconcile(
     facts: readonly ProcessOwnershipFact[],
     options: {
@@ -79,8 +82,13 @@ export class ProcessOwnershipEvidenceOwner {
       readonly listedPids: ReadonlySet<number>;
       readonly leaderPid: number;
       readonly processGroupIds: ReadonlySet<number>;
-      /** First identity/token/identity result before bounded token-only retries. */
       readonly scopeFacts?: readonly ProcessOwnershipFact[];
+      readonly nativeExitedPids?: ReadonlySet<number>;
+      readonly allowCapturedScope?: boolean;
+      readonly unverifiedLineageRelations?: ReadonlyMap<
+        number,
+        Pick<ProcessTableEntry, "parentPid" | "processGroupId">
+      >;
     },
   ): readonly RetainedProcessOwnershipCandidate[] {
     this.#snapshotCount += 1;
@@ -126,33 +134,58 @@ export class ProcessOwnershipEvidenceOwner {
           "run-token" | "previously-related-generation"
         >
       | undefined => {
-      const identity = generations.get(pid);
-      if (identity === undefined) return undefined;
-      const relation =
-        identity.relation?.state === "observed" ? identity.relation : undefined;
+      let unverifiedRelation = false;
+      const relationFor = (candidatePid: number) => {
+        const identity = generations.get(candidatePid);
+        if (identity?.relation?.state === "observed") return identity.relation;
+        const fallback = options.unverifiedLineageRelations?.get(candidatePid);
+        if (fallback === undefined) return undefined;
+        const current = sameGeneration.get(candidatePid);
+        // Only a same-generation native relation can disprove the earlier
+        // scope. A replacement or unproven generation must not sever the
+        // retained ancestry of a surviving descendant.
+        if (current?.relation?.state === "observed") {
+          if (identity === undefined) unverifiedRelation = true;
+          return current.relation;
+        }
+        unverifiedRelation = true;
+        return fallback;
+      };
+      const scoped = (
+        evidence:
+          | "captured-process-group-id"
+          | "capture-leader-pid"
+          | "current-token-owned-parent",
+      ) =>
+        unverifiedRelation ? ("unverified-table-relation" as const) : evidence;
+      const relation = relationFor(pid);
       if (relation === undefined) return undefined;
-      if (options.processGroupIds.has(relation.processGroupId))
-        return "captured-process-group-id";
+      if (
+        options.allowCapturedScope !== false &&
+        options.processGroupIds.has(relation.processGroupId)
+      )
+        return scoped("captured-process-group-id");
       const visited = new Set<number>([pid]);
       let parentPid = relation.parentPid;
       while (!visited.has(parentPid)) {
         const parent = generations.get(parentPid);
-        if (parent === undefined) {
-          return parentPid === options.leaderPid
-            ? "capture-leader-pid"
-            : undefined;
-        }
         const previousParent = this.#candidates.get(parentPid);
         if (
-          tokenOwners.has(parentPid) ||
-          (previousParent?.applicability === "token-verified" &&
-            parent.identity === previousParent.identity)
+          parent !== undefined &&
+          (tokenOwners.has(parentPid) ||
+            (previousParent?.applicability === "token-verified" &&
+              parent.identity === previousParent.identity))
         )
-          return "current-token-owned-parent";
-        if (parentPid === options.leaderPid) return "capture-leader-pid";
+          return scoped("current-token-owned-parent");
+        if (
+          options.allowCapturedScope !== false &&
+          parentPid === options.leaderPid
+        )
+          return scoped("capture-leader-pid");
         visited.add(parentPid);
-        if (parent.relation?.state !== "observed") return undefined;
-        parentPid = parent.relation.parentPid;
+        const parentRelation = relationFor(parentPid);
+        if (parentRelation === undefined) return undefined;
+        parentPid = parentRelation.parentPid;
       }
       return undefined;
     };
@@ -166,9 +199,6 @@ export class ProcessOwnershipEvidenceOwner {
       Extract<ProcessIdentityObservation, { readonly state: "readable" }>
     >();
     const scopeOwnedPids = new Set<number>();
-    // Keep the original batch together: retries can reparent a child after its
-    // verified parent exits. Historical parent proof is scope evidence only;
-    // it neither establishes current liveness nor authorizes a signal.
     for (const observed of options.scopeFacts ?? facts) {
       const fact = observed.beforeExitSettlement ?? observed;
       if (
@@ -182,8 +212,6 @@ export class ProcessOwnershipEvidenceOwner {
         fact.identityAfter.identity === fact.identityBefore.identity
       )
         scopeBeforeGenerations.set(fact.process.pid, fact.identityBefore);
-      // Capture earlier proof before applying terminal observations below.
-      // Its generation must match this historical native observation exactly.
       const previous = this.#candidates.get(fact.process.pid);
       if (
         (fact.token.state === "readable" &&
@@ -198,8 +226,6 @@ export class ProcessOwnershipEvidenceOwner {
         findScopeEvidence(pid, sameGeneration, tokenMatchedPids) ??
         findScopeEvidence(pid, sameGenerationBefore, tokenMatchedPids);
       if (current !== undefined) return current;
-      // The child must still be the generation observed in that original
-      // batch. A reused PID cannot inherit its predecessor's historical scope.
       const original = scopeGenerations.get(pid);
       if (
         original === undefined ||
@@ -215,19 +241,20 @@ export class ProcessOwnershipEvidenceOwner {
     };
 
     for (const [pid, previous] of this.#candidates) {
+      if (options.nativeExitedPids?.has(pid)) {
+        this.#candidates.delete(pid);
+        retiredPids.add(pid);
+        continue;
+      }
       const fact = factsByPid.get(pid);
       if (fact === undefined) continue;
-      // Retire only this generation's current ledger entry. Darwin's
-      // `not-in-snapshot` and Linux's corroborated ENOENT/ESRCH facts are
-      // bounded observations, not claims about later PID reuse or global
-      // liveness.
       if (
         fact.state === "absent" ||
+        fact.state === "replaced" ||
         (previous.identity !== undefined &&
           fact.identityAfter.state === "readable" &&
           fact.identityAfter.identity !== previous.identity) ||
-        (fact.state === "same-generation" &&
-          processIdentityHasExited(fact.identityAfter))
+        processIdentityHasExited(fact.identityAfter)
       ) {
         this.#candidates.delete(pid);
         retiredPids.add(pid);
@@ -256,14 +283,6 @@ export class ProcessOwnershipEvidenceOwner {
         });
         continue;
       }
-      const relation =
-        identity.relation?.state === "observed"
-          ? {
-              state: "observed" as const,
-              parentPid: identity.relation.parentPid,
-              processGroupId: identity.relation.processGroupId,
-            }
-          : undefined;
       this.#candidates.set(pid, {
         pid,
         identity: identity.identity,
@@ -277,7 +296,7 @@ export class ProcessOwnershipEvidenceOwner {
             ? "run-token"
             : (related(pid) ?? "previously-related-generation"),
         token: fact.token,
-        relation,
+        relation: projectObservedRelation(identity.relation),
         ...(fact.token.state === "unavailable"
           ? { diagnostic: fact.token.reason }
           : {}),
@@ -286,16 +305,27 @@ export class ProcessOwnershipEvidenceOwner {
 
     for (const fact of facts) {
       const pid = fact.process.pid;
+      const matched =
+        fact.token.state === "readable" && fact.token.runId === options.runId;
+      const unresolvedReplacement = fact.state === "replaced" && matched;
       if (
         this.#candidates.has(pid) ||
-        (retiredPids.has(pid) && fact.state !== "same-generation") ||
+        (retiredPids.has(pid) &&
+          fact.state !== "same-generation" &&
+          !unresolvedReplacement) ||
         fact.state === "absent" ||
-        (fact.state === "same-generation" &&
-          processIdentityHasExited(fact.identityAfter))
+        (fact.state === "replaced" && !matched) ||
+        processIdentityHasExited(fact.identityAfter)
       )
         continue;
       const identity = fact.identityAfter;
       if (fact.state !== "same-generation" || identity.state !== "readable") {
+        if (
+          options.allowCapturedScope === false &&
+          !matched &&
+          related(pid) === undefined
+        )
+          continue;
         this.#candidates.set(pid, {
           pid,
           identity: undefined,
@@ -311,18 +341,8 @@ export class ProcessOwnershipEvidenceOwner {
         uncertainPids.add(pid);
         continue;
       }
-      const matched =
-        fact.token.state === "readable" && fact.token.runId === options.runId;
       const unresolvedScope = matched ? undefined : related(pid);
       if (!matched && unresolvedScope === undefined) continue;
-      const relation =
-        identity.relation?.state === "observed"
-          ? {
-              state: "observed" as const,
-              parentPid: identity.relation.parentPid,
-              processGroupId: identity.relation.processGroupId,
-            }
-          : undefined;
       this.#candidates.set(pid, {
         pid,
         identity: identity.identity,
@@ -334,7 +354,7 @@ export class ProcessOwnershipEvidenceOwner {
           ? "run-token"
           : (unresolvedScope ?? "previously-related-generation"),
         token: fact.token,
-        relation,
+        relation: projectObservedRelation(identity.relation),
         ...(fact.token.state === "unavailable"
           ? { diagnostic: fact.token.reason }
           : {}),
@@ -361,7 +381,6 @@ export class ProcessOwnershipEvidenceOwner {
     return this.candidates;
   }
 
-  /** Merge current discovery rows with retained candidates without PID-only proof. */
   rowsForObservation(
     processes: readonly ProcessTableEntry[],
   ): readonly ProcessTableEntry[] {

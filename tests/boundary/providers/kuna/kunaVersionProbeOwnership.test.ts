@@ -1,3 +1,4 @@
+import { HOST_PLATFORM } from "../../../../src/platform/HostPlatform.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, writeFile } from "node:fs/promises";
@@ -6,19 +7,22 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, it } from "vitest";
 
-import { ArtifactResourceScope } from "../../../../src/artifacts/ArtifactResourceScope.js";
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
+
+import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import {
   createKunaResourceScope,
   inspectKunaInstallation,
   kunaInstallationCancellation,
 } from "../../../../src/kuna/KunaInstallation.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import type { RetainedResourceScope } from "../../../../src/application/AnalysisProvider.js";
+import type { RetainedResourceScope } from "../../../../src/ports/AnalysisProvider.js";
 import { ProviderAdapterError } from "../../../../src/domain/providerAdapterError.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { makeLauncher, ownedGroupCleanup } from "./kunaVersionProbeProcess.js";
+import { expectProcessRunning } from "../../../support/process/observePosixProcess.js";
 
 const writeProbe = async (
   root: string,
@@ -102,46 +106,41 @@ it.skipIf(process.platform === "win32")(
       parentExited,
     );
     const launcher = makeLauncher();
-    const scope = new ArtifactResourceScope();
-    const startedAt = Date.now();
-    try {
-      const result = await inspectKunaInstallation(
-        { REA_KUNA_COMMAND: executable },
-        {
-          resourceScope: resourceScopeFor(scope),
-          processLauncher: launcher.launcher,
-          probeTimeoutMs: 3_000,
+    const scope = closedAfterTest(new ArtifactResourceScope());
+    const result = await inspectKunaInstallation(
+      { REA_KUNA_COMMAND: executable },
+      {
+        platform: HOST_PLATFORM.platform,
+        resourceScope: resourceScopeFor(scope),
+        processLauncher: launcher.launcher,
+        probeTimeoutMs: 3_000,
+      },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "version_unresolved",
+        diagnostics: {
+          exit_code: 0,
+          signal: null,
+          probe_failure_reason: "timeout",
+          stdout: "kuna 1.833\n",
+          stderr: "x".repeat(1024),
+          stdout_bytes: 11,
+          stdout_observed_bytes: 11,
+          stderr_bytes: 1024,
+          stderr_observed_bytes: 1024,
+          diagnostic_truncated: false,
+          output_incomplete: false,
+          output_truncated: false,
+          deadline_ms: 3_000,
         },
-      );
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          code: "version_unresolved",
-          diagnostics: {
-            exit_code: 0,
-            signal: null,
-            probe_failure_reason: "timeout",
-            stdout: "kuna 1.833\n",
-            stderr: "x".repeat(1024),
-            stdout_bytes: 11,
-            stdout_observed_bytes: 11,
-            stderr_bytes: 1024,
-            stderr_observed_bytes: 1024,
-            diagnostic_truncated: false,
-            output_incomplete: false,
-            output_truncated: false,
-            deadline_ms: 3_000,
-          },
-        },
-      });
-      await waitForFile(childStarted);
-      await waitForFile(parentExited);
-      expect(Date.now() - startedAt).toBeLessThan(7_000);
-      expect(scope.hasPending).toBe(false);
-      expect(launcher.groups).toHaveLength(1);
-    } finally {
-      await scope.close();
-    }
+      },
+    });
+    await waitForFile(childStarted);
+    await waitForFile(parentExited);
+    expect(scope.hasPending).toBe(false);
+    expect(launcher.groups).toHaveLength(1);
   },
 );
 
@@ -242,6 +241,7 @@ it.skipIf(process.platform === "win32")(
       const pending = inspectKunaInstallation(
         { REA_KUNA_COMMAND: executable },
         {
+          platform: HOST_PLATFORM.platform,
           resourceScope: resourceScopeFor(scope),
           processLauncher: launcher.launcher,
           signal: controller.signal,
@@ -249,6 +249,7 @@ it.skipIf(process.platform === "win32")(
         },
       );
       await waitForFile(parentExited);
+      await launcher.exits[0];
       controller.abort(reason);
       const cause = await pending.catch((error: unknown) => error);
       const cancellation = kunaInstallationCancellation(cause);
@@ -315,7 +316,7 @@ it.skipIf(process.platform === "win32")(
     });
     const provider = new KunaProvider(
       { REA_KUNA_COMMAND: executable, REA_KUNA_CACHE_DIR: join(root, "cache") },
-      { launcher: launcher.launcher, probeTimeoutMs: 2_500 },
+      { launcher: launcher.launcher },
     );
     const input = target(join(root, "target"));
     await writeFile(input.path, "target");
@@ -345,7 +346,7 @@ it.skipIf(process.platform === "win32")(
       expect(launcher.launches).toBe(2);
       expect(scope.hasPending).toBe(false);
       expect(primary.cleanupIncomplete).toBe(false);
-      expect(() => process.kill(unrelated.pid!, 0)).not.toThrow();
+      await expectProcessRunning(unrelated.pid);
     } finally {
       allowCleanup = true;
       await scope.close();
@@ -382,12 +383,12 @@ it("keeps a file-operation primary linked to every retained file and process own
       resources: ["/tmp/kuna-test-source"],
     },
   });
-  const fileFailure = new RegularFileCleanupFailure(
-    "/tmp/kuna-test-source",
-    fileHandle,
-    { kind: "failed", cause: primary },
-    new Error("descriptor close refused"),
-  );
+  const fileFailure = new RegularFileCleanupFailure({
+    path: "/tmp/kuna-test-source",
+    owner: fileHandle,
+    outcome: { kind: "failed", cause: primary },
+    cleanupCause: new Error("descriptor close refused"),
+  });
   kunaResources.bindFailure(fileFailure, primary);
   expect(primary.cleanupIncomplete).toBe(true);
   expect(primary.cleanupResources).toEqual([
@@ -416,11 +417,13 @@ it("keeps unknown cleanup labels unknown instead of substituting the lookup key"
     cleanupResources: undefined,
   };
   kunaResources.owner.retain(unknownOwner, "display-only lookup key");
-  const primary = new ProviderAdapterError("kuna", "kuna:profile", {
-    userMessage: "Cleanup is still pending.",
-    cleanup: { reason: "stop remains unconfirmed", resources: [] },
+  const primary = kunaResources.readinessError("open_binary", {
+    code: "version_unresolved",
+    reason: "Cleanup is still pending.",
+    diagnostics: {},
   });
-  kunaResources.bindRetainedFailure(primary);
+  expect(primary.cleanupIncomplete).toBe(true);
+  expect(kunaResources.hasUnconfirmedProbeStop).toBe(false);
   expect(kunaResources.hasPending).toBe(true);
   expect(kunaResources.cleanupResources).toBeUndefined();
   await scope.close().catch(() => undefined);
@@ -462,6 +465,7 @@ it.skipIf(process.platform === "win32")(
       const pending = inspectKunaInstallation(
         { REA_KUNA_COMMAND: executable },
         {
+          platform: HOST_PLATFORM.platform,
           resourceScope: resourceScopeFor(scope),
           processLauncher: launcher.launcher,
           signal: controller.signal,

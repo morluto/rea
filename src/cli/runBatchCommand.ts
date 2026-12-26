@@ -1,169 +1,193 @@
-import { mkdir, access } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { addAbortListener } from "node:events";
-import { getHeapStatistics } from "node:v8";
-import type { Logger } from "pino";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { readJsonFile, writeTextParts } from "../application/JsonFiles.js";
-import { parseUtf8Json } from "../application/Utf8JsonInput.js";
-import { nativeJsonParseRequiredBytes } from "../application/JsonInputFile.js";
-import { sealOwnedJsonInput } from "../application/OwnedJsonInput.js";
+import { mkdir, lstat, stat } from "node:fs/promises";
+import { dirname } from "node:path";
 import {
-  batchCallsSchema,
-  type BatchCall,
-  type BatchOptions,
-} from "../domain/batchCalls.js";
-import { jsonParts } from "../domain/jsonSerialization.js";
+  absoluteCallerPath,
+  appendCallerPath,
+} from "../filesystem/callerPath.js";
+import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
+import type { Logger } from "pino";
 import {
   AnalysisInputError,
-  AnalysisCancelledError,
-  AnalysisResourceConstraintError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
-import { writeJsonOutput } from "./jsonOutput.js";
+import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { isPathWithinRoot } from "../domain/localPath.js";
+import { jsonParts } from "../domain/jsonSerialization.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
+import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
+import {
+  batchCallsSchema,
+  parseBatchCalls,
+  type BatchCall,
+  type BatchRecord,
+} from "./batchCalls.js";
+import type { BatchOptions } from "./batchCommands.js";
+import { parseCliJsonInput } from "./cliJsonInput.js";
+import { withBatchResources, type OwnBatchResource } from "./batchResources.js";
 
-/** Validate all structural inputs and output collisions before acquiring a provider. */
 export const runBatchCommand = async (input: {
   readonly path: string;
   readonly options: BatchOptions;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly logger: Logger;
   readonly signal: AbortSignal;
-  readonly onStdoutCancellation: () => void;
-}): Promise<{ readonly failed: boolean }> => {
-  const { path, options, environment, logger, signal } = input;
-  const resources = new ArtifactResourceScope();
-  try {
-    const value =
-      path === "-"
-        ? await readStdin(signal)
-        : await readJsonFile(path, signal, resources, true);
-    if (!value.ok) throw value.error;
-    const parsed = batchCallsSchema.safeParse(value.value);
-    if (!parsed.success)
-      throw new AnalysisInputError(
-        "batch",
-        undefined,
-        projectInputIssues(parsed.error.issues, value.value),
-      );
-    const calls: BatchCall[] = [
-      ...(options.target === undefined
-        ? []
-        : [
-            {
-              id: "batch-open",
-              tool: "open_binary",
-              arguments: {
-                path: resolve(options.target),
-                ...(options.provider === undefined
-                  ? {}
-                  : { provider_id: options.provider }),
-              },
-            },
-          ]),
-      ...parsed.data,
-    ];
-    const directory =
-      options.out === undefined ? undefined : resolve(options.out);
-    const snapshot =
-      options.snapshot === undefined ? undefined : resolve(options.snapshot);
-    await preflightOutput(calls, directory, snapshot);
-    if (directory !== undefined) {
-      try {
-        await mkdir(directory, { recursive: true });
-      } catch (cause: unknown) {
-        throw new EvidenceFileError("write", "io", { path: directory, cause });
-      }
-    }
-    const { runBatchSession } = await import("../composition/batchSession.js");
-    const outcome = await runBatchSession({
-      calls,
-      options: {
-        ...options,
-        ...(snapshot === undefined ? {} : { snapshot }),
-      },
-      environment,
-      logger,
-      signal,
-      emit: async (record) => {
-        if (directory === undefined) {
-          try {
-            await writeJsonOutput(record, process.stdout, "jsonl", signal);
-          } catch (cause: unknown) {
-            if (signal.aborted) {
-              input.onStdoutCancellation();
-            }
-            throw cause;
-          }
-        } else {
-          const written = await writeTextParts(
-            jsonParts(record),
-            join(directory, `${String(record.id)}.json`),
-            false,
-            resources,
-            { signal, operation: "batch" },
-          );
-          if (!written.ok) throw written.error;
-        }
+  readonly emit: (record: BatchRecord) => Promise<void>;
+}): Promise<CliOutcome> => {
+  const { path, options, signal } = input;
+  const value = await parseCliJsonInput(path, "batch", signal, {
+    snapshot: true,
+    source: "file-or-stdin",
+  });
+  if (!value.ok) return cliFailureOutcome(value.error);
+  const parsed = parseBatchCalls(value.value);
+  if (!parsed.success)
+    throw analysisInputErrorFromIssues(
+      "batch",
+      parsed.error.issues,
+      value.value,
+      { schema: batchCallsSchema },
+    );
+  const calls = parsed.data;
+  if (options.target !== undefined)
+    calls.unshift({
+      id: "batch-open",
+      tool: "open_binary",
+      arguments: {
+        path: absoluteCallerPath(options.target),
+        ...(options.provider === undefined
+          ? {}
+          : { provider_id: options.provider }),
       },
     });
-    return outcome;
-  } finally {
-    await resources.close();
+  const directory =
+    options.out === undefined ? undefined : absoluteCallerPath(options.out);
+  const snapshot =
+    options.snapshot === undefined
+      ? undefined
+      : absoluteCallerPath(options.snapshot);
+
+  await preflightOutput(calls, directory, snapshot, signal);
+  if (signal.aborted) throw cancelledBy("batch", signal);
+  if (directory !== undefined) {
+    try {
+      await mkdir(directory, { recursive: true });
+    } catch (cause: unknown) {
+      throw new EvidenceFileError("write", "io", { path: directory, cause });
+    }
+  }
+  if (calls.length === 0 && snapshot === undefined)
+    return new CliOutcome({ failed: false });
+  const { runBatchSession } = await import("./batchSession.js");
+  const result = await withBatchResources(signal, async (own) => {
+    const emit =
+      directory === undefined
+        ? input.emit
+        : filePublisher(directory, signal, own);
+    return runBatchSession({
+      ...input,
+      calls,
+      options: { ...options, snapshot },
+      own,
+      emit,
+    });
+  });
+  if (!result.ok) return cliFailureOutcome(result.error);
+  return new CliOutcome(
+    { failed: result.value },
+    result.value ? { kind: "command" } : undefined,
+  );
+};
+
+const resultPath = (directory: string, id: BatchCall["id"]) =>
+  appendCallerPath(directory, `${String(id)}.json`);
+
+const filePublisher = (
+  directory: string,
+  signal: AbortSignal,
+  own: OwnBatchResource,
+) => {
+  const files = new ArtifactResourceScope();
+  own(directory, () => files.close());
+  return async (record: BatchRecord) => {
+    const written = await writeTextParts(
+      jsonParts(record),
+      resultPath(directory, record.id),
+      false,
+      files,
+      { signal, operation: "batch" },
+    );
+    if (!written.ok) throw written.error;
+  };
+};
+
+const requireUnused = async (path: string) => {
+  try {
+    await lstat(path);
+  } catch (cause: unknown) {
+    if (reportedSystemCode(cause) === "ENOENT") return;
+    throw new EvidenceFileError("write", "io", { path, cause });
+  }
+  throw new EvidenceFileError("write", "exists", { path });
+};
+
+const destination = async (path: string) => {
+  try {
+    return await canonicalCallerPath(path);
+  } catch (cause: unknown) {
+    throw new EvidenceFileError("write", "io", { path, cause });
   }
 };
 
-const readStdin = async (signal: AbortSignal) => {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  const cancellation = addAbortListener(signal, () =>
-    process.stdin.destroy(new AnalysisCancelledError("batch")),
-  );
-  try {
-    if (signal.aborted) throw new AnalysisCancelledError("batch");
-    for await (const chunk of process.stdin) {
-      const bytes = Buffer.isBuffer(chunk)
-        ? chunk
-        : Buffer.from(chunk as string);
-      size += bytes.length;
-      const required = nativeJsonParseRequiredBytes(size, true);
-      const available = getHeapStatistics().total_available_size;
-      if (required > available)
-        throw new AnalysisResourceConstraintError(
-          "batch",
-          "memory",
-          "Stdin input exceeds the available retained-input budget",
-          {
-            input_bytes_at_least: size,
-            required_heap_bytes: required,
-            available_heap_bytes: available,
-          },
-        );
-      chunks.push(bytes);
-    }
-    const parsed = parseUtf8Json(Buffer.concat(chunks, size), "batch", "stdin");
-    if (!parsed.ok)
-      throw parsed.cause instanceof AnalysisResourceConstraintError
-        ? parsed.cause
-        : new AnalysisInputError("batch", {
-            userMessage: "Batch stdin must contain one valid UTF-8 JSON array.",
-          });
-    // Immutable JSON arguments bypass the domain schema's recursive copy.
-    return await sealOwnedJsonInput(parsed.value, "batch", signal);
-  } finally {
-    cancellation[Symbol.dispose]();
+const preflightSnapshot = async (
+  path: string,
+  directory: string | undefined,
+) => {
+  if (path.endsWith("/"))
+    throw new EvidenceFileError("write", "not-file", { path });
+  await requireUnused(path);
+  const snapshot = await destination(path);
+  const output =
+    directory === undefined ? undefined : await destination(directory);
+  if (
+    output !== undefined &&
+    isPathWithinRoot(snapshot.toLowerCase(), output.toLowerCase())
+  )
+    throw new AnalysisInputError("batch", {
+      userMessage: "Snapshot and output directory paths must be distinct.",
+    });
+  const parent = dirname(snapshot);
+  if (output === undefined || !isPathWithinRoot(parent, output)) {
+    const info = await stat(parent).catch((cause: unknown) => {
+      throw new EvidenceFileError(
+        "write",
+        reportedSystemCode(cause) === "ENOENT" ? "missing" : "io",
+        { path, cause },
+      );
+    });
+    if (!info.isDirectory())
+      throw new EvidenceFileError("write", "missing", { path });
   }
+  return output === undefined
+    ? undefined
+    : { directory: output.toLowerCase(), snapshot: snapshot.toLowerCase() };
 };
 
 const preflightOutput = async (
   calls: readonly BatchCall[],
   directory: string | undefined,
   snapshot: string | undefined,
+  signal: AbortSignal,
 ): Promise<void> => {
+  const paired =
+    snapshot === undefined
+      ? undefined
+      : await preflightSnapshot(snapshot, directory);
   const seen = new Set<string | number>();
   const filenames = new Set<string>();
   for (const call of calls) {
+    if (signal.aborted) throw cancelledBy("batch", signal);
     if (seen.has(call.id))
       throw new AnalysisInputError("batch", {
         userMessage:
@@ -185,47 +209,17 @@ const preflightOutput = async (
         });
       filenames.add(id.toLowerCase());
       if (
-        snapshot?.toLowerCase() === join(directory, `${id}.json`).toLowerCase()
+        paired !== undefined &&
+        isPathWithinRoot(
+          resultPath(paired.directory, id.toLowerCase()),
+          paired.snapshot,
+        )
       )
         throw new AnalysisInputError("batch", {
           userMessage: "Snapshot and per-call result paths must be distinct.",
         });
-      try {
-        await access(join(directory, `${id}.json`));
-        throw new EvidenceFileError("write", "exists", {
-          path: join(directory, `${id}.json`),
-        });
-      } catch (cause: unknown) {
-        if (
-          !(
-            typeof cause === "object" &&
-            cause !== null &&
-            "code" in cause &&
-            cause.code === "ENOENT"
-          )
-        )
-          throw cause instanceof EvidenceFileError
-            ? cause
-            : new EvidenceFileError("write", "io", { path: directory, cause });
-      }
-    }
-  }
-  if (snapshot !== undefined) {
-    try {
-      await access(snapshot);
-      throw new EvidenceFileError("write", "exists", { path: snapshot });
-    } catch (cause: unknown) {
-      if (
-        !(
-          typeof cause === "object" &&
-          cause !== null &&
-          "code" in cause &&
-          cause.code === "ENOENT"
-        )
-      )
-        throw cause instanceof EvidenceFileError
-          ? cause
-          : new EvidenceFileError("write", "io", { path: snapshot, cause });
+
+      await requireUnused(resultPath(directory, id));
     }
   }
 };

@@ -1,8 +1,10 @@
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { ok } from "../../../src/domain/result.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { expect, it } from "vitest";
 import { RequestTrackingMcpServer } from "../../../src/server/RequestTrackingMcpServer.js";
-import { runOrderedBatchCalls } from "../../../src/composition/batchSession.js";
+import { runOrderedBatchCalls } from "../../../src/cli/batchSession.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 
 it("waits for a timed-out handler's finalization before continuing", async () => {
@@ -28,12 +30,11 @@ it("waits for a timed-out handler's finalization before continuing", async () =>
     events.push("next");
     return { content: [] };
   });
-  const client = new Client({ name: "batch-order", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "batch-order",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const running = runOrderedBatchCalls({
       client,
       server,
@@ -60,4 +61,73 @@ it("waits for a timed-out handler's finalization before continuing", async () =>
     await server.drainRequests();
     await server.close();
   }
+});
+
+it("observes cancellation scheduled at a record boundary before the next request", async () => {
+  const controller = new AbortController();
+  const server = new RequestTrackingMcpServer({
+    name: "batch-cancel",
+    version: "1",
+  });
+  let dispatched = 0;
+  server.registerTool("read", {}, () => {
+    dispatched++;
+    return { content: [] };
+  });
+  const client = await linkFixtureClient(server, {
+    name: "batch-cancel",
+    version: "1",
+  });
+  try {
+    const running = runOrderedBatchCalls({
+      client,
+      server,
+      signal: controller.signal,
+      timeout: 1000,
+      continueOnError: true,
+      calls: [1, 2].map((id) => ({ id, tool: "read", arguments: {} })),
+      emit: async () => {
+        setImmediate(() => controller.abort());
+      },
+    });
+    await expect(running).rejects.toMatchObject({
+      _tag: "AnalysisCancelledError",
+    });
+    expect(dispatched).toBe(1);
+  } finally {
+    await client.close();
+    await server.drainRequests();
+    await server.close();
+  }
+});
+
+it("keeps local successes whole through scoped delivery while the wire still enforces its response budget", async () => {
+  const value = {
+    items: [{ question: "x".repeat(48 * 1024) }],
+    total: 1,
+    offset: 0,
+    next_offset: null,
+  };
+  const contract = toolContract("list_unknowns");
+  const delivery = (channel: "mcp" | "local") =>
+    createToolResultDelivery(64 * 1024, {}, channel)
+      .withNoTargetRecovery("Choose a target.")
+      .withRetainedRecoveryTools({ page: false, exportBundle: false });
+  const normal = await delivery("mcp").toCallToolResult(ok(value), contract);
+  expect(normal.isError).toBe(true);
+  const local = await delivery("local").toCallToolResult(ok(value), contract);
+  expect(local).toEqual({
+    structuredContent: { result: value },
+    content: [],
+    _meta: {
+      provenance: { untrusted_content: true, source: "analysis_target" },
+    },
+  });
+  const forwarded = [{ type: "text", text: "y".repeat(20 * 1024) }];
+  const combined = await delivery("local").toForwardedToolResult(
+    ok(value),
+    contract,
+    forwarded,
+  );
+  expect(combined).toEqual({ ...local, content: forwarded });
 });

@@ -1,3 +1,4 @@
+import { unknownTarget } from "../domain/targetIdentity.js";
 import { javascriptApplicationAnalysisResultSchema } from "../domain/javascript/javascriptApplicationAnalysis.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import {
@@ -5,16 +6,26 @@ import {
   createJavaScriptSemanticGraphNode,
   JavaScriptSemanticEvidenceContextRegistry,
 } from "../domain/javascript/javascriptSemanticGraph.js";
-import { proofEvidence } from "./ReconstructionObligationLedger.fixture.js";
+import {
+  deriveCandidates,
+  proofEvidence,
+} from "./ReconstructionObligationLedger.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import { createEvidence } from "../domain/evidence.js";
 import { createEvidenceBundle } from "../domain/evidenceBundle.js";
-import { emptyUnverifiedProcessCapture } from "../domain/process/processCapture.fixture.js";
-import { parseProcessCapture } from "../domain/process/processCaptureParsing.js";
+import {
+  emptyUnverifiedProcessCapture,
+  FINALIZED_PROCESS_CAPTURE_EXAMPLE,
+} from "../domain/process/processCapture.fixture.js";
+import { PROCESS_PROVIDER } from "../domain/process/processEvidenceProvider.js";
+import {
+  parseProcessCapture,
+  safeParseProcessCapture,
+} from "../domain/process/processCaptureParsing.js";
 import {
   digestProcessCommitment,
-  parseProcessScenario,
+  processScenarioSchema,
   processComparisonContract,
   processScenarioCommitment,
 } from "../domain/process/processScenario.js";
@@ -28,14 +39,18 @@ import {
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
 } from "../domain/javascript/javascriptApplicationGraph.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
-import { MANAGED_WORKFLOW_PROVIDER } from "./InvestigationProviders.js";
+import { MANAGED_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 import { createProcessCaptureEvidence } from "./process/ProcessEvidence.js";
-import { deriveReconstructionObligationCandidates } from "./ReconstructionObligationCandidates.js";
 
-const applicationWithUnknowns = (keys: readonly string[]) => {
+const applicationWithUnknowns = (
+  keys: readonly string[],
+  {
+    kind = "unknown",
+    label = "Unclassified application boundary",
+  }: { kind?: "unknown" | "package"; label?: string } = {},
+) => {
   const source = createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "fixture-source", name: "Fixture source", version: "1" },
     {
       operation: "inspect_fixture_source",
@@ -48,7 +63,7 @@ const applicationWithUnknowns = (keys: readonly string[]) => {
   const base = buildSyntheticJavaScriptApplicationGraph();
   const unknownNodes = keys.map((key) =>
     createJavaScriptApplicationNode({
-      kind: "unknown",
+      kind,
       identity: {
         strategy: "artifact-local-key",
         stability: "artifact-version",
@@ -58,7 +73,7 @@ const applicationWithUnknowns = (keys: readonly string[]) => {
       },
       observations: [
         {
-          label: "Unclassified application boundary",
+          label,
           properties: {},
           evidence: artifactEvidence(
             APPLICATION_GRAPH_DIGESTS.asar,
@@ -68,50 +83,78 @@ const applicationWithUnknowns = (keys: readonly string[]) => {
       ],
     }),
   );
+  const root = createJavaScriptApplicationNode({
+    kind: "artifact",
+    identity: {
+      strategy: "content-digest",
+      stability: "global-exact",
+      sha256: APPLICATION_GRAPH_DIGESTS.asar,
+    },
+    observations: [
+      {
+        label: "managed root",
+        properties: {},
+        evidence: artifactEvidence(
+          APPLICATION_GRAPH_DIGESTS.asar,
+          "artifact-root",
+        ),
+      },
+    ],
+  });
   const graph = createJavaScriptApplicationGraph({
     schema: "JavaScriptApplicationGraph",
-    root_node_ids: base.root_node_ids,
-    nodes: [...base.nodes, ...unknownNodes],
+    root_node_ids: [root.node_id],
+    nodes: [
+      ...base.nodes.filter(({ node_id }) => node_id !== root.node_id),
+      ...unknownNodes,
+      root,
+    ],
     edges: base.edges,
     coverage: completeCoverage,
     limitations: base.limitations,
   });
-  const application = createEvidence(undefined, MANAGED_WORKFLOW_PROVIDER, {
-    predicateType: "rea.managed-application-graph",
-    operation: "project_managed_application_graph",
-    parameters: {},
-    result: jsonValueSchema.parse({
-      projection_id: `magp_${"a".repeat(64)}`,
-      root_artifact_sha256: APPLICATION_GRAPH_DIGESTS.asar,
-      source_evidence: {
-        managed_artifact_evidence_id: source.evidence_id,
-        managed_members_evidence_id: null,
-        managed_native_boundaries_evidence_id: null,
+  const application = createEvidence(
+    unknownTarget("not-observed"),
+    MANAGED_WORKFLOW_PROVIDER,
+    {
+      predicateType: "rea.managed-application-graph",
+      operation: "project_managed_application_graph",
+      parameters: {},
+      result: {
+        projection_id: `magp_${"a".repeat(64)}`,
+        root_artifact_sha256: APPLICATION_GRAPH_DIGESTS.asar,
+        source_evidence: {
+          managed_artifact_evidence_id: source.evidence_id,
+          managed_members_evidence_id: null,
+          managed_native_boundaries_evidence_id: null,
+        },
+        summary: {
+          graph_nodes: graph.nodes.length,
+          graph_edges: graph.edges.length,
+          assemblies: 0,
+          modules: 0,
+          types: 0,
+          methods: 0,
+          fields: 0,
+          pinvoke_imports: 0,
+          native_implementations: 0,
+          calls: 0,
+          field_accesses: 0,
+        },
+        graph,
+        coverage: { status: "complete-within-inputs" },
+        evidence_links: [source.evidence_id],
+        limitations: [],
       },
-      summary: {
-        graph_nodes: graph.nodes.length,
-        graph_edges: graph.edges.length,
-        assemblies: 0,
-        modules: 0,
-        types: 0,
-        methods: 0,
-        fields: 0,
-        pinvoke_imports: 0,
-        native_implementations: 0,
-      },
-      graph,
-      coverage: { status: "complete-within-inputs" },
-      evidence_links: [source.evidence_id],
-      limitations: [],
-    }),
-    confidence: "inferred",
-    authority: "analyst-inference",
-    evidenceLinks: [source.evidence_id],
-  });
+      confidence: "inferred",
+      authority: "analyst-inference",
+      evidenceLinks: [source.evidence_id],
+    },
+  );
   return {
     graph,
     unknownNodes,
-    generated: deriveReconstructionObligationCandidates(
+    generated: deriveCandidates(
       createEvidenceBundle([source, application]),
       [],
     ),
@@ -142,8 +185,24 @@ describe("reconstruction obligation candidates", () => {
       ).toBe(false);
   });
 
+  it("falls back to a kind-based title when an application node label is blank", () => {
+    const {
+      unknownNodes: [node],
+      generated,
+    } = applicationWithUnknowns(["blank-label"], {
+      kind: "package",
+      label: " ",
+    });
+
+    expect(
+      generated.candidates.find(
+        ({ target }) => target.application_node_id === node?.node_id,
+      )?.title,
+    ).toBe("package boundary");
+  });
+
   it("does not bind an unknown process image to a packaged artifact obligation", () => {
-    const scenario = parseProcessScenario({
+    const scenario = processScenarioSchema.parse({
       executable: "/path/whose-launch-identity-is-unknown",
     });
     const base = emptyUnverifiedProcessCapture();
@@ -168,27 +227,74 @@ describe("reconstruction obligation candidates", () => {
       },
     });
     const evidence = createProcessCaptureEvidence(scenario, capture);
-    const generated = deriveReconstructionObligationCandidates(
-      createEvidenceBundle([evidence]),
-      [],
-    );
+    const generated = deriveCandidates(createEvidenceBundle([evidence]), []);
 
     expect(generated.candidates).toEqual([]);
-    expect(generated.limitations).toContain(
-      `Process capture ${evidence.evidence_id} has no validated executable artifact identity; packaged-process lifecycle obligation was not bound to an artifact.`,
+    const warning = generated.limitations.find((value) =>
+      value.includes(evidence.evidence_id),
     );
+    expect(warning).toMatch(
+      /process capture.*no validated executable artifact identity.*lifecycle obligation.*not bound to an artifact/iu,
+    );
+  });
+
+  it("names the first rejected capture field and the remaining issue count", () => {
+    const {
+      manifest: { completed_at: _completedAt, ...manifest },
+      exit,
+      ...rest
+    } = FINALIZED_PROCESS_CAPTURE_EXAMPLE;
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      PROCESS_PROVIDER,
+      {
+        predicateType: "rea.process-capture",
+        operation: "capture_process_scenario",
+        parameters: {},
+        result: {
+          ...rest,
+          manifest,
+          exit: {
+            ...exit,
+            finalization: {
+              ...exit.finalization,
+              signals: [
+                { ...exit.finalization.signals[0], reason: "not allowed here" },
+              ],
+            },
+          },
+        },
+      },
+    );
+    const invalid = safeParseProcessCapture(evidence.normalized_result);
+    expect(invalid.success).toBe(false);
+    if (invalid.success) throw new Error("Expected invalid capture fixture");
+    expect(invalid.error.issues).toHaveLength(2);
+    const generated = deriveCandidates(createEvidenceBundle([evidence]), []);
+
+    expect(generated.limitations).toHaveLength(1);
+    expect(generated.limitations[0]).toContain(evidence.evidence_id);
+    expect(generated.limitations[0]).toMatch(
+      /Process Evidence.*could not generate candidates.*manifest\.completed_at/iu,
+    );
+    expect(generated.limitations[0]).toContain("(1 more issues)");
   });
 });
 
-it("keeps each semantic candidate bound to its own file and authority context", () => {
+const applicationWithRequests = <
+  Requests extends readonly ReturnType<
+    typeof createJavaScriptSemanticGraphNode
+  >[],
+>(
+  buildRequests: (
+    contexts: JavaScriptSemanticEvidenceContextRegistry,
+  ) => Requests,
+  evidenceLinks: readonly string[],
+) => {
   const contexts = new JavaScriptSemanticEvidenceContextRegistry();
   const base = javascriptApplicationAnalysisResultSchema.parse(
     JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE.normalized_result,
   );
-  const sourceRecords = [
-    proofEvidence("first-file"),
-    proofEvidence("second-file"),
-  ];
   const module = createJavaScriptSemanticGraphNode(
     {
       kind: "module",
@@ -206,35 +312,7 @@ it("keeps each semantic candidate bound to its own file and authority context", 
     },
     contexts,
   );
-  const requests = sourceRecords.flatMap((source, fileIndex) =>
-    [1, 2].map((line) => {
-      const sha256 = String(fileIndex + 4).repeat(64);
-      const path = `file-${String(fileIndex)}.js`;
-      return createJavaScriptSemanticGraphNode(
-        {
-          kind: "request",
-          identity: {
-            artifact_sha256: sha256,
-            module_path: path,
-            source_range: {
-              start: { line, column: 0 },
-              end: { line, column: 8 },
-            },
-            role_key: `request-${String(line)}`,
-          },
-          function_node_id: null,
-          application_node_ids: [],
-          label: `${path}:${String(line)}`,
-          properties: {},
-          evidence: {
-            ...artifactEvidence(sha256, path, "ast-static-analysis"),
-            evidence_ids: [source.evidence_id],
-          },
-        },
-        contexts,
-      );
-    }),
-  );
+  const requests = buildRequests(contexts);
   const { graph_id: _graphId, ...semantic } = base.semantic_graph;
   const semanticGraph = createJavaScriptSemanticGraph({
     ...semantic,
@@ -254,17 +332,73 @@ it("keeps each semantic candidate bound to its own file and authority context", 
       predicateType: example.predicate_type,
       operation: example.operation,
       parameters: example.parameters,
-      result: jsonValueSchema.parse({ ...base, semantic_graph: semanticGraph }),
+      result: { ...base, semantic_graph: semanticGraph },
       confidence: "derived",
       authority: "shipped-artifact",
-      evidenceLinks: sourceRecords.map(({ evidence_id }) => evidence_id),
+      evidenceLinks,
     },
   );
-  const generated = deriveReconstructionObligationCandidates(
+  return { application, semanticGraph, requests };
+};
+
+it("keeps each semantic candidate bound to its own file and authority context", () => {
+  const sourceRecords = [
+    proofEvidence("first-file"),
+    proofEvidence("second-file"),
+  ];
+  const { application, semanticGraph, requests } = applicationWithRequests(
+    (contexts) =>
+      sourceRecords.flatMap((source, fileIndex) =>
+        [1, 2].map((line) => {
+          const sha256 = String(fileIndex + 4).repeat(64);
+          const path = `file-${String(fileIndex)}.js`;
+          return createJavaScriptSemanticGraphNode(
+            {
+              kind: "request",
+              identity: {
+                artifact_sha256: sha256,
+                module_path: path,
+                source_range: {
+                  start: { line, column: 0 },
+                  end: { line, column: 8 },
+                },
+                role_key: `request-${String(line)}`,
+              },
+              function_node_id: null,
+              application_node_ids: [],
+              label: `${path}:${String(line)}`,
+              properties: {},
+              evidence: {
+                ...artifactEvidence(sha256, path, "ast-static-analysis"),
+                evidence_ids: [source.evidence_id],
+              },
+            },
+            contexts,
+          );
+        }),
+      ),
+    sourceRecords.map(({ evidence_id }) => evidence_id),
+  );
+  const generated = deriveCandidates(
     createEvidenceBundle([...sourceRecords, application]),
     [],
   );
-  expect(generated.limitations).toEqual([]);
+  expect(generated.limitations).toHaveLength(2);
+  expect(generated.limitations).toContainEqual(
+    expect.stringMatching(
+      /coverage is unknown.*omitted candidates remain unknown/iu,
+    ),
+  );
+  expect(
+    generated.limitations.every((limitation) =>
+      limitation.includes(semanticGraph.graph_id),
+    ),
+  ).toBe(true);
+  expect(generated.limitations).toContainEqual(
+    expect.stringContaining(
+      "Semantic relations are unavailable in this minimal example.",
+    ),
+  );
   expect(generated.candidates).toHaveLength(requests.length);
   for (const [index, node] of requests.entries()) {
     const source = sourceRecords[Math.floor(index / 2)];
@@ -290,4 +424,51 @@ it("keeps each semantic candidate bound to its own file and authority context", 
       ],
     });
   }
+});
+
+it("falls back to a kind-based title when a semantic node label is blank", () => {
+  const source = proofEvidence("blank-label-file");
+  const sha256 = "4".repeat(64);
+  const {
+    application,
+    requests: [request],
+  } = applicationWithRequests(
+    (contexts) =>
+      [
+        createJavaScriptSemanticGraphNode(
+          {
+            kind: "request",
+            identity: {
+              artifact_sha256: sha256,
+              module_path: "file.js",
+              source_range: {
+                start: { line: 1, column: 0 },
+                end: { line: 1, column: 8 },
+              },
+              role_key: "request-1",
+            },
+            function_node_id: null,
+            application_node_ids: [],
+            label: " ",
+            properties: {},
+            evidence: {
+              ...artifactEvidence(sha256, "file.js", "ast-static-analysis"),
+              evidence_ids: [source.evidence_id],
+            },
+          },
+          contexts,
+        ),
+      ] as const,
+    [source.evidence_id],
+  );
+  const generated = deriveCandidates(
+    createEvidenceBundle([source, application]),
+    [],
+  );
+
+  expect(
+    generated.candidates.find(
+      ({ target }) => target.semantic_node_id === request.node_id,
+    )?.title,
+  ).toBe("request semantic boundary");
 });

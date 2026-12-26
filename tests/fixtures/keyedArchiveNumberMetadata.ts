@@ -21,7 +21,6 @@ const unknownInteger = (
   reason,
 });
 
-/** Boundary cases that retain exact integers or explicit unknown literals. */
 export const mixedArchiveNumberElements = [
   "<integer>9007199254740992<!-- split -->3</integer>",
   "<integer>9007199254740992<![CDATA[3]]></integer>",
@@ -43,7 +42,6 @@ interface MetadataCase {
   readonly integerElement?: string;
 }
 
-/** Ordinary dictionaries and malformed numeric references at the same boundary. */
 export const archiveNumberMetadataCases: readonly MetadataCase[] = [
   ...[
     {
@@ -94,15 +92,17 @@ export const archiveNumberMetadataCases: readonly MetadataCase[] = [
       malformedReference: false,
     },
     {
-      name: `${key} malformed numeric reference`,
+      name:
+        key === "CF$UID"
+          ? `${key} malformed numeric reference`
+          : `${key} unsafe integer dictionary data`,
       source: { [key]: "__INTEGER__" },
       element: "",
-      expected: { [key]: ROUNDED },
-      malformedReference: true,
+      expected: { [key]: key === "CF$UID" ? ROUNDED : EXACT_INTEGER },
+      malformedReference: key === "CF$UID",
     },
   ]),
   {
-    // Native plist integer grammar reads raw text, unlike real elements.
     name: "entity-encoded integer rejected by native plist grammar",
     source: { amount: "__INTEGER__" },
     element: "",
@@ -116,7 +116,6 @@ export const archiveNumberMetadataCases: readonly MetadataCase[] = [
   },
 ];
 
-/** Write one inert archive and retain the original byte digest for assertions. */
 export const keyedArchiveNumberMetadataFixture = async (item: MetadataCase) => {
   const root = await createTestTempDirectory("rea-keyed-number-metadata-");
   const xml = build({
@@ -140,7 +139,6 @@ export const keyedArchiveNumberMetadataFixture = async (item: MetadataCase) => {
   };
 };
 
-/** Require exact ordinary values and honest limitations for incomplete metadata. */
 export const expectKeyedArchiveNumberMetadata = (
   value: unknown,
   item: MetadataCase,

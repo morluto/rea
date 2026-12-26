@@ -1,37 +1,44 @@
-import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import {
-  firmwareFailure,
+  AnalysisCleanupLease,
+  SafeOutputTree,
+  outputDirectoryAdmissionRefusal,
+  SafeOutputTreeCreationFailure,
+} from "../resources/index.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  firmwareFailureDialect,
   firmwarePhaseInterruption,
 } from "./FirmwareFailures.js";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { z } from "zod";
-import { SafeOutputTree } from "../artifacts/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../artifacts/SafeOutputTreeCreationFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
-import { firmwareResultSchemas } from "../domain/firmware/firmwareAnalysis.js";
+import {
+  firmwareResultSchemas,
+  MAX_FIRMWARE_EXTRACTION_DEPTH,
+} from "../domain/firmware/firmwareAnalysis.js";
 import type { FirmwareFileAccess, FirmwareEntry } from "./FirmwareFiles.js";
 import type { normalizeUnblobReport } from "./FirmwareReports.js";
 import type { extractionGap } from "../domain/firmware/firmwareAnalysis.js";
 
 type ExtractionGap = z.infer<typeof extractionGap>;
 
-/** Static, truthful continuations that use already configured capabilities. */
 const GAP_CONTINUATIONS: Record<ExtractionGap["kind"], string> = {
   "missing-extractor-dependency":
     "REA installs nothing. Add the named dependency to your own environment and rerun extract_firmware on the same immutable input with a fresh output_directory to re-evaluate the affected region; otherwise it stays unextracted.",
   "unknown-chunk-handler":
     "If Binwalk is configured with REA_BINWALK_COMMAND, run inspect_firmware_regions on the same input for signature hypotheses. Without configured Binwalk that inspection is unavailable. Alternatively, select a materially narrower range with extract_firmware and a fresh output_directory; the region is not decoded content.",
+  "unclassified-range":
+    "The producer reported no chunk covering these bytes. Their format and extraction status remain unknown. If Binwalk is configured, inspect_firmware_regions can supply signature hypotheses; otherwise retain this range as unexamined.",
   "encrypted-chunk":
     "No static extraction continues past encryption; treat the region as unexamined rather than empty or corrupt.",
   "extractor-failure":
     "The producer retained this chunk's extraction problem in diagnostics. Review the reported failure, then rerun extract_firmware on the same immutable input with a fresh output_directory; the region is not decoded content.",
-  "depth-limited":
-    "Rerun extract_firmware with a higher max_depth (up to 10) and a fresh output_directory to descend into this path.",
+  "depth-limited": `Rerun extract_firmware with a higher max_depth (up to ${MAX_FIRMWARE_EXTRACTION_DEPTH}) and a fresh output_directory to descend into this path.`,
   "unpublished-entry":
     "The entry is retained as metadata; only regular files are published, without executable permission bits.",
 };
@@ -41,27 +48,24 @@ const UNNAMED_DEPENDENCY_CONTINUATION =
 
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import type { FirmwareDeadline } from "./FirmwareDeadline.js";
-
-/** The depth ceiling cannot be raised past the input schema maximum. */
-const MAX_EXTRACTION_DEPTH = 10;
+import { errorMessage } from "../kernel/errorMessage.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const depthContinuation = (
   maxDepth: number,
   publishedChildPaths: readonly string[],
 ): string =>
-  maxDepth < MAX_EXTRACTION_DEPTH
+  maxDepth < MAX_FIRMWARE_EXTRACTION_DEPTH
     ? GAP_CONTINUATIONS["depth-limited"]
     : publishedChildPaths.length > 0
       ? `This extraction already ran at the lane's maximum depth. To continue, rerun extract_firmware with path set to any eligible published child below this path and a fresh output directory; each child listed here restarts the depth budget: ${publishedChildPaths.map((path) => JSON.stringify(path)).join(", ")}.`
       : `This extraction already ran at the lane's maximum depth, and no published child under this path is both nonempty and within the ${FIRMWARE_LIMITS.inputBytes}-byte firmware input limit, so the depth budget cannot be restarted from this output. Treat the region below this path as unexamined.`;
 
-// Use a different analyzer on the actual published child; repeating the same
-// whole-child extraction with unchanged handlers would reproduce this gap.
-const nestedUnknownContinuation = (
+const nestedRegionContinuation = (
   publishedFile: { readonly path: string; readonly size: number } | undefined,
 ): string => {
   const base =
-    "This unknown chunk was carved from a nested extraction, so its range is relative to the published child named by this gap's input_path, not to the original input.";
+    "This region is within a nested extraction, so its range is relative to the published child named by this gap's input_path, not to the original input.";
   return publishedFile !== undefined &&
     publishedFile.size > 0 &&
     publishedFile.size <= FIRMWARE_LIMITS.inputBytes
@@ -86,16 +90,15 @@ const gapSortKey = (gap: ExtractionGap): string =>
     gap.relative_path ?? "",
   ].join("\u0000");
 
-/** Publish verified regular files, preserving links as metadata and rolling back failed writes. */
 export const publishFirmwareExtraction = async (context: {
   files: FirmwareFileAccess;
   workspacePath: string;
   deadline: FirmwareDeadline;
+  analysisTimeoutMs: number;
   outputDirectory: string;
   entries: readonly FirmwareEntry[];
   normalized: ReturnType<typeof normalizeUnblobReport>;
   selection: { offset: number; length: number; sha256: string };
-  /** Caller-selected extraction depth, for boundary-aware continuations. */
   maxDepth: number;
   engine: z.infer<typeof firmwareResultSchemas.extract_firmware>["engine"];
   signal: AbortSignal;
@@ -111,17 +114,33 @@ export const publishFirmwareExtraction = async (context: {
     | undefined;
   const files: z.infer<typeof firmwareResultSchemas.extract_firmware>["files"] =
     [];
+  const workerFailures: unknown[] = [];
   let totalFiles = 0;
+  let verifiedFiles = 0;
   const progress = () => ({
     output_directory: context.outputDirectory,
-    verified_files: files.length,
+    verified_files: verifiedFiles,
     total_files: totalFiles,
   });
   try {
     const materialized = new Set<string>();
-    for (const entry of context.entries)
-      if (entry.kind === "file")
+    const regularEntries: FirmwareEntry[] = [];
+    const unpublished = [];
+    for (const entry of context.entries) {
+      if (entry.kind === "file") {
         materialized.add(`$output/${entry.relativePath}`);
+        regularEntries.push(entry);
+      } else {
+        unpublished.push({
+          relative_path: entry.relativePath,
+          kind: entry.kind,
+          link_target: entry.linkTarget,
+          ...(entry.linkTargetHex === undefined
+            ? {}
+            : { link_target_hex: entry.linkTargetHex }),
+        });
+      }
+    }
     totalFiles = materialized.size;
     for (const path of context.normalized.files.keys()) {
       if (path !== "$input" && !materialized.has(path))
@@ -130,45 +149,73 @@ export const publishFirmwareExtraction = async (context: {
           `Reported regular file is absent from materialized output: ${path}`,
         );
     }
-    const unpublished = [];
     tree = await SafeOutputTree.create(context.outputDirectory);
-    for (const entry of context.entries) {
-      if (entry.kind !== "file") {
-        unpublished.push({
-          relative_path: entry.relativePath,
-          kind: entry.kind,
-          link_target: entry.linkTarget,
-        });
-        continue;
+    const activeTree = tree;
+    const publishedSlots = new Array<(typeof files)[number] | undefined>(
+      regularEntries.length,
+    );
+    let cursor = 0;
+    const publishWorker = async (): Promise<void> => {
+      while (workerFailures.length === 0) {
+        const index = cursor++;
+        const entry = regularEntries[index];
+        if (entry === undefined) return;
+        try {
+          const logicalPath = `$output/${entry.relativePath}`;
+          const reported = context.normalized.files.get(logicalPath);
+          if (
+            context.normalized.sizes.has(logicalPath) &&
+            context.normalized.sizes.get(logicalPath) !== entry.size
+          ) {
+            throw new AnalysisOutputError(
+              "extract_firmware",
+              `Extracted bytes disagree with provider report: ${entry.relativePath}`,
+            );
+          }
+          const written = await context.files.publish(
+            entry,
+            undefined,
+            activeTree,
+            context.signal,
+          );
+          if (
+            reported?.sha256 !== null &&
+            reported?.sha256 !== undefined &&
+            reported.sha256 !== written.sha256
+          ) {
+            throw new AnalysisOutputError(
+              "extract_firmware",
+              `Extracted bytes disagree with provider report: ${entry.relativePath}`,
+            );
+          }
+          publishedSlots[index] = {
+            relative_path: entry.relativePath,
+            path: join(activeTree.outputRoot, written.relativePath),
+            size: entry.size,
+            sha256: written.sha256,
+            reported_sha256: reported?.sha256 ?? null,
+            mime_type: reported?.mimeType ?? null,
+            analysis_depth: reported?.depth ?? null,
+            runtime_address: null,
+            original_file_range: null,
+          };
+          verifiedFiles += 1;
+        } catch (cause: unknown) {
+          workerFailures.push(cause);
+          return;
+        }
       }
-      const logicalPath = `$output/${entry.relativePath}`;
-      const reported = context.normalized.files.get(logicalPath);
-      const sha256 = await context.files.hash(entry.path, context.signal);
-      if (
-        (reported?.sha256 !== null &&
-          reported?.sha256 !== undefined &&
-          reported.sha256 !== sha256) ||
-        (context.normalized.sizes.has(logicalPath) &&
-          context.normalized.sizes.get(logicalPath) !== entry.size)
-      )
-        throw new AnalysisOutputError(
-          "extract_firmware",
-          `Extracted bytes disagree with provider report: ${entry.relativePath}`,
-        );
-      await context.files.publish(entry, sha256, tree, context.signal);
-      files.push({
-        relative_path: entry.relativePath,
-        path: join(tree.outputRoot, entry.relativePath),
-        size: entry.size,
-        sha256,
-        reported_sha256: reported?.sha256 ?? null,
-        mime_type: reported?.mimeType ?? null,
-        analysis_depth: reported?.depth ?? null,
-        runtime_address: null,
-        original_file_range: null,
-      });
+    };
+    const workerCount = Math.min(8, regularEntries.length);
+    await Promise.allSettled(
+      Array.from({ length: workerCount }, () => publishWorker()),
+    );
+    if (workerFailures.length > 0) throw workerFailures[0];
+    for (const item of publishedSlots) {
+      if (item !== undefined) files.push(item);
     }
     result = firmwareResultSchemas.extract_firmware.parse({
+      analysis_timeout_ms: context.analysisTimeoutMs,
       engine: context.engine,
       selection: context.selection,
       output_directory: tree.outputRoot,
@@ -176,7 +223,12 @@ export const publishFirmwareExtraction = async (context: {
         unpublished.length > 0 ? "partial" : context.normalized.coverage,
       files,
       unpublished_entries: unpublished,
-      chunks: context.normalized.chunks,
+      chunks: context.normalized.chunks.map(
+        ({ extraction_failure_kinds, ...chunk }) => ({
+          ...chunk,
+          extraction_failed: extraction_failure_kinds.length > 0,
+        }),
+      ),
       derivations: context.normalized.derivations,
       depth_limited_paths: context.normalized.depth_limited_paths,
       diagnostics: context.normalized.diagnostics,
@@ -206,13 +258,45 @@ export const publishFirmwareExtraction = async (context: {
         : new AnalysisCleanupLease(async () => {
             await ownedTree.rollback();
           });
-    const primary = firmwareFailure(cause, {
+    const dialect = firmwareFailureDialect({
       engine: "unblob",
       operation: "extract_firmware",
-      deadline: context.deadline,
+      phase: {
+        signal: context.signal,
+        deadline: context.deadline,
+        publication: progress(),
+      },
       treeCleanupLease: treeLease,
-      publication: progress(),
     });
+    let primary = classifyProviderFailure(
+      outputDirectoryAdmissionRefusal(
+        "extract_firmware",
+        "output_directory",
+        cause,
+      ),
+      dialect,
+    );
+    if (workerFailures.length > 1 && Object.is(cause, workerFailures[0])) {
+      for (const extraCause of workerFailures.slice(1)) {
+        const extra = classifyProviderFailure(
+          outputDirectoryAdmissionRefusal(
+            "extract_firmware",
+            "output_directory",
+            extraCause,
+          ),
+          dialect,
+        );
+        if (extra.cleanupIncomplete) {
+          primary = analysisErrorWithCleanupDependencies(
+            primary,
+            extra,
+            "extract_firmware",
+          );
+        } else {
+          primary.retainSecondaryFailure(extra);
+        }
+      }
+    }
     try {
       await treeLease?.release();
     } catch (cleanupCause: unknown) {
@@ -227,12 +311,8 @@ export const publishFirmwareExtraction = async (context: {
         "unblob",
         [context.outputDirectory, context.workspacePath],
         {
-          reason:
-            cleanupCause instanceof Error
-              ? cleanupCause.message
-              : String(cleanupCause),
-          previous_error:
-            cause instanceof Error ? cause.message : String(cause),
+          reason: errorMessage(cleanupCause),
+          previous_error: errorMessage(cause),
         },
         {
           cause: cleanupCause,
@@ -246,96 +326,75 @@ export const publishFirmwareExtraction = async (context: {
         context.retainCleanup(tree, treeLease, cleanup);
       if (publishedResult !== undefined)
         primary.retainPartialObservation(publishedResult);
-      throw analysisErrorWithCleanupFailure(
+      throw analysisErrorWithCleanupDependencies(
         primary,
         cleanup,
         "extract_firmware",
-      ).bindCleanupDependencies([primary, cleanup]);
+      );
     }
     if (tree?.published === true && result !== undefined) return result;
     throw primary;
   }
 };
 
-/** Derive explicit recovery rows from retained report facts; no new claims. */
-/** Gap rows for missing-dependency reports: chunk-nested rows keep their owning chunk. */
 const dependencyExtractionGaps = (
   normalized: ReturnType<typeof normalizeUnblobReport>,
   continuation: (instruction: string) => string,
 ): ExtractionGap[] => {
-  // Chunk-nested dependency reports name the chunk that could not extract;
-  // task-wide reports (standalone or multi-file) attach to the task.
-  // One index over the chunk list keeps dependency-row resolution linear.
   const chunksByKey = new Map(
     normalized.chunks.map((chunk) => [
       JSON.stringify([chunk.input_path, chunk.provider_id]),
       chunk,
     ]),
   );
+  const dependencyGap = (
+    inputPath: string,
+    dependencies: readonly string[],
+    owner?: Partial<
+      Pick<
+        ExtractionGap,
+        "handler" | "provider_id" | "range" | "root_file_range"
+      >
+    >,
+  ): ExtractionGap => ({
+    kind: "missing-extractor-dependency",
+    input_path: inputPath,
+    ...emptyGap,
+    ...owner,
+    dependencies: [...dependencies],
+    continuation_id: continuation(
+      dependencies.length > 0
+        ? GAP_CONTINUATIONS["missing-extractor-dependency"]
+        : UNNAMED_DEPENDENCY_CONTINUATION,
+    ),
+  });
   return [
-    ...normalized.chunk_missing_dependencies.flatMap(
-      ({ input_path, provider_id, dependencies }): ExtractionGap[] => {
+    ...normalized.chunk_missing_dependencies.map(
+      ({ input_path, provider_id, dependencies }) => {
         const affected = chunksByKey.get(
           JSON.stringify([input_path, provider_id]),
         );
-        return [
-          {
-            kind: "missing-extractor-dependency",
-            input_path,
-            ...emptyGap,
-            ...(affected === undefined
-              ? {}
-              : {
-                  handler: affected.handler,
-                  provider_id,
-                  range: affected.range,
-                  root_file_range: affected.root_file_range,
-                }),
-            dependencies: [...dependencies],
-            continuation_id: continuation(
-              dependencies.length > 0
-                ? GAP_CONTINUATIONS["missing-extractor-dependency"]
-                : UNNAMED_DEPENDENCY_CONTINUATION,
-            ),
-          },
-        ];
+        return dependencyGap(
+          input_path,
+          dependencies,
+          affected === undefined
+            ? undefined
+            : {
+                handler: affected.handler,
+                provider_id,
+                range: affected.range,
+                root_file_range: affected.root_file_range,
+              },
+        );
       },
     ),
     ...normalized.failed_extraction_stages
       .filter(({ kind }) => kind === "missing-extractor-dependency")
-      .map(
-        ({
-          input_path,
-          provider_id,
-          handler,
-          dependencies,
-        }): ExtractionGap => ({
-          kind: "missing-extractor-dependency",
-          input_path,
-          ...emptyGap,
-          handler,
-          provider_id,
-          dependencies: [...dependencies],
-          continuation_id: continuation(
-            dependencies.length > 0
-              ? GAP_CONTINUATIONS["missing-extractor-dependency"]
-              : UNNAMED_DEPENDENCY_CONTINUATION,
-          ),
-        }),
+      .map(({ input_path, provider_id, handler, dependencies }) =>
+        dependencyGap(input_path, dependencies, { handler, provider_id }),
       ),
-    // Standalone reports name only the task; do not borrow another stage's id.
-    ...normalized.missing_dependencies.map(
-      ({ input_path, dependencies }): ExtractionGap => ({
-        kind: "missing-extractor-dependency",
-        input_path,
-        ...emptyGap,
-        dependencies: [...dependencies],
-        continuation_id: continuation(
-          dependencies.length > 0
-            ? GAP_CONTINUATIONS["missing-extractor-dependency"]
-            : UNNAMED_DEPENDENCY_CONTINUATION,
-        ),
-      }),
+    ...normalized.missing_dependencies.map(({ input_path, dependencies }) =>
+      dependencyGap(input_path, dependencies),
     ),
   ];
 };
@@ -350,13 +409,11 @@ const extractionGaps = (
   normalized: ReturnType<typeof normalizeUnblobReport>,
   maxDepth: number,
 ) => {
-  // Intern before row construction: N gaps retain N identities, while K unique
-  // recovery instructions consume prose only K times in the public result.
   const instructions = new Map<string, string>();
   const continuation = (instruction: string): string => {
     const known = instructions.get(instruction);
     if (known !== undefined) return known;
-    const id = createHash("sha256").update(instruction).digest("hex");
+    const id = sha256Hex(instruction);
     instructions.set(instruction, id);
     return id;
   };
@@ -366,7 +423,7 @@ const extractionGaps = (
   );
   const nestedContinuationId = (inputPath: string): string => {
     return continuation(
-      nestedUnknownContinuation(publishedFiles.get(inputPath)),
+      nestedRegionContinuation(publishedFiles.get(inputPath)),
     );
   };
   const chunkGaps = (
@@ -388,28 +445,16 @@ const extractionGaps = (
           ? nestedContinuationId(chunk.input_path)
           : continuation(GAP_CONTINUATIONS[kind]),
     }));
-  // Chunks whose failure a dependency row already covers stay out of the
-  // generic extractor-failure emission.
-  const dependencyChunkKeys = new Set(
-    normalized.chunk_missing_dependencies.map(({ input_path, provider_id }) =>
-      JSON.stringify([input_path, provider_id]),
-    ),
-  );
-  // A depth ceiling can only be re-rooted through a published child that a
-  // fresh firmware input could actually accept; the index is only needed
-  // when a depth row will actually consult it.
   const ceilingReached =
-    maxDepth >= MAX_EXTRACTION_DEPTH &&
+    maxDepth >= MAX_FIRMWARE_EXTRACTION_DEPTH &&
     normalized.depth_limited_paths.length > 0;
   const reRootablePaths = new Map<string, Set<string>>();
   if (ceilingReached)
-    for (const [filePath, file] of [...publishedFiles].sort(
-      ([left], [right]) => (left < right ? -1 : left > right ? 1 : 0),
+    for (const [filePath, file] of [...publishedFiles].sort(([left], [right]) =>
+      compareUtf16Strings(left, right),
     )) {
       const size = file.size;
       if (size <= 0 || size > FIRMWARE_LIMITS.inputBytes) continue;
-      // The published file itself can re-root a fresh run; so can every
-      // directory containing it.
       const segments = filePath.split("/");
       while (segments.length > 1) {
         const ancestor = segments.join("/");
@@ -434,6 +479,14 @@ const extractionGaps = (
   };
   const gaps: ExtractionGap[] = [
     ...dependencyGaps,
+    ...normalized.unclassified_ranges.map((unclassified): ExtractionGap => ({
+      ...emptyGap,
+      ...unclassified,
+      kind: "unclassified-range",
+      continuation_id: unclassified.input_path.startsWith("$output/")
+        ? nestedContinuationId(unclassified.input_path)
+        : continuation(GAP_CONTINUATIONS["unclassified-range"]),
+    })),
     ...normalized.failed_extraction_stages
       .filter(({ kind }) => kind === "extractor-failure")
       .map(({ input_path, provider_id, handler }): ExtractionGap => ({
@@ -449,17 +502,8 @@ const extractionGaps = (
       })),
     ...chunkGaps("unknown-chunk-handler", (chunk) => chunk.handler === null),
     ...chunkGaps("encrypted-chunk", (chunk) => chunk.encrypted === true),
-    ...chunkGaps(
-      "extractor-failure",
-      (chunk) =>
-        chunk.extraction_failed === true &&
-        chunk.handler !== null &&
-        chunk.encrypted !== true &&
-        // The chunk's own dependency row already carries its recovery; a
-        // task-wide dependency names no region and replaces nothing.
-        !dependencyChunkKeys.has(
-          JSON.stringify([chunk.input_path, chunk.provider_id]),
-        ),
+    ...chunkGaps("extractor-failure", (chunk) =>
+      chunk.extraction_failure_kinds.includes("extractor-failure"),
     ),
     ...normalized.depth_limited_paths.map((input_path): ExtractionGap => ({
       kind: "depth-limited",

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -10,6 +9,10 @@ import {
   artifactMcpResult,
   withArtifactMcp,
 } from "../../lib/artifact-e2e.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../lib/verifier-fixture.mjs";
 
 const exec = promisify(execFile);
 
@@ -27,16 +30,14 @@ const { stdout: sdk } = await exec(
 const sdkPath = sdk.trim();
 assert.ok(sdkPath.length > 0, "iPhoneSimulator SDK path is empty");
 
-const root = await mkdtemp(join(tmpdir(), "rea-legacy-simulator-"));
+const fixture = await VerifierFixture.open({ prefix: "rea-legacy-simulator-" });
+const root = fixture.path;
 const xcrun = (...args) =>
   exec("/usr/bin/xcrun", args, {
     timeout: 120_000,
     maxBuffer: 16 * 1024 * 1024,
   });
-try {
-  // Source-owned fixture, never executed: a legacy deployment target makes
-  // the Apple driver emit LC_VERSION_MIN_IPHONEOS (no simulator flag), while
-  // the modern dylib carries LC_BUILD_VERSION with an explicit simulator ID.
+await withVerifierFixture(fixture, async () => {
   await writeFile(join(root, "library.c"), "int fixture(void) { return 7; }\n");
   await writeFile(
     join(root, "main.c"),
@@ -89,8 +90,6 @@ try {
     join(root, "Main"),
   );
 
-  // Apple oracle: the executable really uses the legacy command, the dylib
-  // really declares the modern simulator platform.
   const { stdout: legacyBuild } = await xcrun(
     "vtool",
     "-show-build",
@@ -105,11 +104,6 @@ try {
   );
   assert.match(modernBuild, /IOSSIMULATOR/u);
 
-  // Real CLI over the fixture: the target is the executable file (plain
-  // directories are not binary targets); @loader_path resolves against its
-  // directory. The legacy x86 image must classify as iOS simulator
-  // (platform 7) and resolve against the modern dylib.
-  // The fixture is inspected, never executed or loaded into this process.
   const mainPath = join(root, "Main");
   const trace = (await artifactCliEvidence("trace-dylib-resolution", mainPath))
     .normalized_result;
@@ -136,6 +130,4 @@ try {
   console.log(
     "Legacy simulator verification passed against Apple clang, ld, vtool, and otool.",
   );
-} finally {
-  await rm(root, { recursive: true, force: true });
-}
+});

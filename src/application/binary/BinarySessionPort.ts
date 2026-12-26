@@ -1,18 +1,22 @@
+import type { Evidence } from "../../domain/evidence.js";
+import type { EvidenceRecordLookup } from "../../domain/evidenceRecordSummary.js";
 import type { InvestigationRecordPort } from "../investigation/InvestigationRecordPort.js";
-import type { ExecutableFormatHint } from "../../domain/dosCom.js";
-import type {
-  BinaryArchitecture,
-  BinaryTarget,
-} from "../../domain/binaryTargetTypes.js";
+import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
+import type { ResetInvestigationReceipt } from "../../domain/investigationLifecycle.js";
+import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
-import type { AnalysisProviderSelector } from "../../contracts/providerSelection.js";
+import type { BinarySessionStatusOptions } from "./BinarySessionStatus.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { Result } from "../../domain/result.js";
 import type { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import type { AnalysisSnapshotLoader } from "./BinarySessionOpen.js";
+import type { BinarySessionOpenOptions } from "./BinarySessionOpen.js";
 import type { WorkflowSnapshotRecordInput } from "./BinarySessionRecords.js";
+import type { ResolvedAppBundleResourceRoot } from "../../domain/apple/bundleResourceRoot.js";
+import type { binaryTargetSummary } from "./BinaryTargetSummary.js";
+import type { SessionLane } from "./sessionAdmission.js";
 
 import type {
   AnalysisExecution,
@@ -20,41 +24,62 @@ import type {
   AnalysisOperationPort,
   ExecutionOptions,
   ProviderIdentity,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 
-/** Receipt for an atomically saved snapshot followed by provider cleanup. */
-export interface SavedAnalysisSnapshot {
-  readonly path: string;
-  readonly bytes: number;
-  /** Eligible primitive query bindings. */
-  readonly primitive_entries: number;
-  /** Eligible composed workflow bindings, separate from primitive queries. */
-  readonly workflow_entries: number;
-  /** All retained Evidence records, including observations without a replay binding. */
-  readonly evidence_records: number;
-}
+import type {
+  ClosedWithSnapshot,
+  EngineCloseReport,
+} from "../../domain/engineCloseReport.js";
 
-/** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
+export type OpenSelectionReceipt =
+  | {
+      readonly kind: "binary";
+      readonly path: string;
+      readonly sha256: string;
+      readonly caller_input_path?: string;
+    }
+  | {
+      readonly kind: "resources";
+      readonly path: string;
+      readonly caller_path: string;
+    }
+  | { readonly kind: "none" };
+
+export type BinaryOpenResult =
+  | { readonly ok: true; readonly value: BinaryTarget }
+  | {
+      readonly ok: false;
+      readonly error: AnalysisError;
+      readonly selection: OpenSelectionReceipt;
+      readonly targetAtCompletion: ReturnType<
+        typeof binaryTargetSummary
+      > | null;
+      readonly providerIdAtCompletion: string | null;
+    };
+
 export interface BinarySessionPort
-  extends AnalysisOperationPort, InvestigationRecordPort {
-  /** Execute only against a positively ready, already-created provider client. */
-  executeIfProviderReady(
+  extends AnalysisOperationPort, InvestigationRecordPort, EvidenceRecordLookup {
+  recordsForAnalysis(): readonly Evidence[];
+  readonly admitRecoveryObservation: RecoveryAdmission;
+  withReadyProviderResult<Value>(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
+    project: (
+      execution: AnalysisExecution,
+      signal: AbortSignal,
+    ) => Promise<Value>,
     options?: Pick<ExecutionOptions, "signal" | "selectorOrigin">,
-  ): Promise<Result<AnalysisExecution, AnalysisError> | undefined>;
-  /** Hold the active target binding through a complete composed operation. */
+  ): Promise<Result<Value, AnalysisError> | undefined>;
   withAdmittedAnalysis<Value>(
     operationName: string,
     signal: AbortSignal | undefined,
     operation: (analysis: AnalysisOperationPort) => Promise<Value>,
   ): Promise<Result<Value, AnalysisError>>;
-  /** Serialize an external mutation and retire any active target afterward. */
   withAdmittedExternalMutation<Value>(
     _path: string | undefined,
     signal: AbortSignal | undefined,
     operation: () => Promise<Result<Value, AnalysisError>>,
-    retirementFailure: (
+    completionFailure: (
       value: Result<Value, AnalysisError>,
       error: AnalysisError,
     ) => AnalysisError,
@@ -65,31 +90,50 @@ export interface BinarySessionPort
   ): Promise<Result<Result<Value, AnalysisError>, AnalysisError>>;
   open(
     path: string,
-    options?: {
-      readonly signal?: AbortSignal;
-      readonly targetKind?: BinaryTarget["kind"];
-      readonly formatHint?: ExecutableFormatHint;
-      readonly architecture?: BinaryArchitecture;
-      readonly entryPoint?: string;
-      readonly snapshot?: AnalysisSnapshot;
-      readonly loadSnapshot?: AnalysisSnapshotLoader;
-      readonly providerId?: AnalysisProviderSelector;
-    },
-  ): Promise<Result<BinaryTarget, AnalysisError>>;
+    options?: Readonly<BinarySessionOpenOptions>,
+  ): Promise<BinaryOpenResult>;
+  openBundleResources(
+    path: string,
+    options?: Pick<ExecutionOptions, "signal">,
+  ): Promise<Result<ResolvedAppBundleResourceRoot, AnalysisError>>;
   close(
+    options?: Pick<ExecutionOptions, "progress"> & {
+      readonly retainProviderDocuments?: boolean;
+      readonly cleanupRetry?: AnalysisCleanupRetry;
+    },
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>>;
+  dispose(
     options?: Pick<ExecutionOptions, "progress"> & {
       readonly retainProviderDocuments?: boolean;
     },
   ): Promise<Result<null, AnalysisError>>;
-  /** Save a snapshot and close while excluding later provider requests. */
+  beginShutdown(): void;
+  resetInvestigation(options?: {
+    readonly savePath?: string;
+    readonly overwrite?: boolean;
+    readonly signal?: AbortSignal;
+    readonly retryCleanup?: () => Promise<Result<null, AnalysisError>>;
+  }): Promise<Result<ResetInvestigationReceipt, AnalysisError>>;
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
-    options?: Pick<ExecutionOptions, "progress">,
-  ): Promise<Result<SavedAnalysisSnapshot, AnalysisError>>;
-  status(options?: { readonly signal?: AbortSignal }): Promise<JsonValue>;
+    options?: Pick<ExecutionOptions, "progress"> & {
+      readonly cleanupRetry?: AnalysisCleanupRetry;
+    },
+  ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;
+  status(options?: BinarySessionStatusOptions): Promise<JsonValue>;
   activeTarget(): BinaryTarget | undefined;
-  exportAnalysisSnapshot(): Result<AnalysisSnapshot, AnalysisError>;
+  sessionLane(): SessionLane;
+  createManagedBinarySession?():
+    | ManagedBinarySessionPort
+    | Promise<ManagedBinarySessionPort>;
+  readAnalysisSnapshot(
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<Result<AnalysisSnapshot, AnalysisError>>;
+  exportAnalysisSnapshot(
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError>;
   importAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
   ): Result<number, AnalysisError>;
@@ -98,11 +142,21 @@ export interface BinarySessionPort
     operation?: AnalysisOperation,
   ): AnalysisProfileCommitment | undefined;
   allowsSnapshotReplay(operation: AnalysisOperation): boolean;
-  /** Invalidate cached Evidence before an external command may mutate the target. */
-  invalidateSnapshotForExternalMutation(): void;
   recordWorkflowSnapshot(
     input: WorkflowSnapshotRecordInput,
   ): Result<null, EvidenceIntegrityError>;
   onAvailabilityChanged?(listener: () => void | Promise<void>): () => void;
   onAnalysisSnapshotChanged?(listener: () => void | Promise<void>): () => void;
+}
+
+export interface ManagedBinarySessionPort extends Pick<
+  BinarySessionPort,
+  "open" | "execute" | "close"
+> {
+  executeForDirectObservation?(
+    operation: AnalysisOperation,
+    parameters?: Readonly<Record<string, JsonValue>>,
+    recoveryParameters?: Readonly<Record<string, JsonValue>>,
+    options?: ExecutionOptions,
+  ): Promise<Result<AnalysisExecution, AnalysisError>>;
 }

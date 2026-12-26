@@ -2,8 +2,10 @@ import { win32 } from "node:path";
 
 import { snapshotEnvironment } from "./snapshotEnvironment.js";
 
-/** Why a batch launcher cannot be passed safely to cmd.exe. */
-export type WindowsBatchCommandFailure = "invalid_comspec" | "metacharacter";
+export type WindowsBatchCommandFailure =
+  | "invalid_comspec"
+  | "empty"
+  | "metacharacter";
 
 export class WindowsBatchCommandError extends Error {
   constructor(
@@ -15,31 +17,36 @@ export class WindowsBatchCommandError extends Error {
   }
 }
 
-/** Exact executable and argv passed to shell-free process creation. */
 export interface WindowsBatchCommand {
   readonly command: string;
-  /** Pass verbatim: cmd.exe parses this line itself, not by CRT argv rules. */
   readonly arguments: readonly string[];
 }
 
-/**
- * Windows runs `.bat` and `.cmd` files only through cmd.exe, so Node rejects
- * them without a shell (CVE-2024-27980).
- */
 export const isWindowsBatchFile = (command: string): boolean =>
   /\.(?:bat|cmd)$/iu.test(command);
 
-/**
- * Quote one token for cmd.exe. Tokens that cmd.exe could expand, split or
- * redirect are rejected instead of escaped.
- */
+const percentExpansion = (value: string): boolean => {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] !== "%") continue;
+    const next = value.indexOf("%", index + 1);
+    if (next === -1) return false;
+    if (next > index + 1) return true;
+  }
+  return false;
+};
+
 export const quoteWindowsBatchToken = (value: string): string => {
+  if (value.length === 0)
+    throw new WindowsBatchCommandError(
+      "empty",
+      "Windows batch arguments cannot be empty",
+    );
   if (
-    value.length === 0 ||
     value.includes("\0") ||
     value.includes("\r") ||
     value.includes("\n") ||
-    /["%^!&|<>]/u.test(value)
+    value.includes('"') ||
+    percentExpansion(value)
   )
     throw new WindowsBatchCommandError(
       "metacharacter",
@@ -48,7 +55,6 @@ export const quoteWindowsBatchToken = (value: string): string => {
   return `"${value}"`;
 };
 
-/** Run a batch file through an explicit, non-AutoRun cmd.exe invocation. */
 export const windowsBatchCommand = (options: {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly batchPath: string;
@@ -74,8 +80,14 @@ export const windowsBatchCommand = (options: {
   const tokens = [options.batchPath, ...options.arguments].map(
     quoteWindowsBatchToken,
   );
+  const joined = tokens.join(" ");
+  if (percentExpansion(joined))
+    throw new WindowsBatchCommandError(
+      "metacharacter",
+      "Windows batch arguments cannot contain command-interpreter metacharacters",
+    );
   return {
     command: comSpec,
-    arguments: ["/d", "/e:on", "/v:off", "/s", "/c", `"${tokens.join(" ")}"`],
+    arguments: ["/d", "/e:on", "/v:off", "/s", "/c", `"${joined}"`],
   };
 };

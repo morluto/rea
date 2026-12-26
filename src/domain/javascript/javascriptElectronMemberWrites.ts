@@ -6,27 +6,58 @@ import {
   semanticWriteTargets,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
-import { traverseJavaScriptAstSteps } from "./javascriptSemanticTraversal.js";
+import { traverseJavaScriptValueAstSteps } from "./javascriptSemanticTraversal.js";
 
-/** Match Electron's supported module entry points. */
+export const ELECTRON_REFERENCE_KINDS: ReadonlySet<string> = new Set([
+  "static-import",
+  "dynamic-import",
+  "require",
+]);
+
 export const ELECTRON_MODULE =
   /^electron(?:\/(?:common|main|renderer|utility))?$/u;
 
-/**
- * Electron's CommonJS exports define no `default` member, so a leading
- * `default` segment can only denote the module object itself, as an ES module
- * default import (`import electron from "electron"`) binds it.
- */
+type ModuleReference = {
+  readonly value: {
+    readonly kind: string;
+    readonly loader?: string;
+    readonly loader_authority?: "candidate";
+    readonly operation: "load" | "resolve";
+    readonly specifier: string | null;
+  };
+};
+
+export const referencesElectronModule = (
+  references: readonly ModuleReference[],
+): boolean =>
+  references.some(
+    ({ value }) =>
+      value.operation === "load" &&
+      ELECTRON_REFERENCE_KINDS.has(value.kind) &&
+      value.loader !== "factory-loader" &&
+      value.loader_authority !== "candidate" &&
+      value.specifier !== null &&
+      ELECTRON_MODULE.test(value.specifier),
+  );
+
+export const referencesUnresolvedModule = (
+  references: readonly ModuleReference[],
+): boolean =>
+  references.some(
+    ({ value }) =>
+      value.operation === "load" &&
+      ELECTRON_REFERENCE_KINDS.has(value.kind) &&
+      value.specifier === null,
+  );
+
 export const electronExportPath = (
   importedPath: readonly string[],
 ): readonly string[] =>
   importedPath[0] === "default" ? importedPath.slice(1) : importedPath;
 
-/** Static identity recovery cannot establish the absence of Electron usage. */
 export const ELECTRON_IDENTITY_LIMITATION =
   "Electron API identity follows proven lexical module aliases and structurally verified module-namespace interop. Other reassignments, dynamic selections, and visibly overwritten namespace members are unresolved; missing findings do not establish absence. Arbitrary call side effects and runtime registration are not evaluated.";
 
-/** Preserve exact property segments instead of flattening literal dotted keys. */
 export const electronMemberPath = (
   node: t.Node,
 ): {
@@ -42,10 +73,8 @@ export const electronMemberPath = (
   return { root, members: members.toReversed() };
 };
 
-/** A known intrinsic callable and its examined positional arguments. */
 export interface JavaScriptIntrinsicInvocation {
   readonly kind: "known" | "opaque";
-  /** The original bound receiver; rebinding cannot replace it. */
   readonly receiver?: t.Node;
   readonly path: readonly string[];
   readonly arguments:
@@ -53,13 +82,9 @@ export interface JavaScriptIntrinsicInvocation {
     | undefined;
 }
 
-/**
- * Index writes through possible lexical object identities. Resolve the complete
- * object before appending the written key: self-reference properties can denote
- * the same object, while replacing that property is a distinct write.
- */
 export function* collectJavaScriptIdentityWritesSteps(
   program: t.Program,
+  erasedSyntaxNodes: WeakSet<t.Node>,
   origin: (
     root: t.Node,
     kind: "binding" | "member" | "opaque-call",
@@ -93,7 +118,7 @@ export function* collectJavaScriptIdentityWritesSteps(
     "setPrototypeOf",
   ]);
   const keyedMutators = new Set(["set", "deleteProperty", "defineProperty"]);
-  yield* traverseJavaScriptAstSteps(program, {
+  yield* traverseJavaScriptValueAstSteps(program, erasedSyntaxNodes, {
     enter: (node) => {
       if (
         t.isCallExpression(node) ||
@@ -121,8 +146,6 @@ export function* collectJavaScriptIdentityWritesSteps(
           (owner === "Object" && objectMutators.has(method ?? "")) ||
           (owner === "Reflect" && reflectMutators.has(method ?? ""))
         ) {
-          // Reflect.set can write through its explicit receiver as well as
-          // dispatching through its target. Both identities need examination.
           const targets =
             owner === "Reflect" &&
             method === "set" &&
@@ -136,8 +159,6 @@ export function* collectJavaScriptIdentityWritesSteps(
                 ]
               : [arguments_?.[0]];
           for (const target of targets) {
-            // A known mutator with an opaque argument list can overwrite any
-            // captured intrinsic. Do not turn an unexamined target into proof.
             if (target === undefined || t.isSpreadElement(target)) {
               for (const scope of origin(node, "opaque-call", node))
                 retain(node, scope);
@@ -147,9 +168,7 @@ export function* collectJavaScriptIdentityWritesSteps(
               if (identities.length > 0) {
                 const key = keyedMutators.has(method ?? "")
                   ? [staticString(arguments_?.[1]) ?? null]
-                  : // Mutating a target's contents does not replace the target.
-                    // Retain an unknown child key, rather than its own identity.
-                    [null];
+                  : [null];
                 for (const identity of identities)
                   retain(node, [...identity, ...key]);
               } else if (!freshObject(target)) {

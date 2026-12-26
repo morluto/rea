@@ -1,22 +1,19 @@
-import { json, run, runWithStatus } from "./lib/verify-package-core.mjs";
-
-/** Run platform-specific deep-analysis smoke tests. */
 export async function verifyPackagePlatform({
+  commands,
   cli,
   environment,
   platform = process.platform,
-  runCommand = run,
 }) {
   if (platform === "linux") {
-    const unsupportedExecution = await runWithStatus(
+    const unsupportedExecution = await commands.runWithStatus(
       cli,
       ["analyze", process.execPath, "--provider", "hopper", "--json"],
       environment,
     );
     assertLinuxPackageProviderFailure(unsupportedExecution);
   } else {
-    const overview = json(
-      await runCommand(
+    const overview = JSON.parse(
+      await commands.run(
         cli,
         ["analyze", process.execPath, "--provider", "hopper", "--json"],
         environment,
@@ -26,8 +23,8 @@ export async function verifyPackagePlatform({
       throw new Error(
         `packaged Hopper-backed analyze CLI failed: ${JSON.stringify(overview)}`,
       );
-    const inspected = json(
-      await runCommand(
+    const inspected = JSON.parse(
+      await commands.run(
         cli,
         ["inspect", process.execPath, "--provider", "hopper", "--json"],
         environment,
@@ -35,8 +32,8 @@ export async function verifyPackagePlatform({
     );
     if (!hasPositiveProcedureCount(inspected))
       throw new Error("packaged inspect CLI failed");
-    const functionResult = json(
-      await runCommand(
+    const functionResult = JSON.parse(
+      await commands.run(
         cli,
         [
           "function",
@@ -57,8 +54,8 @@ export async function verifyPackagePlatform({
       throw new Error(
         `packaged function CLI failed: ${JSON.stringify(functionResult)}`,
       );
-    const xrefs = json(
-      await runCommand(
+    const xrefs = JSON.parse(
+      await commands.run(
         cli,
         ["xrefs", process.execPath, "0x1000", "--provider", "hopper", "--json"],
         environment,
@@ -69,26 +66,31 @@ export async function verifyPackagePlatform({
       JSON.stringify(xrefs.normalized_result) !== JSON.stringify(["0x1000"])
     )
       throw new Error(`packaged xrefs CLI failed: ${JSON.stringify(xrefs)}`);
-    const trace = json(
-      await runCommand(
-        cli,
-        [
-          "trace",
-          process.execPath,
-          "fixture",
-          "--provider",
-          "hopper",
-          "--json",
-        ],
-        environment,
-      ),
+    const fixtureArgs = [
+      process.execPath,
+      "fixture",
+      "--provider",
+      "hopper",
+      "--json",
+    ];
+    const trace = JSON.parse(
+      await commands.run(cli, ["trace", ...fixtureArgs], environment),
     );
     if (trace.operation !== "trace_feature")
       throw new Error(`packaged trace CLI failed: ${JSON.stringify(trace)}`);
+    const searchResult = JSON.parse(
+      await commands.run(cli, ["search", ...fixtureArgs], environment),
+    );
+    if (
+      searchResult.operation !== "search_strings" ||
+      !Array.isArray(searchResult.normalized_result)
+    )
+      throw new Error(
+        `packaged search CLI failed: ${JSON.stringify(searchResult)}`,
+      );
   }
 }
 
-/** One owner for unsupported-launch evidence across package and real-Hopper verification. */
 export const isUnsupportedHopperLaunchFailure = (failure) => {
   const details = failure?.details;
   const unsupportedBuild =
@@ -106,9 +108,8 @@ export const isUnsupportedHopperLaunchFailure = (failure) => {
   );
 };
 
-/** Require an exact pre-execution rejection, observed helper exit, or missing-Xvfb diagnostic. */
 export const assertLinuxPackageProviderFailure = (execution) => {
-  const failure = json(execution.stdout);
+  const failure = JSON.parse(execution.stdout);
   const details = failure?.details;
   const diagnostic = details?.diagnostics;
   const missingDisplayDependency =

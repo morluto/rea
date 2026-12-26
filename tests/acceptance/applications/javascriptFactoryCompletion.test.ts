@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -6,7 +7,6 @@ import { expect } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -258,8 +258,6 @@ const factorySource = (scenario: (typeof scenarios)[number]) => {
 const runtimeChannels = (source: string, flag: boolean) => {
   const channels: string[] = [];
   try {
-    // Only this authored fixture executes. REA reads the same bytes as inert
-    // source; the stub does not establish real Electron runtime behavior.
     runInNewContext(
       source,
       {
@@ -276,7 +274,6 @@ const runtimeChannels = (source: string, flag: boolean) => {
       { timeout: 1_000 },
     );
   } catch (error) {
-    // A skipped export makes the caller throw before it registers a handler.
     if (
       !isNativeError(error) ||
       channels.length !== 0 ||
@@ -354,12 +351,14 @@ cliTest(
   "retains guarded factory fallthrough through CLI and real stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-factory-completion-");
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const contract = toolContract("analyze_javascript_application");
     for (const scenario of scenarios) {
       const source = factorySource(scenario);
       const directory = join(root, scenario.name);
       await mkdir(directory);
+      await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
       await writeFile(join(directory, "main.js"), source);
       const runtime = [false, true].map((flag) =>
         runtimeChannels(source, flag),
@@ -401,13 +400,7 @@ cliTest(
       );
       if (["control", "false", "unknown"].includes(scenario.name)) {
         const analyzed = await cli.run({
-          arguments: [
-            "analyze-javascript-application",
-            directory,
-            "--artifact-format",
-            "directory",
-            "--json",
-          ],
+          arguments: javascriptDirectoryCliArguments(directory),
         });
         expect(analyzed.exitCode, analyzed.stderr).toBe(0);
         expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
@@ -416,14 +409,14 @@ cliTest(
       }
     }
   },
-  120_000,
 );
 
 cliTest(
   "does not execute unadvanced generator calls through public CLI/MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-generator-call-");
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const contract = toolContract("analyze_javascript_application");
     for (const [name, kind, expected, advance] of [
       ["regular", "", 1, false],
@@ -455,6 +448,7 @@ cliTest(
       expect(channels.length, name).toBe(expected);
       const directory = join(root, name);
       await mkdir(directory);
+      await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
       await writeFile(join(directory, "main.js"), source);
       const response = await call("analyze_javascript_application", {
         input_path: directory,
@@ -484,13 +478,7 @@ cliTest(
         );
       expect(paths.length, name).toBe(advance ? 0 : expected);
       const analyzed = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          directory,
-          "--artifact-format",
-          "directory",
-          "--json",
-        ],
+        arguments: javascriptDirectoryCliArguments(directory),
       });
       expect(analyzed.exitCode, analyzed.stderr).toBe(0);
       expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
@@ -498,5 +486,4 @@ cliTest(
       );
     }
   },
-  30_000,
 );

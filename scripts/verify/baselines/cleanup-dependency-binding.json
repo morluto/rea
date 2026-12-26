@@ -1,0 +1,16 @@
+{
+  "src/application/SetupCleanupOwner.ts": 2,
+  "src/application/binary/AnalysisProviderRegistry.ts": 2,
+  "src/application/binary/CompositeProvider.ts": 1,
+  "src/application/frida/FridaInstrumentationService.ts": 2,
+  "src/browser/WebSourceMapFetcher.ts": 2,
+  "src/evm/EvmoleInterfaceProvider.ts": 3,
+  "src/gdb/GdbSessionManager.ts": 2,
+  "src/hopper/BridgeLauncher.ts": 2,
+  "src/hopper/HopperImageCopy.ts": 1,
+  "src/native/LldbCallTracer.ts": 2,
+  "src/native/NativeCommandAnalysisError.ts": 1,
+  "src/native/NativeMacosErrorProjection.ts": 2,
+  "src/pcap/PcapProvider.ts": 5,
+  "src/process/capture/ProcessCaptureError.ts": 3
+}

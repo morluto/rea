@@ -1,17 +1,102 @@
+import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
+import { resolveSourceToBundleReference } from "../../../src/application/javascript/SourceToBundleReference.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import { findApplicationFeatureSeeds } from "../../../src/domain/javascript/javascriptFeatureSeed.js";
 import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
 import {
-  resolveJavaScriptSourceMapReferences,
+  resolveJavaScriptSourceMapReference,
   resolveJavaScriptSourceMapUrl,
 } from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { importReferenceSource } from "../../support/referenceSourceResourceScope.js";
+
+const singleSourceMap = (source: string, sourceRoot?: string | null): string =>
+  JSON.stringify({
+    version: 3,
+    sources: [source],
+    ...(sourceRoot === undefined ? {} : { sourceRoot }),
+    sourcesContent: ["export const value = 2;"],
+    names: [],
+    mappings: "AAAA",
+  });
+
+it.each([
+  { current: "export const value = 1;", status: "unchanged" },
+  { current: "export const value = 2;", status: "modified" },
+])(
+  "counts a file's asset, module, and exports as one $status occurrence",
+  async ({ current: source, status }) => {
+    const root = await createTestTempDirectory("rea-source-representations-");
+    const previous = join(root, "previous");
+    const current = join(root, "current");
+    await Promise.all([mkdir(previous), mkdir(current)]);
+    await Promise.all([
+      writeFile(join(previous, "index.js"), "export const value = 1;"),
+      writeFile(join(current, "index.js"), source),
+    ]);
+    const { comparison } = await compareTrees(previous, current);
+    expect(comparison.items).toEqual([
+      expect.objectContaining({
+        source_path: "index.js",
+        status,
+        candidates: [
+          expect.objectContaining({
+            current_file_occurrence: expect.objectContaining({
+              path: "index.js",
+            }),
+            representation_node_ids: expect.any(Array),
+          }),
+        ],
+      }),
+    ]);
+    expect(
+      comparison.items[0]?.candidates[0]?.representation_node_ids?.length,
+    ).toBeGreaterThan(1);
+    for (const id of comparison.items[0]?.candidates[0]
+      ?.representation_node_ids ?? [])
+      expect(comparison.unmapped_current_node_ids).not.toContain(id);
+  },
+);
+
+it("retains two physical occurrences when equal bytes share an asset node", async () => {
+  const root = await createTestTempDirectory("rea-source-occurrences-");
+  const previous = join(root, "previous");
+  const current = join(root, "current");
+  await Promise.all([mkdir(previous), mkdir(current)]);
+  const source = "export const value = 1;";
+  await Promise.all([
+    writeFile(join(previous, "index.js"), source),
+    writeFile(join(current, "index.js"), source),
+    writeFile(join(current, "copy.js"), source),
+  ]);
+  const { comparison } = await compareTrees(previous, current);
+  expect(comparison.items).toEqual([
+    expect.objectContaining({
+      source_path: "index.js",
+      status: "duplicated",
+      candidates: expect.arrayContaining([
+        expect.objectContaining({
+          current_file_occurrence: expect.objectContaining({
+            path: "index.js",
+          }),
+        }),
+        expect.objectContaining({
+          current_file_occurrence: expect.objectContaining({ path: "copy.js" }),
+        }),
+      ]),
+    }),
+  ]);
+  expect(comparison.items[0]?.candidates).toHaveLength(2);
+  for (const candidate of comparison.items[0]?.candidates ?? [])
+    for (const id of candidate.representation_node_ids ?? [])
+      expect(comparison.unmapped_current_node_ids).not.toContain(id);
+});
 
 it("keeps literal hash characters in historical/current filesystem paths", async () => {
   const root = await createTestTempDirectory("rea-source-path-");
@@ -95,6 +180,52 @@ it("matches source-map originals named relative to the map", async () => {
 });
 
 it.each([
+  { root: "../src/", expected: "https://example.test/src/index.js" },
+  { root: "", expected: "https://example.test/maps/index.js" },
+  { root: null, expected: "https://example.test/maps/index.js" },
+  { root: "/", expected: "https://example.test/index.js" },
+  { root: "./", expected: "https://example.test/maps/index.js" },
+  { root: " ", expected: "https://example.test/index.js" },
+  {
+    root: "https://cdn.example/src",
+    expected: "https://cdn.example/src/index.js",
+  },
+])("resolves sourceRoot $root according to ECMA-426", ({ root, expected }) => {
+  expect(
+    resolveJavaScriptSourceMapUrl(
+      "index.js",
+      root,
+      "https://example.test/maps/app.js.map",
+    ),
+  ).toBe(expected);
+});
+
+it.each([
+  {
+    mapPath: "maps/app.js.map",
+    sourceRoot: "../src/",
+    source: "index.js",
+    expected: "src/index.js",
+  },
+  {
+    mapPath: "maps/app.js.map",
+    sourceRoot: "",
+    source: "index.js",
+    expected: "maps/index.js",
+    decoy: "index.js",
+  },
+  {
+    mapPath: "pkg/dist/cjs/main.js.map",
+    sourceRoot: "",
+    source: "../../src/a.js",
+    expected: "pkg/src/a.js",
+  },
+  {
+    mapPath: "maps/app.js.map",
+    sourceRoot: null,
+    source: "index.js",
+    expected: "maps/index.js",
+  },
   {
     mapPath: "pkg/dist/main.js.map",
     source: "..\\src\\a.js",
@@ -121,6 +252,7 @@ it.each([
     sourceRoot: "../src",
     source: "/vendor/a.js",
     expected: "pkg/src/vendor/a.js",
+    expectedUrlPath: "pkg/src//vendor/a.js",
     decoy: "vendor/a.js",
   },
   {
@@ -180,6 +312,7 @@ it.each([
     source,
     sourceRoot,
     expected,
+    expectedUrlPath,
     decoy: decoyPath = "src/a.js",
   }) => {
     if (sourceRoot !== undefined) {
@@ -188,8 +321,10 @@ it.each([
         sourceRoot,
         `https://example.test/${mapPath}`,
       );
+      if (resolved === null)
+        throw new Error("Expected a valid resolved source URL");
       expect(decodeURIComponent(new URL(resolved).pathname)).toBe(
-        `/${expected}`,
+        `/${expectedUrlPath ?? expected}`,
       );
     }
     const root = await createTestTempDirectory("rea-nested-map-");
@@ -203,17 +338,7 @@ it.each([
     await Promise.all([
       writeFile(join(previous, expected), "export const value = 1;"),
       writeFile(join(previous, decoyPath), "export const decoy = 99;"),
-      writeFile(
-        join(current, mapPath),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          ...(sourceRoot === undefined ? {} : { sourceRoot }),
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, mapPath), singleSourceMap(source, sourceRoot)),
     ]);
     const { comparison } = await compareTrees(previous, current);
     const correct = comparison.items.find(
@@ -240,7 +365,6 @@ it.each([
         .flatMap(({ signals }) => signals)
         .some(({ kind }) => kind === "current-path-exact"),
     ).toBe(false);
-    // A suffix alone must not claim a second map-relative original identity.
     expect(
       decoy?.candidates
         .flatMap(({ signals }) => signals)
@@ -253,13 +377,7 @@ it("retains every map location when identical map artifacts merge", async () => 
   const root = await createTestTempDirectory("rea-source-map-merged-");
   const previous = join(root, "previous");
   const current = join(root, "current");
-  const map = JSON.stringify({
-    version: 3,
-    sources: ["../src/x.js"],
-    sourcesContent: ["export const value = 2;"],
-    names: [],
-    mappings: "AAAA",
-  });
+  const map = singleSourceMap("../src/x.js");
   for (const prefix of ["a", "b"]) {
     await Promise.all([
       mkdir(join(previous, prefix, "src"), { recursive: true }),
@@ -415,16 +533,7 @@ it.each([
     ]);
     await Promise.all([
       writeFile(join(previous, "src/a.js"), "export const value = 1;"),
-      writeFile(
-        join(current, "maps/main.js.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps/main.js.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     expect(application.graph.nodes).toContainEqual(
@@ -459,16 +568,7 @@ it.each(["#original.js", "?version.js", "?version.js#original.js"])(
     await Promise.all([
       writeFile(join(previous, "src/a.js"), "export const value = 1;"),
       writeFile(join(previous, `src/a.js${suffix}`), "export const decoy = 3;"),
-      writeFile(
-        join(current, "maps/main.js.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps/main.js.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     const actual = comparison.items.find(
@@ -519,16 +619,7 @@ it.each([
     await Promise.all([
       writeFile(join(previous, expected), "export const value = 1;"),
       writeFile(join(previous, decoy), "export const decoy = 3;"),
-      writeFile(
-        join(current, "maps/main.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps/main.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     const actual = comparison.items.find(
@@ -582,16 +673,7 @@ it.each([
     ]);
     await Promise.all([
       writeFile(join(previous, historicalPath), "export const value = 1;"),
-      writeFile(
-        join(current, "maps.js/main.js.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps.js/main.js.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     const original = application.graph.nodes.find(
@@ -659,12 +741,12 @@ it("resolves parent segments against a nested source map's directory", async () 
 
 it("rejects static application Evidence whose subject path disagrees with its result", async () => {
   const root = await createTestTempDirectory("rea-application-subject-path-");
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  const subject = analyzed.value.subject;
-  if (subject === null) throw new Error("Analysis Evidence subject missing");
+  const analyzed = await analyzeJavaScriptFixture(root);
+  const subject = analyzed.subject;
+  if (subject.identity.kind !== "file")
+    throw new Error("Analysis Evidence subject missing");
   const inconsistent = {
-    ...analyzed.value,
+    ...analyzed,
     subject: {
       ...subject,
       local_path: join(root, "relocated"),
@@ -673,7 +755,9 @@ it("rejects static application Evidence whose subject path disagrees with its re
 
   const parsed = parseApplicationGraphEvidence(inconsistent);
   expect(parsed.ok).toBe(false);
-  if (!parsed.ok)
+  if (!parsed.ok) {
+    expect(parsed.error).not.toBeInstanceOf(EvidenceIntegrityError);
+    if (parsed.error instanceof EvidenceIntegrityError) throw parsed.error;
     expect(parsed.error.issues).toContainEqual(
       expect.objectContaining({
         path: ["subject"],
@@ -681,6 +765,7 @@ it("rejects static application Evidence whose subject path disagrees with its re
         message: expect.stringContaining("subject must match"),
       }),
     );
+  }
 });
 
 const compareTrees = async (previous: string, current: string) => {
@@ -690,10 +775,9 @@ const compareTrees = async (previous: string, current: string) => {
     policy: { secretPatterns: [] },
   });
   if (!reference.ok) throw new Error(reference.error.message);
-  const analyzed = await analyzeJavaScriptApplication({ input_path: current });
-  if (!analyzed.ok) throw analyzed.error;
+  const analyzed = await analyzeJavaScriptFixture(current);
   const parsedApplication = parseApplicationGraphEvidence(
-    JSON.parse(JSON.stringify(analyzed.value)),
+    JSON.parse(JSON.stringify(analyzed)),
   );
   if (!parsedApplication.ok) throw new Error("Analysis Evidence must parse");
   const application = parsedApplication.value;
@@ -805,8 +889,271 @@ it.each([
   "checks encoded source-map separators in the parsed pathname of $source",
   ({ source, expected }) => {
     expect(
-      resolveJavaScriptSourceMapReferences([source], null, "ordinary.js.map")[0]
+      resolveJavaScriptSourceMapReference(source, null, "ordinary.js.map")
         ?.resolution,
     ).toEqual({ kind: "suffix", path: expected });
   },
 );
+
+it("cancels historical graph file reads and rejects malformed JSON through the owning reader", async () => {
+  const root = await createTestTempDirectory("rea-reference-read-");
+  const path = join(root, "reference.json");
+  await writeFile(path, "{malformed");
+  const resources = new ArtifactResourceScope();
+  try {
+    const malformed = await resolveSourceToBundleReference(
+      { kind: "file", path },
+      undefined,
+      resources,
+    );
+    expect(malformed).toMatchObject({
+      ok: false,
+      error: { _tag: "EvidenceFileError", reason: "invalid-json" },
+    });
+    for (const abortBefore of [true, false]) {
+      const controller = new AbortController();
+      if (abortBefore) controller.abort("cancelled test read");
+      const pending = resolveSourceToBundleReference(
+        { kind: "file", path },
+        controller.signal,
+        resources,
+      );
+      if (!abortBefore) controller.abort("cancelled test read");
+      expect(await pending).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCancelledError" },
+      });
+    }
+  } finally {
+    await resources.close();
+  }
+  expect(resources.hasPending).toBe(false);
+});
+
+const ROOT_ENTRY = "module.exports = require('./lib/');\n";
+const LIBRARY = "module.exports = { value: 1 };\n";
+const EDITED = "module.exports = { value: 2 };\n";
+const BUNDLE = `(() => {
+  var modules = {
+    "./a.js": (module, exports, __webpack_require__) => {
+      module.exports = __webpack_require__("./b.js");
+    },
+    "./b.js": (module) => {
+      module.exports = 1;
+    },
+  };
+  var cache = {};
+  function __webpack_require__(id) {
+    var module = (cache[id] = { exports: {} });
+    modules[id](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+  __webpack_require__("./a.js");
+})();
+`.replaceAll("modules", "__webpack_modules__");
+const libraryMap = (content: string): string =>
+  JSON.stringify({
+    version: 3,
+    sources: ["webpack:///./lib/index.js"],
+    sourcesContent: [content],
+    names: [],
+    mappings: "AAAA",
+  });
+
+it.each<{
+  name: string;
+  previous: Record<string, string>;
+  current: Record<string, string>;
+  expected: Record<string, { status: string; paths: (string | undefined)[] }>;
+}>([
+  {
+    name: "a removed root file while a nested file is unchanged",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a removed root file while two nested files are unchanged",
+    previous: {
+      "index.js": ROOT_ENTRY,
+      "esm/index.js": EDITED,
+      "lib/index.js": LIBRARY,
+    },
+    current: { "esm/index.js": EDITED, "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "esm/index.js": { status: "unchanged", paths: ["esm/index.js"] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a removed root file when the current tree has an outer directory",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "package/lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": {
+        status: "unchanged",
+        paths: ["package/lib/index.js"],
+      },
+    },
+  },
+  {
+    name: "a removed root file while a nested file is duplicated",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "copy/index.js": LIBRARY, "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": {
+        status: "duplicated",
+        paths: ["copy/index.js", "lib/index.js"],
+      },
+    },
+  },
+  {
+    name: "a removed root file while a source map embeds the nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "dist/main.js.map": libraryMap(LIBRARY) },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": { status: "unchanged", paths: [undefined] },
+    },
+  },
+  {
+    name: "a removed root file while a nested bundle of two modules is unchanged",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": BUNDLE },
+    current: { "lib/index.js": BUNDLE },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a root file to a changed map source beside an unchanged nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: {
+      "lib/index.js": LIBRARY,
+      "dist/main.js.map": libraryMap(EDITED),
+    },
+    expected: {
+      "index.js": { status: "modified", paths: [undefined] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a removed JSON source while a vendored file is unchanged",
+    previous: {
+      "main.js": LIBRARY,
+      "src/data.json": "[1]",
+      "vendor/src/data.json": "[2]",
+    },
+    current: { "main.js": LIBRARY, "vendor/src/data.json": "[2]" },
+    expected: {
+      "main.js": { status: "unchanged", paths: ["main.js"] },
+      "src/data.json": { status: "unknown", paths: [] },
+    },
+  },
+  {
+    name: "a removed root file while a nested bundle changed",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "lib/index.js": BUNDLE },
+    expected: {
+      "index.js": {
+        status: "split",
+        paths: ["lib/index.js", undefined, undefined],
+      },
+      "lib/index.js": {
+        status: "split",
+        paths: ["lib/index.js", undefined, undefined],
+      },
+    },
+  },
+  {
+    name: "a root file that moved and changed",
+    previous: { "index.js": ROOT_ENTRY, "lib/util.js": LIBRARY },
+    current: { "lib/index.js": EDITED, "lib/util.js": LIBRARY },
+    expected: {
+      "index.js": { status: "modified", paths: ["lib/index.js"] },
+      "lib/util.js": { status: "unchanged", paths: ["lib/util.js"] },
+    },
+  },
+  {
+    name: "a root file that moved and changed beside an unchanged nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "lib/index.js": LIBRARY, "src/index.js": EDITED },
+    expected: {
+      "index.js": { status: "modified", paths: ["src/index.js"] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a root file overwritten with the nested file's bytes",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "index.js": LIBRARY, "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "modified", paths: ["index.js"] },
+      "lib/index.js": {
+        status: "duplicated",
+        paths: ["index.js", "lib/index.js"],
+      },
+    },
+  },
+  {
+    name: "a nested file overwritten with the root file's bytes",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "package/lib/index.js": ROOT_ENTRY },
+    expected: {
+      "index.js": { status: "unchanged", paths: ["package/lib/index.js"] },
+      "lib/index.js": { status: "modified", paths: ["package/lib/index.js"] },
+    },
+  },
+])("maps $name", async ({ previous, current, expected }) => {
+  const root = await createTestTempDirectory("rea-source-suffix-owner-");
+  for (const [tree, files] of Object.entries({ previous, current }))
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(root, tree, path, ".."), { recursive: true });
+      await writeFile(join(root, tree, path), content);
+    }
+  const { reference, comparison, application } = await compareTrees(
+    join(root, "previous"),
+    join(root, "current"),
+  );
+  for (const { status, limitations } of comparison.items)
+    if (status === "unknown")
+      expect(limitations).toContain(
+        "Every current location that ends with this source path holds the exact digest of a longer historical path, so no mapping was forced.",
+      );
+  const mapped = Object.fromEntries(
+    comparison.items.map((item) => [
+      item.source_path,
+      {
+        status: item.status,
+        paths: item.candidates
+          .filter(({ current_node_id: id }) =>
+            item.current_node_ids.includes(id),
+          )
+          .map(({ current_file_occurrence: file }) => file?.path)
+          .sort(),
+      },
+    ]),
+  );
+  expect(mapped).toEqual(expected);
+  for (const item of comparison.items)
+    expect(item.candidates).not.toHaveLength(0);
+
+  const reversed = compareSourceToBundle({
+    reference: { ...reference, entries: [...reference.entries].reverse() },
+    application: {
+      evidenceId: application.evidence.evidence_id,
+      rootArtifactSha256: application.rootArtifactSha256,
+      graph: {
+        ...application.graph,
+        nodes: [...application.graph.nodes].reverse(),
+      },
+    },
+  });
+  expect(reversed).toEqual(comparison);
+});

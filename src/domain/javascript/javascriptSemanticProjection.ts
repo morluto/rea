@@ -12,14 +12,16 @@ import {
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticScopeState,
 } from "./javascriptSemanticState.js";
-import { semanticRequireOrigin } from "./javascriptSemanticRequireOrigin.js";
+import { semanticRequireOriginCandidate } from "./javascriptSemanticRequireOrigin.js";
+import { bindingHasMemberWrites } from "./javascriptSemanticEffectLog.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   completeSemanticSteps,
-  traverseJavaScriptAstSteps,
+  traverseJavaScriptValueAstSteps,
 } from "./javascriptSemanticTraversal.js";
 import {
   evaluateSemanticBinding,
+  evaluateSemanticExpression,
   evaluateSemanticProvenance,
 } from "./javascriptSemanticValues.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
@@ -32,18 +34,20 @@ import {
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import {
+  isErasedJavaScriptDeclaration,
   isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
 import {
   commonJsRuntimeExportValues,
+  commonJsExportApplicability,
   type CommonJsExportReceiverEffect,
   type CommonJsExportSite,
 } from "./javascriptCommonJsExportReceivers.js";
 import type { JavaScriptSemanticPropertyPath } from "./javascriptSemanticPropertyPaths.js";
+import { semanticMethodDefinitionExpression } from "./javascriptSemanticEvaluationOrder.js";
 
 interface CollectCallableInput {
   readonly node: t.Node;
@@ -53,7 +57,6 @@ interface CollectCallableInput {
   readonly state: JavaScriptSemanticAnalysisState;
 }
 
-/** Retain callable identity without polluting lexical bindings. */
 export const collectSemanticCallable = (input: CollectCallableInput): void => {
   const { node, parent, containerScope, bodyScope, state } = input;
   const kind = callableKind(node);
@@ -70,6 +73,12 @@ export const collectSemanticCallable = (input: CollectCallableInput): void => {
         ? null
         : bodyScope.scopeId,
     location: range(node),
+    computedKeyLocation:
+      "key" in node &&
+      t.isNode(node.key) &&
+      semanticMethodDefinitionExpression(node, node.key)
+        ? range(node.key)
+        : null,
     returnSites: [],
     returnCoverage: {
       status: "partial",
@@ -80,7 +89,6 @@ export const collectSemanticCallable = (input: CollectCallableInput): void => {
   state.callableNodesById.set(callableId, node);
 };
 
-/** Collect one static import/export relationship for later composition. */
 export const collectSemanticModuleLink = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -89,6 +97,14 @@ export const collectSemanticModuleLink = (
     CommonJsExportReceiverEffect
   >,
 ): void => {
+  if (
+    state.erasedSyntaxNodes.has(node) &&
+    !t.isTSImportEqualsDeclaration(node) &&
+    !t.isImportDeclaration(node) &&
+    !t.isExportNamedDeclaration(node) &&
+    !t.isExportAllDeclaration(node)
+  )
+    return;
   if (t.isTSImportEqualsDeclaration(node)) collectImportEquals(node, state);
   else if (t.isImportDeclaration(node)) collectImports(node, state);
   else if (t.isExportAllDeclaration(node))
@@ -109,7 +125,9 @@ export const collectSemanticModuleLink = (
     addModuleLink(
       state,
       {
-        kind: "export",
+        kind: isErasedJavaScriptDeclaration(node.declaration)
+          ? "type-import"
+          : "export",
         specifier: null,
         importedName: null,
         localName: defaultExportLocalName(node.declaration),
@@ -141,21 +159,14 @@ const collectImportEquals = (
       ? moduleReference.expression.value
       : null);
   if (specifier === null) return;
-  addModuleLink(
-    state,
-    {
-      kind: node.importKind === "type" ? "type-import" : "require",
-      specifier,
-      importedName: null,
-      localName: node.id.name,
-      exportedName: null,
-      location: range(node),
-    },
-    node,
-  );
+  addImportModuleLink(state, node, {
+    kind: node.importKind === "type" ? "type-import" : "require",
+    specifier,
+    importedName: null,
+    localName: node.id.name,
+  });
 };
 
-/** Collect lexical references after definitions exist, optionally for one name. */
 export const collectSemanticReferences = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -163,7 +174,6 @@ export const collectSemanticReferences = (
 ): JavaScriptSemanticReference[] =>
   completeSemanticSteps(collectSemanticReferencesSteps(program, state, name));
 
-/** Collect lexical references in steps while preserving resolution and visit order. */
 export function* collectSemanticReferencesSteps(
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -171,28 +181,23 @@ export function* collectSemanticReferencesSteps(
 ): Generator<void, JavaScriptSemanticReference[]> {
   const output: JavaScriptSemanticReference[] = [];
   const seen = new Set<string>();
-  const patterns: t.Node[] = [];
-  yield* traverseJavaScriptAstSteps(program, {
+  yield* traverseJavaScriptValueAstSteps(program, state.erasedSyntaxNodes, {
     enter: (node, parent, readAncestors) => {
-      if (isPatternNode(node)) patterns.push(node);
       if (
         !t.isIdentifier(node) ||
         parent === null ||
-        (name !== undefined && node.name !== name) ||
-        (isNonReferenceKey(node, parent) &&
-          !patterns.some((pattern) => bindsIdentifier(pattern, parent, node)))
+        (name !== undefined && node.name !== name)
       )
         return;
-      const ancestors = readAncestors();
-      const role = semanticIdentifierRole(node, parent, ancestors);
+      let ancestors: readonly t.Node[] | undefined;
+      const ancestry = () => (ancestors ??= readAncestors());
+      const role = semanticIdentifierRole(node, parent, ancestry);
       if (role === null) return;
-      // A compound assignment or update reads before it writes; emit both so
-      // reference consumers see the read they actually execute.
       const roles =
         role === "write" &&
         semanticReadsBeforeWrite(
           node,
-          semanticWrappedWriteSite(node, parent, ancestors) ?? parent,
+          semanticWrappedWriteSite(node, parent, ancestry()) ?? parent,
         )
           ? (["read", "write"] as const)
           : ([role] as const);
@@ -218,20 +223,19 @@ export function* collectSemanticReferencesSteps(
         });
       }
     },
-    exit: (node) => {
-      if (isPatternNode(node)) patterns.pop();
-    },
   });
   return output;
 }
 
-/** Freeze collected scopes into deterministic IR order. */
 export const immutableSemanticScopes = (
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticScope[] =>
   state.scopes.map((scope) => ({
     scopeId: scope.scopeId,
     parentScopeId: scope.parentScopeId,
+    ...(scope.namespaceExportScopeId === undefined
+      ? {}
+      : { namespaceExportScopeId: scope.namespaceExportScopeId }),
     kind: scope.kind,
     location: scope.location,
     bindingsComplete: scope.bindingsComplete,
@@ -240,7 +244,6 @@ export const immutableSemanticScopes = (
       .sort(compareUnicodeCodePoints),
   }));
 
-/** Evaluate and freeze bindings into deterministic IR order. */
 export const immutableSemanticBindings = (
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticBinding[] =>
@@ -253,25 +256,45 @@ export const immutableSemanticBindings = (
       mutable: binding.mutable,
       definitions: binding.definitions,
       value: evaluateSemanticBinding(binding, state),
+      ...(bindingHasMemberWrites(binding) &&
+      binding.initializers.length === 1 &&
+      binding.initializers[0]?.projection.length === 0
+        ? {
+            initializerValue: evaluateSemanticExpression(
+              binding.initializers[0].node,
+              state,
+              binding.initializers[0].node,
+            ),
+          }
+        : {}),
       provenance: evaluateSemanticProvenance(binding, state),
     }))
     .sort((left, right) =>
       compareUnicodeCodePoints(left.bindingId, right.bindingId),
     );
 
-const callableKind = (
-  node: t.Node,
-): "function" | "class" | "method" | undefined => {
-  if (
-    t.isClassMethod(node) ||
-    t.isClassPrivateMethod(node) ||
-    t.isObjectMethod(node)
-  )
-    return "method";
-  if (t.isFunction(node)) return "function";
-  if (t.isClass(node)) return "class";
-  return undefined;
+type CallableKind = "function" | "class" | "method";
+
+const babelAliasTypes = (alias: "Class" | "Function"): readonly string[] => {
+  const types = t.FLIPPED_ALIAS_KEYS[alias];
+  if (types === undefined || types.length === 0)
+    throw new TypeError(`Babel declares no node types for alias ${alias}`);
+  return types;
 };
+
+const CALLABLE_KIND_BY_NODE_TYPE: ReadonlyMap<string, CallableKind> = new Map<
+  string,
+  CallableKind
+>([
+  ...babelAliasTypes("Class").map((type) => [type, "class"] as const),
+  ...babelAliasTypes("Function").map((type) => [type, "function"] as const),
+  ["ClassMethod", "method"],
+  ["ClassPrivateMethod", "method"],
+  ["ObjectMethod", "method"],
+]);
+
+const callableKind = (node: t.Node): CallableKind | undefined =>
+  CALLABLE_KIND_BY_NODE_TYPE.get(node.type);
 
 const callableName = (node: t.Node, parent: t.Node | null): string | null => {
   if (
@@ -288,9 +311,6 @@ const callableName = (node: t.Node, parent: t.Node | null): string | null => {
     t.isObjectMethod(node)
   ) {
     if (t.isPrivateName(node.key)) return `#${node.key.id.name}`;
-    // `{[key]() {}}` names nothing statically; reading `key` off the key node
-    // would report the variable name as the method name. `{[""]() {}}` names
-    // the exact empty key, which is retained rather than replaced.
     return (
       semanticStaticPropertyKey(node.key, node.computed) ??
       `[computed@${String(node.start ?? -1)}]`
@@ -302,6 +322,17 @@ const callableName = (node: t.Node, parent: t.Node | null): string | null => {
     t.isIdentifier(parent.id)
   )
     return parent.id.name;
+  if (
+    t.isAssignmentExpression(parent, { operator: "=" }) &&
+    parent.right === node &&
+    t.isMemberExpression(parent.left)
+  )
+    return semanticStaticPropertyKey(
+      parent.left.property,
+      parent.left.computed,
+    );
+  if (t.isObjectProperty(parent) && parent.value === node)
+    return semanticStaticPropertyKey(parent.key, parent.computed);
   return null;
 };
 
@@ -310,26 +341,20 @@ const collectImports = (
   state: JavaScriptSemanticAnalysisState,
 ): void => {
   if (node.specifiers.length === 0)
-    addModuleLink(
-      state,
-      {
-        kind: isTypeOnlyImportDeclaration(node) ? "type-import" : "import",
-        specifier: node.source.value,
-        importedName: null,
-        localName: null,
-        exportedName: null,
-        location: range(node),
-      },
-      node,
-    );
+    addImportModuleLink(state, node, {
+      kind: isTypeOnlyImport(node) ? "type-import" : "import",
+      specifier: node.source.value,
+      importedName: null,
+      localName: null,
+    });
   for (const specifier of node.specifiers)
-    addModuleLink(
+    addImportModuleLink(
       state,
+      node,
       {
         kind:
-          isTypeOnlyImportDeclaration(node) ||
-          (t.isImportSpecifier(specifier) &&
-            isTypeOnlyImportSpecifier(specifier))
+          isTypeOnlyImport(node) ||
+          (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier))
             ? "type-import"
             : "import",
         specifier: node.source.value,
@@ -339,10 +364,8 @@ const collectImports = (
             ? "*"
             : propertyName(specifier.imported),
         localName: specifier.local.name,
-        exportedName: null,
-        location: range(specifier),
       },
-      node,
+      specifier,
     );
 };
 
@@ -401,23 +424,20 @@ const collectRequireLink = (
   node: t.VariableDeclarator,
   state: JavaScriptSemanticAnalysisState,
 ): void => {
-  const required = semanticRequireOrigin(node.init, state);
+  const required = semanticRequireOriginCandidate(node.init, state);
   if (required === undefined) return;
   const { origin, call } = required;
   const bindings = requirePatternBindings(node.id, origin.importedPath);
   for (const binding of bindings)
-    addModuleLink(
-      state,
-      {
-        kind: "require",
-        specifier: origin.specifier,
-        importedName: binding.importedName,
-        localName: binding.localName,
-        exportedName: null,
-        location: range(node),
-      },
-      node,
-    );
+    addImportModuleLink(state, node, {
+      kind: "require",
+      ...(origin.loaderAuthority === "candidate"
+        ? { loaderAuthority: "candidate" as const }
+        : {}),
+      specifier: origin.specifier,
+      importedName: binding.importedName,
+      localName: binding.localName,
+    });
   if (bindings.length > 0) state.linkedRequireCalls.add(call);
 };
 
@@ -426,20 +446,17 @@ const collectUnboundRequireLink = (
   state: JavaScriptSemanticAnalysisState,
 ): void => {
   if (state.linkedRequireCalls.has(node)) return;
-  const required = semanticRequireOrigin(node, state);
+  const required = semanticRequireOriginCandidate(node, state);
   if (required === undefined) return;
-  addModuleLink(
-    state,
-    {
-      kind: "require",
-      specifier: required.origin.specifier,
-      importedName: null,
-      localName: null,
-      exportedName: null,
-      location: range(node),
-    },
-    node,
-  );
+  addImportModuleLink(state, node, {
+    kind: "require",
+    ...(required.origin.loaderAuthority === "candidate"
+      ? { loaderAuthority: "candidate" as const }
+      : {}),
+    specifier: required.origin.specifier,
+    importedName: null,
+    localName: null,
+  });
   state.linkedRequireCalls.add(node);
 };
 
@@ -475,17 +492,21 @@ const collectCommonJsExport = (
   state: JavaScriptSemanticAnalysisState,
   receiverEffect: CommonJsExportReceiverEffect | undefined,
 ): void => {
-  if (receiverEffect === "detached") return;
-  // Compound and logical writes also depend on the previous value, so remain
-  // unknown.
-  for (const exported of commonJsRuntimeExportValues(node, state))
+  for (const exported of commonJsRuntimeExportValues(node, state)) {
+    const applicability = commonJsExportApplicability(
+      receiverEffect,
+      exported.exportedName,
+    );
+    if (applicability === "detached") continue;
     addCommonJsExport(
       node,
       state,
       exported.exportedName,
-      receiverEffect === "uncertain" ? null : exported.value,
+      applicability === "uncertain" ? null : exported.value,
       exported.projection,
+      exported.loaderAuthority,
     );
+  }
 };
 
 const addCommonJsExport = (
@@ -494,15 +515,13 @@ const addCommonJsExport = (
   exportedName: string,
   exported: t.Node | null,
   projection?: JavaScriptSemanticPropertyPath,
+  loaderAuthority?: "candidate",
 ): void => {
-  // Simple assignment chains yield their rightmost assigned value.
   let value = exported;
   while (t.isAssignmentExpression(value, { operator: "=" }))
     value = value.right;
   const required =
-    value === null ? undefined : semanticRequireOrigin(value, state);
-  // Copies retain their module provenance, but do not export the source object
-  // itself. A wildcard with exclusions cannot express one module link.
+    value === null ? undefined : semanticRequireOriginCandidate(value, state);
   const origin = projection?.some(
     (key) =>
       typeof key === "object" && key !== null && key.excludedKeys.length > 0,
@@ -514,6 +533,10 @@ const addCommonJsExport = (
     state,
     {
       kind: "commonjs-export",
+      ...(origin?.loaderAuthority === "candidate" ||
+      loaderAuthority === "candidate"
+        ? { loaderAuthority: "candidate" as const }
+        : {}),
       specifier: origin?.specifier ?? null,
       importedName:
         origin === undefined
@@ -537,6 +560,21 @@ const addCommonJsExport = (
   if (origin !== undefined && required !== undefined)
     state.linkedRequireCalls.add(required.call);
 };
+
+const addImportModuleLink = (
+  state: JavaScriptSemanticAnalysisState,
+  referenceNode: t.Node,
+  link: Omit<
+    JavaScriptSemanticModuleLink,
+    "exportedName" | "location" | "callableId"
+  >,
+  locationNode = referenceNode,
+): void =>
+  addModuleLink(
+    state,
+    { ...link, exportedName: null, location: range(locationNode) },
+    referenceNode,
+  );
 
 const addModuleLink = (
   state: JavaScriptSemanticAnalysisState,
@@ -575,7 +613,6 @@ const addModuleLink = (
   }
 };
 
-/** Deterministic callable identity shared by collection and return recovery. */
 export const semanticCallableIdForNode = (node: t.Node): string | null => {
   const kind = callableKind(node);
   return kind === undefined
@@ -602,13 +639,6 @@ const declarationCallableId = (
     : semanticCallableIdForNode(declarator.init);
 };
 
-/**
- * True when writing `node` also reads it first: a compound assignment
- * (`+=`, `||=`, …) or an update (`++`/`--`). A plain `=` writes only.
- *
- * One predicate serves both member operations and identifier references so the
- * two can never disagree about what counts as a read-modify-write.
- */
 export const semanticReadsBeforeWrite = (
   node: t.Node,
   site: t.Node,
@@ -621,20 +651,21 @@ export const semanticReadsBeforeWrite = (
   );
 };
 
-/**
- * Role of one identifier occurrence, given the node's ancestry.
- *
- * A binding inside a destructuring pattern has an ObjectProperty/ArrayPattern
- * as its direct parent, so the immediate parent cannot tell a declaration
- * (`const {a} = o`, `catch ({message})`) from an assignment target
- * (`({a} = o)`, `for (a of list)`). Walking the ancestry to the nearest
- * pattern-owning construct is what makes the distinction possible.
- */
 export const semanticIdentifierRole = (
   node: t.Identifier,
   parent: t.Node,
-  ancestors: readonly t.Node[],
+  readAncestors: () => readonly t.Node[],
 ): JavaScriptSemanticReference["role"] | null => {
+  if (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent))
+    return semanticReferenceRole(node, parent);
+  if (
+    t.isObjectProperty(parent) &&
+    parent.key === node &&
+    !parent.computed &&
+    parent.value !== node
+  )
+    return null;
+  const ancestors = readAncestors();
   const patternAncestor = enclosingPatternAncestor(node, parent, ancestors);
   if (patternAncestor !== null) {
     if (isPatternOwnerDeclaration(patternAncestor)) return null;
@@ -642,7 +673,7 @@ export const semanticIdentifierRole = (
   }
   const site = semanticWrappedWriteSite(node, parent, ancestors);
   if (site !== null && site !== parent && !isDeleteSite(site)) return "write";
-  return semanticReferenceRole(node, parent);
+  return semanticReferenceRole(node, parent, ancestors.at(-2));
 };
 
 /**
@@ -664,7 +695,6 @@ const enclosingPatternAncestor = (
     const ancestor = chain[index];
     if (ancestor === undefined || !isPatternNode(ancestor)) continue;
     if (!bindsIdentifier(ancestor, parent, node)) continue;
-    // Found the binding slot; now find what owns the pattern.
     for (let owner = index - 1; owner >= 0; owner -= 1) {
       const candidate = chain[owner];
       if (candidate === undefined) continue;
@@ -681,13 +711,11 @@ const enclosingPatternAncestor = (
   return null;
 };
 
-/** True when `parent` places `node` in the bound slot of `pattern`. */
 const bindsIdentifier = (
   pattern: t.Node,
   parent: t.Node,
   node: t.Identifier,
 ): boolean => {
-  // The identifier sits directly in the pattern: `[b]`, `({b})`, `{b = 1}`.
   if (parent === pattern) return patternContains(pattern, node);
   if (t.isObjectPattern(pattern))
     return (
@@ -716,13 +744,11 @@ const isPatternOwnerDeclaration = (node: t.Node): boolean =>
     node.params.some((value): value is t.Pattern => t.isPattern(value))) ||
   (t.isCatchClause(node) && node.param !== null && t.isPattern(node.param));
 
-/** Classify one identifier occurrence consistently with semantic references. */
 export const semanticReferenceRole = (
   node: t.Identifier,
   parent: t.Node,
+  grandparent?: t.Node,
 ): JavaScriptSemanticReference["role"] | null => {
-  if (isDeclarationIdentifier(node, parent) || isNonReferenceKey(node, parent))
-    return null;
   if (
     (t.isAssignmentExpression(parent) && parent.left === node) ||
     t.isUpdateExpression(parent) ||
@@ -730,58 +756,20 @@ export const semanticReferenceRole = (
       parent.left === node)
   )
     return "write";
-  if (t.isExportSpecifier(parent) && parent.local === node) return "export";
-  return "read";
-};
-
-const isDeclarationIdentifier = (
-  node: t.Identifier,
-  parent: t.Node,
-): boolean => {
-  if (t.isTSImportEqualsDeclaration(parent)) return parent.id === node;
-  return (
+  if (
+    (t.isTSImportEqualsDeclaration(parent) && parent.id === node) ||
     (t.isTSParameterProperty(parent) &&
       patternContains(parent.parameter, node)) ||
-    (t.isVariableDeclarator(parent) && patternContains(parent.id, node)) ||
-    ((t.isFunctionDeclaration(parent) || t.isFunctionExpression(parent)) &&
-      parent.id === node) ||
-    (t.isFunction(parent) &&
-      parent.params.some((value) => patternContains(value, node))) ||
-    ((t.isClassDeclaration(parent) || t.isClassExpression(parent)) &&
-      parent.id === node) ||
-    (t.isImportSpecifier(parent) &&
-      (parent.local === node || parent.imported === node)) ||
-    (t.isImportDefaultSpecifier(parent) && parent.local === node) ||
-    (t.isImportNamespaceSpecifier(parent) && parent.local === node) ||
-    (t.isCatchClause(parent) && parent.param === node)
-  );
+    ((t.isTSDeclareMethod(parent) || t.isTSMethodSignature(parent)) &&
+      parent.key === node &&
+      !parent.computed)
+  )
+    return null;
+  if (!t.isReferenced(node, parent, grandparent)) return null;
+  return t.isExportSpecifier(parent) && parent.local === node
+    ? "export"
+    : "read";
 };
-
-const isNonReferenceKey = (node: t.Identifier, parent: t.Node): boolean =>
-  ((t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) &&
-    parent.property === node &&
-    !parent.computed) ||
-  ((t.isObjectProperty(parent) || t.isObjectMethod(parent)) &&
-    parent.key === node &&
-    !parent.computed &&
-    !(t.isObjectProperty(parent) && parent.shorthand)) ||
-  isNoncomputedClassMemberKey(node, parent) ||
-  t.isPrivateName(parent) ||
-  (t.isExportSpecifier(parent) && parent.exported === node) ||
-  t.isLabeledStatement(parent) ||
-  t.isBreakStatement(parent) ||
-  t.isContinueStatement(parent);
-
-/** A noncomputed class member name is a property key, never a lexical read. */
-const isNoncomputedClassMemberKey = (
-  node: t.Identifier,
-  parent: t.Node,
-): boolean =>
-  (t.isClassMethod(parent) ||
-    t.isClassProperty(parent) ||
-    t.isTSDeclareMethod(parent)) &&
-  parent.key === node &&
-  !parent.computed;
 
 const patternNames = (pattern: t.Node): string[] => {
   if (t.isTSParameterProperty(pattern)) return patternNames(pattern.parameter);

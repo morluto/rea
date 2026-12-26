@@ -1,24 +1,34 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
+import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
+import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
-import type { Segment, Section } from "./AppleMachoSelection.js";
+import {
+  projectObjcClassMethods,
+  type ObjcListMembership,
+  type ObjcSwiftMetadata,
+} from "../domain/native/objcSwiftMetadata.js";
+import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
+import type { Segment, Section } from "../domain/apple/appleMachoSelection.js";
 import { boundClassName, decodeObjcCategories } from "./AppleObjcCategories.js";
 import { readObjcPropertiesOf } from "./AppleObjcProperties.js";
-import type { DecodeIssue } from "./AppleDispatchDecodeFacts.js";
+import { BinaryFormatFailure } from "../domain/binaryContainer.js";
+import type { DecodeIssue } from "../domain/apple/appleDispatchDecodeFacts.js";
 import { createObjcProtocolReader } from "./AppleObjcProtocols.js";
 import type {
   BinaryMetadataEvidence,
   DispatchRecordBudget,
   ResolvedMetadataLocation,
 } from "./AppleSwiftDispatchFacets.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { ObjcListMemberships } from "./ObjcListMemberships.js";
+import { createObjcListDiagnostics } from "./ObjcListDiagnostics.js";
 
-/** Byte readers shared by Objective-C class/method/ivar decode facets. */
 export interface ObjcDispatchReaders {
   u32(address: bigint): number;
-  /** Plain 64-bit data, never a fixup. */
   u64(address: bigint): bigint;
   i32(address: bigint): number;
   pointer(address: bigint): bigint;
-  /** The symbol a pointer at `address` is bound to, when it is a bind fixup. */
+  resolvePointer(address: bigint): PointerResolution;
   bound(
     address: bigint,
   ): { readonly symbol: string; readonly library: string | null } | undefined;
@@ -26,26 +36,36 @@ export interface ObjcDispatchReaders {
   location(address: bigint): ResolvedMetadataLocation;
   evidence(address: bigint, description: string): BinaryMetadataEvidence;
   offset(address: bigint, size?: number): number;
+  isZeroFill(address: bigint, size: number): boolean;
 }
 
-const hex = (value: bigint) => `0x${value.toString(16)}`;
 const decoded = { status: "decoded" as const, reason: null };
+const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
+const RO_META = 1;
 
-/** Admit the local class identity once for classes, superclasses and categories. */
+const readIvarOffset = (
+  read: ObjcDispatchReaders,
+  storage: bigint,
+): number | null => {
+  try {
+    return read.u32(storage);
+  } catch (cause: unknown) {
+    if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+    return read.isZeroFill(storage, 4) ? 0 : null;
+  }
+};
+
 const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
   const ro = read.pointer(address + 32n) & ~7n;
   const name = read.string(read.pointer(ro + 24n));
   if (name.length === 0)
-    throw new TypeError(
+    throw malformedInput(
+      "macho",
       `Objective-C class at ${hex(address)} has an empty name`,
     );
   return { ro, name };
 };
 
-/**
- * Resolve a class's superclass: a bind to `_OBJC_CLASS_$_Name` names a class
- * in another image; otherwise the pointer is a class_t in this image.
- */
 const resolveSuperclass = (
   read: ObjcDispatchReaders,
   address: bigint,
@@ -62,16 +82,23 @@ const resolveSuperclass = (
       address: hex(superclass),
     };
   } catch (cause: unknown) {
+    if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
     failures.push(
-      `Superclass pointer ${hex(superclass)} of ${className} could not be decoded: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `Superclass pointer ${hex(superclass)} of ${className} could not be decoded: ${errorMessage(cause)}`,
     );
     return { name: null, address: hex(superclass) };
   }
 };
 
+export interface ObjcClassListScan {
+  readonly examined: number;
+  readonly unread: number;
+  readonly unresolved: number;
+  readonly truncated: boolean;
+}
+
 /** Decode Objective-C protocol lists, classlists, methods, and ivars into `result`. */
 export const decodeObjcDispatchFacets = (input: {
-  bytes: Buffer;
   sections: readonly Section[];
   segments: readonly Segment[];
   readers: ObjcDispatchReaders;
@@ -85,9 +112,9 @@ export const decodeObjcDispatchFacets = (input: {
   categoriesExamined: number;
   objcListScanTruncated: boolean;
   objcClassListScanTruncated: boolean;
+  classList: ObjcClassListScan;
 } => {
   const {
-    bytes,
     sections,
     segments,
     readers: read,
@@ -97,22 +124,26 @@ export const decodeObjcDispatchFacets = (input: {
   } = input;
   const failures: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
-  let examined = 0;
+  let classObjectsExamined = 0;
   const methods = (
     list: bigint,
     className: string,
     methodType: "instance" | "class",
     category?: string,
     onTruncated?: () => void,
-  ): string[] => {
-    const selectors: string[] = [];
-    if (list === 0n) return selectors;
+  ): ObjcSwiftMetadata["objc_dispatch_implementations"] => {
+    const implementations: ObjcSwiftMetadata["objc_dispatch_implementations"] =
+      [];
+    if (list === 0n) return implementations;
     const flags = read.u32(list),
       count = read.u32(list + 4n),
       relative = (flags & 0x80000000) !== 0;
     const stride = flags & 0xfffc;
     if (stride !== (relative ? 12 : 24))
-      throw new TypeError(`Unsupported method stride/flags at ${hex(list)}`);
+      throw unsupportedInput(
+        "macho",
+        `Unsupported method stride/flags at ${hex(list)}`,
+      );
     for (let index = 0; index < count; index++) {
       if (!budget.admit()) {
         onTruncated?.();
@@ -120,13 +151,13 @@ export const decodeObjcDispatchFacets = (input: {
       }
       const entry = list + 8n + BigInt(index * stride);
       const rel = (field: bigint) => {
-        const displacement = bytes.readInt32LE(read.offset(field, 4));
+        const displacement = read.i32(field);
         const target = field + BigInt(displacement);
         let fileOffset: number | null = null;
         try {
           fileOffset = read.offset(target);
         } catch (cause: unknown) {
-          // best-effort cleanup: serialized target remains unresolved.
+          if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
           void cause;
         }
         if (budget.admit())
@@ -166,19 +197,22 @@ export const decodeObjcDispatchFacets = (input: {
               implementation < segment.address + segment.size,
           )
         )
-          throw new RangeError(
+          throw malformedInput(
+            "macho",
             "Method implementation is not in an executable segment",
           );
         implementationLocation = read.location(implementation);
       } catch (cause: unknown) {
-        // best-effort cleanup: external/chained pointers remain unresolved.
+        if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         void cause;
       }
       const selector = read.string(selectorAddress);
       if (selector.length === 0)
-        throw new TypeError("Objective-C method has an empty selector");
-      selectors.push(selector);
-      result.objc_dispatch_implementations.push({
+        throw malformedInput(
+          "macho",
+          "Objective-C method has an empty selector",
+        );
+      const implementationRecord = {
         class_name: className,
         selector,
         method_type: methodType,
@@ -188,7 +222,7 @@ export const decodeObjcDispatchFacets = (input: {
         decode:
           implementationLocation === null
             ? {
-                status: "partial",
+                status: "partial" as const,
                 reason: "implementation_pointer_unmapped_or_encoded",
               }
             : decoded,
@@ -198,14 +232,17 @@ export const decodeObjcDispatchFacets = (input: {
             ? "Encoded relative Objective-C method entry"
             : "Encoded absolute Objective-C method entry",
         ),
-      });
+      };
+      result.objc_dispatch_implementations.push(implementationRecord);
+      implementations.push(implementationRecord);
     }
-    return selectors;
+    return implementations;
   };
   const protocolReader = createObjcProtocolReader({
     readers: {
       u32: read.u32,
       pointer: read.pointer,
+      resolvePointer: read.resolvePointer,
       string: read.string,
       location: read.location,
       evidence: read.evidence,
@@ -216,66 +253,116 @@ export const decodeObjcDispatchFacets = (input: {
     result,
     failures,
   });
-  // Each list scan has its own slot bound: zero and duplicate pointers do
-  // not produce records, but still consume pointer-reading work. The bound
-  // is per list so one list's slots cannot starve the other list's scan.
-  // Record decoders retain their existing admission ownership.
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
-  const createListSlotReader = () => {
+  const createListSlotReader = (subject: string) => {
     let listSlotsExamined = 0;
-    return (field: bigint): Result<bigint, "unmapped" | "exhausted"> => {
+    const diagnostics = createObjcListDiagnostics({
+      bindingLabel: (symbol) =>
+        `${subject} bound to ${symbol}, not an object in this image, at `,
+      omitted: `; further ${subject} diagnostics omitted`,
+    });
+    const refuse = (kind: "unmapped" | "unresolved") =>
+      err(budget.admit() ? kind : ("exhausted" as const));
+    const readSlot = (
+      field: bigint,
+    ): Result<
+      { readonly address: bigint; readonly membership: ObjcListMembership },
+      "unmapped" | "unresolved" | "exhausted"
+    > => {
       if (listSlotsExamined >= maxListSlots) {
         objcListScanTruncated = true;
         return err("exhausted");
       }
       listSlotsExamined++;
+      let slot: PointerResolution;
       try {
-        return ok(read.pointer(field));
+        slot = read.resolvePointer(field);
       } catch (cause: unknown) {
-        const admitted = budget.admit();
-        failures.push(
-          `${hex(field)}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        );
-        return err(admitted ? "unmapped" : "exhausted");
+        if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+        diagnostics.note(`${hex(field)}: `, errorMessage(cause));
+        return refuse("unmapped");
       }
+      if (slot.kind === "raw" || slot.kind === "rebase")
+        return ok({ address: slot.target, membership: "established" });
+      if (slot.kind === "unknown" && slot.raw !== 0n) {
+        diagnostics.note(
+          `${hex(field)}: `,
+          slot.reason,
+          `; read from its stored word ${hex(slot.raw)}`,
+        );
+        return ok({ address: slot.raw, membership: "unresolved" });
+      }
+      if (slot.kind === "bind")
+        diagnostics.noteBinding(field, () => slot.symbol);
+      else diagnostics.note(`${hex(field)}: `, slot.reason);
+      return refuse("unresolved");
     };
+    const report = () => {
+      const text = diagnostics.text();
+      if (text !== null) failures.push(text);
+    };
+    return { read: readSlot, report };
   };
-  const readProtocolListSlot = createListSlotReader();
-  const readClassListSlot = createListSlotReader();
+  const protocolListSlotReader = createListSlotReader("protocol list slot");
+  const classListSlotReader = createListSlotReader("class list slot");
   for (const section of sections.filter(
     ({ name }) => name === "__objc_protolist",
   )) {
     if (section.size % 8 !== 0)
-      throw new RangeError("Misaligned Objective-C protocol list");
+      throw new BinaryFormatFailure(
+        "malformed",
+        "Misaligned Objective-C protocol list",
+      );
     for (let index = 0; index < section.size / 8; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
         break;
       }
       const field = section.address + BigInt(index * 8);
-      const pointer = readProtocolListSlot(field);
+      const pointer = protocolListSlotReader.read(field);
       if (!pointer.ok) {
         if (pointer.error === "exhausted") break;
         continue;
       }
       try {
-        protocolReader.record(pointer.value);
+        protocolReader.record(pointer.value.address, pointer.value.membership);
       } catch (cause) {
-        // record() admits the slot itself before decoding, so admitting
-        // again here would count one protocol twice.
-        failures.push(
-          `${hex(field)}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        );
+        if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
-  const visited = new Set<string>();
-  const readClass = (address: bigint, meta = false) => {
-    if (address === 0n || visited.has(hex(address)) || !budget.admit()) return;
-    visited.add(hex(address));
+  protocolListSlotReader.report();
+  const visited = new Set<bigint>();
+  const classMemberships = new ObjcListMemberships<
+    ObjcSwiftMetadata["objc_classes"][number]
+  >();
+  const unreadable = new Set<bigint>();
+  const readClass = (
+    address: bigint,
+    meta = false,
+  ): "read" | "refused" | "unreadable" => {
+    if (unreadable.has(address)) return "unreadable";
+    if (address === 0n || visited.has(address)) return "read";
+    if (!budget.admit()) return "refused";
+    // Coverage counts admitted class objects, including recursively visited
+    // metaclasses, in the same units as the decoded objc_classes rows.
+    classObjectsExamined++;
+    visited.add(address);
+    try {
+      decodeClass(address, meta);
+    } catch (cause) {
+      unreadable.add(address);
+      throw cause;
+    }
+    return "read";
+  };
+  const decodeClass = (address: bigint, meta: boolean): void => {
     const { ro, name } = readLocalClass(read, address);
-    const root = (read.u32(ro) & 2) !== 0;
+    const roFlags = read.u32(ro);
+    const root = (roFlags & 2) !== 0;
+    const swiftInitialized = (roFlags & RO_HAS_SWIFT_INITIALIZER) !== 0;
     const superclass = resolveSuperclass(read, address, name, failures);
     if (superclass.name === null && superclass.address === null && !root)
       failures.push(
@@ -291,7 +378,10 @@ export const decodeObjcDispatchFacets = (input: {
       const stride = read.u32(ivarList),
         count = read.u32(ivarList + 4n);
       if (stride !== 32)
-        throw new TypeError("Unsupported Objective-C ivar entry size");
+        throw unsupportedInput(
+          "macho",
+          "Unsupported Objective-C ivar entry size",
+        );
       ivarCount = count;
       for (let index = 0; index < count; index++) {
         if (!budget.admit()) {
@@ -300,27 +390,27 @@ export const decodeObjcDispatchFacets = (input: {
         }
         const entry = ivarList + 8n + BigInt(index * stride);
         const encodedOffset = read.pointer(entry);
-        let value: number | null = null;
-        try {
-          value = read.u32(encodedOffset);
-        } catch (cause: unknown) {
-          // Unresolved offsets are recorded; the cause adds no identity.
-          void cause;
+        const value = readIvarOffset(read, encodedOffset);
+        if (value === null)
           failures.push(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
-        }
         const ivarName = read.string(read.pointer(entry + 8n));
         if (ivarName.length === 0)
-          throw new TypeError("Objective-C ivar has an empty name");
+          throw malformedInput("macho", "Objective-C ivar has an empty name");
         const alignment = read.u32(entry + 24n);
+        const size = read.u32(entry + 28n);
+        const offsetAssignedAtLoad = swiftInitialized && value === 0;
+        const layoutAssignedAtLoad = swiftInitialized && size === 0;
         result.objc_ivars.push({
           class_name: name,
           name: ivarName,
-          type_encoding: read.string(read.pointer(entry + 16n)),
-          offset: value,
-          size: read.u32(entry + 28n),
-          // objc4 ivar_t::alignment(): ~0 means word alignment (8 for 32-byte entries).
-          alignment:
-            alignment === 0xffffffff
+          type_encoding: layoutAssignedAtLoad
+            ? null
+            : read.string(read.pointer(entry + 16n)),
+          offset: offsetAssignedAtLoad ? null : value,
+          size: layoutAssignedAtLoad ? null : size,
+          alignment: layoutAssignedAtLoad
+            ? null
+            : alignment === 0xffffffff
               ? 8
               : alignment < 31
                 ? 2 ** alignment
@@ -329,7 +419,9 @@ export const decodeObjcDispatchFacets = (input: {
           decode:
             value === null
               ? { status: "partial", reason: "ivar_offset_pointer_unresolved" }
-              : decoded,
+              : offsetAssignedAtLoad || layoutAssignedAtLoad
+                ? { status: "partial", reason: "ivar_layout_assigned_at_load" }
+                : decoded,
           evidence: read.evidence(
             entry,
             "Objective-C ivar entry and encoded offset storage",
@@ -337,50 +429,40 @@ export const decodeObjcDispatchFacets = (input: {
         });
       }
     }
-    methods(
+    const classMethods = methods(
       read.pointer(ro + 32n),
       name,
       meta ? "class" : "instance",
       undefined,
       onTruncated,
     );
-    const properties = readObjcPropertiesOf(read, read.pointer(ro + 64n), {
+    const properties = readObjcPropertiesOf(read, ro + 64n, {
       owner: name,
       admit: () => budget.admit(),
       issues: categoryIssues,
-      location: hex(read.pointer(ro + 64n)),
       onTruncated,
     });
-    const protocols = protocolReader.list(read.pointer(ro + 40n), onTruncated);
+    const adoptedProtocols = protocolReader.readList(ro + 40n, onTruncated);
+    if (!adoptedProtocols.ok)
+      failures.push(
+        `Protocol list of ${name}: ${adoptedProtocols.error.reason}`,
+      );
+    const protocols = adoptedProtocols.ok
+      ? adoptedProtocols.value
+      : adoptedProtocols.error.names;
     const classDecodeReasons = [
       ...(superclass.name === null && !root
         ? ["superclass_binding_unresolved"]
         : []),
       ...(classListTruncated ? ["max_records_reached"] : []),
+      ...(adoptedProtocols.ok ? [] : ["protocol_list_unreadable"]),
     ];
-    result.objc_classes.push({
+    const row: ObjcSwiftMetadata["objc_classes"][number] = {
       name,
       super_class: superclass.name,
-      is_meta_class: meta,
+      is_meta_class: meta === ((roFlags & RO_META) !== 0) ? meta : null,
       is_root_class: root,
-      methods: result.objc_dispatch_implementations
-        .filter(
-          (item) =>
-            item.class_name === name &&
-            item.method_type === (meta ? "class" : "instance"),
-        )
-        .map((item) => ({
-          selector: item.selector,
-          method_type: item.method_type,
-          address:
-            item.implementation_address !== null &&
-            BigInt(item.implementation_address) <=
-              BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(BigInt(item.implementation_address))
-              : null,
-          is_required: null,
-          is_optional: null,
-        })),
+      methods: projectObjcClassMethods(classMethods),
       properties,
       protocols,
       ivar_count: ivarCount,
@@ -396,67 +478,99 @@ export const decodeObjcDispatchFacets = (input: {
         address,
         "Objective-C class and class_ro_t records",
       ),
-    });
+    };
+    classMemberships.decoded(address, row);
+    result.objc_classes.push(row);
     if (!meta) {
       try {
         readClass(read.pointer(address), true);
       } catch (cause) {
-        failures.push(
-          `Metaclass of ${name}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        );
+        if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+        failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
       }
     }
   };
+  let classListSlots = 0;
+  let classListSlotsExamined = 0;
+  let classListEntriesUnread = 0;
+  let classListEntriesRefused = 0;
+  let classListEntriesUnresolved = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
     if (section.size % 8 !== 0)
-      throw new RangeError("Misaligned Objective-C class-list size");
+      throw new BinaryFormatFailure(
+        "malformed",
+        "Misaligned Objective-C class-list size",
+      );
+    classListSlots += section.size / 8;
     for (let index = 0; index < section.size / 8; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
         break;
       }
       const field = section.address + BigInt(index * 8);
-      const pointer = readClassListSlot(field);
-      if (pointer.ok || pointer.error === "unmapped") examined++;
+      const pointer = classListSlotReader.read(field);
       if (!pointer.ok) {
         if (pointer.error === "exhausted") {
           objcClassListScanTruncated = true;
           break;
         }
+        classListSlotsExamined++;
+        if (pointer.error === "unresolved") classListEntriesUnresolved++;
+        else classListEntriesUnread++;
         continue;
       }
+      classListSlotsExamined++;
+      if (pointer.value.membership === "unresolved")
+        classListEntriesUnresolved++;
       try {
-        readClass(pointer.value);
+        classMemberships.listed(
+          pointer.value.address,
+          pointer.value.membership,
+        );
+        const classRead = readClass(pointer.value.address);
+        if (classRead === "refused") classListEntriesRefused++;
+        else if (classRead === "unreadable") classListEntriesUnread++;
       } catch (cause) {
+        if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything
         // could throw (its admit runs before the first pointer read), so
         // admitting again here would count one class twice: at the budget
         // boundary it would break before appending the failure reason, and
         // with larger limits malformed classes would starve valid ones.
-        failures.push(
-          `${hex(field)}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        );
+        classListEntriesUnread++;
+        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
+  classListSlotReader.report();
+  const classList: ObjcClassListScan = {
+    examined: classListSlotsExamined,
+    unread: classListEntriesUnread,
+    unresolved: classListEntriesUnresolved,
+    truncated:
+      objcClassListScanTruncated ||
+      classListSlotsExamined < classListSlots ||
+      classListEntriesRefused > 0,
+  };
   const categoriesExamined = decodeObjcCategories({
     sections,
     read,
     result,
     issues: categoryIssues,
     admit: () => budget.admit(),
-    methods,
-    protocols: (list, onTruncated) => protocolReader.list(list, onTruncated),
+    methods: (...list) => methods(...list).map(({ selector }) => selector),
+    protocolList: protocolReader.readList,
     localClassName: (address) => readLocalClass(read, address).name,
   });
   return {
     failures,
     categoryIssues,
-    examined,
+    examined: classObjectsExamined,
     categoriesExamined,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
   };
 };

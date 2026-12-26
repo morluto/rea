@@ -30,7 +30,9 @@ mcpTest(
     let denied = true;
     vi.spyOn(fs.promises, "open").mockImplementation(async (...args) => {
       if (String(args[0]) === path && descriptors.length > 0)
-        expect(() => fs.fstatSync(descriptors.at(-1)!)).toThrow();
+        expect(() => fs.fstatSync(descriptors.at(-1)!)).toThrow(
+          expect.objectContaining({ code: "EBADF" }),
+        );
       const file = await originalOpen(...args);
       if (String(args[0]) !== path) return file;
       descriptors.push(file.fd);
@@ -75,7 +77,9 @@ mcpTest(
       const recovered = await inspect();
       expect(recovered.isError).not.toBe(true);
       expect(descriptors).toHaveLength(2);
-      expect(() => fs.fstatSync(descriptors[1]!)).toThrow();
+      expect(() => fs.fstatSync(descriptors[1]!)).toThrow(
+        expect.objectContaining({ code: "EBADF" }),
+      );
       denied = true;
       parseMcpToolError(await inspect());
       expect(descriptors).toHaveLength(3);
@@ -83,7 +87,9 @@ mcpTest(
       expect(fs.fstatSync(descriptors[2]!)).toBeDefined();
       denied = false;
       await server.close();
-      expect(() => fs.fstatSync(descriptors[2]!)).toThrow();
+      expect(() => fs.fstatSync(descriptors[2]!)).toThrow(
+        expect.objectContaining({ code: "EBADF" }),
+      );
     } finally {
       denied = false;
       for (const close of releases) await close();

@@ -1,24 +1,27 @@
+import {
+  fileIdentity,
+  fileSubjectDisplay,
+} from "../../fixtures/evidenceSubject.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
-import { functionDossierSchema } from "../../../src/domain/hopperValues.js";
+import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 const observe = (relationshipCoverage: RelationshipCoverage) => {
   const template = FUNCTION_COMPARISON_EXAMPLE.left;
-  if (template.subject === null)
-    throw new Error("Expected artifact-bound fixture");
   const dossier = functionDossierSchema.parse(template.normalized_result);
   return createEvidence(
     {
-      path: template.subject.local_path,
-      sha256: template.subject.digest.sha256,
-      format: template.subject.format,
+      path: fileSubjectDisplay(template.subject).local_path,
+      sha256: fileIdentity(template.subject).sha256,
+      format: fileIdentity(template.subject).format,
     },
     template.provider,
     {
@@ -32,25 +35,37 @@ const observe = (relationshipCoverage: RelationshipCoverage) => {
   );
 };
 
-it("preserves directional gaps through advertised schemas and public path reconstruction", async () => {
+const schemaValidation = createMcpSchemaValidation();
+afterAll(() => schemaValidation.clear());
+
+const profiles = ["compact"] as const;
+it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
   const session = createTestBinarySession(() => {
     throw new Error("Offline call paths must not launch a provider");
   });
-  const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "function-call-directions", version: "1" });
+  const server = createServer(
+    { kind: "session", session },
+    { environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile } },
+  );
+  const client = new Client(
+    { name: "function-call-directions", version: "1" },
+    { jsonSchemaValidator: schemaValidation },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    const advertised = (await client.listTools()).tools.find(
-      ({ name }) => name === "build_call_path",
+    const { tools } = await client.listTools();
+    const callees = tools.find(({ name }) => name === "procedure_callees");
+    expect(callees?.description).toContain(
+      "relationship_coverage.discovery.callees.status",
     );
+    const advertised = tools.find(({ name }) => name === "build_call_path");
     if (advertised === undefined)
       throw new Error("Missing build_call_path contract");
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const ajv = schemaValidation.assertions;
     expect(ajv.validateSchema(advertised.inputSchema)).toBe(true);
-    const validate = ajv.compile(advertised.inputSchema);
     for (const { directions, status, exhaustive } of [
       {
         directions: ["callers"] as ["callers"],
@@ -74,6 +89,7 @@ it("preserves directional gaps through advertised schemas and public path recons
         status: "partial",
         limitations: [limitation],
         limited_directions: directions,
+        discovery: { callees: { status: "complete" } },
       };
       const observation = observe(coverage);
       expect(session.recordEvidence(observation).ok).toBe(true);
@@ -82,28 +98,41 @@ it("preserves directional gaps through advertised schemas and public path recons
         start: { address: "0x1000" },
         goal: { address: "0x9999" },
       };
-      expect(validate(input), JSON.stringify(validate.errors)).toBe(true);
+      expect(
+        ajv.validate(advertised.inputSchema, input),
+        JSON.stringify(ajv.errors),
+      ).toBe(true);
       for (const limited_directions of [
         [],
         ["callers", "callers"],
         ["callees", "callees"],
         ["callers", "callees", "callers"],
         ["incoming"],
-      ])
-        expect(
-          validate({
-            ...input,
-            functions: [
-              {
-                ...observation,
-                relationship_coverage: {
-                  ...coverage,
-                  limited_directions,
-                },
+      ]) {
+        const malformed = {
+          ...input,
+          functions: [
+            {
+              ...observation,
+              relationship_coverage: {
+                ...coverage,
+                limited_directions,
               },
-            ],
-          }),
-        ).toBe(false);
+            },
+          ],
+        };
+        const rejected = await client.callTool({
+          name: "build_call_path",
+          arguments: malformed,
+        });
+        expect(parseMcpToolError(rejected)).toMatchObject({
+          error: {
+            code: "evidence_integrity_mismatch",
+            category: "integrity_mismatch",
+            message: expect.stringContaining("relationship_coverage"),
+          },
+        });
+      }
       const result = await client.callTool({
         name: "build_call_path",
         arguments: input,
@@ -128,7 +157,6 @@ it("preserves directional gaps through advertised schemas and public path recons
           ]),
         },
       });
-      // Each scenario owns its Evidence and residual-unknown ledger.
       const closed = await session.close();
       if (!closed.ok) throw closed.error;
     }

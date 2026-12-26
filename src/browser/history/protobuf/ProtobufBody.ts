@@ -14,7 +14,6 @@ import {
   type WireSchema,
 } from "./ProtobufWire.js";
 
-/** Framing is protocol-specific: native gRPC has no in-body trailer frames. */
 export const PROTOBUF_FRAMING = {
   "application/grpc": "grpc",
   "application/grpc+proto": "grpc",
@@ -24,6 +23,7 @@ export const PROTOBUF_FRAMING = {
   "application/grpc-web-text+proto": "grpc-web-text",
   "application/x-protobuf": "raw",
   "application/protobuf": "raw",
+  "application/proto": "raw",
   "application/vnd.google.protobuf": "raw",
 } as const;
 
@@ -47,7 +47,7 @@ export const decodeProtobufBody = async (
     framing,
     offset_basis:
       framing === "grpc-web-text" ? "base64-decoded-body" : "retained-body",
-    decoded_bytes: body.length,
+    decoded_bytes: 0,
     status: "complete",
     examined_bytes: 0,
     frames: [],
@@ -59,8 +59,6 @@ export const decodeProtobufBody = async (
     result.error = { offset, reason: redact(reason) };
     return result;
   };
-  // The production source pass already decoded text. Charge representation expansion
-  // here only after that pass made the retained source safe on failure.
   if (framing === "grpc-web-text") budget.charge(body.length * 6);
   const data =
     prepared === undefined
@@ -161,11 +159,10 @@ export const decodeProtobufBody = async (
         );
         const facts = parsed.ok ? parsed.value : parsed.error;
         frame.examined_bytes = facts.examined_bytes;
-        if (parsed.ok || parsed.error.kind !== "invalid-utf8")
-          frame.trailers = facts.trailers.map(({ name, value }) => ({
-            name: redact(name),
-            value: redact(value),
-          }));
+        frame.trailers = facts.trailers.map(({ name, value }) => ({
+          name: redact(name),
+          value: redact(value),
+        }));
         if (!parsed.ok) {
           frame.status = "partial";
           frame.error = {

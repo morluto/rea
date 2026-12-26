@@ -1,70 +1,97 @@
-import { copyFile, lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, stat } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
-import { dirname, join } from "node:path";
-import writeFileAtomic from "write-file-atomic";
+import { dirname } from "node:path";
+import { appendCallerPath } from "../filesystem/callerPath.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { parseSkillManifestMetadata } from "../domain/skillManifest.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import {
+  type ArtifactResourceScope,
+  ArtifactReaderFailure,
+} from "../resources/index.js";
 
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   NonRegularFileReadError,
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
-import {
-  RegularFileCleanupFailure,
-  withRegularFile,
-} from "./RegularFileRead.js";
+import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import { withRegularFile } from "../process/RegularFileRead.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { clientSkillDirectories } from "./SupportedClients.js";
 import { preserveCurrentRecoveryBackup } from "./SetupRecoveryBackup.js";
+import {
+  SkillFilePublication,
+  SkillFilePreparationFailure,
+  SkillDestinationChangedError,
+  type SkillFileSnapshot,
+  type SkillPublicationCleanupOwner,
+} from "./SkillFilePublication.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 export const MANAGED_SKILL_FILES = [
   "SKILL.md",
   "references/connection-and-recovery.md",
   "references/native-and-artifacts.md",
+  "references/vb6-native-ocx.md",
   "references/javascript-applications.md",
   "references/android-applications.md",
   "references/runtime-observation.md",
   "references/evidence-workflows.md",
+  "references/environments.md",
+  "references/desktop-build.md",
 ] as const;
 
 export const isManagedSkillManifest = (content: string): boolean =>
   content.startsWith(`---\nname: ${PRODUCT_IDENTITY.skillName}\n`) ||
   content.startsWith(`---\r\nname: ${PRODUCT_IDENTITY.skillName}\r\n`);
 
+export class SkillFileTooLargeError extends Error {
+  override readonly name = "SkillFileTooLargeError";
+  constructor(
+    readonly path: string,
+    readonly bytes: number,
+    readonly maxBytes: number,
+  ) {
+    super(
+      `${path} is ${String(bytes)} bytes, over the ${String(maxBytes)}-byte allowance.`,
+    );
+  }
+}
+
 export const readSkillFile = (
   path: string,
   resources?: ArtifactResourceScope,
+  maxBytes = Number.MAX_SAFE_INTEGER,
+  signal?: AbortSignal,
 ): Promise<string> =>
-  readSkillFileState(path, resources).then(({ bytes }) =>
+  readSkillFileSnapshot(path, resources, maxBytes, signal).then(({ bytes }) =>
     bytes.toString("utf8"),
   );
 
-interface SkillFileState {
-  readonly bytes: Buffer;
-  readonly mode: number;
-}
-
-const readSkillFileState = async (
+const readSkillFileSnapshot = async (
   path: string,
   resources?: ArtifactResourceScope,
-): Promise<SkillFileState> =>
+  maxBytes = Number.MAX_SAFE_INTEGER,
+  signal?: AbortSignal,
+): Promise<SkillFileSnapshot> =>
   withRegularFile(
     path,
     async (handle, stats) => {
-      const bytes = await readBoundedFileBytes(
-        handle,
-        stats.size,
-        undefined,
-        stats.size,
-      );
+      if (stats.size > maxBytes)
+        throw new SkillFileTooLargeError(path, stats.size, maxBytes);
+      const bytes = await readBoundedFileBytes(handle, stats.size, {
+        expectedSize: stats.size,
+        signal,
+      });
       if (bytes === undefined || bytes.length !== stats.size)
         throw new RegularFileChangedError(path);
-      return { bytes, mode: stats.mode & 0o7777 };
+      return { bytes, mode: stats.mode & 0o7777, state: stats };
     },
     {
       symlinks: "reject",
+      signal,
       ...(resources === undefined ? {} : { resources }),
     },
   );
@@ -72,7 +99,7 @@ const readSkillFileState = async (
 interface CanonicalSkillFile {
   readonly content: string;
   readonly destination: string;
-  readonly original: SkillFileState | undefined;
+  readonly original: SkillFileSnapshot | undefined;
 }
 
 const canonicalSkillContent = (relativePath: string): Promise<string> =>
@@ -87,12 +114,7 @@ const canonicalSkillContent = (relativePath: string): Promise<string> =>
 export interface SkillInstallFileOperations {
   readonly mkdir: (path: string) => Promise<void>;
   readonly backup: (source: string, destination: string) => Promise<void>;
-  readonly write: (
-    path: string,
-    content: string | Buffer,
-    mode: number,
-  ) => Promise<void>;
-  readonly remove: (path: string) => Promise<void>;
+  readonly prepare: typeof SkillFilePublication.prepare;
 }
 
 export interface SkillInstallRollbackFailure {
@@ -100,7 +122,6 @@ export interface SkillInstallRollbackFailure {
   readonly reason: string;
 }
 
-/** Expected failure while replacing a managed skill bundle. */
 export class SetupSkillInstallError extends Error {
   readonly _tag = "SetupSkillInstallError";
   readonly path: string;
@@ -108,6 +129,13 @@ export class SetupSkillInstallError extends Error {
   readonly reason: string;
   readonly rollbackFailures: readonly SkillInstallRollbackFailure[];
   readonly recoveryBackupPaths: readonly string[];
+  readonly completed: boolean;
+  readonly cleanupOwners: readonly SkillPublicationCleanupOwner[];
+  readonly remediationAction: string;
+
+  async retryCleanup(): Promise<readonly SkillInstallRollbackFailure[]> {
+    return closeSkillPublications(this.cleanupOwners);
+  }
 
   constructor(input: {
     readonly path: string;
@@ -115,31 +143,46 @@ export class SetupSkillInstallError extends Error {
     readonly reason: string;
     readonly rollbackFailures: readonly SkillInstallRollbackFailure[];
     readonly recoveryBackupPaths: readonly string[];
+    readonly completed?: boolean;
+    readonly cleanupOwners?: readonly SkillPublicationCleanupOwner[];
+    readonly remediationAction?: string;
     readonly cause: unknown;
   }) {
     const message = [
-      `REA skill ${input.stage} failed at ${input.path}: ${input.reason}.`,
+      input.completed === true
+        ? "REA skill files were installed and verified, but staging cleanup remains incomplete."
+        : `REA skill ${input.stage} failed at ${input.path}.`,
+      `Reason: ${input.reason}`,
       ...(input.rollbackFailures.length === 0
         ? []
         : [
-            `Rollback also failed for ${input.rollbackFailures.map(({ path, reason }) => `${path} (${reason})`).join(", ")}.`,
-            ...(input.recoveryBackupPaths.length === 0
-              ? []
-              : [
-                  `Existing-file backups remain at ${input.recoveryBackupPaths.join(", ")}.`,
-                ]),
+            `${input.completed === true ? "Cleanup" : "Rollback"} also failed for ${input.rollbackFailures.map(({ path, reason }) => `${path} (${reason})`).join(", ")}.`,
           ]),
-    ].join(" ");
+      ...(input.recoveryBackupPaths.length === 0
+        ? []
+        : [
+            `Existing-file backups remain at ${input.recoveryBackupPaths.join(", ")}.`,
+          ]),
+    ].join("\n");
     super(message, { cause: input.cause });
     this.path = input.path;
     this.stage = input.stage;
     this.reason = input.reason;
     this.rollbackFailures = input.rollbackFailures;
     this.recoveryBackupPaths = input.recoveryBackupPaths;
+    this.completed = input.completed ?? false;
+    this.cleanupOwners = input.cleanupOwners ?? [];
+    this.remediationAction =
+      input.remediationAction ??
+      (input.completed === true
+        ? "Resolve the reported retained staging cleanup before continuing; the skill files were already installed and verified."
+        : "Correct the reported skill installation failure and rerun setup.");
   }
 
   get remediation(): string {
-    return `${this.message} Check permissions and rerun setup.`;
+    if (this.cause instanceof SkillDestinationChangedError)
+      return `${this.message}\nStop concurrent setup activity, inspect the destination and any reported rollback failures, then retry setup.`;
+    return `${this.message}\n${this.remediationAction}`;
   }
 }
 
@@ -155,18 +198,14 @@ const systemSkillInstallFileOperations: SkillInstallFileOperations = {
   },
   backup: (source, destination) =>
     copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-  write: (path, content, mode) =>
-    writeFileAtomic(path, content, { encoding: "utf8", mode }),
-  remove: (path) => rm(path, { force: true }),
+  prepare: SkillFilePublication.prepare,
 };
 
-/** Managed skill location selected for a client family. */
 export interface SkillDestination {
   readonly client: string;
   readonly path: string;
 }
 
-/** Metadata and byte alignment observed in selected skill installations. */
 export interface InstalledSkillIdentity {
   readonly version: string | null;
   readonly toolCount: number | null;
@@ -174,75 +213,152 @@ export interface InstalledSkillIdentity {
   readonly issues?: readonly SkillPathIssue[];
 }
 
-/** Known management blockers and unresolved filesystem observations. */
 export interface SkillPathIssue {
   readonly path: string;
-  readonly kind: "symbolic_link" | "not_directory" | "unreadable";
+  readonly kind:
+    | "symbolic_link"
+    | "not_directory"
+    | "unreadable"
+    | "unresolved"
+    | "stale"
+    | "missing";
+  readonly client?: string;
   readonly detail: string;
 }
 
-/** Resolve the skill roots required by a client selection, or all owned roots. */
+export const skillDestinationSelection = (
+  home: string,
+  clientIds: readonly string[] | undefined,
+  environment: Readonly<NodeJS.ProcessEnv> = {},
+  platform: NodeJS.Platform,
+): {
+  readonly destinations: readonly SkillDestination[];
+  readonly issues: readonly SkillPathIssue[];
+} => {
+  const selection = clientSkillDirectories(
+    home,
+    clientIds,
+    environment,
+    platform,
+  );
+  return {
+    destinations: selection.directories.map(({ client, directory }) => ({
+      client,
+      path: appendCallerPath(directory, PRODUCT_IDENTITY.skillName, platform),
+    })),
+    issues: selection.unresolved.map(({ client, path, detail }) => ({
+      client,
+      path,
+      detail,
+      kind: "unresolved",
+    })),
+  };
+};
+
 export const skillDestinations = (
   home: string,
   clientIds: readonly string[] | undefined,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
-): readonly SkillDestination[] =>
-  clientSkillDirectories(home, clientIds, environment, platform).map(
-    ({ client, directory }) => ({
-      client,
-      path: join(directory, PRODUCT_IDENTITY.skillName),
-    }),
+  platform: NodeJS.Platform,
+): readonly SkillDestination[] => {
+  const selection = skillDestinationSelection(
+    home,
+    clientIds,
+    environment,
+    platform,
   );
+  if (selection.issues.length > 0)
+    throw skillDirectoryFailure(selection.issues);
+  return selection.destinations;
+};
 
-/** Resolve existing REA-owned skill roots using setup's canonical destinations. */
+const throwSkillReadCleanupFailure = (cause: unknown): void => {
+  if (
+    cause instanceof RegularFileCleanupFailure ||
+    cause instanceof ArtifactReaderFailure
+  )
+    throw cause;
+};
+
 export const existingSkillDestinations = async (
   home: string,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
-): Promise<readonly SkillDestination[]> => {
-  const existing: SkillDestination[] = [];
-  for (const destination of skillDestinations(
+): Promise<{
+  readonly destinations: readonly SkillDestination[];
+  readonly issues: readonly SkillPathIssue[];
+}> => {
+  const selection = skillDestinationSelection(
     home,
     undefined,
     environment,
     platform,
-  )) {
+  );
+  const issues: SkillPathIssue[] = [...selection.issues];
+  const existing: SkillDestination[] = [];
+  for (const destination of selection.destinations) {
     try {
-      const issues = await skillDirectoryIssues([destination]);
-      if (issues.some(({ kind }) => kind === "unreadable"))
-        throw skillDirectoryFailure(issues);
-      if (issues.length > 0) continue;
-      const manifest = join(destination.path, "SKILL.md");
+      const pathIssues = await skillDirectoryIssues([destination]);
+      if (pathIssues.some(({ kind }) => kind === "unreadable")) {
+        issues.push(...pathIssues);
+        continue;
+      }
+      if (pathIssues.length > 0) continue;
+      const manifest = appendCallerPath(destination.path, "SKILL.md");
       const content = await readSkillFile(manifest, resources);
       if (isManagedSkillManifest(content)) existing.push(destination);
     } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        continue;
-      if (
-        cause instanceof RegularFileCleanupFailure ||
-        cause instanceof ArtifactReaderFailure
-      )
-        throw cause;
+      if (isEnoentError(cause)) continue;
+      throwSkillReadCleanupFailure(cause);
       if (cause instanceof NonRegularFileReadError) continue;
-      throw cause;
+      issues.push({
+        client: destination.client,
+        path: destination.path,
+        kind: "unreadable",
+        detail: errorMessage(cause),
+      });
     }
   }
-  return existing;
+  return { destinations: existing, issues };
 };
 
 const readOptionalSkillState = async (
   path: string,
   resources?: ArtifactResourceScope,
-): Promise<SkillFileState | undefined> => {
+): Promise<SkillFileSnapshot | undefined> => {
   try {
-    return await readSkillFileState(path, resources);
+    return await readSkillFileSnapshot(path, resources);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
+    if (isEnoentError(cause)) return undefined;
     throw cause;
   }
+};
+
+const blockedSkillAncestor = (path: string): Result<void, SkillPathIssue> =>
+  err({
+    path,
+    kind: "not_directory",
+    detail: "A component of the skill path is not a directory (ENOTDIR).",
+  });
+
+const inspectMissingSkillPath = async (
+  path: string,
+): Promise<Result<void, SkillPathIssue>> => {
+  if (HOST_PLATFORM.platform !== "win32") return ok(undefined);
+  let current = path;
+  while (dirname(current) !== current) {
+    current = dirname(current);
+    try {
+      return (await stat(current)).isDirectory()
+        ? ok(undefined)
+        : blockedSkillAncestor(path);
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({ path, kind: "unreadable", detail: errorMessage(cause) });
+    }
+  }
+  return ok(undefined);
 };
 
 const inspectSkillDirectory = async (
@@ -264,12 +380,13 @@ const inspectSkillDirectory = async (
       });
     return ok(undefined);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(undefined);
+    if (isEnoentError(cause)) return inspectMissingSkillPath(path);
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR")
+      return blockedSkillAncestor(path);
     return err({
       path,
       kind: "unreadable",
-      detail: cause instanceof Error ? cause.message : String(cause),
+      detail: errorMessage(cause),
     });
   }
 };
@@ -284,7 +401,9 @@ const skillDirectoryIssues = async (
       issues.push(root.error);
       continue;
     }
-    const references = await inspectSkillDirectory(join(path, "references"));
+    const references = await inspectSkillDirectory(
+      appendCallerPath(path, "references"),
+    );
     if (!references.ok) issues.push(references.error);
   }
   return issues;
@@ -296,22 +415,37 @@ const skillDirectoryFailure = (
   new SetupSkillInstallError({
     path: issues[0]?.path ?? "skill bundle",
     stage: "prepare",
-    reason: `${issues.map(({ path, detail }) => `${detail} (${path})`).join(" ")} Use a regular skill directory, or run setup with --skill=false to configure the client without installing the skill`,
+    reason: issues
+      .map(({ path, detail }, index) =>
+        index === 0 ? detail : `${path}: ${detail}`,
+      )
+      .join("\n"),
+    remediationAction: issues.some(
+      ({ kind }) => kind === "unreadable" || kind === "unresolved",
+    )
+      ? "Resolve the reported skill directory inspection failure, or run setup with --skill=false to configure the client without installing the skill."
+      : "Use a regular skill directory, or run setup with --skill=false to configure the client without installing the skill.",
     rollbackFailures: [],
     recoveryBackupPaths: [],
     cause: issues,
   });
 
-/** Validate only final selected roots; permission to install is separate from freshness. */
 export const validateCanonicalSkillDirectories = async (
   home: string,
   clientIds: readonly string[],
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): Promise<Result<void, SetupSkillInstallError>> => {
-  const issues = await skillDirectoryIssues(
-    skillDestinations(home, clientIds, environment, platform),
+  const selection = skillDestinationSelection(
+    home,
+    clientIds,
+    environment,
+    platform,
   );
+  const issues = [
+    ...selection.issues,
+    ...(await skillDirectoryIssues(selection.destinations)),
+  ];
   return issues.length === 0
     ? ok(undefined)
     : err(skillDirectoryFailure(issues));
@@ -320,8 +454,8 @@ export const validateCanonicalSkillDirectories = async (
 const canonicalSkillFiles = async (
   home: string,
   clientIds: readonly string[],
-  environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
 ): Promise<readonly CanonicalSkillFile[]> => {
   const destinations = skillDestinations(
@@ -340,7 +474,7 @@ const canonicalSkillFiles = async (
   return Promise.all(
     destinations.flatMap(({ path: root }) =>
       MANAGED_SKILL_FILES.map(async (relativePath) => {
-        const destination = join(root, relativePath);
+        const destination = appendCallerPath(root, relativePath);
         return {
           destination,
           content: await canonicalSkillContent(relativePath),
@@ -371,31 +505,21 @@ const inspectCanonicalSkill = async (
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
 ): Promise<Result<CanonicalSkillInspection, SkillInspectionFailure>> => {
-  const destinations = skillDestinations(
+  const selection = skillDestinationSelection(
     home,
     clientIds,
     environment,
     platform,
   );
-  const issues =
-    clientIds === undefined
-      ? []
-      : [...(await skillDirectoryIssues(destinations))];
-  if (issues.length > 0)
-    return err({
-      _tag: "SkillInspectionFailure",
-      issues,
-      cause: issues,
-      manifest: undefined,
-    });
+  const destinations = selection.destinations;
+  const issues: SkillPathIssue[] = [...selection.issues];
   let canonical = true;
   let manifest: string | undefined;
-  let failureCause: unknown;
+  let failureCause: unknown = issues.length > 0 ? issues : undefined;
   let installedDestination = false;
   for (const destination of destinations) {
     const { path: root } = destination;
-    const pathIssues =
-      clientIds === undefined ? await skillDirectoryIssues([destination]) : [];
+    const pathIssues = await skillDirectoryIssues([destination]);
     if (pathIssues.length > 0) {
       issues.push(...pathIssues);
       if (failureCause === undefined) failureCause = pathIssues;
@@ -407,20 +531,16 @@ const inspectCanonicalSkill = async (
     let rootHasFiles = false;
     const rootIssues: SkillPathIssue[] = [];
     for (const relativePath of MANAGED_SKILL_FILES) {
-      const destination = join(root, relativePath);
-      let original: SkillFileState | undefined;
+      const destination = appendCallerPath(root, relativePath);
+      let original: SkillFileSnapshot | undefined;
       try {
         original = await readOptionalSkillState(destination, resources);
       } catch (cause: unknown) {
-        if (
-          cause instanceof RegularFileCleanupFailure ||
-          cause instanceof ArtifactReaderFailure
-        )
-          throw cause;
+        throwSkillReadCleanupFailure(cause);
         rootIssues.push({
           path: destination,
           kind: "unreadable",
-          detail: causeReason(cause),
+          detail: errorMessage(cause),
         });
         if (failureCause === undefined) failureCause = cause;
         rootCanonical = false;
@@ -430,7 +550,6 @@ const inspectCanonicalSkill = async (
       if (original !== undefined) rootHasFiles = true;
       if (relativePath === "SKILL.md" && manifest === undefined)
         manifest = original?.bytes.toString("utf8");
-      // A mismatch settles freshness, but not coverage of later read failures.
       if (original === undefined) rootCanonical = false;
       else if (rootCanonical) {
         const content = await canonicalSkillContent(relativePath);
@@ -441,6 +560,13 @@ const inspectCanonicalSkill = async (
       installedDestination ||= rootHasFiles;
       canonical = canonical && rootCanonical;
       issues.push(...rootIssues);
+      if (!rootCanonical && rootIssues.length === 0)
+        issues.push({
+          client: destination.client,
+          path: root,
+          kind: rootHasFiles ? "stale" : "missing",
+          detail: `Selected skill copy is ${rootHasFiles ? "stale" : "missing"}`,
+        });
     }
   }
   return issues.length === 0
@@ -453,12 +579,11 @@ const inspectCanonicalSkill = async (
       });
 };
 
-/** Report whether setup would change any file in the managed REA skill bundle. */
 export const canonicalSkillNeedsInstall = async (
   home: string,
   clientIds: readonly string[] = [],
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
 ): Promise<boolean> => {
   try {
@@ -471,51 +596,51 @@ export const canonicalSkillNeedsInstall = async (
     );
     return !inspection.ok || !inspection.value.canonical;
   } catch (cause: unknown) {
-    if (
-      cause instanceof RegularFileCleanupFailure ||
-      cause instanceof ArtifactReaderFailure
-    )
-      throw cause;
-    // A copy needs attention; selected-root admission decides whether it may be installed.
+    throwSkillReadCleanupFailure(cause);
     void cause;
     return true;
   }
 };
-
-const causeReason = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
 
 const causePath = (cause: unknown): string | undefined =>
   cause instanceof Error && "path" in cause && typeof cause.path === "string"
     ? cause.path
     : undefined;
 
-const restoreSkillFiles = async (
-  attempted: readonly CanonicalSkillFile[],
-  operations: SkillInstallFileOperations,
+const closeSkillPublications = async (
+  publications: readonly SkillPublicationCleanupOwner[],
+  resources?: ArtifactResourceScope,
 ): Promise<readonly SkillInstallRollbackFailure[]> => {
   const failures: SkillInstallRollbackFailure[] = [];
-  for (const { destination, original } of [...attempted].reverse()) {
+  for (const publication of publications) {
+    if (publication.lease.released) continue;
     try {
-      if (original === undefined) await operations.remove(destination);
-      else await operations.write(destination, original.bytes, original.mode);
+      if (resources === undefined) await publication.close();
+      else {
+        const released = await resources.release(publication);
+        if (released.kind === "failed") throw released.cause;
+      }
     } catch (cause: unknown) {
-      failures.push({ path: destination, reason: causeReason(cause) });
+      failures.push({
+        path: publication.resource,
+        reason: errorMessage(cause),
+      });
     }
   }
   return failures;
 };
 
-/** Transactionally install the canonical skill bundle and optional references. */
 export const installCanonicalSkill = async (
   home: string,
   clientIds: readonly string[] = [],
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
   operations: SkillInstallFileOperations = systemSkillInstallFileOperations,
   resources?: ArtifactResourceScope,
 ): Promise<SkillInstallResult> => {
-  let attempted: CanonicalSkillFile[] = [];
+  const publications: SkillFilePublication[] = [];
+  const preparedCleanupOwners: SkillPublicationCleanupOwner[] = [];
+  let verified = false;
   let stage: "prepare" | "backup" | "write" | "readback" = "prepare";
   let failingPath = "skill bundle";
   const recoveryPaths = new Map<string, string>();
@@ -554,54 +679,73 @@ export const installCanonicalSkill = async (
     stage = "write";
     for (const file of changed) {
       failingPath = file.destination;
-      // An atomic writer can publish and then reject; include the target before
-      // entering it so rollback covers that ambiguous outcome.
-      attempted.push(file);
-      await operations.write(
+      const publication = await operations.prepare(
         file.destination,
-        file.content,
-        file.original?.mode ?? 0o600,
+        Buffer.from(file.content, "utf8"),
+        file.original,
       );
+      publications.push(publication);
+      await publication.publish();
     }
     stage = "readback";
-    for (const { destination, content } of changed) {
-      failingPath = destination;
-      if (
-        !(await readSkillFileState(destination, resources)).bytes.equals(
-          Buffer.from(content, "utf8"),
-        )
-      )
-        throw new Error(`skill readback mismatch: ${destination}`);
+    for (const publication of publications) {
+      failingPath = publication.path;
+      await publication.assertCurrent();
     }
+    verified = true;
+    const cleanupFailures = await closeSkillPublications(
+      publications,
+      resources,
+    );
+    if (cleanupFailures.length > 0)
+      throw new Error(
+        `Skill publication cleanup incomplete: ${cleanupFailures.map(({ path, reason }) => `${path} (${reason})`).join(", ")}`,
+      );
     return ok("installed");
   } catch (cause: unknown) {
     if (stage === "prepare" && cause instanceof SetupSkillInstallError)
       return err(cause);
     failingPath = causePath(cause) ?? failingPath;
-    const rollbackFailures = await restoreSkillFiles(attempted, operations);
+    if (cause instanceof SkillFilePreparationFailure)
+      preparedCleanupOwners.push(cause.publication);
+    const rollbackFailures: SkillInstallRollbackFailure[] = [];
+    if (!verified) {
+      for (const publication of [...publications].reverse()) {
+        try {
+          await publication.restore();
+        } catch (rollbackCause: unknown) {
+          rollbackFailures.push({
+            path: publication.path,
+            reason: errorMessage(rollbackCause),
+          });
+        }
+      }
+    }
+    const cleanupOwners = [...publications, ...preparedCleanupOwners];
+    rollbackFailures.push(
+      ...(await closeSkillPublications(cleanupOwners, resources)),
+    );
+    if (verified && rollbackFailures.length === 0) return ok("installed");
     return err(
       new SetupSkillInstallError({
         path: failingPath,
         stage,
-        reason: causeReason(cause),
+        reason: errorMessage(cause),
         rollbackFailures,
-        recoveryBackupPaths: attempted.flatMap(({ destination, original }) =>
-          original === undefined || recoveryPaths.get(destination) === undefined
-            ? []
-            : [recoveryPaths.get(destination)!],
-        ),
+        recoveryBackupPaths: [...recoveryPaths.values()],
+        completed: verified,
+        cleanupOwners,
         cause,
       }),
     );
   }
 };
 
-/** Read installed skill metadata and compare every managed location. */
 export const readInstalledSkillIdentity = async (
   home: string,
   clientIds: readonly string[] | undefined,
   environment: Readonly<NodeJS.ProcessEnv> = {},
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
 ): Promise<InstalledSkillIdentity | undefined> => {
   const inspection = await inspectCanonicalSkill(
@@ -616,17 +760,15 @@ export const readInstalledSkillIdentity = async (
     ? inspection.value.manifest
     : inspection.error.manifest;
   const issues = inspection.ok ? [] : inspection.error.issues;
-  const toolCount =
-    content === undefined
-      ? undefined
-      : /^\s{2}tool_count:\s*(\d+)\s*$/mu.exec(content)?.[1];
+  const parsedMetadata =
+    content === undefined ? undefined : parseSkillManifestMetadata(content);
+  const metadata = parsedMetadata?.ok
+    ? parsedMetadata.value
+    : parsedMetadata?.error.metadata;
   return {
     canonical: inspection.ok && inspection.value.canonical,
-    version:
-      content === undefined
-        ? null
-        : (/^\s{2}version:\s*"([^"]+)"\s*$/mu.exec(content)?.[1] ?? null),
-    toolCount: toolCount === undefined ? null : Number.parseInt(toolCount, 10),
+    version: metadata?.version ?? null,
+    toolCount: metadata?.toolCount ?? null,
     ...(issues.length === 0 ? {} : { issues }),
   };
 };

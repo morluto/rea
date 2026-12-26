@@ -8,12 +8,14 @@ import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js
 const cases = [
   {
     name: "typed member store retains returned module ownership",
+    cliParity: true,
     mainFile: "main.ts",
     load: 'const box={make:()=>({require(){}})};(box.make as any)=()=>module;box.make().require("../shared/window.cjs");',
     possible: true,
   },
   {
     name: "typed local member store stays inert",
+    cliParity: true,
     mainFile: "main.ts",
     load: 'const box={make:()=>module};(box.make as any)=()=>({require(){}});box.make().require("../shared/window.cjs");',
     possible: false,
@@ -40,8 +42,117 @@ const cases = [
   },
   {
     name: "require.resolve does not execute its resolved module",
+    cliParity: true,
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
     load: 'require.resolve("../shared/window.cjs");',
     possible: false,
+  },
+  {
+    name: "resolution discovery does not suppress a subsequent executable load",
+    cliParity: true,
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
+    load: 'require.resolve("../shared/window.cjs");require("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "sibling wrapper property writes preserve resolver identity",
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
+    load: 'require.unrelated=custom;require.resolve("../shared/window.cjs");',
+    possible: false,
+  },
+  {
+    name: "later resolver writes do not change an earlier lookup",
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
+    load: 'require.resolve("../shared/window.cjs");require.resolve=custom;',
+    possible: false,
+  },
+  {
+    name: "conditional wrapper resolver writes retain possible execution",
+    cliParity: true,
+    uncertainResolver: true,
+    load: 'if(flag)require.resolve=custom;require.resolve("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "escaped wrapper resolver retains possible execution",
+    uncertainResolver: true,
+    load: 'consume(require);require.resolve("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "invoked getter retains ambient resolver mutation",
+    uncertainResolver: true,
+    load: 'const box={loader:require,get trigger(){this.loader.resolve=this.loader;return 0}};box.trigger;require.resolve("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "invoked getter retains qualified ambient resolver mutation",
+    uncertainResolver: true,
+    load: 'const box={loader:globalThis.require,get trigger(){this.loader.resolve=this.loader;return 0}};box.trigger;require.resolve("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "unused getter preserves ambient resolver identity",
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
+    load: 'const box={loader:require,get trigger(){this.loader.resolve=this.loader;return 0}};require.resolve("../shared/window.cjs");',
+    possible: false,
+  },
+  {
+    name: "later getter read preserves earlier ambient resolution",
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
+    load: 'const box={loader:require,get trigger(){this.loader.resolve=this.loader;return 0}};require.resolve("../shared/window.cjs");box.trigger;',
+    possible: false,
+  },
+  {
+    name: "invoked getter retains lexical created resolver mutation",
+    uncertainResolver: true,
+    mainFile: "main.mjs",
+    load: 'import {createRequire} from "node:module";const loader=createRequire(import.meta.url);const box={loader,get trigger(){this.loader.resolve=this.loader;return 0}};box.trigger;loader.resolve("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "replaced resolver retains possible executable ownership",
+    uncertainResolver: true,
+    load: 'require.resolve=require;require.resolve("../shared/window.cjs");',
+    possible: true,
+  },
+  {
+    name: "created resolver retains discovery without module execution",
+    cliParity: true,
+    resolverSpecifier: "../shared/window.cjs",
+    resolverTarget: "shared/window.cjs",
+    mainFile: "main.mjs",
+    load: 'import {createRequire} from "node:module";const load=createRequire(import.meta.url);load.resolve("../shared/window.cjs");',
+    possible: false,
+  },
+  {
+    name: "missing resolver target does not create executable ownership gaps",
+    cliParity: true,
+    missingTargetOperation: "resolve",
+    resolverSpecifier: "../missing/window.cjs",
+    resolverTarget: null,
+    load: 'require.resolve("../missing/window.cjs");',
+    possible: false,
+  },
+  {
+    name: "dynamic executable target retains application ownership uncertainty",
+    cliParity: true,
+    unresolvedExecutable: true,
+    load: "require(runtimeTarget);",
+    possible: true,
+  },
+  {
+    name: "modified created resolver retains possible executable ownership",
+    uncertainResolver: true,
+    mainFile: "main.mjs",
+    load: 'import {createRequire} from "node:module";const load=createRequire(import.meta.url);load.resolve=load;load.resolve("../shared/window.cjs");',
+    possible: true,
   },
   {
     name: "require.main is not an implicit module loader",
@@ -205,7 +316,7 @@ const cases = [
   },
   {
     name: "local main module receiver",
-    load: 'const require={main:{require(){}}};require.main.require("../shared/window.cjs");',
+    load: '{const require={main:{require(){}}};require.main.require("../shared/window.cjs");}',
     possible: false,
   },
   {
@@ -225,11 +336,12 @@ const cases = [
   },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((test) => ({ ...test, surface })),
-  ),
-)(
+cliTest.for([
+  ...cases
+    .filter((test) => "cliParity" in test)
+    .map((test) => ({ ...test, surface: "CLI" as const })),
+  ...cases.map((test) => ({ ...test, surface: "stdio MCP" as const })),
+])(
   "preserves $name loader owner uncertainty through $surface",
   async (testCase, { cli }) => {
     const { surface, load, possible } = testCase;
@@ -256,10 +368,87 @@ cliTest.for(
       root,
     );
     expect(statistics.parse_failures).toBe(0);
+    if ("resolverSpecifier" in testCase) {
+      expect(graph.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            relation: "imports",
+            properties: expect.objectContaining({
+              kind: "require",
+              operation: "resolve",
+              specifier: testCase.resolverSpecifier,
+              resolution_mode: "require",
+              resolved_path: testCase.resolverTarget,
+            }),
+          }),
+        ]),
+      );
+    }
+
+    if ("uncertainResolver" in testCase)
+      expect(graph.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            relation: "imports",
+            properties: expect.objectContaining({
+              kind: "require",
+              operation: "load",
+              specifier: null,
+            }),
+            evidence: expect.objectContaining({
+              coverage: expect.objectContaining({ status: "partial" }),
+            }),
+          }),
+        ]),
+      );
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",
     );
     expect(roles).toHaveLength(1);
+    if (
+      "missingTargetOperation" in testCase ||
+      "unresolvedExecutable" in testCase
+    ) {
+      const baseLimitation =
+        "Inventoried package metadata does not establish one application root for this source; the loadFile base is unknown.";
+      const executable = "unresolvedExecutable" in testCase;
+      expect(graph.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            relation: "imports",
+            properties: expect.objectContaining({
+              operation: executable ? "load" : "resolve",
+              specifier: executable ? null : "../missing/window.cjs",
+              expression: executable ? "require(runtimeTarget)" : null,
+              resolved_path: null,
+              resolution_status: executable ? null : "not-found",
+            }),
+            evidence: expect.objectContaining({
+              coverage: expect.objectContaining({ status: "complete" }),
+              limitations: expect.arrayContaining([
+                expect.stringMatching(/static syntax.*not prove.*runtime/iu),
+              ]),
+            }),
+          }),
+        ]),
+      );
+      expect(roles[0]?.observations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            properties: expect.objectContaining({
+              limitations: executable ? [baseLimitation] : [],
+            }),
+            evidence: expect.objectContaining({
+              coverage: expect.objectContaining({ status: "complete" }),
+              limitations: executable
+                ? expect.arrayContaining([baseLimitation])
+                : expect.not.arrayContaining([baseLimitation]),
+            }),
+          }),
+        ]),
+      );
+    }
+
     expect(roles[0]?.observations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

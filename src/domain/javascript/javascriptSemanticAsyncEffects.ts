@@ -1,28 +1,49 @@
 import * as t from "@babel/types";
+import { knownCoverage } from "../coverageAccumulator.js";
 
 import type {
   JavaScriptSemanticCallable,
+  JavaScriptSemanticProjectedResultBinding,
   JavaScriptSemanticEventOperation,
   JavaScriptSemanticTimerOperation,
 } from "./javascriptSemanticIr.js";
-import { createSemanticCallableIdStack } from "./javascriptSemanticCallableStack.js";
-import { semanticStaticPropertyName } from "./javascriptAstValues.js";
+import { createSemanticThisReceiverKey } from "./javascriptSemanticThisReceivers.js";
+import {
+  semanticStaticPropertyName,
+  unwrapJavaScriptExpression,
+} from "./javascriptAstValues.js";
 import {
   resolveSemanticBindingState,
   semanticResolutionBlocked,
+  semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
-  type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
+import {
+  isIntrinsicGlobalReference,
+  isUnmodifiedGlobalReference,
+} from "./javascriptSemanticGlobalReference.js";
+import {
+  ambientPathMayHaveChanged,
+  bindingMethodMayHaveChanged,
+  bindingObjectEscapedOutside,
+  opaqueCodeMayChangeGlobalRead,
+  requiredModuleSurfaceTouched,
+} from "./javascriptSemanticEffectLog.js";
+import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
+import { semanticGlobalCodeSites } from "./javascriptSemanticEffectRecord.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
-  builtinDataEffectMethod,
+  builtinDataEffectCallablePath,
+  builtinDataEffectIdentity,
+  dataEffectArgumentBindingId,
   dataEffectLiteralString,
   dataEffectMemberCallee,
   assignedSemanticResultBindings,
   scalarAssignedResultBinding,
   semanticProjectedBindingFacts,
+  createDataEffectTraversalContext,
+  traverseDataEffects,
 } from "./javascriptSemanticDataEffectHelpers.js";
 
 const EVENT_REGISTER_METHODS = [
@@ -37,11 +58,6 @@ const EVENT_REMOVE_METHODS = [
   "removeListener",
   "removeAllListeners",
 ] as const;
-/**
- * Methods whose argument position 1 names a listener. `removeAllListeners`
- * takes only an optional event name, and `emit` passes its remaining
- * arguments as data to listeners that already exist.
- */
 const EVENT_LISTENER_METHODS: readonly JavaScriptSemanticEventOperation["method"][] =
   [...EVENT_REGISTER_METHODS, "off", "removeListener"];
 const EVENT_METHODS = [
@@ -60,22 +76,26 @@ const TIMER_CANCEL_METHODS = [
   "clearImmediate",
 ] as const;
 
+const timerHandleFamily = (
+  method: JavaScriptSemanticTimerOperation["method"],
+): "timeout" | "immediate" =>
+  method === "setImmediate" || method === "clearImmediate"
+    ? "immediate"
+    : "timeout";
+
 interface AsyncEffectAnalysis {
   readonly eventOperations: readonly JavaScriptSemanticEventOperation[];
   readonly timerOperations: readonly JavaScriptSemanticTimerOperation[];
 }
 
 interface TimerCandidate {
+  readonly builtinAuthority?: "candidate";
   readonly node: t.CallExpression | t.OptionalCallExpression;
   readonly method: JavaScriptSemanticTimerOperation["method"];
   readonly kind: JavaScriptSemanticTimerOperation["kind"];
   readonly ownerCallableId: string | null;
   readonly handleBindingId: string | null;
-  readonly projectedResultBindings: readonly {
-    readonly bindingId: string;
-    readonly projectionPath: readonly (string | number | null)[];
-    readonly resolution: "complete" | "partial";
-  }[];
+  readonly projectedResultBindings: readonly JavaScriptSemanticProjectedResultBinding[];
   readonly handleRead: {
     readonly origins: readonly t.Node[];
     readonly complete: boolean;
@@ -87,10 +107,13 @@ interface TimerCollectionInput {
   readonly ownerCallableId: string | null;
   readonly state: JavaScriptSemanticAnalysisState;
   readonly output: TimerCandidate[];
+  readonly delayConstructors: ReadonlyMap<
+    string,
+    ReturnType<typeof createGlobalReferenceReader>
+  >;
   readonly ancestors: readonly t.Node[];
 }
 
-/** Recover explicit EventEmitter and Node timer candidates from inert syntax. */
 export const collectJavaScriptSemanticAsyncEffects = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -98,29 +121,25 @@ export const collectJavaScriptSemanticAsyncEffects = (
 ): AsyncEffectAnalysis => {
   const events: JavaScriptSemanticEventOperation[] = [];
   const timers: TimerCandidate[] = [];
-  const callableIds = new Set(callables.map(({ callableId }) => callableId));
-  const callableStack = createSemanticCallableIdStack(callableIds);
-  const ancestors: t.Node[] = [];
-  traverseJavaScriptAst(program, {
-    enter: (node, parent) => {
-      callableStack.enter(node, parent);
-      if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
-        const ownerCallableId = callableStack.callables.at(-1) ?? null;
-        collectEvent(node, ownerCallableId, state, events);
-        collectTimer({
-          node,
-          ownerCallableId,
-          state,
-          output: timers,
-          ancestors,
-        });
-      }
-      ancestors.push(node);
-    },
-    exit: (node) => {
-      ancestors.pop();
-      callableStack.exit(node);
-    },
+  const delayConstructors = new Map([
+    ["Symbol", createGlobalReferenceReader(state, ["Symbol"])],
+    ["BigInt", createGlobalReferenceReader(state, ["BigInt"])],
+  ]);
+  const context = createDataEffectTraversalContext(state, callables);
+  const thisReceiverKey = createSemanticThisReceiverKey(state);
+  traverseDataEffects(program, context, (node) => {
+    if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+      const ownerCallableId = context.callableStack.at(-1) ?? null;
+      collectEvent(node, ownerCallableId, state, events, thisReceiverKey);
+      collectTimer({
+        node,
+        ownerCallableId,
+        state,
+        output: timers,
+        delayConstructors,
+        ancestors: context.ancestors,
+      });
+    }
   });
   return {
     eventOperations: events,
@@ -128,11 +147,123 @@ export const collectJavaScriptSemanticAsyncEffects = (
   };
 };
 
+const isNonCallableExpression = (value: t.Node): boolean =>
+  t.isUnaryExpression(value) ||
+  t.isStringLiteral(value) ||
+  t.isNumericLiteral(value) ||
+  t.isBigIntLiteral(value) ||
+  t.isBooleanLiteral(value) ||
+  t.isNullLiteral(value) ||
+  t.isTemplateLiteral(value) ||
+  t.isRegExpLiteral(value) ||
+  t.isArrayExpression(value) ||
+  t.isObjectExpression(value);
+
+export const rejectsSemanticEventListener = (
+  listener: t.Node | undefined,
+): boolean =>
+  listener === undefined ||
+  (!t.isSpreadElement(listener) &&
+    isNonCallableExpression(unwrapJavaScriptExpression(listener).node));
+
+const NODE_EMITTER_FACTORIES = ["spawn", "exec", "execFile", "fork"] as const;
+
+const nodeEventEmitterConstruction = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): t.Node | null => {
+  const value = unwrapJavaScriptExpression(node).node;
+  if (t.isCallExpression(value)) {
+    const factory = builtinDataEffectCallablePath(value.callee, state, [
+      "child_process",
+      "node:child_process",
+    ]);
+    return factory !== null &&
+      factory.length === 1 &&
+      NODE_EMITTER_FACTORIES.some((name) => name === factory[0])
+      ? value
+      : null;
+  }
+  if (!t.isNewExpression(value)) return null;
+  const path = builtinDataEffectCallablePath(value.callee, state, [
+    "events",
+    "node:events",
+  ]);
+  if (path === null) return null;
+  if (path.length === 0) return value;
+  if (path.length !== 1) return null;
+  const selected = path[0];
+  return selected === "EventEmitter" || selected === "default" ? value : null;
+};
+
+const nodeEventEmitterClassEscaped = (
+  construction: t.NewExpression,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const { callee } = construction;
+  if (!t.isIdentifier(callee)) return false;
+  const binding = resolveSemanticBindingState(state, callee, callee.name);
+  return (
+    binding !== undefined && bindingObjectEscapedOutside(binding, construction)
+  );
+};
+
+const provenNativeEventEmitterReceiver = (
+  receiver: t.Expression | t.Super,
+  method: string,
+  call: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (semanticGlobalCodeSites(state).length > 0) return false;
+  if (!t.isIdentifier(receiver)) return false;
+  const binding = resolveSemanticBindingState(state, receiver, receiver.name);
+  if (binding === undefined) return false;
+  const initializer = semanticStableInitializer(binding, state);
+  if (initializer === undefined || initializer.projection.length !== 0)
+    return false;
+  const construction = nodeEventEmitterConstruction(initializer.node, state);
+  if (construction === null) return false;
+  if (
+    ambientPathMayHaveChanged(
+      state,
+      ["global", "Function", "prototype", "call"],
+      "contents",
+    )
+  )
+    return false;
+  if (
+    t.isNewExpression(construction) &&
+    nodeEventEmitterClassEscaped(construction, state)
+  )
+    return false;
+  if (
+    requiredModuleSurfaceTouched(state, "events", [
+      "EventEmitter",
+      "default",
+      "init",
+    ])
+  )
+    return false;
+  if (
+    t.isCallExpression(construction) &&
+    requiredModuleSurfaceTouched(state, "child_process", ["ChildProcess"])
+  )
+    return false;
+  return !bindingMethodMayHaveChanged(binding, method, call, state, {
+    fresh: true,
+    inherited: true,
+    definingPrototypeDepth: undefined,
+    isolatedNativeCloses: false,
+    targets: () => true,
+  });
+};
+
 const collectEvent = (
   node: t.CallExpression | t.OptionalCallExpression,
   ownerCallableId: string | null,
   state: JavaScriptSemanticAnalysisState,
   output: JavaScriptSemanticEventOperation[],
+  thisReceiverKey: (node: t.ThisExpression) => string,
 ): void => {
   const member = dataEffectMemberCallee(node);
   if (member === null) return;
@@ -144,10 +275,23 @@ const collectEvent = (
   if (method === undefined) return;
   const kind = eventKind(method);
   const eventArgument = node.arguments[0];
-  const listenerArgument = EVENT_LISTENER_METHODS.includes(method)
-    ? node.arguments[1]
-    : undefined;
-  const emitter = emitterIdentity(member.object, state);
+  const listenerMethod = EVENT_LISTENER_METHODS.includes(method);
+  const listenerArgument = listenerMethod ? node.arguments[1] : undefined;
+  if (
+    listenerMethod &&
+    listenerArgument === undefined &&
+    !node.arguments.some((argument) => t.isSpreadElement(argument)) &&
+    provenNativeEventEmitterReceiver(member.object, method, node, state)
+  )
+    return;
+  if (
+    EVENT_LISTENER_METHODS.includes(method) &&
+    !t.isSpreadElement(eventArgument) &&
+    listenerArgument !== undefined &&
+    rejectsSemanticEventListener(listenerArgument)
+  )
+    return;
+  const emitter = emitterIdentity(member.object, state, thisReceiverKey);
   const eventName = dataEffectLiteralString(eventArgument);
   output.push({
     eventId: `event:${kind}:${String(node.start ?? -1)}:${String(node.end ?? -1)}`,
@@ -158,16 +302,14 @@ const collectEvent = (
     emitterKey: emitter.key,
     emitterBindingId: emitter.bindingId,
     eventName,
-    listenerBindingId: bindingId(listenerArgument, state),
+    listenerBindingId: dataEffectArgumentBindingId(listenerArgument, state),
     listenerLocation: t.isNode(listenerArgument)
       ? range(listenerArgument)
       : null,
     resolution:
       eventName === null
         ? "unresolved"
-        : emitter.complete
-          ? "complete"
-          : "partial",
+        : knownCoverage(emitter.complete, "emitter binding resolution partial"),
   });
 };
 
@@ -184,6 +326,7 @@ const eventKind = (
 const emitterIdentity = (
   node: t.Expression | t.Super,
   state: JavaScriptSemanticAnalysisState,
+  thisReceiverKey: (node: t.ThisExpression) => string,
 ): {
   readonly key: string;
   readonly bindingId: string | null;
@@ -191,20 +334,44 @@ const emitterIdentity = (
 } => {
   if (t.isIdentifier(node)) {
     const binding = resolveSemanticBindingState(state, node, node.name);
-    if (binding !== undefined)
+    if (binding !== undefined) {
+      const read = semanticBindingAtRead(binding, node, state);
+      const origins = [
+        ...read.binding.initializers,
+        ...read.binding.referenceInitializers,
+      ];
+      const replaced = binding.definitions.some(
+        ({ kind }) => kind === "assignment",
+      );
+      const origin = origins.length === 1 ? origins[0] : undefined;
+      const complete =
+        !replaced ||
+        (read.status === "ordered" &&
+          read.hasDefiniteInitializer &&
+          origin !== undefined);
       return {
-        key: `binding:${binding.bindingId}`,
+        key: !replaced
+          ? `binding:${binding.bindingId}`
+          : complete
+            ? `binding:${binding.bindingId}:origin:${origin?.node.start ?? -1}:${origin?.node.end ?? -1}`
+            : `expression:${node.start ?? -1}:${node.end ?? -1}`,
         bindingId: binding.bindingId,
-        complete: true,
+        complete,
       };
+    }
     return {
       key: `global:${node.name}`,
       bindingId: null,
       complete: !semanticResolutionBlocked(state, node, node.name),
     };
   }
-  if (t.isThisExpression(node))
-    return { key: "this", bindingId: null, complete: true };
+  if (t.isThisExpression(node)) {
+    return {
+      key: thisReceiverKey(node),
+      bindingId: null,
+      complete: false,
+    };
+  }
   return {
     key: `expression:${String(node.start ?? -1)}:${String(node.end ?? -1)}`,
     bindingId: null,
@@ -212,10 +379,78 @@ const emitterIdentity = (
   };
 };
 
+const nodeBuiltinTimerMethod = (
+  callee: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptSemanticTimerOperation["method"] | null => {
+  const identity = builtinDataEffectIdentity(callee, state, [
+    "timers",
+    "node:timers",
+  ]);
+  return admittedTimerMethod(
+    identity?.path.length === 1 ? (identity.path[0] ?? "") : "",
+  );
+};
+
+const schedulesWithNonFunctionCallback = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
+    return false;
+  const argument = node.arguments[0];
+  if (argument === undefined) return true;
+  if (t.isSpreadElement(argument)) return false;
+  const value = unwrapJavaScriptExpression(argument).node;
+  if (isNonCallableExpression(value)) return true;
+  return (
+    t.isIdentifier(value) &&
+    ["undefined", "NaN", "Infinity"].includes(value.name) &&
+    isIntrinsicGlobalReference(value, state, value.name)
+  );
+};
+
+const schedulesWithInvalidDelay = (
+  node: t.CallExpression | t.OptionalCallExpression,
+  state: JavaScriptSemanticAnalysisState,
+  delayConstructors: TimerCollectionInput["delayConstructors"],
+): boolean => {
+  if (
+    node.arguments.slice(0, 2).some((argument) => t.isSpreadElement(argument))
+  )
+    return false;
+  const argument = node.arguments[1];
+  if (argument === undefined) return false;
+  const value = unwrapJavaScriptExpression(argument).node;
+  if (t.isBigIntLiteral(value)) return true;
+  if (
+    t.isUnaryExpression(value) &&
+    ["+", "-", "~"].includes(value.operator) &&
+    t.isBigIntLiteral(unwrapJavaScriptExpression(value.argument).node)
+  )
+    return true;
+  return (
+    t.isCallExpression(value) &&
+    t.isIdentifier(value.callee) &&
+    delayConstructors.get(value.callee.name)?.(value.callee).status ===
+      "unmodified" &&
+    !opaqueCodeMayChangeGlobalRead(value.callee, state, value.callee.name)
+  );
+};
+
 const collectTimer = (input: TimerCollectionInput): void => {
   const { node, ownerCallableId, state, output, ancestors } = input;
-  const method = timerMethod(node.callee, state);
-  if (method === null) return;
+  const identity = timerMethod(node.callee, state);
+  if (identity === null) return;
+  const { method, builtinAuthority } = identity;
+  if (
+    TIMER_SCHEDULE_METHODS.some((candidate) => candidate === method) &&
+    nodeBuiltinTimerMethod(node.callee, state) !== null &&
+    (schedulesWithNonFunctionCallback(node, state) ||
+      ((method === "setTimeout" || method === "setInterval") &&
+        schedulesWithInvalidDelay(node, state, input.delayConstructors)))
+  )
+    return;
   const kind = TIMER_SCHEDULE_METHODS.some((candidate) => candidate === method)
     ? "schedule"
     : "cancel";
@@ -239,10 +474,8 @@ const collectTimer = (input: TimerCollectionInput): void => {
           const snapshot = semanticBindingAtRead(
             handle,
             node.arguments[0],
-            state.parentsByNode,
+            state,
           );
-          // A const handle has the same value inside a later closure even
-          // when the source positions belong to different function bodies.
           const stableClosureCapture =
             !handle.mutable &&
             handle.initializers.length === 1 &&
@@ -259,12 +492,13 @@ const collectTimer = (input: TimerCollectionInput): void => {
   output.push({
     node,
     method,
+    ...(builtinAuthority === undefined ? {} : { builtinAuthority }),
     kind,
     ownerCallableId,
     handleBindingId:
       kind === "schedule"
         ? scalarAssignedResultBinding(projectedResultBindings)
-        : bindingId(node.arguments[0], state),
+        : dataEffectArgumentBindingId(node.arguments[0], state),
     projectedResultBindings:
       kind === "schedule"
         ? semanticProjectedBindingFacts(
@@ -286,17 +520,25 @@ const resolveTimers = (
       .map((candidate) => [candidate.node, candidate] as const),
   );
   return candidates.map((candidate) => {
-    // Unordered reads retain possible initializers as candidate edges. Only an
-    // ordered or immutable read can establish one complete cancellation link.
     const linked =
       candidate.handleRead?.origins.flatMap((origin) => {
         const schedule = schedules.get(origin);
-        return schedule === undefined ? [] : [schedule];
+        if (
+          schedule === undefined ||
+          timerHandleFamily(schedule.method) !==
+            timerHandleFamily(candidate.method)
+        )
+          return [];
+        return [schedule];
       }) ?? [];
     const incompleteOrigins =
       candidate.handleRead !== null &&
       candidate.handleRead.origins.length !== linked.length;
     return {
+      ...(candidate.builtinAuthority === "candidate" ||
+      linked.some((item) => item.builtinAuthority === "candidate")
+        ? { builtinAuthority: "candidate" as const }
+        : {}),
       timerId: timerId(candidate),
       kind: candidate.kind,
       method: candidate.method,
@@ -311,17 +553,18 @@ const resolveTimers = (
       delayMilliseconds: timerDelay(candidate),
       resolution:
         candidate.kind === "schedule"
-          ? "complete"
-          : linked.length === 1 &&
-              candidate.handleRead?.complete &&
-              !incompleteOrigins &&
-              !linked[0]?.projectedResultBindings.some(
-                ({ bindingId }) => bindingId === candidate.handleBindingId,
-              )
-            ? "complete"
-            : linked.length > 0
-              ? "partial"
-              : "unresolved",
+          ? knownCoverage(true)
+          : linked.length === 0
+            ? "unresolved"
+            : knownCoverage(
+                linked.length === 1 &&
+                  Boolean(candidate.handleRead?.complete) &&
+                  !incompleteOrigins &&
+                  !linked[0]?.projectedResultBindings.some(
+                    ({ bindingId }) => bindingId === candidate.handleBindingId,
+                  ),
+                "timer handle cancellation resolution partial",
+              ),
     };
   });
 };
@@ -329,20 +572,36 @@ const resolveTimers = (
 const timerMethod = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
-): JavaScriptSemanticTimerOperation["method"] | null => {
+): {
+  readonly method: JavaScriptSemanticTimerOperation["method"];
+  readonly builtinAuthority?: "candidate";
+} | null => {
   if (t.isIdentifier(callee)) {
     const binding = resolveSemanticBindingState(state, callee, callee.name);
     if (binding === undefined) {
       const method = admittedTimerMethod(callee.name);
       if (method === null) return null;
-      return semanticResolutionBlocked(state, callee, callee.name)
+      return semanticResolutionBlocked(state, callee, callee.name) ||
+        !isUnmodifiedGlobalReference(callee, state, callee.name)
         ? null
-        : method;
+        : { method };
     }
   }
-  return admittedTimerMethod(
-    builtinDataEffectMethod(callee, state, ["timers", "node:timers"]) ?? "",
+  const identity = builtinDataEffectIdentity(callee, state, [
+    "timers",
+    "node:timers",
+  ]);
+  const method = admittedTimerMethod(
+    identity?.path.length === 1 ? (identity.path[0] ?? "") : "",
   );
+  return method === null
+    ? null
+    : {
+        method,
+        ...(identity?.builtinAuthority === undefined
+          ? {}
+          : { builtinAuthority: identity.builtinAuthority }),
+      };
 };
 const admittedTimerMethod = (
   value: string,
@@ -351,25 +610,10 @@ const admittedTimerMethod = (
     (candidate) => candidate === value,
   ) ?? null;
 
-const bindingId = (
-  node:
-    | t.Expression
-    | t.SpreadElement
-    | t.JSXNamespacedName
-    | t.ArgumentPlaceholder
-    | undefined,
-  state: JavaScriptSemanticAnalysisState,
-): string | null =>
-  t.isIdentifier(node)
-    ? (resolveSemanticBindingState(state, node, node.name)?.bindingId ?? null)
-    : null;
-
 const timerDelay = (candidate: TimerCandidate): number | null => {
   if (candidate.kind !== "schedule" || candidate.method === "setImmediate")
     return null;
   const delay = candidate.node.arguments[1];
-  // An overflowing literal such as 1e999 parses to Infinity, which JSON
-  // Evidence cannot carry; keep that delay unknown like any other.
   return t.isNumericLiteral(delay) && Number.isFinite(delay.value)
     ? delay.value
     : null;

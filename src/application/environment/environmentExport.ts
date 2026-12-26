@@ -1,30 +1,42 @@
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
+import { isAbsolute } from "node:path";
 import { getHeapStatistics } from "node:v8";
 
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import {
   AnalysisAccessDeniedError,
-  AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
+  cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { evidenceFileBytes } from "./environmentEvidenceBytes.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { RegularFileChangedError } from "../../filesystem/RegularFile.js";
 import {
   bindArtifactFileCleanup,
   ArtifactFileCleanupFailure,
-} from "../../artifacts/ArtifactFileOperation.js";
-import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+  AnalysisCleanupLease,
+  ArtifactResourceScope,
+  ArtifactReaderFailure,
+} from "../../resources/index.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import { writeEnvironmentBundle } from "./environmentBundleWrite.js";
+import {
+  BundleFileHostFailure,
+  bundleTarballDigest,
+  changedArtifact,
+  packageTarballRefusal,
+  withBundleTarball,
+  writeEnvironmentBundle,
+} from "./environmentBundleWrite.js";
 import { sealOwnedJsonInput } from "../OwnedJsonInput.js";
 import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
-import { readRegularFile } from "../RegularFileRead.js";
+import { readRegularFile } from "../../process/RegularFileRead.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
   parseUtf8Json,
@@ -32,39 +44,35 @@ import {
 import {
   ENVIRONMENT_EXPORT_OPERATION,
   planEnvironmentBundle,
-  registryPackageSource,
   type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import type { EnvironmentSource } from "./environmentSource.js";
+import { prepareServedState, type PreparedState } from "./environmentState.js";
 
-/** One input file read once: the bytes the bundle copies and the value they parse to. */
 export interface EnvironmentExportFile {
   readonly path: string;
   readonly bytes: Buffer;
   readonly value: unknown;
 }
 
-/** The manifest and capture files as read for authentication and copying. */
 export interface EnvironmentExportInputs {
   readonly manifest: EnvironmentExportFile;
   readonly evidence: EnvironmentExportFile;
 }
 
 export interface EnvironmentExportInput extends EnvironmentExportInputs {
-  /** The authenticated pair the bundle replays, loaded from the parsed values of the two files. */
   readonly source: EnvironmentSource;
-  /** Absolute bundle root; absent or empty. */
+  readonly served?: PreparedState | undefined;
+  readonly exclusiveDestination?: boolean | undefined;
   readonly directory: string;
   readonly name?: string | undefined;
-  /** Absolute path of a packed CLI tarball the Dockerfile installs instead of the registry package. */
   readonly packageTarball?: string | undefined;
 }
 
-/** One written file with its size, as the command reports it. */
-export interface WrittenBundleFile {
+export type WrittenBundleFile = {
   readonly path: string;
   readonly bytes: number;
-}
+};
 
 export interface EnvironmentExportResult {
   readonly status: "exported";
@@ -73,45 +81,87 @@ export interface EnvironmentExportResult {
   readonly tool_count: number;
   readonly evidence_id: string;
   readonly manifest_evidence_id: string;
-  readonly package_source: JsonValue;
+  readonly state: PreparedState["report"];
+  readonly package_source: EnvironmentPackageSource;
   readonly files: readonly WrittenBundleFile[];
 }
 
 const inputError = (
+  operation: string,
   issue: AnalysisInputIssue,
   userMessage: string,
 ): AnalysisInputError =>
-  new AnalysisInputError(ENVIRONMENT_EXPORT_OPERATION, { userMessage }, [
-    issue,
-  ]);
+  new AnalysisInputError(operation, { userMessage }, [issue]);
 
-const systemCode = (cause: unknown): string | undefined =>
-  cause instanceof Error && "code" in cause && typeof cause.code === "string"
-    ? cause.code
-    : undefined;
+const hostWriteFailure = (directory: string) => ({
+  userMessage: `Writing the environment bundle to ${directory} failed on the host; the details name the cause and, when it failed on one bundle file, that file.`,
+  remediationAction: `Resolve the reported host failure (for example, choose a shorter destination path or free disk space). Inspect ${directory} and remove any partial output this export wrote before retrying, since a retry refuses a non-empty directory.`,
+  diagnostics: { output_directory: directory },
+});
+
+const hostReadFailure = (source: string, directory: string) => ({
+  userMessage: `Reading ${source} failed on the host while writing the environment bundle to ${directory}; the details name the cause.`,
+  remediationAction: `Resolve the reported host failure reading ${source}. Inspect ${directory} and remove any partial output this export wrote before retrying, since a retry refuses a non-empty directory.`,
+  diagnostics: { output_directory: directory },
+});
+
+const hostSystemError = (cause: Error): Error | undefined => {
+  const seen = new Set<unknown>([cause]);
+  let current = cause.cause;
+  while (current instanceof Error && !seen.has(current)) {
+    if (systemCodeFromError(current) !== undefined) return current;
+    seen.add(current);
+    current = current.cause;
+  }
+  return undefined;
+};
 
 const accessDeniedError = (
   cause: unknown,
   path: string,
-): AnalysisAccessDeniedError | undefined => {
+  diagnostics?: Readonly<Record<string, JsonValue>>,
+  access: "read" | "write" = "read",
+  operation: string = ENVIRONMENT_EXPORT_OPERATION,
+): AnalysisAccessDeniedError | AnalysisOutputError | undefined => {
   const seen = new Set<Error>();
   let current = cause;
   while (current instanceof Error && !seen.has(current)) {
     seen.add(current);
-    const code = systemCode(current);
+    if (current instanceof BundleFileHostFailure)
+      access = current.operation === "reading" ? "read" : "write";
+    const code = systemCodeFromError(current);
     if (code === "EACCES" || code === "EPERM") {
-      const error = new AnalysisAccessDeniedError(
-        ENVIRONMENT_EXPORT_OPERATION,
-        path,
-        code,
-        {
-          cause,
-          ...(cause instanceof ArtifactReaderFailure &&
-          cause.cleanup !== undefined
-            ? { cleanup: cause.cleanup }
-            : {}),
-        },
-      );
+      const options = {
+        cause,
+        ...(cause instanceof ArtifactReaderFailure &&
+        cause.partialObservation !== undefined
+          ? { partialObservation: cause.partialObservation }
+          : {}),
+        ...(diagnostics === undefined ? {} : { diagnostics }),
+        ...(cause instanceof ArtifactReaderFailure &&
+        cause.cleanup !== undefined
+          ? { cleanup: cause.cleanup }
+          : {}),
+      };
+      const error =
+        access === "read"
+          ? new AnalysisAccessDeniedError(operation, path, code, options)
+          : new AnalysisOutputError(
+              operation,
+              `Host filesystem permissions denied write access: ${path}`,
+              {
+                ...options,
+                userMessage: `Host filesystem permissions denied writing the environment bundle at ${path}.`,
+                remediationAction:
+                  "Check write access or select a writable destination. Inspect the output directory for partial output before retrying; export refuses a non-empty directory.",
+                diagnostics: {
+                  ...diagnostics,
+                  path,
+                  system_code: code,
+                  boundary: "filesystem-write",
+                },
+              },
+            );
       bindArtifactFileCleanup(cause, error);
       return error;
     }
@@ -120,12 +170,20 @@ const accessDeniedError = (
   return undefined;
 };
 
-/** Host permission failures retain their typed cause; unexpected failures propagate. */
-const rethrowUnlessDenied = (cause: unknown, path: string): never => {
-  throw accessDeniedError(cause, path) ?? cause;
+const hostFailurePath = (cause: unknown): string | undefined => {
+  const seen = new Set<unknown>();
+  let current = cause;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof BundleFileHostFailure) return current.path;
+    const path = Reflect.get(current, "path");
+    if (systemCodeFromError(current) !== undefined && typeof path === "string")
+      return isAbsolute(path) ? path : undefined;
+    current = current.cause;
+  }
+  return undefined;
 };
 
-/** A path that is not a readable regular file, including inline JSON text offered as one. */
 const NOT_A_FILE_CODES = new Set([
   "ENOENT",
   "EISDIR",
@@ -134,8 +192,8 @@ const NOT_A_FILE_CODES = new Set([
   "ENAMETOOLONG",
 ]);
 
-/** Refuse a whole read, native parse and owned snapshot traversal that cannot fit live heap headroom. */
 const headroomRefusal = (
+  operation: string,
   path: string,
   inputBytes: number,
 ): AnalysisResourceConstraintError | undefined => {
@@ -143,9 +201,8 @@ const headroomRefusal = (
   const requiredBytes = nativeJsonParseRequiredBytes(inputBytes, true);
   return requiredBytes <= heap.total_available_size
     ? undefined
-    : new AnalysisResourceConstraintError(
-        ENVIRONMENT_EXPORT_OPERATION,
-        "memory",
+    : measuredHeapConstraint(
+        operation,
         "Insufficient heap headroom to read, parse and seal the complete JSON file",
         {
           input_path: path,
@@ -154,24 +211,78 @@ const headroomRefusal = (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
 };
 
-/** Read one input once: the same bytes are parsed for authentication and copied into the bundle. */
-const readInput = async (
+export const environmentExportEvidenceFile = async (
   role: "manifest" | "evidence",
   path: string,
+  evidence: Evidence,
+  operation: string = ENVIRONMENT_EXPORT_OPERATION,
+): Promise<Result<EnvironmentExportFile, AnalysisError>> => {
+  try {
+    const bytes = evidenceFileBytes(evidence, (size) => {
+      const refused = headroomRefusal(operation, path, size);
+      if (refused !== undefined) throw refused;
+    });
+    return await environmentExportFile(role, path, bytes, { operation });
+  } catch (cause: unknown) {
+    if (cause instanceof AnalysisResourceConstraintError) return err(cause);
+    throw cause;
+  }
+};
+
+export const environmentExportFile = async (
+  role: "manifest" | "evidence",
+  path: string,
+  bytes: Buffer,
+  context: {
+    operation?: string;
+    fieldPath?: AnalysisInputIssue["path"] | undefined;
+  } = {},
+): Promise<Result<EnvironmentExportFile, AnalysisError>> => {
+  const operation = context.operation ?? ENVIRONMENT_EXPORT_OPERATION;
+  const refusal = headroomRefusal(operation, path, bytes.length);
+  if (refusal !== undefined) return err(refusal);
+  let parsed: ReturnType<typeof parseUtf8Json>;
+  try {
+    parsed = parseUtf8Json(bytes, operation, path);
+  } catch (cause: unknown) {
+    if (cause instanceof AnalysisResourceConstraintError) return err(cause);
+    throw cause;
+  }
+  if (!parsed.ok)
+    return err(
+      inputError(
+        operation,
+        {
+          path: context.fieldPath ?? [role],
+          reason: "invalid_format",
+          expected: "JSON",
+          message: parsed.error,
+        },
+        `${path} is not valid JSON: ${parsed.error}`,
+      ),
+    );
+  const snapshot = await sealOwnedJsonInput(parsed.value, operation);
+  if (!snapshot.ok) return snapshot;
+  return ok({ path, bytes, value: snapshot.value });
+};
+
+export const readEnvironmentExportFile = async (
+  role: "manifest" | "evidence",
+  path: string,
+  operation: string = ENVIRONMENT_EXPORT_OPERATION,
+  fieldPath?: AnalysisInputIssue["path"],
 ): Promise<Result<EnvironmentExportFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
   let bytes: Buffer;
   try {
-    // Admit the whole read against the opened file's own size, before materializing the
-    // exact bytes the bundle copies.
     bytes = await readRegularFile(path, {
       resources,
       admit: (state) => {
-        const refused = headroomRefusal(path, state.size);
+        const refused = headroomRefusal(operation, path, state.size);
         if (refused !== undefined) throw refused;
       },
     });
@@ -182,7 +293,7 @@ const readInput = async (
         AnalysisCleanupLease.forCloseOwner(cause.owner, path),
       );
       const cleanup = new AnalysisOutputError(
-        ENVIRONMENT_EXPORT_OPERATION,
+        operation,
         `Could not confirm closing the ${role} input file.`,
         {
           cause: failure,
@@ -195,11 +306,7 @@ const readInput = async (
         cause.outcome.kind === "failed" ? cause.outcome.cause : undefined;
       return err(
         primary instanceof AnalysisError
-          ? analysisErrorWithCleanupFailure(
-              primary,
-              cleanup,
-              ENVIRONMENT_EXPORT_OPERATION,
-            ).bindCleanupDependencies([primary, cleanup])
+          ? analysisErrorWithCleanupDependencies(primary, cleanup, operation)
           : cleanup,
       );
     }
@@ -207,8 +314,9 @@ const readInput = async (
     if (cause instanceof RegularFileChangedError)
       return err(
         inputError(
+          operation,
           {
-            path: [role],
+            path: fieldPath ?? [role],
             reason: "invalid_value",
             expected: "one stable regular file snapshot",
             message: `The ${role} file changed while it was read.`,
@@ -216,74 +324,133 @@ const readInput = async (
           `${path} changed while being read; retry with stable input files.`,
         ),
       );
-    if (NOT_A_FILE_CODES.has(systemCode(cause) ?? ""))
+    if (NOT_A_FILE_CODES.has(systemCodeFromError(cause) ?? ""))
       return err(
         inputError(
+          operation,
           {
-            path: [role],
+            path: fieldPath ?? [role],
             reason: "invalid_value",
-            message: `The ${role} argument must be a readable file path; inline JSON cannot be exported.`,
+            message:
+              fieldPath === undefined
+                ? `The ${role} argument must be a readable file path; inline JSON cannot be exported.`
+                : "The selected source path must be a readable regular file.",
           },
           `${path} could not be read as the ${role} file.`,
         ),
       );
-    return rethrowUnlessDenied(cause, path);
-  }
-  let parsed: ReturnType<typeof parseUtf8Json>;
-  try {
-    parsed = parseUtf8Json(bytes, ENVIRONMENT_EXPORT_OPERATION, path);
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisResourceConstraintError) return err(cause);
+    const denied = accessDeniedError(cause, path, undefined, "read", operation);
+    if (denied !== undefined) return err(denied);
     throw cause;
   }
-  if (!parsed.ok)
-    return err(
-      inputError(
-        {
-          path: [role],
-          reason: "invalid_format",
-          expected: "JSON",
-          message: parsed.error,
-        },
-        `${path} is not valid JSON: ${parsed.error}`,
-      ),
-    );
-  const snapshot = await sealOwnedJsonInput(
-    parsed.value,
-    ENVIRONMENT_EXPORT_OPERATION,
-  );
-  if (!snapshot.ok) return snapshot;
-  return ok({ path, bytes, value: snapshot.value });
+  return environmentExportFile(role, path, bytes, { operation, fieldPath });
 };
 
-/** Read both files once; the caller authenticates the parsed values and the export copies the same bytes. */
 export const readEnvironmentExportInputs = async (
   manifestPath: string,
   evidencePath: string,
 ): Promise<Result<EnvironmentExportInputs, AnalysisError>> => {
-  const manifest = await readInput("manifest", manifestPath);
+  const manifest = await readEnvironmentExportFile("manifest", manifestPath);
   if (!manifest.ok) return manifest;
-  const evidence = await readInput("evidence", evidencePath);
+  const evidence = await readEnvironmentExportFile("evidence", evidencePath);
   if (!evidence.ok) return evidence;
   return ok({ manifest: manifest.value, evidence: evidence.value });
 };
 
-const packageSourceValue = (source: EnvironmentPackageSource): JsonValue =>
-  source.kind === "registry"
-    ? { kind: "registry", specifier: source.specifier }
-    : { kind: "tarball", path: source.path };
+const readerFailureError = (
+  cause: ArtifactReaderFailure,
+  directory: string | undefined,
+): AnalysisOutputError => {
+  const host = hostSystemError(cause);
+  const publication = cause.partialObservation;
+  const published =
+    publication !== undefined &&
+    "kind" in publication &&
+    publication.kind === "environment-bundle-publication";
+  const error = new AnalysisOutputError(
+    ENVIRONMENT_EXPORT_OPERATION,
+    host === undefined ? cause.message : `${cause.message}: ${host.message}`,
+    {
+      cause,
+      ...(cause.partialObservation === undefined
+        ? {}
+        : { partialObservation: cause.partialObservation }),
+      ...(cause.cleanup !== undefined
+        ? { cleanup: cause.cleanup }
+        : directory === undefined
+          ? {}
+          : published
+            ? {
+                userMessage: `The bundle was published to ${directory}, but a later operation failed: ${cause.message}`,
+                remediationAction:
+                  "Inspect the published bundle and resolve the reported failure before using or replacing it.",
+                diagnostics: { output_directory: directory },
+              }
+            : host === undefined
+              ? { diagnostics: { output_directory: directory } }
+              : hostWriteFailure(directory)),
+    },
+  );
+  bindArtifactFileCleanup(cause, error);
+  return error;
+};
 
-/** Export the authenticated pair as an agent environment bundle folder. */
+export const packageTarballBytes = async (
+  path: string,
+  operation: string,
+  signal?: AbortSignal,
+): Promise<Result<number, AnalysisError>> => {
+  try {
+    return ok(
+      await withBundleTarball(
+        path,
+        async (tarball) => {
+          await bundleTarballDigest(tarball, signal);
+          return tarball.size;
+        },
+        signal,
+      ),
+    );
+  } catch (cause: unknown) {
+    if (signal?.aborted === true && cause === signal.reason)
+      return err(cancelledBy(operation, signal));
+    if (
+      signal?.aborted === true &&
+      cause instanceof ArtifactFileCleanupFailure &&
+      cause.cancellation !== undefined &&
+      Object.is(cause.cancellation.reason, signal.reason)
+    ) {
+      const cancellation = cancelledBy(operation, signal, {
+        cleanup: cause.cleanup,
+      }).retainSecondaryFailure(readerFailureError(cause, undefined));
+      bindArtifactFileCleanup(cause, cancellation);
+      return err(cancellation);
+    }
+    if (cause instanceof AnalysisError) return err(cause);
+    if (cause instanceof RegularFileChangedError)
+      return err(changedArtifact(cause));
+    if (cause instanceof ArtifactReaderFailure)
+      return err(readerFailureError(cause, undefined));
+    if (cause instanceof BundleFileHostFailure)
+      return err(packageTarballRefusal(path, cause));
+    if (systemCodeFromError(cause) !== undefined)
+      return err(packageTarballRefusal(path, cause));
+    throw cause;
+  }
+};
+
 export const exportEnvironmentBundle = async (
   input: EnvironmentExportInput,
 ): Promise<Result<EnvironmentExportResult, AnalysisError>> => {
-  const packageSource: EnvironmentPackageSource =
-    input.packageTarball === undefined
-      ? registryPackageSource()
-      : { kind: "tarball", path: input.packageTarball };
-  const plan = planEnvironmentBundle(input.source, {
+  const plan = await planEnvironmentBundle(input.source, {
     name: input.name,
-    packageSource,
+    packageTarball: input.packageTarball,
+    served: (name) =>
+      input.served ??
+      prepareServedState(input.source, input.evidence.value, {
+        name,
+        operation: ENVIRONMENT_EXPORT_OPERATION,
+      }),
   });
   if (!plan.ok) return plan;
   let files: readonly WrittenBundleFile[];
@@ -291,44 +458,30 @@ export const exportEnvironmentBundle = async (
     files = await writeEnvironmentBundle(input, plan.value);
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
-    const denied = accessDeniedError(cause, input.directory);
+    const denied = accessDeniedError(
+      cause,
+      hostFailurePath(cause) ?? input.directory,
+      { output_directory: input.directory },
+      cause instanceof BundleFileHostFailure && cause.operation === "reading"
+        ? "read"
+        : "write",
+    );
     if (denied !== undefined) return err(denied);
     if (cause instanceof RegularFileChangedError)
-      return err(
-        new AnalysisArtifactChangedError(
-          ENVIRONMENT_EXPORT_OPERATION,
-          cause.path,
-          cause.message,
-          { cause },
-        ),
-      );
-    if (cause instanceof ArtifactReaderFailure) {
-      if (cause.reason === "path" && cause.cleanup === undefined)
-        return err(
-          inputError(
-            {
-              path: ["directory"],
-              reason: "invalid_value",
-              message: cause.message,
-            },
-            cause.message,
-          ),
-        );
-      const error = new AnalysisOutputError(
-        ENVIRONMENT_EXPORT_OPERATION,
-        cause.message,
-        {
-          cause,
-          ...(cause.cleanup === undefined ? {} : { cleanup: cause.cleanup }),
-        },
-      );
-      bindArtifactFileCleanup(cause, error);
-      return err(error);
-    }
-    if (cause instanceof Error && systemCode(cause) !== undefined)
+      return err(changedArtifact(cause));
+    if (cause instanceof ArtifactReaderFailure)
+      return err(readerFailureError(cause, input.directory));
+    if (
+      cause instanceof BundleFileHostFailure ||
+      (cause instanceof Error && systemCodeFromError(cause) !== undefined)
+    )
       return err(
         new AnalysisOutputError(ENVIRONMENT_EXPORT_OPERATION, cause.message, {
           cause,
+          ...(cause instanceof BundleFileHostFailure &&
+          cause.operation === "reading"
+            ? hostReadFailure(cause.path, input.directory)
+            : hostWriteFailure(input.directory)),
         }),
       );
     throw cause;
@@ -340,7 +493,8 @@ export const exportEnvironmentBundle = async (
     tool_count: plan.value.toolCount,
     evidence_id: input.source.evidenceId,
     manifest_evidence_id: input.source.manifestEvidenceId,
-    package_source: packageSourceValue(plan.value.packageSource),
+    state: plan.value.state,
+    package_source: plan.value.packageSource,
     files,
   });
 };

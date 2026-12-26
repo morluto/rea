@@ -1,19 +1,26 @@
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
-import { assertArtifactReadActive } from "../artifacts/ArtifactFileOperation.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import { BinaryReader } from "../domain/binaryContainer.js";
 import {
-  ModelFormatFailure,
+  assertArtifactReadActive,
+  ArtifactReaderFailure,
+} from "../resources/index.js";
+import { truncatedInput } from "../domain/parseFailure.js";
+import {
+  MODEL_FORMAT,
+  modelCapacityFailure,
   MODEL_HEADER_BYTES,
   rejectModel,
 } from "./ModelFormat.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
 
-/** Sequential prefix reader. Read-ahead is permitted only inside a parser-proven header extent. */
 export class ModelHeaderReader {
   position = 0;
   #end = 0;
   #guaranteedEnd = 0;
   #buffer = Buffer.alloc(0);
+  #littleReader: BinaryReader | undefined;
+  #bigReader: BinaryReader | undefined;
   #start = 0;
   #headerPrefixBytes = 0;
   readonly #hash = createHash("sha256");
@@ -23,18 +30,49 @@ export class ModelHeaderReader {
     readonly signal?: AbortSignal,
   ) {}
 
-  /** Safetensors declares JSON bytes separately from its fixed length prefix. */
   excludeSafetensorsLengthPrefix(): void {
     if (this.position !== 8)
-      throw new TypeError(
+      throw invariantViolation(
         "Safetensors header budget must follow its eight-byte length prefix",
       );
     this.#headerPrefixBytes = 8;
   }
 
-  /** Minimum bytes implied by the remaining declared header records, never tensor payload. */
-  guarantee(bytes: number): void {
-    const end = this.position + bytes;
+  requireFileExtent(
+    offset: number,
+    length: bigint,
+    site?: { readonly offset: number; readonly field: string },
+  ): void {
+    if (!Number.isSafeInteger(offset) || offset < 0 || length < 0n)
+      rejectModel("Declared extent is outside the file");
+    const requiredEnd = BigInt(offset) + length;
+    if (requiredEnd <= BigInt(this.size)) return;
+    if (site === undefined || requiredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      rejectModel("Declared extent is outside the file");
+    throw truncatedInput(
+      MODEL_FORMAT,
+      `${site.field} needs ${String(requiredEnd)} bytes; the file holds ${String(this.size)}`,
+      {
+        offset: site.offset,
+        field: site.field,
+        extent: {
+          availableBytes: Math.max(0, this.size - site.offset),
+          requiredBytes: Number(requiredEnd) - site.offset,
+        },
+      },
+    );
+  }
+
+  guarantee(bytes: number | bigint, field?: string): void {
+    if (typeof bytes === "number" && !Number.isSafeInteger(bytes))
+      rejectModel("Invalid header field length");
+    const length = BigInt(bytes);
+    this.requireFileExtent(
+      this.position,
+      length,
+      field === undefined ? undefined : { offset: this.position, field },
+    );
+    const end = this.position + Number(length);
     this.#validateEnd(end);
     this.#guaranteedEnd = Math.max(this.#guaranteedEnd, end);
   }
@@ -43,53 +81,85 @@ export class ModelHeaderReader {
     if (!Number.isSafeInteger(end) || end < 0 || end > this.size)
       rejectModel("Declared header extent is outside the file");
     if (end - this.#headerPrefixBytes > MODEL_HEADER_BYTES)
-      throw new ModelFormatFailure(
-        "capacity",
-        "Model header exceeds 100,000,000 bytes",
+      throw modelCapacityFailure(
+        "header-bytes",
+        "Model header exceeds 100,000,000 bytes. This release has no runtime override.",
       );
   }
 
-  async take(length: number): Promise<Buffer> {
+  binaryReader(little: boolean): BinaryReader {
+    if (little) {
+      this.#littleReader ??= new BinaryReader(this.#buffer, true, "model");
+      return this.#littleReader;
+    }
+    this.#bigReader ??= new BinaryReader(this.#buffer, false, "model");
+    return this.#bigReader;
+  }
+
+  async #fill(end: number): Promise<void> {
+    const readEnd = Math.max(
+      end,
+      Math.min(this.position + 65536, this.#guaranteedEnd),
+    );
+    const retained = this.#buffer.subarray(this.position - this.#start);
+    const next = Buffer.allocUnsafe(readEnd - this.position);
+    retained.copy(next);
+    let offset = retained.length;
+    while (offset < next.length) {
+      assertArtifactReadActive(this.signal);
+      const result = await this.file.read(
+        next,
+        offset,
+        next.length - offset,
+        this.position + offset,
+      );
+      if (result.bytesRead === 0)
+        throw new ArtifactReaderFailure(
+          "integrity",
+          "Model header ended before its admitted file extent",
+          { integrityCheck: "read-coverage" },
+        );
+      this.#hash.update(next.subarray(offset, offset + result.bytesRead));
+      offset += result.bytesRead;
+    }
+    this.#start = this.position;
+    this.#end = readEnd;
+    this.#buffer = next;
+    this.#littleReader = undefined;
+    this.#bigReader = undefined;
+  }
+
+  takeOffsetSync(length: number): number | undefined {
     assertArtifactReadActive(this.signal);
     const end = this.position + length;
     this.#validateEnd(end);
     if (!Number.isSafeInteger(length) || length < 0)
       rejectModel("Invalid header field length");
-    if (end > this.#end) {
-      const readEnd = Math.max(
-        end,
-        Math.min(this.position + 65536, this.#guaranteedEnd),
-      );
-      const retained = this.#buffer.subarray(this.position - this.#start);
-      const next = Buffer.allocUnsafe(readEnd - this.position);
-      retained.copy(next);
-      let offset = retained.length;
-      while (offset < next.length) {
-        assertArtifactReadActive(this.signal);
-        const result = await this.file.read(
-          next,
-          offset,
-          next.length - offset,
-          this.position + offset,
-        );
-        if (result.bytesRead === 0)
-          throw new ArtifactReaderFailure(
-            "integrity",
-            "Model header ended before its admitted file extent",
-          );
-        this.#hash.update(next.subarray(offset, offset + result.bytesRead));
-        offset += result.bytesRead;
-      }
-      this.#start = this.position;
-      this.#end = readEnd;
-      this.#buffer = next;
-    }
-    const result = this.#buffer.subarray(
-      this.position - this.#start,
-      end - this.#start,
-    );
+    if (end > this.#end) return undefined;
+    const offset = this.position - this.#start;
     this.position = end;
-    return result;
+    return offset;
+  }
+
+  async takeOffset(length: number): Promise<number> {
+    const cached = this.takeOffsetSync(length);
+    if (cached !== undefined) return cached;
+    const end = this.position + length;
+    await this.#fill(end);
+    const offset = this.position - this.#start;
+    this.position = end;
+    return offset;
+  }
+
+  takeSync(length: number): Buffer | undefined {
+    const offset = this.takeOffsetSync(length);
+    if (offset === undefined) return undefined;
+    return this.#buffer.subarray(offset, offset + length);
+  }
+
+  async take(length: number): Promise<Buffer> {
+    const offset = await this.takeOffset(length);
+    return this.#buffer.subarray(offset, offset + length);
   }
 
   async consume(length: number): Promise<void> {
@@ -100,8 +170,10 @@ export class ModelHeaderReader {
     }
   }
 
-  /** Complete the exact prefix commitment, optionally streaming weights without retaining them. */
-  async finish(full: boolean): Promise<{
+  async finish(
+    full: boolean,
+    observer?: { observe(bytes: Uint8Array, offset: number): void },
+  ): Promise<{
     header_sha256: string;
     sha256: string | null;
     bytes_read: number;
@@ -125,8 +197,11 @@ export class ModelHeaderReader {
         throw new ArtifactReaderFailure(
           "integrity",
           "Model ended before its admitted extent during full-file hashing",
+          { integrityCheck: "read-coverage" },
         );
-      this.#hash.update(buffer.subarray(0, bytesRead));
+      const chunk = buffer.subarray(0, bytesRead);
+      this.#hash.update(chunk);
+      observer?.observe(chunk, position);
       position += bytesRead;
     }
     return {

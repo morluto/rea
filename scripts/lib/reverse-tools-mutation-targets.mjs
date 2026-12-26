@@ -4,26 +4,11 @@ import ts from "typescript6";
 const compact = (text) => text.replace(/\s+/gu, "");
 const nameOf = (node, source) => node.name?.getText(source);
 
-const methodOwner = (node, source) => {
-  for (let parent = node; parent !== undefined; parent = parent.parent) {
-    if (ts.isMethodDeclaration(parent) || ts.isConstructorDeclaration(parent))
-      return {
-        owner: nameOf(parent.parent, source),
-        body: parent.body,
-        method: ts.isConstructorDeclaration(parent)
-          ? "constructor"
-          : nameOf(parent, source),
-      };
-  }
-  return undefined;
-};
-
-const withinOwner = (node, selector, source) => {
+const withinOwner = (context, selector) => {
   if (selector.owner === undefined) return true;
-  const owner = methodOwner(node, source);
   return (
-    owner?.owner === selector.owner &&
-    (selector.method === undefined || owner.method === selector.method)
+    context?.owner === selector.owner &&
+    (selector.method === undefined || context.method === selector.method)
   );
 };
 
@@ -58,13 +43,11 @@ const isCommandHandler = (node, command) => {
   const call = property.parent.parent;
   if (
     !ts.isCallExpression(call) ||
-    !ts.isPropertyAccessExpression(call.expression) ||
-    !ts.isIdentifier(call.expression.expression) ||
-    call.expression.expression.text !== "cli" ||
-    call.expression.name.text !== "command"
+    !ts.isIdentifier(call.expression) ||
+    call.expression.text !== "registerCliCommand"
   )
     return false;
-  const selected = call.arguments[0];
+  const selected = call.arguments[1];
   return (
     selected !== undefined &&
     ts.isPropertyAccessExpression(selected) &&
@@ -74,13 +57,9 @@ const isCommandHandler = (node, command) => {
   );
 };
 
-const matches = (node, selector, source) => {
-  if (!withinOwner(node, selector, source)) return false;
-  if (
-    selector.direct === true &&
-    node.parent !== methodOwner(node, source)?.body
-  )
-    return false;
+const matches = (node, selector, source, context) => {
+  if (!withinOwner(context, selector)) return false;
+  if (selector.direct === true && node.parent !== context?.body) return false;
   switch (selector.kind) {
     case "expression":
       return (
@@ -136,7 +115,6 @@ const matches = (node, selector, source) => {
   }
 };
 
-/** Parse a source once and resolve one owned region for every requested selector. */
 export const mutationRanges = (path, selectors) => {
   if (!Array.isArray(selectors) || selectors.length === 0)
     throw new Error(`Mutation selectors must be nonempty: ${path}`);
@@ -161,12 +139,23 @@ export const mutationRanges = (path, selectors) => {
       `Cannot select mutations from malformed TypeScript: ${path}`,
     );
   const found = selectors.map(() => []);
-  const visit = (node) => {
-    for (const [index, selector] of selectors.entries())
-      if (matches(node, selector, source)) found[index].push(node);
-    ts.forEachChild(node, visit);
+  const visit = (node, enclosing) => {
+    const context =
+      ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)
+        ? {
+            owner: nameOf(node.parent, source),
+            body: node.body,
+            method: ts.isConstructorDeclaration(node)
+              ? "constructor"
+              : nameOf(node, source),
+          }
+        : enclosing;
+    for (let index = 0; index < selectors.length; index++)
+      if (matches(node, selectors[index], source, context))
+        found[index].push(node);
+    ts.forEachChild(node, (child) => visit(child, context));
   };
-  visit(source);
+  visit(source, undefined);
   return selectors.map((selector, index) => {
     const candidates = found[index];
     if (candidates.length !== 1)

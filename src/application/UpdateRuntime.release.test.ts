@@ -1,13 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 
-import { err, ok } from "../domain/result.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
-  npmLatestVersionCommand,
-  npmReleaseLookup,
-  parseNpmLatestVersion,
-} from "./UpdateRuntime.js";
+  UpdateCommandRunner,
+  type UpdateCommandFailure,
+} from "./UpdateCommandRunner.js";
+import { runUpdate } from "./Update.js";
+import { systemUpdateHost } from "./UpdateRuntime.js";
 
 const installation = {
   manager: "npm",
@@ -15,14 +19,91 @@ const installation = {
   packageRoot: "/opt/rea/lib/node_modules/rea-agents",
 } as const;
 
-describe("npm latest release metadata", () => {
-  it("accepts npm 11's scalar JSON response", () => {
-    expect(parseNpmLatestVersion('"6.0.0"')).toEqual(ok("6.0.0"));
-  });
+const lookup = async (
+  response: Result<string, UpdateCommandFailure>,
+  selected: typeof installation | null = installation,
+) => {
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValue(response);
+  const host = systemUpdateHost();
+  try {
+    const result = await host.latestVersion(selected ?? undefined);
+    return { result, command: probe.mock.calls[0]?.[0] };
+  } finally {
+    await host.close?.();
+    probe.mockRestore();
+  }
+};
 
-  it("accepts npm 12's singleton-array JSON response", () => {
-    expect(parseNpmLatestVersion('[\n  "6.0.0"\n]\n')).toEqual(ok("6.0.0"));
+it("directs a Nix store installation back to its owner before probing package managers", async () => {
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValue(ok("9.9.9"));
+  try {
+    const host = systemUpdateHost(
+      "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-rea-agents-7.1.0/lib/rea-agents/",
+      "/fixture",
+      {},
+      "linux",
+    );
+    expect(await runUpdate("7.1.0", host)).toMatchObject({
+      status: "failed",
+      reason: "managed-installation",
+      latestVersion: null,
+      remediation: expect.stringContaining("Nix"),
+    });
+    expect(probe).not.toHaveBeenCalled();
+  } finally {
+    probe.mockRestore();
+  }
+});
+
+it.each(["/nix/store-backup/rea", "/nix/store/../outside/rea"])(
+  "does not identify a similar path as a Nix store installation (%s)",
+  async (root) => {
+    const host = systemUpdateHost(root, "/fixture", {}, "linux");
+    try {
+      expect(await host.installation()).toBeUndefined();
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+it("disables workspace selection for both global npm installation probes", async () => {
+  const prefix = await createTestTempDirectory("rea-npm-global-");
+  const root = join(prefix, "node_modules");
+  const packageRoot = join(root, PRODUCT_IDENTITY.packageName);
+  await mkdir(packageRoot, { recursive: true });
+  const host = systemUpdateHost(packageRoot, prefix, {
+    BUN_INSTALL_GLOBAL_DIR: join(prefix, "bun"),
+    npm_config_workspaces: "true",
+    IN_NIX_SHELL: "pure",
   });
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValueOnce(ok(root))
+    .mockResolvedValueOnce(ok(prefix));
+  try {
+    expect(await host.installation()).toMatchObject({ manager: "npm", prefix });
+    expect(probe.mock.calls.map(([command]) => command)).toEqual([
+      ["npm", "root", "--global", "--workspaces=false"],
+      ["npm", "prefix", "--global", "--workspaces=false"],
+    ]);
+  } finally {
+    probe.mockRestore();
+    await host.close?.();
+  }
+});
+
+describe("npm latest release metadata", () => {
+  it.each(['"6.0.0"', '[\n  "6.0.0"\n]\n'])(
+    "accepts a scalar or singleton-array response: %j",
+    async (metadata) => {
+      expect((await lookup(ok(metadata))).result).toEqual(ok("6.0.0"));
+    },
+  );
 
   it.each([
     ["empty array", "[]"],
@@ -31,55 +112,71 @@ describe("npm latest release metadata", () => {
     ["number", "6"],
     ["object", '{"version":"6.0.0"}'],
     ["null", "null"],
-  ])("rejects %s response data", (_description, metadata) => {
-    expect(parseNpmLatestVersion(metadata)).toEqual(
-      err(
-        "Invalid npm release metadata: expected a version string or a single-element version array.",
-      ),
+  ])("rejects %s response data", async (_description, metadata) => {
+    const { result } = await lookup(ok(metadata));
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: "invalid-metadata" },
+    });
+    if (result.ok || result.error.kind !== "invalid-metadata")
+      throw new Error("Expected invalid metadata");
+    expect(result.error.detail).toMatch(
+      /version string.*single-element version array/i,
     );
   });
 
-  it("preserves malformed JSON separately from a wrong metadata shape", () => {
+  it("preserves malformed JSON separately from a wrong metadata shape", async () => {
     const metadata = '"6.0.0';
     const decoded = safeParseJson(metadata);
-    expect(decoded.ok).toBe(false);
-    if (decoded.ok) return;
-    expect(parseNpmLatestVersion(metadata)).toEqual(err(decoded.error));
-    expect(decoded.error).not.toContain("single-element version array");
+    if (decoded.ok) throw new Error("Expected malformed JSON");
+    expect((await lookup(ok(metadata))).result).toEqual(
+      err({ kind: "invalid-metadata", detail: decoded.error }),
+    );
   });
 
-  it("keeps command failures distinct from rejected metadata", () => {
-    expect(npmReleaseLookup(err("npm registry returned HTTP 503"))).toEqual(
+  it("keeps command failures distinct from rejected metadata", async () => {
+    expect(
+      (
+        await lookup(
+          err({ kind: "execution", detail: "npm registry returned HTTP 503" }),
+        )
+      ).result,
+    ).toEqual(
       err({ kind: "unavailable", detail: "npm registry returned HTTP 503" }),
     );
-    expect(npmReleaseLookup(ok("[]"))).toEqual(
+    expect(
+      (await lookup(err({ kind: "launch", detail: "npm missing" }))).result,
+    ).toEqual(
       err({
-        kind: "invalid-metadata",
-        detail:
-          "Invalid npm release metadata: expected a version string or a single-element version array.",
+        kind: "package-manager-unavailable",
+        manager: "npm",
+        detail: "npm missing",
       }),
     );
-    expect(npmReleaseLookup(ok('["6.0.0"]'))).toEqual(ok("6.0.0"));
   });
 
-  it("keeps the global registry query and adds the owning prefix", () => {
-    expect(npmLatestVersionCommand(installation)).toEqual([
+  it("queries @latest independently of the default npm tag with and without a prefix", async () => {
+    const selected = await lookup(ok('"6.0.0"'));
+    expect(selected.command).toEqual([
       "npm",
       "view",
       "--global",
+      "--workspaces=false",
       "--prefix",
       installation.prefix,
-      PRODUCT_IDENTITY.packageName,
+      `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
       "--fetch-retries=0",
       "--fetch-timeout=10000",
     ]);
-    expect(npmLatestVersionCommand(undefined)).toEqual([
+    const unspecified = await lookup(ok('"6.0.0"'), null);
+    expect(unspecified.command).toEqual([
       "npm",
       "view",
       "--global",
-      PRODUCT_IDENTITY.packageName,
+      "--workspaces=false",
+      `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
       "--fetch-retries=0",

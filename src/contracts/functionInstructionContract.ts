@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-/** Provider-neutral input for a function's complete raw instruction list. */
+import { procedure } from "./toolContractHelpers.js";
+
 export const functionInstructionInputSchema = z.object({
-  procedure: z.string().describe("The procedure name or address"),
+  procedure,
   document: z.string().optional().describe("The document name"),
 });

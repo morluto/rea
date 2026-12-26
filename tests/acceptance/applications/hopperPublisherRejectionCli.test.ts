@@ -40,11 +40,9 @@ cliTest
         HOPPER_LAUNCHER_PATH: launcher,
         REA_HOPPER_TEST_MARKER: marker,
         REA_LOG_LEVEL: "silent",
-        // Publisher rejection must not depend on the display probe's Python.
         ...(pythonHome === "missing-python-home"
           ? { PYTHONHOME: join(home, "missing-python-home") }
           : {}),
-        // Reject deterministically without pretending to authenticate a build.
         NODE_OPTIONS: `--import=${new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url).href}`,
       },
     });
@@ -61,6 +59,6 @@ cliTest
       },
     });
     await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(target)).toEqual(original);
+    expect(Buffer.compare(await readFile(target), original)).toBe(0);
   },
 );

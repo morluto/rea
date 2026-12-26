@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Prove competing Linux launches cannot forward documents into the active MCP owner. */
 export async function verifyLinuxHopperLaunchIsolation({
   call,
   runCli,

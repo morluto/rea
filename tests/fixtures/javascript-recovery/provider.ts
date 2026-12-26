@@ -1,16 +1,16 @@
-import { access, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, onTestFinished } from "vitest";
+import { onTestFinished } from "vitest";
 import { JavaScriptRecoveryService } from "../../../src/application/javascript/JavaScriptRecoveryService.js";
 import { createJavaScriptRecoveryProvider } from "../../../src/composition/javascriptRecovery.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../temporaryDirectory.js";
 
-/** Inject a producer through the production factory and real owned processes. */
 export const recoveryFixture = async (
   mode = "normal",
   source = "module.exports = 42;",
+  environment: Readonly<Record<string, string>> = {},
 ) => {
   const root = await createTestTempDirectory("rea-recovery-fixture-");
   const path = join(root, "selected.js");
@@ -23,8 +23,17 @@ export const recoveryFixture = async (
     args: readonly string[];
   }[] = [];
   const provider = createJavaScriptRecoveryProvider(
-    { ...process.env, REA_WAKARU_COMMAND: command },
+    { ...process.env, ...environment, REA_WAKARU_COMMAND: command },
     async (options) => {
+      if (!options.arguments.includes("--")) {
+        const probe = await spawnOwnedProviderProcess(options);
+        launches.push({
+          cwd: options.cwd,
+          pid: probe.process.pid,
+          args: options.arguments,
+        });
+        return probe;
+      }
       const start = options.arguments.indexOf("--") + 2;
       const child = await spawnOwnedProviderProcess({
         ...options,
@@ -71,21 +80,4 @@ export const recoveryFixture = async (
     root,
     launches,
   };
-};
-
-/** Verify the owned process groups and workspaces are absent. */
-export const assertRecoveryCleanup = async (
-  launches: Awaited<ReturnType<typeof recoveryFixture>>["launches"],
-): Promise<void> => {
-  for (const launch of launches) {
-    const pid = launch.pid;
-    if (pid !== undefined)
-      expect(() => process.kill(-pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
-    if (launch.cwd !== undefined)
-      await expect(access(launch.cwd)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-  }
 };

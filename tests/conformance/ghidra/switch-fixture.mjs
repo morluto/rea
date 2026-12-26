@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Source-owned case/target labels; no REA or Ghidra result defines this oracle. */
 export const SWITCH_FIXTURES = [
   {
     name: "dense",
@@ -34,7 +33,6 @@ export const SWITCH_FIXTURES = [
   },
 ];
 
-/** Emit native GCC/Clang C switches whose first case instruction has a public label. */
 export function buildSwitchSource() {
   const functions = SWITCH_FIXTURES.map((fixture, fixtureIndex) => {
     const blocks = fixture.groups.map((cases, groupIndex) => {
@@ -46,7 +44,6 @@ export function buildSwitchSource() {
     );
     return `__attribute__((noinline, used)) int rea_switch_${fixture.name}(${fixture.selector_type ?? "int"} selector) {\nswitch (selector) {\n${blocks.join("\n")}\n}\n}`;
   });
-  // Constant calls preserve every function without executing imported targets in REA.
   return `${functions.join("\n\n")}\nint main(int argc, char **argv) { (void)argv; return ${SWITCH_FIXTURES.map(({ name }) => `rea_switch_${name}(argc)`).join(" ^ ")}; }\n`;
 }
 
@@ -54,7 +51,6 @@ function block(name, suffix, marker) {
   return `{ int result; __asm__ volatile (".globl rea_oracle_${name}_${suffix}\\nrea_oracle_${name}_${suffix}:\\nmovl $${marker}, %%eax" : "=a"(result)); return result; }`;
 }
 
-/** Match nm's independent pre-strip symbols to public source labels. */
 export function switchSymbolOracle(nmOutput) {
   const symbols = new Map();
   for (const line of nmOutput.split("\n")) {
@@ -86,7 +82,6 @@ export function switchSymbolOracle(nmOutput) {
   });
 }
 
-/** Translate a public virtual address through ELF64 little-endian section headers. */
 export function elfBytesAt(bytes, address, length) {
   assert.equal(bytes.subarray(0, 6).toString("hex"), "7f454c460201");
   const table = Number(bytes.readBigUInt64LE(40));
@@ -108,15 +103,13 @@ export function elfBytesAt(bytes, address, length) {
   throw new Error(`Oracle address ${address} has no file-backed ELF section`);
 }
 
-/** First-block instruction identity, independent of decompiler labels or table order. */
 export function markerBytes(marker) {
   const bytes = Buffer.alloc(5);
-  bytes[0] = 0xb8; // mov imm32,%eax
+  bytes[0] = 0xb8;
   bytes.writeUInt32LE(marker, 1);
   return bytes;
 }
 
-/** Verify each case/default label begins at the expected machine instruction. */
 export function assertSwitchMarkerBytes(bytes, fixtures) {
   for (const fixture of fixtures) {
     for (const block of fixture.blocks)
@@ -131,7 +124,6 @@ export function assertSwitchMarkerBytes(bytes, fixtures) {
   }
 }
 
-/** Check actual compiler jump-table slots/default guard against the source labels. */
 export function assertCompiledSwitchOracle(bytes, fixtures, disassembly) {
   assertSwitchMarkerBytes(bytes, fixtures);
   return fixtures.map((fixture) => {

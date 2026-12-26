@@ -4,23 +4,30 @@ import {
 } from "../filesystem/RegularFile.js";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { access, realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { realpath } from "node:fs/promises";
+import { appendCallerPath } from "../filesystem/callerPath.js";
 
+import { Deadline } from "../domain/deadline.js";
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { err, ok, type Result } from "../domain/result.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
+import { err, ok, type Result } from "../domain/result.js";
+import {
+  ArtifactReaderFailure,
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../artifacts/AnalysisCleanupLease.js";
+} from "../resources/index.js";
 import {
   hashStableFile,
   observeStableFile,
   stableFileHashCause,
 } from "../filesystem/StableFileHash.js";
-import type { RetainedResourceScope } from "../application/AnalysisProvider.js";
+import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import {
   RegularFileCleanupFailure,
   RegularFileCancelled,
@@ -30,28 +37,40 @@ import {
   OwnedCommandFailure,
   runOwnedCommand,
 } from "../process/OwnedCommand.js";
-import { retainOwnedCommandCleanup } from "../providers/OwnedCommandCleanup.js";
+import {
+  retainOwnedCommandCleanup,
+  type CommandCleanupScope,
+} from "../providers/OwnedCommandCleanup.js";
+import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
 import type {
   OwnedProviderProcessSpawnOptions,
   ProviderProcessSnapshot,
   SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
+import { kunaUnavailable } from "./KunaUnavailable.js";
+import { admitKunaCommand } from "./KunaAdmission.js";
 import {
+  kunaFunctionDeadline,
   readKunaConfiguration,
   type KunaConfiguration,
   type KunaConfigurationFailure,
+  type KunaDeadline,
 } from "./KunaConfiguration.js";
 import {
   KUNA_COMMAND_REMEDIATION,
   KUNA_VERIFIED_VERSION,
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
+import {
+  committedKunaExternalSpecs,
+  identifyKunaExternalSpecs,
+  type KunaExternalSpecRecord,
+} from "./KunaSpecIdentity.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** `kuna --version` exits before loading specs or an input; it needs no budget beyond this. */
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const VERSION_PROBE_MAX_OUTPUT_BYTES = 64 * 1024;
 
-/** Release CI prints exactly `kuna <MAJOR.MINOR>`; source builds print the Cargo version. */
 const VERSION_LINE = /^kuna (\d+\.\d+(?:\.\d+)?)\r?\n?$/u;
 
 const versionProbeOutput = (snapshot: ProviderProcessSnapshot | null) => ({
@@ -93,25 +112,17 @@ const versionProbeOutputDiagnostics = (
   output_truncated: output.truncated,
 });
 
-/** One observed Kuna executable, identified by its bytes as well as its version. */
 export interface KunaInstallation {
   readonly configuration: KunaConfiguration;
-  /** Canonical path of the probed executable. */
   readonly executable: string;
   readonly version: string;
-  /** Whether this release is the one REA verified. */
   readonly verified: boolean;
   readonly sha256: string;
   readonly bytes: number;
-  /**
-   * Whether the executable is a `#!` script, such as a package-manager shim.
-   * Its process then reports the interpreter as its command, so ownership
-   * checks cannot match the configured path by argv prefix.
-   */
   readonly script: boolean;
+  readonly externalSpecIdentities: readonly KunaExternalSpecRecord[];
 }
 
-/** Why the selected Kuna installation cannot be used. */
 export interface KunaReadinessFailure {
   readonly code:
     | KunaConfigurationFailure["code"]
@@ -119,28 +130,33 @@ export interface KunaReadinessFailure {
     | "version_unresolved";
   readonly reason: string;
   readonly diagnostics: Readonly<Record<string, JsonValue>>;
+  readonly remediation?: string;
 }
 
 export interface KunaInstallationOptions {
-  readonly platform?: NodeJS.Platform;
+  readonly platform: NodeJS.Platform;
   readonly signal?: AbortSignal;
-  /** Probe deadline; tests shorten it. */
   readonly probeTimeoutMs?: number;
-  readonly resourceScope: RetainedResourceScope;
-  /** Test seam for the owned command launcher; production uses the verified default. */
+  readonly resourceScope: CommandCleanupScope & {
+    retainClose?(
+      owner: {
+        close(): Promise<void>;
+        readonly cleanupResources?: readonly string[] | undefined;
+      },
+      resource: string,
+    ): AnalysisCleanupLease;
+  };
+  readonly committedSpecs?: JsonValue;
   readonly processLauncher?: (
     options: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>;
 }
 
-/** Cancellation facts normalized by the installation inspection that observed them. */
 interface KunaInstallationCancellation {
   readonly reason: unknown;
   readonly diagnostics?: Readonly<Record<string, JsonValue>>;
 }
 
-// Annotations follow the exact failure's lifetime. Descriptor ownership stays
-// with the supplied resource scope, independently of this weak metadata.
 const installationFailureDiagnostics = new WeakMap<
   Error,
   Readonly<Record<string, JsonValue>>
@@ -153,7 +169,6 @@ export const kunaInstallationFailureDiagnostics = (
     ? installationFailureDiagnostics.get(cause)
     : undefined;
 
-/** Consumers project the owner's facts without reinterpreting generic file outcomes. */
 export const kunaInstallationCancellation = (
   cause: unknown,
 ): KunaInstallationCancellation | undefined => {
@@ -166,79 +181,132 @@ export const kunaInstallationCancellation = (
   };
 };
 
-/** One installation inspection's retained owners and originating errors. */
 export interface KunaResourceScope {
-  readonly owner: RetainedResourceScope;
+  readonly owner: KunaInstallationOptions["resourceScope"];
   readonly cleanupResources: readonly string[] | undefined;
   readonly hasPending: boolean;
+  installationCancellationError(
+    cause: unknown,
+    operation: string,
+  ): AnalysisCancelledError | undefined;
   bindFailure(failure: RegularFileCleanupFailure, error: AnalysisError): void;
-  bindRetainedFailure(error: AnalysisError): void;
+  readonly hasUnconfirmedProbeStop: boolean;
+  readinessError(
+    operation: "health" | "open_binary",
+    failure: KunaReadinessFailure,
+  ): ReturnType<typeof kunaUnavailable>;
 }
 
-/** Adapt retained resource owners into leases and bind errors to exact owners. */
 export const createKunaResourceScope = (
   parent: RetainedResourceScope,
 ): KunaResourceScope => {
   const leases = new Map<
     Parameters<RetainedResourceScope["retain"]>[0],
-    { readonly lease: AnalysisCleanupLease }
+    AnalysisCleanupLease
   >();
+  const pendingLeases = () =>
+    [...leases.values()].filter((lease) => !lease.released);
   const bindPendingFailure = (error: AnalysisError) => {
-    const retained = [...leases.values()]
-      .map(({ lease }) => lease)
-      .filter((lease) => !lease.released);
+    const retained = pendingLeases();
     if (retained.length > 0) new AnalysisCleanupLeaseGroup(error, retained);
+  };
+  const cleanupResources = (
+    pending = pendingLeases(),
+  ): readonly string[] | undefined => {
+    if (pending.some((lease) => lease.cleanupResources === undefined))
+      return undefined;
+    return [
+      ...new Set(pending.flatMap((lease) => lease.cleanupResources ?? [])),
+    ];
+  };
+  let probeStop: Pick<AnalysisCleanupLease, "released"> | undefined;
+  const pendingCleanup = () => {
+    const pending = pendingLeases();
+    if (pending.length === 0) return {};
+    return {
+      cleanup: {
+        reason:
+          probeStop?.released === false
+            ? "Kuna version-probe process cleanup is unconfirmed."
+            : "Kuna installation cleanup is unconfirmed.",
+        resources: cleanupResources(pending) ?? [],
+      },
+    };
+  };
+  const retainClose = (
+    owner: {
+      close(): Promise<void>;
+      readonly cleanupResources?: readonly string[] | undefined;
+    },
+    resource: string,
+  ): AnalysisCleanupLease => {
+    const existing = leases.get(owner);
+    if (existing !== undefined) return existing;
+    const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+    leases.set(owner, lease);
+    parent.retain(lease.asCloseOwner(), resource);
+    return lease;
   };
   return {
     get hasPending() {
-      return [...leases.values()].some(({ lease }) => !lease.released);
+      return pendingLeases().length > 0;
+    },
+    get hasUnconfirmedProbeStop() {
+      return probeStop?.released === false;
     },
     get cleanupResources() {
-      const pending = [...leases.values()]
-        .map(({ lease }) => lease)
-        .filter((lease) => !lease.released);
-      if (pending.some((lease) => lease.cleanupResources === undefined))
-        return undefined;
-      return [
-        ...new Set(pending.flatMap((lease) => lease.cleanupResources ?? [])),
-      ];
+      return cleanupResources();
+    },
+    installationCancellationError: (cause, operation) => {
+      const cancellation = kunaInstallationCancellation(cause);
+      if (cancellation === undefined) return undefined;
+      const error = cancelledBy(operation, carriedReason(cancellation.reason), {
+        diagnostics: cancellation.diagnostics,
+        ...pendingCleanup(),
+      });
+      bindPendingFailure(error);
+      return error;
     },
     owner: {
+      observeCommandStop: (lease) => {
+        probeStop = lease;
+      },
+      retainClose,
       retain: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        leases.set(owner, { lease });
-        parent.retain(
-          {
-            close: () => lease.release(),
-            get cleanupResources() {
-              return lease.cleanupResources;
-            },
-          },
-          resource,
-        );
+        retainClose(owner, resource);
       },
       run: (operation) => parent.run(operation),
     },
     bindFailure: (failure, error) => {
       if (leases.has(failure.owner)) bindPendingFailure(error);
     },
-    bindRetainedFailure: bindPendingFailure,
+    readinessError: (operation, failure) => {
+      const error = kunaUnavailable(operation, failure.reason, {
+        diagnostics: failure.diagnostics,
+        ...pendingCleanup(),
+      });
+      bindPendingFailure(error);
+      return error;
+    },
   };
 };
 
-/**
- * Environment for every Kuna child. Kuna unpacks its built-in SLEIGH tree into
- * the per-user cache under HOME (macOS) or XDG_CACHE_HOME (Linux), so both
- * point inside REA's own cache root instead of the user's.
- */
 export const kunaChildEnvironment = (
   configuration: KunaConfiguration,
 ): NodeJS.ProcessEnv => {
-  const home = join(configuration.cacheRoot, "home");
+  const home = appendCallerPath(configuration.cacheRoot, "home");
+  // A release build carries compiled specifications. A source build finds
+  // them only through these variables, so the child receives the paths
+  // captured when configuration was read. The ambient process environment is
+  // not a caller selection and must not replace or supply them.
+  const inherited: NodeJS.ProcessEnv = {};
+  for (const spec of configuration.externalSpecs)
+    inherited[spec.variable] = spec.path;
   return {
     HOME: home,
-    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_CACHE_HOME: appendCallerPath(home, ".cache"),
     NO_COLOR: "1",
+    ...inherited,
   };
 };
 
@@ -248,24 +316,25 @@ const failure = (
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): Result<never, KunaReadinessFailure> => err({ code, reason, diagnostics });
 
-const message = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
+type InstallationFingerprint = Awaited<ReturnType<typeof hashStableFile>>;
 
 interface InstallationFileObservation {
   readonly phase: "fingerprint" | "identity";
-  readonly completedHash?: { readonly sha256: string; readonly bytes: number };
+  readonly completedHash?: InstallationFingerprint;
   readonly script?: boolean;
-  readonly beforeProbeFingerprint?: {
-    readonly sha256: string;
-    readonly bytes: number;
-  };
+  readonly beforeProbeFingerprint?: InstallationFingerprint;
   readonly probe?: {
     readonly deadlineMs: number;
     readonly output: ReturnType<typeof versionProbeOutput>;
   };
 }
 
-/** Keep completed file facts attached when cancellation or close failure interrupts inspection. */
+type MutableInstallationFileObservation = {
+  -readonly [
+    Key in keyof InstallationFileObservation
+  ]: InstallationFileObservation[Key];
+};
+
 const recordPartialInstallationFileOperation = (
   cause: unknown,
   facts: {
@@ -348,55 +417,66 @@ const recordPartialInstallationFileOperation = (
   return true;
 };
 
-/** Resolve, version-probe and fingerprint the configured executable. */
+const installationSpecDeadline = (
+  configuration: KunaConfiguration,
+  probeDeadlineMs: number,
+): KunaDeadline => {
+  const deadline = readRuntimeSetting(() =>
+    kunaFunctionDeadline(configuration),
+  );
+  return deadline.ok
+    ? deadline.value
+    : {
+        setting: "REA_KUNA_TIMEOUT_MS",
+        ms: probeDeadlineMs,
+        source: "default",
+      };
+};
+
 export const inspectKunaInstallation = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   options: KunaInstallationOptions,
 ): Promise<Result<KunaInstallation, KunaReadinessFailure>> => {
-  const configuration = readKunaConfiguration(environment, options.platform);
-  if (!configuration.ok)
-    return failure(configuration.error.code, configuration.error.reason, {
-      configured: configuration.error.code !== "not_configured",
-      ...(configuration.error.setting === null
-        ? {}
-        : { setting: configuration.error.setting }),
-    });
-  const { command } = configuration.value;
   assertRegularFileActive(options.signal);
+  const admission = admitKunaCommand(environment, options.platform);
+  if (!admission.ok) {
+    const { code, reason, remediation, diagnostics } = admission.error;
+    return err(
+      code === "executable_missing"
+        ? { code, reason, diagnostics }
+        : { code, reason, remediation, diagnostics },
+    );
+  }
+  const configuration = admission;
+  const { command } = configuration.value;
 
   let executable: string;
   try {
     executable = await realpath(command);
-    await access(executable, constants.X_OK);
-    if (!(await stat(executable)).isFile())
-      return failure(
-        "executable_missing",
-        `REA_KUNA_COMMAND is not a regular file: ${command}. ${KUNA_COMMAND_REMEDIATION}`,
-        { command },
-      );
   } catch (cause: unknown) {
     return failure(
       "executable_missing",
-      `Cannot execute REA_KUNA_COMMAND ${command}: ${message(cause)}. ${KUNA_COMMAND_REMEDIATION}`,
+      `Cannot execute REA_KUNA_COMMAND ${command}: ${errorMessage(cause)}. ${KUNA_COMMAND_REMEDIATION}`,
       { command },
     );
   }
 
   assertRegularFileActive(options.signal);
 
-  let beforeProbeFingerprint: {
-    readonly sha256: string;
-    readonly bytes: number;
-  };
+  let beforeProbeFingerprint: InstallationFingerprint;
   const beforeProbeObservation: InstallationFileObservation = {
     phase: "fingerprint",
   };
   try {
+    await assertArtifactCommandPath(
+      { invocationPath: command, resolvedPath: executable },
+      "kuna:installation",
+    );
     beforeProbeFingerprint = await options.resourceScope.run(() =>
-      hashStableFile(executable, {
+      hashStableFile(command, {
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         retainFailedClose: (owner) =>
-          options.resourceScope.retain(owner, executable),
+          options.resourceScope.retain(owner, command),
       }),
     );
   } catch (cause: unknown) {
@@ -411,7 +491,7 @@ export const inspectKunaInstallation = async (
       throw cause;
     return failure(
       "executable_missing",
-      `Cannot fingerprint ${executable}: ${message(stableFileHashCause(cause))}`,
+      `Cannot fingerprint ${executable}: ${errorMessage(stableFileHashCause(cause))}`,
       { command, executable },
     );
   }
@@ -422,10 +502,9 @@ export const inspectKunaInstallation = async (
     snapshot = await options.resourceScope.run(() =>
       runOwnedCommand(
         {
-          command: executable,
+          command,
           arguments: ["--version"],
           runId: `rea-kuna-version-${randomUUID()}`,
-          // The configured command may be an interpreter-driven shim.
           expectedCommand: null,
           hostEnvironment: kunaChildEnvironment(configuration.value),
         },
@@ -484,7 +563,7 @@ export const inspectKunaInstallation = async (
     }
     return failure(
       "version_unresolved",
-      `${executable} --version failed: ${message(cause)}. ${KUNA_VERSION_PROBE_REMEDIATION}`,
+      `${executable} --version failed: ${errorMessage(cause)}. ${KUNA_VERSION_PROBE_REMEDIATION}`,
       {
         command,
         executable,
@@ -516,21 +595,9 @@ export const inspectKunaInstallation = async (
       { command, executable, stdout: probeOutput.stdout.slice(0, 256) },
     );
 
-  let fingerprint: { readonly sha256: string; readonly bytes: number };
+  let fingerprint: InstallationFingerprint;
   let script: boolean;
-  const observed: {
-    phase: "fingerprint" | "identity";
-    completedHash?: { readonly sha256: string; readonly bytes: number };
-    script?: boolean;
-    beforeProbeFingerprint?: {
-      readonly sha256: string;
-      readonly bytes: number;
-    };
-    probe?: {
-      readonly deadlineMs: number;
-      readonly output: ReturnType<typeof versionProbeOutput>;
-    };
-  } = {
+  const observed: MutableInstallationFileObservation = {
     phase: "fingerprint",
     beforeProbeFingerprint,
     probe: { deadlineMs: deadline, output: probeOutput },
@@ -538,10 +605,14 @@ export const inspectKunaInstallation = async (
   try {
     ({ fingerprint, script } = await options.resourceScope.run(async () => {
       observed.phase = "identity";
-      const observation = await observeStableFile(executable, {
+      await assertArtifactCommandPath(
+        { invocationPath: command, resolvedPath: executable },
+        "kuna:installation",
+      );
+      const observation = await observeStableFile(command, {
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         retainFailedClose: (owner) =>
-          options.resourceScope.retain(owner, executable),
+          options.resourceScope.retain(owner, command),
       });
       const fingerprint = {
         sha256: observation.sha256,
@@ -569,14 +640,14 @@ export const inspectKunaInstallation = async (
     }
     return failure(
       "executable_missing",
-      `Cannot observe ${executable} after its --version probe: ${message(stableFileHashCause(cause))}`,
+      `Cannot observe ${executable} after its --version probe: ${errorMessage(stableFileHashCause(cause))}`,
       {
         command,
         executable,
         version,
         verified: version === KUNA_VERIFIED_VERSION,
         identity_observation_phase: "post_probe",
-        identity_observation_failure: message(stableFileHashCause(cause)),
+        identity_observation_failure: errorMessage(stableFileHashCause(cause)),
         before_probe_sha256: beforeProbeFingerprint.sha256,
         before_probe_bytes: beforeProbeFingerprint.bytes,
         deadline_ms: deadline,
@@ -607,6 +678,26 @@ export const inspectKunaInstallation = async (
       },
     );
 
+  const committed = committedKunaExternalSpecs(options.committedSpecs);
+  const specDeadline = installationSpecDeadline(configuration.value, deadline);
+  const externalSpecIdentities = await options.resourceScope.run(() =>
+    identifyKunaExternalSpecs(configuration.value.externalSpecs, {
+      operation: "kuna:installation",
+      deadline: specDeadline,
+      budget: Deadline.after(specDeadline.ms),
+      platform: options.platform,
+      ...(committed === undefined ? {} : { committed }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      retainFailedClose: (owner, resource) => {
+        const retainClose = options.resourceScope.retainClose;
+        if (retainClose !== undefined) return retainClose(owner, resource);
+        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+        options.resourceScope.retain(owner, resource);
+        return lease;
+      },
+    }),
+  );
+
   return ok({
     configuration: configuration.value,
     executable,
@@ -614,5 +705,6 @@ export const inspectKunaInstallation = async (
     verified: version === KUNA_VERIFIED_VERSION,
     ...fingerprint,
     script,
+    externalSpecIdentities,
   });
 };

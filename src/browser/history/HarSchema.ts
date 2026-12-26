@@ -1,14 +1,145 @@
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
-import { Ajv } from "ajv";
+import { Ajv, type ValidateFunction } from "ajv";
 import { z } from "zod";
 import { CaptureFormatError } from "./CaptureFormatError.js";
 import { captureObject } from "./CaptureRedaction.js";
 
-/** Validate using the unchanged, pinned upstream HAR 1.2 draft-06 schemas. */
-export const createHarValidator = (): ((
-  value: unknown,
-) => readonly number[]) => {
+const REQUIRED_TIMING_FIELDS = ["send", "wait", "receive"] as const;
+
+const durationSchema = { type: "number", minimum: 0 };
+const optionalDurationSchema = {
+  anyOf: [durationSchema, { const: -1 }],
+};
+
+const timingsSchema = {
+  $id: "timings.json#",
+  $schema: "http://json-schema.org/draft-06/schema#",
+  type: "object",
+  required: ["send", "wait", "receive"],
+  properties: {
+    send: durationSchema,
+    wait: durationSchema,
+    receive: durationSchema,
+    blocked: optionalDurationSchema,
+    dns: optionalDurationSchema,
+    connect: optionalDurationSchema,
+    ssl: optionalDurationSchema,
+    comment: { type: "string" },
+  },
+};
+
+interface HarProducerProfile {
+  readonly name: string;
+  readonly version: string | { readonly minimumMajor: number };
+  readonly label?: string;
+  readonly bracketedIpv6?: true;
+  readonly emptyServerAddress?: true;
+  readonly unavailableFailedRequestTimings?: true;
+  readonly nullPostDataText?: true;
+  readonly emptyCookieExpiry?: true;
+  readonly nullStrings?: true;
+  readonly firefoxOmissions?: true;
+  readonly negativeTimings?: true;
+}
+
+const OBSERVED_CHARLES_VERSIONS = [
+  "4.0",
+  "4.1.3",
+  "4.2",
+  "4.2.1",
+  "4.2.6",
+  "4.2.7",
+  "4.2.8",
+  "4.5.5",
+  "4.5.6",
+  "4.6.1",
+  "4.6.2",
+  "4.6.3",
+  "4.6.4",
+  "5.2.1",
+];
+
+const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
+  {
+    name: "Playwright",
+    version: "1.58.2",
+    bracketedIpv6: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.64.1",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.65.1",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
+    name: "Playwright",
+    version: "1.65.2",
+    bracketedIpv6: true,
+    unavailableFailedRequestTimings: true,
+  },
+  {
+    name: "WebInspector",
+    version: "537.36",
+    label: "Chromium DevTools (WebInspector 537.36)",
+    bracketedIpv6: true,
+    emptyServerAddress: true,
+    negativeTimings: true,
+  },
+  {
+    name: "WebKit Web Inspector",
+    version: "605.1.15",
+    emptyCookieExpiry: true,
+  },
+  { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
+  { name: "mitmproxy", version: "12.2.3", nullPostDataText: true },
+  { name: "mitmproxy", version: "12.3.1", nullPostDataText: true },
+  ...OBSERVED_CHARLES_VERSIONS.map((version): HarProducerProfile => ({
+    name: "Charles Proxy",
+    version,
+    nullStrings: true,
+  })),
+  {
+    name: "Firefox",
+    version: { minimumMajor: 76 },
+    firefoxOmissions: true,
+  },
+];
+
+const FIREFOX_CACHE_FIELDS = new Set([
+  "expires",
+  "eTag",
+  "lastFetched",
+  "fetchCount",
+  "_dataSize",
+  "_lastModified",
+  "_device",
+]);
+
+interface HarEntryAdaptation {
+  readonly producer: string;
+  readonly entries: readonly number[];
+}
+
+interface HarProducerAdaptations {
+  readonly bracketedIpv6: HarEntryAdaptation | null;
+  readonly emptyServerAddress: HarEntryAdaptation | null;
+  readonly failedRequests: HarEntryAdaptation | null;
+  readonly emptyCookieExpiry: HarEntryAdaptation | null;
+  readonly nullStrings?: HarEntryAdaptation;
+  readonly firefoxOmissions?: HarEntryAdaptation;
+  readonly negativeTimings?: HarEntryAdaptation;
+}
+
+let compiledHarValidator: ValidateFunction | undefined;
+
+const compileHarValidator = (): ValidateFunction => {
   const require = createRequire(import.meta.url);
   const schemas = z
     .record(z.string(), z.record(z.string(), z.unknown()))
@@ -19,61 +150,353 @@ export const createHarValidator = (): ((
   if (typeof plugin !== "function")
     throw new Error("Pinned AJV formats plugin is unavailable");
   plugin(ajv);
-  for (const schema of Object.values(schemas)) ajv.addSchema(schema);
+  ajv.addFormat(HAR_REQUEST_URL_FORMAT, harRequestUrlValidator(plugin));
+  const propertiesSchema = z.record(z.string(), z.unknown());
+  const correctedSchemas: Record<string, Record<string, unknown>> = {
+    timings: timingsSchema,
+    cache: { ...schemas.cache, type: "object" },
+    request: {
+      ...schemas.request,
+      properties: {
+        ...propertiesSchema.parse(schemas.request?.properties),
+        url: { type: "string", format: HAR_REQUEST_URL_FORMAT },
+      },
+    },
+    entry: {
+      ...schemas.entry,
+      properties: {
+        ...propertiesSchema.parse(schemas.entry?.properties),
+        time: durationSchema,
+      },
+    },
+    pageTimings: {
+      ...schemas.pageTimings,
+      properties: {
+        ...propertiesSchema.parse(schemas.pageTimings?.properties),
+        onContentLoad: optionalDurationSchema,
+        onLoad: optionalDurationSchema,
+      },
+    },
+  };
+  for (const [name, schema] of Object.entries(schemas))
+    ajv.addSchema(correctedSchemas[name] ?? schema);
   const validate = ajv.getSchema("har.json#");
   if (validate === undefined)
     throw new Error("Pinned HAR root schema is unavailable");
+  return validate;
+};
+
+export const createHarValidator = (): ((
+  value: unknown,
+) => HarProducerAdaptations) => {
+  const validate = (compiledHarValidator ??= compileHarValidator());
   return (value) => {
-    const adaptedPlaywrightEntries =
-      allowObservedProducerRepresentations(value);
+    const adaptations = allowObservedProducerRepresentations(value);
     if (!validate(value)) {
       const error = validate.errors?.[0];
-      // AJV messages name the violated constraint, such as the missing
-      // property, without restating any captured value.
       throw new CaptureFormatError(
-        "format",
+        "malformed",
         error === undefined
           ? "HAR schema validation failed: unknown constraint."
           : `HAR schema validation failed: ${error.keyword} (${error.message ?? "no detail"}).`,
         error?.instancePath ?? "",
       );
     }
-    return adaptedPlaywrightEntries;
+    return adaptations;
   };
 };
 
-/** Adapt only observed producer representations in the disposable validation copy. */
+const findProducerProfile = (
+  name: unknown,
+  version: unknown,
+): HarProducerProfile | undefined => {
+  for (let i = 0; i < HAR_PRODUCER_PROFILES.length; i += 1) {
+    const profile = HAR_PRODUCER_PROFILES[i]!;
+    if (profile.name === name && acceptsVersion(profile.version, version))
+      return profile;
+  }
+  return undefined;
+};
+
+const acceptsVersion = (
+  accepted: HarProducerProfile["version"],
+  reported: unknown,
+): boolean => {
+  if (typeof accepted === "string") return accepted === reported;
+  const major =
+    typeof reported === "string" ? /^(\d+)\./u.exec(reported)?.[1] : undefined;
+  return major !== undefined && Number(major) >= accepted.minimumMajor;
+};
+
+const omitFirefoxCacheEntry = (candidate: Record<string, unknown>): boolean => {
+  const { cache } = candidate;
+  if (!captureObject(cache) || !captureObject(cache.afterRequest)) return false;
+  const fields = Object.entries(cache.afterRequest);
+  if (
+    fields.length === 0 ||
+    !fields.every(
+      ([name, value]) =>
+        FIREFOX_CACHE_FIELDS.has(name) && typeof value === "string",
+    )
+  )
+    return false;
+  delete cache.afterRequest;
+  return true;
+};
+
+const fillEmptyTimings = (candidate: Record<string, unknown>): boolean => {
+  const { timings } = candidate;
+  if (!captureObject(timings) || Object.keys(timings).length > 0) return false;
+  for (const field of REQUIRED_TIMING_FIELDS) timings[field] = 0;
+  return true;
+};
+
+const fillUnavailableSizes = ({
+  request,
+  response,
+}: Record<string, unknown>): boolean => {
+  let adapted = false;
+  if (captureObject(request) && request.headersSize === null) {
+    request.headersSize = -1;
+    adapted = true;
+  }
+  if (!captureObject(response)) return adapted;
+  if (response.headersSize === undefined) {
+    response.headersSize = -1;
+    adapted = true;
+  }
+  const { content } = response;
+  if (captureObject(content) && content.size === undefined) {
+    content.size = 0;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const adaptFirefoxOmissions = (candidate: Record<string, unknown>): boolean =>
+  [
+    omitFirefoxCacheEntry(candidate),
+    fillEmptyTimings(candidate),
+    fillUnavailableSizes(candidate),
+  ].includes(true);
+
+const isFiniteNegative = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value < 0;
+
+const adaptNegativeTimings = ({
+  timings,
+}: Record<string, unknown>): boolean => {
+  if (!captureObject(timings)) return false;
+  let adapted = false;
+  if (isFiniteNegative(timings.wait)) {
+    timings.wait = 0;
+    adapted = true;
+  }
+  if (isFiniteNegative(timings.blocked) && timings.blocked !== -1) {
+    timings.blocked = -1;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const adaptFailedTiming = (
+  candidate: Record<string, unknown>,
+  ordinal: number,
+  failedRequests: number[],
+): void => {
+  const response = candidate.response;
+  const timings = candidate.timings;
+  if (
+    !captureObject(response) ||
+    typeof response._failureText !== "string" ||
+    response._failureText.length === 0 ||
+    !captureObject(timings)
+  )
+    return;
+  let adapted = false;
+  for (let i = 0; i < REQUIRED_TIMING_FIELDS.length; i += 1) {
+    const field = REQUIRED_TIMING_FIELDS[i]!;
+    if (timings[field] === -1) {
+      timings[field] = 0;
+      adapted = true;
+    }
+  }
+  if (adapted) failedRequests.push(ordinal);
+};
+
+const adaptServerIpAddress = (
+  profile: HarProducerProfile,
+  candidate: Record<string, unknown>,
+  ordinal: number,
+  sets: { adaptedEntries: number[]; emptyAddressEntries: number[] },
+): void => {
+  const address = candidate.serverIPAddress;
+  if (
+    profile.bracketedIpv6 &&
+    typeof address === "string" &&
+    address.length > 2 &&
+    address.charCodeAt(0) === 0x5b &&
+    address.charCodeAt(address.length - 1) === 0x5d &&
+    !address.includes("%")
+  ) {
+    const unwrapped = address.slice(1, -1);
+    if (isIP(unwrapped) === 6) {
+      candidate.serverIPAddress = unwrapped;
+      sets.adaptedEntries.push(ordinal);
+    }
+  } else if (profile.emptyServerAddress && address === "") {
+    delete candidate.serverIPAddress;
+    sets.emptyAddressEntries.push(ordinal);
+  }
+};
+
+const omitEmptyCookieExpiry = (candidate: Record<string, unknown>): boolean => {
+  const response = candidate.response;
+  if (!captureObject(response) || !Array.isArray(response.cookies))
+    return false;
+  let adapted = false;
+  for (const cookie of response.cookies as readonly unknown[]) {
+    if (!captureObject(cookie) || cookie.expires !== "") continue;
+    delete cookie.expires;
+    adapted = true;
+  }
+  return adapted;
+};
+
+const replaceNullStrings = (
+  owner: unknown,
+  fields: readonly string[],
+): boolean => {
+  if (!captureObject(owner)) return false;
+  let adapted = false;
+  for (const field of fields) {
+    if (owner[field] !== null) continue;
+    owner[field] = "";
+    adapted = true;
+  }
+  return adapted;
+};
+
+const omitNullCookieStrings = (cookies: unknown): boolean => {
+  if (!Array.isArray(cookies)) return false;
+  let adapted = false;
+  for (const cookie of cookies as readonly unknown[]) {
+    if (!captureObject(cookie)) continue;
+    for (const field of ["domain", "comment"]) {
+      if (cookie[field] !== null) continue;
+      delete cookie[field];
+      adapted = true;
+    }
+  }
+  return adapted;
+};
+
+const adaptNullStrings = (candidate: Record<string, unknown>): boolean => {
+  const { request, response } = candidate;
+  const adapted = [
+    captureObject(request) &&
+      replaceNullStrings(request.postData, ["mimeType"]),
+    replaceNullStrings(response, ["statusText", "redirectURL"]),
+    captureObject(response) &&
+      replaceNullStrings(response.content, ["mimeType"]),
+    captureObject(response) && omitNullCookieStrings(response.cookies),
+  ];
+  return adapted.includes(true);
+};
+
 const allowObservedProducerRepresentations = (
   value: unknown,
-): readonly number[] => {
-  if (!captureObject(value) || !captureObject(value.log)) return [];
+): HarProducerAdaptations => {
+  const none = {
+    bracketedIpv6: null,
+    emptyServerAddress: null,
+    failedRequests: null,
+    emptyCookieExpiry: null,
+  };
+  if (!captureObject(value) || !captureObject(value.log)) return none;
   const log = value.log;
-  if (!captureObject(log.creator) || !Array.isArray(log.entries)) return [];
-  const mitmproxy =
-    log.creator.name === "mitmproxy" && log.creator.version === "12.2.3";
-  const playwright =
-    log.creator.name === "Playwright" && log.creator.version === "1.58.2";
-  if (!mitmproxy && !playwright) return [];
-  const adaptedPlaywrightEntries: number[] = [];
-  for (const [ordinal, entry] of log.entries.entries()) {
-    const candidate: unknown = entry;
+  const creator = log.creator;
+  if (!captureObject(creator) || !Array.isArray(log.entries)) return none;
+  const profile = findProducerProfile(creator.name, creator.version);
+  if (profile === undefined) return none;
+  const failedRequests: number[] = [];
+  const adaptedEntries: number[] = [];
+  const emptyAddressEntries: number[] = [];
+  const emptyExpiryEntries: number[] = [];
+  const nullStringEntries: number[] = [];
+  const firefoxOmissionEntries: number[] = [];
+  const negativeTimingEntries: number[] = [];
+  const addressSets = { adaptedEntries, emptyAddressEntries };
+  const entries = log.entries;
+  for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
+    const candidate: unknown = entries[ordinal];
     if (!captureObject(candidate)) continue;
-    const address = candidate.serverIPAddress;
-    if (
-      playwright &&
-      typeof address === "string" &&
-      address.startsWith("[") &&
-      address.endsWith("]") &&
-      isIP(address.slice(1, -1)) === 6
-    ) {
-      candidate.serverIPAddress = address.slice(1, -1);
-      adaptedPlaywrightEntries.push(ordinal);
-    }
-    if (!mitmproxy) continue;
+    if (profile.unavailableFailedRequestTimings)
+      adaptFailedTiming(candidate, ordinal, failedRequests);
+    adaptServerIpAddress(profile, candidate, ordinal, addressSets);
+    if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
+      emptyExpiryEntries.push(ordinal);
+    if (profile.nullStrings && adaptNullStrings(candidate))
+      nullStringEntries.push(ordinal);
+    if (profile.firefoxOmissions && adaptFirefoxOmissions(candidate))
+      firefoxOmissionEntries.push(ordinal);
+    if (profile.negativeTimings && adaptNegativeTimings(candidate))
+      negativeTimingEntries.push(ordinal);
+    if (!profile.nullPostDataText) continue;
     const request = candidate.request;
     if (!captureObject(request)) continue;
     const body = request.postData;
     if (captureObject(body) && body.text === null) delete body.text;
   }
-  return adaptedPlaywrightEntries;
+  const producer =
+    profile.label ??
+    `${profile.name} ${typeof profile.version === "string" ? profile.version : `${String(profile.version.minimumMajor)} or later`}`;
+  return {
+    bracketedIpv6:
+      adaptedEntries.length === 0
+        ? null
+        : { producer, entries: adaptedEntries },
+    emptyServerAddress:
+      emptyAddressEntries.length === 0
+        ? null
+        : { producer, entries: emptyAddressEntries },
+    failedRequests:
+      failedRequests.length === 0
+        ? null
+        : { producer, entries: failedRequests },
+    emptyCookieExpiry:
+      emptyExpiryEntries.length === 0
+        ? null
+        : { producer, entries: emptyExpiryEntries },
+    ...(nullStringEntries.length === 0
+      ? {}
+      : { nullStrings: { producer, entries: nullStringEntries } }),
+    ...(firefoxOmissionEntries.length === 0
+      ? {}
+      : { firefoxOmissions: { producer, entries: firefoxOmissionEntries } }),
+    ...(negativeTimingEntries.length === 0
+      ? {}
+      : { negativeTimings: { producer, entries: negativeTimingEntries } }),
+  };
 };
+
+const HAR_REQUEST_URL_FORMAT = "absolute-url";
+
+// HAR 1.2 defines request.url only as the absolute request URL. har-schema's
+// RFC 3986 `uri` format rejects URLs exactly as browsers serialize and send
+// them, such as an unescaped `|` or `{` in the query. Keep every RFC 3986 URL
+// admitted, even one WHATWG would rewrite. Otherwise admit only a spelling that
+// WHATWG URL serialization reproduces unchanged, so a URL admitted by this
+// branch reads the same under WHATWG as it was recorded.
+const harRequestUrlValidator = (
+  plugin: object,
+): ((value: string) => boolean) => {
+  const getFormat: unknown = Reflect.get(plugin, "get");
+  const rfc3986 = isCallable(getFormat) ? getFormat("uri") : undefined;
+  if (!isCallable(rfc3986))
+    throw new Error("Pinned AJV uri format is unavailable");
+  return (value) => rfc3986(value) === true || URL.parse(value)?.href === value;
+};
+
+const isCallable = (value: unknown): value is (argument: string) => unknown =>
+  typeof value === "function";

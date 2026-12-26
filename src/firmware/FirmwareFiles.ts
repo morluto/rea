@@ -1,72 +1,113 @@
+import { safeParseUtf8Json } from "../domain/safeJson.js";
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { chmod, lstat, opendir, readlink, realpath } from "node:fs/promises";
+import { createWriteStream, type Stats } from "node:fs";
+import { chmod, lstat, opendir, readlink } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
-  AnalysisCancelledError,
+  isAborted,
+  AnalysisAccessDeniedError,
+  AnalysisResourceConstraintError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import type { FirmwareRequest } from "../domain/firmware/firmwareAnalysis.js";
+import { firmwareStagingBudgetLimit } from "../domain/firmware/firmwareAnalysis.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { readLinuxResourceLimits } from "../process/LinuxResourceLimits.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
+import { inheritedFileSizeRecovery } from "./FirmwareFileSizeCap.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
-import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import type { SafeOutputTree } from "../artifacts/SafeOutputTree.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
 import {
+  firmwareLimitRecovery,
+  firmwareSignalInterruption,
+} from "./FirmwareFailures.js";
+import type { FirmwareDeadline } from "./FirmwareDeadline.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import {
+  type SafeOutputTree,
+  readArtifactFileChunks,
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
   withArtifactRegularFile,
   assertArtifactReadActive,
   mapArtifactFileFailure,
-} from "../artifacts/ArtifactFileOperation.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { readArtifactFileChunks } from "../artifacts/readArtifactFileChunks.js";
+  artifactSelectedPathErrno,
+} from "../resources/index.js";
+import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
+import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
 
-/** One regular file or unpublished filesystem entry in a private extraction. */
+const ignoreMissingStagedEntry = (cause: unknown): undefined => {
+  if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+    return undefined;
+  throw cause;
+};
+
+export const lstatStagedEntry = (path: string | Buffer) =>
+  lstat(path).catch(ignoreMissingStagedEntry);
+
+export const openStagedDirectory = (path: string | Buffer) =>
+  opendir(path, { encoding: "buffer" as BufferEncoding }).catch(
+    ignoreMissingStagedEntry,
+  );
+
 export interface FirmwareEntry {
   readonly relativePath: string;
   readonly path: string;
   readonly size: number;
   readonly kind: "file" | "symlink" | "special";
   readonly linkTarget: string | null;
+  readonly linkTargetHex?: string;
 }
 
-const throwIfFirmwareInventoryCancelled = (
+export const throwIfFirmwareInventoryCancelled = (
   signal: AbortSignal | undefined,
   operation: string,
+  deadline: FirmwareDeadline | undefined,
 ): void => {
-  if (signal?.aborted === true)
-    throw new AnalysisCancelledError(operation, { cause: signal.reason });
+  if (isAborted(signal))
+    throw firmwareSignalInterruption(operation, signal, deadline);
 };
 
-/** Own all firmware reads, including rejected admission and final descriptor cleanup. */
 export class FirmwareFileAccess {
-  readonly #resources = new ArtifactResourceScope();
+  readonly resources = new ArtifactResourceScope();
 
-  /** Retry retained descriptors without closing admission for future operations. */
   retryCleanup(): Promise<void> {
-    return this.#resources.retryCleanup();
+    return this.resources.retryCleanup();
   }
 
-  /** Wait for admitted operations and retry every retained descriptor. */
   close(): Promise<void> {
-    return this.#resources.close();
+    return this.resources.close();
   }
 
-  /** Hash one admitted regular file without retaining its bytes in memory. */
+  async fileSizeCeiling(signal?: AbortSignal): Promise<number> {
+    return this.resources.run(async () => {
+      assertArtifactReadActive(signal);
+      const limits = await readLinuxResourceLimits(
+        {
+          address_space_bytes: FIRMWARE_LIMITS.addressSpaceBytes,
+          cpu_seconds: FIRMWARE_LIMITS.cpuSeconds,
+          file_bytes: Number.MAX_SAFE_INTEGER,
+        },
+        this.resources,
+      );
+      assertArtifactReadActive(signal);
+      return limits.file_bytes;
+    });
+  }
+
   hash(path: string, signal?: AbortSignal): Promise<string> {
-    return this.#resources.run(() => this.#hash(path, signal));
+    return this.resources.run(() => this.#hash(path, signal));
   }
 
   async #hash(path: string, signal?: AbortSignal): Promise<string> {
     return withArtifactRegularFile(
       path,
-      this.#resources,
+      this.resources,
       signal,
-      async (handle) => {
+      async ({ handle }) => {
         const hash = createHash("sha256");
         for await (const chunk of readArtifactFileChunks(handle, { signal })) {
           assertArtifactReadActive(signal);
@@ -78,21 +119,20 @@ export class FirmwareFileAccess {
     );
   }
 
-  /** Copy and identify the exact bytes consumed by firmware providers. */
   snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
-    return this.#resources.run(() => this.#snapshot(request, root, signal));
+    return this.resources.run(() => this.#snapshot(request, root, signal));
   }
 
   async #snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
     const sourcePath = absoluteCallerPath(request.input.path);
-    const source = await realpath(sourcePath);
+    let sourceAdmitted = false;
     const fullPath = join(root, "firmware.bin");
     const copied = await withArtifactRegularFile(
-      source,
-      this.#resources,
+      sourcePath,
+      this.resources,
       signal,
-      async (handle) => {
-        const stat = await handle.stat();
+      async ({ handle, initial: stat }) => {
+        sourceAdmitted = true;
         if (stat.size === 0 || stat.size > FIRMWARE_LIMITS.inputBytes)
           throw firmwareInputFailure(request.operation);
         const hash = createHash("sha256");
@@ -115,10 +155,11 @@ export class FirmwareFileAccess {
         );
         return { size, sha256: hash.digest("hex") };
       },
+      "follow",
     ).catch((cause: unknown) => {
-      throw firmwareAdmissionFailure(cause, (primary) =>
-        firmwareInputFailure(request.operation, primary),
-      );
+      throw sourceAdmitted
+        ? cause
+        : firmwareSourceAdmissionFailure(request.operation, sourcePath, cause);
     });
     const { size, sha256 } = copied;
     await chmod(fullPath, 0o400);
@@ -137,21 +178,31 @@ export class FirmwareFileAccess {
         },
       ]);
     let inputPath = fullPath;
+    let selectionSha256 = sha256;
     if (selected !== undefined) {
       inputPath = join(root, "selected.bin");
-      await withArtifactRegularFile(
+      selectionSha256 = await withArtifactRegularFile(
         fullPath,
-        this.#resources,
+        this.resources,
         signal,
-        async (handle) => {
+        async ({ handle }) => {
+          const selectionHash = createHash("sha256");
+          const hasher = new Transform({
+            transform(chunk: Buffer, _encoding, callback) {
+              selectionHash.update(chunk);
+              callback(null, chunk);
+            },
+          });
           await pipeline(
             readArtifactFileChunks(handle, {
               start: offset,
               end: offset + length - 1,
               signal,
             }),
+            hasher,
             createWriteStream(inputPath, { flags: "wx", mode: 0o600 }),
           );
+          return selectionHash.digest("hex");
         },
       );
       await chmod(inputPath, 0o400);
@@ -163,161 +214,268 @@ export class FirmwareFileAccess {
       selection: {
         offset,
         length,
-        sha256:
-          selected === undefined ? sha256 : await this.#hash(inputPath, signal),
+        sha256: selectionSha256,
       },
     };
   }
 
-  /** Own the exact source descriptor consumed by publication through its final close. */
   publish(
     entry: FirmwareEntry,
-    sha256: string,
+    sha256: string | null | undefined,
     tree: SafeOutputTree,
     signal: AbortSignal,
   ) {
-    return this.#resources.run(() =>
-      withArtifactRegularFile(entry.path, this.#resources, signal, (handle) =>
-        tree.write(
-          entry.relativePath,
-          readArtifactFileChunks(handle, { signal }),
-          { sha256, bytes: entry.size },
-          signal,
-        ),
+    return this.resources.run(() =>
+      withArtifactRegularFile(
+        entry.path,
+        this.resources,
+        signal,
+        ({ handle }) =>
+          tree.write(
+            entry.relativePath,
+            Readable.from(
+              (async function* () {
+                assertArtifactReadActive(signal);
+                yield* readArtifactFileChunks(handle, { signal });
+              })(),
+            ),
+            {
+              bytes: entry.size,
+              ...(sha256 === undefined || sha256 === null ? {} : { sha256 }),
+            },
+            signal,
+          ),
       ),
     );
   }
 
-  /** Read a complete bounded report; oversized data is never reported as complete. */
   async report(
     path: string,
     operation: string,
     signal?: AbortSignal,
+    reportBytes: number = FIRMWARE_LIMITS.reportBytes,
   ): Promise<unknown> {
-    return this.#resources.run(() =>
-      withArtifactRegularFile(path, this.#resources, signal, async (handle) => {
-        const bytes = await readBoundedFileBytes(
-          handle,
-          FIRMWARE_LIMITS.reportBytes,
-        );
-        if (bytes === undefined)
-          throw new AnalysisOutputError(
-            operation,
-            `Report exceeded ${FIRMWARE_LIMITS.reportBytes} bytes`,
-          );
-        assertArtifactReadActive(signal);
-        try {
-          const value: unknown = JSON.parse(
-            new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-              bytes,
-            ),
-          );
-          return value;
-        } catch (cause: unknown) {
-          throw new AnalysisOutputError(
-            operation,
-            "Tool report is not valid complete JSON",
-            { cause },
-          );
-        }
-      }).catch((cause: unknown) => {
-        throw firmwareAdmissionFailure(
-          cause,
-          (primary) =>
-            new AnalysisOutputError(operation, "Report is not a regular file", {
-              cause: primary,
-            }),
+    return this.resources.run(() =>
+      withArtifactRegularFile(
+        path,
+        this.resources,
+        signal,
+        async ({ handle, initial }) => {
+          const bytes =
+            initial.size > reportBytes
+              ? undefined
+              : await readBoundedFileBytes(handle, reportBytes, {
+                  signal,
+                  expectedSize: initial.size,
+                  cancellationFailure: (reason) =>
+                    new ArtifactReaderFailure(
+                      "cancelled",
+                      "Artifact read cancelled",
+                      { cause: reason },
+                    ),
+                });
+          if (bytes === undefined)
+            throw firmwareReportFailure(
+              operation,
+              "oversized",
+              `Report exceeded ${String(reportBytes)} bytes`,
+            );
+          assertArtifactReadActive(signal);
+          if (bytes.length === 0)
+            throw firmwareReportFailure(operation, "empty", "Report is empty");
+          try {
+            const decoded = safeParseUtf8Json(bytes);
+            if (!decoded.ok) throw decoded.cause;
+            return decoded.value;
+          } catch (cause: unknown) {
+            throw firmwareReportFailure(
+              operation,
+              "invalid_json",
+              "Tool report is not valid complete JSON",
+              cause,
+            );
+          }
+        },
+      ).catch((cause: unknown) => {
+        throw mapArtifactFileFailure(cause, (primary) =>
+          primary instanceof NonRegularFileReadError
+            ? firmwareReportFailure(
+                operation,
+                "not_regular_file",
+                "Report is not a regular file",
+                primary,
+              )
+            : primary instanceof Error &&
+                "code" in primary &&
+                primary.code === "ENOENT"
+              ? firmwareReportFailure(
+                  operation,
+                  "missing",
+                  "Report was not created",
+                  primary,
+                )
+              : primary,
         );
       }),
     );
   }
 }
 
-/** Preserve admission semantics inside the same exact owner's physical outcome. */
-const firmwareAdmissionFailure = (
-  cause: unknown,
-  classify: (cause: NonRegularFileReadError) => Error,
-): unknown => {
-  return mapArtifactFileFailure(cause, (primary) =>
-    primary instanceof NonRegularFileReadError ? classify(primary) : primary,
-  );
-};
+type FirmwareReportState =
+  | "missing"
+  | "empty"
+  | "oversized"
+  | "invalid_json"
+  | "not_regular_file";
 
-const firmwareInputFailure = (operation: string, cause?: unknown) =>
-  new AnalysisInputError(operation, { cause }, [
+const firmwareReportFailure = (
+  operation: string,
+  state: FirmwareReportState,
+  reason: string,
+  cause?: unknown,
+) =>
+  new AnalysisOutputError(operation, reason, {
+    cause,
+    diagnostics: { report_state: state },
+  });
+
+const firmwareSourceAdmissionFailure = (
+  operation: string,
+  path: string,
+  cause: unknown,
+): unknown =>
+  mapArtifactFileFailure(cause, (primary) => {
+    if (primary instanceof NonRegularFileReadError)
+      return firmwareInputFailure(operation, primary);
+    if (
+      primary instanceof Error &&
+      "code" in primary &&
+      (primary.code === "EACCES" || primary.code === "EPERM")
+    )
+      return new AnalysisAccessDeniedError(operation, path, primary.code, {
+        cause: primary,
+      });
+    if (artifactSelectedPathErrno(primary) !== undefined)
+      return new AnalysisInputError(operation, { cause: primary }, [
+        {
+          path: ["path"],
+          reason: "invalid_value",
+          message: "Firmware source must resolve to an accessible regular file",
+        },
+      ]);
+    return primary;
+  });
+
+const firmwareInputFailure = (operation: string, cause?: unknown) => {
+  const message = `Firmware must be a nonempty regular file no larger than ${String(FIRMWARE_LIMITS.inputBytes)} bytes. Select a stable copy within this allowance. ${firmwareLimitRecovery(`The firmware input allowance is ${String(FIRMWARE_LIMITS.inputBytes)} bytes`)}`;
+  return new AnalysisInputError(operation, { cause, userMessage: message }, [
     {
       path: ["path"],
       reason: "out_of_range",
-      message: `Firmware must be a nonempty regular file no larger than ${FIRMWARE_LIMITS.inputBytes} bytes. Select a stable copy within this allowance.`,
+      message,
     },
   ]);
+};
 
-/** Inventory private output without following links, enforcing aggregate staging budgets. */
 export const inventoryFirmwareOutput = async (
   root: string,
   maxBytes: number,
   maxEntries: number,
+  fileSizeBytes: number,
   operation: string,
   signal?: AbortSignal,
+  deadline?: FirmwareDeadline,
 ): Promise<FirmwareEntry[]> => {
   const entries: FirmwareEntry[] = [];
   const pending = [root];
   let bytes = 0;
   let count = 0;
   while (pending.length > 0) {
-    throwIfFirmwareInventoryCancelled(signal, operation);
+    throwIfFirmwareInventoryCancelled(signal, operation, deadline);
     const directory = pending.pop();
     if (directory === undefined) break;
-    const directoryStat = await lstat(directory).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
-      throw cause;
-    });
+    const directoryStat = await lstatStagedEntry(directory);
     if (
       directoryStat === undefined ||
       !directoryStat.isDirectory() ||
       directoryStat.isSymbolicLink()
     )
       continue;
-    const handle = await opendir(directory).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
-      throw cause;
-    });
+    const handle = await openStagedDirectory(directory);
     if (handle === undefined) continue;
     const names: string[] = [];
     for await (const entry of handle) {
-      throwIfFirmwareInventoryCancelled(signal, operation);
+      throwIfFirmwareInventoryCancelled(signal, operation, deadline);
       count++;
       if (count > maxEntries)
+        throw firmwareStagingLimit(operation, "max_output_files", maxEntries);
+      const decoded = decodeDirectoryEntryName(entry.name);
+      if (decoded.kind === "unrepresentable")
         throw new AnalysisOutputError(
           operation,
-          `Staging entry budget exceeded (${maxEntries})`,
+          "Extracted filename cannot be represented losslessly as UTF-8",
+          {
+            diagnostics: {
+              directory: relative(root, directory),
+              raw_name_hex: decoded.rawHex,
+            },
+          },
         );
-      names.push(entry.name);
+      names.push(decoded.name);
     }
-    for (const name of names.sort()) {
-      const path = join(directory, name);
-      const stat = await lstat(path).catch((cause: unknown) => {
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          cause.code === "ENOENT"
-        )
-          return undefined;
-        throw cause;
-      });
-      if (stat === undefined) continue;
+    const sortedNames = names.sort();
+    const inspected = new Array<
+      | {
+          readonly path: string;
+          readonly stat: Stats;
+          readonly linkTarget:
+            | ReturnType<typeof observedSymlinkTarget>
+            | undefined;
+        }
+      | undefined
+    >(sortedNames.length);
+    let cursor = 0;
+    let firstFailure: unknown;
+    const inspectWorker = async (): Promise<void> => {
+      while (firstFailure === undefined) {
+        const index = cursor++;
+        const name = sortedNames[index];
+        if (name === undefined) return;
+        try {
+          throwIfFirmwareInventoryCancelled(signal, operation, deadline);
+          const path = join(directory, name);
+          const stat = await lstatStagedEntry(path);
+          if (stat === undefined) continue;
+          const linkTarget = stat.isSymbolicLink()
+            ? observedSymlinkTarget(
+                await readlink(path, { encoding: "buffer" }),
+              )
+            : undefined;
+          inspected[index] = { path, stat, linkTarget };
+        } catch (cause: unknown) {
+          firstFailure ??= cause;
+          return;
+        }
+      }
+    };
+    const workerCount = Math.min(16, sortedNames.length);
+    await Promise.allSettled(
+      Array.from({ length: workerCount }, () => inspectWorker()),
+    );
+    if (firstFailure !== undefined) throw firstFailure;
+
+    for (const item of inspected) {
+      if (item === undefined) continue;
+      const { path, stat, linkTarget } = item;
       if (stat.isDirectory()) {
         pending.push(path);
         continue;
       }
       if (stat.isFile()) bytes += stat.size;
       if (bytes > maxBytes)
-        throw new AnalysisOutputError(
-          operation,
-          `Staging byte budget exceeded (${maxBytes})`,
-        );
+        throw firmwareStagingLimit(operation, "max_output_bytes", maxBytes);
+      if (stat.isFile() && stat.size >= fileSizeBytes)
+        throw firmwareFileSizeLimitReached(operation, fileSizeBytes);
       entries.push({
         path,
         relativePath: relative(root, path).split(sep).join("/"),
@@ -327,7 +485,8 @@ export const inventoryFirmwareOutput = async (
           : stat.isFile()
             ? "file"
             : "special",
-        linkTarget: stat.isSymbolicLink() ? await readlink(path) : null,
+        linkTarget: linkTarget?.text ?? null,
+        ...(linkTarget === undefined ? {} : { linkTargetHex: linkTarget.hex }),
       });
     }
   }
@@ -336,7 +495,38 @@ export const inventoryFirmwareOutput = async (
   );
 };
 
-/** Bind producer paths to the selected input or private extraction tree. */
+export const firmwareStagingLimit = (
+  operation: string,
+  field: "max_output_files" | "max_output_bytes",
+  maximum: number,
+) =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    `Firmware staging exceeded ${field} (${maximum})`,
+    { [field]: maximum },
+    {
+      retryable: false,
+      limit: firmwareStagingBudgetLimit(field, maximum),
+    },
+  );
+
+export const firmwareFileSizeLimitReached = (
+  operation: string,
+  fileSizeBytes: number,
+) =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "file-size",
+    `A staged firmware file reached the ${String(fileSizeBytes)}-byte per-file limit and may be truncated`,
+    { file_size_bytes: fileSizeBytes },
+    {
+      retryable: false,
+      measuredExhaustion: true,
+      remediationAction: `${inheritedFileSizeRecovery(fileSizeBytes)} REA could not keep one byte of headroom above max_output_bytes and the report and diagnostic allowances, so a staged file that reaches the limit cannot be told apart from one the kernel cut short. analysis_timeout_ms does not raise it, and repeating the unchanged request fails the same way.`,
+    },
+  );
+
 export const firmwareLogicalPath = (
   path: string,
   inputPath: string,

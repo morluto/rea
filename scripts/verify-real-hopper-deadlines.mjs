@@ -1,34 +1,52 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { firstProcedureAddress } from "../dist/application/RealHopperAssertions.js";
+import { firstProcedureAddress } from "./lib/real-hopper-assertions.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
+import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
+import { AnalysisCleanupLease } from "../dist/resources/AnalysisCleanupLease.js";
 import { resolveHopperAnalysisProfile } from "../dist/hopper/HopperAnalysisProfile.js";
 import { HopperApplicationLauncher } from "../dist/hopper/BridgeLauncher.js";
 import { HopperClient } from "../dist/hopper/HopperClient.js";
-import { HOPPER_PROVIDER_IDENTITY } from "../dist/hopper/HopperProviderCapabilities.js";
+import { HOPPER_PROVIDER_IDENTITY } from "../dist/hopper/HopperProviderMetadata.js";
 import { loadRealHopperFixtureTargets } from "./lib/real-hopper-fixture.mjs";
 
-// These options belong to the native client, below the CLI/MCP tool surface.
-assert.equal(
-  process.platform,
-  "darwin",
-  "This lane requires native macOS Hopper",
-);
+assert.equal(platform(), "darwin", "This lane requires native macOS Hopper");
 const fixtures = await loadRealHopperFixtureTargets(
   process.env.REA_HOPPER_CONFORMANCE_MANIFEST_PATH ??
     "build/conformance/manifest.json",
 );
-const root = await realpath(
-  await mkdtemp(join(tmpdir(), "rea-hopper-deadlines-")),
-);
+const workspace = await VerifierFixture.open({
+  prefix: "rea-hopper-deadlines-",
+  private: false,
+});
+const root = workspace.path;
 const target = join(root, "deadline-fixture");
+const profileResources = new ArtifactResourceScope();
+const profileResourceScope = {
+  retain: (owner, resource) =>
+    profileResources.retain({
+      kind: "lease",
+      resource,
+      lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
+    }),
+  run: (operation) => profileResources.run(operation),
+};
 let client;
-let primaryFailure;
-try {
+workspace.releaseAfter(async () => {
+  if (client === undefined) return;
+  const closed = await client.close();
+  if (!closed.ok) throw closed.error;
+});
+workspace.releaseAfter(() => profileResources.close());
+const report = await withVerifierFixture(workspace, async () => {
   await copyFile(fixtures.primary.path, target);
   const parsed = await parseBinaryTarget(target);
   if (!parsed.ok) throw parsed.error;
@@ -39,6 +57,7 @@ try {
     launcherPath,
     loaderArgsOverride: [],
     provider: HOPPER_PROVIDER_IDENTITY,
+    resourceScope: profileResourceScope,
   });
   if (!resolved.ok) throw resolved.error;
   const profile = resolved.value.profile;
@@ -107,46 +126,47 @@ try {
     assert.equal(await call("comment", { address }), original);
     assert.equal(client.requestActivity(), null);
   }
+  const deadline = await verifyActiveDeadline(client, address);
+  return {
+    expiredNativeMutations: "not_applied",
+    delayedProgress: "deadline_enforced",
+    ...deadline,
+  };
+});
+console.log(JSON.stringify({ ...report, cleanShutdown: true }, null, 2));
+
+async function verifyActiveDeadline(client, address) {
   const active = await client.callTool(
     "analyze_function",
     { procedure: address },
     { timeoutMs: 1 },
   );
-  if (!active.ok) assert.equal(active.error._tag, "HopperTimeoutError");
-  const activityAfterDeadline = client.requestActivity();
-  await call("health");
+  const timeout = active.ok ? undefined : active.error;
+  if (timeout !== undefined) assert.equal(timeout._tag, "HopperTimeoutError");
+  const activity = client.requestActivity();
+  const notDispatched = timeout?.providerState === "not_started";
+  const retainedRequest =
+    timeout?.providerState === "busy" &&
+    timeout.operation === "analyze_function" &&
+    timeout.requestId !== undefined &&
+    activity?.requestId === timeout.requestId &&
+    activity.operation === timeout.operation &&
+    activity.callerState === "timed_out";
+  const health = await client.callToolIfReady("health");
+  assert.ok(health, "Cannot verify recovery on the existing Hopper bridge");
+  if (!health.ok) throw health.error;
   assert.equal(client.requestActivity(), null);
-  const closed = await client.close();
-  if (!closed.ok) throw closed.error;
-  console.log(
-    JSON.stringify(
-      {
-        expiredNativeMutations: "not_applied",
-        delayedProgress: "deadline_enforced",
-        activeAnalysis: active.ok
-          ? "completed_within_deadline"
-          : "caller_timed_out",
-        nativeWorkRetained: activityAfterDeadline !== null,
-        lateReplyRecovery: "passed",
-        cleanShutdown: true,
-      },
-      null,
-      2,
-    ),
-  );
-} catch (cause) {
-  primaryFailure = cause;
-  throw cause;
-} finally {
-  if (client !== undefined) {
-    const closed = await client.close();
-    if (!closed.ok)
-      throw primaryFailure === undefined
-        ? closed.error
-        : new AggregateError(
-            [primaryFailure, closed.error],
-            "Hopper verification and cleanup failed",
-          );
-  }
-  await rm(root, { recursive: true, force: true });
+  return {
+    activeAnalysis: active.ok
+      ? "completed_within_deadline"
+      : notDispatched
+        ? "not_dispatched"
+        : "caller_timed_out",
+    nativeWorkRetained: retainedRequest
+      ? true
+      : active.ok || notDispatched
+        ? false
+        : null,
+    lateReplyRecovery: retainedRequest ? "passed" : "not_observed",
+  };
 }

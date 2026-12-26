@@ -1,12 +1,19 @@
-import type { AnalysisOperation } from "../application/AnalysisProvider.js";
+import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
 import type {
   AnalysisError,
   AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  AnalysisArtifactChangedError,
+  type AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+  OwnerCancellation,
+} from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
+  NativeAotSnapshotIdentityError,
   NATIVE_AOT_MAX_REPORT_BYTES,
   NATIVE_AOT_MAX_SOURCE_BYTES,
   nativeAotSnapshotOverCapacity,
@@ -19,16 +26,12 @@ import {
 } from "../domain/native/nativeAotSnapshotObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  SharedStartupAttempt,
-  STARTUP_OWNER_CLOSED,
-} from "../process/SharedStartupAttempt.js";
+import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import type { GhidraClient, GhidraTargetSnapshot } from "./GhidraClient.js";
 import { GhidraSessionError } from "./GhidraSessionError.js";
 
 type Derivation = Result<NativeAotPeResult, GhidraSessionError>;
 
-/** Own one captured PE derivation; each caller owns only its wait and projection. */
 export class GhidraNativeAotSnapshotOwner {
   #base: string | undefined;
   #conflict: { imageBase: string; observations: JsonValue } | undefined;
@@ -41,6 +44,7 @@ export class GhidraNativeAotSnapshotOwner {
   constructor(
     private readonly input: {
       readonly targetSha256: string;
+      readonly targetPath: string;
       readonly readSnapshot: GhidraClient["readTargetSnapshot"] | undefined;
       readonly projectFailure: (
         operation: AnalysisOperation,
@@ -64,7 +68,11 @@ export class GhidraNativeAotSnapshotOwner {
       return err(this.#cancelled(operation, callerSignal.reason, observations));
     if (this.#closed)
       return err(
-        this.#cancelled(operation, STARTUP_OWNER_CLOSED, observations),
+        this.#cancelled(
+          operation,
+          OwnerCancellation.startupOwnerClosed,
+          observations,
+        ),
       );
     if (this.#conflict !== undefined)
       return err(this.#identityError(operation, imageBase, observations));
@@ -109,7 +117,7 @@ export class GhidraNativeAotSnapshotOwner {
               operation,
               callerSignal?.aborted
                 ? callerSignal.reason
-                : STARTUP_OWNER_CLOSED,
+                : OwnerCancellation.startupOwnerClosed,
               observations,
               this.#observation(cached),
             ),
@@ -134,9 +142,7 @@ export class GhidraNativeAotSnapshotOwner {
           ),
         );
       if (waited.status === "cancelled")
-        return err(
-          this.#cancelled(operation, callerSignal?.reason, observations),
-        );
+        return err(this.#cancelled(operation, waited.reason, observations));
       if (callerSignal?.aborted)
         return err(
           waited.value.ok
@@ -158,11 +164,8 @@ export class GhidraNativeAotSnapshotOwner {
     const attempt = this.#attempt ?? this.#start(normalized);
     const waited = await attempt.wait(callerSignal);
     if (waited.status === "cancelled")
-      return err(
-        this.#cancelled(operation, callerSignal?.reason, observations),
-      );
+      return err(this.#cancelled(operation, waited.reason, observations));
     const settled = waited.value;
-    // A completed physical failure or retained cleanup outranks a later abort.
     if (!settled.ok) {
       return err(
         this.#projectFailure(operation, settled.error, imageBase, observations),
@@ -177,7 +180,7 @@ export class GhidraNativeAotSnapshotOwner {
           callerSignal?.aborted
             ? callerSignal.reason
             : this.#closed
-              ? STARTUP_OWNER_CLOSED
+              ? OwnerCancellation.startupOwnerClosed
               : attempt.signal.reason,
           observations,
           this.#observation(settled.value),
@@ -198,6 +201,29 @@ export class GhidraNativeAotSnapshotOwner {
     imageBase: string,
     observations: JsonValue,
   ): AnalysisError {
+    if (failure.cause instanceof NativeAotSnapshotIdentityError) {
+      const mismatch = failure.cause;
+      const primary = new AnalysisArtifactChangedError(
+        operation,
+        this.input.targetPath,
+        mismatch.message,
+        {
+          cause: mismatch,
+          diagnostics: {
+            expected_sha256: mismatch.expectedSha256,
+            observed_sha256: mismatch.observedSha256,
+          },
+          partialObservation: failure.partialObservation,
+        },
+      );
+      return failure.cleanupFailure?.cleanupIncomplete
+        ? analysisErrorWithCleanupDependencies(
+            primary,
+            failure.cleanupFailure,
+            operation,
+          )
+        : primary;
+    }
     if (failure.kind !== "cancelled" || this.#conflict === undefined)
       return this.input.projectFailure(
         operation,
@@ -242,7 +268,7 @@ export class GhidraNativeAotSnapshotOwner {
     try {
       if (this.input.readSnapshot === undefined)
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "protocol",
             "The Ghidra client does not expose its immutable target snapshot for NativeAOT metadata inspection.",
           ),
@@ -256,7 +282,7 @@ export class GhidraNativeAotSnapshotOwner {
       const partialObservation = this.#observation();
       if (signal.aborted)
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "cancelled",
             "NativeAOT snapshot derivation stopped",
             {},
@@ -271,14 +297,11 @@ export class GhidraNativeAotSnapshotOwner {
         );
       const parsed =
         snapshot.value.kind === "over-capacity"
-          ? {
-              summary: nativeAotSnapshotOverCapacity(
-                this.input.targetSha256,
-                snapshot.value.sourceBytesAtLeast,
-                NATIVE_AOT_MAX_REPORT_BYTES,
-              ),
-              readTypeDetail: () => undefined,
-            }
+          ? nativeAotSnapshotOverCapacity(
+              this.input.targetSha256,
+              snapshot.value.sourceBytesAtLeast,
+              NATIVE_AOT_MAX_REPORT_BYTES,
+            )
           : parseNativeAotPe(
               snapshot.value.bytes,
               this.input.targetSha256,
@@ -289,7 +312,7 @@ export class GhidraNativeAotSnapshotOwner {
     } catch (cause: unknown) {
       const partialObservation = this.#observation();
       return err(
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "protocol",
           "NativeAOT metadata could not be derived from the captured target snapshot.",
           {},
@@ -333,9 +356,8 @@ export class GhidraNativeAotSnapshotOwner {
     reason: unknown,
     observations: JsonValue,
     partialObservation?: AnalysisPartialObservation,
-  ): AnalysisError {
-    return new AnalysisCancelledError(operation, {
-      cause: reason,
+  ): AnalysisCancelledError {
+    return cancelledBy(operation, carriedReason(reason), {
       diagnostics: { measured_observation: observations },
       partialObservation,
     });
@@ -364,11 +386,7 @@ export class GhidraNativeAotSnapshotOwner {
     });
     const cleanup = source?.cleanupFailure ?? this.cleanupFailure;
     return cleanup?.cleanupIncomplete
-      ? analysisErrorWithCleanupFailure(
-          primary,
-          cleanup,
-          operation,
-        ).bindCleanupDependencies([primary, cleanup])
+      ? analysisErrorWithCleanupDependencies(primary, cleanup, operation)
       : primary;
   }
 }

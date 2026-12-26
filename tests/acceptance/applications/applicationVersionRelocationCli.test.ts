@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { compareJavaScriptApplicationVersions } from "../../support/cli/javascriptApplication.js";
 
 cliTest(
   "retains exact factory bytes and relocation while exposing unresolved chunk alignment",
@@ -46,15 +46,10 @@ cliTest(
     expect(modules[0]).toHaveLength(2);
     expect(modules[1]).toHaveLength(2);
     const input = join(root, "comparison.json");
-    await writeFile(input, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", input, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, input, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
     expect(result.coverage.status).toBe("complete-within-inputs");
     const moduleItems = result.items.filter((item) =>
       modules[0]?.some((node) => node.node_id === item.left_node_id),
@@ -146,15 +141,10 @@ cliTest(
       ]),
     );
     const input = join(root, "compare.json");
-    await writeFile(input, JSON.stringify({ left, right }));
-    const run = await cli.run({
-      arguments: ["compare-application-versions", input, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, input, {
+      left,
+      right,
     });
-    expect(run.exitCode, run.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(run.json).normalized_result,
-    );
     const item = result.items.find((i) => i.left_node_id === main.node_id),
       target = result.items.find((i) => i.left_node_id === peer.node_id);
     expect(result.coverage.status).toBe("complete-within-inputs");

@@ -1,12 +1,7 @@
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 
-/**
- * Caller intent for JEB-backed inspection, independent of the engine build.
- *
- * JEB resolves paths on the host running the JEB client that serves MCP; REA
- * never launches the engine or opens the target itself.
- */
 export const jebInputSchemas = {
   inspect_jeb_client: z.strictObject({}),
   open_jeb_project: z.strictObject({
@@ -58,9 +53,7 @@ export const jebInputSchemas = {
   }),
 } as const;
 
-/** Supported JEB-backed operations. */
 export type JebOperation = keyof typeof jebInputSchemas;
-/** Validated JEB requests carry their selected operation. */
 export type JebRequest = {
   [Name in JebOperation]: {
     operation: Name;
@@ -68,7 +61,6 @@ export type JebRequest = {
   };
 }[JebOperation];
 
-/** Validate operation and input together so their types remain correlated. */
 export const jebRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_jeb_client"),
@@ -100,7 +92,6 @@ const unit = z.strictObject({
   unit_type: z.string(),
 });
 
-/** Portable JEB observations with explicit identity and coverage limitations. */
 export const jebResultSchemas = {
   inspect_jeb_client: z.strictObject({
     engine,
@@ -127,7 +118,7 @@ export const jebResultSchemas = {
     index: z.number().int().nonnegative(),
     count: z.number().int().positive(),
     units: z.array(unit),
-    coverage: z.enum(["complete", "partial"]),
+    coverage: knownCoverageStatusSchema,
   }),
   decompile_jeb_item: z.strictObject({
     engine,

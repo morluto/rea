@@ -1,7 +1,9 @@
 const base = 0x100000000n;
 
-/** Minimal inert Mach-O with one class instance method and protocol method. */
-export const objcRecordBudgetMacho = (owner: "class" | "protocol"): Buffer => {
+export const objcRecordBudgetMacho = (
+  owner: "class" | "protocol",
+  classMethodOffsets: readonly number[] = [0x700],
+): Buffer => {
   const bytes = Buffer.alloc(4096);
   const u32 = (offset: number, value: number) =>
     bytes.writeUInt32LE(value, offset);
@@ -38,7 +40,6 @@ export const objcRecordBudgetMacho = (owner: "class" | "protocol"): Buffer => {
   }
 
   pointer(0x180, 0x200);
-  // class_t: zero isa/superclass; class_ro_t is root, named and has one method.
   nullPointer(0x200);
   nullPointer(0x208);
   pointer(0x220, 0x300);
@@ -51,14 +52,16 @@ export const objcRecordBudgetMacho = (owner: "class" | "protocol"): Buffer => {
   nullPointer(0x340);
   bytes.write("FixtureClass\0", 0x900);
   u32(0x500, 24);
-  u32(0x504, 1);
-  pointer(0x508, 0x920);
-  pointer(0x510, 0x940);
-  pointer(0x518, 0x700);
+  u32(0x504, classMethodOffsets.length);
+  for (const [index, implementation] of classMethodOffsets.entries()) {
+    const entry = 0x508 + index * 24;
+    pointer(entry, 0x920);
+    pointer(entry + 8, 0x940);
+    pointer(entry + 16, implementation);
+  }
   bytes.write("classMethod\0", 0x920);
   bytes.write("v@:\0", 0x940);
 
-  // Protocol method lists use the same declaration boundary and budget.
   pointer(0x6c0, 0x740);
   pointer(0x748, 0x980);
   pointer(0x758, 0x800);
@@ -68,5 +71,12 @@ export const objcRecordBudgetMacho = (owner: "class" | "protocol"): Buffer => {
   pointer(0x808, 0x9a0);
   bytes.write("FixtureProtocol\0", 0x980);
   bytes.write("protocolMethod\0", 0x9a0);
+  return bytes;
+};
+
+export const objcAdoptedProtocolCountMacho = (count: bigint): Buffer => {
+  const bytes = objcRecordBudgetMacho("class");
+  bytes.writeBigUInt64LE(base + 0x6b8n, 0x328);
+  bytes.writeBigUInt64LE(count, 0x6b8);
   return bytes;
 };

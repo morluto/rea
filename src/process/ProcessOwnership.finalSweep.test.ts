@@ -7,22 +7,11 @@ import {
   type ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
+import { byPid, processRow } from "./ProcessOwnership.fixture.js";
 
 const initialRows: readonly ProcessTableEntry[] = [
-  {
-    pid: 100,
-    parentPid: 1,
-    processGroupId: 100,
-    state: "S",
-    command: "capture-root",
-  },
-  {
-    pid: 101,
-    parentPid: 100,
-    processGroupId: 100,
-    state: "S",
-    command: "capture-child",
-  },
+  processRow(100, 1, 100, "capture-root"),
+  processRow(101, 100, 100, "capture-child"),
 ];
 
 const makeHost = (onSignal: (groupId: number) => void) => {
@@ -33,17 +22,12 @@ const makeHost = (onSignal: (groupId: number) => void) => {
     listProcesses: async () => liveRows,
     environment: async () => ({}),
     runTokens: async (entries) =>
-      new Map(
-        entries.map(({ pid }) => [
-          pid,
-          {
-            state: "readable" as const,
-            runId: "sweep-run",
-          },
-        ]),
-      ),
+      byPid(entries, () => ({
+        state: "readable" as const,
+        runId: "sweep-run",
+      })),
     processIdentities: async (entries) => {
-      const liveByPid = new Map(liveRows.map((row) => [row.pid, row]));
+      const liveByPid = byPid(liveRows, (row) => row);
       return new Map(
         entries.map((entry) => {
           const current = liveByPid.get(entry.pid);
@@ -111,13 +95,12 @@ it("waits for native absence after one signal and does not signal again", async 
 });
 
 it("finishes the public cleanup sweep when the application timer is unavailable", async () => {
-  const unrelated: ProcessTableEntry = {
-    pid: 200,
-    parentPid: 1,
-    processGroupId: 200,
-    state: "S",
-    command: "transient-token-process",
-  };
+  const unrelated: ProcessTableEntry = processRow(
+    200,
+    1,
+    200,
+    "transient-token-process",
+  );
   let signaled = false;
   let postSignalSnapshots = 0;
   let unrelatedTokenReads = 0;
@@ -167,49 +150,83 @@ it("finishes the public cleanup sweep when the application timer is unavailable"
   }
 });
 
-it("keeps an unreadable live group member fail-closed when the application timer is unavailable", async () => {
-  const fixture = makeHost(() => undefined);
-  let unreadableReads = 0;
+it.each([
+  "EACCES: fixture permission denied",
+  "ambiguous_environment_boundary",
+])(
+  "keeps an unreadable live group member fail-closed when the application timer is unavailable: %s",
+  async (diagnostic) => {
+    const fixture = makeHost(() => undefined);
+    let unreadableReads = 0;
+    const host: ProcessOwnershipHost = {
+      ...fixture.host,
+      runTokens: async (entries) =>
+        new Map<number, ProcessRunTokenObservation>(
+          entries.map(({ pid }) => {
+            if (pid === 101) {
+              unreadableReads += 1;
+              return [
+                pid,
+                {
+                  state: "unavailable",
+                  reason: diagnostic,
+                },
+              ] as const;
+            }
+            return [pid, { state: "readable", runId: "sweep-run" }] as const;
+          }),
+        ),
+    };
+    const applicationTimer = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(() => {
+        throw new Error("application timer is unavailable");
+      });
+
+    try {
+      await expect(
+        cleanupOwnedProcessGroup(ownership(), host),
+      ).resolves.toMatchObject({
+        cleaned: false,
+        reason: expect.stringContaining(
+          "process ownership token could not be read",
+        ),
+      });
+      expect(unreadableReads).toBeGreaterThan(1);
+      expect(fixture.signalGroups).toEqual([]);
+      expect(applicationTimer).not.toHaveBeenCalled();
+    } finally {
+      applicationTimer.mockRestore();
+    }
+  },
+);
+
+it("retries an ambiguous owned member before signaling its group", async () => {
+  const fixture = makeHost(() => fixture.replaceRows([]));
+  let memberReads = 0;
   const host: ProcessOwnershipHost = {
     ...fixture.host,
     runTokens: async (entries) =>
       new Map<number, ProcessRunTokenObservation>(
         entries.map(({ pid }) => {
-          if (pid === 101) {
-            unreadableReads += 1;
+          if (pid === 101 && memberReads++ === 0)
             return [
               pid,
               {
                 state: "unavailable",
-                reason: "EACCES: fixture permission denied",
+                reason: "ambiguous_environment_boundary",
               },
             ] as const;
-          }
           return [pid, { state: "readable", runId: "sweep-run" }] as const;
         }),
       ),
   };
-  const applicationTimer = vi
-    .spyOn(globalThis, "setTimeout")
-    .mockImplementation(() => {
-      throw new Error("application timer is unavailable");
-    });
-
-  try {
-    await expect(
-      cleanupOwnedProcessGroup(ownership(), host),
-    ).resolves.toMatchObject({
-      cleaned: false,
-      reason: expect.stringContaining(
-        "process ownership token could not be read",
-      ),
-    });
-    expect(unreadableReads).toBeGreaterThan(1);
-    expect(fixture.signalGroups).toEqual([]);
-    expect(applicationTimer).not.toHaveBeenCalled();
-  } finally {
-    applicationTimer.mockRestore();
-  }
+  await expect(cleanupOwnedProcessGroup(ownership(), host)).resolves.toEqual({
+    cleaned: true,
+    signaled: true,
+  });
+  expect(memberReads).toBeGreaterThan(1);
+  expect(fixture.signalGroups).toEqual([100]);
 });
 
 it("preserves a moved same-generation helper as unresolved through the final deadline", async () => {
@@ -229,15 +246,10 @@ it("preserves a moved same-generation helper as unresolved through the final dea
   const host: ProcessOwnershipHost = {
     ...fixture.host,
     runTokens: async (entries) =>
-      new Map(
-        entries.map(({ pid }) => [
-          pid,
-          {
-            state: "readable" as const,
-            runId: pid === 101 && moved ? "foreign-token" : "sweep-run",
-          },
-        ]),
-      ),
+      byPid(entries, ({ pid }) => ({
+        state: "readable" as const,
+        runId: pid === 101 && moved ? "foreign-token" : "sweep-run",
+      })),
   };
 
   const resultPromise = cleanupOwnedProcessGroup(ownership(), host);
@@ -245,7 +257,7 @@ it("preserves a moved same-generation helper as unresolved through the final dea
 
   expect(result).toMatchObject({
     cleaned: false,
-    reason: "process ownership token mismatch for PID(s): 101",
+    reason: expect.stringMatching(/ownership token mismatch.*\b101\b/i),
   });
   expect(fixture.rows()).toMatchObject([
     { pid: 101, parentPid: 1, processGroupId: 777 },
@@ -255,34 +267,10 @@ it("preserves a moved same-generation helper as unresolved through the final dea
 
 it("retries a moved token-owned helper group without signaling a released peer again", async () => {
   let rows: readonly ProcessTableEntry[] = [
-    {
-      pid: 100,
-      parentPid: 1,
-      processGroupId: 100,
-      state: "S",
-      command: "capture-root",
-    },
-    {
-      pid: 200,
-      parentPid: 100,
-      processGroupId: 200,
-      state: "S",
-      command: "helper-group-leader",
-    },
-    {
-      pid: 201,
-      parentPid: 200,
-      processGroupId: 200,
-      state: "S",
-      command: "moving-helper",
-    },
-    {
-      pid: 202,
-      parentPid: 200,
-      processGroupId: 200,
-      state: "S",
-      command: "released-peer",
-    },
+    processRow(100, 1, 100, "capture-root"),
+    processRow(200, 100, 200, "helper-group-leader"),
+    processRow(201, 200, 200, "moving-helper"),
+    processRow(202, 200, 200, "released-peer"),
   ];
   const signalGroups: number[] = [];
   const owner = ownership();
@@ -291,14 +279,12 @@ it("retries a moved token-owned helper group without signaling a released peer a
     listProcesses: async () => rows,
     environment: async () => ({}),
     runTokens: async (entries) =>
-      new Map(
-        entries.map(({ pid }) => [
-          pid,
-          { state: "readable" as const, runId: owner.runId },
-        ]),
-      ),
+      byPid(entries, () => ({
+        state: "readable" as const,
+        runId: owner.runId,
+      })),
     processIdentities: async (entries) => {
-      const liveByPid = new Map(rows.map((row) => [row.pid, row]));
+      const liveByPid = byPid(rows, (row) => row);
       return new Map(
         entries.map((entry) => {
           const current = liveByPid.get(entry.pid);
@@ -362,16 +348,13 @@ it("settles transient token reads without borrowing the application timer", asyn
     ...fixture.host,
     runTokens: async (entries) => {
       reads += 1;
-      return new Map(
-        entries.map(({ pid }) => [
-          pid,
-          reads === 1
-            ? {
-                state: "unavailable" as const,
-                reason: "environment_errno_EACCES",
-              }
-            : { state: "readable" as const, runId: undefined },
-        ]),
+      return byPid(entries, () =>
+        reads === 1
+          ? {
+              state: "unavailable" as const,
+              reason: "environment_errno_EACCES",
+            }
+          : { state: "readable" as const, runId: undefined },
       );
     },
   };

@@ -5,105 +5,231 @@ import { expect } from "vitest";
 import { parse as parseYaml } from "yaml";
 
 import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
-import { analysisErrorProjectionSchema } from "../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
 
-// Exercise the real dispatcher and pinned formatter with an authored capacity
-// failure. No engine-sized document or native target execution is needed.
-const formatterFailure = `
-  if (fmt !== "json" && fmt !== "jsonl" &&
-      (value?.operation === "inspect_managed_artifact" ||
-       value?.data?.operation === "inspect_managed_artifact" ||
-       value?.code === "target_unavailable" ||
-       value?.error?.code === "target_unavailable")) {
-    process.stderr.write("REA_AUTHORED_FORMAT_CAPACITY\\n");
+const encoderFailure = (
+  readField: (path: readonly string[]) => string,
+  boundary = "",
+) => `
+  if (${readField(["operation"])} === "inspect_managed_artifact" ||
+      ${readField(["data", "operation"])} === "inspect_managed_artifact" ||
+      ${readField(["code"])} === "target_unavailable" ||
+      ${readField(["error", "code"])} === "target_unavailable") {
+    process.stderr.write("REA_AUTHORED_FORMAT_CAPACITY${boundary}\\n");
     throw new RangeError("Invalid string length");
   }
 `;
-const formatterCapacityHook = `data:text/javascript,${encodeURIComponent(`
+
+const toonEncoderFailure = (boundary: string) =>
+  encoderFailure((path) => ["input", ...path].join("?."), boundary);
+
+const encoders = [
+  {
+    file: "/@toon-format/toon/dist/index.mjs",
+    boundaries: [
+      {
+        signature: "function encode(input, options) {",
+        failure: toonEncoderFailure(":encode"),
+      },
+      {
+        signature: "function encodeLines(input, options) {",
+        failure: toonEncoderFailure(":encodeLines"),
+      },
+    ],
+  },
+  {
+    file: "/yaml/dist/doc/Document.js",
+    boundaries: [
+      {
+        signature: "toString(options = {}) {",
+        failure: encoderFailure(
+          (path) => `this.getIn(${JSON.stringify(path)})`,
+        ),
+      },
+    ],
+  },
+];
+const encoderCapacityHook = `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
+const encoders = ${JSON.stringify(encoders)};
 registerHooks({
   load(url, context, next) {
     const loaded = next(url, context);
-    if (!url.endsWith("/incur/dist/Formatter.js")) return loaded;
-    const source = String(loaded.source);
-    const signature = "export function format(value, fmt = 'toon') {";
-    if (!source.includes(signature)) throw new Error("Pinned formatter boundary changed");
-    return { ...loaded, source: source.replace(signature, signature + ${JSON.stringify(formatterFailure)}) };
+    const encoder = encoders.find(({ file }) => url.endsWith(file));
+    if (encoder === undefined) return loaded;
+    let source = String(loaded.source);
+    for (const boundary of encoder.boundaries) {
+      if (!source.includes(boundary.signature)) throw new Error("Pinned encoder boundary changed: " + encoder.file + " " + boundary.signature);
+      source = source.replace(boundary.signature, boundary.signature + boundary.failure);
+    }
+    return { ...loaded, source };
   },
 });
 `)}`;
 
-for (const scenario of [
-  { name: "default TOON", arguments: [], full: false },
-  { name: "human TOON", arguments: [], full: false },
-  { name: "full TOON", arguments: ["--full-output"], full: true },
-  { name: "TOON token count", arguments: ["--token-count"], full: false },
-  { name: "TOON token window", arguments: ["--token-limit", "3"], full: false },
+const markdownCapacityHook = `data:text/javascript,${encodeURIComponent(`
+globalThis.String = new Proxy(String, {
+  apply(target, receiver, args) {
+    if (["inspect_managed_artifact", "target_unavailable"].includes(args[0])) {
+      globalThis.String = target;
+      process.stderr.write("REA_AUTHORED_FORMAT_CAPACITY\\n");
+      throw new RangeError("Invalid string length");
+    }
+    return Reflect.apply(target, receiver, args);
+  },
+});
+`)}`;
+
+type FormattingScenario = {
+  readonly name: string;
+  readonly arguments: readonly string[];
+  readonly full: boolean;
+  readonly format?: "yaml" | "md";
+  readonly human?: boolean;
+  readonly toonEncoder?: "encode" | "encodeLines";
+};
+
+const scenarios: readonly FormattingScenario[] = [
+  {
+    name: "default TOON",
+    arguments: [],
+    full: false,
+    toonEncoder: "encodeLines",
+  },
+  {
+    name: "human TOON",
+    arguments: [],
+    full: false,
+    human: true,
+    toonEncoder: "encodeLines",
+  },
+  {
+    name: "full TOON",
+    arguments: ["--full-output"],
+    full: true,
+    toonEncoder: "encodeLines",
+  },
+  {
+    name: "TOON token count",
+    arguments: ["--token-count"],
+    full: false,
+    toonEncoder: "encode",
+  },
+  {
+    name: "TOON token window",
+    arguments: ["--token-limit", "3"],
+    full: false,
+    toonEncoder: "encode",
+  },
   {
     name: "full TOON token window",
     arguments: ["--full-output", "--token-limit", "3"],
     full: true,
+    toonEncoder: "encode",
   },
-  { name: "YAML", arguments: ["--format", "yaml"], full: false },
+  { name: "YAML", format: "yaml", arguments: [], full: false },
   {
     name: "full YAML",
-    arguments: ["--format", "yaml", "--full-output"],
+    format: "yaml",
+    arguments: ["--full-output"],
     full: true,
   },
-  { name: "Markdown", arguments: ["--format", "md"], full: false },
-] as const)
-  for (const outcome of ["success", "failure"] as const)
-    workspaceCliTest(
-      `${scenario.name} returns a typed formatting constraint after ${outcome}`,
-      async ({ processes, workspace }) => {
-        const target = resolve(workspace.root, "fixture.dll");
-        if (outcome === "success")
-          await writeFile(target, buildManagedPeFixture());
-        const result = await processes.run(
-          process.execPath,
-          [
-            "--import",
-            scenario.name === "human TOON"
-              ? `data:text/javascript,${encodeURIComponent('Object.defineProperty(process.stdout, "isTTY", { value: true });')}`
-              : "data:text/javascript,",
-            "--import",
-            formatterCapacityHook,
-            resolve("scripts/rea.mjs"),
-            "inspect-managed-artifact",
-            target,
-            ...scenario.arguments,
-          ],
-          { cwd: workspace.root, env: { PATH: process.env.PATH ?? "" } },
+  { name: "Markdown", format: "md", arguments: [], full: false },
+  {
+    name: "full Markdown",
+    format: "md",
+    arguments: ["--full-output"],
+    full: true,
+  },
+  {
+    name: "Markdown token window",
+    format: "md",
+    arguments: ["--token-limit", "3"],
+    full: false,
+  },
+];
+
+const realProcessCases = [
+  ["default TOON", "success"],
+  ["default TOON", "failure"],
+  ["human TOON", "success"],
+  ["full TOON", "failure"],
+  ["TOON token count", "success"],
+  ["TOON token window", "failure"],
+  ["YAML", "failure"],
+  ["full YAML", "success"],
+  ["Markdown", "success"],
+  ["full Markdown", "failure"],
+  ["Markdown token window", "success"],
+] as const;
+
+for (const [name, outcome] of realProcessCases) {
+  const scenario = scenarios.find((candidate) => candidate.name === name);
+  if (scenario === undefined) throw new Error(`Unknown scenario ${name}`);
+  workspaceCliTest(
+    `${scenario.name} returns a typed formatting constraint after ${outcome}`,
+    async ({ processes, workspace }) => {
+      const target = resolve(workspace.root, "fixture.dll");
+      if (outcome === "success")
+        await writeFile(target, buildManagedPeFixture());
+      const result = await processes.run(
+        process.execPath,
+        [
+          "--import",
+          scenario.human
+            ? `data:text/javascript,${encodeURIComponent('Object.defineProperty(process.stdout, "isTTY", { value: true });')}`
+            : "data:text/javascript,",
+          "--import",
+          scenario.format === "md" ? markdownCapacityHook : encoderCapacityHook,
+          resolve("scripts/rea.mjs"),
+          "inspect-managed-artifact",
+          target,
+          ...(scenario.format ? ["--format", scenario.format] : []),
+          ...scenario.arguments,
+        ],
+        { cwd: workspace.root, env: { PATH: process.env.PATH ?? "" } },
+      );
+      expect(result.exitCode, result.stderr).toBe(1);
+      expect(result.stderr.trim()).toBe(
+        `REA_AUTHORED_FORMAT_CAPACITY${scenario.toonEncoder === undefined ? "" : `:${scenario.toonEncoder}`}`,
+      );
+      expect(result.stdout).toContain("resource_constraint");
+      expect(result.stdout).toContain("--format json");
+      expect(result.stdout).toContain("formatted_characters");
+      expect(result.stdout).not.toContain("[truncated:");
+      expect(result.stdout).not.toContain("UNKNOWN");
+      if (outcome === "failure")
+        expect(result.stdout).toContain("target_unavailable");
+      if (scenario.format === "md" && scenario.full) {
+        expect(result.stdout).toMatch(/^## ok\n\nfalse$/m);
+        expect(result.stdout).toMatch(
+          /^## error\.code\n\nresource_constraint$/m,
         );
-        expect(result.exitCode, result.stderr).toBe(1);
-        expect(result.stderr.trim()).toBe("REA_AUTHORED_FORMAT_CAPACITY");
-        expect(result.stdout).toContain("resource_constraint");
-        expect(result.stdout).toContain("--format json");
-        expect(result.stdout).toContain("formatted_characters");
-        expect(result.stdout).not.toContain("[truncated:");
-        expect(result.stdout).not.toContain("UNKNOWN");
-        if (outcome === "failure")
-          expect(result.stdout).toContain("target_unavailable");
-        if (scenario.name.includes("YAML")) {
-          const document = parseYaml(result.stdout);
-          const error = scenario.full ? document.error : document;
-          expect(analysisErrorProjectionSchema.parse(error)).toMatchObject({
-            code: "resource_constraint",
-            retryable: false,
-            details: {
-              resource: "memory",
-              reported_limits: { formatted_characters: null },
-            },
+        expect(result.stdout).toMatch(
+          /^## meta\n\n(?:\|[^\n]*\|\n)*\| command +\| inspect-managed-artifact +\|$/m,
+        );
+      }
+      if (scenario.format === "yaml") {
+        const document = parseYaml(result.stdout);
+        const error = scenario.full ? document.error : document;
+        expect(analysisErrorProjectionSchema.parse(error)).toMatchObject({
+          code: "resource_constraint",
+          retryable: false,
+          details: {
+            resource: "memory",
+            reported_limits: { formatted_characters: null },
+          },
+        });
+        if (scenario.full)
+          expect(document).toMatchObject({
+            ok: false,
+            meta: { command: "inspect-managed-artifact" },
           });
-          if (scenario.full)
-            expect(document).toMatchObject({
-              ok: false,
-              meta: { command: "inspect-managed-artifact" },
-            });
-        }
-      },
-    );
+      }
+    },
+  );
+}
 
 workspaceCliTest.skipIf(process.platform === "win32")(
   "keeps the SIGPIPE outcome when the reader closes before formatting recovery",
@@ -112,7 +238,7 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       process.execPath,
       [
         "--import",
-        formatterCapacityHook,
+        encoderCapacityHook,
         resolve("scripts/rea.mjs"),
         "inspect-managed-artifact",
         workspace.path("missing.dll"),
@@ -131,7 +257,7 @@ workspaceCliTest.skipIf(process.platform === "win32")(
     );
     expect({ code, stderr }).toEqual({
       code: 141,
-      stderr: "REA_AUTHORED_FORMAT_CAPACITY\n",
+      stderr: "REA_AUTHORED_FORMAT_CAPACITY:encodeLines\n",
     });
   },
 );

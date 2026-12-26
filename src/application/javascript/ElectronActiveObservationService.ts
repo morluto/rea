@@ -1,72 +1,137 @@
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { dirname } from "node:path";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type {
   CanonicalElectronActiveObservationInput,
   ElectronActiveObservationPort,
-} from "./ElectronActiveObservationPort.js";
+} from "../../ports/javascript/ElectronActiveObservationPort.js";
 import {
+  AnalysisAccessDeniedError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
+  AnalysisOutputError,
   type AnalysisInputIssue,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
-import type { ElectronActiveObservationInput } from "../../domain/javascript/electronActiveObservation.js";
+import {
+  electronActiveObservationResultSchema,
+  type ElectronActiveObservationInput,
+} from "../../domain/javascript/electronActiveObservation.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { createElectronActiveEvidence } from "./ElectronActiveEvidence.js";
+import {
+  completeProviderEvidence,
+  parseProviderJsonReport,
+} from "../ProviderOperationExecution.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "capture_electron_scenario" as const;
 const PROVIDER_ID = "rea-playwright-electron-active";
 
-const resolveInputPath = async (
-  field: "executable_path" | "application_path" | "application_root",
+type ElectronPathField =
+  | "executable_path"
+  | "application_path"
+  | "application_root";
+
+type PathAdmissionFailure =
+  | {
+      readonly kind: "invalid";
+      readonly issue: AnalysisInputIssue;
+      readonly cause: unknown;
+    }
+  | { readonly kind: "denied"; readonly error: AnalysisAccessDeniedError };
+
+const hostAccessDenial = (
   selected: string,
-): Promise<
-  Result<
-    string,
-    { readonly issue: AnalysisInputIssue; readonly cause: unknown }
-  >
-> => {
+  cause: unknown,
+): PathAdmissionFailure | undefined => {
+  const code: unknown =
+    cause instanceof Error ? Reflect.get(cause, "code") : undefined;
+  return code === "EACCES" || code === "EPERM"
+    ? {
+        kind: "denied",
+        error: new AnalysisAccessDeniedError(OPERATION, selected, code, {
+          cause,
+        }),
+      }
+    : undefined;
+};
+
+const resolveInputPath = async (
+  field: ElectronPathField,
+  selected: string,
+): Promise<Result<string, PathAdmissionFailure>> => {
   try {
+    const metadata = await stat(selected);
+    if (field === "application_root" && !metadata.isDirectory()) {
+      const cause = new Error("not a directory");
+      return err({
+        kind: "invalid",
+        issue: {
+          path: [field],
+          reason: "invalid_value",
+          message: `application_root ${selected} is not a directory`,
+        },
+        cause,
+      });
+    }
     return ok(await realpath(selected));
   } catch (cause: unknown) {
-    return err({
-      issue: {
-        path: [field],
-        reason: "invalid_value",
-        message: `Cannot resolve ${field} ${selected}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    return err(
+      hostAccessDenial(selected, cause) ?? {
+        kind: "invalid",
+        issue: {
+          path: [field],
+          reason: "invalid_value",
+          message: `Cannot resolve ${field} ${selected}: ${errorMessage(cause)}`,
+        },
+        cause,
       },
-      cause,
-    });
+    );
   }
 };
 
-/** Resolve the executable and require a launchable regular file before any spawn. */
 const resolveExecutablePath = async (
   selected: string,
 ): ReturnType<typeof resolveInputPath> => {
   const resolved = await resolveInputPath("executable_path", selected);
   if (!resolved.ok) return resolved;
+  let metadata: Stats;
   try {
-    if (!(await stat(resolved.value)).isFile())
-      throw new Error("not a regular file");
-    if (process.platform !== "win32")
-      await access(resolved.value, constants.X_OK);
-    return resolved;
+    metadata = await stat(resolved.value);
   } catch (cause: unknown) {
-    return err({
-      issue: {
-        path: ["executable_path"],
-        reason: "invalid_value",
-        message: `executable_path ${selected} is not an executable file: ${cause instanceof Error ? cause.message : String(cause)}`,
-      },
-      cause,
-    });
+    return err(
+      hostAccessDenial(selected, cause) ?? notExecutable(selected, cause),
+    );
   }
+  if (!metadata.isFile())
+    return err(notExecutable(selected, new Error("not a regular file")));
+  if (HOST_PLATFORM.platform !== "win32")
+    try {
+      await access(resolved.value, constants.X_OK);
+    } catch (cause: unknown) {
+      return err(notExecutable(selected, cause));
+    }
+  return resolved;
 };
+
+const notExecutable = (
+  selected: string,
+  cause: unknown,
+): PathAdmissionFailure => ({
+  kind: "invalid",
+  issue: {
+    path: ["executable_path"],
+    reason: "invalid_value",
+    message: `executable_path ${selected} is not an executable file: ${errorMessage(cause)}`,
+  },
+  cause,
+});
 
 const canonicalizeInput = async (
   input: ElectronActiveObservationInput,
@@ -82,16 +147,23 @@ const canonicalizeInput = async (
     const failures = [executable, application, root].flatMap((result) =>
       result.ok ? [] : [result.error],
     );
+    const issues = failures.flatMap((failure) =>
+      failure.kind === "invalid" ? [failure.issue] : [],
+    );
+    const denial = failures.find((failure) => failure.kind === "denied");
+    if (issues.length === 0 && denial !== undefined) return err(denial.error);
     return err(
       new AnalysisInputError(
         OPERATION,
         {
           cause: new AggregateError(
-            failures.map(({ cause }) => cause),
+            failures.map((failure) =>
+              failure.kind === "invalid" ? failure.cause : failure.error,
+            ),
             "Electron paths could not be resolved",
           ),
         },
-        failures.map(({ issue }) => issue),
+        issues,
       ),
     );
   }
@@ -103,14 +175,17 @@ const canonicalizeInput = async (
   });
 };
 
-/** Canonicalize request paths and execute one provider-owned Electron run. */
 export const captureElectronScenario = async (
   provider: ElectronActiveObservationPort | undefined,
   input: ElectronActiveObservationInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
+  if (options.signal?.aborted)
+    return err(cancelledBy(OPERATION, options.signal));
   const canonical = await canonicalizeInput(input);
   if (!canonical.ok) return canonical;
+  if (options.signal?.aborted)
+    return err(cancelledBy(OPERATION, options.signal));
   if (provider === undefined)
     return err(
       new AnalysisCapabilityUnavailableError(
@@ -120,14 +195,35 @@ export const captureElectronScenario = async (
       ),
     );
   const captured = await provider.capture(canonical.value, options);
-  return captured.ok
-    ? {
-        ok: true,
-        value: createElectronActiveEvidence(
-          canonical.value,
-          captured.value,
-          provider.identity(),
-        ),
-      }
-    : captured;
+  if (!captured.ok) return captured;
+  const report = parseProviderJsonReport(
+    OPERATION,
+    captured.value,
+    electronActiveObservationResultSchema,
+    "Electron provider returned non-JSON active capture data.",
+    "Electron provider returned a malformed active capture.",
+  );
+  if (!report.ok) return report;
+  if (
+    report.value.facts.application.executable_path !==
+      canonical.value.executable_path ||
+    report.value.facts.application.application_path !==
+      canonical.value.application_path
+  )
+    return err(
+      new AnalysisOutputError(
+        OPERATION,
+        "Electron provider changed the selected executable or application.",
+        { partialObservation: report.value.facts },
+      ),
+    );
+  return completeProviderEvidence(
+    createElectronActiveEvidence(
+      input,
+      report.value.facts,
+      provider.identity(),
+      canonical.value,
+    ),
+    options.signal,
+  );
 };

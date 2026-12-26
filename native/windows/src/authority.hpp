@@ -7,11 +7,14 @@
 #include <bcrypt.h>
 #include <node_api.h>
 
+#include "handle_close.hpp"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -19,8 +22,6 @@
 
 namespace rea {
 
-// Translate ordinary DOS drive separators without resolving components or
-// changing extended, device, UNC, relative, or drive-relative namespaces.
 inline std::wstring ordinaryDriveSeparators(std::wstring path) {
   if (path.size() >= 3 && path[1] == L':' &&
       ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) &&
@@ -36,7 +37,6 @@ struct Failure : std::runtime_error {
   std::string cleanupConstraint;
   DWORD cleanupWin32 = ERROR_SUCCESS;
   std::wstring cleanupPath;
-  // Affirmative proof for a failed runtime-parent admission; omission is unknown.
   bool runtimeDirectoryUnallocated = false;
   Failure(std::string constraint, std::wstring path = L"", DWORD code = GetLastError())
       : std::runtime_error(constraint), win32(code), path(std::move(path)),
@@ -54,23 +54,124 @@ inline void require(bool condition, const char* constraint, const std::wstring& 
 }
 
 class Handle {
-  HANDLE value_ = INVALID_HANDLE_VALUE;
-public:
-  Handle() = default;
-  explicit Handle(HANDLE value) : value_(value) {}
-  ~Handle() { reset(); }
+  OwnedHandle<HANDLE> owned_;
+
+ public:
+  Handle() noexcept : owned_(INVALID_HANDLE_VALUE) {}
+  explicit Handle(HANDLE value) noexcept : owned_(INVALID_HANDLE_VALUE) { adopt(value, false); }
+  ~Handle() noexcept;
   Handle(const Handle&) = delete;
   Handle& operator=(const Handle&) = delete;
-  Handle(Handle&& other) noexcept : value_(other.release()) {}
-  Handle& operator=(Handle&& other) noexcept { reset(other.release()); return *this; }
-  HANDLE get() const { return value_; }
-  bool valid() const { return value_ != INVALID_HANDLE_VALUE && value_ != nullptr; }
-  HANDLE release() { return std::exchange(value_, INVALID_HANDLE_VALUE); }
-  void reset(HANDLE next = INVALID_HANDLE_VALUE) {
-    if (valid()) CloseHandle(value_);
-    value_ = next;
-  }
+  Handle(Handle&& other) noexcept : owned_(std::move(other.owned_)) {}
+  Handle& operator=(Handle&& other) noexcept;
+  HANDLE get() const noexcept { return owned_.get(); }
+  bool valid() const noexcept { return owned_.valid(); }
+  bool fullyReleased() const noexcept { return owned_.fullyReleased(); }
+  bool closeBlocked() const noexcept { return owned_.closeBlocked(); }
+  void adopt(HANDLE value, bool blockClose) noexcept;
+  HandleCloseDecision release() noexcept;
+  void reset(HANDLE next = INVALID_HANDLE_VALUE) noexcept;
 };
+
+struct RetainedNativeHandle {
+  HANDLE value;
+  bool blockClose;
+};
+
+struct RetainedNativeHandles {
+  std::mutex mutex;
+  std::vector<RetainedNativeHandle> handles;
+};
+
+inline RetainedNativeHandles& retainedNativeHandles() {
+  static auto* const retained = new RetainedNativeHandles();
+  return *retained;
+}
+
+inline HANDLE normalizedNativeHandle(HANDLE value) noexcept {
+  return value == nullptr ? INVALID_HANDLE_VALUE : value;
+}
+
+inline CloseAttempt closeNativeHandle(HANDLE value) noexcept {
+  if (CloseHandle(value) != FALSE) return {true, 0};
+  return {false, GetLastError()};
+}
+
+inline LivenessProbe probeNativeHandle(HANDLE value) noexcept {
+  DWORD flags = 0;
+  if (GetHandleInformation(value, &flags) != FALSE) return {HandleLiveness::Open, 0};
+  const DWORD error = GetLastError();
+  if (error == ERROR_INVALID_HANDLE) return {HandleLiveness::NotInTable, error};
+  return {HandleLiveness::Unavailable, error};
+}
+
+inline void retainNativeHandle(HANDLE value, bool blockClose) noexcept {
+  value = normalizedNativeHandle(value);
+  if (value == INVALID_HANDLE_VALUE) return;
+  try {
+    auto& retained = retainedNativeHandles();
+    const std::lock_guard<std::mutex> lock(retained.mutex);
+    retained.handles.push_back(RetainedNativeHandle{value, blockClose});
+  } catch (...) {
+  }
+}
+
+inline void Handle::adopt(HANDLE value, bool blockClose) noexcept {
+  value = normalizedNativeHandle(value);
+  if (value == INVALID_HANDLE_VALUE) return;
+  if (!owned_.park(value, blockClose)) retainNativeHandle(value, blockClose);
+}
+
+inline HandleCloseDecision Handle::release() noexcept {
+  return owned_.release(&closeNativeHandle, &probeNativeHandle);
+}
+
+inline void Handle::reset(HANDLE next) noexcept {
+  owned_.reset(normalizedNativeHandle(next), &closeNativeHandle, &probeNativeHandle,
+               &retainNativeHandle);
+}
+
+inline Handle::~Handle() noexcept {
+  owned_.abandon(&closeNativeHandle, &probeNativeHandle, &retainNativeHandle);
+}
+
+inline Handle& Handle::operator=(Handle&& other) noexcept {
+  if (this == &other) return *this;
+  const auto incoming = other.owned_.take();
+  owned_.release(&closeNativeHandle, &probeNativeHandle);
+  const auto keep = [&](HANDLE value, bool blockClose) noexcept {
+    if (value == INVALID_HANDLE_VALUE || value == nullptr) return;
+    if (!owned_.park(value, blockClose)) retainNativeHandle(value, blockClose);
+  };
+  keep(incoming.value, incoming.blockValue);
+  keep(incoming.extra, incoming.blockExtra);
+  return *this;
+}
+
+inline void requireReleased(Handle& handle, const char* constraint,
+                            const std::wstring& path = L"") {
+  const HandleCloseDecision decision = handle.release();
+  if (handle.fullyReleased()) return;
+  const DWORD code = decision.closeError != 0       ? decision.closeError
+                     : decision.evidenceError != 0 ? decision.evidenceError
+                                                   : ERROR_GEN_FAILURE;
+  throw Failure(constraint, path, code);
+}
+
+inline void retryRetainedNativeHandles() noexcept {
+  std::vector<RetainedNativeHandle> pending;
+  try {
+    auto& retained = retainedNativeHandles();
+    const std::lock_guard<std::mutex> lock(retained.mutex);
+    pending.swap(retained.handles);
+  } catch (...) {
+    return;
+  }
+  for (const RetainedNativeHandle& item : pending) {
+    Handle handle;
+    handle.adopt(item.value, item.blockClose);
+  }
+}
 
 enum class Kind { File, Runtime, Process };
 struct Resource {
@@ -82,29 +183,27 @@ struct Resource {
 struct File : Resource {
   std::wstring requestedPath;
   std::wstring path;
+  std::wstring filesystem;
   std::vector<Handle> handles;
   explicit File(std::wstring path) : Resource(Kind::File), requestedPath(path), path(std::move(path)) {}
   HANDLE get() const { return handles.back().get(); }
 };
 struct Runtime : Resource {
   std::wstring path;
+  std::wstring filesystem;
   std::vector<Handle> parents;
   Handle directory;
   std::vector<Handle> immutableFiles;
+  std::vector<Handle> unreleased;
   bool closing = false;
-  // Main-thread admission is single-flight; only the accepted copy owns the
-  // atomic cancellation flag consumed by its async worker. ERROR_BUSY rejects
-  // another copy before it can reset that flag or replace pending ownership.
+  bool treeReleased = false;
   bool snapshotPending = false;
   std::atomic_bool snapshotCancelled{false};
   Runtime() : Resource(Kind::Runtime) {}
 };
-// A failed, not-yet-published runtime remains owned by its N-API environment
-// until a later admission or environment teardown can retry cleanup by handle.
 struct RuntimeContext { std::unique_ptr<Runtime> pending; };
 struct Process : Resource {
   Handle job, process, stdoutRead, stderrRead, stdinWrite;
-  // Present only for a job with a commit limit; receives the job's notifications.
   Handle notifications;
   ULONGLONG memoryLimit = 0;
   bool memoryLimitReached = false;
@@ -115,6 +214,8 @@ struct Process : Resource {
 
 void check(napi_status status);
 napi_value failureValue(napi_env env, const Failure& failure);
+bool exceptionPending(napi_env env) noexcept;
+void deliverFailure(napi_env env, napi_deferred deferred, const Failure& failure) noexcept;
 napi_value object(napi_env env);
 napi_value string(napi_env env, const std::string& value);
 napi_value string(napi_env env, const std::wstring& value);
@@ -132,9 +233,11 @@ Resource& resource(napi_env env, napi_value value, Kind kind);
 std::unique_ptr<File> openFile(const std::wstring& path, DWORD access = GENERIC_READ,
                              bool directory = false,
                              DWORD finalSharing = FILE_SHARE_READ);
-napi_value identity(napi_env env, HANDLE handle, const std::wstring& path);
+napi_value identity(napi_env env, HANDLE handle, const std::wstring& path,
+                    const std::wstring& filesystem);
 void createRuntime(const std::wstring& parent, const std::wstring& prefix,
                    std::unique_ptr<Runtime>& owner);
+void verifyRuntimeFileWrite(Runtime& root);
 void cleanupFailedRuntime(std::unique_ptr<Runtime>& owner, Failure& primary);
 void closeRuntime(Runtime& runtime);
 napi_value filesystemCall(napi_env env, const std::wstring& operation,
@@ -144,6 +247,11 @@ std::unique_ptr<Process> spawnProcess(const std::wstring& command, const std::ws
                                     bool protocolStdin = false, ULONGLONG memoryLimit = 0);
 napi_value processCall(napi_env env, const std::wstring& operation,
                        const std::vector<napi_value>& args);
+napi_value processSampleCall(napi_env env, const std::wstring& operation,
+                             const std::vector<napi_value>& args);
+bool probeNativeUi() noexcept;
+napi_value uiCall(napi_env env, const std::wstring& operation,
+                  const std::vector<napi_value>& args);
 napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending);
 
-} // namespace rea
+}

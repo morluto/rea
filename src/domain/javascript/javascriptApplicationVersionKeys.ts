@@ -1,35 +1,32 @@
+import { stringOrNull as exactString } from "../stringOrNull.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
+import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
 } from "../unicodeCodePointOrder.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
+import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
+import { isRecord } from "../../kernel/isRecord.js";
+import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 
-/** One deterministic one-to-one match between two graph versions. */
-type ApplicationVersionPairMatch =
-  | {
-      readonly basis:
-        | "exact-node-identity"
-        | "exact-content-digest"
-        | "exact-module-source-digest";
-      readonly confidence: "exact";
-    }
-  | {
-      readonly basis: "source-map-identity";
-      readonly confidence: "high";
-    }
-  | {
-      readonly basis: "structural-fingerprint" | "semantic-key";
-      readonly confidence: "medium";
-    };
+type ApplicationVersionPairMatch<
+  Match = Extract<
+    ApplicationVersionComparisonItem["match"],
+    { status: "matched" }
+  >,
+> = {
+  readonly [K in keyof Match as Extract<K, "basis" | "confidence">]: Match[K];
+};
 
 export type ApplicationVersionNodePair = {
   readonly left: ApplicationNode;
   readonly right: ApplicationNode;
 } & ApplicationVersionPairMatch;
 
-/** Matched nodes plus ambiguity candidates that were never forced into pairs. */
 export interface ApplicationVersionMatchingProjection {
   readonly pairs: ApplicationVersionNodePair[];
   readonly unmatchedLeft: ApplicationNode[];
@@ -70,7 +67,6 @@ const matchTiers = (): readonly MatchTier[] => [
   },
 ];
 
-/** Apply ordered, unique-only matching tiers without fuzzy pairing. */
 export const matchJavaScriptApplicationVersions = (
   leftNodes: readonly ApplicationNode[],
   rightNodes: readonly ApplicationNode[],
@@ -85,8 +81,6 @@ export const matchJavaScriptApplicationVersions = (
   const remainingRight = sortedNodes(right.values());
   const leftCandidates = new Map<string, Set<string>>();
   const rightCandidates = new Map<string, Set<string>>();
-  // Later tiers can pair members of an ambiguous group. Expand only survivors,
-  // without pairing groups that became unique after those later matches.
   for (const group of ambiguousGroups) {
     const leftGroup = group.left.filter((node) => left.has(node.node_id));
     if (leftGroup.length === 0) continue;
@@ -122,8 +116,9 @@ interface TierContext {
 }
 
 const applyTier = (context: TierContext): void => {
-  const leftByKey = nodesByKey(context.left.values(), context.tier.key);
-  const rightByKey = nodesByKey(context.right.values(), context.tier.key);
+  const { key: keyFor, match } = context.tier;
+  const leftByKey = groupByNonNullKey(context.left.values(), keyFor);
+  const rightByKey = groupByNonNullKey(context.right.values(), keyFor);
   for (const key of [...leftByKey.keys()].sort(compareUnicodeCodePoints)) {
     const leftGroup = leftByKey.get(key) ?? [];
     const rightGroup = rightByKey.get(key);
@@ -138,26 +133,11 @@ const applyTier = (context: TierContext): void => {
     context.pairs.push({
       left: leftNode,
       right: rightNode,
-      ...context.tier.match,
+      ...match,
     });
     context.left.delete(leftNode.node_id);
     context.right.delete(rightNode.node_id);
   }
-};
-
-const nodesByKey = (
-  nodes: Iterable<ApplicationNode>,
-  keyFor: (node: ApplicationNode) => string | null,
-): Map<string, ApplicationNode[]> => {
-  const output = new Map<string, ApplicationNode[]>();
-  for (const node of nodes) {
-    const key = keyFor(node);
-    if (key === null) continue;
-    const group = output.get(key);
-    if (group === undefined) output.set(key, [node]);
-    else group.push(node);
-  }
-  return output;
 };
 
 const recordCandidates = (
@@ -200,6 +180,15 @@ const contentDigestKey = (node: ApplicationNode): string | null =>
 
 const moduleSourceDigestKey = (node: ApplicationNode): string | null => {
   if (node.kind !== "javascript-module") return null;
+  if (
+    node.identity.strategy === "artifact-local-key" &&
+    node.identity.namespace === "module-export"
+  ) {
+    const name = uniqueStringProperty(node, "exported_name");
+    return name === null
+      ? null
+      : `module-export\0${node.identity.artifact_sha256}\0${name}`;
+  }
   const value = uniqueStringProperty(node, "source_sha256");
   return value === null ? null : `module-source\0${node.kind}\0${value}`;
 };
@@ -237,45 +226,36 @@ const semanticKey = (node: ApplicationNode): string | null => {
   return value === null ? null : `semantic\0${node.kind}\0${value}`;
 };
 
+const LITERAL_NAME_PROPERTIES: Partial<
+  Record<ApplicationNode["kind"], string>
+> = { "ipc-channel": "channel", "url-scheme": "scheme" };
+
 const semanticValue = (
   node: ApplicationNode,
   properties: Readonly<Record<string, JsonValue>>,
 ): string | null => {
-  if (node.kind === "endpoint") {
-    const kind = nonEmptyString(properties.endpoint_kind);
-    const value = exactString(properties.value);
-    return kind === null || value === null ? null : `${kind}\0${value}`;
-  }
+  if (node.kind === "endpoint")
+    return applicationEndpointCorrespondence(node).semanticKey;
   if (node.kind === "storage")
     return joined(
       properties.storage_kind,
       properties.name ?? properties.mechanism,
     );
-  if (node.kind === "ipc-channel")
-    return properties.resolution === "dynamic"
+  const literalKey = LITERAL_NAME_PROPERTIES[node.kind];
+  if (literalKey !== undefined)
+    return ["dynamic", "invalid-literal"].includes(
+      String(properties.resolution),
+    )
       ? null
-      : (exactString(properties.channel) ?? firstLabel(node));
+      : (exactString(properties[literalKey]) ?? firstLabel(node));
+  if (node.kind === "ipc-handler") return ipcHandlerKey(node);
   if (node.kind === "context-bridge-api")
     return (
       firstLabel(node) ??
       exactString(properties.api_key) ??
       nonEmptyString(properties.api_name)
     );
-  if (node.kind === "native-export")
-    return (
-      joined(
-        properties.specifier,
-        compositeKey([
-          stringList(properties.requested_members),
-          typeof properties.namespace_access === "boolean"
-            ? properties.namespace_access
-            : null,
-          typeof properties.dynamic_member_access === "boolean"
-            ? properties.dynamic_member_access
-            : null,
-        ]),
-      ) ?? firstLabel(node)
-    );
+  if (node.kind === "native-export") return nativeExportCorrespondenceKey(node);
   if (
     [
       "electron-main",
@@ -289,6 +269,29 @@ const semanticValue = (
   return canonicalPath(node) ?? nonEmptyString(properties.path);
 };
 
+const ipcHandlerKey = (node: ApplicationNode): string | null => {
+  const registrations = node.observations
+    .map(({ properties }) => properties)
+    .filter((properties) => "channel" in properties);
+  const [registration] = registrations;
+  if (
+    registration === undefined ||
+    registrations.some(({ channel }) => typeof channel !== "string")
+  )
+    return null;
+  return compositeKey([
+    registration.side,
+    registration.operation,
+    ipcReceiver(registration)?.kind ?? null,
+    registration.channel,
+  ]);
+};
+
+export const ipcReceiver = ({
+  receiver,
+}: Readonly<Record<string, JsonValue>>) =>
+  isRecord(receiver) ? receiver : null;
+
 const canonicalPath = (node: ApplicationNode): string | null =>
   node.identity.strategy === "canonical-path" ? node.identity.path : null;
 
@@ -298,7 +301,7 @@ const firstProperties = (node: ApplicationNode) =>
 const firstLabel = (node: ApplicationNode): string | null =>
   node.observations.find(({ label }) => label !== null)?.label ?? null;
 
-const uniqueStringProperty = (
+export const uniqueStringProperty = (
   node: ApplicationNode,
   name: string,
 ): string | null => {
@@ -320,18 +323,5 @@ const joined = (...values: readonly unknown[]): string | null => {
 const nonEmptyString = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
 
-/** A literal value such as `ipcMain.handle("")` keeps its exact empty text. */
-const exactString = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;
-
-const stringList = (value: unknown): string[] =>
-  Array.isArray(value)
-    ? value
-        .filter((item): item is string => typeof item === "string")
-        .sort(compareUnicodeCodePoints)
-    : [];
-
 const sortedNodes = (nodes: Iterable<ApplicationNode>): ApplicationNode[] =>
-  [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
+  sortByStringKey([...nodes], "node_id");

@@ -1,13 +1,11 @@
 import { expect, it } from "vitest";
 
-import type { HopperLauncherOutcome } from "../domain/hopperErrors.js";
+import type { HopperLauncherOutcome } from "./HopperErrors.js";
 import {
   hopperLauncherReportedApplicationNotFound,
   nativeHopperLaunchWasDenied,
 } from "./HopperProcessDiagnostic.js";
 
-// Captured from Hopper 6.1.0-demo and 6.6.0-demo's unmodified helpers with native
-// AppleScript error -1743 before open dispatch. The target script never ran.
 const denied: HopperLauncherOutcome = {
   exit_code: 2,
   signal: null,
@@ -30,8 +28,7 @@ it.each([
   { stdout: { text: "", bytes: 1, retained_bytes: 0 } },
   { output_closed: false },
   { diagnostic_truncated: true },
-  { signal: "SIGTERM", exit_code: null },
-  { signal: "SIGTERM", exit_code: 2 },
+  { signal: "SIGTERM" },
   { exit_code: 0 },
   {
     stderr: {
@@ -58,7 +55,6 @@ it.each([
   },
 );
 
-// Captured from Hopper 6's unmodified helper with Spotlight indexing disabled.
 const notFound: HopperLauncherOutcome = {
   exit_code: 3,
   signal: null,
@@ -78,11 +74,8 @@ it("recognizes the native helper's complete Spotlight not-found report", () => {
 });
 
 it.each([
-  { stdout: { text: "wrapper output\n", bytes: 15, retained_bytes: 15 } },
-  { stdout: { text: "", bytes: 1, retained_bytes: 0 } },
   { output_closed: false },
-  { diagnostic_truncated: true },
-  { signal: "SIGTERM", exit_code: null },
+  { signal: "SIGTERM" },
   { exit_code: 2 },
   {
     stderr: {

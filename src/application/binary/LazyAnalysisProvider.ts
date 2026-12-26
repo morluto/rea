@@ -1,6 +1,6 @@
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
 import { DeferredAnalysisClient } from "../../providers/DeferredAnalysisClient.js";
 import type {
   AnalysisClient,
@@ -8,14 +8,10 @@ import type {
   AnalysisProvider,
   CapabilityDescriptor,
   ProviderIdentity,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 
 type LoadAnalysisProvider = () => Promise<AnalysisProvider>;
 
-/**
- * Preserve synchronous provider discovery while loading implementation modules
- * only when a target-bound client first executes.
- */
 export class LazyAnalysisProvider implements AnalysisProvider {
   readonly #providerIdentity: ProviderIdentity;
   readonly #capabilityDescriptors: readonly CapabilityDescriptor[];
@@ -32,17 +28,14 @@ export class LazyAnalysisProvider implements AnalysisProvider {
     this.#loadProvider = options.load;
   }
 
-  /** Return source-declared provider identity without loading its implementation. */
   identity(): ProviderIdentity {
     return this.#providerIdentity;
   }
 
-  /** Return source-declared capability metadata without loading its implementation. */
   capabilities(): readonly CapabilityDescriptor[] {
     return this.#capabilityDescriptors;
   }
 
-  /** Create a client whose implementation is loaded on first execution. */
   createClient(
     target: BinaryTarget,
     profile?: AnalysisProfileCommitment,
@@ -50,10 +43,7 @@ export class LazyAnalysisProvider implements AnalysisProvider {
   ): AnalysisClient {
     return new DeferredAnalysisClient(async (signal) => {
       const provider = await this.#load();
-      if (signal.aborted)
-        throw new AnalysisCancelledError("create_analysis_client", {
-          cause: signal.reason,
-        });
+      if (signal.aborted) throw cancelledBy("create_analysis_client", signal);
       return provider.createClient(target, profile, context);
     }, this.#providerIdentity.id);
   }

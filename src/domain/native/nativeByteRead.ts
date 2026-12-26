@@ -1,6 +1,14 @@
 import { z } from "zod";
+import { MINIMUM_RESPONSE_BYTES } from "../analysisResourceLimits.js";
 
-/** Provider-owned bytes and exact coverage of one requested memory interval. */
+const READ_BYTES_ENVELOPE_RESERVE_BYTES = 64 * 1024;
+
+export const MAX_READ_BYTES_LENGTH = Math.floor(
+  (MINIMUM_RESPONSE_BYTES - READ_BYTES_ENVELOPE_RESERVE_BYTES) / 4,
+);
+
+export const READ_BYTES_CONTINUATION = `length is at most ${String(MAX_READ_BYTES_LENGTH)} bytes; read a longer range as consecutive calls, each starting at the previous address plus its returned_bytes.`;
+
 export const nativeByteReadSchema = z
   .object({
     address: z.string(),

@@ -1,30 +1,46 @@
-import { regularFileCancellation } from "../../filesystem/OwnedRegularFile.js";
-import { createHash } from "node:crypto";
-import { lstat, mkdir, opendir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { TextDecoder } from "node:util";
-import { normalizeArtifactPath } from "../../artifacts/ArtifactPaths.js";
 import {
+  artifactFileCancellationError,
+  ArtifactFileCancelled,
+  ArtifactFileCleanupFailure,
+  withArtifactRegularFile,
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+  normalizeArtifactPath,
+} from "../../resources/index.js";
+import { fileSnapshotPartialObservationSchema } from "../../domain/fileSnapshotObservation.js";
+import { OwnedDirectoryHandle } from "../../filesystem/OwnedDirectoryHandle.js";
+import { createHash } from "node:crypto";
+import {
+  lstat,
+  mkdir,
+  opendir,
+  realpath,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import {
+  AnalysisAccessDeniedError,
+  AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
+  cancelledBy,
+  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import {
   NonRegularFileReadError,
-  openRegularFile,
-  RegularFileAdmissionFailure,
+  sameRegularFileState,
 } from "../../filesystem/RegularFile.js";
-import { RECOVERY_LIMITS } from "./WakaruRelease.js";
+import { RECOVERY_LIMITS, wakaruFixedLimitRecovery } from "./WakaruRelease.js";
+import { isStrictUtf8 } from "../../domain/strictUtf8.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "recover_javascript_sources";
 
-/** Fingerprint exact selected or derived bytes. */
-export const recoveryDigest = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
-
-/** A file exceeded the byte bound its caller selected; the caller owns what that bound means. */
 class RecoveryFileSizeError extends AnalysisOutputError {
   constructor(
     reason: string,
@@ -34,25 +50,83 @@ class RecoveryFileSizeError extends AnalysisOutputError {
   }
 }
 
-/** Read a stable regular file without retaining bytes during engine fingerprinting. */
+export const isRecoveryFileSizeError = (
+  cause: unknown,
+  maximum?: number,
+): boolean =>
+  cause instanceof RecoveryFileSizeError &&
+  (maximum === undefined || cause.maximum === maximum);
+
 const scanRecoveryFile = async (
   path: string,
   maximum: number,
   consume: (chunk: Buffer) => void,
   signal?: AbortSignal,
+  resources?: ArtifactResourceScope,
 ) => {
-  // A FIFO without a writer must be rejected before it can block the open.
-  const handle = await openRegularFile(path, {
-    symlinks: "reject",
-    signal,
-  }).catch((cause: unknown) => {
-    // A descriptor whose close failed stays owned by its error, even when
-    // cancellation was also requested.
-    if (cause instanceof RegularFileAdmissionFailure) throw cause;
-    const cancellation = regularFileCancellation(cause);
-    if (cancellation !== undefined)
-      throw new AnalysisCancelledError(OPERATION, {
-        cause: cancellation.reason,
+  try {
+    return await withArtifactRegularFile(
+      path,
+      resources ?? new ArtifactResourceScope(),
+      signal,
+      async ({ handle, initial: before }) => {
+        const hash = createHash("sha256");
+        if (before.size > maximum)
+          throw new RecoveryFileSizeError(
+            `Expected a regular file no larger than ${String(maximum)} bytes: ${path}`,
+            maximum,
+          );
+        let bytes = 0;
+        for await (const raw of handle.createReadStream({ autoClose: false })) {
+          checkRecoveryCancellation(signal);
+          const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+          bytes += chunk.length;
+          if (bytes > maximum)
+            throw new RecoveryFileSizeError(
+              `File exceeds ${String(maximum)} bytes: ${path}`,
+              maximum,
+            );
+          hash.update(chunk);
+          consume(chunk);
+        }
+        const after = await handle.stat();
+        const current = await lstat(path);
+        if (
+          before.size !== bytes ||
+          [after, current].some((state) => !sameRegularFileState(before, state))
+        )
+          throw new AnalysisArtifactChangedError(
+            OPERATION,
+            path,
+            `File identity changed while reading: ${path}`,
+          );
+        return { sha256: hash.digest("hex"), bytes };
+      },
+    );
+  } catch (cause: unknown) {
+    if (cause instanceof ArtifactFileCleanupFailure) throw cause;
+    if (cause instanceof ArtifactFileCancelled)
+      throw cancelledBy(
+        OPERATION,
+        carriedReason(cause.fileCancellation.reason),
+        {
+          partialObservation: fileSnapshotPartialObservationSchema.parse(
+            Object.assign({}, cause.fileCancellation.outcome.value, {
+              kind: "file-snapshot-hash",
+              path,
+            }),
+          ),
+        },
+      );
+    if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
+      throw artifactFileCancellationError(OPERATION, cause);
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "EACCES" || cause.code === "EPERM")
+    )
+      throw new AnalysisAccessDeniedError(OPERATION, path, cause.code, {
+        cause,
       });
     if (cause instanceof NonRegularFileReadError)
       throw new AnalysisOutputError(
@@ -60,60 +134,21 @@ const scanRecoveryFile = async (
         `Expected a regular file no larger than ${String(maximum)} bytes: ${path}`,
       );
     throw cause;
-  });
-  const hash = createHash("sha256");
-  try {
-    const before = await handle.stat();
-    if (before.size > maximum)
-      throw new RecoveryFileSizeError(
-        `Expected a regular file no larger than ${String(maximum)} bytes: ${path}`,
-        maximum,
-      );
-    let bytes = 0;
-    for await (const raw of handle.createReadStream({ autoClose: false })) {
-      checkRecoveryCancellation(signal);
-      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-      bytes += chunk.length;
-      if (bytes > maximum)
-        throw new RecoveryFileSizeError(
-          `File exceeds ${String(maximum)} bytes: ${path}`,
-          maximum,
-        );
-      hash.update(chunk);
-      consume(chunk);
-    }
-    const after = await handle.stat();
-    const current = await lstat(path);
-    if (
-      before.dev !== current.dev ||
-      before.ino !== current.ino ||
-      before.size !== bytes ||
-      before.mtimeMs !== after.mtimeMs ||
-      before.ctimeMs !== after.ctimeMs ||
-      before.size !== after.size
-    )
-      throw new AnalysisOutputError(
-        OPERATION,
-        `File identity changed while reading: ${path}`,
-      );
-    return { sha256: hash.digest("hex"), bytes };
-  } finally {
-    await handle.close();
   }
 };
 
-/** Fingerprint a regular file incrementally with bounded memory. */
 export const fingerprintRecoveryFile = async (
   path: string,
   maximum: number,
   signal?: AbortSignal,
-) => scanRecoveryFile(path, maximum, () => {}, signal);
+  resources?: ArtifactResourceScope,
+) => scanRecoveryFile(path, maximum, () => {}, signal, resources);
 
-/** Read only a regular file through one handle with a bounded, stable identity. */
 export const readRecoveryFile = async (
   path: string,
   maximum: number,
   signal?: AbortSignal,
+  resources?: ArtifactResourceScope,
 ): Promise<Buffer> => {
   const chunks: Buffer[] = [];
   const result = await scanRecoveryFile(
@@ -121,6 +156,7 @@ export const readRecoveryFile = async (
     maximum,
     (chunk) => chunks.push(chunk),
     signal,
+    resources,
   );
   return Buffer.concat(chunks, result.bytes);
 };
@@ -133,26 +169,25 @@ export type RecoveryInputSnapshot = {
   bytes: number;
 };
 
-/** Snapshot one script within the remaining operation-wide input budget. */
 const snapshotRecoveryInput = async (
   path: string,
   snapshotPath: string,
   relativePath: string,
   maximum: number,
   signal?: AbortSignal,
+  resources?: ArtifactResourceScope,
 ): Promise<RecoveryInputSnapshot> => {
-  if (!isAbsolute(path))
-    throw recoveryInputFailure(
-      "path",
-      "Select an absolute JavaScript file path",
-    );
   let bytes: Buffer;
   try {
-    bytes = await readRecoveryFile(path, maximum, signal);
+    bytes = await readRecoveryFile(path, maximum, signal, resources);
   } catch (cause: unknown) {
-    if (cause instanceof AnalysisCancelledError) throw cause;
-    // The operation-wide input allowance is a deterministic byte budget, not
-    // a malformed argument; the same selection fails again unchanged.
+    if (
+      cause instanceof AnalysisCancelledError ||
+      cause instanceof AnalysisAccessDeniedError ||
+      cause instanceof AnalysisArtifactChangedError ||
+      cause instanceof ArtifactFileCleanupFailure
+    )
+      throw cause;
     if (cause instanceof RecoveryFileSizeError)
       throw new AnalysisResourceConstraintError(
         OPERATION,
@@ -165,20 +200,17 @@ const snapshotRecoveryInput = async (
         {
           cause,
           retryable: false,
-          remediationAction:
-            "Select JavaScript inputs whose combined size is within maximum_input_bytes. Do not truncate required source; retrying the unchanged selection will fail again.",
+          remediationAction: `Select JavaScript inputs whose combined size is within the ${String(RECOVERY_LIMITS.inputBytes)}-byte total input allowance (maximum_input_bytes). This release has no runtime override. Raising max_heap_mb does not raise it. Do not truncate required source; retrying the unchanged selection will fail again.`,
         },
       );
     throw recoveryInputFailure(
       "path",
-      `Cannot snapshot UTF-8 JavaScript input ${path}: ${recoveryFailureMessage(cause)}`,
+      `Cannot snapshot UTF-8 JavaScript input ${path}: ${errorMessage(cause)}`,
       cause,
     );
   }
-  try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch (cause: unknown) {
-    throw new AnalysisInputError(OPERATION, { cause }, [
+  if (!isStrictUtf8(bytes))
+    throw new AnalysisInputError(OPERATION, {}, [
       {
         path: ["path"],
         reason: "invalid_format",
@@ -186,28 +218,85 @@ const snapshotRecoveryInput = async (
         message: `JavaScript input is not valid UTF-8: ${path}`,
       },
     ]);
+  try {
+    await mkdir(dirname(snapshotPath), { recursive: true, mode: 0o700 });
+    await writeFile(snapshotPath, bytes, { flag: "wx", mode: 0o600 });
+  } catch (cause: unknown) {
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "EEXIST" || cause.code === "ENOTDIR")
+    )
+      throw recoveryInputFailure(
+        "additional_paths",
+        `Selected input ${path} collides with another selected input at ${relativePath} on this filesystem. Select each file once.`,
+        cause,
+      );
+    throw cause;
   }
-  await mkdir(dirname(snapshotPath), { recursive: true, mode: 0o700 });
-  await writeFile(snapshotPath, bytes, { flag: "wx", mode: 0o600 });
   return {
     path,
     snapshot_path: snapshotPath,
     relative_path: relativePath,
-    sha256: recoveryDigest(bytes),
+    sha256: sha256Hex(bytes),
     bytes: bytes.length,
   };
 };
 
-/** Preserve each selected file and its relative input layout without concatenation. */
+const recoveryInputLayoutPath = async (
+  path: string,
+  signal?: AbortSignal,
+): Promise<string> => {
+  try {
+    checkRecoveryCancellation(signal);
+    const parent = dirname(path);
+    if (!(await stat(parent)).isDirectory())
+      throw new NonRegularFileReadError(path, false);
+    const canonicalParent = await realpath(parent);
+    checkRecoveryCancellation(signal);
+    return join(canonicalParent, basename(path));
+  } catch (cause: unknown) {
+    if (cause instanceof AnalysisCancelledError) throw cause;
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "EACCES" || cause.code === "EPERM")
+    )
+      throw new AnalysisAccessDeniedError(OPERATION, path, cause.code, {
+        cause,
+      });
+    throw recoveryInputFailure(
+      "path",
+      `Cannot resolve selected JavaScript input parent ${path}: ${errorMessage(cause)}`,
+      cause,
+    );
+  }
+};
+
 export const snapshotRecoveryInputs = async (
   paths: readonly [string, ...string[]],
   directory: string,
   signal?: AbortSignal,
+  resources?: ArtifactResourceScope,
 ): Promise<readonly [RecoveryInputSnapshot, ...RecoveryInputSnapshot[]]> => {
-  let commonDirectory = dirname(resolve(paths[0]));
-  for (const path of paths) {
+  const selections: [
+    { readonly path: string; readonly layoutPath: string },
+    ...{ readonly path: string; readonly layoutPath: string }[],
+  ] = [
+    {
+      path: paths[0],
+      layoutPath: await recoveryInputLayoutPath(paths[0], signal),
+    },
+  ];
+  for (const path of paths.slice(1))
+    selections.push({
+      path,
+      layoutPath: await recoveryInputLayoutPath(path, signal),
+    });
+  let commonDirectory = dirname(selections[0].layoutPath);
+  for (const { layoutPath } of selections) {
     while (true) {
-      const fromCommon = relative(commonDirectory, resolve(path));
+      const fromCommon = relative(commonDirectory, layoutPath);
       if (
         fromCommon !== ".." &&
         !fromCommon.startsWith(`..${sep}`) &&
@@ -225,13 +314,12 @@ export const snapshotRecoveryInputs = async (
   }
   const snapshots: RecoveryInputSnapshot[] = [];
   let remaining = RECOVERY_LIMITS.inputBytes;
-  for (const path of paths) {
+  for (const { path, layoutPath } of selections) {
     const relativePath =
-      paths.length === 1
+      selections.length === 1
         ? "bundle.js"
-        : relative(commonDirectory, resolve(path)).split(sep).join("/");
+        : relative(commonDirectory, layoutPath).split(sep).join("/");
     try {
-      // Wakaru's multi-input public paths interpret backslashes as separators.
       if (relativePath.includes("\\"))
         throw new TypeError(
           "Wakaru cannot preserve literal backslashes in input paths",
@@ -243,7 +331,7 @@ export const snapshotRecoveryInputs = async (
     } catch (cause: unknown) {
       throw recoveryInputFailure(
         "path",
-        `Cannot preserve selected input path in published artifacts: ${path}: ${recoveryFailureMessage(cause)}`,
+        `Cannot preserve selected input path in published artifacts: ${path}: ${errorMessage(cause)}`,
         cause,
       );
     }
@@ -253,21 +341,21 @@ export const snapshotRecoveryInputs = async (
       relativePath,
       remaining,
       signal,
+      resources,
     );
     snapshots.push(snapshot);
     remaining -= snapshot.bytes;
   }
-  // The selected-input tuple guarantees a primary snapshot.
   const [primary, ...additional] = snapshots;
   if (primary === undefined)
     throw recoveryInputFailure("path", "Select a JavaScript input");
   return [primary, ...additional];
 };
 
-/** Inventory staging without following symlinks or publishing special files. */
 export const inventoryRecoveryFiles = async (
   root: string,
   signal?: AbortSignal,
+  resources: ArtifactResourceScope = new ArtifactResourceScope(),
 ): Promise<
   readonly { relativePath: string; path: string; bytes: number }[]
 > => {
@@ -282,21 +370,53 @@ export const inventoryRecoveryFiles = async (
         `Unsafe staging directory: ${directory}`,
       );
     const handle = await opendir(directory);
+    const owner = new OwnedDirectoryHandle(handle);
     const children: string[] = [];
+    let outcome:
+      | { readonly kind: "completed" }
+      | { readonly kind: "failed"; readonly cause: unknown };
     try {
-      for await (const entry of handle) {
+      for (;;) {
+        const entry = await handle.read();
+        if (entry === null) break;
         checkRecoveryCancellation(signal);
         entries++;
         if (entries > RECOVERY_LIMITS.outputEntries)
           throw new AnalysisOutputError(
             OPERATION,
             "Recovery staging exceeds the 10000-entry resource limit",
+            wakaruFixedLimitRecovery(
+              `Recovery staging exceeds the ${String(RECOVERY_LIMITS.outputEntries)}-entry resource limit`,
+            ),
           );
         children.push(entry.name);
       }
-    } finally {
-      await handle.close().catch(() => undefined);
+      outcome = { kind: "completed" };
+    } catch (cause: unknown) {
+      outcome = { kind: "failed", cause };
     }
+    const cleanup = await resources.release({
+      kind: "directory-handle",
+      handle: owner,
+      resource: directory,
+    });
+    if (cleanup.kind === "failed") {
+      const failure = resources.cleanupFailure(outcome, [cleanup]);
+      if (outcome.kind === "completed" && signal?.aborted === true)
+        throw new ArtifactReaderFailure(
+          "cancelled",
+          "Recovery inventory cancelled during directory close",
+          {
+            cause: failure,
+            cancellation: { reason: signal.reason },
+            cleanup: failure.cleanup,
+            cleanupLeases: failure.cleanupLeases,
+          },
+        );
+      throw failure;
+    }
+    if (outcome.kind === "failed") throw outcome.cause;
+    checkRecoveryCancellation(signal);
     for (const name of children) {
       checkRecoveryCancellation(signal);
       const relativePath = prefix === "" ? name : `${prefix}/${name}`;
@@ -314,6 +434,9 @@ export const inventoryRecoveryFiles = async (
           throw new AnalysisOutputError(
             OPERATION,
             "Recovery staging exceeds the 128 MiB resource limit",
+            wakaruFixedLimitRecovery(
+              `Recovery staging exceeds the ${String(RECOVERY_LIMITS.outputBytes)}-byte output allowance`,
+            ),
           );
         files.push({ relativePath, path, bytes: info.size });
       }
@@ -323,7 +446,6 @@ export const inventoryRecoveryFiles = async (
   return files;
 };
 
-/** Preserve actionable caller constraints in the ordinary error algebra. */
 export const recoveryInputFailure = (
   field: string,
   message: string,
@@ -333,21 +455,18 @@ export const recoveryInputFailure = (
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Convert one caught boundary cause into diagnostic text without masking its type. */
-export const recoveryFailureMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
-/** Cancellation remains distinct from malformed source or provider output. */
 export const checkRecoveryCancellation = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true) throw new AnalysisCancelledError(OPERATION);
+  if (signal?.aborted === true) throw cancelledBy(OPERATION, signal);
 };
 
-/** Keep both tool invocations within one operation's execution budget. */
 export const checkRecoveryDeadline = (
   deadline: number,
   signal?: AbortSignal,
 ): void => {
   checkRecoveryCancellation(signal);
   if (performance.now() >= deadline)
-    throw new AnalysisTimeoutError(OPERATION, RECOVERY_LIMITS.timeoutMs);
+    throw new AnalysisTimeoutError(OPERATION, RECOVERY_LIMITS.timeoutMs, {
+      userMessage: `JavaScript source recovery reached its ${String(RECOVERY_LIMITS.timeoutMs)} ms Wakaru adapter deadline. This is REA's fixed per-operation deadline, not the MCP client deadline.`,
+      remediationAction: `This release has no runtime override for the ${String(RECOVERY_LIMITS.timeoutMs)} ms Wakaru recovery deadline. Raising analysis_timeout_ms or max_heap_mb does not raise it. A smaller complete input may finish inside this deadline. An unchanged retry may hit this deadline again. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.`,
+    });
 };

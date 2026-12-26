@@ -1,17 +1,18 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { CdpCommandRejection } from "../../dist/browser/CdpCommandRejection.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { AnalysisCancelledError } from "../../dist/domain/analysisErrorCore.js";
-import { runScenarioCli } from "./browser-scenario-verifier.mjs";
 import { requireMcpEvidenceResult } from "./mcp-verifier-results.mjs";
-import { closeVerifierResources } from "./verifier-cleanup.mjs";
+import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
 const expected = {
   timezone: "Pacific/Honolulu",
@@ -45,46 +46,51 @@ const isNavigationTransitionRejection = (cause) =>
   cause.code === -32_000 &&
   cause.reportedMessage === "Inspected target navigated or closed";
 
-const environmentScenario = ({ endpoint, targetId, origin, values, run }) =>
-  browserScenarioSchema.parse({
-    browser: { mode: "connect", cdp_endpoint: endpoint, target_id: targetId },
-    start_url: {
-      url: `${origin}/scenario-environment${run === undefined ? "" : `?run=${run}`}`,
+const environmentScenarioInput = ({
+  endpoint,
+  targetId,
+  origin,
+  values,
+  run,
+}) => ({
+  browser: { mode: "connect", cdp_endpoint: endpoint, target_id: targetId },
+  start_url: {
+    url: `${origin}/scenario-environment${run === undefined ? "" : `?run=${run}`}`,
+  },
+  environment: {
+    locale: values.locale,
+    timezone: values.timezone,
+    viewport: {
+      width: values.width,
+      height: values.height,
+      device_scale_factor: values.dpr,
     },
-    environment: {
-      locale: values.locale,
-      timezone: values.timezone,
-      viewport: {
-        width: values.width,
-        height: values.height,
-        device_scale_factor: values.dpr,
-      },
-    },
-    actions:
-      run === undefined
-        ? [
-            {
-              step_id: "refresh",
-              action: "click",
-              locator: { kind: "css", selector: "#refresh-environment" },
-            },
-          ]
-        : [
-            {
-              step_id: `gate_${run}`,
-              action: "wait_for",
-              locator: { kind: "css", selector: `#release-${run}` },
-              state: "attached",
-              timeout_ms: 30_000,
-            },
-            {
-              step_id: `refresh_${run}`,
-              action: "click",
-              locator: { kind: "css", selector: "#refresh-environment" },
-            },
-          ],
-    capture: { after_each_step: ["dom"], at_end: ["dom"] },
-  });
+  },
+  actions:
+    run === undefined
+      ? [
+          {
+            step_id: "refresh",
+            action: "click",
+            locator: { kind: "css", selector: "#refresh-environment" },
+          },
+        ]
+      : [
+          {
+            step_id: `gate_${run}`,
+            action: "wait_for",
+            locator: { kind: "css", selector: `#release-${run}` },
+            state: "attached",
+            timeout_ms: 30_000,
+          },
+          {
+            step_id: `refresh_${run}`,
+            action: "click",
+            locator: { kind: "css", selector: "#refresh-environment" },
+          },
+        ],
+  capture: { after_each_step: ["dom"], at_end: ["dom"] },
+});
 
 const assertCapture = (capture, values = expected) => {
   assert.equal(capture.browser.cleanup, "disconnected-external");
@@ -115,8 +121,12 @@ const assertCallerLanguage = (capture, baseline) => {
   }
 };
 
-/** Verify actual attached-page emulation and restoration across scenario outcomes. */
-export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
+export async function verifyScenarioEnvironment(
+  endpoint,
+  targetId,
+  origin,
+  runScenarioCli,
+) {
   const languageExpression = `(async () => JSON.stringify({
     language: navigator.language, languages: [...navigator.languages],
     request_language: await (await fetch(
@@ -140,16 +150,59 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
     return JSON.parse(value.result.value);
   };
   const provider = createBrowserScenarioProvider(process.env);
-  let verificationError;
-  try {
+  let unselected;
+  let unselectedTarget;
+  return withVerifierCleanup(async () => {
+    // The fixture owns this extra page. A scenario selecting targetId must not
+    // initialize Playwright defaults on another caller-owned page.
+    const created = await connection.send("Target.createTarget", {
+      url: "about:blank",
+    });
+    unselectedTarget = created.targetId;
+    const pages = await (await fetch(`${endpoint}/json/list`)).json();
+    const other = pages.find(({ id }) => id === unselectedTarget);
+    assert.ok(other, "Owned unselected fixture page is missing");
+    unselected = await CdpConnection.connect(
+      other.webSocketDebuggerUrl,
+      "capture_browser_scenario",
+    );
+    const pageIds = pages
+      .filter(({ type }) => type === "page")
+      .map(({ id }) => id)
+      .sort();
+    await unselected.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "dark" }],
+    });
+    const assertUnselectedState = async () => {
+      const observed = await unselected.send("Runtime.evaluate", {
+        expression: "matchMedia('(prefers-color-scheme: dark)').matches",
+        returnByValue: true,
+      });
+      assert.equal(
+        observed.result.value,
+        true,
+        "Scenario attachment changed media on an unselected page",
+      );
+    };
+    await assertUnselectedState();
+    await connection.send("Target.activateTarget", { targetId });
+    await connection.send("Runtime.evaluate", {
+      expression:
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+      awaitPromise: true,
+    });
     const baseline = await readEnvironment();
     const callerLanguage = await readEnvironment(languageExpression);
-    const scenario = environmentScenario({
+    await connection.send("Target.activateTarget", {
+      targetId: unselectedTarget,
+    });
+    const scenarioInput = environmentScenarioInput({
       endpoint,
       targetId,
       origin,
       values: expected,
     });
+    const scenario = browserScenarioSchema.parse(scenarioInput);
     const assertRestored = async () => {
       assert.deepEqual(await readEnvironment(), baseline);
       assert.deepEqual(
@@ -158,22 +211,25 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       );
       const remaining = await (await fetch(`${endpoint}/json/list`)).json();
       assert.ok(remaining.some(({ id }) => id === targetId));
+      assert.deepEqual(
+        remaining
+          .filter(({ type }) => type === "page")
+          .map(({ id }) => id)
+          .sort(),
+        pageIds,
+        "Scenario attachment changed the caller's page inventory",
+      );
     };
-    const cliCapture = (await runScenarioCli(scenario)).normalized_result;
+    const cliCapture = (await runScenarioCli(scenarioInput)).normalized_result;
     assertCapture(cliCapture);
     assertCallerLanguage(cliCapture, callerLanguage);
     await assertRestored();
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: process.env,
-      stderr: "pipe",
-    });
-    const client = new Client({
-      name: "browser-environment-e2e",
-      version: "1",
-    });
-    try {
+    const transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      process.env,
+    );
+    const client = browserVerifierMcpClient("browser-environment-e2e");
+    await withVerifierCleanup(async () => {
       await client.connect(transport);
       const definition = (await client.listTools()).tools.find(
         ({ name }) => name === "capture_browser_scenario",
@@ -181,7 +237,10 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       assert.ok(definition, "Scenario tool is absent from the current catalog");
       const mcpCapture = requireMcpEvidenceResult(
         await client.callTool(
-          { name: "capture_browser_scenario", arguments: scenario },
+          {
+            name: "capture_browser_scenario",
+            arguments: { ...scenarioInput, detail: "complete" },
+          },
           { toolDefinition: definition },
         ),
         "capture_browser_scenario",
@@ -196,11 +255,9 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
         targetId,
         origin,
         assertRestored,
+        assertUnselectedState,
       });
-    } finally {
-      await client.close();
-      await transport.close();
-    }
+    }, [() => client.close(), () => transport.close()]);
     await assertRestored();
     const initializationFailure = await provider.captureScenario({
       ...scenario,
@@ -209,7 +266,7 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
     assert.equal(initializationFailure.ok, false);
     await assertRestored();
     const waiting = browserScenarioSchema.parse({
-      ...scenario,
+      ...scenarioInput,
       actions: [
         {
           step_id: "missing",
@@ -239,16 +296,25 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       action_failure_cleanup: true,
       cancellation_cleanup: true,
       external_target_preserved: true,
+      unselected_page_media_preserved: true,
     };
-  } catch (cause) {
-    verificationError = cause;
-    throw cause;
-  } finally {
-    await closeVerifierResources(
-      [() => provider.close(), () => connection.close()],
-      verificationError,
-    );
-  }
+  }, [
+    () => provider.close(),
+    () => unselected?.close(),
+    async () => {
+      if (unselectedTarget !== undefined)
+        assert.equal(
+          (
+            await connection.send("Target.closeTarget", {
+              targetId: unselectedTarget,
+            })
+          ).success,
+          true,
+          "Owned unselected fixture page was not released",
+        );
+    },
+    () => connection.close(),
+  ]);
 }
 
 const verifyConcurrentMcpCapture = async ({
@@ -259,15 +325,16 @@ const verifyConcurrentMcpCapture = async ({
   targetId,
   origin,
   assertRestored,
+  assertUnselectedState,
 }) => {
-  const firstScenario = environmentScenario({
+  const firstScenario = environmentScenarioInput({
     endpoint,
     targetId,
     origin,
     values: expected,
     run: "A",
   });
-  const secondScenario = environmentScenario({
+  const secondScenario = environmentScenarioInput({
     endpoint,
     targetId,
     origin,
@@ -280,7 +347,10 @@ const verifyConcurrentMcpCapture = async ({
   const pendingCalls = [];
   const callTool = (arguments_, signal) => {
     const pending = client.callTool(
-      { name: "capture_browser_scenario", arguments: arguments_ },
+      {
+        name: "capture_browser_scenario",
+        arguments: { ...arguments_, detail: "complete" },
+      },
       { signal, timeout: 60_000, toolDefinition: definition },
     );
     void pending.catch(() => {});
@@ -291,6 +361,7 @@ const verifyConcurrentMcpCapture = async ({
   try {
     const first = callTool(firstScenario, firstCancellation.signal);
     await waitForEnvironment(connection, expected, "A");
+    await assertUnselectedState();
 
     const second = callTool(secondScenario, secondCancellation.signal);
     await client.ping();
@@ -299,7 +370,7 @@ const verifyConcurrentMcpCapture = async ({
     assert.equal(firstSnapshot.run, "A");
 
     const cancelled = callTool(
-      environmentScenario({
+      environmentScenarioInput({
         endpoint,
         targetId,
         origin,

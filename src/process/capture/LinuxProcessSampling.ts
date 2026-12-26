@@ -1,6 +1,9 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readProcessInspectionFile } from "../ProcessInspectionFile.js";
+import { readdir, readlink } from "node:fs/promises";
 import { parseLinuxProcessStat } from "../LinuxProcessStat.js";
+import type { ProcessLifecycle } from "../ProcessLifecycle.js";
 import {
+  settleSamplingReads,
   mergeSamplingDiagnostics,
   readProcSamplingSource,
   samplingFailure,
@@ -18,55 +21,50 @@ export interface SampledProcessRow {
   readonly session_id: number | null;
   readonly command: string;
   readonly startTime: string | undefined;
+  readonly lifecycle: ProcessLifecycle | undefined;
 }
 
 export interface SampledProcessNode extends SampledProcessRow {
   readonly children: readonly number[] | undefined;
 }
 
-const parseProcStat = (
-  pid: number,
-  stat: string,
-): SampledProcessRow | undefined => {
-  const parsed = parseLinuxProcessStat(stat);
-  if (
-    parsed === undefined ||
-    parsed.pid !== pid ||
-    parsed.processGroupId <= 0 ||
-    parsed.sessionId <= 0
-  )
-    return undefined;
-  return {
-    pid: parsed.pid,
-    parent_pid: parsed.parentPid,
-    process_group_id: parsed.processGroupId,
-    session_id: parsed.sessionId,
-    command: "",
-    startTime: parsed.startTime,
-  };
+export type LinuxProcessStatRow = SampledProcessRow & {
+  readonly startTime: string;
 };
 
 export const readLinuxProcessStat = async (
   pid: number,
   signal: AbortSignal,
-): Promise<SamplingObservation<SampledProcessRow | undefined>> => {
+): Promise<SamplingObservation<LinuxProcessStatRow | undefined>> => {
   const path = `/proc/${String(pid)}/stat`;
   const read = await readProcSamplingSource(path, signal, () =>
-    readFile(path, { encoding: "utf8", signal }),
+    readProcessInspectionFile(path, signal),
   );
   if (read.value === undefined)
     return samplingObservation(undefined, read.diagnostics);
-  const row = parseProcStat(pid, read.value);
+  const parsed = parseLinuxProcessStat(read.value);
+  if (parsed === undefined || parsed.pid !== pid)
+    return samplingObservation(
+      undefined,
+      read.diagnostics,
+      samplingFailure(`${path}: malformed process identity`),
+    );
+  if (parsed.processGroupId <= 0 || parsed.sessionId <= 0)
+    return samplingObservation(undefined, read.diagnostics);
   return samplingObservation(
-    row,
+    {
+      pid: parsed.pid,
+      parent_pid: parsed.parentPid,
+      process_group_id: parsed.processGroupId,
+      session_id: parsed.sessionId,
+      command: "",
+      startTime: parsed.startTime,
+      lifecycle: parsed.lifecycle,
+    },
     read.diagnostics,
-    ...(row === undefined
-      ? [samplingFailure(`${path}: malformed process identity`)]
-      : []),
   );
 };
 
-/** Procfs operations remain injectable below error classification and composition. */
 export interface LinuxChildrenHost {
   taskIds(pid: number, signal: AbortSignal): Promise<readonly number[]>;
   children(pid: number, taskId: number, signal: AbortSignal): Promise<string>;
@@ -82,14 +80,13 @@ const systemLinuxChildrenHost: LinuxChildrenHost = {
       .sort((left, right) => left - right);
   },
   children(pid, taskId, signal) {
-    return readFile(`/proc/${String(pid)}/task/${String(taskId)}/children`, {
-      encoding: "utf8",
+    return readProcessInspectionFile(
+      `/proc/${String(pid)}/task/${String(taskId)}/children`,
       signal,
-    });
+    );
   },
 };
 
-/** Keep the child union and diagnostics from independently readable process threads. */
 export const readLinuxChildren = async (
   pid: number,
   signal: AbortSignal,
@@ -113,7 +110,7 @@ export const readLinuxChildren = async (
     offset < tasks.value.length && !signal.aborted;
     offset += PROC_READ_CONCURRENCY
   ) {
-    const texts = await Promise.all(
+    const texts = await settleSamplingReads(
       tasks.value
         .slice(offset, offset + PROC_READ_CONCURRENCY)
         .map((taskId) =>
@@ -143,29 +140,19 @@ export const readLinuxChildren = async (
   );
 };
 
-/** Identity brackets own attribution for both procfs and ps-discovered candidates. */
-const inspectStableLinuxProcess = async <T>(
-  pid: number,
-  expectedParent: number | undefined,
-  signal: AbortSignal,
-  identities: ReadonlyMap<number, string>,
-  readDetails: () => Promise<SamplingObservation<T>>,
+export const readStableLinuxProcessDetails = async <T>(
+  before: SamplingObservation<LinuxProcessStatRow | undefined>,
+  readStat: () => Promise<SamplingObservation<LinuxProcessStatRow | undefined>>,
+  readDetails: (row: LinuxProcessStatRow) => Promise<SamplingObservation<T>>,
 ): Promise<
   SamplingObservation<
-    { readonly row: SampledProcessRow; readonly details: T } | undefined
+    { readonly row: LinuxProcessStatRow; readonly details: T } | undefined
   >
 > => {
-  const before = await readLinuxProcessStat(pid, signal);
-  if (before.value === undefined || before.value.startTime === undefined)
+  if (before.value === undefined)
     return samplingObservation(undefined, before.diagnostics);
-  const existing = identities.get(pid);
-  if (
-    (existing !== undefined && existing !== before.value.startTime) ||
-    (expectedParent !== undefined && before.value.parent_pid !== expectedParent)
-  )
-    return samplingObservation(undefined, before.diagnostics);
-  const details = await readDetails();
-  const after = await readLinuxProcessStat(pid, signal);
+  const details = await readDetails(before.value);
+  const after = await readStat();
   const diagnostics = mergeSamplingDiagnostics(
     before.diagnostics,
     details.diagnostics,
@@ -173,9 +160,9 @@ const inspectStableLinuxProcess = async <T>(
   );
   if (
     after.value === undefined ||
+    before.value.pid !== after.value.pid ||
     before.value.startTime !== after.value.startTime ||
-    before.value.parent_pid !== after.value.parent_pid ||
-    (expectedParent !== undefined && after.value.parent_pid !== expectedParent)
+    before.value.parent_pid !== after.value.parent_pid
   )
     return samplingObservation(undefined, diagnostics);
   return samplingObservation(
@@ -184,13 +171,35 @@ const inspectStableLinuxProcess = async <T>(
   );
 };
 
-const readLinuxCommand = async (
+const inspectStableLinuxProcess = async <T>(
+  pid: number,
+  signal: AbortSignal,
+  lineage: {
+    readonly expectedParent: number | undefined;
+    readonly identities: ReadonlyMap<number, string>;
+  },
+  readDetails: () => Promise<SamplingObservation<T>>,
+) => {
+  const readStat = () => readLinuxProcessStat(pid, signal);
+  const before = await readStat();
+  const { expectedParent, identities } = lineage;
+  const existing = identities.get(pid);
+  if (
+    (existing !== undefined && existing !== before.value?.startTime) ||
+    (expectedParent !== undefined &&
+      before.value?.parent_pid !== expectedParent)
+  )
+    return samplingObservation(undefined, before.diagnostics);
+  return readStableLinuxProcessDetails(before, readStat, readDetails);
+};
+
+export const readLinuxCommand = async (
   pid: number,
   signal: AbortSignal,
 ): Promise<SamplingObservation<string>> => {
   const path = `/proc/${String(pid)}/cmdline`;
   const command = await readProcSamplingSource(path, signal, () =>
-    readFile(path, { signal }),
+    readProcessInspectionFile(path, signal),
   );
   return samplingObservation(
     command.value?.toString().replaceAll("\0", " ").trim() ?? "",
@@ -198,7 +207,66 @@ const readLinuxCommand = async (
   );
 };
 
-/** Inspect a ps-discovered PID without trusting ps for Linux identity or command. */
+export interface LinuxOpenFilesHost {
+  descriptors(pid: number, signal: AbortSignal): Promise<readonly string[]>;
+  readlink(
+    pid: number,
+    descriptor: string,
+    signal: AbortSignal,
+  ): Promise<string>;
+}
+
+const systemLinuxOpenFilesHost: LinuxOpenFilesHost = {
+  descriptors(pid) {
+    return readdir(`/proc/${String(pid)}/fd`);
+  },
+  readlink(pid, descriptor) {
+    return readlink(`/proc/${String(pid)}/fd/${descriptor}`);
+  },
+};
+
+export const readLinuxOpenFiles = async (
+  pid: number,
+  signal: AbortSignal,
+  host: LinuxOpenFilesHost = systemLinuxOpenFilesHost,
+): Promise<SamplingObservation<readonly string[]>> => {
+  const directory = `/proc/${String(pid)}/fd`;
+  const listing = await readProcSamplingSource(directory, signal, () =>
+    host.descriptors(pid, signal),
+  );
+  if (listing.value === undefined)
+    return samplingObservation([], listing.diagnostics);
+  const descriptors = listing.value;
+  if (descriptors.length === 0)
+    return samplingObservation([], listing.diagnostics);
+  const paths: string[] = [];
+  let diagnostics = listing.diagnostics;
+  let offset = 0;
+  for (
+    ;
+    offset < descriptors.length && !signal.aborted;
+    offset += PROC_READ_CONCURRENCY
+  ) {
+    const targets = await settleSamplingReads(
+      descriptors
+        .slice(offset, offset + PROC_READ_CONCURRENCY)
+        .map((descriptor) =>
+          readProcSamplingSource(`${directory}/${descriptor}`, signal, () =>
+            host.readlink(pid, descriptor, signal),
+          ),
+        ),
+    );
+    for (const target of targets) {
+      diagnostics = mergeSamplingDiagnostics(diagnostics, target.diagnostics);
+      if (target.value?.startsWith("/"))
+        paths.push(target.value.replace(/ \(deleted\)$/u, ""));
+    }
+  }
+  if (offset < descriptors.length && signal.aborted)
+    diagnostics = mergeSamplingDiagnostics(diagnostics, samplingInterrupted());
+  return samplingObservation(paths, diagnostics);
+};
+
 export const inspectLinuxProcessMetadata = async (
   pid: number,
   expectedParent: number,
@@ -207,9 +275,8 @@ export const inspectLinuxProcessMetadata = async (
 ): Promise<SamplingObservation<SampledProcessRow | undefined>> => {
   const observed = await inspectStableLinuxProcess(
     pid,
-    expectedParent,
     signal,
-    identities,
+    { expectedParent, identities },
     () => readLinuxCommand(pid, signal),
   );
   return samplingObservation(
@@ -223,7 +290,6 @@ export const inspectLinuxProcessMetadata = async (
   );
 };
 
-/** Failed optional reads qualify a stable row instead of erasing it or its peers. */
 export const inspectLinuxProcess = async (
   pid: number,
   expectedParent: number | undefined,
@@ -232,11 +298,10 @@ export const inspectLinuxProcess = async (
 ): Promise<SamplingObservation<SampledProcessNode | undefined>> => {
   const observed = await inspectStableLinuxProcess(
     pid,
-    expectedParent,
     signal,
-    identities,
+    { expectedParent, identities },
     async () => {
-      const [command, children] = await Promise.all([
+      const [command, children] = await settleSamplingReads([
         readLinuxCommand(pid, signal),
         readLinuxChildren(pid, signal),
       ]);

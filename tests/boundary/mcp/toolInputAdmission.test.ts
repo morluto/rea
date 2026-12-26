@@ -1,33 +1,29 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect } from "vitest";
+import { z } from "zod";
+import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
-import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES } from "../../../src/config/mcpInputSchemaProfile.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
-import { ToolResultDelivery } from "../../../src/server/toolResult.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 
-const createServer = (profile: "full" | "compact"): EvidenceMcpServer =>
+const createServer = (): EvidenceMcpServer =>
   new EvidenceMcpServer(
     { name: "tool-input-admission-test", version: "0" },
     { capabilities: {} },
     undefined,
-    new ToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
-    profile === "compact"
-      ? { budgetBytes: COMPACT_INPUT_SCHEMA_BUDGET_BYTES }
-      : undefined,
+    createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
   );
 
-// These tests cover the registered SDK boundary with deterministic sentinel
-// handlers. They establish canonical rejection before dispatch; they do not
-// exercise providers, targets, or the shape of SDK-generated error text.
 describe("catalog-wide MCP input admission", () => {
-  it.each(["full", "compact"] as const)(
-    "rejects unknown root keys before dispatch with the %s advertised profile",
-    async (profile) => {
-      const server = createServer(profile);
+  mcpTest(
+    "rejects unknown root keys before dispatch with the advertised presentation",
+    async ({ mcp }) => {
+      const server = createServer();
       const dispatches = new Map<string, number>();
       for (const contract of TOOL_CONTRACTS) {
         server.registerTool(
@@ -46,49 +42,227 @@ describe("catalog-wide MCP input admission", () => {
         );
       }
 
-      const client = new Client({
+      const client = await mcp.connect(server, {
         name: "tool-input-admission-test",
         version: "0",
       });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
 
-        expect(TOOL_CONTRACTS.length).toBeGreaterThan(0);
-        for (const contract of TOOL_CONTRACTS) {
-          const input = {
-            ...contract.examples[0]?.input,
-            __rea_unknown_admission_probe__: true,
-          };
-          expect(contract.inputSchema.safeParse(input).success).toBe(false);
+      expect(TOOL_CONTRACTS.length).toBeGreaterThan(0);
+      for (const contract of TOOL_CONTRACTS) {
+        const input = {
+          ...contract.examples[0]?.input,
+          __rea_unknown_admission_probe__: true,
+        };
+        expect(contract.inputSchema.safeParse(input).success).toBe(false);
 
-          const result = await client.callTool({
-            name: contract.name,
-            arguments: input,
-          });
-          expect(result.isError, contract.name).toBe(true);
-          expect(dispatches.has(contract.name), contract.name).toBe(false);
-        }
-
-        const firstWithExample = TOOL_CONTRACTS.find(
-          (contract) => contract.examples[0] !== undefined,
-        );
-        const liveExample = firstWithExample?.examples[0];
-        if (firstWithExample === undefined || liveExample === undefined)
-          throw new Error(
-            "No canonical example is available for the liveness check",
-          );
-        const live = await client.callTool({
-          name: firstWithExample.name,
-          arguments: liveExample.input,
+        const result = await client.callTool({
+          name: contract.name,
+          arguments: input,
         });
-        expect(live.isError).toBe(true);
-        expect(dispatches.get(firstWithExample.name)).toBe(1);
-      } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        expect(result.isError, contract.name).toBe(true);
+        expect(
+          parseMcpToolError(result).error.details,
+          contract.name,
+        ).toMatchObject({
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["__rea_unknown_admission_probe__"],
+              reason: "unknown_argument",
+            }),
+          ]),
+        });
+        expect(dispatches.has(contract.name), contract.name).toBe(false);
       }
+
+      const firstWithExample = TOOL_CONTRACTS.find(
+        (contract) => contract.examples[0] !== undefined,
+      );
+      const liveExample = firstWithExample?.examples[0];
+      if (firstWithExample === undefined || liveExample === undefined)
+        throw new Error(
+          "No canonical example is available for the liveness check",
+        );
+      const live = await client.callTool({
+        name: firstWithExample.name,
+        arguments: liveExample.input,
+      });
+      expect(live.isError).toBe(true);
+      expect(dispatches.get(firstWithExample.name)).toBe(1);
     },
   );
 });
+
+mcpTest(
+  "suggests arguments from each registered input contract",
+  async ({ mcp }) => {
+    const server = createServer();
+    for (const contract of TOOL_CONTRACTS)
+      server.registerTool(
+        contract.name,
+        toolRegistrationOptions(contract),
+        async (): Promise<CallToolResult> => ({ content: [] }),
+      );
+    const client = await mcp.connect(server, {
+      name: "argument-recovery",
+      version: "0",
+    });
+    const { tools } = await client.listTools();
+    expect(tools).toHaveLength(TOOL_CONTRACTS.length);
+    const pairs = [
+      ["address", "procedure"],
+      ["procedure", "address"],
+      ["query", "pattern"],
+      ["pattern", "query"],
+    ] as const;
+    const checked = new Set<string>();
+    for (const { name, inputSchema } of tools) {
+      const fields = inputSchema.properties;
+      if (fields === undefined) continue;
+      for (const [given, expected] of pairs) {
+        const target = fields[expected];
+        if (
+          Object.hasOwn(fields, given) ||
+          !isRecord(target) ||
+          target.type !== "string"
+        )
+          continue;
+        const result = await client.callTool({
+          name,
+          arguments: { [given]: "entry" },
+        });
+        const { error } = parseMcpToolError(result);
+        expect(error.details, name).toMatchObject({
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: [given],
+              reason: "unknown_argument",
+              expected,
+            }),
+          ]),
+        });
+        expect(error.remediation.action, name).toContain(expected);
+        checked.add(given);
+      }
+    }
+    expect(checked).toEqual(new Set(pairs.map(([given]) => given)));
+    const structured = parseMcpToolError(
+      await client.callTool({
+        name: "trace_javascript_semantics",
+        arguments: { pattern: "entry" },
+      }),
+    ).error;
+    expect(structured.details).toMatchObject({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["pattern"],
+          reason: "unknown_argument",
+          expected: "query",
+          message: expect.stringMatching(/object.*seed.*direction/),
+        }),
+      ]),
+    });
+    expect(structured.remediation.action).toMatch(/query.*seed.*direction/);
+  },
+);
+
+mcpTest(
+  "uses the current shape even when a tool name is familiar",
+  async ({ mcp }) => {
+    const server = createServer();
+    const ok = async (): Promise<CallToolResult> => ({ content: [] });
+    server.registerTool(
+      "list_labels",
+      { inputSchema: z.strictObject({ address: z.string().optional() }) },
+      ok,
+    );
+    server.registerTool(
+      "read_bytes",
+      {
+        inputSchema: z.strictObject({
+          offset: z.number().optional(),
+          detail: z.string().optional(),
+        }),
+      },
+      ok,
+    );
+    server.registerTool(
+      "search_guidance",
+      {
+        inputSchema: z.strictObject({
+          detail: z.string().optional(),
+          query: z.strictObject({ term: z.string() }).optional(),
+        }),
+      },
+      ok,
+    );
+    server.registerTool(
+      "search_strings",
+      {
+        inputSchema: z.strictObject({
+          detail: z.string().optional(),
+          pattern: z.string().optional(),
+          input: z.strictObject({}),
+        }),
+      },
+      ok,
+    );
+    server.registerTool(
+      "trace_javascript_semantics",
+      { inputSchema: z.strictObject({ query: z.string().optional() }) },
+      ok,
+    );
+    server.registerTool(
+      "search_instructions",
+      { inputSchema: z.strictObject({ pattern: z.string().optional() }) },
+      ok,
+    );
+    const client = await mcp.connect(server, {
+      name: "argument-shapes",
+      version: "0",
+    });
+    for (const [name, given, expected] of [
+      ["trace_javascript_semantics", "pattern", "query"],
+      ["search_instructions", "query", "pattern"],
+    ] as const) {
+      const error = parseMcpToolError(
+        await client.callTool({
+          name,
+          arguments: { [given]: "entry" },
+        }),
+      ).error;
+      expect.soft(error.details, name).toEqual(
+        expect.objectContaining({
+          issues: [
+            {
+              path: [given],
+              reason: "unknown_argument",
+              expected,
+              message: expect.stringContaining(expected),
+            },
+          ],
+        }),
+      );
+      expect.soft(error.remediation.action, name).toContain(expected);
+      expect.soft(error.remediation.action, name).toContain(given);
+      expect.soft(error.remediation.action, name).not.toMatch(/seed|mnemonic/);
+    }
+    const inspect = async (name: string, args: Record<string, unknown>) =>
+      parseMcpToolError(await client.callTool({ name, arguments: args })).error
+        .details;
+    expect(await inspect("list_labels", { procedure: "name" })).toMatchObject({
+      issues: [{ path: ["procedure"], expected: "address" }],
+    });
+    for (const [name, args, path] of [
+      ["list_labels", { address: "here", procedure: "name" }, ["procedure"]],
+      ["read_bytes", { procedure: "init" }, ["procedure"]],
+      ["search_guidance", { pattern: "abc" }, ["pattern"]],
+      ["search_strings", { input: { query: "abc" } }, ["input", "query"]],
+    ] as const) {
+      expect(await inspect(name, args), name).toEqual(
+        expect.objectContaining({
+          issues: [{ path, reason: "unknown_argument" }],
+        }),
+      );
+    }
+  },
+);

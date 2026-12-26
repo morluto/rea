@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { decodeProtobufBody } from "./ProtobufBody.js";
 import { ProtobufBudget } from "./ProtobufWire.js";
+import { protobufFrame } from "../../../../tests/fixtures/protobufCapture.js";
 
 const source = {
   pointer: "/response/content/text",
@@ -8,14 +9,23 @@ const source = {
   body_sha256: "a".repeat(64),
 };
 const same = (value: string) => value;
-const trailerFrame = (text: string) => {
-  const payload = Buffer.from(text, "utf8");
-  const frame = Buffer.alloc(5 + payload.length);
-  frame[0] = 128;
-  frame.writeUInt32BE(payload.length, 1);
-  payload.copy(frame, 5);
-  return frame;
-};
+const trailerFrame = (text: string) =>
+  protobufFrame(Buffer.from(text, "utf8"), 128);
+
+it("does not interpret fields after a blank trailer line", async () => {
+  const result = await decodeProtobufBody(
+    trailerFrame("grpc-status: 0\r\n\r\ngrpc-status: 7\r\n"),
+    "grpc-web",
+    source,
+    same,
+    new ProtobufBudget(),
+  );
+  expect(result.status).toBe("partial");
+  expect(result.frames[0]?.trailers).toEqual([
+    { name: "grpc-status", value: "0" },
+  ]);
+  expect(result.frames[0]?.examined_bytes).toBe(18);
+});
 
 it("rejects forbidden trailer controls while retaining valid earlier trailers", async () => {
   for (const code of [
@@ -43,12 +53,15 @@ it("rejects forbidden trailer controls while retaining valid earlier trailers", 
     expect(result.frames[0]?.trailers).toEqual([
       { name: "grpc-message", value: "kept" },
     ]);
-    expect(input.subarray(5)).toEqual(Buffer.from(text, "utf8"));
+    expect(Buffer.compare(input.subarray(5), Buffer.from(text, "utf8"))).toBe(
+      0,
+    );
   }
 });
 
-it("retains allowed whitespace, visible text, and valid UTF-8 obs-text", async () => {
-  const text = "grpc-message: alpha\tbeta \u00e9\r\n";
+it("keeps internal whitespace and UTF-8 while trimming trailer field boundaries", async () => {
+  const text =
+    "grpc-status: 0 \r\ngrpc-message: alpha\tbeta \u00e9 \t\r\nx-empty: \t\r\n";
   const result = await decodeProtobufBody(
     trailerFrame(text),
     "grpc-web",
@@ -58,10 +71,62 @@ it("retains allowed whitespace, visible text, and valid UTF-8 obs-text", async (
   );
   expect(result.status).toBe("complete");
   expect(result.frames[0]?.trailers).toEqual([
+    { name: "grpc-status", value: "0" },
     { name: "grpc-message", value: "alpha\tbeta \u00e9" },
+    { name: "x-empty", value: "" },
   ]);
   expect(result.examined_bytes).toBe(5 + Buffer.byteLength(text));
 });
+
+it.each(["grpc-web", "grpc-web-text"] as const)(
+  "keeps valid trailer fields around an opaque non-UTF-8 value in %s framing",
+  async (framing) => {
+    const trailer = Buffer.concat([
+      Buffer.from("grpc-status: 0\r\nx-note: caf", "ascii"),
+      Buffer.from([0xe9]),
+      Buffer.from("\r\nx-after: kept\r\n", "ascii"),
+    ]);
+    const binary = Buffer.concat([
+      protobufFrame(Buffer.from([0x08, 0x01])),
+      protobufFrame(trailer, 128),
+    ]);
+    const input =
+      framing === "grpc-web-text"
+        ? Buffer.from(binary.toString("base64"), "ascii")
+        : binary;
+    const result = await decodeProtobufBody(
+      input,
+      framing,
+      source,
+      same,
+      new ProtobufBudget(),
+    );
+
+    expect(result.status).toBe("partial");
+    expect(result.fields).toMatchObject([
+      { number: 1, wire_type: "varint", value: "1" },
+    ]);
+    expect(result.frames[1]).toMatchObject({
+      kind: "trailer",
+      offset: binary.length - trailer.length - 5,
+      payload_offset: binary.length - trailer.length,
+      bytes: trailer.length,
+      status: "partial",
+      examined_bytes: trailer.length,
+      error: {
+        reason: expect.stringMatching(
+          /gRPC-web trailer.*non-UTF-8 bytes.*field was omitted/i,
+        ),
+      },
+      trailers: [
+        { name: "grpc-status", value: "0" },
+        { name: "x-after", value: "kept" },
+      ],
+    });
+    expect(result.examined_bytes).toBe(binary.length);
+    expect(Buffer.compare(binary.subarray(-trailer.length), trailer)).toBe(0);
+  },
+);
 
 it.each(["Grpc-Status", "GRPC-STATUS"])(
   "retains a valid prefix when the trailer name %s violates gRPC-Web casing",
@@ -82,7 +147,7 @@ it.each(["Grpc-Status", "GRPC-STATUS"])(
   },
 );
 
-it("leaves undecodable trailer fields unknown and preserves unexpected failures", async () => {
+it("omits a trailer field with a non-ASCII name and preserves unexpected failures", async () => {
   const input = trailerFrame("grpc-status: 0\r\n");
   input[5] = 255;
   const malformed = await decodeProtobufBody(
@@ -93,8 +158,8 @@ it("leaves undecodable trailer fields unknown and preserves unexpected failures"
     new ProtobufBudget(),
   );
   expect(malformed.status).toBe("partial");
-  expect(malformed.frames[0]?.examined_bytes).toBe(0);
-  expect(malformed.frames[0]?.trailers).toBeUndefined();
+  expect(malformed.frames[0]?.examined_bytes).toBe("grpc-status: 0\r\n".length);
+  expect(malformed.frames[0]?.trailers).toEqual([]);
 
   const failure = { kind: "controlled-redaction-failure" };
   await expect(

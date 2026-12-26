@@ -1,18 +1,14 @@
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 
-import type {
-  ProjectedComponent as Component,
-  ProjectedInventoryEntry,
-} from "../mobileApplicationGraphProjection.js";
+import { addToMapSet } from "../addToMapSet.js";
+import { isMachOFormat } from "../binaryTargetTypes.js";
+import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
+import { APPLE_BUNDLE_EXTENSION } from "./appleBundleTypes.js";
 
 const pathSchema = z.string().min(1);
 
-const BUNDLE_EXTENSION =
-  /\.(?:app|appex|xpc|framework|systemextension|dext|bundle|plugin|qlgenerator|mdimporter)$/iu;
-const MACH_O_FORMATS: readonly string[] = ["mach-o", "mach-o-universal"];
-
-/** One application root or nested bundle classified by path convention. */
 export const appleBundleSchema = z.strictObject({
   path: pathSchema,
   parent_path: pathSchema.nullable(),
@@ -41,11 +37,6 @@ type Bundle = z.infer<typeof appleBundleSchema>;
 
 type Entry = Pick<ProjectedInventoryEntry, "path" | "kind" | "component">;
 
-/** Report whether an inventory format is a thin or universal Mach-O. */
-export const isMachOFormat = (format: string): boolean =>
-  MACH_O_FORMATS.includes(format);
-
-/** AppleDouble metadata written beside archived files (`._name`, `__MACOSX/`). */
 export const isSidecar = (path: string): boolean => {
   const segments = path.split("/");
   return (
@@ -53,17 +44,29 @@ export const isSidecar = (path: string): boolean => {
   );
 };
 
-export const isWithin = (path: string, root: string): boolean =>
-  root === "." || path === root || path.startsWith(`${root}/`);
+export const isWithinAnyRoot = (
+  path: string,
+  rootSet: ReadonlySet<string>,
+): boolean => rootSet.has(".") || findWithinRoot(path, rootSet) !== null;
 
-/**
- * English (en-US) case fold used only for Apple's fixed anatomy vocabulary.
- * Reported paths keep the archive spelling. Inventory identity stays case-sensitive.
- */
+export const findWithinRoot = (
+  path: string,
+  rootSet: ReadonlySet<string>,
+): string | null => {
+  if (rootSet.size === 0) return null;
+  if (rootSet.has(path)) return path;
+  let slash = path.lastIndexOf("/");
+  while (slash > 0) {
+    const ancestor = path.slice(0, slash);
+    if (rootSet.has(ancestor)) return ancestor;
+    slash = path.lastIndexOf("/", slash - 1);
+  }
+  return rootSet.has(".") ? "." : null;
+};
+
 export const anatomyNameIs = (actual: string, expected: string): boolean =>
   actual.toLocaleLowerCase("en-US") === expected.toLocaleLowerCase("en-US");
 
-/** Directory entry that folds to one vocabulary word. The exact spelling wins. */
 export const anatomyChild = (
   names: Iterable<string> | undefined,
   expected: string,
@@ -82,10 +85,6 @@ export const anatomyChild = (
   return exact ?? folded ?? null;
 };
 
-/**
- * Whether `path`'s tail matches anatomy vocabulary. `*` matches one segment
- * that is not itself a vocabulary comparison.
- */
 export const anatomyTailMatches = (
   path: string,
   expected: readonly string[],
@@ -100,7 +99,6 @@ export const anatomyTailMatches = (
   });
 };
 
-/** Interpret bundle roots and anatomy from the same directory and file indexes. */
 export const projectAppleBundleAnatomy = (
   entries: readonly Entry[],
   subject: { readonly name: string; readonly format: string },
@@ -110,91 +108,73 @@ export const projectAppleBundleAnatomy = (
   return { roots, bundles: detectBundles(tree, roots) };
 };
 
-/**
- * Outermost iOS (`Payload/X.app`) and macOS (`X.app/Contents/…`) applications.
- * An inventoried `.app` directory is its own root, `.`.
- */
 const applicationRoots = (
   tree: Tree,
   subject: { readonly name: string; readonly format: string },
 ): string[] => {
-  // A selected `.app` directory is the application, even when its inventory
-  // is partial or lacks Contents/; coverage and limitations describe that.
   if (subject.format === "directory" && /\.app$/iu.test(subject.name))
     return ["."];
   const found = new Set<string>();
-  for (const path of directoryPaths(tree)) {
-    const segments = path.split("/");
-    const app = segments[1];
-    if (
-      anatomyNameIs(segments[0] ?? "", "Payload") &&
-      app !== undefined &&
-      /\.app$/iu.test(app)
-    ) {
-      found.add(`${segments[0]}/${app}`);
-      continue;
+  if (subject.format === "ipa") {
+    for (const payload of tree.directories.get("") ?? []) {
+      if (!anatomyNameIs(payload, "Payload")) continue;
+      for (const app of tree.directories.get(payload) ?? [])
+        if (/\.app$/iu.test(app)) found.add(joinPath(payload, app));
     }
-    const index = segments.findIndex(
-      (segment, position) =>
-        /\.app$/iu.test(segment) &&
-        anatomyNameIs(segments[position + 1] ?? "", "Contents"),
-    );
-    if (index >= 0) found.add(segments.slice(0, index + 1).join("/"));
+  } else {
+    for (const [path, children] of tree.directories)
+      if (/\.app$/iu.test(path) && anatomyChild(children, "Contents") !== null)
+        found.add(path);
   }
-  const roots = [...found];
-  return roots
-    .filter(
-      (root) => !roots.some((other) => other !== root && isWithin(root, other)),
-    )
+  return [...found]
+    .filter((root) => !isWithinAnyRoot(parentPath(root), found))
     .sort(compare);
 };
 
 const detectBundles = (tree: Tree, roots: readonly string[]): Bundle[] => {
+  const rootSet = new Set<string>(roots);
   const paths = new Set<string>(roots);
   for (const path of directoryPaths(tree)) {
-    if (
-      BUNDLE_EXTENSION.test(path.split("/").at(-1) ?? "") &&
-      roots.some((root) => isWithin(path, root))
-    )
+    const slash = path.lastIndexOf("/");
+    const tail = slash < 0 ? path : path.slice(slash + 1);
+    if (APPLE_BUNDLE_EXTENSION.test(tail) && isWithinAnyRoot(path, rootSet))
       paths.add(path);
   }
   return [...paths].sort(compare).map((path) => {
-    const layout = bundleLayout(path, tree);
+    const { layout, directories } = bundleLayout(path, tree);
     return {
       path,
       parent_path: enclosingBundle(path, paths),
       layout,
-      role: roots.includes(path) ? "application" : bundleRole(path),
+      role: rootSet.has(path) ? "application" : bundleRole(path),
       role_basis: "path-convention",
-      info_plist_path: infoPlistPath(path, layout, tree),
-      executable_candidates: executableCandidates(path, layout, tree),
-      signing_paths: signingPaths(path, layout, tree),
+      info_plist_path: infoPlistPath(directories, layout, tree),
+      executable_candidates: executableCandidates(directories, layout, tree),
+      signing_paths: signingPaths(directories, tree),
     } satisfies Bundle;
   });
 };
 
-/** Keep directory identity separate from authenticated file content before name selection. */
 interface Tree {
   readonly directories: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly files: ReadonlyMap<string, ReadonlyMap<string, Component>>;
+  readonly files: ReadonlyMap<string, ReadonlyMap<string, Entry>>;
 }
 
 const indexTree = (entries: readonly Entry[]): Tree => {
   const directories = new Map<string, Set<string>>();
-  const files = new Map<string, Map<string, Component>>();
-  for (const { path, kind, component } of entries) {
+  const files = new Map<string, Map<string, Entry>>();
+  for (const entry of entries) {
+    const { path, kind } = entry;
     if (isSidecar(path)) continue;
     const segments = path.split("/");
     let parent = "";
     for (const [index, segment] of segments.entries()) {
       const leaf = index === segments.length - 1;
       if (!leaf || kind === "directory") {
-        const names = directories.get(parent) ?? new Set<string>();
-        names.add(segment);
-        directories.set(parent, names);
-      } else if (kind === "file" && component !== undefined) {
-        const children = files.get(parent) ?? new Map<string, Component>();
-        children.set(segment, component);
+        addToMapSet(directories, parent, segment);
+      } else if (kind === "file") {
+        const children = files.get(parent) ?? new Map<string, Entry>();
+        children.set(segment, entry);
         files.set(parent, children);
       }
       parent = joinPath(parent, segment);
@@ -218,20 +198,26 @@ const enclosingBundle = (
   bundles: ReadonlySet<string>,
 ): string | null => {
   if (path === ".") return null;
-  const segments = path.split("/");
-  for (let length = segments.length - 1; length > 0; length--) {
-    const candidate = segments.slice(0, length).join("/");
-    if (bundles.has(candidate)) return candidate;
-  }
-  return bundles.has(".") ? "." : null;
+  return findWithinRoot(parentPath(path), bundles);
 };
 
-const bundleLayout = (bundle: string, tree: Tree): Bundle["layout"] => {
+const bundleLayout = (
+  bundle: string,
+  tree: Tree,
+): { layout: Bundle["layout"]; directories: readonly string[] } => {
   const directory = directoryOf(bundle);
-  if (namedDirectory(tree, directory, "Contents") !== null) return "macos-deep";
-  if (namedDirectory(tree, directory, "Versions") !== null)
-    return "versioned-framework";
-  return "shallow";
+  const contents = namedDirectory(tree, directory, "Contents");
+  if (contents !== null)
+    return { layout: "macos-deep", directories: [contents] };
+  const versions = namedDirectory(tree, directory, "Versions");
+  if (versions === null) return { layout: "shallow", directories: [directory] };
+  return {
+    layout: "versioned-framework",
+    directories: [...(tree.directories.get(versions) ?? [])]
+      .filter((version) => !anatomyNameIs(version, "Current"))
+      .map((version) => joinPath(versions, version))
+      .sort(compare),
+  };
 };
 
 const bundleRole = (bundle: string): Bundle["role"] => {
@@ -259,35 +245,6 @@ const bundleRole = (bundle: string): Bundle["role"] => {
   return "nested-application";
 };
 
-/** Files directly inside one directory; nested bundles are deeper paths. */
-const directFiles = (directory: string, tree: Tree): Component[] =>
-  [...(tree.files.get(directory)?.values() ?? [])].sort((left, right) =>
-    compare(left.path, right.path),
-  );
-
-/** Content directories; `Versions/Current` is a symlink outside the inventory. */
-const contentDirectories = (
-  bundle: string,
-  layout: Bundle["layout"],
-  tree: Tree,
-): string[] => {
-  const directory = directoryOf(bundle);
-  if (layout === "macos-deep") {
-    const contents = namedDirectory(tree, directory, "Contents");
-    return contents === null ? [] : [contents];
-  }
-  if (layout === "shallow") return [directory];
-  const versions = namedDirectory(tree, directory, "Versions");
-  if (versions === null) return [];
-  // Only real version directories count: Current is a symlink, and files
-  // such as .DS_Store are not versions.
-  return [...(tree.directories.get(versions) ?? [])]
-    .filter((version) => !anatomyNameIs(version, "Current"))
-    .map((version) => joinPath(versions, version))
-    .sort(compare);
-};
-
-/** Select applicable entry kinds before applying Apple's case preference. */
 const namedDirectory = (
   tree: Tree,
   directory: string,
@@ -307,48 +264,42 @@ const namedFile = (
 };
 
 const infoPlistPath = (
-  bundle: string,
+  directories: readonly string[],
   layout: Bundle["layout"],
   tree: Tree,
 ): string | null => {
-  const directories = contentDirectories(bundle, layout, tree);
-  // With several real versions, Versions/Current (a symlink outside the
-  // inventory) decides which plist applies, so the plist stays unknown.
   if (directories.length !== 1) return null;
   const directory = directories[0];
   if (directory === undefined) return null;
-  const parent =
-    layout === "versioned-framework"
-      ? namedDirectory(tree, directory, "Resources")
-      : directory;
-  if (parent === null) return null;
-  return namedFile(tree, parent, "Info.plist");
+  if (layout === "macos-deep") return namedFile(tree, directory, "Info.plist");
+  const resources = namedDirectory(tree, directory, "Resources");
+  const resourcePlist =
+    resources === null ? null : namedFile(tree, resources, "Info.plist");
+  if (layout === "versioned-framework") return resourcePlist;
+  return namedFile(tree, directory, "Info.plist") ?? resourcePlist;
 };
 
 const executableCandidates = (
-  bundle: string,
+  directories: readonly string[],
   layout: Bundle["layout"],
   tree: Tree,
 ): string[] =>
-  contentDirectories(bundle, layout, tree)
-    .flatMap((directory) => {
-      const executableDirectory =
-        layout === "macos-deep"
-          ? namedDirectory(tree, directory, "MacOS")
-          : directory;
-      return executableDirectory === null
-        ? []
-        : directFiles(executableDirectory, tree);
-    })
-    .filter(({ format }) => isMachOFormat(format))
-    .map(({ path }) => path);
+  directories.flatMap((directory) => {
+    const executableDirectory =
+      layout === "macos-deep"
+        ? namedDirectory(tree, directory, "MacOS")
+        : directory;
+    if (executableDirectory === null) return [];
+    const files = tree.files.get(executableDirectory)?.values() ?? [];
+    const paths: string[] = [];
+    for (const { path, component } of files)
+      if (component !== undefined && isMachOFormat(component.format))
+        paths.push(path);
+    return paths.sort(compare);
+  });
 
-const signingPaths = (
-  bundle: string,
-  layout: Bundle["layout"],
-  tree: Tree,
-): string[] =>
-  contentDirectories(bundle, layout, tree)
+const signingPaths = (directories: readonly string[], tree: Tree): string[] =>
+  directories
     .flatMap((directory) => {
       const signature = namedDirectory(tree, directory, "_CodeSignature");
       return [
@@ -360,15 +311,18 @@ const signingPaths = (
     .filter((path): path is string => path !== null)
     .sort(compare);
 
-/** Platforms of application roots whose layout was observed, not assumed. */
 export const platformsOf = (bundles: readonly Bundle[]): ("ios" | "macos")[] =>
   [
     ...new Set(
-      bundles.flatMap(({ role, layout, info_plist_path: plist }) => {
+      bundles.flatMap(({ path, role, layout, info_plist_path: plist }) => {
         if (role !== "application") return [];
         if (layout === "macos-deep") return ["macos" as const];
-        // An empty or partial root has no Contents/ either; require Info.plist.
-        if (layout === "shallow" && plist !== null) return ["ios" as const];
+        if (
+          layout === "shallow" &&
+          plist !== null &&
+          parentPath(plist) === directoryOf(path)
+        )
+          return ["ios" as const];
         return [];
       }),
     ),

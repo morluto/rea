@@ -1,27 +1,25 @@
-import type { ServerContext } from "@modelcontextprotocol/server";
 import { setImmediate } from "node:timers/promises";
-import { z } from "zod";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-} from "../domain/analysisErrorCore.js";
-import { describeValidationFailure } from "../domain/evidenceBundle.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { mcpProgressReporter, type McpProgressContext } from "./mcpProgress.js";
+import type { EvidenceWorkflowExecution } from "../application/investigation/EvidenceWorkflowExecution.js";
+import {
+  withEvidenceSources,
+  type AnalysisResultWithSources,
+} from "../application/investigation/recordEvidenceSources.js";
 
-export interface DerivedOperationContext extends McpProgressContext {
-  readonly mcpReq: McpProgressContext["mcpReq"] &
-    Pick<ServerContext["mcpReq"], "signal">;
-}
+export type DerivedComputation<Value> = () =>
+  | Result<Value, AnalysisError>
+  | Promise<Result<Value, AnalysisError>>;
 
-/** Run synchronous derived work with transport yields and a publication guard. */
 export const runDerivedOperation = async <Value>(
-  context: DerivedOperationContext,
+  context: McpProgressContext,
   operation: string,
-  compute: () => Value,
-): Promise<Result<Value, AnalysisError>> => {
+  compute: DerivedComputation<Value>,
+  retainCompleted?: (value: Value) => EvidenceWorkflowExecution,
+): Promise<AnalysisResultWithSources<Value>> => {
   const progress = mcpProgressReporter(context);
   await progress.report({
     phase: "prepare",
@@ -30,30 +28,27 @@ export const runDerivedOperation = async <Value>(
     message: `Preparing ${operation}`,
   });
   await setImmediate();
-  if (context.mcpReq.signal.aborted)
-    return err(new AnalysisCancelledError(operation));
+  if (isAborted(context.mcpReq.signal))
+    return err(cancelledBy(operation, context.mcpReq.signal));
   let value: Value;
   try {
-    value = compute();
+    const result = await compute();
+    if (!result.ok) return result;
+    value = result.value;
   } catch (cause: unknown) {
-    // Typed causes already name the failed constraint; keep their issues.
     if (cause instanceof AnalysisError) return err(cause);
-    return err(
-      new AnalysisInputError(
-        operation,
-        { cause },
-        cause instanceof TypeError || cause instanceof z.ZodError
-          ? [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: describeValidationFailure(cause),
-              },
-            ]
-          : [],
-      ),
-    );
+    throw cause;
   }
+  const cancelledCompletion = (): AnalysisResultWithSources<Value> => {
+    const completed = retainCompleted?.(value);
+    const failure = err(cancelledBy(operation, context.mcpReq.signal));
+    return completed === undefined
+      ? failure
+      : withEvidenceSources(
+          { ...failure, completedEvidence: completed.evidence },
+          completed.sources,
+        );
+  };
   await progress.report({
     phase: "compute",
     completed: 1,
@@ -61,8 +56,7 @@ export const runDerivedOperation = async <Value>(
     message: `Computed ${operation}`,
   });
   await setImmediate();
-  if (context.mcpReq.signal.aborted)
-    return err(new AnalysisCancelledError(operation));
+  if (isAborted(context.mcpReq.signal)) return cancelledCompletion();
   await progress.report({
     phase: "complete",
     completed: 2,
@@ -70,7 +64,6 @@ export const runDerivedOperation = async <Value>(
     message: `Completed ${operation}`,
     terminal: true,
   });
-  if (context.mcpReq.signal.aborted)
-    return err(new AnalysisCancelledError(operation));
+  if (isAborted(context.mcpReq.signal)) return cancelledCompletion();
   return ok(value);
 };

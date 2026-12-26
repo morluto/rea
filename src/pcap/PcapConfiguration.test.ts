@@ -1,43 +1,204 @@
 import { describe, expect, it } from "vitest";
 
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   CAPINFOS_COMMAND_ENV,
   TSHARK_COMMAND_ENV,
+  locateWiresharkTool,
+  parseWiresharkVersion,
   resolvePcapTools,
+  selectWiresharkTool,
+  wiresharkExecutableIdentity,
 } from "./PcapConfiguration.js";
-import { parseCapinfosOutput, parseTsharkJsonOutput } from "./PcapOutput.js";
+import { parseCapinfosOutput, prepareTsharkBaseOutput } from "./PcapOutput.js";
 
 describe("resolvePcapTools", () => {
   it("prefers absolute environment paths for both tools", () => {
     expect(
-      resolvePcapTools({
-        [TSHARK_COMMAND_ENV]: "/usr/bin/tshark",
-        [CAPINFOS_COMMAND_ENV]: "/usr/bin/capinfos",
-      }),
+      resolvePcapTools(
+        {
+          [TSHARK_COMMAND_ENV]: "/usr/bin/tshark",
+          [CAPINFOS_COMMAND_ENV]: "/usr/bin/capinfos",
+        },
+        "linux",
+      ),
     ).toEqual({
       tshark: { command: "/usr/bin/tshark", source: "environment" },
       capinfos: { command: "/usr/bin/capinfos", source: "environment" },
     });
   });
 
-  it("falls back to PATH resolution without the environment keys", () => {
-    expect(resolvePcapTools({})).toEqual({
-      tshark: { command: "tshark", source: "path" },
-      capinfos: { command: "capinfos", source: "path" },
+  it("resolves Windows PATH selections to absolute images for the owned launcher", () => {
+    const files = new Set([
+      "C:\\Wireshark\\tshark.EXE",
+      "C:\\Wireshark\\capinfos.EXE",
+    ]);
+    expect(
+      resolvePcapTools(
+        {
+          Path: "relative-bin;\\drive-relative;\\\\incomplete-unc;C:\\Wireshark",
+          PATHEXT: ".COM;.EXE;.BAT",
+        },
+        "win32",
+        (path) =>
+          files.has(path) ||
+          path.includes("relative-bin") ||
+          path.includes("drive-relative") ||
+          path.includes("incomplete-unc"),
+      ),
+    ).toEqual({
+      tshark: { command: "C:\\Wireshark\\tshark.EXE", source: "path" },
+      capinfos: { command: "C:\\Wireshark\\capinfos.EXE", source: "path" },
     });
+    expect(() =>
+      resolvePcapTools({ Path: "C:\\Empty" }, "win32", () => false),
+    ).toThrow(expect.objectContaining({ code: "tshark_missing" }));
+  });
+
+  it("reports invalid PATHEXT separately from a missing tool", () => {
+    expect(() =>
+      resolvePcapTools(
+        { Path: "C:\\Wireshark", PATHEXT: ".EXE;C:\\invalid" },
+        "win32",
+        () => true,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        code: "invalid_pathext",
+        diagnostics: { extension: "C:\\invalid" },
+      }),
+    );
+  });
+
+  it("fails closed when no absolute PATH entry holds the tool", () => {
+    expect(() => resolvePcapTools({ PATH: "relative-only" }, "linux")).toThrow(
+      expect.objectContaining({ code: "tshark_missing" }),
+    );
   });
 
   it("rejects a relative tshark path explicitly", () => {
     expect(() =>
-      resolvePcapTools({ [TSHARK_COMMAND_ENV]: "bin/tshark" }),
+      resolvePcapTools({ [TSHARK_COMMAND_ENV]: "bin/tshark" }, "linux"),
+    ).toThrow(/must be an absolute path/u);
+    expect(() =>
+      resolvePcapTools(
+        { [TSHARK_COMMAND_ENV]: "\\tools\\tshark.exe" },
+        "win32",
+      ),
     ).toThrow(/must be an absolute path/u);
   });
 
   it("rejects a relative capinfos path explicitly", () => {
     expect(() =>
-      resolvePcapTools({ [CAPINFOS_COMMAND_ENV]: "capinfos" }),
+      resolvePcapTools({ [CAPINFOS_COMMAND_ENV]: "capinfos" }, "linux"),
     ).toThrow(/must be an absolute path/u);
   });
+});
+
+describe("locateWiresharkTool", () => {
+  it("keeps an environment selection as the configured absolute path", () => {
+    expect(
+      locateWiresharkTool(
+        { command: "/opt/wireshark/tshark", source: "environment" },
+        { PATH: "/usr/bin" },
+      ),
+    ).toBe("/opt/wireshark/tshark");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "selects the first executable regular file from an absolute PATH entry",
+    async () => {
+      const root = await createTestTempDirectory("rea-wireshark-path-");
+      const decoy = join(root, "relative-decoy");
+      const missingDirectory = join(root, "missing-directory");
+      const notExecutable = join(root, "not-executable");
+      const directoryEntry = join(root, "directory-entry");
+      const selected = join(root, "selected");
+      const later = join(root, "later");
+      for (const directory of [
+        notExecutable,
+        directoryEntry,
+        decoy,
+        selected,
+        later,
+      ])
+        await mkdir(directory);
+      await writeFile(join(notExecutable, "tshark"), "", { mode: 0o600 });
+      await mkdir(join(directoryEntry, "tshark"));
+      for (const directory of [decoy, selected, later]) {
+        for (const tool of ["tshark", "capinfos"])
+          await writeFile(join(directory, tool), "", { mode: 0o700 });
+      }
+
+      const ineligible = [
+        relative(process.cwd(), decoy),
+        missingDirectory,
+        notExecutable,
+        directoryEntry,
+      ];
+      const environment = { PATH: [...ineligible, selected, later].join(":") };
+
+      expect(resolvePcapTools(environment, "linux")).toEqual({
+        tshark: { command: join(selected, "tshark"), source: "path" },
+        capinfos: { command: join(selected, "capinfos"), source: "path" },
+      });
+      const tshark = selectWiresharkTool(environment, "tshark");
+      expect(locateWiresharkTool(tshark, environment)).toBe(
+        join(selected, "tshark"),
+      );
+      expect(
+        locateWiresharkTool(tshark, { PATH: ineligible.join(":") }),
+      ).toBeUndefined();
+      expect(locateWiresharkTool(tshark, {})).toBeUndefined();
+    },
+  );
+});
+
+describe("parseWiresharkVersion", () => {
+  it("admits Wireshark 4.x and 5.x banners for either tool and rejects other majors", () => {
+    expect(
+      parseWiresharkVersion(
+        "\nTShark (Wireshark) 4.6.9 (Git v4.6.9 packaged as 4.6.9-1)\n",
+        "tshark",
+      ),
+    ).toBe("TShark (Wireshark) 4.6.9 (Git v4.6.9 packaged as 4.6.9-1)");
+    expect(
+      parseWiresharkVersion("Capinfos (Wireshark) 4.0.17\n", "capinfos"),
+    ).toBe("Capinfos (Wireshark) 4.0.17");
+    expect(parseWiresharkVersion("tcpdump 4.99.4\n", "tshark")).toBeNull();
+    expect(
+      parseWiresharkVersion(
+        "TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "tshark",
+      ),
+    ).toBe("TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    expect(
+      parseWiresharkVersion(
+        "Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "capinfos",
+      ),
+    ).toBe("Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    for (const banner of [
+      "TShark (Wireshark) 3.6.2\n",
+      "TShark (Wireshark) 6.0.0\n",
+    ])
+      expect(() => parseWiresharkVersion(banner, "tshark")).toThrow(
+        /requires Wireshark 4\.x or 5\.x/u,
+      );
+  });
+});
+
+it("projects executable snapshots to compact identity facts", () => {
+  const bytes = new Uint8Array(64);
+  const identity = wiresharkExecutableIdentity({
+    bytes,
+    sha256: "a".repeat(64),
+  });
+  expect(identity).toEqual({ bytes: 64, sha256: "a".repeat(64) });
+  expect(Object.values(identity)).not.toContain(bytes);
 });
 
 const REAL_CAPINFOS = [
@@ -68,6 +229,22 @@ describe("parseCapinfosOutput", () => {
     });
   });
 
+  it.each(["128 bytes", "128 bytes - 256 bytes (range)"])(
+    "preserves the file-header snapshot limit alongside inferred %s",
+    (inferred) => {
+      const output = REAL_CAPINFOS.replace(
+        "Packet size limit:   file hdr: 262144 bytes",
+        `Packet size limit:   file hdr: 262144 bytes\nPacket size limit:   inferred: ${inferred}`,
+      );
+      expect(parseCapinfosOutput(output).snapshotLength).toBe(262144);
+      expect(
+        parseCapinfosOutput(
+          output.replace("file hdr: 262144 bytes", "file hdr: (not set)"),
+        ).snapshotLength,
+      ).toBeNull();
+    },
+  );
+
   it("retains timestamps from the older capinfos labels", () => {
     const output = REAL_CAPINFOS.replace(
       "Earliest packet time",
@@ -90,13 +267,9 @@ describe("parseCapinfosOutput", () => {
       captureStart: "2026-10-11T14:13:40Z",
       captureEnd: "2026-10-11T14:13:40.500000Z",
     });
-    // capinfos prints n/a for an empty capture, and its default wall-clock
-    // spelling carries no zone, so neither names an instant.
     expect(
       parseCapinfosOutput(withTimes("n/a", "2026-10-11 14:13:40.981978")),
     ).toMatchObject({ captureStart: null, captureEnd: null });
-    // a packet before the epoch prints with a leading minus; the whole seconds
-    // and the fraction are borrowed so the instant stays exact
     expect(parseCapinfosOutput(withTimes("-1", "-1.250000"))).toMatchObject({
       captureStart: "1969-12-31T23:59:59Z",
       captureEnd: "1969-12-31T23:59:58.750000Z",
@@ -152,7 +325,7 @@ describe("parseCapinfosOutput", () => {
   });
 });
 
-const REAL_TSHARK_JSON = JSON.stringify([
+const PARTIAL_TSHARK_JSON = JSON.stringify([
   {
     _source: {
       layers: {
@@ -160,9 +333,10 @@ const REAL_TSHARK_JSON = JSON.stringify([
         "frame.protocols": ["sll:ethertype:ip:udp:dns"],
         "ip.src": ["192.168.1.1"],
         "ip.dst": ["8.8.8.8"],
-        "dns.qry.name": ["example.com"],
-        "dns.flags.response": ["1"],
-        "dns.a": ["93.184.216.34"],
+        dns: {
+          "dns.qry.name": "example.com",
+          "dns.a": "93.184.216.34",
+        },
       },
     },
   },
@@ -190,9 +364,10 @@ const REAL_TSHARK_JSON = JSON.stringify([
   },
 ]);
 
-describe("parseTsharkJsonOutput", () => {
+describe("prepareTsharkBaseOutput", () => {
   it("projects endpoints, DNS, TLS SNI, protocols, and HTTP URIs", async () => {
-    const result = await parseTsharkJsonOutput(REAL_TSHARK_JSON);
+    const { fallback: result } =
+      await prepareTsharkBaseOutput(PARTIAL_TSHARK_JSON);
     expect(result.endpoints).toEqual(
       expect.arrayContaining([
         { address: "192.168.1.1", port: null, packet_count: 3 },
@@ -203,10 +378,13 @@ describe("parseTsharkJsonOutput", () => {
     expect(result.dnsQueries).toEqual([
       {
         query: "example.com",
-        response_addresses: ["93.184.216.34"],
-        response_address_count: 1,
+        query_labels_hex: null,
+        response_addresses: [],
+        response_address_count: 0,
       },
     ]);
+    expect(result.unattributedDnsAddresses).toEqual(["93.184.216.34"]);
+    expect(result.partial).toBe(true);
     expect(result.tlsSniValues).toEqual(["example.com"]);
     expect(result.httpRequestUris).toEqual(["http://example.com/page"]);
     expect(result.protocolDistribution).toEqual(
@@ -229,9 +407,11 @@ describe("parseTsharkJsonOutput", () => {
         },
       },
     }));
-    const result = await parseTsharkJsonOutput(JSON.stringify(packets));
+    const { fallback: result } = await prepareTsharkBaseOutput(
+      JSON.stringify(packets),
+    );
     expect(result.endpoints).toHaveLength(11);
-    expect(result.endpointCount).toBe(11); // 10 src + 1 dst
+    expect(result.endpointCount).toBe(11);
   });
 
   it.each([
@@ -242,8 +422,27 @@ describe("parseTsharkJsonOutput", () => {
     "[null]",
     '[{"_source":{"layers":{"ip.src":[3]}}}]',
   ])("rejects malformed producer output %s", async (text) => {
-    await expect(parseTsharkJsonOutput(text)).rejects.toMatchObject({
+    await expect(prepareTsharkBaseOutput(text)).rejects.toMatchObject({
       _tag: "AnalysisProtocolError",
     });
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "resolves Wireshark tools through native PATH traversal instead of a decoy directory",
+  async () => {
+    const root = await createTestTempDirectory("rea-wireshark-native-path-");
+    const intended = join(root, "intended");
+    await mkdir(join(intended, "nested"), { recursive: true });
+    await symlink(join(intended, "nested"), join(root, "alias"));
+    for (const directory of [root, intended])
+      for (const tool of ["tshark", "capinfos"])
+        await writeFile(join(directory, tool), "", { mode: 0o755 });
+    const selected = resolvePcapTools({ PATH: `${root}/alias/..` }, "linux");
+    for (const tool of ["tshark", "capinfos"] as const)
+      expect(await realpath(selected[tool].command)).toBe(join(intended, tool));
+    expect(() =>
+      resolvePcapTools({ PATH: `${root}/missing/..` }, "linux"),
+    ).toThrow(/tshark was not found/u);
+  },
+);
