@@ -21,6 +21,11 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
+`rea inspect-artifact pom.xml --json` identifies a POM from its root element
+and names this command as the next step. It looks at the first 8 KiB, so a POM
+whose root starts later is refused there, as is one with a document type. This
+command still reads a POM whose root starts later.
+
 REA classifies files by their content. A Maven `<project>` uses a Maven POM
 namespace or legacy unqualified elements. REA reads the 4.0.0 and
 [4.1.0](https://maven.apache.org/whatsnewinmaven4.html) POM models. A project
