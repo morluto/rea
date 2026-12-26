@@ -4,7 +4,6 @@ import {
   readAdmittedRange,
   type StableArtifactHandle,
 } from "../resources/index.js";
-import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   decodeLimit,
@@ -18,15 +17,14 @@ import type {
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
+/** The bytes violate BEAM's IFF structure. */
 const fail = (message: string): never => {
   throw malformedInput("beam", message);
 };
 
-const failTruncated = (
-  message: string,
-  site?: Parameters<typeof truncatedInput>[2],
-): never => {
-  throw truncatedInput("beam", message, site);
+/** A declared BEAM structure starts in the bytes but ends past them. */
+const failTruncated = (message: string): never => {
+  throw truncatedInput("beam", message);
 };
 
 const LIMITATIONS = [
@@ -36,28 +34,24 @@ const LIMITATIONS = [
 
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 const FOR1_MAGIC = Buffer.from("FOR1", "latin1");
-const RETAINED_TABLE_CHUNKS = new Set(["AtU8", "Atom", "ExpT", "ImpT", "LocT", "FunT"]);
+const RETAINED_TABLE_CHUNKS = new Set([
+  "AtU8",
+  "Atom",
+  "ExpT",
+  "ImpT",
+  "LocT",
+  "FunT",
+]);
 const CODE_HEADER_BYTES = 20;
 
 const requireRange = (
-  boundary: number,
+  fileSize: number,
   offset: number,
   length: number,
-  field: string,
-  detail?: string,
 ): void => {
-  if (!isSafeByteRange(offset, length) || offset > boundary - length)
+  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     failTruncated(
-      detail ??
-        `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
-      {
-        offset,
-        field,
-        extent: {
-          availableBytes: Math.max(0, boundary - offset),
-          requiredBytes: length,
-        },
-      },
+      `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
     );
 };
 
@@ -69,6 +63,7 @@ const atomAt = (
   return atoms[index - 1]?.name ?? null;
 };
 
+/** Reads an atom length: one byte, or OTP 28+ compact `u` tag when compact. */
 const shortChunk = (
   chunk: RetainedBeamChunk,
   field: string,
@@ -79,12 +74,7 @@ const shortChunk = (
     offset: chunk.offset + 8,
     field,
     ...(requiredBytes <= Number.MAX_SAFE_INTEGER
-      ? {
-          extent: {
-            availableBytes: chunk.payloadLength,
-            requiredBytes: Number(requiredBytes),
-          },
-        }
+      ? { extent: { availableBytes: chunk.payloadLength, requiredBytes: Number(requiredBytes) } }
       : {}),
   });
 
@@ -109,10 +99,12 @@ const atomLength = (
     next += 1;
   } else {
     const byteCountCode = first >> 5;
+    // OTP's size-of-size form always produces at least a 9-byte integer.
+    // unpack_varint rejects any value wider than SWord, even with leading
+    // zeroes, so no unsigned atom length can be represented by this form.
     if (byteCountCode === 7) fail("BEAM atom length encoding overflows.");
     const byteCount = byteCountCode + 2;
-    if (byteCount > payload.length - next)
-      short(next + byteCount + remainingAtoms);
+    if (byteCount > payload.length - next) short(next + byteCount + remainingAtoms);
     value = readCompactUnsignedBytes(payload, next, byteCount);
     next += byteCount;
   }
@@ -126,6 +118,8 @@ const readCompactUnsignedBytes = (
   at: number,
   byteCount: number,
 ): bigint => {
+  // OTP's unpack_varint only accepts values that fit a signed machine word.
+  // For REA's supported 64-bit runtime target, that is at most eight bytes.
   const maxValue = 9_223_372_036_854_775_807n;
   let value = 0n;
   for (let index = 0; index < byteCount; index += 1) {
@@ -146,25 +140,25 @@ const parseAtoms = (
   const short = (required: number | bigint): never =>
     shortChunk(chunk, format, required, "BEAM atom table is truncated.");
   if (payload.length < 4) short(4);
+  // Only AtU8 supports OTP 28+'s negated count and compact name lengths.
+  // Historical Atom uses an unsigned count and single-byte lengths.
   const encoding: NonNullable<ErlangBeam["atom_encoding"]> =
     format === "AtU8" ? "utf8" : "latin1";
   const rawCount = new BinaryReader(payload, false, "beam").u32(0);
   const declared = format === "AtU8" ? rawCount | 0 : rawCount;
   const compact = format === "AtU8" && declared < 0;
   const count = compact ? -declared : declared;
+  // Every entry needs at least one length byte, regardless of the layout.
+  // Reject an impossible table before treating its count as a budget refusal.
   if (count > payload.length - 4) short(4 + count);
   const overBudget = count > maxAtoms;
   const atoms: NonNullable<ErlangBeam["atoms"]> = [];
   const examined = Math.min(count, maxAtoms);
   let at = 4;
   for (let index = 1; index <= examined; index += 1) {
-    const [length, next] = atomLength(
-      payload,
-      at,
-      compact,
-      count - index,
-      short,
-    );
+    const [length, next] = atomLength(payload, at, compact, count - index, short);
+    // Reserve at least one length byte per remaining atom. A length inside
+    // the admitted prefix can disprove framing without inspecting those rows.
     if (length > payload.length - next - (count - index))
       short(next + length + count - index);
     at = next + length;
@@ -219,12 +213,7 @@ const parseCode = (
 ): NonNullable<ErlangBeam["code"]> => {
   const { payload: header, payloadLength, offset: chunkOffset } = chunk;
   if (payloadLength < CODE_HEADER_BYTES || header.length < CODE_HEADER_BYTES)
-    shortChunk(
-      chunk,
-      "Code",
-      CODE_HEADER_BYTES,
-      "BEAM Code chunk is truncated.",
-    );
+    shortChunk(chunk, "Code", CODE_HEADER_BYTES, "BEAM Code chunk is truncated.");
   const reader = new BinaryReader(header, false, "beam");
   const infoSize = reader.u32(0);
   if (infoSize < 16 || infoSize > payloadLength - 4)
@@ -249,35 +238,19 @@ interface RetainedBeamChunk {
   readonly offset: number;
 }
 
-const beamLimitations = (
-  paddingLimitations: readonly string[],
+const buildErlangBeamReport = (
+  fileSize: number,
+  formSize: number,
   formEnd: number,
-  trailingBytes: number,
-  tableTails: readonly (readonly [string | null, number])[],
-) => {
-  const unexamined: string[] = [...paddingLimitations];
-  if (trailingBytes > 0)
-    unexamined.push(
-      `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
-    );
-  for (const [name, extra] of tableTails) {
-    if (extra > 0)
-      unexamined.push(
-        `The selected ${name} table has ${String(extra)} trailing ${extra === 1 ? "byte that was" : "bytes that were"} not examined.`,
-      );
-  }
-  return unexamined;
-};
-
-export const parseErlangBeamFromHandle = async (
-  handle: StableArtifactHandle,
+  chunks: ErlangBeam["chunks"],
+  payloads: ReadonlyMap<string, RetainedBeamChunk>,
   artifact: ErlangBeam["artifact"],
   input: InspectErlangBeamInput,
-): Promise<ErlangBeam> => {
-  const { formSize, formEnd, chunks, payloads, paddingLimitations } =
-    await readBeamLayout(handle, input);
+): ErlangBeam => {
   const utf8AtomChunk = payloads.get("AtU8");
   const legacyAtomChunk = payloads.get("Atom");
+  // Historical OTP selects Atom when AtU8 has no payload. Without a legacy
+  // table, a present empty AtU8 still fails its required count header.
   const atomTable =
     utf8AtomChunk !== undefined &&
     (utf8AtomChunk.payload.length > 0 || legacyAtomChunk === undefined)
@@ -289,6 +262,7 @@ export const parseErlangBeamFromHandle = async (
   const exportTable = frameRows(payloads.get("ExpT"), "ExpT", 3, "export");
   const importTable = frameRows(payloads.get("ImpT"), "ImpT", 3, "import");
   const localTable = frameRows(payloads.get("LocT"), "LocT", 3, "local");
+  // OTP skips the optional lambda parser for a zero-byte selected chunk.
   const lambdaChunk = payloads.get("FunT");
   const lambdaTable = frameRows(
     lambdaChunk?.payloadLength === 0 ? undefined : lambdaChunk,
@@ -333,6 +307,7 @@ export const parseErlangBeamFromHandle = async (
       arity: reader.u32(start + 8),
     };
   });
+  // A four-byte zero count remains a decoded, explicitly empty table.
   const lambdas = mapRows(lambdaTable, (reader, start) => ({
     ...readFunctionRow(reader, start),
     index: reader.u32(start + 12),
@@ -340,8 +315,18 @@ export const parseErlangBeamFromHandle = async (
     old_unique: reader.u32(start + 20),
   }));
   const codeChunk = payloads.get("Code");
-  const code = codeChunk === undefined ? null : parseCode(codeChunk);
-  const trailingBytes = handle.size - formEnd;
+  const code =
+    codeChunk === undefined
+      ? null
+      : parseCode(codeChunk);
+  // A conformant FOR1 form sizes itself to the file; any surplus bytes trail an
+  // unexamined region. Disclose them instead of reporting complete coverage.
+  const trailingBytes = fileSize - formEnd;
+  const unexamined: string[] = [];
+  if (trailingBytes > 0)
+    unexamined.push(
+      `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
+    );
   const tableTails = [
     [atomTable?.format ?? null, atomTable?.trailingBytes ?? 0],
     ["ExpT", exportTable?.trailingBytes ?? 0],
@@ -349,12 +334,12 @@ export const parseErlangBeamFromHandle = async (
     ["LocT", localTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
   ] as const;
-  const unexamined = beamLimitations(
-    paddingLimitations,
-    formEnd,
-    trailingBytes,
-    tableTails,
-  );
+  for (const [name, extra] of tableTails) {
+    if (extra > 0)
+      unexamined.push(
+        `The selected ${name} table has ${String(extra)} trailing ${extra === 1 ? "byte that was" : "bytes that were"} not examined.`,
+      );
+  }
   return {
     artifact,
     form: { location: { offset: 0, bytes: formEnd }, size: formSize },
@@ -378,7 +363,8 @@ export const parseErlangBeamFromHandle = async (
 };
 
 const streamChunkDigest = async (
-  read: StableArtifactHandle["readRange"],
+  handle: StableArtifactHandle,
+  payloadOffset: number,
   size: number,
   retainPrefixBytes: number,
 ): Promise<{ readonly sha256: string; readonly prefix: Buffer }> => {
@@ -386,7 +372,12 @@ const streamChunkDigest = async (
   const prefix = Buffer.alloc(Math.min(size, retainPrefixBytes));
   for (let offset = 0; offset < size; offset += STREAM_CHUNK_BYTES) {
     const length = Math.min(STREAM_CHUNK_BYTES, size - offset);
-    const part = await read(offset, length);
+    const part = await readAdmittedRange(
+      "BEAM",
+      handle,
+      payloadOffset + offset,
+      length,
+    );
     hash.update(part);
     if (offset < prefix.length)
       part.copy(
@@ -399,11 +390,22 @@ const streamChunkDigest = async (
   return { sha256: hash.digest("hex"), prefix };
 };
 
-const readFormSize = async (handle: StableArtifactHandle): Promise<number> => {
+/**
+ * Decode one FOR1/BEAM IFF container from a verified random-access handle,
+ * retaining only decoded table chunks and the 20-byte Code header while
+ * streaming SHA-256 digests over bulk chunks such as Code, Dbgi, and LitT.
+ */
+export const parseErlangBeamFromHandle = async (
+  handle: StableArtifactHandle,
+  artifact: ErlangBeam["artifact"],
+  input: InspectErlangBeamInput,
+): Promise<ErlangBeam> => {
+  // A short file that does not start like FOR1 is another format, not a
+  // truncated BEAM: judge the magic bytes that exist before the length.
   const magic = handle.prefix.subarray(0, Math.min(4, handle.size));
   if (!magic.equals(FOR1_MAGIC.subarray(0, magic.length)))
     fail("Expected a FOR1 IFF container.");
-  requireRange(handle.size, 0, 12, "header");
+  requireRange(handle.size, 0, 12);
   const header =
     handle.prefix.length >= 12
       ? handle.prefix.subarray(0, 12)
@@ -412,30 +414,15 @@ const readFormSize = async (handle: StableArtifactHandle): Promise<number> => {
     fail("Expected a FOR1 IFF container.");
   const formSize = new BinaryReader(header, false, "beam").u32(4);
   if (formSize < 4) fail("BEAM form size is shorter than the BEAM tag.");
-  requireRange(handle.size, 8, formSize, "form");
+  requireRange(handle.size, 8, formSize);
   if (header.subarray(8, 12).toString("latin1") !== "BEAM")
     fail("Expected a BEAM form type.");
-  return formSize;
-};
-
-const readBeamLayout = async (
-  handle: StableArtifactHandle,
-  input: InspectErlangBeamInput,
-) => {
-  const formSize = await readFormSize(handle);
   const formEnd = 8 + formSize;
   const chunks: ErlangBeam["chunks"] = [];
   const payloads = new Map<string, RetainedBeamChunk>();
-  const paddingLimitations: string[] = [];
   let at = 12;
   while (at < formEnd) {
-    requireRange(
-      formEnd,
-      at,
-      8,
-      "chunk_header",
-      "BEAM chunk header is truncated.",
-    );
+    if (formEnd - at < 8) failTruncated("BEAM chunk header is truncated.");
     const chunkHeader = await readAdmittedRange("BEAM", handle, at, 8);
     const size = new BinaryReader(chunkHeader, false, "beam").u32(4);
     const payloadOffset = at + 8;
@@ -450,33 +437,19 @@ const readBeamLayout = async (
         { name: "max_chunks", maximum: input.max_chunks },
       );
     const name = chunkHeader.subarray(0, 4).toString("latin1");
-    const padding = padded - payloadOffset - size;
-    const read = async (offset: number, length: number) => {
-      const tail = offset + length === size ? padding : 0;
-      const bytes = await readAdmittedRange(
-        "BEAM",
-        handle,
-        payloadOffset + offset,
-        length + tail,
-      );
-      if (tail === 0) return bytes;
-      const counts = new NonzeroByteCounts();
-      counts.observe(bytes.subarray(length), payloadOffset + size);
-      if (counts.firstNonzero !== undefined)
-        paddingLimitations.push(
-          `BEAM chunk at offset ${String(at)} (${name}) has ${String(counts.nonzeroBytes)} nonzero padding ${counts.nonzeroBytes === 1 ? "byte" : "bytes"} in its ${String(tail)}-byte alignment padding (first at offset ${String(counts.firstNonzero)}). Those bytes were not decoded.`,
-        );
-      return bytes.subarray(0, length);
-    };
     let sha256: string;
     let payload: Buffer | undefined;
     if (RETAINED_TABLE_CHUNKS.has(name)) {
-      payload = size === 0 ? Buffer.alloc(0) : await read(0, size);
+      payload =
+        size === 0
+          ? Buffer.alloc(0)
+          : await readAdmittedRange("BEAM", handle, payloadOffset, size);
       sha256 = sha256Hex(payload);
     } else {
       const isCode = name === "Code";
       const streamed = await streamChunkDigest(
-        read,
+        handle,
+        payloadOffset,
         size,
         isCode ? CODE_HEADER_BYTES : 0,
       );
@@ -497,5 +470,13 @@ const readBeamLayout = async (
     });
     at = padded;
   }
-  return { formSize, formEnd, chunks, payloads, paddingLimitations };
+  return buildErlangBeamReport(
+    handle.size,
+    formSize,
+    formEnd,
+    chunks,
+    payloads,
+    artifact,
+    input,
+  );
 };
