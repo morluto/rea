@@ -160,18 +160,16 @@ export interface BinaryTargetResolverOptions {
   readonly resources?: ArtifactResourceScope;
 }
 
+type TargetResolutionError =
+  | BinaryTargetError
+  | AnalysisCancelledError
+  | AnalysisArtifactChangedError
+  | AnalysisResourceConstraintError;
+
 export const parseBinaryTarget = async (
   input: string,
   options: BinaryTargetResolverOptions = {},
-): Promise<
-  Result<
-    BinaryTarget,
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError
-    | AnalysisResourceConstraintError
-  >
-> => {
+): Promise<Result<BinaryTarget, TargetResolutionError>> => {
   const { signal } = options;
   const admitted = localPathStringSchema.safeParse(input);
   if (!admitted.success) {
@@ -318,13 +316,7 @@ export const parseBinaryTarget = async (
     : target;
 };
 
-type TargetResolution = Result<
-  BinaryTarget,
-  | BinaryTargetError
-  | AnalysisCancelledError
-  | AnalysisArtifactChangedError
-  | AnalysisResourceConstraintError
->;
+type TargetResolution = Result<BinaryTarget, TargetResolutionError>;
 
 const readOpenedBinaryTarget = async (
   source: StableRegularFileDescriptor,
@@ -822,12 +814,7 @@ const rejectDebugCompanion = (
     }),
   );
 
-const retainTargetCancellation = <
-  Failure extends
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError,
->(
+const retainTargetCancellation = <Failure extends TargetResolutionError>(
   failure: Failure,
   signal: AbortSignal | undefined,
 ): Failure => {
@@ -930,11 +917,7 @@ const composeTargetCleanupError = (input: {
   readonly path: string;
   readonly reason: string;
   readonly cause: RetainedRegularFileCleanupFailure | ArtifactReaderFailure;
-  readonly primary:
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError
-    | undefined;
+  readonly primary: TargetResolutionError | undefined;
   readonly ownCleanup:
     | { readonly reason: string; readonly resources: readonly string[] }
     | undefined;
@@ -1044,11 +1027,7 @@ const targetFileCleanupError = (
       : undefined;
   const completedTarget =
     completed?.ok === true ? jsonValueSchema.parse(completed.value) : undefined;
-  let primary:
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError
-    | undefined;
+  let primary: TargetResolutionError | undefined;
   if (failure.outcome.kind === "failed") {
     const rawPhysical = failure.outcome.cause;
     const physical =
@@ -1096,10 +1075,7 @@ const targetFileCleanupError = (
         ? {}
         : { diagnostics: { completed_target: completedTarget } },
     );
-  if (
-    primary instanceof BinaryTargetError ||
-    primary instanceof AnalysisArtifactChangedError
-  )
+  if (primary !== undefined && !(primary instanceof AnalysisCancelledError))
     retainTargetCancellation(primary, signal);
   return composeTargetCleanupError({
     path: failure.path,
