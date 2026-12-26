@@ -28,7 +28,9 @@ describe("workflow input contracts", () => {
     expect(members.coverage).toEqual({ state: "complete", issues: [] });
     expect(members.selection).toBeNull();
     expect(parseEvidence(source)).toEqual(source);
-    expect(MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members).toBe(source);
+    expect(MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members).toEqual(
+      source,
+    );
   });
 
   it("rejects application Evidence ID references and duplicate inline records", () => {
@@ -69,74 +71,44 @@ describe("workflow input contracts", () => {
     ).toBe(false);
   });
 
+  const { managed_boundaries, native_observations } =
+    MANAGED_NATIVE_VERIFICATION_EXAMPLE;
+  const boundaryIssue = (index: number) => ({
+    path: ["native_observations", index],
+    message: expect.stringMatching(
+      /native observation Evidence.*distinct.*managed boundary Evidence/i,
+    ),
+  });
+  const duplicateIssue = {
+    path: ["native_observations", 1],
+    message: expect.stringMatching(/native observation Evidence IDs.*unique/i),
+  };
+
   it.each([
     {
       name: "one observation reusing the boundary",
-      observations: [MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries],
-      issues: [
-        {
-          path: ["native_observations", 0],
-          message: expect.stringMatching(
-            /native observation Evidence.*distinct.*managed boundary Evidence/i,
-          ),
-        },
-      ],
+      observations: [managed_boundaries],
+      issues: [boundaryIssue(0)],
     },
     {
       name: "repeated native observations",
-      observations: [
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations[0],
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations[0],
-      ],
-      issues: [
-        {
-          path: ["native_observations", 1],
-          message: expect.stringMatching(
-            /native observation Evidence IDs.*unique/i,
-          ),
-        },
-      ],
+      observations: [native_observations[0], native_observations[0]],
+      issues: [duplicateIssue],
     },
     {
       name: "repeated observations reusing the boundary",
-      observations: [
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-      ],
-      issues: [
-        {
-          path: ["native_observations", 0],
-          message: expect.stringMatching(
-            /native observation Evidence.*distinct.*managed boundary Evidence/i,
-          ),
-        },
-        {
-          path: ["native_observations", 1],
-          message: expect.stringMatching(
-            /native observation Evidence.*distinct.*managed boundary Evidence/i,
-          ),
-        },
-        {
-          path: ["native_observations", 1],
-          message: expect.stringMatching(
-            /native observation Evidence IDs.*unique/i,
-          ),
-        },
-      ],
+      observations: [managed_boundaries, managed_boundaries],
+      issues: [boundaryIssue(0), boundaryIssue(1), duplicateIssue],
     },
     {
       name: "distinct native observations",
-      observations: MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations,
+      observations: native_observations,
       issues: [],
     },
   ])(
     "preserves managed/native diagnostics for $name",
     async ({ observations, issues }) => {
-      const input = {
-        managed_boundaries:
-          MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-        native_observations: observations,
-      };
+      const input = { managed_boundaries, native_observations: observations };
       const contract = toolContract("verify_managed_native_boundaries");
       let originalDiagnostics: unknown;
       for (const schema of [
