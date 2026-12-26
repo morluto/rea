@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { androidSuperFixture } from "../../../tests/fixtures/androidSuperImage.js";
+import { READABLE_TEXT_FORMATS } from "../../../tests/fixtures/textFormats.js";
 import { computeBlockEntropy } from "../../domain/native/byteEntropy.js";
 import {
   computePeOverlay,
@@ -90,6 +91,14 @@ describe("parsePeOverlay ranges", () => {
       size: trailing.length,
     });
   });
+
+  it.each(READABLE_TEXT_FORMATS)(
+    "recognizes $name in an overlay",
+    ({ bytes, format }) => {
+      const image = peOverlayImage({ trailing: bytes });
+      expect(parse(image).ranges[0]).toMatchObject({ leading_format: format });
+    },
+  );
 
   it("reports one zip range after an unsigned image", () => {
     const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
