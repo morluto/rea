@@ -1,4 +1,8 @@
 import {
+  claudeCodeProjectDirectory,
+  claudeCodeProjectKey,
+} from "./ClaudeCodeProjectDirectory.js";
+import {
   clientProjectConfigurationPaths,
   isKiroAgentConfigurationPath,
 } from "./SupportedClientLocations.js";
@@ -7,6 +11,7 @@ import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import {
   MUSE_SETTINGS_SCHEMA_VERSION,
+  claudeCodeProjectReenableGuidance,
   clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
@@ -35,7 +40,7 @@ import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
-export type ClientRegistrationScope = "user" | "project";
+export type ClientRegistrationScope = "user" | "project" | "local";
 
 export type ClientConfigurationSource = ClientConfigurationDocument &
   (
@@ -99,6 +104,7 @@ export interface ClientConfigurationFileError {
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
   readonly scope?: ClientRegistrationScope;
+  readonly projectDirectory?: string;
 }
 
 export const throwCleanupFailure = (
@@ -119,6 +125,7 @@ type ClientConfigurationLocation = Pick<
   | "readOnlyLowerLayers"
   | "inlineConfiguration"
   | "readUpperLayers"
+  | "claudeProject"
 > & { readonly format?: ClientConfigurationFormat };
 
 interface ClientConfigurationReadOptions {
@@ -182,6 +189,7 @@ export const readConfigurationFile = async (
   path: string,
   format: ClientConfigurationFormat | undefined,
   resources?: ArtifactResourceScope,
+  claudeProject?: SetupClient["claudeProject"],
 ): Promise<
   Result<ClientConfigurationDocument | undefined, ClientConfigurationFileError>
 > => {
@@ -189,7 +197,12 @@ export const readConfigurationFile = async (
   if (!source.ok) return source;
   const content = source.value;
   if (content === undefined) return ok(undefined);
-  const parsed = parseClientConfiguration(content, format);
+  const parsed = parseClientConfiguration(
+    content,
+    format,
+    "refuse",
+    claudeProject,
+  );
   return parsed.ok
     ? parsed
     : err({
@@ -378,16 +391,31 @@ const readUserConfigurationSources = async (
         "The selected configuration is missing from the native load order.",
     });
   const documents: ClientConfigurationSource[] = [];
+  const projectContext =
+    client.claudeProject === undefined
+      ? {}
+      : { projectDirectory: client.claudeProject.directory };
   for (const path of paths) {
     const document =
       path === client.configPath && targetDocument !== undefined
         ? ok(targetDocument)
-        : await readConfigurationFile(path, client.format, resources);
-    if (!document.ok) return document;
+        : await readConfigurationFile(
+            path,
+            client.format,
+            resources,
+            client.claudeProject,
+          );
+    if (!document.ok) return err({ ...document.error, ...projectContext });
     if (document.value === undefined) continue;
     const failure = validate?.(path, document.value);
-    if (failure !== undefined) return err(failure);
-    documents.push({ ...document.value, sourcePath: path });
+    if (failure !== undefined) return err({ ...failure, ...projectContext });
+    documents.push({
+      ...document.value,
+      sourcePath: path,
+      ...(document.value.serversPath[0] === "projects"
+        ? { scope: "local" as const }
+        : {}),
+    });
   }
   const upper = await currentUpperLayers(client, resources);
   if (!upper.ok) return upper;
@@ -450,6 +478,9 @@ export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
 ): Result<ClientConfigurationDocument, ConfigurationError> => {
+  const claudeBlock = claudeCodeProjectReenableGuidance(parsed);
+  if (claudeBlock !== undefined)
+    return err(new ConfigurationError(claudeBlock));
   if (
     parsed.dialect === "muse" &&
     !Object.hasOwn(parsed.document, "schema_version")
@@ -734,6 +765,7 @@ export interface EffectiveClientRegistrationConfiguration {
   readonly document: ClientConfigurationDocument | undefined;
   readonly configPath: string;
   readonly scope?: ClientRegistrationScope;
+  readonly projectDirectory?: string;
   readonly launcherScope?: ClientRegistrationScope;
   readonly launcherConfigPath?: string;
   readonly activationScope?: ClientRegistrationScope;
@@ -759,6 +791,7 @@ export const hasProjectRegistrationContribution = ({
   declarations.some(({ source }) => source.scope === "project");
 
 export interface ProjectConfigurationReadOptions {
+  readonly claudeLocalOnly?: true;
   readonly projectDirectory: string;
   readonly writeTarget?: {
     readonly path: string;
@@ -808,6 +841,41 @@ export const readEffectiveClientRegistrationConfiguration = async (
 ): Promise<
   Result<EffectiveClientRegistrationConfiguration, ClientConfigurationFileError>
 > => {
+  if (
+    client.format === "claude_code" &&
+    client.claudeProject === undefined &&
+    project !== undefined &&
+    client.configPathError === undefined
+  ) {
+    let directory: string;
+    try {
+      directory = claudeCodeProjectKey(
+        await claudeCodeProjectDirectory(project.projectDirectory, resources),
+        platform,
+      );
+    } catch (cause: unknown) {
+      return err({
+        kind: "unknown_project_root",
+        path: client.configPath,
+        projectDirectory: project.projectDirectory,
+        detail: `Could not resolve the Claude Code project ${project.projectDirectory}: ${errorMessage(cause)}.`,
+        ...(cause instanceof RegularFileCleanupFailure
+          ? { cleanupFailure: cause }
+          : {}),
+      });
+    }
+    return readEffectiveUserConfiguration(
+      {
+        ...client,
+        claudeProject: {
+          directory,
+          mode: project.claudeLocalOnly === true ? "local" : "effective",
+        },
+      },
+      resources,
+      platform,
+    );
+  }
   if (project === undefined || !supportsProjectConfigurationWalk(client))
     return readEffectiveUserConfiguration(client, resources, platform);
   if (client.configPathError !== undefined)
@@ -1260,6 +1328,16 @@ const readEffectiveUserConfiguration = async (
     document: nativeDocument,
     configPath: client.configPath,
     declarations,
+    ...(client.claudeProject === undefined
+      ? {}
+      : {
+          projectDirectory: client.claudeProject.directory,
+          scope:
+            client.claudeProject.mode === "local" ||
+            nativeDocument?.serversPath[0] === "projects"
+              ? ("local" as const)
+              : ("user" as const),
+        }),
   };
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;

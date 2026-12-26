@@ -569,26 +569,33 @@ plan, and restart Claude Code. To remove it, back up the profile's REA skill,
 run `claude mcp remove --scope user rea`, and remove
 `$CLAUDE_CONFIG_DIR/skills/reverse-engineer-anything`.
 
-**One project.** Install REA without selecting Claude Code in setup. With
-`CLAUDE_CONFIG_DIR` unset, run this from the project directory. Substitute the
-absolute runtime and script paths from your installation or a setup dry run.
+**One project.** Run this from the project directory.
+
+```bash
+npx rea-agents setup --client claude_code --scope local
+```
+
+Setup shows the selected project and Claude profile before writing. It leaves
+personal skills and provider installations alone. If you disabled REA in the
+project, open that project in Claude Code and use `/mcp` to re-enable it before
+running setup. Run `npx rea-agents doctor --client claude_code` to check the
+registration. To repair it after updating REA, run
+`npx rea-agents@latest setup --client claude_code --scope local`.
+
+Run `rea uninstall --scope local` to remove the REA-owned registration for
+that project with a backup and readback. Add `--project DIR` to setup, doctor,
+or local uninstall to select another project. Ordinary `rea uninstall` still
+removes the user-level registration.
+
+For a manual registration, use the absolute runtime and script paths from
+your installation or a setup dry run.
 
 ```bash
 claude mcp add --scope local rea -- "/absolute/path/to/node" "/absolute/path/to/rea/scripts/rea.mjs" mcp
 ```
 
-On Windows use absolute Windows paths and quote paths with spaces. Claude Code
-stores `local` entries for that directory in `~/.claude.json`. Its `project`
-scope writes a shareable `.mcp.json` into the repository. The local
-registration does not install the bundled skill.
-
-Run `claude mcp list` from the project to check the registration. REA's
-`doctor`, `update`, and `uninstall` manage user-level Claude Code entries.
-To remove a local entry, run `claude mcp remove --scope local rea` from that
-project with the profile variable unset. To update it, back up the entry and
-its overrides, remove it, then add it with the new absolute paths. Restore
-its environment using `mcp add --env NAME=value` and retain other metadata
-before restarting the project session.
+Run `claude mcp list` in that project to check a manual registration, or
+`claude mcp remove --scope local rea` to remove it.
 
 ## Released package and main
 

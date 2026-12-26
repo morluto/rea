@@ -85,6 +85,7 @@ export const discoverSetupState = async (input: {
     const registration = registrationByClient.get(client.name);
     const commandIdentity = registration?.command_identity;
     const ownedRegistration =
+      (client.claudeProject === undefined || registration?.scope === "local") &&
       (registration?.state === "aligned" || registration?.state === "stale") &&
       commandIdentity === "owned";
     const configured = ownedRegistration;
@@ -382,12 +383,16 @@ const setupPlan = (input: {
         kind: "configure_client",
         label: client.displayName ?? client.name,
         target: client.configPath,
-        detail: clientConfigurationDetail(
-          client,
-          input.command,
-          environment,
-          input.installHopper,
-        ),
+        detail:
+          (client.claudeProject === undefined
+            ? ""
+            : `Private Claude Code project ${client.claudeProject.directory}. `) +
+          clientConfigurationDetail(
+            client,
+            input.command,
+            environment,
+            input.installHopper,
+          ),
         ...(toolFamilies === undefined ? {} : { toolFamilies }),
         external: false,
         operation,

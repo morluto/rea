@@ -1,3 +1,4 @@
+import { claudeCodeLocalClients } from "./ClaudeCodeProjectDirectory.js";
 import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
 import {
@@ -124,6 +125,7 @@ export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   savedDefaults?: ReadonlySet<string>,
+  claudeProjectDirectory?: string,
 ): SetupHost => {
   const doctorHost =
     selectedDoctorHost ??
@@ -137,6 +139,26 @@ export const systemSetupHost = (
         )
       : undefined;
   const resources = new ArtifactResourceScope();
+  let localClients: Promise<readonly SetupClient[]> | undefined;
+  const availableClients = () =>
+    resolveSupportedClients(
+      homeDirectory,
+      platform,
+      environment,
+      undefined,
+      resources,
+    );
+  const supportedClients = () =>
+    claudeProjectDirectory === undefined
+      ? availableClients()
+      : (localClients ??= availableClients().then((resolved) =>
+          claudeCodeLocalClients(
+            resolved,
+            claudeProjectDirectory,
+            resources,
+            platform,
+          ),
+        ));
   const linuxDistribution = () => doctorHost.linuxDistribution();
   const linuxHopperHost = systemLinuxHopperInstallHost(
     environment,
@@ -311,14 +333,7 @@ export const systemSetupHost = (
         }
       }),
     detectedClients: detectClients,
-    supportedClients: () =>
-      resolveSupportedClients(
-        homeDirectory,
-        platform,
-        environment,
-        undefined,
-        resources,
-      ),
+    supportedClients,
     ...clientConfigurationOperations(
       resources,
       doctorHost.resolveProviderRequestBudget,

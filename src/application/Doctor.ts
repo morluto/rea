@@ -916,6 +916,7 @@ export interface RetainedProviderRequestBudgetResolver {
 }
 
 export interface SystemDoctorHostOptions {
+  readonly claudeProjectDirectory?: string;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly signal?: AbortSignal;
   readonly platform?: NodeJS.Platform;
@@ -1321,6 +1322,9 @@ export const systemDoctorHost = (
           environment,
           signal: inspectionSignal,
           resources: child,
+          ...(options.claudeProjectDirectory === undefined
+            ? {}
+            : { claudeProjectDirectory: options.claudeProjectDirectory }),
           ...(options.registrationScope === undefined
             ? {}
             : { scope: options.registrationScope }),

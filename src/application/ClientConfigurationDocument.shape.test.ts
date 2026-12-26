@@ -3,9 +3,49 @@ import { describe, expect, it } from "vitest";
 
 import {
   clientConfigurationSyntaxName,
+  effectiveClientServer,
   parseClientConfiguration,
   shadowedClientServers,
 } from "./ClientConfigurationDocument.js";
+
+describe("Claude Code private project selection", () => {
+  const directory = "/selected/project";
+  const user = { command: "user", env: { REA_LOG_LEVEL: "debug" } };
+  const local = { command: "project", args: ["mcp"] };
+
+  it("uses only the selected whole local row and preserves malformed user data", () => {
+    const result = expectResultValue(
+      parseClientConfiguration(
+        JSON.stringify({
+          mcpServers: null,
+          projects: { [directory]: { mcpServers: { rea: local } } },
+        }),
+        "claude_code",
+        "refuse",
+        { directory, mode: "effective" },
+      ),
+    );
+    expect(result.serversPath).toEqual(["projects", directory, "mcpServers"]);
+    expect(effectiveClientServer(result, "rea")).toEqual(local);
+    expect(result.document.mcpServers).toBeNull();
+  });
+
+  it("leaves an inactive Windows path alias separate from the exact project", () => {
+    const result = expectResultValue(
+      parseClientConfiguration(
+        JSON.stringify({
+          mcpServers: { rea: user },
+          projects: { "c:/Selected": { mcpServers: { rea: local } } },
+        }),
+        "claude_code",
+        "refuse",
+        { directory: "C:/Selected", mode: "effective" },
+      ),
+    );
+    expect(result.serversPath).toEqual(["mcpServers"]);
+    expect(effectiveClientServer(result, "rea")).toEqual(user);
+  });
+});
 
 describe("parseClientConfiguration shape diagnostics", () => {
   it.each([

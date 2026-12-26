@@ -26,6 +26,7 @@ import {
   type EffectiveClientRegistrationConfiguration,
 } from "./ClientConfigurationFiles.js";
 import {
+  claudeCodeProjectReenableGuidance,
   effectiveClientServer,
   clientConfigurationHasRequiredVersion,
   type ClientConfigurationDocument,
@@ -93,6 +94,7 @@ import { isEnoentError } from "./ClientConfigPath.js";
 interface ClientRegistrationStatusBase {
   readonly client: string;
   readonly config_path: string;
+  readonly project_directory?: string;
   readonly scope?: ClientRegistrationScope;
   readonly launcher_scope?: ClientRegistrationScope;
   readonly command_identity: ClientRegistrationCommandIdentity;
@@ -139,6 +141,7 @@ interface ClientRegistrationReadOptions {
   readonly selectedClientIds?: readonly string[];
   readonly evidence?: "readiness" | "ownership";
   readonly scope?: "user" | "all";
+  readonly claudeProjectDirectory?: string;
   readonly resolveProviderRequestBudget?: ProviderRequestBudgetResolver;
   readonly providerSettings?: Readonly<Record<string, string>>;
   readonly ownedProviderSetting?: OwnedProviderSetting;
@@ -206,7 +209,7 @@ export const readClientRegistrationInspections = async (
     nixProfile !== undefined ||
     managedClientLauncher(currentCommandPath, environment, options.platform) !==
       undefined;
-  for (const client of await resolveSupportedClients(
+  for (let client of await resolveSupportedClients(
     home,
     options.platform,
     options.environment,
@@ -220,6 +223,7 @@ export const readClientRegistrationInspections = async (
       continue;
     let migrationAdvisory: string | undefined;
     let caution = client.inlineConfiguration?.caution;
+    let selectedProjectDirectory: string | undefined;
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
@@ -244,7 +248,10 @@ export const readClientRegistrationInspections = async (
                   .join(" "),
               };
       inspections.push({
-        status: withCaution,
+        status:
+          selectedProjectDirectory === undefined
+            ? withCaution
+            : { ...withCaution, project_directory: selectedProjectDirectory },
         activation,
         client,
         ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
@@ -264,6 +271,7 @@ export const readClientRegistrationInspections = async (
           scope,
           setupCommand,
           state === "missing" ? "add" : "refresh",
+          selectedProjectDirectory,
         ),
       }: {
         readonly path?: string;
@@ -288,7 +296,11 @@ export const readClientRegistrationInspections = async (
       });
       continue;
     }
-    const project = await resolveClientProjectConfiguration(client, cwd, {
+    const workspace =
+      client.name === "claude_code"
+        ? (options.claudeProjectDirectory ?? cwd)
+        : cwd;
+    const project = await resolveClientProjectConfiguration(client, workspace, {
       environment: options.environment ?? process.env,
       platform: options.platform,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -354,10 +366,15 @@ export const readClientRegistrationInspections = async (
         client,
         options.resources,
         options.platform,
-        project,
+        project === undefined ||
+          client.name !== "claude_code" ||
+          options.scope !== "user"
+          ? project
+          : { ...project, claudeLocalOnly: true },
       );
       if (!configuration.ok) {
         const { error } = configuration;
+        selectedProjectDirectory = error.projectDirectory;
         throwCleanupFailure(error, options.resources);
         recordUnavailable(
           error.kind === "unresolved" || error.kind === "unknown_project_root"
@@ -374,6 +391,18 @@ export const readClientRegistrationInspections = async (
         );
         continue;
       }
+      selectedProjectDirectory = configuration.value.projectDirectory;
+      if (
+        client.name === "claude_code" &&
+        selectedProjectDirectory !== undefined
+      )
+        client = {
+          ...client,
+          claudeProject: {
+            directory: selectedProjectDirectory,
+            mode: "effective",
+          },
+        };
       caution = configuration.value.upperLayerCaution;
       let effective = runningRegistrationView(configuration.value);
       let qwenBlock: string | undefined;
@@ -713,6 +742,7 @@ export const readClientRegistrationInspections = async (
             ? nativeApplicability.error.cause.message
             : undefined) ??
           policyBlock ??
+          claudeCodeProjectReenableGuidance(parsed) ??
           (packageReference !== undefined &&
           (packageVersionDrift || launcherRegistrationScope === "project")
             ? packageLauncherRemediation(
@@ -918,7 +948,10 @@ const remediation = (
   scope?: ClientRegistrationScope,
   command = `${PRODUCT_IDENTITY.cliBinary} setup`,
   action: "add" | "refresh" = "refresh",
+  projectDirectory = client.claudeProject?.directory,
 ): string => {
+  if (scope === "local" && projectDirectory !== undefined)
+    return `Run ${command} --client claude_code --scope local --project ${doctorShellArgument(projectDirectory, HOST_PLATFORM.platform)} to refresh this registration, then restart Claude Code.`;
   if (scope === "project") {
     const target = configPath ?? client.configPath;
     return `REA setup writes only user-level client configuration and does not modify project-scoped configuration at ${target}. Update or remove the rea registration in ${target}, then restart the client.`;
@@ -1144,6 +1177,8 @@ const packageLauncherRemediation = (
   const packageDetail = versionDrift
     ? `requests ${packageReference}, while the current REA CLI package is ${PRODUCT_IDENTITY.packageVersion}`
     : `uses the package runner ${packageReference}`;
+  if (launcher.scope === "local")
+    return `This registration ${packageDetail}. ${remediation(client, launcher.path, launcher.scope, launcher.setupCommand)}`;
   const setupCommand = `${launcher.setupCommand} --client ${client.name}`;
   if (launcher.scope !== "project")
     return `This registration ${packageDetail}. REA does not resolve package-runner requests during doctor; update the registration with ${setupCommand}, then restart the client.`;

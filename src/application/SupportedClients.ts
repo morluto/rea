@@ -77,6 +77,7 @@ import {
 import type { ClientDeadline } from "./ClientDeadlines.js";
 export interface SetupClient {
   readonly name: string;
+  readonly claudeProject?: import("./ClientConfigurationDocument.js").ClaudeCodeProjectSelection;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly displayName?: string;
   readonly configPath: string;

@@ -90,6 +90,7 @@ const selectedRegistrationEnvironment = async (
   signal: AbortSignal,
   platform: NodeJS.Platform,
   projectDirectory: string | undefined,
+  claudeLocalOnly = false,
 ): Promise<SelectedRegistrationEnvironment | undefined> => {
   const [selected] = clients;
   if (selected === undefined || clients.length !== 1) return undefined;
@@ -124,7 +125,9 @@ const selectedRegistrationEnvironment = async (
     client,
     resourceScope,
     platform,
-    project,
+    project === undefined || !claudeLocalOnly
+      ? project
+      : { ...project, claudeLocalOnly: true },
   );
   if (registered === undefined) return undefined;
   if ("unavailable" in registered)
@@ -369,6 +372,7 @@ export const createSystemDoctorHost = (
   host: HostPlatform = HOST_PLATFORM,
   savedDefaults?: ReadonlySet<string>,
   registrationScope: "user" | "all" = "all",
+  claudeProjectDirectory?: string,
 ): DoctorHost => {
   const { platform } = host;
   const projectDirectory =
@@ -450,6 +454,7 @@ export const createSystemDoctorHost = (
     platform,
     architecture: host.architecture,
     registrationScope,
+    ...(claudeProjectDirectory === undefined ? {} : { claudeProjectDirectory }),
     savedDefaults,
     ...(signal === undefined ? {} : { signal }),
     resolveProviderRequestBudget: Object.assign(
@@ -514,7 +519,11 @@ export const createSystemDoctorHost = (
             probeScope,
             inspectionSignal,
             platform,
-            projectDirectory,
+            clients.length === 1 && clients[0] === "claude_code"
+              ? (claudeProjectDirectory ?? projectDirectory)
+              : projectDirectory,
+            registrationScope === "user" &&
+              claudeProjectDirectory !== undefined,
           ),
       );
       if (selection === undefined) return { environment, savedDefaults };

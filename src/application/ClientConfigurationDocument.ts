@@ -95,6 +95,12 @@ export interface ClientConfigurationDocument {
   readonly legacyServers: Record<string, unknown>;
   readonly legacyServersKey?: string;
   readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
+  readonly claudeDisabledServers?: readonly string[];
+}
+
+export interface ClaudeCodeProjectSelection {
+  readonly directory: string;
+  readonly mode: "local" | "effective";
 }
 
 export const clientConfigurationHasRequiredVersion = ({
@@ -323,14 +329,79 @@ const fxConfigurationServersKey = (
   return legacy ? "mcp" : "mcpServers";
 };
 
+const claudeProjectObject = (
+  value: unknown,
+  label: string,
+): Record<string, unknown> => {
+  if (value === undefined) return {};
+  const parsed = clientConfigurationRecordSchema.safeParse(value);
+  if (!parsed.success)
+    throw new ClientConfigurationShapeError(`${label} must be an object`, {
+      cause: parsed.error,
+    });
+  return parsed.data;
+};
+
+const readClaudeCodeProject = (
+  document: Record<string, unknown>,
+  selection: ClaudeCodeProjectSelection,
+  ambiguity: "refuse" | "preserve",
+): ClientConfigurationDocument => {
+  const projects = claudeProjectObject(
+    document.projects,
+    "Claude Code projects",
+  );
+  const project = claudeProjectObject(
+    projects[selection.directory],
+    "Claude Code selected project",
+  );
+  const servers = claudeProjectObject(
+    project.mcpServers,
+    "Claude Code local mcpServers",
+  );
+  const local =
+    selection.mode === "local" ||
+    Object.hasOwn(servers, PRODUCT_IDENTITY.mcpServerKey);
+  const disabled = project.disabledMcpServers;
+  const policy = z
+    .array(z.string())
+    .safeParse(disabled === undefined ? [] : disabled);
+  if (ambiguity === "refuse" && !policy.success)
+    throw new ClientConfigurationShapeError(
+      "Claude Code disabledMcpServers must be an array of strings",
+      { cause: policy.error },
+    );
+  return {
+    document,
+    servers: local
+      ? servers
+      : claudeProjectObject(document.mcpServers, "Claude Code user mcpServers"),
+    serversPath: local
+      ? ["projects", selection.directory, "mcpServers"]
+      : ["mcpServers"],
+    dialect: "claude_code",
+    environmentKey: "env",
+    legacyServers: {},
+    ...(policy.success ? { claudeDisabledServers: policy.data } : {}),
+  };
+};
+
 const readClientDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
   ambiguity: "refuse" | "preserve" = "refuse",
+  claudeProject?: ClaudeCodeProjectSelection,
 ): ClientConfigurationDocument => {
   if (format === "zcode_fallback") return parseZcodeFallbackConfiguration(text);
   if (format === "dsh") return parseDshCordisDocument(text);
   const { document, requiresRewrite } = parseDocument(text, format);
+  if (format === "claude_code" && claudeProject !== undefined) {
+    const local = readClaudeCodeProject(document, claudeProject, ambiguity);
+    return {
+      ...local,
+      ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
+    };
+  }
   if (format === "vibe") return parseVibeConfigurationDocument(document);
   if (
     format === "copilot_cli_project" &&
@@ -487,6 +558,7 @@ export const parseClientConfiguration = (
   text: string,
   format: ClientConfigurationFormat | undefined,
   ambiguity: "refuse" | "preserve" = "refuse",
+  claudeProject?: ClaudeCodeProjectSelection,
 ): Result<ClientConfigurationDocument, ClientConfigurationParseFailure> => {
   if (format === undefined || format === "unsupported")
     return err({
@@ -494,7 +566,7 @@ export const parseClientConfiguration = (
       detail: "client does not have a supported MCP config format",
     });
   try {
-    return ok(readClientDocument(text, format, ambiguity));
+    return ok(readClientDocument(text, format, ambiguity, claudeProject));
   } catch (cause: unknown) {
     if (isNativeDocumentError(cause))
       return err({ kind: "document", detail: cause.message, cause });
@@ -612,15 +684,21 @@ export const withClientServers = (
   if (parsed.dialect === "vibe")
     return withVibeServers(parsed.document, servers);
   if (parsed.serversPath.length === 0) return { ...servers };
-  const [key = "", nested] = parsed.serversPath;
+  const [key = "", nested, leaf] = parsed.serversPath;
   const outerValue = parsed.document[key];
   const outer =
     outerValue === undefined
       ? {}
       : clientConfigurationRecordSchema.parse(outerValue);
+  const nestedRecord =
+    nested === undefined || leaf === undefined || outer[nested] === undefined
+      ? {}
+      : clientConfigurationRecordSchema.parse(outer[nested]);
+  const nestedValue =
+    leaf === undefined ? servers : { ...nestedRecord, [leaf]: servers };
   const document = {
     ...parsed.document,
-    [key]: nested === undefined ? servers : { ...outer, [nested]: servers },
+    [key]: nested === undefined ? servers : { ...outer, [nested]: nestedValue },
   };
   const legacyKey = parsed.legacyServersKey;
   if (
@@ -711,10 +789,20 @@ export const clientServerListedDisabled = (
   parsed: ClientConfigurationDocument,
   serverKey: string,
 ): boolean =>
+  parsed.claudeDisabledServers?.includes(serverKey) === true ||
   (parsed.dialect === "grok" &&
     grokServerListedDisabled(parsed.document, serverKey)) ||
   (parsed.dialect === "omp" &&
     ompServerListedDisabled(parsed.document, serverKey));
+
+export const claudeCodeProjectReenableGuidance = (
+  parsed: ClientConfigurationDocument,
+): string | undefined =>
+  parsed.dialect === "claude_code" &&
+  parsed.serversPath[0] === "projects" &&
+  clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)
+    ? "REA is disabled in this Claude Code project. Open the project in Claude Code and use /mcp to re-enable REA."
+    : undefined;
 
 const JSON_COMMA = 5 satisfies SyntaxKind;
 

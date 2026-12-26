@@ -1745,6 +1745,8 @@
 
 - Report when Claude Code's managed `allowedMcpServers` list leaves out REA and `allowManagedMcpServersOnly` is on, instead of calling the registration aligned. Setup and `rea mcp add` stop and name the policy file. Thanks @mvanhorn.
 
+- Register REA privately for one Claude Code project, inspect that registration in doctor, and remove it with scoped uninstall. Setup preserves a project's disabled setting and tells you how to re-enable REA in Claude Code. [#2187](https://github.com/morluto/rea/issues/2187).
+
 - Keep local CSS images reachable on translated website pages and require translations for the figures they use. [#21732](https://github.com/morluto/rea/pull/21732). Thanks @XiaoBinGan.
 
 - Match alternate-language tags case-insensitively when verifying website links. [#21494](https://github.com/morluto/rea/pull/21494). Thanks @2SinceJuly.
