@@ -60,10 +60,12 @@ const prepareFailure = async (
     resources,
   ).catch((cause: unknown) => cause);
   assert.instanceOf(observed, ProcessCaptureError);
-  expect(events).toEqual(
-    stage === "inspector" ? [] : ["allocate", "snapshot", `remove ${root}`],
-  );
-  return { observed, resources };
+  const checkRoot = () =>
+    expect(events).toEqual(
+      stage === "inspector" ? [] : ["allocate", "snapshot", `remove ${root}`],
+    );
+  checkRoot();
+  return { observed, resources, checkRoot };
 };
 
 it.each(cases)(
@@ -130,7 +132,10 @@ it.each(cases)(
           ]),
         )
       : file.failure;
-    const { observed, resources } = await prepareFailure(failure, stage);
+    const { observed, resources, checkRoot } = await prepareFailure(
+      failure,
+      stage,
+    );
     const primary = primaryAnalysisError(observed);
     expect(primary.cause).toBe(failure);
     expect(observed.reason).toBe("capture_failed");
@@ -147,6 +152,7 @@ it.each(cases)(
     expect(file.handle.fd).not.toBe(-1);
     file.allow();
     await resources.close();
+    checkRoot();
     expect(file.handle.fd).toBe(-1);
     expect(observed.cleanupIncomplete).toBe(false);
     expect(projectAnalysisError(observed)).toMatchObject({
