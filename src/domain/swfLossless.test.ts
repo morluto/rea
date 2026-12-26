@@ -39,7 +39,24 @@ const pngRows = (bytes: Buffer, colorType: number) => {
   expect(bytes.subarray(24, 26)).toEqual(Buffer.of(8, colorType));
   return inflateSync(pixels.value.data);
 };
-const opaque = Buffer.of(10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120);
+const opaque = Buffer.of(
+  0,
+  10,
+  20,
+  30,
+  0,
+  40,
+  50,
+  60,
+  0,
+  70,
+  80,
+  90,
+  0,
+  100,
+  110,
+  120,
+);
 const alpha = Buffer.of(
   255,
   12,
@@ -62,7 +79,7 @@ const alpha = Buffer.of(
 it.each(["FWS", "CWS"])(
   "exports direct RGB and straight RGBA in tag order from %s",
   (signature) => {
-    const a = payload(opaque, 2, 2, 5);
+    const a = payload(opaque);
     const b = payload(alpha);
     const tags = [swfTag(20, a), swfTag(36, b)];
     const entries = images(tags, undefined, signature);
@@ -116,6 +133,24 @@ it.each(["FWS", "CWS"])(
     );
   },
 );
+
+it("keeps the reserved PIX24 byte on tag 20 format 5 pixels", () => {
+  const raw = payload(Buffer.of(0, 10, 20, 30), 1, 1);
+  const cut = payload(Buffer.of(0, 10, 20), 1, 1);
+  const [valid, truncated] = images([swfTag(20, raw), swfTag(20, cut)]);
+  expect(valid?.metadata).toMatchObject({
+    bitmap_format: 5,
+    conversion: "png",
+    image_format: "png",
+  });
+  expect(pngRows(valid!.bytes, 2)).toEqual(Buffer.of(0, 10, 20, 30));
+  expect(truncated?.metadata).toMatchObject({
+    bitmap_format: 5,
+    conversion: "malformed",
+    image_format: null,
+  });
+  expect(truncated?.bytes).toEqual(cut);
+});
 
 it.each([20, 36])(
   "retains a readable ID when tag %i ends before the bitmap format",
@@ -172,12 +207,12 @@ it("bounds the advertised size before inflating compressed pixels", () => {
       {
         parameter: "artifact_limits.swf.movie_bytes",
         effective: DEFAULT_SWF_READER_LIMITS.movie_bytes,
-        required_at_least: 65535 ** 2 * 3,
+        required_at_least: 65535 ** 2 * 4,
       },
       {
         parameter: "artifact_limits.expanded_bytes",
         effective: 220,
-        required_at_least: 65535 ** 2 * 3,
+        required_at_least: 65535 ** 2 * 4,
       },
     ],
   });
@@ -209,7 +244,7 @@ it.each(["FWS", "CWS"])(
   "preserves room for a smaller bitmap after a PNG exceeds its limit in %s",
   (signature) => {
     const pixels = Buffer.from(
-      Array.from({ length: 8 * 8 * 3 }, (_, i) => i % 256),
+      Array.from({ length: 8 * 8 * 4 }, (_, i) => (i % 4 === 0 ? 0 : i)),
     );
     const large = payload(pixels, 8, 8);
     large.writeUInt16LE(18);

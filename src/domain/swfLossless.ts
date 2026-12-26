@@ -23,17 +23,15 @@ const writeDirect = (
   for (let start = 0; start < rows.length; start += stride) {
     let at = start + 1;
     while (at < start + stride) {
-      if (!withAlpha) {
-        for (let c = 0; c < 3; c++) rows[at++] = pixels[input++]!;
-        continue;
-      }
-      const alpha = pixels[input++]!;
+      const prefix = pixels[input++]!;
+      if (!withAlpha && prefix !== 0) return false;
+      const alpha = withAlpha ? prefix : 255;
       for (let c = 0; c < 3; c++) {
         const value = pixels[input++]!;
         if (value > alpha) return false;
         rows[at++] = straight(value, alpha);
       }
-      rows[at++] = alpha;
+      if (withAlpha) rows[at++] = alpha;
     }
   }
   return true;
@@ -130,7 +128,7 @@ export const exportSwfLossless = (
       : format === 4
         ? packedLayout(width, height)
         : {
-            decodedBytes: width * height * channels,
+            decodedBytes: width * height * 4,
             writeRows: (pixels: Buffer, rows: Buffer, stride: number) =>
               writeDirect(pixels, rows, stride, withAlpha),
           };
