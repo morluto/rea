@@ -642,6 +642,67 @@ describe("Binary Ninja startup and lifecycle", () => {
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisProtocolError);
   });
 
+  it.each([
+    { restore: "timeout", change: "none", retry: false },
+    { restore: "lost reply", change: "none", retry: false },
+    { restore: "timeout", change: "after failure", retry: false },
+    { restore: "timeout", change: "after failure", retry: true },
+    { restore: "success", change: "after failure", retry: true },
+    { restore: "skipped", change: "during read", retry: true },
+  ] as const)(
+    "restores the latest selection after a failed Raw read ($restore, switch $change, retry $retry)",
+    async ({ restore, change, retry }) => {
+      const { client, producer } = await fixture();
+      for (const handle of ["previous", "other"]) {
+        producer.views.push({
+          ...producer.views[0]!,
+          handle,
+          recommended: false,
+        });
+      }
+      producer.active = "previous";
+      const original = producer.call.bind(producer);
+      const readFailure = new AnalysisProtocolError("Raw read failed");
+      let readFailed = false;
+      let restoreAttempted = false;
+      producer.call = async (name, args) => {
+        if (!readFailed && name === "bn_memory_read") {
+          readFailed = true;
+          if (change === "during read") producer.active = "other";
+          throw readFailure;
+        }
+        if (
+          readFailed &&
+          !restoreAttempted &&
+          producer.active === "view_2" &&
+          name === "bn_binary_view_set_active" &&
+          args.binaryView === "view_1"
+        ) {
+          restoreAttempted = true;
+          if (restore === "lost reply") await original(name, args);
+          if (restore === "lost reply" || restore === "timeout")
+            throw new AnalysisTimeoutError(name, 10);
+        }
+        return original(name, args);
+      };
+      try {
+        const result = await client.execute("health", {});
+        expect(result).toMatchObject({ ok: false, error: readFailure });
+        expect(restoreAttempted).toBe(restore !== "skipped");
+        if (restore === "skipped") expect(producer.active).toBe("other");
+        else
+          expect(producer.active).toBe(
+            restore === "timeout" ? "view_2" : "view_1",
+          );
+        if (change === "after failure") producer.active = "other";
+        if (retry) await value(client, "list_procedures");
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+      expect(producer.active).toBe(change === "none" ? "previous" : "other");
+    },
+  );
+
   it("restores the previous shared selection on close", async () => {
     const { client, producer } = await fixture();
     producer.active = "view_2";
