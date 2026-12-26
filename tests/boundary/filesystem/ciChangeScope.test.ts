@@ -1880,6 +1880,31 @@ it.each([
     { code: true, sqlite: true, runtime: false },
   ],
   ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      sqlite: true,
+      browser: false,
+      go_binary: false,
+    },
+    "scripts/run-exact-tests.mjs",
+    "vitest.config.ts",
+  ),
+  [
+    "scripts/lib/test-projects.mjs",
+    {
+      code: true,
+      runtime: false,
+      sqlite: true,
+      browser: false,
+      go_binary: false,
+    },
+  ],
+  [
+    "src/application/FirmwareAnalysisService.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
+  ...scopeCases(
     { code: true, package: true, runtime: true },
     "tests/fixtures/fakeGhidra.mjs",
     "tests/fixtures/ghidraRuntime.ts",

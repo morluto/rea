@@ -1096,6 +1096,11 @@ export const CI_LANES = {
     { earlyAll: true },
   ),
   sqlite: sameJobs(PATH_SCOPES.sqlite, ["sqlite-runtime"], {
+    earlyInputs: [
+      "scripts/run-exact-tests.mjs",
+      "scripts/lib/test-projects.mjs",
+      "vitest.config.ts",
+    ],
     testInputs: true,
   }),
   browser: sameJobs(PATH_SCOPES.browser, ["browser"], {
