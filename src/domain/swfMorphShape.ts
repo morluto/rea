@@ -29,14 +29,20 @@ const paints = (input: ShapeReader, work: Budget) => {
     const id = attribute + String(index + 1);
     const a = new ShapeGradient(input, id, kind);
     const b = new ShapeGradient(input, id, kind);
-    const count = input.bits(8);
-    if (count < 1 || count > 8) throw new ShapeStop("malformed");
+    const spread = ["pad", "reflect", "repeat"][input.bits(2)];
+    const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
+    const count = input.bits(4);
+    if (!spread || !interpolation || count < 1 || count > 8)
+      throw new ShapeStop("malformed");
     reserve(work, count * 2);
     for (let i = 0; i < count; i++) {
       a.readStop(input);
       b.readStop(input);
     }
-    return [a.paint(attribute), b.paint(attribute)];
+    return [
+      a.paint(attribute, spread, interpolation),
+      b.paint(attribute, spread, interpolation),
+    ];
   };
   const fills = input.count();
   reserve(work, fills);
