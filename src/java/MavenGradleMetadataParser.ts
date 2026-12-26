@@ -19,7 +19,6 @@ import {
   parseXmlDocumentWithinNodeLimit,
   xmlChildElements,
   xmlChildrenNamed,
-  xmlFirstChildNamed,
 } from "../domain/xmlDocument.js";
 import {
   mavenGradleReportLimits,
@@ -29,6 +28,11 @@ import {
   type MavenGradleDependency,
   type MavenGradleMetadata,
 } from "../domain/java/mavenGradleMetadata.js";
+import {
+  identifiesUnqualifiedMavenProject,
+  MAVEN_POM_NAMESPACE_PREFIX,
+  mavenProjectRootKind,
+} from "../domain/java/mavenPomRoot.js";
 import { redactRecordedTransportUrl } from "../domain/recordedTransportUrl.js";
 import {
   MAVEN_GRADLE_METADATA_FORMAT,
@@ -64,19 +68,21 @@ const soleNamed = (element: Element, local: string): Element | undefined => {
   return match;
 };
 
-const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
 const MAVEN_POM_MODEL_VERSIONS: readonly string[] = ["4.0.0", "4.1.0"];
 const MAVEN_4_MODEL_VERSION = "4.1.0";
 
+const xmlElementName = (element: Element) => ({
+  uri: element.namespaceURI ?? "",
+  local: element.localName ?? "",
+});
+
 const isMavenProjectRoot = (root: Node | null): root is Element => {
-  if (!isXmlElement(root) || root.localName !== "project") return false;
-  if (root.namespaceURI?.startsWith(MAVEN_POM_NAMESPACE_PREFIX) === true)
-    return true;
-  return (
-    (root.namespaceURI === null || root.namespaceURI === "") &&
-    (xmlFirstChildNamed(root, "modelVersion", "") !== undefined ||
-      xmlFirstChildNamed(root, "artifactId", "") !== undefined)
-  );
+  if (!isXmlElement(root)) return false;
+  const kind = mavenProjectRootKind(xmlElementName(root));
+  if (kind !== "unqualified") return kind === "namespaced";
+  for (const child of iterateXmlChildElements(root))
+    if (identifiesUnqualifiedMavenProject(xmlElementName(child))) return true;
+  return false;
 };
 
 const admit = (
