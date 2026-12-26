@@ -28,9 +28,29 @@ export type DiscardedCheckpointEdits = z.infer<
   typeof discardedCheckpointEditsSchema
 >;
 
-export type EngineCloseReport = {
+export const retainedDatabaseReceiptSchema = z.strictObject({
+  workspace: z.string().min(1),
+  idb_path: z.string().min(1).exactOptional(),
+  save: z.enum(["saved", "not_requested", "unknown"]),
+  reason: z.string().min(1),
+});
+
+export type RetainedDatabaseReceipt = z.infer<
+  typeof retainedDatabaseReceiptSchema
+>;
+
+export type CheckpointCloseReport = {
   readonly checkpoint: DiscardedCheckpointEdits;
 };
+
+export type EngineCloseReport =
+  | (CheckpointCloseReport & {
+      readonly retained_database?: RetainedDatabaseReceipt;
+    })
+  | {
+      readonly checkpoint?: DiscardedCheckpointEdits;
+      readonly retained_database: RetainedDatabaseReceipt;
+    };
 
 export type ClosedWithSnapshot = SavedAnalysisSnapshot &
   Partial<EngineCloseReport>;
@@ -40,12 +60,13 @@ export type CloseValue = EngineCloseReport | ClosedWithSnapshot | null;
 export type CloseOutcomePartialObservation = {
   readonly saved_snapshot?: SavedAnalysisSnapshot;
   readonly checkpoint?: DiscardedCheckpointEdits;
+  readonly retained_database?: RetainedDatabaseReceipt;
   readonly cleanup_observation?: AnalysisPartialObservation;
 };
 
 type CloseFacts = Pick<
   CloseOutcomePartialObservation,
-  "saved_snapshot" | "checkpoint"
+  "saved_snapshot" | "checkpoint" | "retained_database"
 >;
 
 const isCloseOutcome = (
@@ -54,14 +75,17 @@ const isCloseOutcome = (
   typeof observation === "object" &&
   observation !== null &&
   !("kind" in observation) &&
-  ("saved_snapshot" in observation || "checkpoint" in observation);
+  ("saved_snapshot" in observation ||
+    "checkpoint" in observation ||
+    "retained_database" in observation);
 
 const factsOfValue = (value: CloseValue): CloseFacts => {
   if (value === null) return {};
-  const { checkpoint, ...rest } = value;
+  const { checkpoint, retained_database, ...rest } = value;
   return {
     ...("path" in rest ? { saved_snapshot: rest } : {}),
     ...(checkpoint === undefined ? {} : { checkpoint }),
+    ...(retained_database === undefined ? {} : { retained_database }),
   };
 };
 
@@ -80,18 +104,23 @@ export const retainCloseOutcome = <Failure extends AnalysisError>(
   error: Failure,
   ...sources: readonly (CloseFacts | null | Result<CloseValue, AnalysisError>)[]
 ): Failure => {
-  let { saved_snapshot, checkpoint, cleanup_observation } = observationOf(
-    err(error),
-  );
+  let { saved_snapshot, checkpoint, retained_database, cleanup_observation } =
+    observationOf(err(error));
   for (const source of sources) {
     if (source === null) continue;
     const facts: CloseOutcomePartialObservation =
       "ok" in source ? observationOf(source) : source;
     saved_snapshot ??= facts.saved_snapshot;
     checkpoint ??= facts.checkpoint;
+    retained_database ??= facts.retained_database;
     cleanup_observation ??= facts.cleanup_observation;
   }
-  if (saved_snapshot === undefined && checkpoint === undefined) return error;
+  if (
+    saved_snapshot === undefined &&
+    checkpoint === undefined &&
+    retained_database === undefined
+  )
+    return error;
   error.partialObservation = Object.freeze({
     ...(saved_snapshot === undefined
       ? {}
@@ -99,6 +128,9 @@ export const retainCloseOutcome = <Failure extends AnalysisError>(
     ...(checkpoint === undefined
       ? {}
       : { checkpoint: Object.freeze({ ...checkpoint }) }),
+    ...(retained_database === undefined
+      ? {}
+      : { retained_database: Object.freeze({ ...retained_database }) }),
     ...(cleanup_observation === undefined ? {} : { cleanup_observation }),
   });
   return error;
@@ -107,9 +139,17 @@ export const retainCloseOutcome = <Failure extends AnalysisError>(
 export const engineCloseReportOf = (
   ...outcomes: readonly Result<CloseValue, AnalysisError>[]
 ): EngineCloseReport | null => {
+  let checkpoint: DiscardedCheckpointEdits | undefined;
+  let retainedDatabase: RetainedDatabaseReceipt | undefined;
   for (const outcome of outcomes) {
-    const { checkpoint } = observationOf(outcome);
-    if (checkpoint !== undefined) return { checkpoint };
+    const facts = observationOf(outcome);
+    checkpoint ??= facts.checkpoint;
+    retainedDatabase ??= facts.retained_database;
   }
-  return null;
+  if (retainedDatabase === undefined)
+    return checkpoint === undefined ? null : { checkpoint };
+  return {
+    ...(checkpoint === undefined ? {} : { checkpoint }),
+    retained_database: retainedDatabase,
+  };
 };

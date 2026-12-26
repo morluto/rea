@@ -49,6 +49,7 @@ const inspectionSchema = z.strictObject({
   configPathOwnership: z.literal(true).optional(),
   nativeUi: z.literal(true).optional(),
   loadedImageBinding: z.literal(true).optional(),
+  runtimeKeepFiles: z.literal(true).optional(),
 });
 
 type NativeCall = (

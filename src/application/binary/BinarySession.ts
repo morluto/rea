@@ -97,6 +97,7 @@ import {
 } from "./BinarySessionExecution.js";
 import {
   retainCloseOutcome,
+  type CheckpointCloseReport,
   type ClosedWithSnapshot,
   type EngineCloseReport,
 } from "../../domain/engineCloseReport.js";
@@ -1094,7 +1095,7 @@ export class BinarySession
     );
   }
 
-  #unsavedCloseReport(active: boolean): EngineCloseReport | null {
+  #unsavedCloseReport(active: boolean): CheckpointCloseReport | null {
     return (
       this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
       (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null)

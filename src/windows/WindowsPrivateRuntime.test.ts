@@ -10,6 +10,7 @@ import {
 const nativeCall = vi.hoisted(() => vi.fn());
 const nativeInspection = vi.hoisted(() => ({
   runtimeWriteTransient: true as boolean | undefined,
+  runtimeKeepFiles: undefined as boolean | undefined,
 }));
 
 vi.mock("./WindowsNativeLoader.js", async (importOriginal) => {
@@ -26,6 +27,7 @@ vi.mock("./WindowsNativeLoader.js", async (importOriginal) => {
 
 import {
   WindowsPrivateRuntime,
+  WindowsRuntimeKeepFilesUnavailableError,
   WindowsRuntimeWriteTransientUnavailableError,
   WindowsSnapshotCancelledError,
   windowsPrivateRuntime,
@@ -34,6 +36,7 @@ import {
 beforeEach(() => {
   nativeCall.mockReset();
   nativeInspection.runtimeWriteTransient = true;
+  nativeInspection.runtimeKeepFiles = undefined;
 });
 
 const observation = {
@@ -693,4 +696,80 @@ it("does not cancel a later snapshot when an earlier caller aborts", async () =>
     completeCopy();
     await runtime.close();
   }
+});
+
+describe("Windows private runtime keep-files release", () => {
+  it("releases handles and registration without deleting the directory", async () => {
+    nativeInspection.runtimeKeepFiles = true;
+    const operations: string[] = [];
+    nativeCall.mockImplementation((operation: string) => {
+      operations.push(operation);
+      if (operation === "runtime_create") return observation;
+      return null;
+    });
+    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+
+    await runtime.keepFiles();
+
+    expect(operations).toEqual(["runtime_create", "runtime_keep_files"]);
+    expect(() => windowsPrivateRuntime(observation.path)).toThrow(
+      /No native private runtime/u,
+    );
+    await runtime.close();
+    expect(operations).toEqual(["runtime_create", "runtime_keep_files"]);
+  });
+
+  it("refuses keep-files on an earlier artifact and keeps the owner registered", async () => {
+    nativeInspection.runtimeKeepFiles = undefined;
+    nativeCall.mockImplementation((operation: string) =>
+      operation === "runtime_create" ? observation : null,
+    );
+    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+
+    await expect(runtime.keepFiles()).rejects.toBeInstanceOf(
+      WindowsRuntimeKeepFilesUnavailableError,
+    );
+    expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
+    expect(nativeCall).not.toHaveBeenCalledWith(
+      "runtime_keep_files",
+      expect.anything(),
+    );
+    await expect(runtime.close()).rejects.toBeInstanceOf(
+      WindowsRuntimeKeepFilesUnavailableError,
+    );
+    expect(nativeCall).not.toHaveBeenCalledWith(
+      "runtime_close",
+      expect.anything(),
+    );
+    expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
+  });
+
+  it("retries a failed keep on the next close without deleting the directory", async () => {
+    nativeInspection.runtimeKeepFiles = true;
+    const operations: string[] = [];
+    let keepAttempts = 0;
+    nativeCall.mockImplementation((operation: string) => {
+      operations.push(operation);
+      if (operation === "runtime_create") return observation;
+      if (operation === "runtime_keep_files" && keepAttempts++ === 0)
+        throw nativeFailure(32);
+      return null;
+    });
+    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+
+    await expect(runtime.keepFiles()).rejects.toThrow("native close failed");
+    expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
+
+    await runtime.close();
+
+    expect(operations).toEqual([
+      "runtime_create",
+      "runtime_keep_files",
+      "runtime_keep_files",
+    ]);
+    expect(operations).not.toContain("runtime_close");
+    expect(() => windowsPrivateRuntime(observation.path)).toThrow(
+      /No native private runtime/u,
+    );
+  });
 });

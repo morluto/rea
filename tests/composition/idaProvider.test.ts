@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { snapshotExecution } from "../../src/domain/analysisSnapshot.fixture.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { IdaProvider } from "../../src/ida/IdaProvider.js";
@@ -13,7 +20,11 @@ import {
   snapshotBinding,
   snapshotTarget,
 } from "../../src/domain/analysisSnapshot.js";
-import { createEvidence } from "../../src/domain/evidence.js";
+import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
+import { AnalysisProtocolError } from "../../src/domain/analysisErrorCore.js";
+import { runDirectAnalysis } from "../../src/application/DirectAnalysis.js";
+import { sessionOutputSchemas } from "../../src/contracts/toolOutputSchemaGroups.js";
+import { decompileDirectoryManifestSchema } from "../../src/contracts/decompileDirectory.js";
 import { createEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { createAnalysisExecution } from "../../src/ports/AnalysisProvider.js";
 import { EnhancedTools } from "../../src/application/EnhancedTools.js";
@@ -44,6 +55,106 @@ const registerIda = async (
   if (!config.ok) throw config.error;
   return { config: config.value, path };
 };
+
+const retentionFixture = async () => {
+  const { root, target } = await createIdaTarget();
+  roots.push(root);
+  const { config } = await registerIda(root, {
+    command: "fixture",
+    mode: "headless",
+    workspaceRoot: root,
+  });
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.beforeCall = async (name) => {
+    if (name !== "decompile") return;
+    await writeFile(`${producer.inputPath}.i64`, "private database fixture");
+    throw new AnalysisProtocolError("Controlled pseudocode failure");
+  };
+  const session = createTestBinarySession(
+    new IdaProvider(config, {}, () => producer),
+  );
+  const receipt = () => ({
+    workspace: dirname(producer.inputPath),
+    idb_path: `${producer.inputPath}.i64`,
+    save: "saved",
+  });
+  return { config, root, target, session, producer, receipt };
+};
+
+it.each(["saved", "unknown"] as const)(
+  "returns the final IDA save receipt (%s) on the session close after an earlier failed reply",
+  async (save) => {
+    const { session, target, producer, receipt } = await retentionFixture();
+    const opened = await session.open(target.path);
+    if (!opened.ok) throw opened.error;
+    const failed = await session.execute("procedure_pseudo_code", {
+      procedure: "main",
+    });
+    if (failed.ok)
+      throw new Error("Expected the controlled pseudocode failure");
+    const earlierReply = JSON.parse(
+      JSON.stringify(projectAnalysisError(failed.error)),
+    );
+    if (save === "unknown") {
+      const database = producer.database;
+      if (database === undefined) throw new Error("Expected the owned worker");
+      producer.beforeCall = async (name) => {
+        if (name !== "idb_close" || producer.database === undefined) return;
+        producer.database = undefined;
+        throw new AnalysisProtocolError("Controlled lost close reply");
+      };
+      producer.overrideCall = (name) =>
+        name === "idb_close"
+          ? { error: `Session not found: ${database}` }
+          : undefined;
+      const lost = await session.close();
+      if (lost.ok) throw new Error("Expected unconfirmed cleanup");
+      expect(lost.error.cleanupIncomplete).toBe(true);
+      expect(await session.status()).toMatchObject({ cleanup_pending: true });
+    }
+    const closed = await session.close();
+    if (!closed.ok) throw closed.error;
+    const closeReply = sessionOutputSchemas.close_binary.parse({
+      result: closed.value,
+    });
+    expect(earlierReply).toMatchObject({
+      details: { diagnostics: { retained_database: { save: "pending" } } },
+    });
+    expect(closeReply.result).toMatchObject({
+      retained_database: { ...receipt(), save },
+    });
+    expect(await session.status()).toMatchObject({ cleanup_pending: false });
+    expect(await session.close()).toEqual({ ok: true, value: null });
+  },
+);
+
+it("returns the saved IDA database from a one-shot decompile export with a failed function", async () => {
+  const { config, root, session, target, receipt } = await retentionFixture();
+  const createSession = () => session;
+  const result = await runDirectAnalysis(
+    {
+      readConfiguration: () => ({ ok: true, value: config }),
+      createBinarySession: createSession,
+      createArtifactBinarySession: createSession,
+      createNativeDispatchBinarySession: createSession,
+      createNativeBinarySession: createSession,
+      createManagedBinarySession: createSession,
+    },
+    target.path,
+    "decompile_all",
+    { output_directory: join(root, "export") },
+  );
+  if (!result.ok) throw result.error;
+  const evidence = parseEvidence(JSON.parse(JSON.stringify(result.value)));
+  const manifest = decompileDirectoryManifestSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(manifest).toMatchObject({
+    counts: { failed: 1, written: 0 },
+    retained_database: receipt(),
+  });
+  expect((await stat(receipt().idb_path)).isFile()).toBe(true);
+});
 
 const reobservesExternallyMutableState = async (): Promise<void> => {
   const { root, target } = await createIdaTarget();

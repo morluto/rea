@@ -16,7 +16,10 @@ import type { AnalysisCapabilityUnavailableError } from "../domain/analysisError
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
-import type { EngineCloseReport } from "../domain/engineCloseReport.js";
+import type {
+  CheckpointCloseReport,
+  EngineCloseReport,
+} from "../domain/engineCloseReport.js";
 import type {
   Evidence,
   EvidenceAuthority,
@@ -278,7 +281,7 @@ export interface AnalysisClient extends AnalysisOperationPort {
   pendingCommandStops?(): readonly ProviderCommandCleanup[];
   reuseReadiness?(): "ready" | "blocked" | "unknown";
   operationHealthSnapshot?(): ProviderOperationHealth | undefined;
-  unsavedCloseReport?(): EngineCloseReport | null;
+  unsavedCloseReport?(): CheckpointCloseReport | null;
   close(
     options?: Pick<ExecutionOptions, "progress"> & {
       readonly retainDocument?: boolean;
