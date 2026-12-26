@@ -18,6 +18,7 @@ import * as coreAnalysisModule from "./cli/coreAnalysisCommands.js";
 import * as reverseEngineeringModule from "./cli/reverseEngineeringCommands.js";
 import * as cutterModule from "./cli/cutterCommands.js";
 import * as userConfigModule from "./cli/userConfigCommands.js";
+import * as batchModule from "./cli/batchCommands.js";
 import * as utilityModule from "./cli/utilityCommands.js";
 import * as binaryDiagnosticsModule from "./cli/binaryDiagnosticsCommands.js";
 import * as wasmModule from "./cli/wasmCommands.js";
@@ -91,6 +92,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   coreAnalysis: coreAnalysisModule,
   reverseEngineering: reverseEngineeringModule,
   cutter: cutterModule,
+  batch: batchModule,
   utility: utilityModule,
   userConfig: userConfigModule,
   binaryDiagnostics: binaryDiagnosticsModule,

@@ -14,7 +14,6 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { completeProviderEvidence } from "../application/ProviderOperationExecution.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { javaScriptSourcePathsSchema } from "../domain/javascript/javascriptSourceSelection.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
@@ -23,9 +22,9 @@ import { ownCliProcessResource } from "./cliResources.js";
 import type { AnalysisCallerLifetime } from "../domain/analysisErrorBase.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import {
+  type CliInputFailure,
   type CliOutcome,
   cliFailureOutcome,
-  cliOutcomeFromProjection,
   cliOutcomeFromResult,
 } from "../cliLogging.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
@@ -41,7 +40,7 @@ export const cliJavaScriptSourcePaths = async (
   signal?: AbortSignal,
 ): Promise<
   | { readonly ok: true; readonly value: readonly string[] | undefined }
-  | { readonly ok: false; readonly error: JsonValue | AnalysisInputError }
+  | { readonly ok: false; readonly error: CliInputFailure | AnalysisInputError }
 > => {
   if (sourcePathsJson === undefined) return { ok: true, value: sourcePath };
   const input = await parseCliJsonInput(sourcePathsJson, OPERATION, signal);
@@ -166,7 +165,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
   }
   const outcome =
     host.callerLifetime === "invocation"
-      ? cliOutcomeFromProjection(
+      ? cliOutcomeFromResult(
           await finishAnalysisCommand(
             async () => result,
             host,

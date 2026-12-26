@@ -5,8 +5,12 @@ import { expect } from "vitest";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { deflateSync } from "node:zlib";
-import { embeddedImages, splitImagePayload } from "../fixtures/swfImage.js";
-import { swfShape } from "../fixtures/swfShape.js";
+import {
+  embeddedImages,
+  splitJpeg,
+  splitImagePayload,
+} from "../fixtures/swfImage.js";
+import { swfShape, morphShape } from "../fixtures/swfShape.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { haxeBatches, mtascEcho } from "../fixtures/swfCompiler.js";
 import {
@@ -242,6 +246,12 @@ cliTest.for([
             '  var register1 = (register0)["prototype"];',
             '  (register0)["main"] = function() {',
             '    trace("postcard");',
+            "    var register2 = { get: 1, set: 2, to: 3 };",
+            "    var register3 = 0;",
+            "    for (var key in register2) {",
+            "      register3 = ((register3 * 10) + (register2)[key]);",
+            "    }",
+            "    trace(register3);",
             "  };",
             "  ASSetPropFlags(register1, null, 1);",
             "}",
@@ -629,6 +639,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-images-");
     const images = embeddedImages();
+    const { tables, scans } = splitJpeg(images.jpeg);
     const unknown = Buffer.of(99, 0, 7, 8);
     const tags = [
       ...Object.values(images).map((bytes, i) =>
@@ -642,6 +653,8 @@ cliTest(
           deflateSync(Buffer.of(255, 22, 44, 88, 128, 64, 32, 16)),
         ]),
       ),
+      tag(8, tables),
+      tag(6, Buffer.concat([Buffer.of(24, 0), scans])),
     ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
@@ -674,7 +687,25 @@ cliTest(
       });
       expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
       const expected = { ...images, bin: unknown };
-      expect(inventory.occurrences).toHaveLength(6);
+      expect(inventory.occurrences).toHaveLength(7);
+      const assembled = "images/6.jpeg";
+      expect(inventory.occurrences[6]).toMatchObject({
+        logical_path: assembled,
+        format_metadata: {
+          kind: "swf-image",
+          tag_code: 6,
+          character_id: 24,
+          conversion: "jpeg",
+          image_format: "jpeg",
+          width: 3,
+          height: 2,
+        },
+        source_location: null,
+      });
+      for (const dir of [cliRoot, mcpRoot])
+        expect((await readFile(join(dir, assembled))).equals(images.jpeg)).toBe(
+          true,
+        );
       const bitmap = "images/5.png";
       expect(inventory.occurrences[5]).toMatchObject({
         logical_path: bitmap,
@@ -721,7 +752,12 @@ cliTest(
     const root = await createTestTempDirectory("rea-swf-shapes-");
     const unsupported = swfShape(32, { fill: 0x40 });
     unsupported.writeUInt16LE(42, 2);
-    const tags = [swfShape(83, { curved: true }), unsupported];
+    const tags = [
+      swfShape(83, { curved: true }),
+      unsupported,
+      morphShape(84),
+      morphShape(46, { id: 73, fillType: 0x40 }),
+    ];
     const call = await cli.sharedMcpCall?.();
     if (!call) throw new Error("Expected a stdio MCP session");
     for (const signature of ["FWS", "CWS", "ZWS"]) {
@@ -732,10 +768,51 @@ cliTest(
       });
       expect(response.exitCode, response.stdout + response.stderr).toBe(0);
       const inventory = readInventory(response.json);
-      const [, svg, raw] = inventory.occurrences;
+      expect(inventory.occurrences).toHaveLength(6);
+      const find = (name: string) =>
+        inventory.occurrences.find((row) => row.logical_path === name);
+      const svg = find("shapes/1.svg"),
+        raw = find("shapes/2.bin");
+      const morphs = [
+        "morphs/1.start.svg",
+        "morphs/1.end.svg",
+        "morphs/2.bin",
+      ].map(find);
+      expect(morphs).toMatchObject([
+        {
+          logical_path: "morphs/1.start.svg",
+          source_location: null,
+          format_metadata: {
+            kind: "swf-shape",
+            morph_endpoint: "start",
+            conversion: "svg",
+            tag_code: 84,
+          },
+        },
+        {
+          logical_path: "morphs/1.end.svg",
+          source_location: null,
+          format_metadata: {
+            kind: "swf-shape",
+            morph_endpoint: "end",
+            conversion: "svg",
+            tag_code: 84,
+          },
+        },
+        {
+          logical_path: "morphs/2.bin",
+          source_location:
+            signature === "FWS" ? { length: tags[3]!.length - 6 } : null,
+          format_metadata: {
+            kind: "swf-shape",
+            conversion: "unsupported",
+            tag_code: 46,
+          },
+        },
+      ]);
       await call("open_binary", { path });
       if (signature === "FWS") {
-        const limits = { swf: { tag_count: 3 } };
+        const limits = { swf: { tag_count: 5 } };
         const limited = await cli.run({
           arguments: [
             "inspect-artifact",
@@ -751,19 +828,22 @@ cliTest(
           artifact_limits: limits,
         });
         expect(readInventory(bounded.structuredContent)).toEqual(fallback);
-        expect(fallback.occurrences[1]).toMatchObject({
-          logical_path: "shapes/1.bin",
-          format_metadata: {
-            conversion: "limited",
-            conversion_limits: [
-              {
-                parameter: "artifact_limits.swf.tag_count",
-                effective: 3,
-                required_at_least: 4,
-              },
-            ],
-          },
-        });
+        for (const name of ["shapes/1.bin", "morphs/1.bin"]) {
+          expect(
+            fallback.occurrences.find((row) => row.logical_path === name),
+          ).toMatchObject({
+            format_metadata: {
+              conversion: "limited",
+              conversion_limits: [
+                {
+                  parameter: "artifact_limits.swf.tag_count",
+                  effective: 5,
+                  required_at_least: 6,
+                },
+              ],
+            },
+          });
+        }
       }
       expect(svg).toMatchObject({
         logical_path: "shapes/1.svg",
@@ -790,6 +870,17 @@ cliTest(
       const output = join(root, signature);
       const extracted = await call("extract_artifact", { output_root: output });
       expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
+      expect(
+        await readFile(join(output, "morphs/1.start.svg"), "utf8"),
+      ).toContain("M40 40L840 40");
+      expect(
+        await readFile(join(output, "morphs/1.end.svg"), "utf8"),
+      ).toContain("M160 80Q460 20");
+      expect(
+        (await readFile(join(output, "morphs/2.bin"))).equals(
+          tags[3]!.subarray(6),
+        ),
+      ).toBe(true);
       const text = await readFile(join(output, "shapes/1.svg"), "utf8");
       expect(text).toContain("Q500 -100 1000 0");
       expect(

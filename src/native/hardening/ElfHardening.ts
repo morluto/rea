@@ -89,7 +89,10 @@ import {
   type ElfProgramDeclaration,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const ET_EXEC = 2;
@@ -264,9 +267,8 @@ export const readElfHardeningFromHandle = async (
     assertArtifactReadActive(signal);
     const { offset, length } = next.value;
     const bytes =
-      source.prefix !== undefined && offset + length <= source.prefix.length
-        ? source.prefix.subarray(offset, offset + length)
-        : await readAdmittedRange("ELF hardening", source, offset, length);
+      byteSourcePrefixRange(source, offset, length) ??
+      (await readAdmittedRange("ELF hardening", source, offset, length));
     next = steps.next(bytes);
   }
   return next.value;

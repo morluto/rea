@@ -88,7 +88,7 @@ const initialValue = (input: AbcCursor, region: Region, locals: Avm2Locals) => {
     case 0x24:
       return source.push(signedByte());
     case 0x25:
-      return source.push(String((input.uint() << 16) >> 16));
+      return source.push(String(input.signedShort()));
     case 0x26:
       return source.push("true");
     case 0x27:
@@ -182,7 +182,7 @@ const handlerStart = (
   if (target !== end) {
     input.offset = end;
     requireByte(input, 0x10);
-    destination = target + input.signed24();
+    destination = input.branchTarget();
   }
   input.offset = target;
   if (frame !== undefined) {

@@ -46,7 +46,7 @@ const connect = async (name: string) => {
 const entryName = (index: number): string =>
   `entry_${String(index).padStart(5, "0")}`;
 
-const inspectFixtureStrings = async (count: number) => {
+const writeFixtureStrings = async (count: number) => {
   const root = await createTestTempDirectory("rea-cold-file-strings-view-");
   const path = join(root, "table.bin");
   await writeFile(
@@ -55,6 +55,11 @@ const inspectFixtureStrings = async (count: number) => {
       "",
     ),
   );
+  return path;
+};
+
+const inspectFixtureStrings = async (count: number) => {
+  const path = await writeFixtureStrings(count);
   const inspected = await new FileStringsService().inspect({
     path,
     encodings: ["utf-8"],
@@ -62,6 +67,96 @@ const inspectFixtureStrings = async (count: number) => {
   if (!inspected.ok) throw inspected.error;
   return inspected.value;
 };
+
+const fileStringsSummary = (evidenceId: string) => ({
+  name: "inspect_analysis_view",
+  arguments: {
+    source: { kind: "retained-evidence", evidence_id: evidenceId },
+    view: { kind: "summary" },
+  },
+});
+
+it.each(["producer", "retained view"] as const)(
+  "stops a file-strings summary requested through %s when the caller cancels",
+  async (route) => {
+    const count = 300;
+    const path = await writeFixtureStrings(count);
+    const { client, session } = await connect("file-strings-cancel-summary");
+    const args = { path, encodings: ["utf-8"] };
+    const complete =
+      route === "retained view"
+        ? await client.callTool({
+            name: "inspect_file_strings",
+            arguments: { ...args, detail: "complete" },
+          })
+        : undefined;
+    const request =
+      complete === undefined
+        ? {
+            name: "inspect_file_strings",
+            arguments: { ...args, detail: "summary" },
+          }
+        : fileStringsSummary(
+            parseEvidence(complete.structuredContent).evidence_id,
+          );
+    const controller = new AbortController();
+    const reason = new Error("stop validating the summary");
+    const row = fileStringsSchema.shape.strings.element;
+    const parse = row.safeParse.bind(row);
+    const rows = vi.spyOn(row, "safeParse").mockImplementation((...args) => {
+      if (rows.mock.calls.length === 1)
+        setImmediate(() => controller.abort(reason));
+      return parse(...args);
+    });
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      const outcome = await client
+        .callTool(request, { signal: controller.signal })
+        .then(
+          () => "replied",
+          (cause: unknown) => {
+            expect(cause).toMatchObject({
+              code: "REQUEST_TIMEOUT",
+              message: expect.stringContaining(reason.message),
+            });
+            return "cancelled";
+          },
+        );
+      expect(outcome).toBe("cancelled");
+      const waiting = new Promise<never>(() => undefined);
+      await observed.cancelled(waiting, request.name);
+      await observed.settled(waiting, request.name);
+      expect(rows.mock.calls.length).toBeGreaterThan(0);
+      expect(rows.mock.calls.length).toBeLessThan(count);
+      expect(observed.replies).toEqual([]);
+      const stored = session.evidenceInspectionRecords().records;
+      expect(stored.map(({ operation }) => operation)).toEqual([
+        "inspect_file_strings",
+      ]);
+      const parent = stored[0]!;
+      expect(
+        fileStringsSchema.parse(parent.normalized_result).strings,
+      ).toHaveLength(count);
+      await expect(client.ping()).resolves.toEqual({});
+
+      await unlink(path);
+      const retried = await client.callTool(
+        fileStringsSummary(parent.evidence_id),
+      );
+      expect(retried.isError).not.toBe(true);
+      expect(
+        parseEvidence(retried.structuredContent).normalized_result,
+      ).toMatchObject({
+        kind: "summary",
+        parent_evidence_id: parent.evidence_id,
+        summary: { string_count: count },
+      });
+    } finally {
+      observed.restore();
+      rows.mockRestore();
+    }
+  },
+);
 
 const fileStringsPage = (evidenceId: string, offset = 0) => ({
   name: "inspect_analysis_view",

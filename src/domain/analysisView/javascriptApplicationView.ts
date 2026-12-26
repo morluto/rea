@@ -27,7 +27,7 @@ import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
 import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import {
   projectJavaScriptFactGroupSteps,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
   javascriptFactGroupsViewRequestSchema,
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
@@ -553,11 +553,12 @@ export function* projectJavaScriptApplicationViewSteps(
         )
       : page(
           view,
-          projectJavaScriptFacts(
+          yield* projectJavaScriptFactSteps(
             analysis.graph.nodes,
             view,
             cacheKey,
             envelope,
+            cooperative,
           ),
         );
   }

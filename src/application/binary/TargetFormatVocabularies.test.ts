@@ -113,6 +113,7 @@ const TARGETS: TargetFixtures = {
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
+  jimage: { ...archive, format: "jimage" },
   tar: { ...archive, format: "tar" },
   ar: { ...archive, format: "ar" },
   "dotnet-resources": { ...archive, format: "dotnet-resources" },
@@ -140,6 +141,8 @@ const TARGETS: TargetFixtures = {
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
   romfs: { ...archive, format: "romfs" },
+  ext4: { ...archive, format: "ext4" },
+  erofs: { ...archive, format: "erofs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
   "amiga-hunk": { ...archive, format: "amiga-hunk" },
@@ -174,6 +177,8 @@ const TARGETS: TargetFixtures = {
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
   "delphi-map": { ...artifact, format: "delphi-map" },
+  "maven-pom": { ...artifact, format: "maven-pom" },
+  "openapi-json": { ...artifact, format: "openapi-json" },
   "jvm-class": {
     ...artifact,
     format: "jvm-class",
@@ -244,16 +249,15 @@ describe("target format vocabularies", () => {
     },
   );
 
-  it.each(openBinaryInputSchema.shape.format.unwrap().options)(
-    "admits the caller-selected %s hint only as its own target format",
-    (hint) => {
-      expect(TARGETS[hint]).toMatchObject({
-        format: hint,
-        kind:
-          hint === "esp-flash-image" || hint === "esp8266-image"
-            ? "archive"
-            : "executable",
-      });
-    },
-  );
+  it("accepts explicit format hints only for caller-selectable targets", () => {
+    const hints = openBinaryInputSchema.shape.format.unwrap().options;
+    const kinds = hints.map((hint) => [hint, TARGETS[hint].kind]);
+    expect(Object.fromEntries(kinds)).toEqual({
+      "dos-com": "executable",
+      "raw-binary": "executable",
+      "gamecube-dol": "executable",
+      "esp-flash-image": "archive",
+      "esp8266-image": "archive",
+    });
+  });
 });

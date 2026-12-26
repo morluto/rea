@@ -79,7 +79,9 @@ const movieRegions = (movie: SwfMovie) => {
       const picture = region(
         prefix + (entry.metadata.image_format ?? "bin"),
         entry,
-        entry.metadata.conversion === "png",
+        entry.metadata.conversion === "png" ||
+          entry.metadata.conversion === "jpeg" ||
+          entry.metadata.normalized_removed_markers_offset !== undefined,
       );
       const images = [picture];
       if (entry.alpha) images.push(region(prefix + "alpha.zlib", entry.alpha));
@@ -95,6 +97,17 @@ const movieRegions = (movie: SwfMovie) => {
         svg,
       );
     }),
+    ...movie.morphs.flatMap((pair, index) =>
+      pair.map((entry) => {
+        const endpoint = entry.metadata.morph_endpoint;
+        const suffix = endpoint ? "." + endpoint + ".svg" : ".bin";
+        return region(
+          "morphs/" + String(index + 1) + suffix,
+          entry,
+          endpoint !== undefined,
+        );
+      }),
+    ),
   ];
 };
 

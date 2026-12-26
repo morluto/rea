@@ -61,11 +61,9 @@ describe("owned process-group cleanup validation: ownership and lineage", () => 
       listProcesses: () => {
         snapshots += 1;
         return Promise.resolve(
-          snapshots === 1
+          snapshots <= 2
             ? [launcher, child]
-            : snapshots === 2
-              ? [launcher, child]
-              : [launcher, { ...child, state: "Z" }],
+            : [launcher, { ...child, state: "Z" }],
         );
       },
       environment: (pid) =>
@@ -320,33 +318,17 @@ describe("owned process-group cleanup validation: refreshed descendant lineage",
     "retains cleanup uncertainty for newly detached descendants during %s",
     async (phase) => {
       const child = { ...launcher, pid: 101, parentPid: 100 };
-      const stale = { ...launcher, command: "[MainThread]" };
-      const signalGroup = vi.fn();
-      let reads = 0;
-      const adapter: ProcessOwnershipHost = {
-        listProcesses: () => {
-          reads += 1;
-          if (phase === "signaling" && reads === 1)
-            return Promise.resolve([launcher, child]);
-          if (reads === (phase === "planning" ? 1 : 2))
-            return Promise.resolve([stale, child]);
-          return Promise.resolve([
-            { ...child, parentPid: 1 },
-            { ...child, pid: 102, parentPid: 101 },
-            { ...child, pid: 103, parentPid: 102, processGroupId: 103 },
-          ]);
-        },
-        environment: () =>
-          Promise.resolve({ REA_PROCESS_RUN_ID: ownership.runId }),
-        signalGroup,
-      };
-      await expect(
-        cleanupOwnedProcessGroup(
-          { ...ownership, expectedCommand: "fixture" },
-          adapter,
-        ),
-      ).resolves.toMatchObject({ cleaned: false });
-      expect(signalGroup).not.toHaveBeenCalled();
+      const { result, signals } = await cleanupAcross([
+        ...(phase === "signaling" ? [[launcher, child]] : []),
+        [stale, child],
+        [
+          { ...child, parentPid: 1 },
+          { ...child, pid: 102, parentPid: 101 },
+          { ...child, pid: 103, parentPid: 102, processGroupId: 103 },
+        ],
+      ]);
+      expect(result).toMatchObject({ cleaned: false });
+      expect(signals).toEqual([]);
     },
   );
 });
@@ -570,72 +552,29 @@ describe("owned process-group cleanup validation: launcher exit races", () => {
   it.each([101, 999])(
     "retains cleanup uncertainty for a detached descendant in group %s after launcher exit",
     async (processGroupId) => {
-      const child = {
-        ...launcher,
-        pid: 101,
-        parentPid: 100,
-        processGroupId: 101,
-      };
-      const signalGroup = vi.fn();
-      const listProcesses = vi
-        .fn<ProcessOwnershipHost["listProcesses"]>()
-        .mockResolvedValueOnce([
-          { ...launcher, command: "[MainThread]" },
-          child,
-        ])
-        .mockResolvedValue([{ ...child, parentPid: 1, processGroupId }]);
-      await expect(
-        cleanupOwnedProcessGroup(
-          {
-            ...ownership,
-            expectedCommand: "fixture",
-          },
-          {
-            listProcesses,
-            environment: () =>
-              Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
-            signalGroup,
-          },
-        ),
-      ).resolves.toMatchObject({ cleaned: false });
-      expect(signalGroup).not.toHaveBeenCalled();
+      const child = row(101, 100, 101, "fixture");
+      const { result, signals } = await cleanupAcross([
+        [stale, child],
+        [{ ...child, parentPid: 1, processGroupId }],
+      ]);
+      expect(result).toMatchObject({ cleaned: false });
+      expect(signals).toEqual([]);
     },
   );
   it.each(["planning", "signaling"])(
     "settles a stale launcher command during %s without skipping surviving group ownership",
     async (phase) => {
       for (const remaining of ["absent", "zombie", "owned", "foreign"]) {
-        const stale = { ...launcher, command: "[MainThread]" };
-        const child = { ...launcher, pid: 101, command: "child" };
-        let reads = 0;
-        const signalGroup = vi.fn();
-        const adapter: ProcessOwnershipHost = {
-          listProcesses: () => {
-            reads += 1;
-            if (phase === "signaling" && reads === 1)
-              return Promise.resolve([launcher]);
-            if (reads === (phase === "planning" ? 1 : 2))
-              return Promise.resolve([stale]);
-            return Promise.resolve(
-              remaining === "absent"
-                ? []
-                : remaining === "zombie"
-                  ? [{ ...stale, state: "Z" }]
-                  : [child],
-            );
-          },
-          environment: () =>
-            Promise.resolve({
-              REA_PROCESS_RUN_ID:
-                remaining === "foreign" && reads > 1
-                  ? "other-run"
-                  : "run-token",
-            }),
-          signalGroup,
-        };
-        const result = await cleanupOwnedProcessGroup(
-          { ...ownership, expectedCommand: "fixture" },
-          adapter,
+        const survivors =
+          remaining === "absent"
+            ? []
+            : remaining === "zombie"
+              ? [{ ...stale, state: "Z" }]
+              : [row(101, 1, 100, "child")];
+        const { result, signals } = await cleanupAcross(
+          [...(phase === "signaling" ? [[launcher]] : []), [stale], survivors],
+          (pid) =>
+            pid === 101 && remaining === "foreign" ? "other-run" : "run-token",
         );
         if (remaining === "foreign")
           expect(result).toMatchObject({
@@ -647,9 +586,9 @@ describe("owned process-group cleanup validation: launcher exit races", () => {
             cleaned: true,
             signaled: remaining === "owned",
           });
-        if (remaining === "owned")
-          expect(signalGroup).toHaveBeenCalledWith(100, "SIGKILL");
-        else expect(signalGroup).not.toHaveBeenCalled();
+        expect(signals).toEqual(
+          remaining === "owned" ? [[100, "SIGKILL"]] : [],
+        );
       }
     },
   );
@@ -675,100 +614,58 @@ describe("owned process-group cleanup validation: launcher exit races", () => {
   it.each(["planning", "signaling"])(
     "rejects a surviving launcher PID in another group during %s",
     async (phase) => {
-      let reads = 0;
-      const signalGroup = vi.fn();
-      const adapter: ProcessOwnershipHost = {
-        listProcesses: () => {
-          reads += 1;
-          return Promise.resolve([
-            phase === "signaling" && reads === 1
-              ? launcher
-              : reads === (phase === "planning" ? 1 : 2)
-                ? { ...launcher, command: "[MainThread]" }
-                : { ...launcher, processGroupId: 999 },
-          ]);
-        },
-        environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
-        signalGroup,
-      };
-      await expect(
-        cleanupOwnedProcessGroup(
-          { ...ownership, expectedCommand: "fixture" },
-          adapter,
-        ),
-      ).resolves.toMatchObject({
+      const { result, signals } = await cleanupAcross([
+        ...(phase === "signaling" ? [[launcher]] : []),
+        [stale],
+        [{ ...launcher, processGroupId: 999 }],
+      ]);
+      expect(result).toMatchObject({
         cleaned: false,
         reason: expect.stringContaining("command identity did not match"),
       });
-      expect(signalGroup).not.toHaveBeenCalled();
+      expect(signals).toEqual([]);
     },
   );
 });
 
 describe("owned process-group cleanup validation: exited members", () => {
-  it("preserves cancellation during process-table observation instead of reporting unverifiable ownership", async () => {
-    const controller = new AbortController();
-    const reason = new Error("cancelled process observation");
-    const adapter = nonSignalingObserver(async (signal) => {
-      controller.abort(reason);
-      assertProcessOwnershipInspectionActive(signal);
-      return [];
-    });
-    const failure: unknown = await observeOwnedProcessGroups(
-      ownership.runId,
-      [ownership.processGroupId],
-      adapter,
-      controller.signal,
-    ).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
-    if (!(failure instanceof ProcessOwnershipInspectionCancelled))
-      throw failure;
-    expect(failure.reason).toBe(reason);
-  });
-  it("does not inspect a process group after observation was cancelled", async () => {
-    const controller = new AbortController();
-    const reason = new Error("already cancelled observation");
-    controller.abort(reason);
-    const adapter = nonSignalingObserver(() => {
-      throw new Error("Cancelled observation must not inspect processes");
-    });
-    const failure: unknown = await observeOwnedProcessGroups(
-      ownership.runId,
-      [ownership.processGroupId],
-      adapter,
-      controller.signal,
-    ).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
-    if (!(failure instanceof ProcessOwnershipInspectionCancelled))
-      throw failure;
-    expect(failure.reason).toBe(reason);
-  });
+  it.each(["before", "during"])(
+    "preserves cancellation %s process-table observation",
+    async (phase) => {
+      const controller = new AbortController();
+      const reason = new Error("cancelled process observation");
+      if (phase === "before") controller.abort(reason);
+      const listProcesses = vi.fn<ProcessOwnershipHost["listProcesses"]>(
+        async (signal) => {
+          controller.abort(reason);
+          assertProcessOwnershipInspectionActive(signal);
+          return [];
+        },
+      );
+      const failure: unknown = await observeOwnedProcessGroups(
+        ownership.runId,
+        [ownership.processGroupId],
+        nonSignalingObserver(listProcesses),
+        controller.signal,
+      ).catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
+      if (!(failure instanceof ProcessOwnershipInspectionCancelled))
+        throw failure;
+      expect(failure.reason).toBe(reason);
+      expect(listProcesses).toHaveBeenCalledTimes(phase === "before" ? 0 : 1);
+    },
+  );
   it("ignores exited zombie members during live ownership checks", async () => {
-    const environment = vi.fn((pid: number) =>
-      Promise.resolve(pid === 101 ? {} : { REA_PROCESS_RUN_ID: "run-token" }),
+    const { adapter, reads, signalGroup } = tableHost(
+      [[launcher, { ...row(101, 100, 100, "[node] <defunct>"), state: "Z" }]],
+      (pid) => (pid === 101 ? undefined : "run-token"),
     );
-    const signalGroup = vi.fn();
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () =>
-        Promise.resolve([
-          launcher,
-          {
-            pid: 101,
-            parentPid: 100,
-            processGroupId: 100,
-            state: "Z",
-            command: "[node] <defunct>",
-          },
-        ]),
-      environment,
-      signalGroup,
-    };
     expect(await cleanupOwnedProcessGroup(ownership, adapter)).toEqual({
       cleaned: true,
       signaled: true,
     });
-    expect(environment).not.toHaveBeenCalledWith(101);
-    expect(signalGroup).toHaveBeenCalledWith(100, "SIGKILL");
+    expect(reads.has(101)).toBe(false);
+    expect(signalGroup).toHaveBeenCalledExactlyOnceWith(100, "SIGKILL");
   });
   it("observes a zombie-only group as settled", async () => {
     const environment = vi.fn(() => Promise.resolve({}));
@@ -842,10 +739,10 @@ describe("owned process-group cleanup validation: exited members", () => {
 });
 
 describe("owned process-group cleanup token batches", () => {
-  const root = row(100, 1, 100, "fixture");
+  const root = launcher;
+  const child = { ...root, pid: 101, parentPid: root.pid };
 
   it("batches validation and falls back only for a missing member row", async () => {
-    const child = { ...root, pid: 101, parentPid: root.pid };
     const runTokens = vi.fn(() =>
       Promise.resolve(
         new Map([
@@ -912,7 +809,6 @@ describe("owned process-group cleanup token batches", () => {
   it.each([false, true])(
     "falls back from a failed batch without signaling an unreadable member's group (sweep %s)",
     async (sweep) => {
-      const child = { ...root, pid: 101, parentPid: root.pid };
       const group = sweep
         ? { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] }
         : ownership;

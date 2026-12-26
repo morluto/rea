@@ -367,19 +367,25 @@ export const walkPaxRecords = (
   return undefined;
 };
 
-const PAX_BINARY_KEYWORDS = new Set(["path", "linkpath", "uname", "gname"]);
+const PAX_BINARY_KEYWORDS = new Set([
+  "path",
+  "linkpath",
+  "uname",
+  "gname",
+  "GNU.sparse.name",
+]);
 
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 
+export interface TarPaxHeader {
+  readonly records: TarPaxRecords;
+  readonly latin1: readonly string[];
+  readonly binary: boolean;
+}
+
 export const parsePaxRecords = (
   bytes: Uint8Array,
-):
-  | {
-      readonly records: TarPaxRecords;
-      readonly latin1: readonly string[];
-      readonly binary: boolean;
-    }
-  | { readonly reason: string } => {
+): TarPaxHeader | { readonly reason: string } => {
   const records = new Map<string, string>();
   const latin1 = new Set<string>();
   let binary = false;

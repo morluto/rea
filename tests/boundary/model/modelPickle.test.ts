@@ -9,6 +9,12 @@ import {
   pickleSchema,
 } from "../../../src/domain/model/modelArtifact.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
+import * as expansion from "../../../src/domain/artifactExpansionBudget.js";
+import * as modelFormat from "../../../src/model/ModelFormat.js";
+import {
+  zstandardWindowFrameFixture,
+  zstandardZipFixture,
+} from "../../fixtures/zipZstandard.js";
 import { PickleWalker, PickleWork } from "../../../src/model/PickleWalker.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
@@ -1691,6 +1697,88 @@ it("retains completed pickle facts when full-file hashing is cancelled", async (
     coverage: { header: "complete", tensors: "complete" },
     tensors: [{ name: "encoder.weight" }, { name: "encoder.bias" }],
     pickle: { streams: [{ role: "data" }] },
+  });
+});
+
+it.each([false, true])(
+  "keeps the declared PyTorch ZIP expansion measurement (remaining entries: %s)",
+  async (more) => {
+    const size = vi
+      .spyOn(expansion, "artifactExpansionBudgetBytes")
+      .mockReturnValue(4);
+    onTestFinished(() => {
+      size.mockRestore();
+    });
+    const files: [string, Buffer][] = [
+      ["archive/data.pkl", Buffer.alloc(2)],
+      ["archive/version", Buffer.alloc(3)],
+    ];
+    if (more) files.push(["archive/extra", Buffer.alloc(2)]);
+    const error = await refusal(storedZip(files));
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance_kind: "parser",
+          limit: 4,
+          unit: "bytes",
+        },
+      },
+    });
+    expect(error.details?.reported_limits).toEqual({
+      max_expanded_bytes: 4,
+      ...(more
+        ? { expanded_bytes_lower_bound: 5 }
+        : { required_expanded_bytes: 5 }),
+    });
+    expect(error.message).not.toContain("artifact_limits");
+    expect(error.message.includes("at least")).toBe(more);
+    expect(error.details).not.toHaveProperty("limit");
+  },
+);
+
+it("keeps the PyTorch ZIP metadata read ceiling separate from expansion", async () => {
+  const limit = vi
+    .spyOn(modelFormat, "MODEL_REPORT_BYTES", "get")
+    .mockReturnValue(4);
+  onTestFinished(() => {
+    limit.mockRestore();
+  });
+  const error = await refusal(pytorchZipFixture());
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: { max_metadata_read_bytes: 4 },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The PyTorch ZIP metadata read allowance",
+        unit: "bytes",
+        limit: 4,
+      },
+    },
+  });
+  expect(error.details).not.toHaveProperty("limit");
+});
+
+it("keeps the ZIP decoder window refusal for PyTorch records", async () => {
+  const { content, compressed } = zstandardWindowFrameFixture(0x90);
+  const error = await refusal(
+    zstandardZipFixture(content, { compressed, name: "archive/data.pkl" }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The ZIP Zstandard decoder window allowance",
+        limit: 2 ** 27,
+      },
+    },
   });
 });
 

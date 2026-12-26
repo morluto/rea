@@ -1,4 +1,4 @@
-import { cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import { createAndroidAnalysisProvider } from "../composition/android.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
@@ -42,7 +42,7 @@ export const registerAndroidCommands = (
           "jadx",
           operation,
           signal,
-        ).then(cliOutcomeFromProjection);
+        ).then(cliOutcomeFromResult);
       return deliverCliAnalysisEvidence({
         callerInputPath: input.path,
         run: analyze,
@@ -66,7 +66,7 @@ export const registerAndroidCommands = (
     );
   register(contract("inspect_android_jni_bindings"), {
     description:
-      "Link raw DEX native declarations to static JNI export/table candidates without executing the APK",
+      "Link raw DEX native and JNA declarations to static native-library candidates without executing the APK",
     positionals: ["path"],
     fieldGroups: {
       query: {

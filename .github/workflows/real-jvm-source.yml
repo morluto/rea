@@ -6,6 +6,7 @@ on:
       - .github/workflows/real-jvm-source.yml
       - scripts/verify-jvm.mjs
       - scripts/lib/mcp-verifier-results.mjs
+      - scripts/lib/verifier-run.mjs
       - scripts/verify/jvm/**
       - src/jvm/**
       - src/domain/jvm/**

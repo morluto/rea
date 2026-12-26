@@ -1,19 +1,22 @@
-import { execFile } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { join } from "node:path";
+import { expect } from "vitest";
 import { swfMovie } from "../fixtures/swfMovie.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  processTest,
+  type TestProcesses,
+} from "../support/process/processFixture.js";
 
-const run = (...args: string[]) =>
-  promisify(execFile)(
-    process.execPath,
-    [resolve("scripts/preview-swf.mjs"), ...args],
-    { timeout: 15000 },
-  );
-
-const fixture = async () => {
+const fixture = async (processes: TestProcesses) => {
+  const run = (...args: string[]) =>
+    processes.run(process.execPath, ["scripts/preview-swf.mjs", ...args]);
+  const expectRefusal = async (reason: string, ...args: string[]) => {
+    const result = await run(...args);
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.signal).toBeNull();
+    expect(result.stderr).toContain(reason);
+  };
   const root = await createTestTempDirectory("rea-swf-preview-");
   const movie = join(root, "sample.swf");
   const output = join(root, "result");
@@ -27,65 +30,61 @@ const fixture = async () => {
     "--output",
     output,
   ];
-  return { root, movie, output, args };
+  return { root, movie, output, args, run, expectRefusal };
 };
 
-it("requires explicit movie trust and exactly one local selection", async () => {
-  const { args, movie } = await fixture();
-  expect((await run("--help")).stdout).toContain("--trusted-movie");
-  await expect(run(...args.slice(2))).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("--trusted-movie"),
-  });
-  await expect(run(...args, "--trusted-movie", movie)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("--trusted-movie"),
-  });
-});
+processTest(
+  "requires explicit movie trust and exactly one local selection",
+  async ({ processes }) => {
+    const { args, movie, run, expectRefusal } = await fixture(processes);
+    const help = await run("--help");
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toContain("--trusted-movie");
+    await expectRefusal("--trusted-movie", ...args.slice(2));
+    await expectRefusal("--trusted-movie", ...args, "--trusted-movie", movie);
+  },
+);
 
-it("refuses an existing destination before loading the player", async () => {
-  const { args, output } = await fixture();
-  await mkdir(output);
-  const frame = join(output, "frame.png");
-  await writeFile(frame, "keep");
-  await expect(run(...args)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("new directory"),
-  });
-  expect(await readdir(output)).toEqual(["frame.png"]);
-  expect(await readFile(frame, "utf8")).toBe("keep");
-});
+processTest(
+  "refuses an existing destination before loading the player",
+  async ({ processes }) => {
+    const { args, output, expectRefusal } = await fixture(processes);
+    await mkdir(output);
+    const frame = join(output, "frame.png");
+    await writeFile(frame, "keep");
+    await expectRefusal("new directory", ...args);
+    expect(await readdir(output)).toEqual(["frame.png"]);
+    expect(await readFile(frame, "utf8")).toBe("keep");
+  },
+);
 
-it("rejects an oversized source before decoding it", async () => {
-  const { args, movie, root } = await fixture();
-  await writeFile(movie, Buffer.alloc(8 * 1024 * 1024 + 1));
-  await expect(run(...args)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("size limit"),
-  });
-  expect(await readdir(root)).toEqual(["sample.swf"]);
-});
+processTest(
+  "rejects an oversized source before decoding it",
+  async ({ processes }) => {
+    const { args, movie, root, expectRefusal } = await fixture(processes);
+    await writeFile(movie, Buffer.alloc(8 * 1024 * 1024 + 1));
+    await expectRefusal("size limit", ...args);
+    expect(await readdir(root)).toEqual(["sample.swf"]);
+  },
+);
 
-it("rejects appended content before launching a browser", async () => {
-  const { args, movie, root } = await fixture();
-  await writeFile(movie, Buffer.concat([swfMovie([], "CWS"), Buffer.of(0)]));
-  await expect(run(...args)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("trailing data"),
-  });
-  expect(await readdir(root)).toEqual(["sample.swf"]);
-});
+processTest(
+  "rejects appended content before launching a browser",
+  async ({ processes }) => {
+    const { args, movie, root, expectRefusal } = await fixture(processes);
+    await writeFile(movie, Buffer.concat([swfMovie([], "CWS"), Buffer.of(0)]));
+    await expectRefusal("trailing data", ...args);
+    expect(await readdir(root)).toEqual(["sample.swf"]);
+  },
+);
 
-it.each(["FWS", "CWS", "ZWS"])(
+processTest.for(["FWS", "CWS", "ZWS"] as const)(
   "checks the supplied Ruffle files before playing %s",
-  async (signature) => {
-    const { args, movie, root } = await fixture();
+  async (signature, { processes }) => {
+    const { args, movie, root, expectRefusal } = await fixture(processes);
     await writeFile(movie, swfMovie([], signature));
     await writeFile(join(root, "ruffle.js"), "modified");
-    await expect(run(...args)).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining("unmodified Ruffle"),
-    });
+    await expectRefusal("unmodified Ruffle", ...args);
     expect((await readdir(root)).sort()).toEqual(["ruffle.js", "sample.swf"]);
   },
 );

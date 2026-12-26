@@ -19,7 +19,6 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { OBJDUMP_ARTIFACT_OPERATIONS } from "../domain/reverseEngineering.js";
 import {
   cliFailureOutcome,
-  cliOutcomeFromProjection,
   cliOutcomeFromResult,
   logCliOutcome,
 } from "../cliLogging.js";
@@ -402,7 +401,7 @@ export const registerReverseEngineeringCommands = (
               "rizin",
               "rizin_debug_command",
               signal,
-            ).then(cliOutcomeFromProjection);
+            ).then(cliOutcomeFromResult);
           }),
         ),
     },

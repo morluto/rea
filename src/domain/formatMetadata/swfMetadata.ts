@@ -107,14 +107,16 @@ export type SwfConversionLimits = z.infer<typeof conversionLimits>;
 
 export const swfImageMetadataSchema = z.strictObject({
   kind: z.literal("swf-image"),
-  tag_code: z.literal([20, 21, 35, 36, 90]),
+  tag_code: z.literal([6, 20, 21, 35, 36, 90]),
   bitmap_format: z.int().min(0).max(255).exactOptional(),
   deblock_raw: z.int().min(0).max(0xffff).exactOptional(),
   character_id: z.int().min(1).max(0xffff).nullable(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
+  normalized_removed_markers_offset: z.int().min(8).exactOptional(),
   conversion: z.enum([
     "embedded",
+    "jpeg",
     "malformed",
     "unsupported",
     "png",
@@ -144,7 +146,8 @@ export type SwfImageAlphaMetadata = z.infer<typeof swfImageAlphaMetadataSchema>;
 export const swfShapeMetadataSchema = z.strictObject({
   kind: z.literal("swf-shape"),
   character_id: z.int().min(1).max(0xffff).nullable(),
-  tag_code: z.literal([2, 22, 32, 83]),
+  tag_code: z.literal([2, 22, 32, 46, 83, 84]),
+  morph_endpoint: z.enum(["start", "end"]).exactOptional(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),

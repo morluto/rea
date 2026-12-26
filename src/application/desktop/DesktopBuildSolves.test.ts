@@ -9,6 +9,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import * as hostFiles from "../../desktop/HostFileRead.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import { RegularFileCapacityError } from "../../filesystem/readStableFileBytes.js";
@@ -20,7 +22,10 @@ import {
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import type { HostFileReader } from "../../ports/HostFileReader.js";
-import type { ProgressReporter } from "../../ports/ProgressReporter.js";
+import {
+  phaseGate,
+  type PhaseGate,
+} from "../../../tests/support/lifecycleHarness.js";
 import type { SolveReport } from "../../desktop/AgentEnvSolveHelper.js";
 import {
   measureBuildTask as measureTaskWithReader,
@@ -32,16 +37,14 @@ import {
 const measureBuildTask = (
   req: MeasureRequest,
   solver: Solver,
-  signal: AbortSignal,
-  progress?: ProgressReporter,
-  resources?: ArtifactResourceScope,
+  signal = new AbortController().signal,
   reader: HostFileReader = hostFiles.readHostFile,
-) => measureTaskWithReader(req, solver, signal, reader, progress, resources);
+) => measureTaskWithReader(req, solver, signal, reader);
 
 const bundleWith = async (...tasks: string[]) => {
   const bundle = await createTestTempDirectory("measured-");
+  await mkdir(join(bundle, "tasks"));
   for (const task of tasks) {
-    await mkdir(join(bundle, "tasks"), { recursive: true });
     await mkdir(join(bundle, "artifacts", `${task}-check`), {
       recursive: true,
     });
@@ -70,7 +73,6 @@ const counting = () => {
   const calls: string[] = [];
   const solver: Solver = async (request) => {
     calls.push(request.task);
-    await new Promise((resolve) => setTimeout(resolve, 1));
     return passed;
   };
   return { calls, solver };
@@ -123,11 +125,7 @@ describe("measureBuildTask's record of a bundle", () => {
       JSON.stringify(["x".repeat(4 * 1024 * 1024)]),
     );
     const { calls, solver } = counting();
-    const result = await measureBuildTask(
-      request(bundle, "large"),
-      solver,
-      new AbortController().signal,
-    );
+    const result = await measureBuildTask(request(bundle, "large"), solver);
     expect(result.ok).toBe(true);
     expect(calls).toHaveLength(3);
   });
@@ -163,13 +161,26 @@ describe("measureBuildTask's record of a bundle", () => {
 
   it("keeps both records when two tasks of one bundle are measured at once", async () => {
     const bundle = await bundleWith("add-eggs", "add-bread");
-    const { solver } = counting();
-    const signal = new AbortController().signal;
-
-    const results = await Promise.all([
-      measureBuildTask(request(bundle, "add-eggs"), solver, signal),
-      measureBuildTask(request(bundle, "add-bread"), solver, signal),
-    ]);
+    const measure = (task: string, gate: PhaseGate) =>
+      measureBuildTask(request(bundle, task), async () => {
+        await gate.hold();
+        return passed;
+      });
+    const first = phaseGate();
+    const second = phaseGate();
+    const eggs = measure("add-eggs", first);
+    const bread = measure("add-bread", second);
+    try {
+      await Promise.all([
+        first.reached(eggs, "egg solve"),
+        second.reached(bread, "bread solve"),
+      ]);
+    } finally {
+      first.release();
+      second.release();
+      await Promise.allSettled([eggs, bread]);
+    }
+    const results = await Promise.all([eggs, bread]);
 
     for (const result of results) expect(result.ok).toBe(true);
     const recorded = JSON.parse(
@@ -197,7 +208,6 @@ describe("measureBuildTask's record of a bundle", () => {
       const result = await measureBuildTask(
         request(bundle, "add-eggs"),
         solver,
-        new AbortController().signal,
       );
 
       expect(result.ok).toBe(false);
@@ -218,7 +228,7 @@ it("retains a failed staged write and retries its cleanup on build shutdown", as
   const primary = new Error("publication failed");
   const cleanup = new Error("cleanup failed");
   const close = OwnedStagedOutput.prototype.close;
-  let owner: OwnedStagedOutput | undefined;
+  let closeOwner: (() => Promise<void>) | undefined;
   let attempts = 0;
   const publication = vi
     .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
@@ -226,19 +236,19 @@ it("retains a failed staged write and retries its cleanup on build shutdown", as
   const release = vi
     .spyOn(OwnedStagedOutput.prototype, "close")
     .mockImplementation(async function (this: OwnedStagedOutput) {
-      owner = this;
+      closeOwner = () => close.call(this);
       if (++attempts === 1) throw cleanup;
       await close.call(this);
     });
   try {
-    const result = await measureBuildTask(
+    const result = await measureTaskWithReader(
       request(bundle, "add-eggs"),
       counting().solver,
       new AbortController().signal,
+      hostFiles.readHostFile,
       undefined,
       work.resources,
     );
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("Expected failure");
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanup?.reason).toContain("cleanup failed");
@@ -254,7 +264,7 @@ it("retains a failed staged write and retries its cleanup on build shutdown", as
   } finally {
     publication.mockRestore();
     release.mockRestore();
-    await owner?.close();
+    await closeOwner?.();
   }
 });
 
@@ -271,12 +281,7 @@ it("retains completed paid solves when a later helper cannot be cleaned up", asy
       "measure_build_task",
     );
   };
-  const result = await measureBuildTask(
-    request(bundle, "add-eggs"),
-    solver,
-    new AbortController().signal,
-  );
-  expect(result.ok).toBe(false);
+  const result = await measureBuildTask(request(bundle, "add-eggs"), solver);
   if (result.ok) throw new Error("Expected cleanup failure");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(projectAnalysisError(result.error)).toMatchObject({
@@ -310,11 +315,8 @@ it("returns a typed failure if difficulty preflight encounters an I/O error", as
     request(bundle, "add-eggs"),
     solver,
     new AbortController().signal,
-    undefined,
-    undefined,
     reader,
   );
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected I/O failure");
   expect(result.error).toMatchObject({
     _tag: "ProviderAdapterError",
@@ -331,7 +333,7 @@ it.each([
   "retains the failed close of %s, including cancellation during finalization",
   async (suffix, occurrence, cancel) => {
     const bundle = await bundleWith("add-eggs");
-    const work = new DesktopBuildOwnedWork();
+    const work = closedAfterTest(new DesktopBuildOwnedWork());
     const controller = new AbortController();
     const reason = new Error("cancel during close");
     let reads = 0;
@@ -355,40 +357,35 @@ it.each([
       }
       return hostFiles.readHostFile(path, ...rest);
     };
-    try {
-      const result = await measureBuildTask(
-        request(bundle, "add-eggs"),
-        counting().solver,
-        controller.signal,
-        undefined,
-        work.resources,
-        reader,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("Expected cleanup failure");
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources).toContain(join(bundle, suffix));
-      if (cancel) {
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cause).toBe(reason);
-        expect(result.error.partialObservation).toMatchObject({
-          kind: "partial-task-measurement",
-          solves: [{}, {}, {}],
-        });
-      }
-      expect(await work.close()).toHaveLength(1);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(await work.close()).toEqual([]);
-      expect(result.error.cleanupIncomplete).toBe(false);
-    } finally {
-      await work.close();
+    const result = await measureTaskWithReader(
+      request(bundle, "add-eggs"),
+      counting().solver,
+      controller.signal,
+      reader,
+      undefined,
+      work.resources,
+    );
+    if (result.ok) throw new Error("Expected cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(join(bundle, suffix));
+    if (cancel) {
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.partialObservation).toMatchObject({
+        kind: "partial-task-measurement",
+        solves: [{}, {}, {}],
+      });
     }
+    expect(await work.close()).toHaveLength(1);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(await work.close()).toEqual([]);
+    expect(result.error.cleanupIncomplete).toBe(false);
   },
 );
 
 it("keeps an input read failure primary when cancellation also arrives during close", async () => {
   const bundle = await bundleWith("add-eggs");
-  const work = new DesktopBuildOwnedWork();
+  const work = closedAfterTest(new DesktopBuildOwnedWork());
   const controller = new AbortController();
   const reader: HostFileReader = async (path, ...rest) => {
     if (!path.endsWith("tasks/add-eggs.json"))
@@ -403,24 +400,19 @@ it("keeps an input read failure primary when cancellation also arrives during cl
       }),
     );
   };
-  try {
-    const result = await measureBuildTask(
-      request(bundle, "add-eggs"),
-      counting().solver,
-      controller.signal,
-      undefined,
-      work.resources,
-      reader,
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected failure");
-    expect(result.error._tag).toBe("ProviderAdapterError");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(await work.close()).toEqual([]);
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await work.close();
-  }
+  const result = await measureTaskWithReader(
+    request(bundle, "add-eggs"),
+    counting().solver,
+    controller.signal,
+    reader,
+    undefined,
+    work.resources,
+  );
+  if (result.ok) throw new Error("Expected failure");
+  expect(result.error._tag).toBe("ProviderAdapterError");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(await work.close()).toEqual([]);
+  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("retains a solve when cancellation arrives after the helper report", async () => {
@@ -433,7 +425,6 @@ it("retains a solve when cancellation arrives after the helper report", async ()
     },
     new AbortController().signal,
   );
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected cancellation");
   expect(result.error).toMatchObject({
     _tag: "AnalysisCancelledError",
@@ -458,7 +449,6 @@ it("retains completed solves when the destination becomes unreadable before publ
     },
     new AbortController().signal,
   );
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected refusal");
   expect(result.error.partialObservation).toMatchObject({
     kind: "partial-task-measurement",
@@ -480,8 +470,6 @@ it.each(["../../outside", "nested/task", "nested\\task", ".", ".."])(
       request("/unused-bundle", task),
       solve,
       new AbortController().signal,
-      undefined,
-      undefined,
       read,
     );
     expect(result).toMatchObject({
@@ -496,11 +484,7 @@ it.each(["../../outside", "nested/task", "nested\\task", ".", ".."])(
 it("keeps the portable smoke name selectable independently of authoring reservations", async () => {
   const bundle = await bundleWith("smoke");
   const { solver, calls } = counting();
-  const result = await measureBuildTask(
-    request(bundle, "smoke"),
-    solver,
-    new AbortController().signal,
-  );
+  const result = await measureBuildTask(request(bundle, "smoke"), solver);
   expect(result.ok).toBe(true);
   expect(calls).toEqual(["smoke", "smoke", "smoke"]);
 });
@@ -574,11 +558,7 @@ it("keeps a generated deploy-only smoke task inapplicable without its measuremen
     "# generated deployment check\n",
   );
   const solve = vi.fn<Solver>();
-  const result = await measureBuildTask(
-    request(bundle, "smoke"),
-    solve,
-    new AbortController().signal,
-  );
+  const result = await measureBuildTask(request(bundle, "smoke"), solve);
   expect(result).toMatchObject({
     ok: false,
     error: {
