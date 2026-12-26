@@ -22,7 +22,7 @@ import {
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { evidenceResult } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 const assertAppFacts = (graph: ArtifactInventoryResult, bytes: Buffer) => {
@@ -357,14 +357,14 @@ cliTest(
     const { call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: "session,artifact,application",
     });
-    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    await callOk(call, "open_binary", { path });
     try {
       const summary = await inspectInventorySummary(call);
       expect(summary.limitations).toContain(
         ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208),
       );
     } finally {
-      expect((await call("close_binary", {})).isError).not.toBe(true);
+      await callOk(call, "close_binary");
     }
   },
 );
