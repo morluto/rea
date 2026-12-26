@@ -416,6 +416,35 @@ it.each([
   },
 );
 
+it.each(["json", "zip"] as const)(
+  "keeps regenerated IDs out of changed %s containers while checking independent selections",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const seed = wrap({ nodes: null, links: null, group: null, choices: null });
+    const state = (uid: string, selected: string) =>
+      wrap({
+        metadata: Array.from({ length: 110 }, () => "2026-01-01T16:00"),
+        nodes: [{ name: "Note", uid }],
+        links: [uid],
+        group: { children: [uid] },
+        choices: [{ selected }],
+      });
+    const { suggested } = draftFile(
+      file,
+      format,
+      seed,
+      state(GUNS[0], GUNS[0]),
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(accepts(state(SPQR[0], GUNS[0]))).toBe(true);
+    expect(accepts(state(SPQR[0], SPQR[0]))).toBe(false);
+    expect(accepts(seed)).toBe(false);
+  },
+);
+
 describe("draftTaskFiles generated record ids in archives", () => {
   it("omits a generated record id in JSON inside an archive while keeping its account reference", () => {
     const selected = "550e8400-e29b-41d4-a716-446655440001";

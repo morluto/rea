@@ -39,11 +39,26 @@ type Ends = {
   readonly final: JsonValue | null;
 };
 
-export const generatedValue =
-  (generated: GeneratedRecordIds, view: JsonValue, format: string | null) =>
-  (pointer: string, value: JsonValue | undefined) => {
-    if (typeof value !== "string" || !generated.values.has(value))
-      return undefined;
+export const generatedValue = (
+  generated: GeneratedRecordIds,
+  view: JsonValue,
+  format: string | null,
+) => {
+  const containsGenerated = (value: JsonValue): boolean =>
+    Array.isArray(value)
+      ? value.some((item) =>
+          typeof item === "string"
+            ? generated.values.has(item)
+            : containsGenerated(item),
+        )
+      : isRecord(value) &&
+        (generated.fields.has(value) ||
+          Object.values(value).some(containsGenerated));
+  return (pointer: string, value: JsonValue | undefined) => {
+    if (value === undefined || generated.values.size === 0) return undefined;
+    if (typeof value !== "string")
+      return containsGenerated(value) ? "container" : undefined;
+    if (!generated.values.has(value)) return undefined;
     const at = pointer.lastIndexOf("/");
     const owner = resolveView(view, pointer.slice(0, at), format);
     if (Array.isArray(owner)) return "reference";
@@ -53,6 +68,7 @@ export const generatedValue =
       ? "id"
       : undefined;
   };
+};
 
 const MAX_COUNTS = 2;
 const MAX_LISTED = 5;
