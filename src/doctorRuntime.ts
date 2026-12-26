@@ -28,6 +28,11 @@ import {
   inspectKunaProvider,
   kunaSettingAffectsProbe,
 } from "./kuna/KunaDoctor.js";
+import {
+  BINARY_NINJA_HEADLESS_DOCTOR_SETTINGS,
+  binaryNinjaHeadlessConfigured,
+  inspectBinaryNinjaHeadlessProvider,
+} from "./binaryNinjaHeadless/BinaryNinjaHeadlessDoctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
 import {
@@ -237,6 +242,7 @@ const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ida: IDA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
+  "binary-ninja-headless": BINARY_NINJA_HEADLESS_DOCTOR_SETTINGS,
 };
 
 export const settingAffectsProbe = (
@@ -256,6 +262,11 @@ export const settingAffectsProbe = (
         name !== "PATH" ||
         read("GHIDRA_INSTALL_DIR") === undefined ||
         read("JAVA_HOME") === undefined
+      );
+    case "binary-ninja-headless":
+      return (
+        name !== "PROGRAMFILES" ||
+        (platform === "win32" && read("BINARY_NINJA_INSTALL_DIR") === undefined)
       );
     case "kuna":
       return kunaSettingAffectsProbe(name, environment, platform);
@@ -300,9 +311,13 @@ const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
 const providerConfigurationPresent = (
   id: string,
   environment: Readonly<NodeJS.ProcessEnv>,
-): boolean => {
+  unresolved: readonly string[] = [],
+): boolean | null => {
+  if (id === "binary-ninja-headless")
+    return binaryNinjaHeadlessConfigured(environment, unresolved);
   const key = PROVIDER_CONFIGURATION_KEYS[id];
-  const value = key === undefined ? undefined : environment[key];
+  if (key === undefined || unresolved.includes(key)) return null;
+  const value = environment[key];
   return value !== undefined && (id !== "kuna" || value.length > 0);
 };
 
@@ -319,12 +334,9 @@ const unresolvedProvider = (
       read.has(name) && settingAffectsProbe(id, name, environment, platform),
   );
   if (unresolved.length === 0) return undefined;
-  const key = PROVIDER_CONFIGURATION_KEYS[id];
   return unresolvedProviderInspection(
     id,
-    key === undefined || unresolved.includes(key)
-      ? null
-      : providerConfigurationPresent(id, environment),
+    providerConfigurationPresent(id, environment, unresolved),
     {
       code: "registration_environment_unknown",
       classification: "unknown",
@@ -632,6 +644,14 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
+      const binaryNinjaHeadless =
+        unresolvedProvider(
+          "binary-ninja-headless",
+          unresolved,
+          inspectionEnvironment,
+          platform,
+        ) ??
+        inspectBinaryNinjaHeadlessProvider(inspectionEnvironment, platform);
       const inspections = await settleConcurrent([
         ghidraUnresolved !== undefined
           ? Promise.resolve(ghidraUnresolved)
@@ -680,7 +700,7 @@ export const createSystemDoctorHost = (
               }),
             ),
       ]);
-      return inspections.map((inspection) =>
+      return [...inspections, binaryNinjaHeadless].map((inspection) =>
         providerSettingOrigins(
           inspection,
           inspectionEnvironment,

@@ -341,6 +341,7 @@ export const ENTRY_FILES = Object.freeze(
       jvm: ["VineflowerProvider.ts", "VineflowerProviderIdentity.ts"],
       jeb: ["JebMcpConnection.ts", "JebProvider.ts", "JebProviderIdentity.ts"],
       binaryNinjaHeadless: [
+        "BinaryNinjaHeadlessDoctor.ts",
         "BinaryNinjaHeadlessProvider.ts",
         "BinaryNinjaHeadlessProviderCapabilities.ts",
       ],

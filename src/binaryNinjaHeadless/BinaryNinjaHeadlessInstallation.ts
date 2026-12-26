@@ -218,4 +218,5 @@ export const binaryNinjaHeadlessInstallationDiagnostics = (
     ? { component: inspection.component, system_code: inspection.systemCode }
     : {}),
   engine_probed: false,
+  license_verified: false,
 });

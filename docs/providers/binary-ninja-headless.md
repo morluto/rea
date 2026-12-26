@@ -17,7 +17,9 @@ Choose `binary-ninja-headless` to analyze a local executable from the CLI or REA
 | `REA_BINARY_NINJA_STARTUP_TIMEOUT_MS` | Absolute deadline for interpreter start, API import, target load, auto-analysis and any initial health check together. Later health checks each use the timeout set at startup. Decimal integer from 1 to 2,147,483,647; the default is 180,000 ms.                           |
 | `REA_BINARY_NINJA_MAX_REPLY_BYTES`    | Maximum JSON reply size per operation. Defaults to 64 MiB. Change `binary-ninja-headless.max_reply_bytes` with `update_analysis_settings` for the next request, including on a running interpreter.                                                                           |
 
-Provider discovery checks the filesystem without starting an interpreter. `not_configured` means no installation was selected or found, `runtime_missing` that the directory exists without the Python API package, and `executable_missing` that no interpreter was found. `runtime_unavailable` means the selected path could not be checked or used. Check the reported component and system error. On macOS and Linux the selected interpreter needs execute permission. Discovery leaves the license and engine version unverified.
+Run `rea doctor --provider binary-ninja-headless` to check the installation, or ask your agent to run it. This command checks files without starting an interpreter. Success confirms the installation paths only. The engine version, license and ability to analyze a file stay unverified until you run an analysis. A successful file check alone cannot make an audit-wide `rea doctor` report healthy.
+
+In JSON output, `verifiedScope: "installation"` with `available: null` means the files passed inspection and the engine was not started. `not_configured` means no installation was selected or found, `runtime_missing` that the directory exists without the Python API package, and `executable_missing` that no interpreter was found. `runtime_unavailable` means the selected path could not be checked or used. Check the reported component and system error. On macOS and Linux the selected interpreter needs execute permission. Discovery leaves the license and engine version unverified.
 
 ```bash
 export BINARY_NINJA_INSTALL_DIR=/opt/binaryninja
@@ -92,5 +94,4 @@ The [testing guide](../testing-lanes.md#binary-ninja-headless) records the contr
 
 - The provider does not serve `list_segments`, `list_names`, `procedure_references`, `read_bytes` or `procedure_info`.
 - Cancelling active analysis stops the interpreter. The next operation pays the full startup cost.
-- `rea doctor` does not report this provider yet.
 - Universal Mach-O slices, raw binaries and forced load options are outside this provider’s target support.

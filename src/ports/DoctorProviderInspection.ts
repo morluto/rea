@@ -51,6 +51,7 @@ export interface DoctorProviderInspection {
   readonly id: string;
   readonly configured: boolean | null;
   readonly available: boolean | null;
+  readonly verifiedScope?: "installation";
   readonly providerVersion: string | null;
   readonly registrationEnvironment: Readonly<Record<string, string>>;
   readonly providerSettings?: Readonly<Record<string, DoctorProviderSetting>>;

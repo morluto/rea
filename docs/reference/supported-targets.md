@@ -202,6 +202,13 @@ Native formats and host support vary by provider. See
 [Kuna decompiler guide](../kuna-provider.md), and
 [experimental Windows Ghidra support](../providers/windows-ghidra-p0.md).
 Ghidra also supports [16-bit DOS analysis](../providers/ghidra-dos.md).
+
+[Binary Ninja headless](../providers/binary-ninja-headless.md) requires explicit
+selection and a local installation licensed for headless Python use. It accepts
+native PE, ELF and thin Mach-O files. Check the
+[verification scope](../testing-lanes.md#binary-ninja-headless) for host and
+edition coverage.
+
 For large binaries, raise the provider's startup deadline with
 `REA_GHIDRA_STARTUP_TIMEOUT_MS` or `REA_HOPPER_STARTUP_TIMEOUT_MS`.
 For provider selection, see the [CLI guide](../getting-started/cli.md#choose-a-provider).

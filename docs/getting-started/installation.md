@@ -16,6 +16,7 @@ for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requiremen
 | Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
 | Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                           |
 | Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) |
+| Configure Binary Ninja headless       | [Binary Ninja prerequisites and setup](../providers/binary-ninja-headless.md)                                       |
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
 
@@ -128,6 +129,7 @@ without changing it. You can also ask your agent to run the check.
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
 | One analysis engine                | `rea doctor --provider ghidra --json`                    |
+| Binary Ninja installation files    | `rea doctor --provider binary-ninja-headless --json`      |
 | One agent registration             | `rea doctor --client codex --json`                       |
 | Installed workflow instructions    | `rea doctor --skill --json`                              |
 | Agent and analysis engine together | `rea doctor --client qwen_code --provider ghidra --json` |
@@ -156,6 +158,10 @@ If `native_analysis.status` is `blocked`, look up each name in
 `unknown_providers` lists the tools Doctor could not verify. If no tool is
 available, ask your agent to help you [choose one](cli.md#choose-a-provider)
 before installing anything.
+
+For [Binary Ninja headless](../providers/binary-ninja-headless.md), Doctor
+checks for the Python package and interpreter. It leaves the engine stopped
+and does not verify your license.
 
 Even with `--target`, Doctor does not open your file with a provider.
 `native_analysis.target_support` therefore says `not_checked`.
