@@ -88,7 +88,9 @@ const indexRows = (table: TableView, order?: readonly number[]) => {
     const id = JSON.stringify(where);
     conditions.set(id, { where, count: (conditions.get(id)?.count ?? 0) + 1 });
   }
-  return { keyed, conditions, fullRows, table };
+  const conditionColumns =
+    order?.map((index) => table.columns[index]!) ?? table.columns;
+  return { keyed, conditions, conditionColumns, fullRows, table };
 };
 
 const appendRowCounts = (
@@ -101,9 +103,9 @@ const appendRowCounts = (
   const exact =
     oldRows.fullRows &&
     newRows.fullRows &&
-    oldRows.table.columns.length === newRows.table.columns.length &&
-    oldRows.table.columns.every(
-      (column, index) => column === newRows.table.columns[index],
+    oldRows.conditionColumns.length === newRows.conditionColumns.length &&
+    oldRows.conditionColumns.every(
+      (column, index) => column === newRows.conditionColumns[index],
     );
   for (const [id, { where }] of conditions) {
     const previous = exact

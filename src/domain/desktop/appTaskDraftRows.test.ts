@@ -191,6 +191,35 @@ it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
   },
 );
 
+it("reuses keyless row counts after a column reorder", () => {
+  const rows = Array.from({ length: 128 }, (_, i) => [i, "note"]);
+  const reordered = rows.map((row) => row.toReversed());
+  let reads = 0;
+  Object.defineProperty(rows[0]!, 0, {
+    get() {
+      reads += 1;
+      return 0;
+    },
+  });
+  const notes = (columns: string[], entries: JsonValue[][]) =>
+    database({
+      notes: { columns, primary_key: [], rows: entries, truncated: false },
+    });
+  const before = notes(["seq", "body"], rows);
+  const after = notes(["body", "seq"], [...reordered, ["note", 0]]);
+  expect(draft(before, after)?.suggested).toEqual([
+    {
+      kind: "row_count",
+      file: FILE,
+      table: "notes",
+      where: { body: "note", seq: 0 },
+      equals: 2,
+    },
+    { kind: "row_count", file: FILE, table: "notes", equals: 129 },
+  ]);
+  expect(reads).toBeLessThan(rows.length);
+});
+
 it("compares wide reordered rows with a newly added field", () => {
   const names = Array.from({ length: 512 }, (_, i) => "field" + String(i));
   const values = names.map((_, i) => i);
