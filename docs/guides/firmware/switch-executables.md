@@ -129,6 +129,10 @@ NSO segment that overlaps the header, an NRO that declares an image size
 smaller than its header, and an NRO segment that ends past the declared image
 size are refused as malformed.
 
+NRO text can start at offset zero and include the entire `0x80`-byte header.
+In that layout, `text.bin` includes the header bytes. REA refuses other
+nonempty NRO segments that start inside the header.
+
 A segment or asset whose stored range ends past the end of the file is listed
 with a `truncated` limitation, and opening it is refused while the rest of the
 inventory is kept. An NRO file shorter than its declared image size adds a

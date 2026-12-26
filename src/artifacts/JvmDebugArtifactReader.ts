@@ -82,9 +82,10 @@ const readClassFromJar = async (
       "unavailable",
       "The JAR directory has incomplete coverage.",
     );
+  const manifest = reader.formatMetadata();
   const selected = selectJarClassMembers(
     entries,
-    reader.formatMetadata()?.multi_release ?? null,
+    manifest?.kind === "jar-manifest" ? manifest.multi_release : null,
     selection,
   );
   if (!selected.ok)

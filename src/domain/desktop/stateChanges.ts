@@ -337,9 +337,25 @@ export const sqliteRowKey = (
       : undefined;
 };
 
+export const sqliteColumnPermutation = (
+  columns: readonly JsonValue[],
+  order: readonly JsonValue[],
+) => {
+  if (
+    columns.length !== order.length ||
+    columns.every((column, index) => column === order[index])
+  )
+    return undefined;
+  const indexes = sqliteKeyIndexes(columns, order);
+  return indexes.includes(-1) || new Set(indexes).size !== columns.length
+    ? undefined
+    : indexes;
+};
+
 const rowEntries = (
   view: JsonValue,
   skipped: ReadonlySet<string>,
+  targetTables?: Readonly<Record<string, JsonValue>>,
 ): Map<string, string> => {
   const entries = new Map<string, string>();
   for (const [name, table] of Object.entries(tablesOf(view))) {
@@ -350,10 +366,19 @@ const rowEntries = (
       ? table.primary_key
       : [];
     const keyOf = sqliteRowKey(columns, keyColumns);
+    const target = targetTables?.[name];
+    const order =
+      isRecord(target) && Array.isArray(target.columns)
+        ? sqliteColumnPermutation(columns, target.columns)
+        : undefined;
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
-      const value = JSON.stringify(row);
+      const value = JSON.stringify(
+        order === undefined || order.length !== row.length
+          ? row
+          : order.map((index) => row[index]),
+      );
       const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
@@ -432,7 +457,7 @@ const compareViews = (
       const unread = new Set([...unreadTables(before), ...unreadTables(after)]);
       return compareMaps(
         "rows",
-        rowEntries(before, unread),
+        rowEntries(before, unread, tablesOf(after)),
         rowEntries(after, unread),
       );
     }

@@ -9,7 +9,11 @@ import { analysisErrorWithCleanupFailure } from "../../../src/domain/analysisErr
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { freezeJsonSnapshot } from "../../../src/domain/immutableJson.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { cliFailureOutcome, CliInputFailure } from "../../../src/cliLogging.js";
+import {
+  cliFailureOutcome,
+  CliInputFailure,
+  CliOutcome,
+} from "../../../src/cliLogging.js";
 import { sessionStatusOutcome } from "../../../src/cli/directAnalysisFailure.js";
 import { createCli } from "../../../src/cli.js";
 import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
@@ -148,29 +152,80 @@ it("keeps cleanup history and retained output while binding the actionable prima
   });
 });
 
-it("passes through successful data, unbound operations and unknown error values", () => {
-  const value = { path: "caller-selected data" };
-  expect(projectCliInputFields(value, binding)).toEqual(value);
+it("keeps a successful payload identical even when it contains a complete failure", () => {
+  const value = freezeJsonSnapshot(
+    projectAnalysisError(
+      new AnalysisInputError("inspect_keyed_archive", undefined, [
+        { path: ["path"], reason: "invalid_format" },
+      ]),
+    ),
+  );
+  const outcome = new CliOutcome(value);
+  const selected = outcome.projectFailure((error) =>
+    projectCliInputFields(error, binding),
+  );
+  const result = selected.projectFailure((error) =>
+    projectCliCommandOutput(
+      error,
+      commandProjectionContext("inspect-keyed-archive"),
+    ),
+  );
+  expect(result).toBe(outcome);
+  expect(result.value).toBe(value);
+  expect(result.failure).toBeUndefined();
+});
+
+it("leaves an unbound failure unchanged", () => {
   const targetError = projectAnalysisError(
     new AnalysisInputError("open_binary", undefined, [
       { path: ["path"], reason: "invalid_format" },
     ]),
   );
-  expect(projectCliInputFields(targetError, binding)).toEqual(targetError);
+  expect(projectCliInputFields(targetError, binding)).toBe(targetError);
   const unbound = projectAnalysisError(
     new AnalysisInputError("inspect_keyed_archive", undefined, [
       { path: ["root"], reason: "invalid_value" },
     ]),
   );
-  expect(projectCliInputFields(unbound, binding)).toEqual(unbound);
-  const unknown = {
+  expect(projectCliInputFields(unbound, binding)).toBe(unbound);
+});
+
+it("projects secondary failures without rewriting unknown entries or untagged data", () => {
+  const context = commandProjectionContext("compare");
+  const comparison = projectAnalysisError(
+    new AnalysisInputError("compare_bundles", {
+      related: { parameters: ["record_pairs"] },
+    }),
+  );
+  const data = { details: comparison.details ?? {} };
+  const future = {
     code: "future_failure",
-    details: {
-      operation: "inspect_keyed_archive",
-      issues: [{ path: ["path"] }],
-    },
+    details: { issues: [{ path: ["path"] }] },
   };
-  expect(projectCliInputFields(unknown, binding)).toEqual(unknown);
+  const primary = projectAnalysisError(
+    new AnalysisInputError("compare_bundles"),
+  );
+  const original = freezeJsonSnapshot({
+    ...primary,
+    details: {
+      ...primary.details,
+      secondary_failures: [null, data, future, comparison],
+    },
+  });
+  const projected = projectCliCommandOutput(original, context);
+  expect(projected.details?.secondary_failures).toEqual([
+    null,
+    data,
+    future,
+    {
+      ...comparison,
+      details: {
+        ...comparison.details,
+        related_cli_flags: { record_pairs: "--record-pairs" },
+      },
+    },
+  ]);
+  expect(projectCliCommandOutput(projected, context)).toBe(projected);
 });
 
 it("renders a generated per-call budget recovery in the command's spelling and keeps authored recovery", () => {
@@ -231,9 +286,7 @@ it("spells an input refusal with the CLI command and drops the MCP catalog claus
       { path: ["path"], reason: "invalid_value" },
     ]),
   );
-  const cliProjected = projectCliCommandOutput(projected, context) as {
-    remediation: { action: string };
-  };
+  const cliProjected = projectCliCommandOutput(projected, context);
   expect(cliProjected.remediation.action).toContain("rea inspect-pe-resources");
   expect(cliProjected.remediation.action).not.toContain("inspect_pe_resources");
   expect(cliProjected.remediation.action).not.toContain("tools/list");
@@ -337,10 +390,18 @@ it("names a flattened member flag or the JSON flag for its containing group", ()
   const project = (command: string, limit: Record<string, string>) => {
     const entry = cliCommand(cli, command);
     if (entry === undefined) throw new Error(`Missing command ${command}`);
+    const failure = projectAnalysisError(
+      new AnalysisResourceConstraintError(
+        command,
+        "capacity",
+        "Over budget",
+        null,
+      ),
+    );
     return projectCliCommandOutput(
-      { code: "resource_constraint", details: { limit } },
+      { ...failure, details: { ...failure.details, limit } },
       { operations: entry.operations, commands },
-    ).details.limit;
+    ).details?.limit;
   };
   expect(
     project("inspect-web-network-capture", {
@@ -369,24 +430,6 @@ it("names a flattened member flag or the JSON flag for its containing group", ()
   expect(project("trace-web-source-location", unavailable)).toEqual(
     unavailable,
   );
-
-  const sourceLocation = cliCommand(cli, "trace-web-source-location");
-  if (sourceLocation === undefined)
-    throw new Error("Missing source location command");
-  const data = {
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "source_map_limits.decoded_records",
-      },
-    },
-  };
-  expect(
-    projectCliCommandOutput(data, {
-      operations: sourceLocation.operations,
-      commands,
-    }),
-  ).toEqual(data);
 });
 
 it("names a target failure's alternative operations and providers in each adapter's spelling", () => {
@@ -432,9 +475,7 @@ it("names a target failure's alternative operations and providers in each adapte
   expect(projected.remediation.action).toContain(
     'open_binary with provider_id "ghidra"',
   );
-  const cliProjected = projectCliCommandOutput(projected, context) as {
-    remediation: { action: string };
-  };
+  const cliProjected = projectCliCommandOutput(projected, context);
   expect(cliProjected).toMatchObject({
     remediation: {
       action: renderTargetFailureRecovery(facts, {
@@ -473,9 +514,7 @@ it("rewrites target recovery when cleanup drops the retry hint", () => {
   });
   expect(projected.retry_class).not.toBe("same_call");
   expect(projected.remediation.action).toContain("inspect_artifact");
-  const cliProjected = projectCliCommandOutput(projected, context) as {
-    remediation: { action: string };
-  };
+  const cliProjected = projectCliCommandOutput(projected, context);
   expect(cliProjected.remediation.action).toContain("rea inspect-artifact");
   expect(cliProjected.remediation.action).not.toContain("inspect_artifact");
 });
@@ -500,9 +539,7 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
       },
     ),
   );
-  const cliProjected = projectCliCommandOutput(projected, context) as {
-    remediation: { action: string };
-  };
+  const cliProjected = projectCliCommandOutput(projected, context);
   expect(cliProjected.remediation.action).toBe(
     renderTargetFailureRecovery(
       {
@@ -545,9 +582,7 @@ it("retains mapped CLI alternatives beside MCP-only target recovery operations",
       },
     ),
   );
-  const cliProjected = projectCliCommandOutput(projected, context) as {
-    remediation: { action: string };
-  };
+  const cliProjected = projectCliCommandOutput(projected, context);
   expect(cliProjected.remediation.action).toContain(
     "Use rea evidence-export for this target.",
   );

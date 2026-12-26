@@ -184,6 +184,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  privacyManifest: {
+    cases: ["tests/acceptance/privacyManifestCli.test.ts"],
+  },
   provisioningProfile: {
     cases: ["tests/acceptance/provisioningProfileCli.test.ts"],
   },

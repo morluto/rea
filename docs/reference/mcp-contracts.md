@@ -2564,8 +2564,11 @@ A JAR manifest CRC32 failure stops inspection by default. With
 `hash_status=unavailable` and no artifact ID. The JAR reports
 `status=unreadable` and `multi_release=null` for a single manifest in a
 complete directory. Use the same policy and an intact entry's occurrence ID
-with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
-failures on other ZIP entries still stop inspection.
+with `extract_artifact`. The damaged manifest cannot be extracted. Java Card
+CAP Header and Applet CRC32 failures follow the same policy. A damaged
+component has `hash_status=unavailable` and its CAP status is `unreadable` in a
+complete directory. Applet recovery requires a Header file listed in the same
+directory. Other ZIP CRC32 failures still stop inspection.
 
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the
@@ -3056,6 +3059,11 @@ When a selection excludes families, the `initialize` instructions name the
 selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
 Use that mapping to identify missing families even when guidance tools are
 outside the scope. A family filter says nothing about provider availability.
+
+Include `session` before starting work if you need to list Unknowns or export
+an Evidence bundle. A scoped session can record Unknowns even when those tools
+are disabled. Restarting to add `session` loses unsaved Evidence and Unknown
+history. An Evidence ID alone cannot restore either after a restart.
 
 Out-of-scope tools stay registered but disabled. `tools/list` omits their
 names and schemas. A direct call returns the SDK's `Tool ... disabled`

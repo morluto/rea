@@ -9,7 +9,7 @@ import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { DWARF_UNITS_PROVIDER } from "../../domain/investigationProviders.js";
@@ -283,21 +283,9 @@ const dwarfUnitsFailure = (
           );
         return undefined;
       },
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "dwarf",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: dwarfUnitsFileLimit(input.max_file_bytes),
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(OPERATION, "dwarf", () =>
+        dwarfUnitsFileLimit(input.max_file_bytes),
+      ),
     },
     snapshot,
   );

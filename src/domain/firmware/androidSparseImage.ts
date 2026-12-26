@@ -289,33 +289,6 @@ export const parseAndroidSparseFileHeader = (
   });
 };
 
-export const parseAndroidSparseHeader = (
-  bytes: Uint8Array,
-  fileSize: number,
-): Result<
-  { readonly header: AndroidSparseHeader; readonly undecoded: Uint8Array },
-  AndroidSparseImageParseError
-> => {
-  const parsed = parseAndroidSparseFileHeader(bytes, fileSize);
-  if (!parsed.ok) return parsed;
-  const header = parsed.value;
-  if (bytes.length < header.fileHeaderSize)
-    return truncated(
-      `sparse header declares file_hdr_sz ${String(header.fileHeaderSize)} but ${String(bytes.length)} header bytes were supplied`,
-      8,
-      "file_hdr_sz",
-      bytes.length,
-      header.fileHeaderSize,
-    );
-  return ok({
-    header,
-    undecoded: bytes.subarray(
-      ANDROID_SPARSE_FILE_HEADER_BYTES,
-      header.fileHeaderSize,
-    ),
-  });
-};
-
 export const androidSparseDeclaredExpandedBytes = (
   header: AndroidSparseHeader,
 ): Result<number, AndroidSparseImageParseError> =>
@@ -453,28 +426,6 @@ export const parseAndroidSparseChunk = (
     outputBytes: 0,
     value: reader.u32(header.chunkHeaderSize),
   });
-};
-
-export const parseAndroidSparseImage = (
-  bytes: Uint8Array,
-): Result<AndroidSparseImage, AndroidSparseImageParseError> => {
-  const fileSize = bytes.length;
-  const parsed = parseAndroidSparseHeader(bytes, fileSize);
-  if (!parsed.ok) return parsed;
-  const { header, undecoded } = parsed.value;
-  const accumulator = new AndroidSparseImageAccumulator(header, undecoded);
-  for (let index = 0; index < header.totalChunks; index += 1) {
-    const chunk = parseAndroidSparseChunk(
-      header,
-      bytes.subarray(accumulator.nextOffset),
-      accumulator.nextOffset,
-      fileSize,
-      index,
-    );
-    if (!chunk.ok) return chunk;
-    accumulator.add(chunk.value);
-  }
-  return accumulator.finish(fileSize);
 };
 
 export class AndroidSparseImageAccumulator {

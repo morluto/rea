@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { readApplicationGraph } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import * as sourceToBundleReference from "../../../src/application/javascript/SourceToBundleReference.js";
-import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
+import { compareSourceToBundle } from "../../support/sourceToBundle.js";
 import * as sourceToBundleSignals from "../../../src/domain/javascript/sourceToBundleSignals.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";

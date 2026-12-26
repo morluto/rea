@@ -3,11 +3,19 @@ import type { PeSectionBytes } from "./PeSectionBytes.js";
 const IMAGE_FILE_MACHINE_I386 = 0x14c;
 const IMAGE_FILE_MACHINE_AMD64 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64 = 0xaa64;
+const ARM64_RETURN = 0xd65f03c0;
+const ARM64_CLEAR_RESULT = 0xd2800000;
 const MAXIMUM_JUMPS = 8;
 
 export type PeCodeStub =
   | { readonly kind: "returns-address"; readonly rva: number }
   | { readonly kind: "indirect-jump"; readonly slotRva: number }
+  | {
+      readonly kind: "returns-loaded";
+      readonly rva: number;
+      readonly slotRva: number;
+    }
+  | { readonly kind: "returns-null"; readonly rva: number }
   | { readonly kind: "code"; readonly rva: number };
 
 type DecodedStub =
@@ -44,6 +52,8 @@ const decodeArm64 = (
       rva: rva + signExtend(first & 0x3ffffff, 26) * 4,
     };
   const second = sections.u32(rva + 4);
+  if (first === ARM64_CLEAR_RESULT && second === ARM64_RETURN)
+    return { kind: "returns-null", rva };
   const third = sections.u32(rva + 8);
   const target = arm64PageOffset(rva, first);
   if (second === null || third === null || target === null) return null;
@@ -54,15 +64,16 @@ const decodeArm64 = (
   if (
     (second & 0xffc00000) >>> 0 === 0x91000000 &&
     destination === 0 &&
-    third === 0xd65f03c0
+    third === ARM64_RETURN
   )
     return { kind: "returns-address", rva: target.page + immediate };
-  if (
-    (second & 0xffc00000) >>> 0 === 0xf9400000 &&
-    third === (0xd61f0000 | (destination << 5)) >>> 0
-  )
-    return { kind: "indirect-jump", slotRva: target.page + immediate * 8 };
-  return null;
+  if ((second & 0xffc00000) >>> 0 !== 0xf9400000) return null;
+  const slotRva = target.page + immediate * 8;
+  if (destination === 0 && third === ARM64_RETURN)
+    return { kind: "returns-loaded", rva, slotRva };
+  return third === (0xd61f0000 | (destination << 5)) >>> 0
+    ? { kind: "indirect-jump", slotRva }
+    : null;
 };
 
 const decodeX86 = (
@@ -83,10 +94,19 @@ const decodeX86 = (
       ? null
       : { kind: "jump", rva: rva + 2 + signExtend(displacement, 8) };
   }
+  if (
+    opcode === 0x33 &&
+    sections.u8(rva + 1) === 0xc0 &&
+    sections.u8(rva + 2) === 0xc3
+  )
+    return { kind: "returns-null", rva };
   if (machine === IMAGE_FILE_MACHINE_I386) {
-    if (opcode === 0xb8 && sections.u8(rva + 5) === 0xc3) {
+    if ((opcode === 0xb8 || opcode === 0xa1) && sections.u8(rva + 5) === 0xc3) {
       const target = sections.pointer(rva + 1);
-      return target === null ? null : { kind: "returns-address", rva: target };
+      if (target === null) return null;
+      return opcode === 0xb8
+        ? { kind: "returns-address", rva: target }
+        : { kind: "returns-loaded", rva, slotRva: target };
     }
     if (opcode === 0xff && sections.u8(rva + 1) === 0x25) {
       const target = sections.pointer(rva + 2);
@@ -97,16 +117,19 @@ const decodeX86 = (
     return null;
   }
   const rexPrefixed = opcode === 0x48;
+  const operation = sections.u8(rva + 1);
   if (
     rexPrefixed &&
-    sections.u8(rva + 1) === 0x8d &&
+    (operation === 0x8d || operation === 0x8b) &&
     sections.u8(rva + 2) === 0x05 &&
     sections.u8(rva + 7) === 0xc3
   ) {
     const displacement = sections.i32(rva + 3);
-    return displacement === null
-      ? null
-      : { kind: "returns-address", rva: rva + 7 + displacement };
+    if (displacement === null) return null;
+    const target = rva + 7 + displacement;
+    return operation === 0x8d
+      ? { kind: "returns-address", rva: target }
+      : { kind: "returns-loaded", rva, slotRva: target };
   }
   const start = rexPrefixed ? rva + 1 : rva;
   if (sections.u8(start) !== 0xff || sections.u8(start + 1) !== 0x25)

@@ -80,6 +80,10 @@ import {
   toolEffects,
 } from "../toolEffects.js";
 import {
+  inspectPrivacyManifestsInputSchema,
+  privacyManifestReportSchema,
+} from "../../domain/apple/privacyManifestReport.js";
+import {
   inspectProvisioningProfileInputSchema,
   provisioningProfileReportSchema,
 } from "../../domain/apple/provisioningProfile.js";
@@ -473,6 +477,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           path: "/artifacts/App.ipa",
           bundle_path: "Payload/App.app/PlugIns/Widget.appex",
         },
+      },
+    ],
+  },
+  {
+    name: "inspect_privacy_manifests",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_privacy_manifests", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Find every PrivacyInfo.xcprivacy in an Apple app, check it against Apple's documented keys, values and rules, and compare each bundle's declared required-reason API categories with the C functions its executables import. Reads an .app directory, IPA or ZIP on any OS without running the app. missing means that the bundle's own manifest does not declare an imported API; applicability says whether Apple requires it on that platform. UserDefaults, active keyboards and other Objective-C or Swift API uses stay not_established.",
+    inputSchema: inspectPrivacyManifestsInputSchema,
+    outputSchema: evidenceResultOf(privacyManifestReportSchema),
+    examples: [
+      {
+        title: "Check an app's privacy manifests",
+        input: { path: "/artifacts/App.ipa" },
       },
     ],
   },
