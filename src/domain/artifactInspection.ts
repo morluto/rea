@@ -22,6 +22,7 @@ import {
   type ArtifactInventoryResult,
 } from "./artifactGraph.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { likelyFirmwareMembers } from "./firmware/firmwareArchiveMembers.js";
 import { isJavaScriptSourcePath } from "./javascript/javascriptArtifactFiles.js";
 import { isJavaScriptApplicationFormat } from "./javascript/javascriptApplicationFormats.js";
 import { admitRawBinary } from "./rawBinary.js";
@@ -169,11 +170,16 @@ export const createArtifactInspection = (
   inventoryInput: unknown,
   rootImage?: ArtifactInspectionRootImage,
   rootPath?: ArtifactInspectionRootPath,
+  parsedInventory?: ArtifactInventoryResult,
 ): ArtifactInspectionResult => {
   const inventoryEvidence = parseInventoryEvidence(inventoryInput);
-  const inventory = artifactInventoryResultSchema.parse(
-    inventoryEvidence.normalized_result,
-  );
+  const inventory =
+    parsedInventory !== undefined &&
+    parsedInventory === inventoryEvidence.normalized_result
+      ? parsedInventory
+      : artifactInventoryResultSchema.parse(
+          inventoryEvidence.normalized_result,
+        );
   const observations = allObservations(
     inventory,
     inventoryEvidence.evidence_id,
@@ -451,7 +457,10 @@ const formatProbes = (
   if (format === "esp-image" || format === "esp-flash-image")
     return espImageProbes(inventory);
   if (format === "zip" || isZipJvmArchiveFormat(format))
-    return zipPackageProbes(inventory);
+    return format === "zip"
+      ? [...zipPackageProbes(inventory), ...firmwareProbes(inventory)]
+      : zipPackageProbes(inventory);
+  if (format === "tar") return firmwareProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -593,6 +602,33 @@ const zipPackageProbes = (
   )
     probes.push(extractionProbe(jvmExtractionHint(inventory)));
   return probes;
+};
+
+const firmwareProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const { named, largestExtractable } = likelyFirmwareMembers(inventory);
+  if (named.items.length === 0) return [];
+  const names = [
+    ...named.items.map(({ logical_path: path }) =>
+      JSON.stringify(basename(path)),
+    ),
+    ...(named.omitted === 0 ? [] : [`${String(named.omitted)} more`]),
+  ].join(", ");
+  return [
+    {
+      operation: "extract_firmware",
+      rationale: `If this is a device update, such as one for a router or camera, unpack the original file. ${names} may be the firmware. Unblob opens the layers inside it, such as a compressed file system, and returns the programs it finds. Needs Linux and Unblob.`,
+      authority: "artifact-bytes",
+    },
+    ...(largestExtractable === undefined
+      ? []
+      : [
+          extractionProbe(
+            `Without Unblob, or for a small chip's program, extract occurrence ${largestExtractable.occurrence_id} on its own, then use inspect_artifact on that file.`,
+          ),
+        ]),
+  ];
 };
 
 const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
@@ -751,6 +787,8 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "windows-minidump",
     "python-pyc",
     "delphi-map",
+    "maven-pom",
+    "openapi-json",
   ];
 
 const directoryProbes = (
@@ -914,6 +952,16 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_python_pyc",
     rationale:
       "Decode the pyc header and marshalled code objects without importing or running them.",
+  },
+  "maven-pom": {
+    operation: "inspect_maven_gradle_metadata",
+    rationale:
+      "Read the Maven project coordinates and declared dependencies without resolving or building the project.",
+  },
+  "openapi-json": {
+    operation: "inspect_api_contract",
+    rationale:
+      "List OpenAPI methods, paths and operation IDs without sending requests.",
   },
   "delphi-map": {
     operation: "inspect_delphi_map",

@@ -1,35 +1,21 @@
 import { byPid } from "./ProcessOwnership.fixture.js";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { ProcessRunTokenObservation } from "./ProcessOwnership.js";
 
-const source = vi.hoisted(() => ({
-  present: true,
-  reason: "process_not_in_snapshot",
-  identity: undefined as string | undefined,
-  runId: undefined as string | undefined,
-  reads: [] as number[][],
+const { ps, read } = vi.hoisted(() => ({
+  ps: vi.fn(),
+  read: vi.fn<(pid: number) => ProcessRunTokenObservation>(),
 }));
 vi.mock("./ExecFileOutput.js", async (original) => ({
   ...(await original<typeof import("./ExecFileOutput.js")>()),
-  execFileOutput: async () => ({
-    stdout: source.present ? "100 1 100 501 S fixture" : "",
-  }),
+  execFileOutput: ps,
 }));
 vi.mock("./DarwinProcessRunTokenReader.js", () => ({
   createDarwinProcessRunTokenReader: () => ({
-    read: async (processes: readonly { readonly pid: number }[]) => {
-      source.reads.push(processes.map(({ pid }) => pid));
-      return byPid(processes, () =>
-        source.runId === undefined
-          ? { state: "unavailable" as const, reason: source.reason }
-          : { state: "readable" as const, runId: source.runId },
-      );
-    },
+    read: async (processes: readonly { readonly pid: number }[]) =>
+      byPid(processes, ({ pid }) => read(pid)),
     identities: async (processes: readonly { readonly pid: number }[]) =>
-      byPid(processes, () =>
-        source.identity === undefined
-          ? { state: "absent" as const, reason: "not-in-snapshot" as const }
-          : { state: "readable" as const, identity: source.identity },
-      ),
+      byPid(processes, () => ({ state: "readable", identity: "start-1" })),
   }),
 }));
 
@@ -38,6 +24,11 @@ import {
   observeProcessStartIdentity,
 } from "./ProcessOwnershipObservation.js";
 import { ProcessRunTokenReadError } from "./ProcessRunTokenObservations.js";
+
+beforeEach(() => {
+  read.mockReset();
+  ps.mockReset();
+});
 
 it.each([
   { present: false, reason: "unused", availability: "absent" },
@@ -51,15 +42,16 @@ it.each([
 ])(
   "retains native run-token availability at the host adapter: %j",
   async (state) => {
-    Object.assign(source, state, {
-      identity: undefined,
-      runId: undefined,
-      reads: [],
+    ps.mockResolvedValue({
+      stdout: state.present ? "100 1 100 501 S fixture" : "",
     });
+    read.mockReturnValue({ state: "unavailable", reason: state.reason });
     const host = createSystemProcessOwnershipHost("darwin", {});
     const failure = await host
       .environment(100)
       .catch((cause: unknown) => cause);
+    if (state.present) expect(read).toHaveBeenCalledExactlyOnceWith(100);
+    else expect(read).not.toHaveBeenCalled();
     expect(failure).toBeInstanceOf(ProcessRunTokenReadError);
     expect(failure).toMatchObject({
       pid: 100,
@@ -70,16 +62,11 @@ it.each([
 );
 
 it("binds an omitted Darwin PID through the native token reader", async () => {
-  Object.assign(source, {
-    present: false,
-    reason: "process_not_in_snapshot",
-    identity: "start-1",
-    runId: "captured-run",
-    reads: [],
-  });
+  ps.mockResolvedValue({ stdout: "" });
+  read.mockReturnValue({ state: "readable", runId: "captured-run" });
   const host = createSystemProcessOwnershipHost("darwin", {});
   await expect(
     observeProcessStartIdentity(100, host, "captured-run"),
   ).resolves.toEqual({ state: "readable", identity: "start-1" });
-  expect(source.reads).toEqual([[100]]);
+  expect(read).toHaveBeenCalledExactlyOnceWith(100);
 });

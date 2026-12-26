@@ -36,6 +36,7 @@ import {
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
+import { excerptEnd } from "../domain/excerpt.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -89,6 +90,14 @@ interface InFlightMcpRequest {
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
+
+const diagnosticPreview = (text: string, maximum: number) => {
+  const prefix = text.slice(0, excerptEnd(text, maximum));
+  return {
+    diagnostic_preview: prefix,
+    diagnostic_truncated: prefix.length < text.length,
+  };
+};
 
 const replaceToolResultPayload = (
   original: CallToolResult,
@@ -610,12 +619,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       ? analysisErrorProjectionSchema.safeParse(structured?.["error"])
       : undefined;
     const preview =
-      diagnostic === undefined
-        ? undefined
-        : {
-            diagnostic_preview: diagnostic.slice(0, 256),
-            diagnostic_truncated: diagnostic.length > 256,
-          };
+      diagnostic === undefined ? undefined : diagnosticPreview(diagnostic, 256);
     const evidence = failureEvidence(
       "mcp",
       operation,
@@ -706,17 +710,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     let fittedLength = -1;
     while (low <= high) {
       const length = Math.floor((low + high) / 2);
-      const candidate = await deliver({
-        ...limits,
-        diagnostic_preview: preview.slice(0, length),
-        diagnostic_truncated: true,
-      });
+      const shortened = diagnosticPreview(preview, length);
+      const candidate = await deliver({ ...limits, ...shortened });
       if (isAborted(signal)) return candidate;
       if (candidate.content.length > 0) {
         fitted = candidate;
-        fittedLength = length;
+        fittedLength = shortened.diagnostic_preview.length;
         low = length + 1;
-      } else high = length - 1;
+      } else high = shortened.diagnostic_preview.length - 1;
     }
     if (fitted !== undefined && fittedLength > 0) return fitted;
     const { diagnostic_preview: _preview, ...withoutPreview } = limits;

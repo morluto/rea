@@ -5,13 +5,20 @@ import { access } from "node:fs/promises";
 
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   findPackagedDarwinHelper,
   PackagedDarwinHelperError,
 } from "./packagedDarwinHelper.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  phaseGate,
+  phaseArrival,
+  type PhaseGate,
+  type PhaseArrival,
+} from "../../tests/support/lifecycleHarness.js";
 
 interface HelperRequest {
   readonly arguments: readonly string[];
@@ -22,17 +29,11 @@ interface HelperRequest {
 
 const command = vi.hoisted(() => {
   const events: string[] = [];
-  let helpers = new Map<
+  const helpers = new Map<
     string,
-    HelperRequest & {
-      gate: Promise<void>;
-      release: () => void;
-      finalized: Promise<void>;
-      finalize: () => void;
-    }
+    HelperRequest & { gate: PhaseGate; finalized: PhaseArrival }
   >();
-  let started: Promise<void>;
-  let acknowledge: () => void;
+  let started: PhaseArrival;
   const startedRequests = new Set<string>();
   let failRootRemovals = 0;
 
@@ -41,43 +42,28 @@ const command = vi.hoisted(() => {
       events.length = 0;
       startedRequests.clear();
       failRootRemovals = failedRemovals;
-      started = new Promise((resolve) => {
-        acknowledge = resolve;
-      });
-      helpers = new Map(
-        requests.map((request) => {
-          let release!: () => void;
-          const gate = new Promise<void>((resolve) => {
-            release = resolve;
-          });
-          let finalize!: () => void;
-          const finalized = new Promise<void>((resolve) => {
-            finalize = resolve;
-          });
-          return [
-            JSON.stringify(request.arguments),
-            {
-              ...request,
-              gate,
-              release,
-              finalized,
-              finalize,
-            },
-          ];
-        }),
-      );
+      started = phaseArrival();
+      helpers.clear();
+      for (const request of requests)
+        helpers.set(JSON.stringify(request.arguments), {
+          ...request,
+          gate: phaseGate(),
+          finalized: phaseArrival(),
+        });
     },
-    waitUntilStarted: () => started,
+    get started() {
+      return started;
+    },
     release() {
-      for (const helper of helpers.values()) helper.release();
+      for (const helper of helpers.values()) helper.gate.release();
     },
-    releaseRequest(args: readonly string[]) {
+    releaseRequest(args: readonly string[], operation: Promise<unknown>) {
       const key = JSON.stringify(args);
       const helper = helpers.get(key);
       if (helper === undefined)
         throw new Error(`Unexpected helper request ${key}`);
-      helper.release();
-      return helper.finalized;
+      helper.gate.release();
+      return helper.finalized.reached(operation, "finalize " + args.join(" "));
     },
     remove(path: string) {
       if (path.includes("rea-process-token-")) {
@@ -108,9 +94,9 @@ const command = vi.hoisted(() => {
       startedRequests.add(key);
       const request = args.join(" ");
       events.push(`start:${request}`);
-      if (startedRequests.size === helpers.size) acknowledge();
+      if (startedRequests.size === helpers.size) started.arrive();
       try {
-        await helper.gate;
+        await helper.gate.hold();
         if (helper.failure !== undefined) throw helper.failure;
         const stdout = JSON.stringify({ results: helper.rows });
         return {
@@ -121,7 +107,7 @@ const command = vi.hoisted(() => {
         };
       } finally {
         events.push(`finalized:${request}`);
-        helper.finalize();
+        helper.finalized.arrive();
       }
     },
   };
@@ -133,6 +119,7 @@ vi.mock("./packagedDarwinHelper.js", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
+  command.configure([]);
   vi.mocked(findPackagedDarwinHelper).mockReset();
 });
 
@@ -168,6 +155,13 @@ const createReader = () =>
     environment: {},
   });
 
+const selectPackagedReader = () => {
+  vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+  return fileURLToPath(
+    new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+  );
+};
+
 it("checks the packaged reader again after a repair without invoking Swift", async () => {
   const unavailable = new PackagedDarwinHelperError(
     "rea-process-token-reader",
@@ -178,22 +172,16 @@ it("checks the packaged reader again after a repair without invoking Swift", asy
       throw unavailable;
     })
     .mockImplementationOnce((path) => path);
-  command.configure([]);
-  const reader = createDarwinProcessRunTokenReader({ environment: {} });
-  try {
-    await expect(reader.checkPrerequisites()).rejects.toBe(unavailable);
-    await reader.checkPrerequisites();
-    expect(command.events).toEqual([]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    createDarwinProcessRunTokenReader({ environment: {} }),
+  );
+  await expect(reader.checkPrerequisites()).rejects.toBe(unavailable);
+  await reader.checkPrerequisites();
+  expect(command.events).toEqual([]);
 });
 
 it("uses the packaged reader without compiling or cleaning up the package file", async () => {
-  const executable = fileURLToPath(
-    new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
-  );
-  vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+  const executable = selectPackagedReader();
   command.configure([
     {
       executable,
@@ -204,11 +192,7 @@ it("uses the packaged reader without compiling or cleaning up the package file",
   const reader = createDarwinProcessRunTokenReader({ environment: {} });
   const reading = reader.read([{ pid: 123 }]);
   try {
-    await awaitAcknowledgement(
-      command.waitUntilStarted(),
-      reading,
-      "packaged helper",
-    );
+    await command.started.reached(reading, "packaged helper");
     command.release();
     await expect(reading).resolves.toEqual(
       new Map([[123, { state: "readable", runId: "run" }]]),
@@ -251,18 +235,10 @@ it.each(["Swift compiler", "macOS SDK"] as const)(
     });
     const discovery = reader.checkPrerequisites(controller.signal);
     try {
-      await awaitAcknowledgement(
-        command.waitUntilStarted(),
-        discovery,
-        "both toolchain lookups",
-      );
-      await awaitAcknowledgement(
-        command.releaseRequest(failedArgs),
-        discovery,
-        "failed lookup finalization",
-      );
+      await command.started.reached(discovery, "both toolchain lookups");
+      await command.releaseRequest(failedArgs, discovery);
       controller.abort(reason);
-      await command.releaseRequest(cancelledArgs);
+      await command.releaseRequest(cancelledArgs, discovery);
       await expect(discovery).rejects.toBeInstanceOf(
         DarwinProcessOwnershipInspectionError,
       );
@@ -282,10 +258,7 @@ it.each(["Swift compiler", "macOS SDK"] as const)(
 it.each(["queued", "prepared"])(
   "cancels a %s packaged read before launch during close",
   async (state) => {
-    const executable = fileURLToPath(
-      new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
-    );
-    vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+    const executable = selectPackagedReader();
     command.configure([
       {
         executable,
@@ -358,11 +331,7 @@ it("joins native identity observation before close and distinguishes absence fro
   const observing = reader.identities(processes);
   let closing: Promise<void> | undefined;
   try {
-    await awaitAcknowledgement(
-      command.waitUntilStarted(),
-      observing,
-      "identity helper",
-    );
+    await command.started.reached(observing, "identity helper");
     const closed = vi.fn<() => void>();
     closing = reader.close().then(closed);
     void closing.catch(() => undefined);
@@ -414,20 +383,19 @@ it("drains mixed token read outcomes and retries only the failed root removal", 
   const successful = reader.read([{ pid: 123 }]);
   let closing: Promise<void> | undefined;
   try {
-    await awaitAcknowledgement(
-      command.waitUntilStarted(),
+    await command.started.reached(
       Promise.race([failed, successful]),
       "both token helpers",
     );
     closing = reader.close();
     void closing.catch(() => undefined);
-    await command.releaseRequest(["124"]);
+    await command.releaseRequest(["124"], failed);
     await expect(failed).rejects.toBe(helperFailure);
     expect(command.events).not.toContainEqual(
       expect.stringMatching(/^remove:/u),
     );
 
-    await command.releaseRequest(["123"]);
+    await command.releaseRequest(["123"], successful);
     await expect(successful).resolves.toEqual(
       new Map([[123, { state: "readable", runId: "run" }]]),
     );
@@ -458,21 +426,14 @@ it("drains mixed token read outcomes and retries only the failed root removal", 
 });
 
 it("keeps the packaged helper path and repair advice when launch fails after preparation", async () => {
-  const executable = fileURLToPath(
-    new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
-  );
-  vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
+  const executable = selectPackagedReader();
   const failure = Object.assign(new Error("launch blocked"), { code: "EPERM" });
   command.configure([{ executable, arguments: ["123"], failure }]);
   const reader = createDarwinProcessRunTokenReader({ environment: {} });
   await reader.prepare();
   const reading = reader.read([{ pid: 123 }]);
   try {
-    await awaitAcknowledgement(
-      command.waitUntilStarted(),
-      reading,
-      "packaged launch failure",
-    );
+    await command.started.reached(reading, "packaged launch failure");
     command.release();
     const result = await reading.catch((cause: unknown) => cause);
     expect(result).toBeInstanceOf(PackagedDarwinHelperError);
