@@ -379,7 +379,10 @@ instructions into field declarations, leaving an empty or incomplete method
 body. The selected method's disassembly preserves those instructions and retains
 the same source byte limit and explicit truncation reporting.
 
-## Apply an R8/ProGuard mapping
+<a id="apply-an-r8-proguard-mapping"></a>
+<a id="apply-an-r8proguard-mapping"></a>
+
+## Apply an R8 or ProGuard mapping
 
 Release builds shrunk by R8 or ProGuard rename classes and members. Select the
 build's `mapping.txt` with `mapping_path` on `inspect_android_class` or
