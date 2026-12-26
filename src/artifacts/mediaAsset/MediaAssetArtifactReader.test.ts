@@ -1095,9 +1095,90 @@ describe("RIFF XMA2 headers", () => {
   });
 });
 
-describe("RIFF chunk framing", () => {
-  const fmt = (): Buffer => riffXma2Fixture().subarray(12, 12 + 8 + 52);
+const fmt = (): Buffer => riffXma2Fixture().subarray(12, 12 + 8 + 52);
 
+describe("RIFF chunks preceding the WAVE format", () => {
+  const leading = () => [
+    chunk("JUNK", Buffer.of(1, 2, 3)),
+    Buffer.of(0),
+    chunk("LIST", Buffer.from("INFO")),
+  ];
+
+  it("resolves XMA2 after padded chunks only once the tag is visible", async () => {
+    const bytes = riff([...leading(), fmt(), chunk("data", Buffer.of(7, 8))]);
+    const path = await write("music.wav", bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "riff-xma2" },
+    });
+    const classify = (end: number) =>
+      recognizeArtifactFormat({
+        prefix: bytes.subarray(0, end),
+        fileSize: bytes.length,
+      })?.format;
+    expect(classify(45)).not.toBe("riff-xma2");
+    expect(classify(46)).toBe("riff-xma2");
+  });
+
+  it("keeps leading RIFF chunks and numbers the fmt and data in file order", async () => {
+    const data = Buffer.of(7, 8);
+    const bytes = riff([...leading(), fmt(), chunk("data", data)]);
+    const result = await read("riff-xma2", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(result.metadata).toMatchObject({
+      xma2: { num_streams: 1, samples_encoded: 32_768 },
+      chunks: [
+        { id: "JUNK", offset: 20, length: 3 },
+        { id: "LIST", offset: 32, length: 4 },
+        { id: "fmt ", offset: 44, length: 52 },
+        { id: "data", offset: 104, length: 2 },
+      ],
+    });
+    expect([...result.contents]).toEqual([
+      ["chunks/0.JUNK", Buffer.of(1, 2, 3)],
+      ["chunks/1.LIST", Buffer.from("INFO")],
+      ["chunks/2.fmt", fmt().subarray(8)],
+      ["chunks/3.data", data],
+    ]);
+  });
+
+  it("only recognizes the first top-level WAVE format before audio data", () => {
+    const pcm = fmt();
+    pcm.writeUInt16LE(1, 8);
+    for (const bytes of [
+      riff([chunk("JUNK", fmt())]),
+      Buffer.concat([riff(leading()), fmt()]),
+      riff([...leading(), pcm, fmt()]),
+      riff([...leading(), chunk("data", Buffer.of(1, 2)), fmt()]),
+      riff([chunk("LIST", Buffer.from("wavl")), fmt()]),
+    ]) {
+      expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+        "riff-xma2",
+      );
+    }
+  });
+
+  it("reports only further fmt chunks after the first XMA2 format", async () => {
+    const other = fmt();
+    other.writeUInt16LE(1, 8);
+    const result = await read("riff-xma2", riff([...leading(), fmt(), other]));
+    expectCoverageLimitation(result, "1 further fmt");
+    expect(result.metadata).toMatchObject({ format_tag: 0x166 });
+  });
+
+  it("keeps the actual fmt offset when a leading chunk precedes a cut header", async () => {
+    const bytes = riff([...leading(), fmt()]).subarray(0, 46);
+    await expect(read("riff-xma2", bytes)).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        offset: 44,
+        extent: { availableBytes: 2, requiredBytes: 52 },
+      },
+    });
+  });
+});
+
+describe("RIFF chunk framing", () => {
   it.each([
     {
       bytesAfterXma2: 6,

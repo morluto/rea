@@ -70,15 +70,46 @@ export const hasOggOpusHeader = (
 };
 
 const RIFF_XMA2_SIGNATURE_BYTES = 22;
-const hasRiffXma2Prefix = (prefix: Uint8Array): boolean =>
-  matchesMagic(prefix, RIFF_MAGIC) &&
-  matchesAvailable(prefix, 8, WAVE_MAGIC) &&
-  matchesAvailable(prefix, 12, RIFF_FMT_MAGIC) &&
-  (prefix.length < 20 || readUint32At(prefix, 16, true) >= 16) &&
-  matchesAvailable(prefix, 20, XMA2_TAG_BYTES);
+const hasRiffWavePrefix = (prefix: Uint8Array): boolean =>
+  matchesMagic(prefix, RIFF_MAGIC) && matchesAvailable(prefix, 8, WAVE_MAGIC);
 
-export const hasRiffXma2Header = (prefix: Uint8Array): boolean =>
-  prefix.length >= RIFF_XMA2_SIGNATURE_BYTES && hasRiffXma2Prefix(prefix);
+export const readWaveChunkHeader = (header: Buffer, at: number) => {
+  const id = header.toString("latin1", 0, 4);
+  const length = header.readUInt32LE(4);
+  const offset = at + 8;
+  const payloadEnd = offset + length;
+  return {
+    chunk: { id, offset, length },
+    payloadEnd,
+    alignedEnd: payloadEnd + (length & 1),
+    waveData:
+      id === "data" ||
+      (id === "LIST" &&
+        length >= 4 &&
+        header.toString("latin1", 8, 12) === "wavl"),
+  };
+};
+
+export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
+  if (prefix.length < RIFF_XMA2_SIGNATURE_BYTES || !hasRiffWavePrefix(prefix))
+    return false;
+  const end = Math.min(prefix.length, 8 + readUint32At(prefix, 4, true));
+  const bytes = Buffer.from(prefix.buffer, prefix.byteOffset, end);
+  for (let at = 12; at + 10 <= end;) {
+    const { chunk, alignedEnd, waveData } = readWaveChunkHeader(
+      bytes.subarray(at, at + 12),
+      at,
+    );
+    if (waveData) return false;
+    if (chunk.id === "fmt ")
+      return (
+        chunk.length >= 16 &&
+        matchesAvailable(bytes, chunk.offset, XMA2_TAG_BYTES)
+      );
+    at = alignedEnd;
+  }
+  return false;
+};
 
 export const isTruncatedRiffXma2Selection = (
   selectedPath: string,
@@ -88,7 +119,10 @@ export const isTruncatedRiffXma2Selection = (
   hasRiffXma2Filename(selectedPath) &&
   fileSize === prefix.length &&
   fileSize < RIFF_XMA2_SIGNATURE_BYTES &&
-  hasRiffXma2Prefix(prefix);
+  hasRiffWavePrefix(prefix) &&
+  matchesAvailable(prefix, 12, RIFF_FMT_MAGIC) &&
+  (prefix.length < 20 || readUint32At(prefix, 16, true) >= 16) &&
+  matchesAvailable(prefix, 20, XMA2_TAG_BYTES);
 
 export const hasBink2Header = (prefix: Uint8Array): boolean => {
   const revision = prefix[3];
