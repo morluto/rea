@@ -2163,6 +2163,8 @@
 
 - Report incomplete V8 code cache headers as truncated with their available and required byte counts. [#20968](https://github.com/morluto/rea/pull/20968). Thanks @2SinceJuly.
 
+- Open the ELF debug files that `objcopy --only-keep-debug` writes for dynamically linked programs, instead of refusing them because the interpreter path has no bytes. [#24730](https://github.com/morluto/rea/pull/24730). Thanks @Plastic-time.
+
 - Report legacy Qualcomm `.mbn` files with a known version and a short header as truncated. [#21184](https://github.com/morluto/rea/pull/21184). Thanks @XiaoBinGan.
 
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
