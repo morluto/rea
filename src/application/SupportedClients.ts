@@ -74,6 +74,11 @@ import {
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
+import {
+  flintDiscoveryPaths,
+  flintLocation,
+  flintSkillDirectory,
+} from "./FlintClientLocation.js";
 import type { ClientDeadline } from "./ClientDeadlines.js";
 export interface SetupClient {
   readonly name: string;
@@ -144,6 +149,7 @@ export interface SetupClient {
     | "kilo"
     | "muse"
     | "vibe"
+    | "flint"
     | "unsupported";
 }
 
@@ -1377,6 +1383,27 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Mistral Vibe CLI",
     location: vibeLocation,
     format: "vibe",
+  }),
+  defineClient({
+    name: "flint",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "toolCallTimeoutSeconds", unit: "seconds" }],
+        defaultMs: 30_000,
+        maximumMs: 3_600_000,
+        progressResets: "unknown",
+        source:
+          "Jozkah/flint src-tauri/src/core/mcp/stall.rs: server_timeout; constants.rs: DEFAULT_MCP_TOOL_CALL_TIMEOUT_SECS = 30",
+      },
+    ],
+    mcpAdd: {},
+    registrationConnection: typeAndUrlMcpConnection,
+    displayName: "Flint",
+    location: flintLocation,
+    discoveryPaths: flintDiscoveryPaths,
+    skillPath: flintSkillDirectory,
+    format: "flint",
   }),
   defineClient({
     name: "grok_bot",

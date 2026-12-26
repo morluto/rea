@@ -193,6 +193,7 @@ const CLIENT_CONFIGURATION_READERS = {
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
   mastracode: STRICT_JSON_READER,
+  flint: STRICT_JSON_READER,
   zcode: STRICT_JSON_READER,
   pi: { ...STRICT_JSON_READER, emptyFile: "reject" },
   zcode_fallback: { ...STRICT_JSON_READER, emptyFile: "reject" },
@@ -1261,6 +1262,7 @@ export const clientRegistrationLauncherEntry = (
     case "goose":
       return { type: "stdio", cmd: executable, args };
     case "muse":
+    case "flint":
       return { type: "stdio", command: executable, args };
     case "vscode":
     case "omp":
@@ -1293,16 +1295,20 @@ export const clientRegistrationEntry = (
       ? { disabled: false }
       : format === "copilot_cli"
         ? { tools: ["*"] }
-        : format === "goose"
-          ? {
-              name: PRODUCT_IDENTITY.mcpServerKey,
-              description: "",
-              envs: {},
-              enabled: true,
-            }
-          : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
-            ? { enabled: true }
-            : {};
+        : format === "flint"
+          ? { active: true }
+          : format === "goose"
+            ? {
+                name: PRODUCT_IDENTITY.mcpServerKey,
+                description: "",
+                envs: {},
+                enabled: true,
+              }
+            : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(
+                  format,
+                )
+              ? { enabled: true }
+              : {};
   const environmentKey = clientConfigurationEnvironmentKey(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),

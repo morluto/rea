@@ -100,6 +100,7 @@ export const clientRegistrationActivation = (
       !ignoresEnabledKey.has(client.registrationProfile.nativeClient) &&
       !clientServerForcedEnabled(parsed, PRODUCT_IDENTITY.mcpServerKey)) ||
     sharedDisabled ||
+    (client.format === "flint" && registration.active !== true) ||
     clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)
     ? "disabled"
     : "enabled";
@@ -539,6 +540,7 @@ export const refreshClientRegistration = (
         Object.entries(existing).filter(
           ([key]) =>
             !facts.value.connectionFields.has(key) &&
+            !(dialect === "flint" && key === "active") &&
             (!managedPolicyKeys.has(key) ||
               (facts.value.nested && key === "env")),
         ),

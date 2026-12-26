@@ -54,6 +54,7 @@ export const MCP_REGISTRATION_CLIENTS = {
   codex: "codex",
   cursor: "cursor",
   "factory-droid": "droid",
+  flint: "flint",
   fx: "fx",
   "gemini-cli": "gemini_cli",
   goose: "goose",
