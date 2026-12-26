@@ -21,10 +21,6 @@ import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js"
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
-import {
-  buildMatterOtaImage,
-  buildZigbeeOtaFile,
-} from "../../../../src/domain/firmware/otaImage.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
@@ -46,6 +42,10 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import {
+  buildMatterOtaImage,
+  buildZigbeeOtaFile,
+} from "../../../../src/domain/firmware/otaImage.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
