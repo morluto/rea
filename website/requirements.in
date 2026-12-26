@@ -7,7 +7,7 @@ markdown-it-py==4.3.0
 html5lib==1.1
 # Build Markdown reading pages and emit their YAML frontmatter.
 markdownify==1.2.4
-PyYAML==6.0.4
+PyYAML==6.0.5
 # Rasterize the README contributor grid during a manual snapshot refresh.
 Pillow==13.0.0
 tinycss2==1.5.1
