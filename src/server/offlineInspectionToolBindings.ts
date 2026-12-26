@@ -7,6 +7,7 @@ import type { ProvisioningProfileService } from "../application/binaryDiagnostic
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
+import type { RawInventoryService } from "../application/binaryDiagnostics/RawInventoryService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
 import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
@@ -98,6 +99,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<FileStringsService>,
+  rawInventory: ((service) => ({
+    inspect_raw_inventory: {
+      admission: "sdk",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<RawInventoryService>,
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,

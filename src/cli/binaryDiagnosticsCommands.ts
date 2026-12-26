@@ -8,6 +8,7 @@ import {
 import {
   BYTE_ENTROPY_PROVIDER,
   FILE_STRINGS_PROVIDER,
+  RAW_INVENTORY_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { ok } from "../domain/result.js";
 import {
@@ -435,6 +436,31 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/fileStrings.js")
         ).createFileStringsService(),
       FILE_STRINGS_PROVIDER.id,
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_raw_inventory"),
+    {
+      description:
+        "Map embedded signatures, zero padding and unexplained ranges without executing the file",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local file" },
+        offset: { description: "Window start as a decimal file byte offset" },
+        length: {
+          description: "Window length in bytes; omit to extend through EOF",
+        },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/rawInventory.js")
+        ).createRawInventoryService(),
+      RAW_INVENTORY_PROVIDER.id,
     ),
   );
   registerContractCommand(

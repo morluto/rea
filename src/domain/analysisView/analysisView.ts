@@ -47,6 +47,7 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
+import { rawInventorySchema } from "../native/rawInventory.js";
 import {
   projectFileStringsView,
   projectFileStringsViewSteps,
@@ -68,6 +69,7 @@ import { projectPeImportsView } from "./peImportsView.js";
 import { projectPeResourcesView } from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
+import { projectRawInventoryView } from "./rawInventoryView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
@@ -281,6 +283,7 @@ const retainedViewProjectors: {
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
   inspect_file_strings: projectFileStringsView,
+  inspect_raw_inventory: parsed(rawInventorySchema, projectRawInventoryView),
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,

@@ -375,6 +375,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "raw-inventory": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/RawInventoryService.test.ts",
+        "maps embedded images at their file offsets",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/RawInventoryService.test.ts",
+        "honors cancellation %s and closes any admitted descriptor",
+      ),
+    ),
+  ),
   "file-strings": inProcess(
     covered(
       test(
