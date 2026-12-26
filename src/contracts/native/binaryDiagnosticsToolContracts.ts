@@ -29,6 +29,7 @@ import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
 } from "../../domain/native/peLoadConfig.js";
+import { inspectPdbInputSchema, pdbSchema } from "../../domain/native/pdb.js";
 import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
@@ -383,6 +384,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Count primary x64 function entries and chained fragments",
         input: { path: "/artifacts/program.exe", limit: 0 },
+      },
+    ],
+  },
+  {
+    name: "inspect_pdb",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_pdb", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Inspect one local Windows PDB symbol file (MSF 7.00): its GUID, age and signature, whether an optional pe_path image names it in CodeView, and the paged modules (object files and libraries) it was linked from. The comparison is match, mismatch with both sides' values, or not_comparable; it does not predict what a debugger accepts. view: \"streams\" pages the container's stream sizes instead. Public symbols, types and line numbers are not decoded and are listed in coverage.not_read. No symbol server, network or disassembler. MSF 2.00 and Portable PDB files are unsupported; an inconsistent container or module list fails without partial success.",
+    inputSchema: inspectPdbInputSchema,
+    outputSchema: evidenceResultOf(pdbSchema),
+    examples: [
+      {
+        title: "Check that a PDB belongs to an executable",
+        input: {
+          path: "/artifacts/program.pdb",
+          pe_path: "/artifacts/program.exe",
+          limit: 0,
+        },
+      },
+      {
+        title: "List the modules a program was linked from",
+        input: { path: "/artifacts/program.pdb" },
       },
     ],
   },

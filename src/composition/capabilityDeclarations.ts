@@ -57,6 +57,7 @@ import {
   PE_CERTIFICATES_PROVIDER,
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
+  PDB_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
@@ -540,6 +541,7 @@ export const CAPABILITY_DECLARATIONS = {
     "inspect_pe_unwind_ranges",
   ),
   peOverlay: singleOperation(PE_OVERLAY_PROVIDER, "inspect_pe_overlay"),
+  pdb: singleOperation(PDB_PROVIDER, "inspect_pdb"),
   binaryHardening: singleOperation(
     BINARY_HARDENING_PROVIDER,
     "inspect_binary_hardening",
