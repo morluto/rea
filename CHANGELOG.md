@@ -3438,6 +3438,8 @@
 
 - Reuse validated inventory page metadata when assembling fragmented Evidence.
 
+- Skip cross-page merging when assembling one artifact inventory page.
+
 - Use PE and ELF export Evidence to verify managed native declaration names and report incomplete inventory coverage. [#15422](https://github.com/morluto/rea/pull/15422). Thanks @Jackzigen.
 
 - Keep P/Invoke module identity unresolved when the observed path has no filename, even when the Evidence has a display name. [#20072](https://github.com/morluto/rea/issues/20072).
