@@ -162,6 +162,14 @@ const algorithmOid = (tlv: Asn1BerNode | undefined, what: string) =>
 const equalBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && Buffer.compare(a, b) === 0;
 
+const versionNumber = (tlv: Asn1BerNode | undefined, what: string): number => {
+  const { content } = expectTag(tlv, TAG.integer, what);
+  const value = content[0];
+  if (content.length !== 1 || value === undefined || value > 0x7f)
+    throw malformed(`${what} is not a nonnegative single-octet integer`);
+  return value;
+};
+
 const integerIdentityContents = (bytes: Uint8Array): Uint8Array => {
   let start = 0;
   while (start < bytes.length - 1) {
@@ -325,11 +333,15 @@ const signerInfo = (
 ): CmsSignerInfo => {
   const what = `signerInfo ${String(index)}`;
   const fields = expectTag(tlv, TAG.sequence, what).children;
-  expectTag(fields[0], TAG.integer, `${what} version`);
+  const version = versionNumber(fields[0], `${what} version`);
   const sid = fields[1];
   let identifiedBy: CmsSignerInfo["identifiedBy"];
   let certificate: Pick<CmsSignerInfo, "certificateIndex" | "certificateIssue">;
   if (sid?.tag === TAG.sequence) {
+    if (version !== 1)
+      throw malformed(
+        `${what} version ${String(version)} does not match its issuer-and-serial identifier`,
+      );
     const parts = sid.children;
     const issuerNode = expectTag(parts[0], TAG.sequence, `${what} issuer`);
     const issuer = reader.rawEncodedSpan(issuerNode);
@@ -346,6 +358,10 @@ const signerInfo = (
         equalBytes(identity.serialIdentity, serialIdentity),
     );
   } else if (sid?.tag === TAG.context0Primitive || sid?.tag === TAG.context0) {
+    if (version !== 3)
+      throw malformed(
+        `${what} version ${String(version)} does not match its subject-key identifier`,
+      );
     const keyId =
       sid.tag === TAG.context0Primitive
         ? sid.content
@@ -412,7 +428,11 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
     "SignedData",
   );
   const fields = signedData.children;
-  expectTag(fields[0], TAG.integer, "SignedData version");
+  const version = versionNumber(fields[0], "SignedData version");
+  if (version !== 1 && version !== 3 && version !== 4 && version !== 5)
+    throw malformed(
+      `SignedData version ${String(version)} is outside the supported set`,
+    );
   expectTag(fields[1], TAG.set, "digestAlgorithms");
   const encapContentInfo = expectTag(
     fields[2],
