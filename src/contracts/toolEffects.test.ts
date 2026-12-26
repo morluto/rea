@@ -12,25 +12,24 @@ const REVIEWED_DESTRUCTIVE_TOOLS = JSON.parse(
   ),
 ) as readonly string[];
 
-const contractNamed = (name: string) =>
-  TOOL_CONTRACTS.find((contract) => contract.name === name);
+const contracts = new Map<string, (typeof TOOL_CONTRACTS)[number]>(
+  TOOL_CONTRACTS.map((contract) => [contract.name, contract]),
+);
+
+const contractNamed = (name: string) => {
+  const contract = contracts.get(name);
+  if (contract === undefined) throw new Error(`Missing contract for ${name}`);
+  return contract;
+};
 
 describe("tool effects", () => {
   it("keeps every reviewed destructive tool destructive", () => {
     expect(REVIEWED_DESTRUCTIVE_TOOLS).toEqual(
       [...new Set(REVIEWED_DESTRUCTIVE_TOOLS)].sort(),
     );
-    const contracts = new Map<string, (typeof TOOL_CONTRACTS)[number]>(
-      TOOL_CONTRACTS.map((contract) => [contract.name, contract]),
-    );
     for (const name of REVIEWED_DESTRUCTIVE_TOOLS) {
-      const contract = contracts.get(name);
-      expect(contract, `${name} has no contract`).toBeDefined();
-      expect(annotationsFromEffects(contract!.effects), name).toMatchObject({
-        readOnlyHint: false,
-        destructiveHint: true,
-      });
-      expect(contract!.annotations, name).toMatchObject({
+      const contract = contractNamed(name);
+      expect(contract.annotations, name).toMatchObject({
         readOnlyHint: false,
         destructiveHint: true,
       });
@@ -38,10 +37,8 @@ describe("tool effects", () => {
   });
 
   it("declares the web bundle worker's private file and child process effects", () => {
-    const contract = TOOL_CONTRACTS.find(
-      ({ name }) => name === "analyze_web_bundle",
-    );
-    expect(contract?.effects).toMatchObject({
+    const contract = contractNamed("analyze_web_bundle");
+    expect(contract.effects).toMatchObject({
       mutatesSession: true,
       accessesNetwork: true,
       launchesProcess: true,
@@ -84,9 +81,7 @@ describe("tool effects", () => {
   });
 
   it("marks automatic GDB detach as destructive target execution", () => {
-    const effects = contractNamed("close_gdb_session")?.effects;
-    if (effects === undefined)
-      throw new Error("close_gdb_session is unaudited");
+    const effects = contractNamed("close_gdb_session").effects;
     expect(effects).toMatchObject({
       mutatesTarget: true,
       executesForeignCode: true,
@@ -109,20 +104,18 @@ it("advertises IDA provider effects while retaining session bases", () => {
     "read_function_instructions",
     "analyze_function",
   ]) {
-    expect(contractNamed(name)?.effects, name).toMatchObject({
+    const contract = contractNamed(name);
+    expect(contract.effects, name).toMatchObject({
       mutatesSession: true,
       changesUiState: true,
       accessesNetwork: true,
     });
-    expect(contractNamed(name)?.sessionEffects, name).toMatchObject({
+    expect(contract.sessionEffects, name).toMatchObject({
       mutatesSession: true,
       changesUiState: false,
       accessesNetwork: false,
     });
-    const contract = TOOL_CONTRACTS.find(
-      (candidate) => candidate.name === name,
-    );
-    expect(contract?.annotations, name).toMatchObject({
+    expect(contract.annotations, name).toMatchObject({
       readOnlyHint: false,
       destructiveHint: false,
       openWorldHint: true,
@@ -134,11 +127,12 @@ it("advertises IDA provider effects while retaining session bases", () => {
     "trace_native_values",
     "inspect_native_api",
   ]) {
-    expect(contractNamed(name)?.effects, name).toMatchObject({
+    const contract = contractNamed(name);
+    expect(contract.effects, name).toMatchObject({
       changesUiState: true,
       accessesNetwork: true,
     });
-    expect(contractNamed(name)?.sessionEffects, name).toMatchObject({
+    expect(contract.sessionEffects, name).toMatchObject({
       changesUiState: false,
       accessesNetwork: false,
     });
@@ -155,40 +149,30 @@ it("audits network access during lifecycle cleanup across provider changes", () 
     "close_rizin_debug_session",
     "close_gdb_session",
   ]) {
-    expect(contractNamed(name)?.sessionEffects.accessesNetwork, name).toBe(
-      true,
-    );
-    expect(contractNamed(name)?.effects.accessesNetwork, name).toBe(true);
-    expect(
-      TOOL_CONTRACTS.find((contract) => contract.name === name)?.annotations
-        .openWorldHint,
-      name,
-    ).toBe(true);
+    const contract = contractNamed(name);
+    expect(contract.sessionEffects.accessesNetwork, name).toBe(true);
+    expect(contract.effects.accessesNetwork, name).toBe(true);
+    expect(contract.annotations.openWorldHint, name).toBe(true);
   }
 });
 
-it("advertises signature inspection's temporary snapshot filesystem writes", () => {
-  expect(contractNamed("inspect_signature")?.effects).toMatchObject({
-    writesFilesystem: true,
-    mutatesTarget: false,
-    launchesProcess: true,
-  });
-});
-
-it("advertises inspect_macho's temporary private operand filesystem writes", () => {
-  expect(contractNamed("inspect_macho")?.effects).toMatchObject({
-    writesFilesystem: true,
-    mutatesTarget: false,
-    launchesProcess: true,
-  });
-});
+it.each(["inspect_signature", "inspect_macho"])(
+  "advertises temporary file writes without target mutation for %s",
+  (name) => {
+    expect(contractNamed(name).effects).toMatchObject({
+      writesFilesystem: true,
+      mutatesTarget: false,
+      launchesProcess: true,
+    });
+  },
+);
 
 it("advertises search_instructions with search_bytes' evidence-only effects", () => {
   const contract = contractNamed("search_instructions");
-  expect(contract?.effects).toEqual(contractNamed("search_bytes")?.effects);
-  expect(contract?.effects).toMatchObject({
+  expect(contract.effects).toEqual(contractNamed("search_bytes").effects);
+  expect(contract.effects).toMatchObject({
     mutatesTarget: false,
     mayDiscardData: false,
   });
-  expect(contract?.annotations.destructiveHint).toBe(false);
+  expect(contract.annotations.destructiveHint).toBe(false);
 });

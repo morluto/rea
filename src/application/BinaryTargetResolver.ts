@@ -41,6 +41,7 @@ import { access, realpath, stat, type FileHandle } from "node:fs/promises";
 import { extname } from "node:path";
 
 import { BinaryTargetError } from "../domain/configurationErrors.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import {
   classifyBinaryTargetFilesystemFailure,
   type TargetFilesystemContext,
@@ -96,6 +97,11 @@ import {
   hasDiskImageSignature,
   rawDiskImageHeaderTruncation,
 } from "../domain/apple/diskImageFormat.js";
+import {
+  ARTIFACT_LEADING_BYTES,
+  ArtifactDocumentProbe,
+  type ArtifactDocumentFormat,
+} from "../domain/artifactDocument.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
   isTruncatedQualcommMbnSelection,
@@ -137,9 +143,8 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
-const UNRECOGNIZED_LEADING_BYTES = 16;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. If it could be a device update, extract_firmware looks for firmware layers anywhere in it, such as a compressed file system, and returns the programs inside. It needs Linux and Unblob. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;
@@ -148,6 +153,7 @@ export interface BinaryTargetResolverOptions {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
 }
@@ -225,73 +231,86 @@ export const parseBinaryTarget = async (
       },
     );
   };
-  try {
-    const resolved = await (options.resources === undefined
-      ? resolve()
-      : options.resources.run(resolve));
-    return finalizedTargetResolution(resolved, signal);
-  } catch (cause: unknown) {
-    if (cause instanceof RegularFileCleanupFailure) {
-      const fileFailure = cause as RegularFileCleanupFailure<TargetResolution>;
-      if (options.resources === undefined)
-        return err(
-          targetFileCleanupError(
-            new RetainedRegularFileCleanupFailure(fileFailure),
-            candidate,
-            stage,
-            signal,
-          ),
-        );
-      const retried = await retryRegularFileCleanup(
-        fileFailure,
-        options.resources,
-        signal,
-      );
-      if (retried.failure !== undefined)
-        return err(
-          targetFileCleanupError(retried.failure, candidate, stage, signal),
-        );
-      const { operationFailure, outcome } = fileFailure;
-      if (outcome.kind === "failed")
-        return targetResolutionFailure(
-          operationFailure ?? outcome.cause,
-          candidate,
-          { stage },
+  const settle = async (
+    operation: () => Promise<TargetResolution>,
+  ): Promise<TargetResolution> => {
+    try {
+      const resolved = await (options.resources === undefined
+        ? operation()
+        : options.resources.run(operation));
+      return finalizedTargetResolution(resolved, signal);
+    } catch (cause: unknown) {
+      if (cause instanceof RegularFileCleanupFailure) {
+        const fileFailure =
+          cause as RegularFileCleanupFailure<TargetResolution>;
+        if (options.resources === undefined)
+          return err(
+            targetFileCleanupError(
+              new RetainedRegularFileCleanupFailure(fileFailure),
+              candidate,
+              stage,
+              signal,
+            ),
+          );
+        const retried = await retryRegularFileCleanup(
+          fileFailure,
+          options.resources,
           signal,
         );
-      return finalizedTargetResolution(outcome.value, signal);
-    }
-    if (cause instanceof RegularFileCancelled)
-      return finalizedTargetResolution(
-        cause.outcome.value as TargetResolution,
+        if (retried.failure !== undefined)
+          return err(
+            targetFileCleanupError(retried.failure, candidate, stage, signal),
+          );
+        const { operationFailure, outcome } = fileFailure;
+        if (outcome.kind === "failed")
+          return targetResolutionFailure(
+            operationFailure ?? outcome.cause,
+            candidate,
+            { stage },
+            signal,
+          );
+        return finalizedTargetResolution(outcome.value, signal);
+      }
+      if (cause instanceof RegularFileCancelled)
+        return finalizedTargetResolution(
+          cause.outcome.value as TargetResolution,
+          signal,
+        );
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.cleanup !== undefined
+      ) {
+        const error = new BinaryTargetError(
+          candidate,
+          "A previous target file could not be closed",
+          {
+            cause,
+            cleanup: cause.cleanup,
+            partialObservation: cause.partialObservation,
+          },
+        );
+        bindTargetCleanupLeases(cause, error);
+        return err(error);
+      }
+      return targetResolutionFailure(
+        cause,
+        candidate,
+        {
+          stage,
+          windowsDrivePath:
+            stage === "resolve"
+              ? windowsShellDrivePath(admitted.data)
+              : undefined,
+        },
         signal,
       );
-    if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-      const error = new BinaryTargetError(
-        candidate,
-        "A previous target file could not be closed",
-        {
-          cause,
-          cleanup: cause.cleanup,
-          partialObservation: cause.partialObservation,
-        },
-      );
-      bindTargetCleanupLeases(cause, error);
-      return err(error);
     }
-    return targetResolutionFailure(
-      cause,
-      candidate,
-      {
-        stage,
-        windowsDrivePath:
-          stage === "resolve"
-            ? windowsShellDrivePath(admitted.data)
-            : undefined,
-      },
-      signal,
-    );
-  }
+  };
+  const target = await settle(resolve);
+  const { functionBounds } = options;
+  return target.ok && functionBounds !== undefined
+    ? settle(() => readFunctionBounds(target.value, functionBounds, signal))
+    : target;
 };
 
 type TargetResolution = Result<
@@ -683,7 +702,7 @@ const readOpenedBinaryTarget = async (
           fileBytes: metadata.size,
           leadingBytes: await readLeadingBytes(
             handle,
-            Math.min(metadata.size, UNRECOGNIZED_LEADING_BYTES),
+            Math.min(metadata.size, ARTIFACT_LEADING_BYTES),
             path,
             signal,
           ),
@@ -769,6 +788,63 @@ const retainTargetCancellation = <
       cancelledBy("resolve_binary_target", signal),
     );
   return failure;
+};
+
+const functionBoundsRefusal = (
+  path: string,
+  reason: string,
+  remediationAction: string,
+  cause?: unknown,
+): TargetResolution =>
+  err(
+    new BinaryTargetError(path, reason, {
+      constraint: "load_selection_rejected",
+      field: "function_bounds_path",
+      remediationAction,
+      ...(cause === undefined ? {} : { cause }),
+    }),
+  );
+
+const readFunctionBounds = async (
+  target: BinaryTarget,
+  selection: FunctionBoundsSelection,
+  signal: AbortSignal | undefined,
+): Promise<TargetResolution> => {
+  if (target.kind !== "executable")
+    return functionBoundsRefusal(
+      selection.path,
+      `function_bounds_path applies to an executable, not to a ${target.format} ${target.kind}`,
+      "Omit function_bounds_path for this target.",
+    );
+  try {
+    return await withOwnedRegularFile<TargetResolution>(
+      selection.path,
+      signal === undefined ? {} : { signal },
+      async (source) => {
+        const { sha256, bytes } = await hashStableRegularFileDescriptor(
+          source,
+          selection.path,
+          { symlinks: "follow", ...(signal === undefined ? {} : { signal }) },
+        );
+        return ok({
+          ...target,
+          functionBounds: { ...selection, sha256, bytes },
+        });
+      },
+    );
+  } catch (cause: unknown) {
+    if (
+      cause instanceof RegularFileCleanupFailure ||
+      regularFileCancellation(cause) !== undefined
+    )
+      throw cause;
+    return functionBoundsRefusal(
+      selection.path,
+      `the function map could not be read: ${errorMessage(cause)}`,
+      "Pass function_bounds_path the absolute path of a readable text file, or omit it.",
+      cause,
+    );
+  }
 };
 
 const finalizedTargetResolution = (
@@ -1148,6 +1224,7 @@ const detectArtifactFormat = async (
   let suffix: Uint8Array | undefined;
   let espFlashLayout: boolean | undefined;
   let iso9660Descriptor: Uint8Array | undefined;
+  let documentFormat: ArtifactDocumentFormat | null | undefined;
   let kubernetesAuditEvent: boolean | undefined;
   const recognitionInput = () => ({
     prefix: recognitionPrefix,
@@ -1155,6 +1232,7 @@ const detectArtifactFormat = async (
     suffix,
     espFlashLayout,
     iso9660Descriptor,
+    documentFormat,
     kubernetesAuditEvent,
   });
   let recognition = recognizeArtifactFormat(recognitionInput());
@@ -1204,8 +1282,15 @@ const detectArtifactFormat = async (
         });
         continue;
       }
-    } else if (recognition.format === "kubernetes-audit-log") {
-      const probe = new KubernetesAuditEventProbe();
+    } else if (
+      recognition.format === "kubernetes-audit-log" ||
+      recognition.format === "openapi-json" ||
+      recognition.format === "maven-pom"
+    ) {
+      const probe =
+        recognition.format === "kubernetes-audit-log"
+          ? new KubernetesAuditEventProbe()
+          : new ArtifactDocumentProbe(initial.size);
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;
       while (offset < Math.min(initial.size, probe.limit)) {
@@ -1221,7 +1306,9 @@ const detectArtifactFormat = async (
         symlinks: "reject",
         ...(signal === undefined ? {} : { signal }),
       });
-      kubernetesAuditEvent = probe.finish(initial.size) ?? false;
+      if (probe instanceof KubernetesAuditEventProbe)
+        kubernetesAuditEvent = probe.finish(initial.size) ?? false;
+      else documentFormat = probe.finish(initial.size);
     } else {
       const located = await locateEspFlashLayout(
         initial.size,

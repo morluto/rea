@@ -56,7 +56,10 @@ import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandard
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { decodeFdoNote, type FdoDecodeBudget } from "./ElfFdoNote.js";
-import type { PrefixedByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type PrefixedByteSource,
+} from "../../domain/byteSource.js";
 
 const PT_NOTE = 4;
 const SHT_STRTAB = 3;
@@ -1158,13 +1161,12 @@ const decodeElfNoteStepsFromSource = async <T>(
       next = steps.next(await decode(step.request));
       continue;
     }
-    if (
-      step.length === 0 ||
-      step.offset + step.length <= source.prefix.length
-    ) {
-      next = steps.next(
-        source.prefix.subarray(step.offset, step.offset + step.length),
-      );
+    const cached =
+      step.length === 0
+        ? Buffer.alloc(0)
+        : byteSourcePrefixRange(source, step.offset, step.length);
+    if (cached !== undefined) {
+      next = steps.next(cached);
       continue;
     }
     if (

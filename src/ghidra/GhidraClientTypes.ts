@@ -4,10 +4,12 @@ import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { GhidraCancelGrace } from "../config/ghidraCancelGrace.js";
 import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
-import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
+import type {
+  UniversalMachOSlice,
+  MachODebugCompanion,
+} from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
 import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
-import type { MachODebugCompanion } from "../domain/binaryTargetTypes.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { GhidraLauncher } from "./GhidraLauncher.js";
 import type { GhidraSessionError } from "./GhidraSessionError.js";
@@ -51,6 +53,7 @@ export type GhidraDiagnostic =
 export interface GhidraClientOptions {
   readonly launcher: GhidraLauncher;
   readonly runId?: string;
+  readonly diagnosticsDir?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
   readonly companionDsymSha256?: string | null;

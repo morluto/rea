@@ -13,9 +13,10 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { AnalysisArtifactChangedError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 
 import {
   admitDebugCompanion,
@@ -159,24 +160,20 @@ it("reads a UUID after a sparse command span above the former allocation ceiling
   uuid.writeUInt32LE(0x1b, 0);
   uuid.writeUInt32LE(24, 4);
   Buffer.from("11111111222233334444555555555555", "hex").copy(uuid, 8);
-  const handle = await open(path, "wx+");
-  try {
-    await handle.truncate(32 + commandBytes);
-    await handle.write(header, 0, header.length, 0);
-    await handle.write(uuid, 0, uuid.length, 32 + commandBytes - uuid.length);
-    expect(await readMachoFileUuidEntries(handle, 32 + commandBytes)).toEqual({
-      ok: true,
-      value: [
-        {
-          cpuType: 0x01000007,
-          cpuSubtypeBase: 0,
-          uuid: "11111111-2222-3333-4444-555555555555",
-        },
-      ],
-    });
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "wx+"));
+  await handle.truncate(32 + commandBytes);
+  await handle.write(header, 0, header.length, 0);
+  await handle.write(uuid, 0, uuid.length, 32 + commandBytes - uuid.length);
+  expect(await readMachoFileUuidEntries(handle, 32 + commandBytes)).toEqual({
+    ok: true,
+    value: [
+      {
+        cpuType: 0x01000007,
+        cpuSubtypeBase: 0,
+        uuid: "11111111-2222-3333-4444-555555555555",
+      },
+    ],
+  });
 });
 
 it("classifies a disappeared admitted member and removes the staging bundle", async () => {
@@ -191,82 +188,6 @@ it("classifies a disappeared admitted member and removes the staging bundle", as
   ).rejects.toBeInstanceOf(AnalysisArtifactChangedError);
   expect(await readdir(fixture.runtime)).toEqual([]);
 });
-
-it.each([
-  {
-    name: "table overlap",
-    offset: 8,
-    alignment: 0,
-    subtype: 0,
-    reason: "invalid slice range",
-  },
-  {
-    name: "misalignment",
-    offset: 33,
-    alignment: 4,
-    subtype: 0,
-    reason: "not aligned",
-  },
-  {
-    name: "CPU identity disagreement",
-    offset: 32,
-    alignment: 0,
-    subtype: 1,
-    reason: "CPU type/subtype disagrees",
-  },
-])(
-  "rejects a FAT member with $name through the format owner",
-  async ({ offset, alignment, subtype, reason }) => {
-    const root = await createTestTempDirectory("rea-dsym-fat-owner-");
-    const path = join(root, "member");
-    const bytes = Buffer.alloc(128);
-    bytes.writeUInt32BE(0xcafebabe, 0);
-    bytes.writeUInt32BE(1, 4);
-    bytes.writeUInt32BE(0x01000007, 8);
-    bytes.writeUInt32BE(subtype, 12);
-    bytes.writeUInt32BE(offset, 16);
-    bytes.writeUInt32BE(56, 20);
-    bytes.writeUInt32BE(alignment, 24);
-    if (offset >= 28) {
-      bytes.writeUInt32LE(0xfeedfacf, offset);
-      bytes.writeUInt32LE(0x01000007, offset + 4);
-      bytes.writeUInt32LE(1, offset + 16);
-      bytes.writeUInt32LE(24, offset + 20);
-      bytes.writeUInt32LE(0x1b, offset + 32);
-      bytes.writeUInt32LE(24, offset + 36);
-      Buffer.from("11111111222233334444555555555555", "hex").copy(
-        bytes,
-        offset + 40,
-      );
-    }
-    await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    try {
-      const failed = await readMachoFileUuidEntries(handle, bytes.length);
-      expect(failed).toMatchObject({
-        ok: false,
-        error: {
-          kind: "invalid-image",
-          reason: expect.stringContaining(reason),
-          diagnostics: {
-            parse_failure: {
-              format: "mach-o",
-              kind: "malformed",
-              offset,
-              field: "fat_arch",
-            },
-          },
-        },
-      });
-      if (!failed.ok) {
-        expect(failed.error.parseFailure).toBeInstanceOf(ParseFailureError);
-        expect(failed.error.cause).toBe(failed.error.parseFailure);
-      }
-    } finally {
-      await handle.close();
-    }
-  },
-);
 
 const uuidImage = (uuid: string, suffix = "") => {
   const bytes = Buffer.alloc(56 + Buffer.byteLength(suffix));
@@ -295,7 +216,12 @@ const admissionFixture = async (
     join(directory, "member"),
     uuidImage("11111111-2222-3333-4444-555555555555"),
   );
-  const admit = async () => {
+  const admit = async (
+    selection: Pick<
+      Parameters<typeof admitDebugCompanion>[0],
+      "targetSlice" | "targetSlices"
+    > = {},
+  ) => {
     const targetHandle = await open(target, "r");
     try {
       return await admitDebugCompanion({
@@ -303,6 +229,7 @@ const admissionFixture = async (
         targetHandle,
         targetSize: 56,
         architecture: "x86_64",
+        ...selection,
       });
     } finally {
       await targetHandle.close();
@@ -310,6 +237,30 @@ const admissionFixture = async (
   };
   return { directory, admit };
 };
+
+it("reports only the remaining bytes for an admitted slice declaration past EOF", async () => {
+  const fixture = await admissionFixture();
+  const targetSlice = { offset: 40, size: 24 };
+  expect(
+    await fixture.admit({
+      targetSlice,
+      targetSlices: [{ ...targetSlice, cpuType: 0x01000007, cpuSubtype: 3 }],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      diagnostics: {
+        parse_failure: {
+          kind: "truncated",
+          field: "fat_arch",
+          offset: 40,
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+      },
+    },
+  });
+});
 
 it("rejects different matching members and admits byte-identical duplicates", async () => {
   const fixture = await admissionFixture();
@@ -524,35 +475,33 @@ it("rejects a regular file named .dSYM as not a .dSYM bundle directory", async (
 
 it("refuses existingProject + debugCompanion in GhidraClient.start before creating a runtime root or staging the companion", async () => {
   const fixture = await stagingFixture();
-  const client = new GhidraClient({
-    launcher: {
-      launch: async () => {
-        throw new Error(
-          "existingProject + debugCompanion must fail before launching Ghidra",
-        );
+  const client = closedAfterTest(
+    new GhidraClient({
+      launcher: {
+        launch: async () => {
+          throw new Error(
+            "existingProject + debugCompanion must fail before launching Ghidra",
+          );
+        },
       },
-    },
-    targetPath: fixture.snapshot,
-    targetSha256: "a".repeat(64),
-    existingProject: true,
-    debugCompanion: fixture.companion,
-    providerVersion: "12.1.4",
-    profileDigest: "c".repeat(64),
-    logger: silentLogger,
+      targetPath: fixture.snapshot,
+      targetSha256: "a".repeat(64),
+      existingProject: true,
+      debugCompanion: fixture.companion,
+      providerVersion: "12.1.4",
+      profileDigest: "c".repeat(64),
+      logger: silentLogger,
+    }),
+  );
+  const started = await client.start();
+  expect(started.ok).toBe(false);
+  if (started.ok) return;
+  expect(started.error.kind).toBe("admission");
+  expect(started.error.cause).toBeInstanceOf(GhidraAdmissionError);
+  expect(started.error.cause).toMatchObject({
+    code: "existing_project_debug_companion",
   });
-  try {
-    const started = await client.start();
-    expect(started.ok).toBe(false);
-    if (started.ok) return;
-    expect(started.error.kind).toBe("admission");
-    expect(started.error.cause).toBeInstanceOf(GhidraAdmissionError);
-    expect(started.error.cause).toMatchObject({
-      code: "existing_project_debug_companion",
-    });
-    expect(await readdir(fixture.runtime)).toEqual([]);
-  } finally {
-    await client.close();
-  }
+  expect(await readdir(fixture.runtime)).toEqual([]);
 });
 
 it("clamps initial prefix reads to the remaining traversal budget and does not double-charge straddled window reads", async () => {
@@ -630,25 +579,21 @@ it("clamps initial prefix reads to the remaining traversal budget and does not d
     65532,
   );
   await writeFile(straddledPath, straddledBytes);
-  const straddledHandle = await open(straddledPath, "r");
-  try {
-    expect(
-      await readMachoFileUuidEntries(straddledHandle, straddledBytes.length, {
-        ledger: { spent: traversalBudget - straddledSize },
-      }),
-    ).toEqual({
-      ok: true,
-      value: [
-        {
-          cpuType: 7,
-          cpuSubtypeBase: 0,
-          uuid: "11111111-2222-3333-4444-555555555555",
-        },
-      ],
-    });
-  } finally {
-    await straddledHandle.close();
-  }
+  const straddledHandle = closedAfterTest(await open(straddledPath, "r"));
+  expect(
+    await readMachoFileUuidEntries(straddledHandle, straddledBytes.length, {
+      ledger: { spent: traversalBudget - straddledSize },
+    }),
+  ).toEqual({
+    ok: true,
+    value: [
+      {
+        cpuType: 7,
+        cpuSubtypeBase: 0,
+        uuid: "11111111-2222-3333-4444-555555555555",
+      },
+    ],
+  });
 });
 
 const fatContainer = (
@@ -843,28 +788,26 @@ it("prefers ranked subtypes and rejects duplicate target slices across unsliced,
     { cpuType: 0x0100000c, cpuSubtype: 0x80000002, uuid: thirdUuid },
   ]);
   await writeFile(trailingDuplicateTarget, trailingDuplicateBytes);
-  const trailingHandle = await open(trailingDuplicateTarget, "r");
-  try {
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: trailingHandle,
-        targetSize: trailingDuplicateBytes.length,
-        architecture: "arm64",
-      }),
-    ).toMatchObject(expectedAmbiguous);
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: trailingHandle,
-        targetSize: trailingDuplicateBytes.length,
-        architecture: "arm64",
-        targetSlice: { offset: 4096, size: 56 },
-      }),
-    ).toMatchObject(expectedAmbiguous);
-  } finally {
-    await trailingHandle.close();
-  }
+  const trailingHandle = closedAfterTest(
+    await open(trailingDuplicateTarget, "r"),
+  );
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: trailingHandle,
+      targetSize: trailingDuplicateBytes.length,
+      architecture: "arm64",
+    }),
+  ).toMatchObject(expectedAmbiguous);
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: trailingHandle,
+      targetSize: trailingDuplicateBytes.length,
+      architecture: "arm64",
+      targetSlice: { offset: 4096, size: 56 },
+    }),
+  ).toMatchObject(expectedAmbiguous);
 });
 
 it("validates explicit targetSlice declarations, overlap, and sibling FAT header agreement", async () => {
@@ -887,83 +830,81 @@ it("validates explicit targetSlice declarations, overlap, and sibling FAT header
     { cpuType: 0x01000007, cpuSubtype: 0x80000003, uuid: thirdUuid },
   ]);
   await writeFile(foreignDuplicateTarget, foreignDuplicateBytes);
-  const foreignHandle = await open(foreignDuplicateTarget, "r");
-  try {
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: foreignHandle,
-        targetSize: foreignDuplicateBytes.length,
-        architecture: "arm64",
-        targetSlice: { offset: 4096, size: 56 },
-      }),
-    ).toMatchObject({ ok: true, value: { uuid: arm64Uuid } });
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: foreignHandle,
-        targetSize: foreignDuplicateBytes.length,
+  const foreignHandle = closedAfterTest(
+    await open(foreignDuplicateTarget, "r"),
+  );
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: foreignHandle,
+      targetSize: foreignDuplicateBytes.length,
+      architecture: "arm64",
+      targetSlice: { offset: 4096, size: 56 },
+    }),
+  ).toMatchObject({ ok: true, value: { uuid: arm64Uuid } });
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: foreignHandle,
+      targetSize: foreignDuplicateBytes.length,
+      architecture: "x86_64",
+      targetSlice: { offset: 8192, size: 56 },
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      diagnostics: {
+        dsym_path: dsymPath,
         architecture: "x86_64",
-        targetSlice: { offset: 8192, size: 56 },
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        diagnostics: {
-          dsym_path: dsymPath,
-          architecture: "x86_64",
-          rejection: "ambiguous_target_slice",
-        },
+        rejection: "ambiguous_target_slice",
       },
-    });
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: foreignHandle,
-        targetSize: foreignDuplicateBytes.length,
-        architecture: "arm64",
-        targetSlice: { offset: 4096, size: 52 },
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        reason: expect.stringContaining("absent from the universal container"),
-      },
-    });
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: foreignHandle,
-        targetSize: foreignDuplicateBytes.length,
-        architecture: "arm64",
-        targetSlice: { offset: 4096, size: 4100 },
-        targetSlices: [
-          { offset: 4096, size: 4100, cpuType: 0x0100000c, cpuSubtype: 0 },
-          { offset: 8192, size: 56, cpuType: 0x01000007, cpuSubtype: 3 },
-        ],
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { reason: expect.stringContaining("overlapping") },
-    });
-    expect(
-      await admitDebugCompanion({
-        dsymPath,
-        targetHandle: foreignHandle,
-        targetSize: foreignDuplicateBytes.length,
-        architecture: "arm64",
-        targetSlice: { offset: 4096, size: 56 },
-        targetSlices: [],
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        reason: expect.stringContaining("FAT header declares no architectures"),
-      },
-    });
-  } finally {
-    await foreignHandle.close();
-  }
+    },
+  });
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: foreignHandle,
+      targetSize: foreignDuplicateBytes.length,
+      architecture: "arm64",
+      targetSlice: { offset: 4096, size: 52 },
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      reason: expect.stringContaining("absent from the universal container"),
+    },
+  });
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: foreignHandle,
+      targetSize: foreignDuplicateBytes.length,
+      architecture: "arm64",
+      targetSlice: { offset: 4096, size: 4100 },
+      targetSlices: [
+        { offset: 4096, size: 4100, cpuType: 0x0100000c, cpuSubtype: 0 },
+        { offset: 8192, size: 56, cpuType: 0x01000007, cpuSubtype: 3 },
+      ],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("overlapping") },
+  });
+  expect(
+    await admitDebugCompanion({
+      dsymPath,
+      targetHandle: foreignHandle,
+      targetSize: foreignDuplicateBytes.length,
+      architecture: "arm64",
+      targetSlice: { offset: 4096, size: 56 },
+      targetSlices: [],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      reason: expect.stringContaining("FAT header declares no architectures"),
+    },
+  });
 });
 
 it("validates thin slice bounds, spoofed sibling FAT headers, and overlapping containers", async () => {

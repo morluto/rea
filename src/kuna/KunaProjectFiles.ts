@@ -257,6 +257,12 @@ const parseScannedKunaFunctions = (
   return ok(functions);
 };
 
+const boundariesSchema = z.object({
+  ranges: z.int().nonnegative(),
+  dropped_inside: z.int().nonnegative(),
+  unlisted: z.int().nonnegative(),
+});
+
 const inventorySchema = z.object({
   functions: z.array(
     z.object({
@@ -267,6 +273,30 @@ const inventorySchema = z.object({
     }),
   ),
 });
+
+export interface KunaInventoryBounds {
+  readonly ranges: number;
+  readonly droppedInside: number;
+  readonly unlisted: number;
+}
+
+export interface KunaInventory {
+  readonly functions: readonly KunaInventoryFunction[];
+  readonly bounds: KunaInventoryBounds | null;
+}
+
+const inventoryBounds = (value: unknown): KunaInventoryBounds | null => {
+  const parsed = boundariesSchema.safeParse(
+    isRecord(value) ? value.boundaries : undefined,
+  );
+  return parsed.success
+    ? {
+        ranges: parsed.data.ranges,
+        droppedInside: parsed.data.dropped_inside,
+        unlisted: parsed.data.unlisted,
+      }
+    : null;
+};
 
 export interface KunaInventoryFunction {
   readonly name: string;
@@ -296,7 +326,7 @@ const isStringArray = (value: unknown): value is readonly string[] => {
 
 export const parseKunaInventory = (
   text: string,
-): Result<readonly KunaInventoryFunction[], string> => {
+): Result<KunaInventory, string> => {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -328,21 +358,22 @@ export const parseKunaInventory = (
         size: entry.size,
       };
     }
-    if (valid) return ok(functions);
+    if (valid) return ok({ functions, bounds: inventoryBounds(value) });
   }
   const parsed = inventorySchema.safeParse(value);
   if (!parsed.success)
     return err(
       `the function inventory does not match Kuna's document: ${parsed.error.issues[0]?.message ?? "invalid"}`,
     );
-  return ok(
-    parsed.data.functions.map((entry) => ({
+  return ok({
+    functions: parsed.data.functions.map((entry) => ({
       name: entry.name,
       address: entry.address_hex,
       aliases: entry.aliases,
       size: entry.size,
     })),
-  );
+    bounds: inventoryBounds(value),
+  });
 };
 
 export interface KunaAssemblySpan {

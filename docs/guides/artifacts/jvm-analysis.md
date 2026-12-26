@@ -19,6 +19,39 @@ can also contain `.dex` entries. The manifest flags those entries as outside
 the Java view. An archive with `.dex` entries and no direct `.class` entry
 requires a different selection or the Android workflow.
 
+## Check original debug metadata
+
+Use `inspect-jvm-debug-metadata` in the CLI or `inspect_jvm_debug_metadata` in
+MCP to check whether a class carries compiler-emitted line and local-variable
+tables before attaching a debugger. The command works without Java or Vineflower.
+
+```sh
+rea inspect-jvm-debug-metadata /work/Example.class --json
+rea inspect-jvm-debug-metadata /work/application.jar \
+  --jar-class '{"internal_name":"example/Worker","java_release":17}' --json
+```
+
+In MCP, pass the same `path` and, for a JAR, the `jar_class` object. A Java
+release selects the effective class according to the JAR manifest and stored
+member names. The report carries both the archive digest and the selected
+member's exact stored path, release, size, and digest. Release 8 identifies
+the base member. JAR validation follows REA's shared ZIP reader and rejects
+an incomplete directory or an ambiguous effective entry.
+
+Use `method_name` and `descriptor` to select an overload. A line number table
+can map one bytecode position to several lines. Local rows identify a slot and
+a half-open bytecode range, so two variables can use the same slot. Follow
+`next_method_offset` and each table's `next_row_offset` to continue. For a
+table page, filter to its method and pass the next offset as `row_offset`.
+If `report_budget_exhausted` is true and a table returns no rows, retry its
+current `row_offset` with an exact method name and descriptor,
+`method_limit: 1`, and `row_limit: 1`.
+
+`SourceFile` is the raw compiler declaration. It cannot identify a matching
+source file on disk by itself. `source_debug_extension` includes the payload
+digest and a page of its original bytes in hexadecimal. Pass its `next_offset`
+as `extension_offset` for more bytes. Treat the payload as opaque.
+
 ## Configure the launcher
 
 | Selection           | Value                                                                                                                                                 |
@@ -131,8 +164,20 @@ The version probe has a fixed 20-second deadline. Decompilation has a fixed
 the process ownership helper has an independent compiler deadline. Caller
 cancellation also applies during preparation.
 
-Diagnostics have a fixed 4 MiB capture allowance. If they exceed it, use
-a quieter trusted launcher or select a smaller complete input. The metadata
+`producer_limits.diagnostic_bytes` bounds the stdout and stderr retained from the
+decompilation command (4 MiB by default, at most 64 MiB). Output above it stops
+the export and removes the uncommitted directory; `details.limit` names the
+field, without a `required_value` because capture stops at the first excess.
+Raise it on the next call, or use a quieter trusted launcher:
+
+```bash
+rea decompile-jvm-artifact /work/app.jar /work/app-sources \
+  --producer-limits '{"diagnostic_bytes":16777216}'
+```
+
+The version probe keeps its own fixed 4 MiB allowance. Captured diagnostics also
+count toward the metadata allowance, so a large raise can need a larger heap.
+The metadata
 allowance is 1/32 of the V8 heap at startup. The error reports the effective
 byte limit. To raise it, start REA with a larger heap using
 `NODE_OPTIONS=--max-old-space-size=<MiB>`.

@@ -37,6 +37,7 @@ const MIPS_FP_ABI_FPXX = 5;
 const MIPS_ET_REL = 1;
 const MIPS_ET_EXEC = 2;
 const MIPS_ET_DYN = 3;
+const MIPS_RECORDLESS_ALLOWED_FLAGS = EF_MIPS_ARCH | 0x9f;
 const DECLARED_O32_OPTIONS = EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC;
 
 const unsupportedRecordlessO32Options = (flags: number): number =>
@@ -239,7 +240,13 @@ export const ghidraMipsUnsupportedReason = (
       return "EF_MIPS_32BITMODE declares code for a 64-bit processor in 32-bit mode; it is outside the recordless MIPS32 admission.";
     if ((metadata.flags & EF_MIPS_ABI_ON32) !== 0)
       return "EF_MIPS_ABI_ON32 declares the n32 ABI; recordless headers carrying it are outside the recordless legacy admission.";
-    if (hasLegacyMipsHeaderShape(target)) return null;
+    if (hasLegacyMipsHeaderShape(target)) {
+      const unsupportedFlags =
+        (metadata.flags & ~MIPS_RECORDLESS_ALLOWED_FLAGS) >>> 0;
+      return unsupportedFlags === 0
+        ? null
+        : `The recordless MIPS ELF header carries unsupported e_flags bits (0x${unsupportedFlags.toString(16)}).`;
+    }
     if (metadata.type !== MIPS_ET_EXEC)
       return "The inferred-o32 legacy admission covers ET_EXEC firmware images only. A recordless relocatable object needs an explicit o32 header and a supported GNU floating-point ABI declaration.";
     return [

@@ -57,7 +57,14 @@ const movieRegions = (movie: SwfMovie) => {
         region(`${base}/${String(entry.metadata.frame)}.bin`, entry),
       );
       return stream.joined
-        ? [region(base + ".mp3", stream.joined, true), ...blocks]
+        ? [
+            region(
+              base + (stream.joined.metadata.wave_rate_hz ? ".wav" : ".mp3"),
+              stream.joined,
+              true,
+            ),
+            ...blocks,
+          ]
         : blocks;
     }),
     ...movie.sounds.map((entry) =>
@@ -72,10 +79,15 @@ const movieRegions = (movie: SwfMovie) => {
       const picture = region(
         prefix + (entry.metadata.image_format ?? "bin"),
         entry,
+        entry.metadata.conversion === "png" ||
+          entry.metadata.conversion === "jpeg" ||
+          entry.metadata.normalized_removed_markers_offset !== undefined,
       );
-      return entry.alpha
-        ? [picture, region(prefix + "alpha.zlib", entry.alpha)]
-        : [picture];
+      const images = [picture];
+      if (entry.alpha) images.push(region(prefix + "alpha.zlib", entry.alpha));
+      if (entry.alphaPng)
+        images.push(region(prefix + "alpha.png", entry.alphaPng, true));
+      return images;
     }),
     ...movie.shapes.map((entry, index) => {
       const svg = entry.metadata.conversion === "svg";
@@ -85,6 +97,17 @@ const movieRegions = (movie: SwfMovie) => {
         svg,
       );
     }),
+    ...movie.morphs.flatMap((pair, index) =>
+      pair.map((entry) => {
+        const endpoint = entry.metadata.morph_endpoint;
+        const suffix = endpoint ? "." + endpoint + ".svg" : ".bin";
+        return region(
+          "morphs/" + String(index + 1) + suffix,
+          entry,
+          endpoint !== undefined,
+        );
+      }),
+    ),
   ];
 };
 

@@ -7,9 +7,17 @@ import {
   peCertificateFixture,
   pkcs7SignedDataFixture,
 } from "../../../../src/native/pe/PeCertificates.fixture.js";
+import {
+  cmsMessage,
+  profilePlist,
+  unsupportedCmsType,
+} from "../../../fixtures/provisioningProfile.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
-import { safetensorsFixture } from "../../../fixtures/model/model.js";
+import {
+  ggufFixture,
+  safetensorsFixture,
+} from "../../../fixtures/model/model.js";
 import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
@@ -77,7 +85,7 @@ const foreignElfHeader: TargetFailureCase = {
   kind: "unrecognized",
 };
 
-const machoObject: TargetFailureCase = {
+const machoObject = {
   name: "arm64-macho-object",
   kind: "unrecognized",
   bytes: () =>
@@ -92,7 +100,7 @@ const machoObject: TargetFailureCase = {
       "base64",
     ),
   identity: true,
-};
+} satisfies TargetFailureCase;
 
 const managedSectionPastEof = (): Buffer => {
   const bytes = buildManagedPeFixture();
@@ -403,6 +411,29 @@ export default targetFailureReaders([
     ],
   },
   {
+    operation: "inspect_provisioning_profile",
+    cases: [
+      {
+        name: "provisioning-profile-truncated",
+        kind: "truncated",
+        bytes: () => cmsMessage(profilePlist()).subarray(0, 700),
+        facts: {
+          format: "provisioning-profile",
+          offset: 0,
+          available_bytes: 700,
+          required_bytes: cmsMessage(profilePlist()).length,
+        },
+        identity: true,
+      },
+      {
+        name: "provisioning-profile-other-cms-type",
+        kind: "malformed",
+        bytes: unsupportedCmsType,
+        identity: true,
+      },
+    ],
+  },
+  {
     operation: "inspect_erlang_beam",
     cases: [
       malformedElfMagic,
@@ -557,34 +588,17 @@ export default targetFailureReaders([
         name: "gguf-tensor-data-cut-short",
         kind: "truncated",
         bytes: () => {
-          const u32 = (value: number): Buffer => {
-            const bytes = Buffer.alloc(4);
-            bytes.writeUInt32LE(value);
-            return bytes;
-          };
-          const u64 = (value: bigint): Buffer => {
-            const bytes = Buffer.alloc(8);
-            bytes.writeBigUInt64LE(value);
-            return bytes;
-          };
-          const name = Buffer.from("w");
-          const header = Buffer.concat([
-            Buffer.from("GGUF"),
-            u32(3),
-            u64(1n),
-            u64(0n),
-            u64(BigInt(name.length)),
-            name,
-            u32(1),
-            u64(4n),
-            u32(0),
-            u64(0n),
-          ]);
-          const dataOffset = Math.ceil(header.length / 32) * 32;
-          return Buffer.concat([
-            header,
-            Buffer.alloc(dataOffset - header.length + 8),
-          ]);
+          const { bytes, dataOffset } = ggufFixture({
+            metadata: [],
+            tensors: [
+              { name: "w", type: 0, shape: [4n], offset: 0n, bytes: 16 },
+            ],
+          });
+          return bytes.subarray(0, dataOffset + 8);
+        },
+        partialResult: {
+          declared_tensor_count: 1,
+          tensor_declarations: [{ name: "w", file_offset: null }],
         },
         facts: {
           format: "model",

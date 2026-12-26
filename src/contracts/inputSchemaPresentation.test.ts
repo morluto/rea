@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import {
@@ -8,6 +8,12 @@ import {
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
+
+const schemaValidator = () => {
+  const validation = createMcpSchemaValidation();
+  onTestFinished(validation.clear);
+  return validation.assertions.validate;
+};
 
 const presented = (schema: z.ZodType): Record<string, unknown> =>
   presentInputJsonSchema(
@@ -22,27 +28,21 @@ it("keeps a presented object union from rejecting a value one branch accepts", (
   ]);
   const value = { value: "ok", field: "not a number" };
   expect(input.safeParse(value).success).toBe(true);
-  const validation = createMcpSchemaValidation();
-  try {
-    const schema = presented(input);
-    expect(validation.assertions.validate(schema, value)).toBe(true);
-    const compact = compactAdvertisedInputSchema(
-      schema,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
-    expect(compact.presentation).toBe("reduced");
-    expect(compact.schema.properties).toEqual({ value: { type: "string" } });
-    expect(compact.guidance.join(" ")).toContain(
-      "Provide a complete input group: value; field.",
-    );
-    expect(hasAdvertisedInputDialectViolation(compact.schema)).toBe(false);
-    expect(validation.assertions.validate(compact.schema, value)).toBe(true);
-    expect(validation.assertions.validate(compact.schema, { field: 3 })).toBe(
-      true,
-    );
-  } finally {
-    validation.clear();
-  }
+  const validate = schemaValidator();
+  const schema = presented(input);
+  expect(validate(schema, value)).toBe(true);
+  const compact = compactAdvertisedInputSchema(
+    schema,
+    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  );
+  expect(compact.presentation).toBe("reduced");
+  expect(compact.schema.properties).toEqual({ value: { type: "string" } });
+  expect(compact.guidance.join(" ")).toContain(
+    "Provide a complete input group: value; field.",
+  );
+  expect(hasAdvertisedInputDialectViolation(compact.schema)).toBe(false);
+  expect(validate(compact.schema, value)).toBe(true);
+  expect(validate(compact.schema, { field: 3 })).toBe(true);
 });
 
 it("keeps pattern-based branch inputs valid during presentation", () => {
@@ -65,20 +65,16 @@ it("keeps pattern-based branch inputs valid during presentation", () => {
   };
   const value = { value: "ok", field: "pattern value" };
   const schema = presentInputJsonSchema(canonical, () => undefined);
-  const validation = createMcpSchemaValidation();
-  try {
-    expect(validation.assertions.validate(canonical, value)).toBe(true);
-    expect(validation.assertions.validate(schema, value)).toBe(true);
-    const compact = compactAdvertisedInputSchema(
-      schema,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
-    expect(compact.schema.properties).toEqual({ value: { type: "string" } });
-    expect(compact.guidance.join(" ")).toContain("field");
-    expect(validation.assertions.validate(compact.schema, value)).toBe(true);
-  } finally {
-    validation.clear();
-  }
+  const validate = schemaValidator();
+  expect(validate(canonical, value)).toBe(true);
+  expect(validate(schema, value)).toBe(true);
+  const compact = compactAdvertisedInputSchema(
+    schema,
+    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  );
+  expect(compact.schema.properties).toEqual({ value: { type: "string" } });
+  expect(compact.guidance.join(" ")).toContain("field");
+  expect(validate(compact.schema, value)).toBe(true);
 });
 
 it("describes a shared parameter that cannot be typed safely during reduction", () => {
@@ -107,15 +103,11 @@ it("still merges a union whose branches are all strict objects", () => {
   const schema = presented(input);
   expect(schema).toMatchObject({ type: "object" });
   expect(JSON.stringify(schema)).toContain("Provide a complete input group");
-  const validation = createMcpSchemaValidation();
-  try {
-    expect(
-      validation.assertions.validate(schema, {
-        action: "render",
-        workflow_id: "feature",
-      }),
-    ).toBe(true);
-  } finally {
-    validation.clear();
-  }
+  const validate = schemaValidator();
+  expect(
+    validate(schema, {
+      action: "render",
+      workflow_id: "feature",
+    }),
+  ).toBe(true);
 });

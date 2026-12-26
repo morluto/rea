@@ -1,15 +1,10 @@
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it, onTestFinished } from "vitest";
 
+import { documentationRoutes } from "../../../scripts/documentation-routes.mjs";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
@@ -30,13 +25,14 @@ const copyRouteVerifier = async (cwd: string) => {
   const scripts = join(cwd, "scripts");
   await mkdir(scripts);
   const verifier = join(scripts, "verify-documentation-routes.mjs");
-  await copyFile(
-    new URL(
-      "../../../scripts/verify-documentation-routes.mjs",
-      import.meta.url,
-    ),
-    verifier,
-  );
+  for (const script of [
+    "documentation-routes.mjs",
+    "verify-documentation-routes.mjs",
+  ])
+    await copyFile(
+      new URL(`../../../scripts/${script}`, import.meta.url),
+      join(scripts, script),
+    );
   await symlink(
     fileURLToPath(new URL("../../../node_modules", import.meta.url)),
     join(cwd, "node_modules"),
@@ -116,14 +112,8 @@ it("explains how to build the default fixture manifest and preserves caller path
 it("checks rendered link attributes and decoded ids", async () => {
   const { cwd, run } = await verifierFixture();
   const verifier = await copyRouteVerifier(cwd);
-  const source = await readFile(verifier, "utf8");
-  const routes = source
-    .match(/const routes = `([^`]+)`/u)?.[1]
-    ?.trim()
-    .split(/\s+/u);
-  expect(routes).toHaveLength(67);
   const dist = join(cwd, "docs", ".vitepress", "dist");
-  for (const route of routes ?? []) {
+  for (const route of documentationRoutes) {
     await mkdir(join(dist, route, ".."), { recursive: true });
     await writeFile(
       join(dist, route + ".html"),
@@ -183,7 +173,10 @@ it("checks rendered link attributes and decoded ids", async () => {
     `<a href="#manual%26setup">Read</a><div id='manual&amp;setup'></div>` +
       `<a href="#manual%C2%A9setup">Read</a><div id="manual&copy;setup"></div>`,
   );
-  await expect(run(verifier)).resolves.toMatchObject({
-    stdout: expect.stringContaining('"ok":true'),
+  const { stdout } = await run(verifier);
+  expect(JSON.parse(stdout)).toMatchObject({
+    ok: true,
+    published_routes: documentationRoutes.length,
+    physical_edit_links: documentationRoutes.length,
   });
 });

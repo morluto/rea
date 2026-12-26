@@ -22,6 +22,8 @@ import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it.each([
@@ -53,24 +55,20 @@ it.each([
     const alias = join(root, "alias");
     await writeFile(path, "selected");
     await symlink(path, alias);
-    const service = createService();
-    try {
-      for (const [selected, reason] of [
-        [root, "invalid_format"],
-        [alias, "invalid_format"],
-        [join(root, "missing"), "invalid_value"],
-        [join(path, "child"), "invalid_value"],
-      ] as const) {
-        const result = await service.inspect({ path: selected });
-        if (result.ok) throw new Error(`Expected refusal of ${selected}`);
-        expect(result.error, selected).toMatchObject({
-          _tag: "AnalysisInputError",
-          operation,
-          issues: [{ path: ["path"], reason, message: expect.any(String) }],
-        });
-      }
-    } finally {
-      await service.close();
+    const service = closedAfterTest(createService());
+    for (const [selected, reason] of [
+      [root, "invalid_format"],
+      [alias, "invalid_format"],
+      [join(root, "missing"), "invalid_value"],
+      [join(path, "child"), "invalid_value"],
+    ] as const) {
+      const result = await service.inspect({ path: selected });
+      if (result.ok) throw new Error(`Expected refusal of ${selected}`);
+      expect(result.error, selected).toMatchObject({
+        _tag: "AnalysisInputError",
+        operation,
+        issues: [{ path: ["path"], reason, message: expect.any(String) }],
+      });
     }
   },
 );

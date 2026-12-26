@@ -10,6 +10,7 @@ import {
 import { createImmutableJavaScriptApplicationGraphSteps } from "../../domain/javascript/javascriptApplicationGraph.js";
 import { sealTransferredJavaScriptSemanticGraphSteps } from "../../domain/javascript/javascriptSemanticGraph.js";
 import { createOwnedJavaScriptApplicationEvidenceCooperatively } from "./JavaScriptApplicationEvidence.js";
+import { parseApplicationGraphEvidence } from "./JavaScriptApplicationEvidenceGraph.js";
 
 const ownedResult = () => {
   const example = javascriptApplicationAnalysisResultSchema.parse(
@@ -31,7 +32,7 @@ const ownedResult = () => {
 };
 
 describe("owned JavaScript application Evidence", () => {
-  it("lets later reads of its sealed result skip a second interpretation", async () => {
+  it("lets later reads of its sealed Evidence reuse the owned graph", async () => {
     const result = ownedResult();
     const evidence =
       await createOwnedJavaScriptApplicationEvidenceCooperatively(
@@ -41,12 +42,8 @@ describe("owned JavaScript application Evidence", () => {
         result,
       );
     expect(evidence.normalized_result).toBe(result);
-    expect(
-      complete(
-        parseOwnedJavaScriptApplicationAnalysisSteps(
-          evidence.normalized_result,
-        ),
-      ),
-    ).toBe(result);
+    const parsed = parseApplicationGraphEvidence(evidence);
+    expect(parsed).toMatchObject({ ok: true, value: { evidence } });
+    expect(parsed.ok && parsed.value.graph).toBe(result.graph);
   });
 });
