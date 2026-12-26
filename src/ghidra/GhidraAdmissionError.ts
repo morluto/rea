@@ -12,6 +12,7 @@ const GHIDRA_ADMISSION_CODES = [
   "existing_project_riscv_load_preparation",
   "existing_project_xtensa_call0",
   "existing_project_xtensa_loops",
+  "existing_project_arm_base_float",
   "existing_project_elf_image_base",
   "existing_project_analysis",
   "existing_project_debug_companion",

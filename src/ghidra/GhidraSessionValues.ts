@@ -16,6 +16,7 @@ import {
   GHIDRA_RISCV_LOAD_PREPARATION,
   GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
+import { GHIDRA_ARM_BASE_FLOAT_PROTOTYPE } from "./GhidraArmProfile.js";
 import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
   GHIDRA_XTENSA_LOOPS,
@@ -123,6 +124,14 @@ const sessionInfoSchema = z
         repeating: z.int().nonnegative(),
       })
       .refine(({ loops, repeating }) => repeating <= loops)
+      .optional(),
+    arm_calling_convention: z
+      .object({
+        policy: z.literal(GHIDRA_ARM_BASE_FLOAT_PROTOTYPE),
+        functions: z.int().nonnegative(),
+        definitions: z.int().nonnegative(),
+      })
+      .strict()
       .optional(),
     xtensa_calling_convention: z
       .object({

@@ -11,6 +11,7 @@ import type {
 import { silentLogger } from "../logger.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
+  ghidraArmBaseFloatFailure,
   ghidraArmProfileParameters,
   ghidraArmLanguageOverride,
 } from "./GhidraArmProfile.js";
@@ -181,6 +182,47 @@ describe("bounded Ghidra ARM admission", () => {
     expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
   });
 
+  it.each([
+    ["ET_REL", 1],
+    ["ET_EXEC", 2],
+    ["ET_DYN without PT_INTERP", 3],
+  ])(
+    "commits the base float convention for an ARMv7-A %s with neither float flag",
+    async (_name, type) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target({
+        type,
+        flags: 0x05000002,
+        extensions: [
+          { tag: 44, value: 2 },
+          { tag: 68, value: 3 },
+        ],
+      });
+      expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
+      const resolved = await ghidra.resolveAnalysisProfile(value);
+      if (!resolved.ok) throw resolved.error;
+      expect(resolved.value.profile?.parameters).toMatchObject({
+        arm_support_lane: "elf32-le-eabi5-v7-base-float",
+        arm_calling_convention: "softfp-prototype-v1",
+        language_id: "auto-from-header",
+      });
+    },
+  );
+
+  it("fails when the session does not confirm the committed float convention", () => {
+    const report = {
+      policy: "softfp-prototype-v1",
+      functions: 1,
+      definitions: 0,
+    } as const;
+    expect(ghidraArmBaseFloatFailure(true, report)).toBeUndefined();
+    expect(ghidraArmBaseFloatFailure(false, undefined)).toBeUndefined();
+    expect(ghidraArmBaseFloatFailure(true, undefined)).toContain("did not");
+    expect(ghidraArmBaseFloatFailure(false, report)).toContain(
+      "did not commit",
+    );
+  });
+
   it("keeps the v7 pin for ARMv7-A images that declare hardware divide and virtualization", () => {
     expect(
       ghidraArmLanguageOverride(
@@ -216,7 +258,15 @@ describe("bounded Ghidra ARM admission", () => {
     [{ type: 3, flags: 0x05000200 }, "PT_INTERP"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
-    [{ flags: 0x05000000 }, "requires EF_ARM_ABI_FLOAT_HARD"],
+    [
+      { flags: 0x05000000, extensions: [{ tag: 28, value: 1 }] },
+      "requires EF_ARM_ABI_FLOAT_HARD",
+    ],
+    [
+      { type: 3, flags: 0x05000000, extensions: [{ tag: 28, value: 1 }] },
+      "PT_INTERP",
+    ],
+    [{ flags: 0x05000000, cpuArchProfile: "R" }, "EF_ARM_ABI_FLOAT_HARD"],
     [{ cpuArch: null }, "Tag_CPU_arch"],
     [{ cpuArch: 14 }, "v8-A"],
     [{ cpuArch: 6 }, "v6"],

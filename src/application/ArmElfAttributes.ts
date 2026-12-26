@@ -29,7 +29,9 @@ const ARM_ATTRIBUTES_MAX_BYTES = 65536;
 const ARM_ATTRIBUTES_MAX_TAGS = 4096;
 const TAG_CPU_ARCH = 6;
 const TAG_CPU_ARCH_PROFILE = 7;
-const ISA_EXTENSION_TAGS = new Set([44, 66, 68]);
+const TAG_ABI_VFP_ARGS = 28;
+const RETAINED_TAGS = new Set([TAG_ABI_VFP_ARGS, 44, 66, 68]);
+const EF_ARM_ABI_FLOAT_MASK = 0x00000600;
 
 const readUleb128 = (
   bytes: Buffer,
@@ -130,7 +132,7 @@ const scanAeabiScope = (
     const value = readUleb128(section, cursor, end);
     if (value === null) return null;
     cursor = value.next;
-    if (ISA_EXTENSION_TAGS.has(tag.value))
+    if (RETAINED_TAGS.has(tag.value))
       extensions.push({ tag: tag.value, value: value.value });
   }
   return {
@@ -421,10 +423,16 @@ export const readArmElfCpuArch = async (
   };
   const section = await locateAttributesSection();
   if (!section.ok) return section;
+  const declarations =
+    section.value === undefined
+      ? NO_AEABI_DECLARATIONS
+      : armAttributesDeclarations(section.value);
   return ok({
-    ...(section.value === undefined
-      ? { cpuArch: null, cpuArchProfile: null, extensions: [] }
-      : armAttributesDeclarations(section.value)),
+    ...declarations,
+    extensions:
+      (flags & EF_ARM_ABI_FLOAT_MASK) === 0
+        ? declarations.extensions
+        : declarations.extensions.filter(({ tag }) => tag !== TAG_ABI_VFP_ARGS),
     limitations,
   });
 };

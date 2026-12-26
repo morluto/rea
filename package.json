@@ -70,6 +70,7 @@
     "bridge/ghidra/ReaGhidraAnalyzerOptions.java",
     "bridge/ghidra/ReaGhidraNoReturnFix.java",
     "bridge/ghidra/ReaGhidraMipsSoftFloat.java",
+    "bridge/ghidra/ReaGhidraArmBaseFloat.java",
     "bridge/ghidra/ReaGhidraXtensaCall0.java",
     "bridge/ghidra/ReaGhidraXtensaLoops.java",
     "bridge/ghidra/ReaGhidraRiscvCallingConvention.java",

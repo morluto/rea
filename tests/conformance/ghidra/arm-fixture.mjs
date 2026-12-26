@@ -126,6 +126,45 @@ export async function buildArmCompatibilityFixtures(directory, commands) {
     hasInterpreter: false,
     hardwareDivide: false,
   });
+  const unlabeledFloatFlags = 0x05000000;
+  const baseFloatSource = fileURLToPath(
+    new URL("../c/arm-base-float.c", import.meta.url),
+  );
+  for (const [name, type, options] of [
+    ["armv7-base-float-object", 1, ["-fno-pic", "-c"]],
+    ["armv7-base-float-exec", 2, ["-fno-pic", "-static", "-fuse-ld=lld"]],
+    ["armv7-base-float-shared", 3, ["-fPIC", "-shared", "-fuse-ld=lld"]],
+  ]) {
+    const path = join(directory, name + ".elf");
+    await commands.exec(
+      compiler,
+      [
+        "--target=arm-linux-gnueabi",
+        "-march=armv7-a+fp",
+        "-mfpu=vfpv3",
+        "-mfloat-abi=softfp",
+        ...options,
+        "-nostdlib",
+        "-O0",
+        "-g",
+        baseFloatSource,
+        "-o",
+        path,
+      ],
+      { timeout: 60000 },
+    );
+    const image = await readFile(path);
+    image.writeUInt32LE(unlabeledFloatFlags, 36);
+    await writeFile(path, image);
+    fixtures.push({
+      name,
+      path,
+      flags: unlabeledFloatFlags,
+      type,
+      hasInterpreter: false,
+      baseFloat: true,
+    });
+  }
   return fixtures;
 }
 

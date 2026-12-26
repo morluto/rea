@@ -6,6 +6,7 @@ import type {
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 
+const ET_REL = 1;
 const ET_EXEC = 2;
 const ET_DYN = 3;
 const EABI_VERSION_MASK = 0xff000000;
@@ -21,6 +22,8 @@ const ARM_CPU_ARCH_V7 = 10;
 const ARM_CPU_ARCH_PROFILE_A = "A";
 const pinnedLane = "elf32-exec-le-eabi5-v7-pinned";
 const headerSelectedLane = "elf32-le-header-selected";
+const baseFloatLane = "elf32-le-eabi5-v7-base-float";
+const TAG_ABI_VFP_ARGS = 28;
 const TAG_DIV_USE = 44;
 const TAG_T2EE_USE = 66;
 const TAG_VIRTUALIZATION_USE = 68;
@@ -89,9 +92,23 @@ export const isGhidraArmSoftFloatTarget = (target: BinaryTarget): boolean =>
   target.arm !== undefined &&
   (target.arm.flags & EF_ARM_ABI_FLOAT_SOFT) !== 0;
 
+const declaresBaseFloat = (metadata: ArmElfMetadata): boolean =>
+  (metadata.type === ET_REL ||
+    metadata.type === ET_EXEC ||
+    metadata.type === ET_DYN) &&
+  (metadata.flags & EABI_VERSION_MASK) === EF_ARM_EABI_VER5 &&
+  (metadata.flags & (EF_ARM_ABI_FLOAT_SOFT | EF_ARM_ABI_FLOAT_HARD)) === 0 &&
+  isArmv7aDeclaration(metadata) &&
+  metadata.extensions?.some(
+    ({ tag, value }) => tag === TAG_ABI_VFP_ARGS && value !== 0,
+  ) !== true;
+
 const selectArmLane = (
   metadata: ArmElfMetadata,
-): Result<typeof pinnedLane | typeof headerSelectedLane, string> => {
+): Result<
+  typeof pinnedLane | typeof headerSelectedLane | typeof baseFloatLane,
+  string
+> => {
   if (metadata.elfClass !== 32)
     return err(
       "This Ghidra ARM lane supports ELF32 only; ELF64 AArch64 images use the separately verified arm64 lane.",
@@ -101,8 +118,10 @@ const selectArmLane = (
       "This Ghidra ARM lane supports little-endian images only; big-endian armeb and mixed-endian targets need separate verification.",
     );
   const fixedAddress = metadata.type === ET_EXEC;
+  const baseFloat = declaresBaseFloat(metadata);
   if (
     !fixedAddress &&
+    !baseFloat &&
     !(metadata.type === ET_DYN && metadata.hasInterpreter === true)
   )
     return err(
@@ -130,7 +149,7 @@ const selectArmLane = (
     (eabiVersion === EF_ARM_EABI_VER5 &&
       softFloat &&
       (isArmv5teDeclaration(metadata) || armv7a));
-  if (!compatibility) {
+  if (!compatibility && !baseFloat) {
     if (eabiVersion !== EF_ARM_EABI_VER5)
       return err(
         "This Ghidra ARM lane requires EABI5 or an EABI4 ET_EXEC image; other ABI and load combinations need separate verification.",
@@ -141,7 +160,7 @@ const selectArmLane = (
       );
     if (!hardFloat)
       return err(
-        "This Ghidra ARM lane requires EF_ARM_ABI_FLOAT_HARD; images with an unspecified float convention need their own verified build.",
+        "This Ghidra ARM lane requires EF_ARM_ABI_FLOAT_HARD; images with an unspecified float convention are supported only for ARMv7-A without a nonzero Tag_ABI_VFP_args.",
       );
     if (metadata.cpuArch === undefined || metadata.cpuArch === null)
       return err(
@@ -171,7 +190,48 @@ const selectArmLane = (
     return err(
       `Ghidra ARM analysis requires separate verification for ThumbEE, and for hardware divide and virtualization extensions outside EABI5 ARMv7-A. This image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}.`,
     );
+  if (baseFloat) return ok(baseFloatLane);
   return ok(fixedAddress && !compatibility ? pinnedLane : headerSelectedLane);
+};
+
+export const GHIDRA_ARM_BASE_FLOAT_PROTOTYPE = "softfp-prototype-v1";
+
+export const isGhidraArmBaseFloatTarget = (target: BinaryTarget): boolean => {
+  if (!isArmElf(target) || target.arm === undefined) return false;
+  const selected = selectArmLane(target.arm);
+  return selected.ok && selected.value === baseFloatLane;
+};
+
+export interface GhidraArmBaseFloatReport {
+  readonly policy: typeof GHIDRA_ARM_BASE_FLOAT_PROTOTYPE;
+  readonly functions: number;
+  readonly definitions: number;
+}
+
+export const ghidraArmBaseFloatFailure = (
+  expected: boolean,
+  report: GhidraArmBaseFloatReport | undefined,
+): string | undefined =>
+  expected === (report !== undefined)
+    ? undefined
+    : expected
+      ? `The Ghidra session did not report the committed ARM calling-convention policy ${GHIDRA_ARM_BASE_FLOAT_PROTOTYPE}.`
+      : "The Ghidra session reported an ARM calling-convention policy that the profile did not commit.";
+
+export const ghidraArmBaseFloatLimitations = (
+  target: BinaryTarget,
+  existingProject: boolean,
+): readonly string[] => {
+  if (!isGhidraArmBaseFloatTarget(target)) return [];
+  const declaration =
+    "This ARM ELF sets neither float-ABI flag and declares no Tag_ABI_VFP_args, whose default is the base procedure-call standard: float and double travel in core registers.";
+  return existingProject
+    ? [
+        `${declaration} This session reads an existing Ghidra project read-only, so REA did not assign Ghidra's __stdcall_softfp prototype and has not checked each function's prototype. Ghidra's default ARM prototype uses VFP registers for typed float and double values.`,
+      ]
+    : [
+        `${declaration} After auto-analysis, REA assigns Ghidra's __stdcall_softfp prototype where no explicit function convention is recorded. Calls to addresses without a function, calls through untyped pointers and parameters inferred before the assignment can still reflect the default prototype. Compiler helpers such as __aeabi_dadd have no declared parameters. Check float values at these calls against the disassembly.`,
+      ];
 };
 
 export const ghidraArmUnsupportedReason = (
@@ -221,5 +281,8 @@ export const ghidraArmProfileParameters = (
             : "unspecified",
     },
     ...(selected.ok ? { arm_support_lane: selected.value } : {}),
+    ...(isGhidraArmBaseFloatTarget(target)
+      ? { arm_calling_convention: GHIDRA_ARM_BASE_FLOAT_PROTOTYPE }
+      : {}),
   };
 };
