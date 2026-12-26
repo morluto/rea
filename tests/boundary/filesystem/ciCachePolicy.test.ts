@@ -183,8 +183,6 @@ async function verifyPrefixedHashFiles(
   const keyExpressions = [
     retentionEnv.CACHE_KEEP_KEY,
     retentionEnv.CACHE_DEEP_KEEP_KEY,
-    retentionEnv.CACHE_KNIP_KEEP_KEY,
-    retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY,
   ];
   let targetHash: string | undefined;
   for (const expression of keyExpressions) {
@@ -217,14 +215,7 @@ async function verifyPrefixedHashFiles(
   return targetHash!;
 }
 
-const retentionKeyFiles = [
-  ".npmrc",
-  ".nvmrc",
-  "knip.json",
-  "package-lock.json",
-  "package.json",
-  "tsconfig.json",
-];
+const retentionKeyFiles = [".npmrc", ".nvmrc", "package-lock.json"];
 
 async function stageRetentionInputs(
   run: string,
@@ -322,8 +313,8 @@ async function stageRetentionInputs(
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-  expect(() => stage(targetSha + ":tsconfig.json")).toThrow(
-    /did not match its Git object: tsconfig.json/u,
+  expect(() => stage(targetSha + ":package-lock.json")).toThrow(
+    /did not match its Git object: package-lock.json/u,
   );
   for (const name of ["trusted-retention", "triggering-source"])
     await expect(access(join(workspace, name))).rejects.toMatchObject({
@@ -799,16 +790,15 @@ const expectSnapshotPolicy = (
 };
 
 it.each([
-  ["static", "static-cache", "npm run check:ci:fast"],
-  ["static-deep", "static-cache", "npm run check:ci:deep:job"],
-  ["build", "knip-cache", "node scripts/run-turbo.mjs run knip"],
+  ["static", "npm run check:ci:fast"],
+  ["static-deep", "npm run check:ci:deep:job"],
 ] as const)(
   "shares static task snapshots in %s only after successful validation",
-  (job, id, command) => {
+  (job, command) => {
+    const id = "static-cache";
     const ci = workflows.find(({ file }) => file === "ci.yml");
     const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
-    const path =
-      id === "knip-cache" ? "node_modules/.cache/knip" : ".turbo/cache/";
+    const path = ".turbo/cache/";
     const restore = steps.find((step) => step.id === id);
     if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
     expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
@@ -840,18 +830,40 @@ it.each([
       check: steps[check]?.if,
       save: save.if,
     });
-    if (job === "build") {
-      const prepare = steps.findIndex(
-        (step) => step.run === "npm run test:prepare",
-      );
-      expect(prepare).toBeGreaterThanOrEqual(0);
-      expect(prepare).toBeLessThan(check);
-    }
     expect(
       steps.find((step) => step.run === "node scripts/ci/cache-retention.mjs"),
     ).toBeUndefined();
   },
 );
+
+it("checks unused code after preparing the build without transferring Knip metadata", () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml");
+  const steps = ci?.workflow.jobs?.build?.steps ?? [];
+  const prepare = steps.findIndex(
+    (step) => step.run === "npm run test:prepare",
+  );
+  const check = steps.findIndex(
+    (step) => step.run === "node scripts/run-turbo.mjs run knip",
+  );
+  expect(prepare).toBeGreaterThanOrEqual(0);
+  expect(check).toBeGreaterThan(prepare);
+  expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
+  const condition = z.string().parse(steps[check]?.if);
+  for (const tier of ["fast", "warm", "full"]) {
+    for (const code of [true, false]) {
+      const needs = { changes: { outputs: { tier, code: String(code) } } };
+      expect(evaluatePolicy(condition, { needs, success: () => true })).toBe(
+        code,
+      );
+    }
+  }
+  expect(
+    steps.some((step) => step.with?.path === "node_modules/.cache/knip"),
+  ).toBe(false);
+  expect(
+    steps.some((step) => step.run === "node scripts/ci/cache-retention.mjs"),
+  ).toBe(false);
+});
 
 it("deletes superseded caches only from the trusted follow-up workflow", async () => {
   const workflow = z
@@ -945,7 +957,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   }
   const staticSteps = ci.jobs?.static?.steps ?? [];
   const deepSteps = ci.jobs?.["static-deep"]?.steps ?? [];
-  const buildSteps = ci.jobs?.build?.steps ?? [];
   const publishedKey = (steps: typeof deepSteps, id: string) =>
     z
       .string()
@@ -956,7 +967,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       );
   const savedOnThisRun = "${{ github.event.workflow_run.head_sha }}";
   const deepPrefix = "rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-";
-  const knipPrefix = "knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-";
   const targetSourceKey = (steps: typeof deepSteps, id: string) =>
     publishedKey(steps, id)
       .replaceAll("${{ github.sha }}", savedOnThisRun)
@@ -979,29 +989,12 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(publishedKey(deepSteps, "static-cache").startsWith(deepPrefix)).toBe(
     true,
   );
-  expect(retentionEnv.CACHE_KNIP_PREFIX).toBe(knipPrefix);
-  const knipKey = targetSourceKey(buildSteps, "knip-cache");
-  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(knipKey);
-  expect(retentionEnv.CACHE_KNIP_ARM64_PREFIX).toBe(
-    knipPrefix.replace("${{ runner.arch }}", "ARM64"),
-  );
-  expect(retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY).toBe(
-    knipKey.replace("${{ runner.arch }}", "ARM64"),
-  );
-  expect(publishedKey(buildSteps, "knip-cache").startsWith(knipPrefix)).toBe(
-    true,
-  );
-  const toolchain = "hashFiles('.nvmrc', '.npmrc', 'package-lock.json')";
-  for (const [steps, id, inputs] of [
-    [staticSteps, "static-cache", toolchain],
-    [deepSteps, "static-cache", toolchain],
-    [
-      buildSteps,
-      "knip-cache",
-      "hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json')",
-    ],
-  ] as const) {
-    const key = publishedKey(steps, id);
+  expect(
+    Object.keys(retentionEnv).some((key) => key.startsWith("CACHE_KNIP")),
+  ).toBe(false);
+  const inputs = "hashFiles('.nvmrc', '.npmrc', 'package-lock.json')";
+  for (const steps of [staticSteps, deepSteps]) {
+    const key = publishedKey(steps, "static-cache");
     expect(key).toContain(inputs);
     expect(key.endsWith("${{ github.sha }}")).toBe(true);
   }
