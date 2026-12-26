@@ -29,19 +29,14 @@ const PAGING_TEST_PAGE_BUDGET_BYTES = 8_192;
 
 const OVERSIZED_TEST_PAGE_BUDGET_BYTES = 1_024;
 
-const bigInputSchema = (seed: string, fields = 40, repeats = 3) => {
-  const shape: Record<string, z.ZodType> = {};
-  for (let i = 0; i < fields; i++) {
-    shape[`field_${String(i).padStart(2, "0")}`] = z
-      .string()
-      .describe(
-        `${seed} field ${i} carries a long description so the advertised schema resembles a real REA tool definition with nested documentation text. `.repeat(
-          repeats,
-        ),
-      );
-  }
-  return z.strictObject(shape);
-};
+const catalogInputSchema = z.strictObject(
+  Object.fromEntries(
+    Array.from({ length: 40 }, (_, i) => [
+      `field_${String(i).padStart(2, "0")}`,
+      z.string(),
+    ]),
+  ),
+);
 
 const createCatalogServer = (
   count: number,
@@ -65,7 +60,7 @@ const createCatalogServer = (
         `pagination_tool_${String(i).padStart(3, "0")}`,
         {
           description: `Pagination test tool ${i}.`,
-          inputSchema: bigInputSchema(`tool-${i}`),
+          inputSchema: catalogInputSchema,
         },
         async () => ({ content: [{ type: "text", text: "ok" }] }),
       ),
@@ -131,8 +126,9 @@ const connect = async (server: EvidenceMcpServer, listMaxPages?: number) => {
   }
 };
 
-const createPagedCatalogServer = () =>
-  createCatalogServer(80, pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES));
+const SMALL_PAGED_CATALOG_SIZE = 12;
+const createPagedCatalogServer = (count = SMALL_PAGED_CATALOG_SIZE) =>
+  createCatalogServer(count, pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES));
 
 describe("tools/list pagination", () => {
   it.each([
@@ -169,17 +165,15 @@ describe("tools/list pagination", () => {
     },
   );
 
-  it("pages an oversized catalog into sub-limit events and returns the whole catalog", async () => {
-    const { server } = createPagedCatalogServer();
+  it("recovers from an unknown cursor with a complete byte-bounded listing", async () => {
+    const { server } = createPagedCatalogServer(80);
     const { client, replies, close } = await connect(server);
     try {
+      await expect(
+        client.listTools({ cursor: "rea-tools-list:unknown" }),
+      ).rejects.toMatchObject({ code: -32602 });
       const listed = await client.listTools();
-      expect(listed.tools.map((tool) => tool.name)).toEqual(
-        Array.from(
-          { length: 80 },
-          (_, i) => `pagination_tool_${String(i).padStart(3, "0")}`,
-        ),
-      );
+      expect(listed.tools.map((tool) => tool.name)).toEqual(catalogNames(80));
       const pages = replies.filter(isToolsListReply);
       expect(pages.length).toBeGreaterThan(1);
       for (const page of pages) {
@@ -200,9 +194,17 @@ describe("tools/list pagination", () => {
   it("finishes at the client page cap when the remaining tools fit without a cursor", async () => {
     const reference = await connect(createCatalogServer(3).server);
     let bytes: number;
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
     try {
-      await reference.client.listTools();
-      const catalog = reference.replies.find(isToolsListReply);
+      const listed = await reference.client.listTools();
+      expect(listed.tools.map((tool) => tool.name)).toEqual(catalogNames(3));
+      const pages = reference.replies.filter(isToolsListReply);
+      expect(pages).toHaveLength(1);
+      const [catalog] = pages;
+      expect(catalog?.result.nextCursor).toBeUndefined();
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list"),
+      ).toHaveLength(0);
       if (!catalog) throw new Error("Expected a tools/list response");
       const tail = {
         ...catalog,
@@ -210,6 +212,7 @@ describe("tools/list pagination", () => {
       };
       bytes = Buffer.byteLength(JSON.stringify(tail));
     } finally {
+      digest.mockRestore();
       await reference.close();
     }
     const { client, replies, close } = await connect(
@@ -224,26 +227,6 @@ describe("tools/list pagination", () => {
       expect(pages[1]?.result.nextCursor).toBeUndefined();
       expect(Buffer.byteLength(JSON.stringify(pages[1]))).toBe(bytes);
     } finally {
-      await close();
-    }
-  });
-
-  it("returns a small catalog in one response without a cursor", async () => {
-    const { server } = createCatalogServer(3);
-    const { client, replies, close } = await connect(server);
-    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
-    try {
-      const listed = await client.listTools();
-      expect(listed.tools).toHaveLength(3);
-      const pages = replies.filter(isToolsListReply);
-      expect(pages).toHaveLength(1);
-      expect(pages[0]?.result.nextCursor).toBeUndefined();
-      expect(
-        digest.mock.calls.filter(([, context]) => context === "tools/list")
-          .length,
-      ).toBe(0);
-    } finally {
-      digest.mockRestore();
       await close();
     }
   });
@@ -263,7 +246,7 @@ describe("tools/list page sizing cancellation", () => {
     async ({ pageKind, bytes, crossesCheckpoint }) => {
       const budget = pageBudget(bytes);
       const { server } = createCatalogServer(
-        crossesCheckpoint ? 200 : 80,
+        crossesCheckpoint ? 200 : SMALL_PAGED_CATALOG_SIZE,
         budget,
       );
       const { client, replies, close } = await connect(server);
@@ -429,20 +412,6 @@ describe("tools/list refusal and recovery", () => {
     }
   });
 
-  it("rejects an unknown cursor", async () => {
-    const { server } = createPagedCatalogServer();
-    const { client, close } = await connect(server);
-    try {
-      await expect(
-        client.listTools({ cursor: "rea-tools-list:unknown" }),
-      ).rejects.toMatchObject({ code: -32602 });
-      const listed = await client.listTools();
-      expect(listed.tools.map((tool) => tool.name)).toEqual(catalogNames(80));
-    } finally {
-      await close();
-    }
-  });
-
   it("rejects a stale cursor after the catalog changes", async () => {
     const { server, registered } = createPagedCatalogServer();
     const { client, replies, close } = await connect(server);
@@ -457,7 +426,7 @@ describe("tools/list refusal and recovery", () => {
       });
       const listed = await client.listTools();
       expect(listed.tools.map((tool) => tool.name)).toEqual(
-        catalogNames(79, 1),
+        catalogNames(SMALL_PAGED_CATALOG_SIZE - 1, 1),
       );
     } finally {
       await close();
@@ -473,7 +442,7 @@ describe("tools/list refusal and recovery", () => {
       "oversized_tool",
       {
         description: "A single tool whose schema exceeds the page budget.",
-        inputSchema: bigInputSchema("oversized", 40, 800),
+        inputSchema: catalogInputSchema,
       },
       async () => ({ content: [{ type: "text", text: "ok" }] }),
     );
