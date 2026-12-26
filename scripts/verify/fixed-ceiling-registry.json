@@ -123,6 +123,16 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/BethesdaArchiveArtifactReader.ts": {
+    "\"The Bethesda archive table byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds BSA and BA2 record and name tables (64 MiB) so declared counts cannot make the reader buffer most of a large archive."
+    },
+    "\"The Bethesda archive file count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds declared BSA and BA2 files (524,288) so minimal records cannot retain an unbounded member inventory."
+    }
+  },
   "src/artifacts/RenpyArchiveArtifactReader.ts": {
     "\"The Ren'Py archive index byte allowance\"": {
       "class": "representation",

@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { BethesdaArchiveArtifactReader } from "./BethesdaArchiveArtifactReader.js";
 import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
@@ -545,6 +546,17 @@ const NON_ZIP_FORMATS = {
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, the declared icon/title banner, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "bethesda-archive": container("bethesda-archive", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Bethesda archive inventory reads BSA (103, 104 and 105) and general BA2 file tables and serves stored and zlib members. LZ4 and XMem members are listed without bytes, BA2 texture records are not read, and name hashes are not checked.",
+    createReader: (path, options) =>
+      new BethesdaArchiveArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,

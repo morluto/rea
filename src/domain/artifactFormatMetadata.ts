@@ -149,6 +149,10 @@ import {
 } from "./luaBytecode.js";
 import { javaCardCapMetadataSchema } from "./formatMetadata/javaCardCapMetadata.js";
 import {
+  bethesdaArchiveEntryMetadataSchema,
+  bethesdaArchiveMetadataSchema,
+} from "./formatMetadata/bethesdaArchiveMetadata.js";
+import {
   renpyArchiveEntryMetadataSchema,
   renpyArchiveMetadataSchema,
 } from "./formatMetadata/renpyArchiveMetadata.js";
@@ -271,6 +275,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  bethesdaArchiveMetadataSchema,
+  bethesdaArchiveEntryMetadataSchema,
   javaCardCapMetadataSchema,
   renpyArchiveEntryMetadataSchema,
   renpyArchiveMetadataSchema,
@@ -540,6 +546,10 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "bethesda-archive":
+    "Its header facts come from the archive's own bytes, which content comparison covers.",
+  "bethesda-archive-entry":
+    "index is layout, the stored name and its hash restate the entry's path, and compression describes storage; member bytes are compared by content when they can be read.",
   "java-card-cap":
     "Its identities and component list come from ZIP directory and member bytes, which content comparison covers.",
   "renpy-archive":
