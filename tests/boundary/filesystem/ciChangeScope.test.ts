@@ -3148,6 +3148,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
       "scripts/lib/verifier-run.mjs",
       "scripts/lib/verify-commands.mjs",
       "scripts/lib/verifier-command-owner.mts",
+      "scripts/lib/windows-owned-command.mjs",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
