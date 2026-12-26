@@ -2,7 +2,9 @@ import {
   maxFileBytesReadBudget,
   PE_FILE_CEILING_BYTES,
 } from "../../domain/artifactReadBudget.js";
+import type { PrefixedByteSource } from "../../domain/byteSource.js";
 import {
+  admittedByteSource,
   artifactFileCeilingConstraint,
   artifactFilePrimaryFacts,
   artifactParseFailure,
@@ -66,12 +68,6 @@ const LIMITATIONS = [
   "A UPX- or MPRESS-packed image keeps its resources compressed; unpack it before inspection. The executable is not run.",
 ] as const;
 
-type Source = {
-  readonly size: number;
-  readonly prefix: Buffer;
-  readRange(offset: number, length: number): Promise<Buffer>;
-};
-
 export class AutoitAutohotkeyProvider {
   readonly identity = AUTOIT_AUTOHOTKEY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -116,7 +112,7 @@ export class AutoitAutohotkeyProvider {
             async (handle) => {
               try {
                 const report = await inspectSource(
-                  handle,
+                  admittedByteSource("AutoIt and AutoHotkey", handle),
                   {
                     path: input.path,
                     sha256: handle.sha256,
@@ -145,7 +141,7 @@ export class AutoitAutohotkeyProvider {
 }
 
 const inspectSource = async (
-  source: Source,
+  source: PrefixedByteSource,
   artifact: AutoitAutohotkeyReport["artifact"],
   input: InspectAutoitAutohotkeyInput,
   signal: AbortSignal | undefined,

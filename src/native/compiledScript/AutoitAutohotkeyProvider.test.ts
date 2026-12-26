@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import {
   AU3_CONTAINER_MAGIC,
   inspectAutoitAutohotkeyInputSchema,
 } from "../../domain/native/autoitAutohotkey.js";
 import { peResourceFixture } from "../../domain/pe/peResources.fixture.js";
+import * as ranges from "../../filesystem/readFileHandleRange.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AutoitAutohotkeyProvider } from "./AutoitAutohotkeyProvider.js";
 
@@ -241,6 +242,40 @@ describe("failures", () => {
     expect(error.resource).toBe("capacity");
     expect(error.reportedLimits).toMatchObject({ max_entries: 1 });
   });
+});
+
+describe("short reads", () => {
+  it.each([
+    {
+      region: "script",
+      at: ">AUTOHOTKEY SCRIPT<",
+      payload: Buffer.from(AHK_TEXT),
+    },
+    { region: "AutoIt container", at: "SCRIPT", payload: au3("EA06") },
+  ])(
+    "rejects a short $region read before reporting a verdict",
+    async ({ at, payload }) => {
+      const { bytes } = peResourceFixture(false, [rcdata(at, payload)]);
+      const payloadAt = bytes.indexOf(payload);
+      const read = ranges.readFileHandleRange;
+      const spy = vi
+        .spyOn(ranges, "readFileHandleRange")
+        .mockImplementation(async (...args) => {
+          const range = await read(...args);
+          return args[1] === payloadAt ? range.subarray(0, -1) : range;
+        });
+      try {
+        const result = await inspect(bytes);
+        if (result.ok) throw new Error("Expected a changed artifact");
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisArtifactChangedError",
+          integrityCheck: "read-coverage",
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 });
 
 describe("incomplete resource walks", () => {
