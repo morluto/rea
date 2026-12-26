@@ -1,4 +1,5 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
+import { nodeReconciliationFixture } from "../../../tests/fixtures/nodeRuntimeReconciliation.js";
+import { javascriptRuntimeObservationSchema } from "../../domain/javascript/javascriptRuntimeObservation.js";
 import { expect, it } from "vitest";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import {
@@ -153,21 +154,19 @@ it("preserves attach-limited frame and worker coverage through service graph Evi
   expect(runtime).toHaveLength(4);
   for (const node of runtime) {
     const partial = node.kind === "frame" || node.kind === "worker";
+    const coverage = {
+      status: partial ? "partial" : "complete",
+      truncated: false,
+      omitted_count: partial ? null : 0,
+    };
     for (const observation of node.observations)
-      expect(observation.evidence.coverage).toMatchObject({
-        status: partial ? "partial" : "complete",
-        truncated: false,
-        omitted_count: partial ? null : 0,
-      });
-    for (const edge of result.graph.edges.filter(
-      ({ target_node_id }) => target_node_id === node.node_id,
-    ))
-      if (edge.evidence.authority === "passive-cdp-runtime")
-        expect(edge.evidence.coverage).toMatchObject({
-          status: partial ? "partial" : "complete",
-          truncated: false,
-          omitted_count: partial ? null : 0,
-        });
+      expect(observation.evidence.coverage).toMatchObject(coverage);
+    for (const edge of result.graph.edges)
+      if (
+        edge.target_node_id === node.node_id &&
+        edge.evidence.authority === "passive-cdp-runtime"
+      )
+        expect(edge.evidence.coverage).toMatchObject(coverage);
   }
   expect(result.graph.coverage).toMatchObject({
     status: "partial",
@@ -177,61 +176,30 @@ it("preserves attach-limited frame and worker coverage through service graph Evi
 });
 
 it("preserves unresolved Inspector target location reason through service Evidence", () => {
+  const [base] = nodeReconciliationFixture(false).runtime_observations;
+  if (!base) throw new Error("Expected a Node observation");
+  const runtime = javascriptRuntimeObservationSchema.parse(
+    base.normalized_result,
+  );
   const evidence = createEvidence(
-    unknownTarget("not-observed"),
+    evidenceSubjectInput(base.subject),
+    base.provider,
     {
-      id: "rea-v8-inspector",
-      name: "REA passive Node/Electron V8 Inspector provider",
-      version: "1",
-    },
-    {
-      predicateType: "rea.javascript-runtime-observation",
-      operation: "observe_javascript_runtime",
-      parameters: {
-        inspector_endpoint: "http://127.0.0.1:9229",
-        target_id: "node-main",
-        observation_ms: 0,
-      },
-      authority: "external-service",
-      confidence: "observed",
+      predicateType: base.predicate_type,
+      operation: base.operation,
+      parameters: base.parameters,
+      authority: base.authority,
+      confidence: base.confidence,
       result: {
-        runtime: {
-          product: "node/fixture",
-          protocol_version: "1.1",
-          v8_version: null,
-        },
+        ...runtime,
         target: {
-          target_id: "node-main",
-          protocol_type: "node",
-          attached: null,
+          ...runtime.target,
           location: {
             kind: "unresolved",
             reported_url: "file:///operator-selected.js",
             reason: "location-authorization-not-attempted",
           },
-          runtime_kind: "unknown",
-          runtime_kind_authority: "not-declared",
         },
-        capture: {
-          observation_ms: 0,
-          events_observed: 0,
-          events_retained: 0,
-          events_dropped: 0,
-          metadata_bytes_retained: 0,
-          truncated: false,
-          truncation_reasons: [],
-        },
-        scripts: {
-          items: [],
-          observed_total: 0,
-          parse_failed_total: 0,
-          excluded: { unsupported_location: 0, invalid_protocol_value: 0 },
-        },
-        execution_contexts: [],
-        directly_observed: [],
-        unavailable_without_instrumentation: [],
-        unknowns: [],
-        limitations: [],
       },
     },
   );

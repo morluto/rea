@@ -1,9 +1,11 @@
 import { rizinDebugMcpServer } from "../../fixtures/debuggerMcp.js";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../support/expectResultValue.js";
 
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { silentLogger } from "../../../src/logger.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
 import {
   createRizinTestManager,
@@ -90,85 +92,58 @@ test.each([
   },
 );
 
+type InjectedControl = ReturnType<typeof createInjectedProcess>["control"];
+
+const executeCommand = async (
+  onCommand: (control: InjectedControl, marker: string) => void,
+  options: {
+    readonly environment?: Readonly<Record<string, string>>;
+    readonly signal?: AbortSignal;
+    readonly beforeCommand?: (control: InjectedControl) => void;
+  } = {},
+) => {
+  const { control, spawnProcess } = createInjectedProcess({
+    onWrite: (text, control) => {
+      const marker = /!echo (__REA_COMMAND_COMPLETE_\w+)/u.exec(text)?.[1];
+      if (marker !== undefined) onCommand(control, marker);
+    },
+  });
+  const manager = createRizinTestManager(options.environment ?? {}, {
+    spawnProcess,
+  });
+  onTestFinished(async () => {
+    control.exit();
+    await manager.closeAll();
+  });
+  const { session_id } = expectResultValue(
+    await manager.start({
+      path: "/tmp/fixture.bin",
+      inferior_tty: await rizinTestInferiorTty(),
+    }),
+  );
+  options.beforeCommand?.(control);
+  const result = await manager.execute(session_id, "dr", options.signal);
+  return { result, status: () => manager.status(session_id) };
+};
+
 test.each([
-  {
-    mode: "exit",
-    maximum: 10,
-    invalid: true,
-    expected: "first\n�A",
-    payload: null,
-  },
-  {
-    mode: "cancel",
-    maximum: 9,
-    invalid: true,
-    expected: "first\n�",
-    payload: null,
-  },
-  {
-    mode: "exit",
-    maximum: 9,
-    invalid: false,
-    expected: "first\n�",
-    payload: null,
-  },
-  {
-    mode: "cancel",
-    maximum: 8,
-    invalid: true,
-    expected: "first",
-    payload: null,
-  },
-  { mode: "exit", maximum: 3, invalid: false, expected: "", payload: "🚀🚀X" },
-  {
-    mode: "exit",
-    maximum: 4,
-    invalid: false,
-    expected: "🚀",
-    payload: "🚀🚀X",
-  },
-  {
-    mode: "exit",
-    maximum: 7,
-    invalid: false,
-    expected: "🚀",
-    payload: "🚀🚀X",
-  },
-  {
-    mode: "exit",
-    maximum: 8,
-    invalid: false,
-    expected: "🚀🚀",
-    payload: "🚀🚀X",
-  },
-  {
-    mode: "exit",
-    maximum: 5,
-    invalid: false,
-    expected: "中",
-    payload: "中文X",
-  },
-  {
-    mode: "exit",
-    maximum: 6,
-    invalid: false,
-    expected: "中文",
-    payload: "中文X",
-  },
-  {
-    mode: "exit",
-    maximum: 3,
-    invalid: false,
-    expected: "hel",
-    payload: "hello",
-  },
-])(
-  "bounds pending UTF-8 after $mode (budget: $maximum, invalid: $invalid)",
-  async ({ mode, maximum, invalid, expected, payload }) => {
+  ["exit", 10, true, null, "first\n�A"],
+  ["cancel", 9, true, null, "first\n�"],
+  ["exit", 9, false, null, "first\n�"],
+  ["cancel", 8, true, null, "first"],
+  ["exit", 3, false, "🚀🚀X", ""],
+  ["exit", 4, false, "🚀🚀X", "🚀"],
+  ["exit", 7, false, "🚀🚀X", "🚀"],
+  ["exit", 8, false, "🚀🚀X", "🚀🚀"],
+  ["exit", 5, false, "中文X", "中"],
+  ["exit", 6, false, "中文X", "中文"],
+  ["exit", 3, false, "hello", "hel"],
+] as const)(
+  "bounds pending UTF-8 after %s (budget: %s, invalid: %s, payload: %s)",
+  async (mode, maximum, invalid, payload, expected) => {
     const controller = new AbortController();
-    const injected = createInjectedProcess({
-      onWrite: (text, control) => {
-        if (!text.includes("!echo __REA_COMMAND_COMPLETE_")) return;
+    const { result, status } = await executeCommand(
+      (control) => {
         control.output(
           payload === null
             ? Buffer.concat([
@@ -181,166 +156,91 @@ test.each([
         if (mode === "exit") control.exit();
         else controller.abort();
       },
-    });
-    const manager = createRizinTestManager(
-      { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) },
       {
-        spawnProcess: injected.spawnProcess,
+        environment: { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) },
+        signal: controller.signal,
       },
     );
-    try {
-      const started = await manager.start({
-        path: "/tmp/fixture.bin",
-        inferior_tty: await rizinTestInferiorTty(),
-      });
-      if (!started.ok) throw started.error;
-      const result = await manager.execute(
-        started.value.session_id,
-        "dr",
-        controller.signal,
-      );
-      const evidence = result.ok
-        ? result.value.evidence
-        : result.error.partialObservation;
+    const evidence = result.ok
+      ? result.value.evidence
+      : result.error.partialObservation;
+    expect(evidence).toMatchObject({
+      normalized_result: {
+        output: expected,
+        output_truncated: true,
+        completion_status: "unknown",
+      },
+      raw_result: null,
+    });
+    if (invalid)
       expect(evidence).toMatchObject({
-        normalized_result: {
-          output: expected,
-          output_truncated: true,
-          completion_status: "unknown",
-        },
-        raw_result: null,
+        normalized_result: { output_invalid_utf8: true },
       });
-      if (invalid)
-        expect(evidence).toMatchObject({
-          normalized_result: { output_invalid_utf8: true },
-        });
-      else
-        expect(evidence).not.toHaveProperty(
-          "normalized_result.output_invalid_utf8",
-        );
-      if (!result.ok) expect(result.error.capturedOutput?.truncated).toBe(true);
-      expect(
-        manager.status(started.value.session_id)?.output_invalid_utf8,
-      ).toBe(invalid);
-    } finally {
-      injected.control.exit();
-      await manager.closeAll();
-    }
+    else
+      expect(evidence).not.toHaveProperty(
+        "normalized_result.output_invalid_utf8",
+      );
+    if (!result.ok) expect(result.error.capturedOutput?.truncated).toBe(true);
+    expect(status()?.output_invalid_utf8).toBe(invalid);
   },
 );
 
 test("rejects an unfinished unsolicited frame before command dispatch", async () => {
   let dispatched = false;
-  const injected = createInjectedProcess({
-    onWrite: (text, control) => {
-      const marker = /!echo (__REA_COMMAND_COMPLETE_\w+)/u.exec(text)?.[1];
-      if (marker === undefined) return;
+  const { result } = await executeCommand(
+    (control, marker) => {
       dispatched = true;
       setImmediate(() => control.output(`new command\0${marker}\n\0`));
     },
-  });
-  const manager = createRizinTestManager(
-    {},
-    { spawnProcess: injected.spawnProcess },
+    { beforeCommand: (control) => control.output("unclaimed old output") },
   );
-  try {
-    const started = await manager.start({
-      path: "/tmp/fixture.bin",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    if (!started.ok) throw started.error;
-    injected.control.output("unclaimed old output");
-    const result = await manager.execute(started.value.session_id, "dr");
-    expect(result.ok).toBe(false);
-    expect(dispatched).toBe(false);
-  } finally {
-    injected.control.exit();
-    await manager.closeAll();
-  }
+  expect(result.ok).toBe(false);
+  expect(dispatched).toBe(false);
 });
 
 test.each(["_", "__REA_", "marker-prefix"])(
   "preserves ambiguous diagnostic suffix %s on interruption",
   async (suffix) => {
     let expected = "";
-    const injected = createInjectedProcess({
-      onWrite: (text, control) => {
-        const marker = /!echo (__REA_COMMAND_COMPLETE_\w+)/u.exec(text)?.[1];
-        if (marker === undefined) return;
-        expected = `literal diagnostic ${suffix === "marker-prefix" ? marker.slice(0, -5) : suffix}`;
-        control.output(expected);
-        control.exit();
-      },
+    const { result } = await executeCommand((control, marker) => {
+      expected = `literal diagnostic ${suffix === "marker-prefix" ? marker.slice(0, -5) : suffix}`;
+      control.output(expected);
+      control.exit();
     });
-    const manager = createRizinTestManager(
-      {},
-      { spawnProcess: injected.spawnProcess },
+    const { evidence } = expectResultValue(result);
+    expect(evidence).toMatchObject({
+      normalized_result: { output: expected, completion_status: "unknown" },
+      raw_result: null,
+    });
+    expect(evidence.limitations).toContainEqual(
+      expect.stringMatching(
+        /incomplete completion.marker prefix.*diagnostics/iu,
+      ),
     );
-    try {
-      const started = await manager.start({
-        path: "/tmp/fixture.bin",
-        inferior_tty: await rizinTestInferiorTty(),
-      });
-      if (!started.ok) throw started.error;
-      const result = await manager.execute(started.value.session_id, "dr");
-      if (!result.ok) throw result.error;
-      expect(result.value.evidence).toMatchObject({
-        normalized_result: { output: expected, completion_status: "unknown" },
-        raw_result: null,
-      });
-      expect(result.value.evidence.limitations).toContainEqual(
-        expect.stringMatching(
-          /incomplete completion.marker prefix.*diagnostics/iu,
-        ),
-      );
-    } finally {
-      injected.control.exit();
-      await manager.closeAll();
-    }
   },
 );
 
 test("retains partial bytes and uncertainty when exited output never closes", async () => {
-  const injected = createInjectedProcess({
-    onWrite: (text, control) => {
-      if (!text.includes("!echo __REA_COMMAND_COMPLETE_")) return;
-      control.output("retained before exit");
-      control.exitLeader();
+  const { result, status } = await executeCommand((control) => {
+    control.output("retained before exit");
+    control.exitLeader();
+  });
+  expect(expectResultError(result).partialObservation).toMatchObject({
+    normalized_result: {
+      output: "retained before exit",
+      output_truncated: true,
+      completion_status: "unknown",
     },
   });
-  const manager = createRizinTestManager(
-    {},
-    { spawnProcess: injected.spawnProcess },
-  );
-  try {
-    const started = await manager.start({
-      path: "/tmp/fixture.bin",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    if (!started.ok) throw started.error;
-    const result = await manager.execute(started.value.session_id, "dr");
-    if (result.ok) throw new Error("Expected retained cleanup uncertainty");
-    expect(result.error.partialObservation).toMatchObject({
-      normalized_result: {
-        output: "retained before exit",
-        output_truncated: true,
-        completion_status: "unknown",
-      },
-    });
-    expect(manager.status(started.value.session_id)?.state).toBe("closed");
-  } finally {
-    injected.control.closeOutput();
-    await manager.closeAll();
-  }
+  expect(status()?.state).toBe("closed");
 });
 
 test.each(["cancel", "overflow", "cancel-overflow"] as const)(
   "preserves exit-drain evidence across %s",
   async (mode) => {
     const controller = new AbortController();
-    const injected = createInjectedProcess({
-      onWrite: (text, control) => {
-        if (!text.includes("!echo __REA_COMMAND_COMPLETE_")) return;
+    const { result, status } = await executeCommand(
+      (control) =>
         setImmediate(() => {
           control.output("before exit\0");
           control.exitLeader();
@@ -351,178 +251,99 @@ test.each(["cancel", "overflow", "cancel-overflow"] as const)(
             if (mode.includes("cancel")) controller.abort();
             control.closeOutput();
           });
-        });
-      },
-    });
-    const manager = createRizinTestManager(
-      {},
-      { spawnProcess: injected.spawnProcess },
+        }),
+      { signal: controller.signal },
     );
-    try {
-      const started = await manager.start({
-        path: "/tmp/fixture.bin",
-        inferior_tty: await rizinTestInferiorTty(),
-      });
-      if (!started.ok) throw started.error;
-      const result = await manager.execute(
-        started.value.session_id,
-        "dr",
-        controller.signal,
-      );
-      if (result.ok) throw new Error("Expected interrupted command");
-      const expected = mode.includes("overflow")
-        ? [
-            "before exit",
-            "after exit",
-            ...Array<string>(4094).fill("late"),
-          ].join("\n")
-        : "before exit\nafter exit";
-      expect(result.error.partialObservation).toMatchObject({
-        normalized_result: {
-          output: expected,
-          output_truncated: mode.includes("overflow"),
-          completion_status: "unknown",
-        },
-        raw_result: null,
-      });
-      expect(manager.status(started.value.session_id)?.state).toBe("closed");
-    } finally {
-      injected.control.exit();
-      await manager.closeAll();
-    }
+    const late = mode.includes("overflow")
+      ? Array<string>(4094).fill("late")
+      : [];
+    expect(expectResultError(result).partialObservation).toMatchObject({
+      normalized_result: {
+        output: ["before exit", "after exit", ...late].join("\n"),
+        output_truncated: mode.includes("overflow"),
+        completion_status: "unknown",
+      },
+      raw_result: null,
+    });
+    expect(status()?.state).toBe("closed");
   },
 );
 
 test.each(["before-wait", "during-wait"])(
   "preserves accepted bytes on stdin failure %s",
   async (mode) => {
-    const injected = createInjectedProcess({
-      onWrite: (text, control) => {
-        if (!text.includes("!echo __REA_COMMAND_COMPLETE_")) return;
-        const fail = () => {
-          control.output("accepted diagnostic Ω");
-          control.stdinError();
-        };
-        if (mode === "before-wait") fail();
-        else setImmediate(fail);
+    const { result } = await executeCommand((control) => {
+      const fail = () => {
+        control.output("accepted diagnostic Ω");
+        control.stdinError();
+      };
+      if (mode === "before-wait") fail();
+      else setImmediate(fail);
+    });
+    expect(expectResultError(result).partialObservation).toMatchObject({
+      normalized_result: {
+        output: "accepted diagnostic Ω",
+        output_truncated: false,
+        completion_status: "unknown",
       },
     });
-    const manager = createRizinTestManager(
-      {},
-      { spawnProcess: injected.spawnProcess },
-    );
-    try {
-      const started = await manager.start({
-        path: "/tmp/fixture.bin",
-        inferior_tty: await rizinTestInferiorTty(),
-      });
-      if (!started.ok) throw started.error;
-      const result = await manager.execute(started.value.session_id, "dr");
-      if (result.ok) throw new Error("Expected stdin protocol failure");
-      expect(result.error.partialObservation).toMatchObject({
-        normalized_result: {
-          output: "accepted diagnostic Ω",
-          output_truncated: false,
-          completion_status: "unknown",
-        },
-      });
-    } finally {
-      injected.control.exit();
-      await manager.closeAll();
-    }
   },
 );
 
 test("marks output discarded by the byte queue limit during exit drainage", async () => {
   const size = 1024 * 1024;
-  const injected = createInjectedProcess({
-    onWrite: (text, control) => {
-      if (!text.includes("!echo __REA_COMMAND_COMPLETE_")) return;
+  const { result } = await executeCommand((control) =>
+    setImmediate(() => {
+      control.output("before exit\0");
+      control.exitLeader();
       setImmediate(() => {
-        control.output("before exit\0");
-        control.exitLeader();
-        setImmediate(() => {
-          const frame = Buffer.alloc(size + 1, "x");
-          frame[size] = 0;
-          for (let index = 0; index < 5; index += 1) control.output(frame);
-          control.closeOutput();
-        });
+        const frame = Buffer.alloc(size + 1, "x");
+        frame[size] = 0;
+        for (let index = 0; index < 5; index += 1) control.output(frame);
+        control.closeOutput();
       });
+    }),
+  );
+  const observation = expectResultError(result).partialObservation;
+  expect(observation).toMatchObject({
+    normalized_result: {
+      output_truncated: true,
+      completion_status: "unknown",
     },
   });
-  const manager = createRizinTestManager(
-    {},
-    { spawnProcess: injected.spawnProcess },
-  );
-  try {
-    const started = await manager.start({
-      path: "/tmp/fixture.bin",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    if (!started.ok) throw started.error;
-    const result = await manager.execute(started.value.session_id, "dr");
-    if (result.ok) throw new Error("Expected bounded queue failure");
-    const observation = result.error.partialObservation;
-    expect(observation).toMatchObject({
-      normalized_result: {
-        output_truncated: true,
-        completion_status: "unknown",
-      },
-    });
-    const output = toolContract("rizin_debug_command").outputSchema.parse(
-      observation,
-    ).normalized_result.output;
-    const frames = output.split("\n");
-    expect(frames.map((frame) => frame.length)).toEqual([
-      "before exit".length,
-      size,
-      size,
-      size,
-      size,
-    ]);
-    expect(frames.shift()).toBe("before exit");
-    expect(frames.every((frame) => /^x+$/u.test(frame))).toBe(true);
-  } finally {
-    injected.control.exit();
-    await manager.closeAll();
-  }
+  const output = toolContract("rizin_debug_command").outputSchema.parse(
+    observation,
+  ).normalized_result.output;
+  const frames = output.split("\n");
+  expect(frames.map((frame) => frame.length)).toEqual([
+    "before exit".length,
+    size,
+    size,
+    size,
+    size,
+  ]);
+  expect(frames.shift()).toBe("before exit");
+  expect(frames.every((frame) => /^x+$/u.test(frame))).toBe(true);
 });
 
 test("publishes the bounded prefix when an oversized frame has no terminator", async () => {
-  const injected = createInjectedProcess({
-    onWrite: (text, control) => {
-      if (text.includes("!echo __REA_COMMAND_COMPLETE_"))
-        setImmediate(() =>
-          control.output(Buffer.alloc(16 * 1024 * 1024 + 1, "x")),
-        );
-    },
-  });
-  const manager = createRizinTestManager(
+  const { result } = await executeCommand(
+    (control) =>
+      setImmediate(() =>
+        control.output(Buffer.alloc(16 * 1024 * 1024 + 1, "x")),
+      ),
     {
-      REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "20",
-      REA_DEBUGGER_COMMAND_DEADLINE_MS: "100",
-    },
-    {
-      spawnProcess: injected.spawnProcess,
+      environment: {
+        REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "20",
+        REA_DEBUGGER_COMMAND_DEADLINE_MS: "100",
+      },
     },
   );
-  try {
-    const started = await manager.start({
-      path: "/tmp/fixture.bin",
-      inferior_tty: await rizinTestInferiorTty(),
-    });
-    if (!started.ok) throw started.error;
-    const result = await manager.execute(started.value.session_id, "dr");
-    if (!result.ok) throw result.error;
-    expect(result.value.evidence).toMatchObject({
-      normalized_result: {
-        output: "x".repeat(20),
-        output_truncated: true,
-        completion_status: "unknown",
-      },
-    });
-  } finally {
-    injected.control.exit();
-    await manager.closeAll();
-  }
+  expect(expectResultValue(result).evidence).toMatchObject({
+    normalized_result: {
+      output: "x".repeat(20),
+      output_truncated: true,
+      completion_status: "unknown",
+    },
+  });
 });

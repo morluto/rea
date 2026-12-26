@@ -21,6 +21,7 @@ const encryption = (
     readonly cryptoff: number;
     readonly cryptsize: number;
     readonly cryptid: number;
+    readonly pad?: number;
   },
   wide = true,
   size = wide ? 24 : 20,
@@ -34,6 +35,7 @@ const encryption = (
     view.setUint32(12, fields.cryptsize, true);
     view.setUint32(16, fields.cryptid, true);
   }
+  if (wide && size >= 24) view.setUint32(20, fields.pad ?? 0, true);
   return bytes;
 };
 
@@ -874,6 +876,25 @@ describe("Mach-O encryption reader: defects are never absent", () => {
     expect(slice).toMatchObject({ status: "malformed", reason, range: null });
     expect(slice.commands.length).toBeGreaterThan(0);
   });
+
+  it.each([
+    { cryptid: 0, pad: 1 },
+    { cryptid: 1, pad: 0x80000000 },
+  ])(
+    "retains nonzero reserved padding for cryptid $cryptid without classifying the range",
+    async ({ cryptid, pad }) => {
+      const command = encryption({ cryptoff: 0, cryptsize: 0, cryptid, pad });
+      expect(
+        await onlySlice(machoImage({ commands: [command] })),
+      ).toMatchObject({
+        status: "malformed",
+        malformed_kind: "structure",
+        reason: expect.stringContaining(`nonzero reserved pad ${pad}`),
+        commands: [{ kind: "LC_ENCRYPTION_INFO_64", index: 0, cryptid, pad }],
+        range: null,
+      });
+    },
+  );
 
   it("retains two of many encryption commands and counts the rest", async () => {
     const slice = await onlySlice(

@@ -37,6 +37,15 @@ const requireFileRange = (
     throw new BinaryFormatFailure(
       "truncated",
       `${label} range exceeds the artifact size`,
+      {
+        format: "pe",
+        field: label,
+        offset: Number(offset),
+        extent: {
+          availableBytes: Math.max(0, fileSize - Number(offset)),
+          requiredBytes: Number(size),
+        },
+      },
     );
   return { offset: range.offset, size: range.size };
 };

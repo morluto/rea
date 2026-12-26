@@ -14,7 +14,6 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { runOwnedCommand } from "../dist/process/OwnedCommand.js";
 import { WEB_NETWORK_CAPTURE_LIMITS } from "../dist/domain/webNetworkCapture.js";
@@ -25,6 +24,7 @@ import {
 } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const executable = process.env.REA_MITMDUMP_COMMAND;
@@ -52,15 +52,18 @@ const client = completeEvidenceClient(
     version: "1",
   }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
 const failures = [];
 let cases = 0;
 try {
+  runtime.releaseAfter(() => client.close());
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  runtime.releaseAfter(() => transport.close());
   await runOwnedCommand(
     {
       command: executable,
@@ -902,8 +905,6 @@ try {
 } catch (cause) {
   failures.push(cause);
 } finally {
-  runtime.releaseAfter(() => client.close());
-  runtime.releaseAfter(() => transport.close());
   try {
     await runtime.release();
   } catch (cause) {

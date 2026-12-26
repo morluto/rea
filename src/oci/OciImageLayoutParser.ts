@@ -11,6 +11,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
   isOciConfigMediaType,
@@ -183,18 +184,19 @@ const descriptorSizeDefect = (value: unknown): string | undefined => {
     return undefined;
   return size === undefined
     ? "lacks a size"
-    : `size ${describeSizeValue(size)} is not a non-negative integer`;
+    : `size ${describeJsonValue(size)} is not a non-negative integer`;
 };
 
-const describeSizeValue = (size: unknown): string => {
-  if (typeof size === "number" || typeof size === "boolean")
-    return String(size);
-  if (size === null) return "null";
-  if (typeof size === "string")
-    return size.length <= 32
-      ? JSON.stringify(size)
-      : `(a ${String(size.length)}-character string)`;
-  if (Array.isArray(size)) return `(an array of ${String(size.length)} items)`;
+const describeJsonValue = (value: unknown): string => {
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  if (value === null) return "null";
+  if (typeof value === "string")
+    return value.length <= 32
+      ? JSON.stringify(value)
+      : `(a ${String(value.length)}-character string)`;
+  if (Array.isArray(value))
+    return `(an array of ${String(value.length)} items)`;
   return "(an object)";
 };
 
@@ -781,6 +783,13 @@ const parseConfig = (
     "rootfs is not a JSON object; its diff IDs are not modeled",
     defects,
   );
+  const rootfsType = rootfs.type;
+  const rootfsLayers =
+    rootfsType === undefined || rootfsType === null || rootfsType === "layers";
+  if (!rootfsLayers)
+    defects.push(
+      `rootfs.type ${describeJsonValue(rootfsType)} is not "layers"; its diff IDs are not modeled`,
+    );
   const configField = <Field>(
     key: string,
     alternate: string,
@@ -818,7 +827,7 @@ const parseConfig = (
       volumes: configField("Volumes", "volumes", configKeys),
       labels: labelsField(config.Labels ?? config.labels, defects, charge),
       stop_signal: configField("StopSignal", "stopSignal", stringField),
-      rootfs_diff_ids: diffIdsOf(rootfs, defects, charge),
+      rootfs_diff_ids: diffIdsOf(rootfsLayers ? rootfs : {}, defects, charge),
       history: historyOf(value.history, defects, charge),
     },
     defects,
@@ -1038,6 +1047,15 @@ const inventoryOciImageLayout = async (
       malformedInput(
         OCI_IMAGE_LAYOUT_FORMAT,
         "oci-layout is missing imageLayoutVersion.",
+      ).failure,
+      layoutObservation,
+    );
+  if (layoutVersion !== "1.0.0")
+    throw new OciImageLayoutRefusal(
+      unsupportedInput(
+        OCI_IMAGE_LAYOUT_FORMAT,
+        `oci-layout imageLayoutVersion ${describeJsonValue(layoutVersion)} is unsupported. Expected "1.0.0".`,
+        { field: "imageLayoutVersion" },
       ).failure,
       layoutObservation,
     );

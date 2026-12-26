@@ -1118,3 +1118,39 @@ it.each(["search", "header", "version", "module"] as const)(
     });
   },
 );
+
+it.each([
+  ["elf", 256 + 2 * 64 + 32, "ELF build-info section"],
+  ["macho", 32 + 72 + 40, "Mach-O build-info section"],
+] as const)(
+  "measures the declared %s build-info section past EOF",
+  async (format, sizeAt, field) => {
+    const { bytes, headerOffset } = createGoBinaryFixture({ format });
+    const availableBytes = bytes.length - headerOffset;
+    const requiredBytes = availableBytes + 1;
+    bytes.writeBigUInt64LE(BigInt(requiredBytes), sizeAt);
+    await expect(readGoFixture(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format,
+        field,
+        offset: headerOffset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  },
+);
+
+it("omits a build-info section width that would round during projection", async () => {
+  const { bytes, headerOffset } = createGoBinaryFixture();
+  bytes.writeBigUInt64LE((1n << 53n) + 1n, 256 + 2 * 64 + 32);
+  const result = readGoFixture(bytes);
+  await expect(result).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      field: "ELF build-info section",
+      offset: headerOffset,
+    },
+  });
+  await expect(result).rejects.not.toHaveProperty("failure.extent");
+});

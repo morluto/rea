@@ -11,7 +11,7 @@ import { SafeOutputTreeCreationFailure } from "../resources/SafeOutputTreeCreati
 import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { expectOk } from "../../tests/support/expectResultValue.js";
@@ -892,92 +892,62 @@ it("keeps worker stdin errors owned across cancellation of an in-flight frame wr
   }
 });
 
-it("preserves caller cancellation and cleans up the runtime root when worker startup aborts before launch", async () => {
-  const ffs = driverFile(
-    buildLzmaGuidedSection(Buffer.from([0x5d, 0x00, 0x00, 0x80, 0x00])),
-  );
-  const { path, provider } = await uefiFixture(
-    buildFv({ files: [ffs] }).buffer,
-  );
-
-  const controller = new AbortController();
-  controller.signal.addEventListener("abort", (event) => {
-    event.stopImmediatePropagation();
-  });
-  const createRoot = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
-  let createdRootPath: string | undefined;
-  const creating = vi
-    .spyOn(PrivateRuntimeRoot, "create")
-    .mockImplementationOnce(async (options) => {
-      const root = await createRoot(options);
-      createdRootPath = root.path;
-      controller.abort("caller cancelled during startup");
-      return root;
-    });
-  try {
-    const result = await provider.execute(inspectRequest(path), {
-      signal: controller.signal,
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(result.error.secondaryFailures).toEqual([]);
-      const causes: unknown[] = [];
-      for (
-        let cause: unknown = result.error.cause;
-        cause !== undefined;
-        cause = cause instanceof Error ? cause.cause : undefined
-      )
-        causes.push(cause);
-      expect(causes.at(-1)).toBe("caller cancelled during startup");
-    }
-    expect(createdRootPath).toBeDefined();
-    expect(existsSync(createdRootPath!)).toBe(false);
-  } finally {
-    creating.mockRestore();
-    await provider.close();
-  }
-});
-
-it("preserves provider_timeout and cleans up the runtime root when the deadline expires during worker startup", async () => {
-  const ffs = driverFile(
-    buildLzmaGuidedSection(Buffer.from([0x5d, 0x00, 0x00, 0x80, 0x00])),
-  );
-  const { path, provider } = await uefiFixture(
-    buildFv({ files: [ffs] }).buffer,
-  );
-
-  const createRoot = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
-  let createdRootPath: string | undefined;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const creating = vi
-    .spyOn(PrivateRuntimeRoot, "create")
-    .mockImplementationOnce(async (options) => {
-      const root = await createRoot(options);
-      createdRootPath = root.path;
-      vi.advanceTimersByTime(UEFI_FIRMWARE_LIMITS.timeoutMs);
-      return root;
-    });
-  try {
-    const result = await provider.execute(inspectRequest(path));
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisTimeoutError",
-        timeoutMs: UEFI_FIRMWARE_LIMITS.timeoutMs,
+it.each(["caller cancellation", "deadline"] as const)(
+  "releases the runtime root and preserves %s during worker startup",
+  async (interruption) => {
+    const ffs = driverFile(
+      buildLzmaGuidedSection(Buffer.from([0x5d, 0x00, 0x00, 0x80, 0x00])),
+    );
+    const { path, provider } = await uefiFixture(
+      buildFv({ files: [ffs] }).buffer,
+    );
+    const controller = new AbortController();
+    const reason = "caller cancelled during startup";
+    const deadline = interruption === "deadline";
+    if (deadline) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    else
+      controller.signal.addEventListener("abort", (event) =>
+        event.stopImmediatePropagation(),
+      );
+    const createRoot = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
+    let createdRootPath: string | undefined;
+    const creating = vi
+      .spyOn(PrivateRuntimeRoot, "create")
+      .mockImplementationOnce(async (options) => {
+        const root = await createRoot(options);
+        createdRootPath = root.path;
+        if (deadline) vi.advanceTimersByTime(UEFI_FIRMWARE_LIMITS.timeoutMs);
+        else controller.abort(reason);
+        return root;
       });
+    try {
+      const result = await provider.execute(
+        inspectRequest(path),
+        deadline ? undefined : { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Worker startup unexpectedly completed");
       expect(result.error.cleanupIncomplete).toBe(false);
       expect(result.error.secondaryFailures).toEqual([]);
+      if (deadline)
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisTimeoutError",
+          timeoutMs: UEFI_FIRMWARE_LIMITS.timeoutMs,
+        });
+      else {
+        expect(result.error._tag).toBe("AnalysisCancelledError");
+        let cause: unknown = result.error.cause;
+        while (cause instanceof Error && cause.cause !== undefined)
+          cause = cause.cause;
+        expect(cause).toBe(reason);
+      }
+      expect(createdRootPath).toBeDefined();
+      expect(existsSync(createdRootPath!)).toBe(false);
+    } finally {
+      creating.mockRestore();
+      if (deadline) vi.useRealTimers();
     }
-    expect(createdRootPath).toBeDefined();
-    expect(existsSync(createdRootPath!)).toBe(false);
-  } finally {
-    creating.mockRestore();
-    vi.useRealTimers();
-    await provider.close();
-  }
-});
+  },
+);
 
 it("rolls back a tree acquired during failed publication setup without publishing", async () => {
   const { directory, path, provider } = await uefiFixture(buildTestImage());
@@ -1009,15 +979,13 @@ it("waits for committed output finalization during late cancellation and retries
   );
   const output = join(directory, "out");
   const controller = new AbortController();
-  const committed = createDeferred<void>();
-  const releaseFinalization = createDeferred<void>();
+  const committed = phaseGate();
   const commit = SafeOutputTree.prototype.commit;
   const committing = vi
     .spyOn(SafeOutputTree.prototype, "commit")
     .mockImplementationOnce(async function (this: SafeOutputTree, signal) {
       await commit.call(this, signal);
-      committed.resolve();
-      await releaseFinalization.promise;
+      await committed.hold();
       throw new Error("commit handle close failed");
     });
   const rollback = vi
@@ -1030,7 +998,7 @@ it("waits for committed output finalization during late cancellation and retries
       .finally(() => {
         settled = true;
       });
-    await committed.promise;
+    await committed.reached(executing, "UEFI output commit");
     const queued = new AbortController();
     const queuedWork = provider.execute(inspectRequest(path), {
       signal: queued.signal,
@@ -1045,7 +1013,7 @@ it("waits for committed output finalization during late cancellation and retries
     const closing = provider.close();
     await Promise.resolve();
     expect(settled).toBe(false);
-    releaseFinalization.resolve();
+    committed.release();
     const result = await executing;
     expect(result).toMatchObject({
       ok: false,
@@ -1064,7 +1032,7 @@ it("waits for committed output finalization during late cancellation and retries
     if (!result.ok) expect(result.error.cleanupIncomplete).toBe(false);
     expect(existsSync(output)).toBe(true);
   } finally {
-    releaseFinalization.resolve();
+    committed.release();
     committing.mockRestore();
     rollback.mockRestore();
     await provider.close();
