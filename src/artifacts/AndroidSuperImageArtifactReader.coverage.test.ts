@@ -97,18 +97,34 @@ describe("Android super image coverage", () => {
       expect(control.coverage.status).toBe("complete");
       bytes.writeUInt32LE(3, offset + 128);
       rehashSuperMetadata(bytes, offset);
+      const known = await inventory(bytes);
+      expect(known.coverage.status).toBe("complete");
+      bytes.writeUInt32LE(7, offset + 128);
+      rehashSuperMetadata(bytes, offset);
       const graph = await inventory(bytes);
       const partitions = (rows: ReturnType<typeof partitionRows>) =>
         rows.filter(
           (row) => row.format_metadata?.kind === "android-super-partition",
         );
-      expect(partitions(partitionRows(graph))).toEqual(
-        partitions(partitionRows(control)),
-      );
+      for (const [observed, flags] of [
+        [known, 3],
+        [graph, 7],
+      ] as const) {
+        expect(partitions(partitionRows(observed))).toEqual(
+          partitions(partitionRows(control)),
+        );
+        const header = partitionRows(observed).find(
+          (row) => row.format_metadata?.kind === "android-super-image",
+        )?.format_metadata;
+        assert(header?.kind === "android-super-image");
+        expect(
+          header.copies.find((item) => item.metadata_offset === offset),
+        ).toMatchObject({ copy, flags });
+      }
       expect(graph.coverage.status).toBe("unknown");
       expect(graph.limitations).toEqual([
         ANDROID_SUPER_INVENTORY_SCOPE,
-        "Android super metadata header flags set undefined bits 0x2; they are reported but not interpreted.",
+        "Android super metadata header flags set undefined bits 0x4; they are reported but not interpreted.",
       ]);
     },
   );

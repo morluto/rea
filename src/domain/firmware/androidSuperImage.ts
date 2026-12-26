@@ -77,6 +77,8 @@ const LEGACY_HEADER_BYTES = 128;
 const EXPANDED_HEADER_BYTES = 256;
 const HEADER_RESERVED_OFFSET = LEGACY_HEADER_BYTES + 4;
 const VIRTUAL_AB_HEADER_FLAG = 0x1;
+const OVERLAYS_ACTIVE_HEADER_FLAG = 0x2;
+const KNOWN_HEADER_FLAGS = VIRTUAL_AB_HEADER_FLAG | OVERLAYS_ACTIVE_HEADER_FLAG;
 const SHA256_BYTES = 32;
 
 type ReadRange = (offset: number, length: number) => Promise<Buffer>;
@@ -314,8 +316,7 @@ const readCopy = async (
           "metadata header reserved bytes",
         )
       : undefined;
-  const unknownFlags =
-    flags === null ? 0 : (flags & ~VIRTUAL_AB_HEADER_FLAG) >>> 0;
+  const unknownFlags = flags === null ? 0 : (flags & ~KNOWN_HEADER_FLAGS) >>> 0;
   return {
     copy,
     reserved,
