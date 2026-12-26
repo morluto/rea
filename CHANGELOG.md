@@ -1927,6 +1927,8 @@
 
 - Report the available and required byte counts when Android vbmeta headers or image bodies are truncated. [#21147](https://github.com/morluto/rea/pull/21147). Thanks @2SinceJuly.
 
+- Report missing or malformed CMS content type identifiers in APK v1 blocks and Apple provisioning profiles, even when the payload is detached. [#24935](https://github.com/morluto/rea/pull/24935) Thanks @XiaoBinGan.
+
 - Report malformed CMS version fields in APK v1 blocks and Apple provisioning profiles, including a SignerInfo version that disagrees with its identifier. [#24899](https://github.com/morluto/rea/pull/24899). Thanks @XiaoBinGan.
 
 - Read Apple provisioning profiles on any operating system. `inspect_provisioning_profile` (`rea inspect-provisioning-profile`) shows a profile's signer, expiry, devices, certificates and allowed entitlements, and compares them with the entitlements an app or IPA is signed with. [#4300](https://github.com/morluto/rea/issues/4300).
