@@ -207,14 +207,25 @@ it("refuses invalid UTF-8 in the selected Unicode claim while preserving an unre
   });
 });
 
-it("refuses a central extra field whose payload extends past the containing record's extra bytes", async () => {
+it("refuses incomplete extra-field headers and payloads before trusting a ZIP name", async () => {
   const name = "report.txt";
   const opaque = Buffer.from([0xfe, 0xca, 2, 0, 1]);
-  const unicode = unicodePathExtra(name, "renamed.txt");
+  const complete = unicodePathExtra(name, "renamed.txt");
+  const named = (centralExtra: Buffer) =>
+    zipArchive([{ name, data: "observed", centralExtra }]);
+  expect(await sameView(named(complete))).toMatchObject({
+    entry_count: 1,
+    entries: [{ name: "renamed.txt" }],
+  });
+  const unicode = Buffer.from(complete);
   unicode.writeUInt16LE(unicode.length - 3, 2);
   const archives = [
-    zipArchive([{ name, data: "observed", centralExtra: opaque }]),
-    zipArchive([{ name, data: "observed", centralExtra: unicode }]),
+    ...[1, 2, 3].map((length) =>
+      named(Buffer.concat([complete, Buffer.alloc(length)])),
+    ),
+    named(Buffer.alloc(1)),
+    named(opaque),
+    named(unicode),
     zipArchive([
       { name: "directory/", centralExtra: opaque },
       { name, data: "observed" },

@@ -444,15 +444,22 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     tool: string | undefined,
     options: TransportSendOptions | undefined,
     request: McpToolRequest | undefined,
-    toolList: { readonly cursor: string | undefined } | undefined,
+    toolList: InFlightMcpRequest["toolList"],
   ): Promise<void> {
-    if (isAborted(request?.cancellation.signal)) return;
+    const signal = request?.cancellation.signal;
+    if (isAborted(signal)) return;
     const paged =
       toolList !== undefined &&
       isJSONRPCResultResponse(message) &&
       message.id !== undefined
-        ? paginateToolsList(message, toolList.cursor, this.toolsListPageBudget)
+        ? await paginateToolsList(
+            message,
+            toolList.cursor,
+            this.toolsListPageBudget,
+            toolList.cancellation.signal,
+          )
         : message;
+    if (paged === undefined || isAborted(toolList?.cancellation.signal)) return;
     if (!isJSONRPCResultResponse(paged) || !isCallToolResult(paged.result)) {
       await this.transport.send(paged, options);
       return;
@@ -462,11 +469,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       const result =
         known?.retainedId === undefined
           ? paged.result
-          : this.delivery.presentKnownMetadata(
+          : await this.delivery.presentKnownMetadata(
               paged.result,
               known.retainedId,
               known.digest,
+              signal,
             );
+      if (result === undefined || isAborted(signal)) return;
       return this.transport.send(
         result === paged.result ? paged : { ...paged, result },
         options,

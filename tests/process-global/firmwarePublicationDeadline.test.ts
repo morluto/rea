@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../../src/cliLogging.js";
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -360,7 +360,7 @@ test.each([false, true])(
         "binwalk",
         "inspect_firmware_regions",
         new AbortController().signal,
-      ).then(projectCliAnalysisResult);
+      ).then((outcome) => cliOutcomeFromResult(outcome).value);
       expect(delivered).toMatchObject({ code: "cleanup_incomplete" });
       expect(JSON.stringify(delivered).split("binwalk 3.1.0")).toHaveLength(2);
     }

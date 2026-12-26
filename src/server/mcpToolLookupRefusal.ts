@@ -1,7 +1,10 @@
 import { ProtocolErrorCode } from "@modelcontextprotocol/server";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { discoveryNameCapacity } from "./mcpRecoveryAdmission.js";
 import { toolPackForFamilies } from "../contracts/mcpToolPacks.js";
-import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
+import {
+  isToolFamilyId,
+  type ToolFamilyId,
+} from "../contracts/toolFamilyIds.js";
 import {
   type AdvertisedToolCatalog,
   formatUnknownMcpToolMessage,
@@ -31,12 +34,17 @@ export const excludedFamilyRecovery = (
     others.length === 0
       ? `the ${family} family`
       : `the ${families.join(" and ")} families`;
-  const pack = toolPackForFamilies(families, selected);
-  const alternative =
-    pack !== "all" || others.length === 0
-      ? `, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${pack}`
-      : "";
-  return `This connection excludes ${scope}. Ask the user before changing the tool selection. Add ${families.join(",")} to their existing --tool-families list${alternative}. Save needed Evidence and restart the client.`;
+  const required = [...selected, ...families];
+  const pack = toolPackForFamilies(required);
+  const setup = "npx rea-agents@latest setup --client <id>";
+  const add = `Add ${families.join(",")} to their existing --tool-families list`;
+  const action =
+    pack !== undefined
+      ? `${add}, or replace the selection with ${setup} --tool-pack ${pack}`
+      : required.every(isToolFamilyId)
+        ? `Add ${families.join(",")} with ${setup} --tool-families ${required.join(",")}`
+        : add;
+  return `This connection excludes ${scope}. Ask the user before changing the tool selection. ${action}. Save needed Evidence and restart the client.`;
 };
 
 export const mcpToolLookupRefusal = (
@@ -53,13 +61,9 @@ export const mcpToolLookupRefusal = (
   if (reason === undefined) return undefined;
   if (reason.kind === "unloaded") {
     const quoted = JSON.stringify(requested);
-    const selection = fitsMcpRecoveryArguments(
-      { names: [requested] },
-      maximumInputElements,
-    )
-      ? `names: [${quoted}]`
-      : `query: ${quoted}`;
-    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with ${selection} to load it and read its input schema, then call it again.`;
+    const exact = discoveryNameCapacity(maximumInputElements) > 0;
+    const selection = exact ? `names: [${quoted}]` : `query: ${quoted}`;
+    return `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with ${selection} to load it and read its input schema, then call it again.${exact ? "" : " The search may load other matches."}`;
   }
   return `Tool ${requested} disabled. ${excludedFamilyRecovery(reason)}`;
 };

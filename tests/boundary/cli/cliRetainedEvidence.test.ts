@@ -16,7 +16,11 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import * as analysisView from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createCli } from "../../../src/cli.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { CliOutcome, cliFailureFromDocument } from "../../../src/cliLogging.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliEvidencePublicationReceipt,
   retainCliPublicationOnError,
@@ -39,7 +43,7 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { err, ok } from "../../../src/domain/result.js";
+import { ok } from "../../../src/domain/result.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
@@ -780,7 +784,7 @@ it("builds over-budget failure Evidence only when retention is enabled", async (
     details: { diagnostics: { report: "x".repeat(256 * 1024) } },
   };
   const publish = () =>
-    publishCliAnalysisEvidence(err(failure), {
+    publishCliEvidenceOutcome(cliFailureFromDocument(failure), {
       operation: "inspect_byte_entropy",
       signal: new AbortController().signal,
       detail: undefined,
@@ -846,12 +850,10 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
     withCliEvidencePublication(
       async () => ({
         output: (
-          await publishCliAnalysisEvidence(
+          await publishCliEvidenceOutcome(
+            cliFailureFromDocument(input.error ?? failure),
             {
-              ...err(input.error ?? failure),
               sourceEvidence: [sourceRecord],
-            },
-            {
               operation: "inspect_byte_entropy",
               signal: input.signal ?? new AbortController().signal,
               detail: undefined,
@@ -1012,19 +1014,17 @@ it.each([false, true])(
       sources: readonly Evidence[],
       evidenceOutput?: string,
     ) =>
-      publishCliAnalysisEvidence(
+      publishCliEvidenceOutcome(
+        failed
+          ? cliFailureFromDocument({
+              code: "provider_timeout",
+              message: "Analysis timed out after partial work.",
+              retryable: true,
+              details: { partial_observation: complete },
+            })
+          : new CliOutcome(complete),
         {
-          ...(failed
-            ? err({
-                code: "provider_timeout",
-                message: "Analysis timed out after partial work.",
-                retryable: true,
-                details: { partial_observation: complete },
-              })
-            : ok(complete)),
           sourceEvidence: sources,
-        },
-        {
           operation: "inspect_byte_entropy",
           signal: new AbortController().signal,
           detail: undefined,
