@@ -1676,29 +1676,33 @@ it("keeps the completed inventory when reader cleanup fails, then retries cleanu
   expect(close).toHaveBeenCalledTimes(2);
 });
 
-it("refuses an unsupported imageLayoutVersion and keeps the oci-layout snapshot", async () => {
-  const root = await createTestTempDirectory("rea-oci-version-");
-  await writeOciImageLayoutFixture(root, { layoutVersion: "2.0.0" });
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    const primary = primaryAnalysisError(result.error);
-    expect(JSON.stringify(primary)).toMatch(
-      /imageLayoutVersion \\"2\.0\.0\\" is not supported/,
-    );
-    expect(primary.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-      bytes: Buffer.byteLength('{"imageLayoutVersion":"2.0.0"}\n'),
+it.each([
+  ["2.0.0", '"2.0.0"'],
+  [" 1.0.0 ", '" 1.0.0 "'],
+  ["x".repeat(33), "(a 33-character string)"],
+])(
+  "refuses unsupported OCI layout version %s before reading the index",
+  async (layoutVersion, display) => {
+    const { root } = await layoutFixture({ layoutVersion });
+    const content = await readFile(join(root, "oci-layout"));
+    await writeIndex(root, "{invalid");
+    const primary = primaryAnalysisError(await providerFailure(root));
+    expect(primary).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "unsupported",
+        format: OCI_IMAGE_LAYOUT_FORMAT,
+        field: "imageLayoutVersion",
+        detail: expect.stringContaining(`imageLayoutVersion ${display}`),
+      },
+      partialObservation: {
+        ...OCI_LAYOUT_SNAPSHOT,
+        sha256: createHash("sha256").update(content).digest("hex"),
+        bytes: content.length,
+      },
     });
-  } finally {
-    await provider.close();
-  }
-});
+  },
+);
 
 it.each([
   ["invalid UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), "is not valid UTF-8"],
