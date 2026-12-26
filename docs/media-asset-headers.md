@@ -88,7 +88,10 @@ header before identifying the codec.
   later fmt chunk is noted and not interpreted. `fmt_extra_bytes` (cbSize) is
   null when the fmt chunk is too short to hold it. When the fmt holds the
   52-byte XMA2WAVEFORMATEX, the root also reports stream count,
-  channel mask, samples encoded, block and loop fields. Chunk headers and
+  channel mask, samples encoded, block and loop fields. When the loop count
+  is nonzero, the reader reports a loop range that extends beyond the encoded
+  samples. This leaves the declared values and byte coverage intact.
+  Chunk headers and
   the fmt fields are read by position; opaque chunk payloads are not loaded
   during inventory. The walk stays inside the RIFF form end. See [RIFF chunk extraction](#riff-chunk-extraction)
   for the mapping from chunk IDs to extracted files.
