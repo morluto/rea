@@ -439,6 +439,7 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
     TAG.sequence,
     "encapContentInfo",
   );
+  expectTag(encapContentInfo.children[0], TAG.oid, "eContentType");
   let at = 3;
   const certificates: Asn1BerNode[] = [];
   if (fields[at]?.tag === TAG.context0) {
