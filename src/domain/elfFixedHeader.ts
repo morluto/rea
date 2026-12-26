@@ -11,7 +11,7 @@ import { err, ok, type Result } from "./result.js";
 
 type ElfArchitecture = Exclude<
   BinaryArchitecture,
-  RawOnlyArchitecture | "arm64_32"
+  RawOnlyArchitecture | "arm64_32" | "sm83"
 >;
 
 export interface ElfHeaderFacts {

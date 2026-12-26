@@ -26,7 +26,7 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
     architecture: target.architecture ?? null,
     ...(target.format === "raw-binary"
       ? rawLoadSummary(target.rawLoad)
-      : target.format === "gamecube-dol"
+      : target.format === "gamecube-dol" || target.format === "gameboy-rom"
         ? { entry_point: target.entryPoint }
         : {}),
     ...(target.format !== "mach-o" && target.format !== "mach-o-universal"
