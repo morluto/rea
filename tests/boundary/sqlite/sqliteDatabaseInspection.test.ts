@@ -251,6 +251,57 @@ it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
   },
 );
 
+it.each(["UTF-16le", "UTF-16be"])(
+  "keeps %s names apart when their characters share a low byte with ASCII letters",
+  async (encoding) => {
+    const path = await createDatabase(`
+      PRAGMA encoding = '${encoding}';
+      CREATE TABLE "\u0141_table"(id INTEGER);
+      CREATE TABLE "\u0161_table"(id INTEGER);
+      CREATE TRIGGER first_trigger AFTER INSERT ON "\u0141_TABLE" BEGIN SELECT 1; END;
+      CREATE TRIGGER second_trigger AFTER INSERT ON "\u0161_TABLE" BEGIN SELECT 1; END;
+    `);
+    expect(inspectFixture(path).schema.triggers).toEqual([
+      { name: "first_trigger", table: "\u0141_table" },
+      { name: "second_trigger", table: "\u0161_table" },
+    ]);
+  },
+);
+
+it("reads a table whose U+FFFD name matches the replacement text of malformed bytes", async () => {
+  const path = await createDatabase(`
+    CREATE TABLE "col"(id INTEGER PRIMARY KEY, value TEXT) WITHOUT ROWID, STRICT;
+    INSERT INTO "col" VALUES(1, 'unrelated');
+    CREATE TABLE "\ufffdol"(value TEXT);
+    INSERT INTO "\ufffdol" VALUES('selected');
+  `);
+  const bytes = await readFile(path);
+  let changed = 0;
+  for (
+    let at = bytes.indexOf("col");
+    at !== -1;
+    at = bytes.indexOf("col", at + 1)
+  ) {
+    bytes[at] = 0xff;
+    changed += 1;
+  }
+  expect(changed).toBeGreaterThanOrEqual(2);
+  await writeFile(path, bytes);
+  const result = inspectFixture(path, { table: "\ufffdol", row_limit: 1 });
+  expect(result.schema.tables).toMatchObject([
+    {
+      name: "\ufffdol",
+      without_rowid: false,
+      strict: false,
+      column_count: 1,
+      columns_completeness: "complete",
+    },
+  ]);
+  expect(result.rows?.values).toMatchObject([
+    [{ type: "text", value: "selected" }],
+  ]);
+});
+
 it("counts schema names once when enforcing the complete reply budget", async () => {
   const names = Array.from(
     { length: 48 },
@@ -1042,6 +1093,27 @@ it("classifies SQLite's result-column capacity refusal without blaming the datab
       selectedColumns: engineColumnLimit + 1,
       engineColumnLimit,
       message: expect.stringContaining("too many columns in result set"),
+    }),
+  );
+});
+
+it("reports more inventory columns than bind parameters as the same capacity refusal", async () => {
+  const path = await createDatabase("CREATE TABLE records(value TEXT);");
+  const reader = new DatabaseSync(path, { readOnly: true });
+  onTestFinished(() => reader.close());
+  const { column: engineColumnLimit, variableNumber } = reader.limits;
+  const selectedColumns = Math.max(variableNumber, engineColumnLimit) + 1;
+  expect(() =>
+    inspectFixture(path, {
+      table: "records",
+      schema_scope: "inventory",
+      columns: Array.from({ length: selectedColumns }, () => "value"),
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      reason: "column-limit",
+      selectedColumns,
+      engineColumnLimit,
     }),
   );
 });
