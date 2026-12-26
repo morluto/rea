@@ -873,6 +873,13 @@ export const riffXma2Layout = async (
       limitations.push("XMA2 playback starts beyond the encoded samples.");
     else if (xma2.play_begin + xma2.play_length > xma2.samples_encoded)
       limitations.push("XMA2 playback ends beyond the encoded samples.");
+    if (
+      xma2.loop_count > 0 &&
+      xma2.loop_begin + xma2.loop_length > xma2.samples_encoded
+    )
+      limitations.push(
+        `XMA2 loop starts at sample ${String(xma2.loop_begin)} with length ${String(xma2.loop_length)}, beyond the ${String(xma2.samples_encoded)} encoded samples.`,
+      );
   }
 
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);

@@ -981,6 +981,31 @@ describe("RIFF XMA2 headers", () => {
     expect(result.contents.get("chunks/1.data")).toEqual(bytes.subarray(80));
   });
 
+  it.each([
+    [32_000, 769, 1, true],
+    [32_769, 1, 255, true],
+    [32_000, 768, 1, false],
+    [32_768, 1, 0, false],
+    [0, 0, 1, false],
+  ] as const)(
+    "checks loop from %i for %i samples with count %i",
+    async (start, length, count, invalid) => {
+      const bytes = riffXma2Fixture();
+      bytes.writeUInt32LE(start, 20 + 40);
+      bytes.writeUInt32LE(length, 20 + 44);
+      bytes[20 + 48] = count;
+      const result = await read("riff-xma2", bytes);
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        xma2: { loop_begin: start, loop_length: length, loop_count: count },
+      });
+      expect(result.contents.get("chunks/1.data")).toEqual(bytes.subarray(80));
+      expect(result.coverage[0]?.limitations).toEqual(
+        invalid ? [expect.stringContaining("loop")] : [],
+      );
+    },
+  );
+
   it("reports fmt tag 0x166 fields, XMA2 extras and chunk regions", async () => {
     const result = await read("riff-xma2", riffXma2Fixture());
     expect(result.metadata).toMatchObject({
