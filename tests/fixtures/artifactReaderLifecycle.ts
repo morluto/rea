@@ -143,11 +143,13 @@ export const pendingMemberReadCase = (
       expect(stream.closed).toBe(true);
     } finally {
       gate.release();
-      await outcome;
-      await closing;
-      await reader.close();
-      reads.mockRestore();
-      await admitted.handle.close();
+      try {
+        await (closing ?? reader.close());
+        await outcome;
+      } finally {
+        reads.mockRestore();
+        await admitted.handle.close();
+      }
     }
   });
 };
