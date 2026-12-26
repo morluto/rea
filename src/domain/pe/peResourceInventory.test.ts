@@ -185,6 +185,53 @@ describe("portable PE resource parsing", () => {
     });
   });
 
+  it("lists empty branches by path, including two entries that share one directory", async () => {
+    const paths = ({
+      directories,
+    }: {
+      readonly directories: readonly { readonly path: readonly unknown[] }[];
+    }) => directories.map(({ path }) => path);
+    const id = (value: number) => ({ kind: "id", id: value });
+    const mixed = peResourcesSchema.parse(
+      await parse(
+        peResourceFixture(false, [
+          { type: "10" },
+          { type: 10 },
+          { type: 20, name: "7" },
+          { type: 20, name: 7 },
+        ]).bytes,
+      ),
+    );
+    expect(paths(mixed)).toMatchObject([
+      [],
+      [{ kind: "name", name: "10", utf16le_hex: "31003000" }],
+      [id(10)],
+      [id(20)],
+      [id(20), { kind: "name", name: "7", utf16le_hex: "3700" }],
+      [id(20), id(7)],
+    ]);
+    for (const { path, entry_locations } of mixed.directories)
+      expect(entry_locations).toHaveLength(path.length);
+
+    const { bytes } = peResourceFixture(true, [{ type: 10 }, { type: 11 }]);
+    bytes.writeUInt32LE(bytes.readUInt32LE(0x400 + 20), 0x400 + 28);
+    const shared = peResourcesSchema.parse(await parse(bytes));
+    expect(paths(shared)).toEqual([[], [id(10)], [id(11)]]);
+    expect(shared.directories[1]?.location).toEqual(
+      shared.directories[2]?.location,
+    );
+    expect(shared.directories.map((row) => row.entry_locations)).toEqual([
+      [],
+      [{ offset: 0x400 + 16, bytes: 8 }],
+      [{ offset: 0x400 + 24, bytes: 8 }],
+    ]);
+    expect(shared.coverage).toEqual({
+      status: "complete",
+      examined_entries: 2,
+      resources: 0,
+    });
+  });
+
   it.each([10, 11, "named type"])(
     "retains identity and incoming entry ranges for empty branch %s",
     async (type) => {
@@ -251,6 +298,17 @@ describe("portable PE resource parsing", () => {
           0x7fffffff,
           (fixture.entryOffsets.at(-1) ?? 0) + 4,
         ),
+    ],
+    [
+      "resource name past the image",
+      (fixture: ReturnType<typeof peResourceFixture>) => {
+        const directory = fixture.directoryOffsets.find(
+          (at) => fixture.bytes.readUInt16LE(at + 12) > 0,
+        );
+        if (directory === undefined) throw new Error("Missing named entry");
+        const name = fixture.bytes.readUInt32LE(directory + 16) & 0x7fff_ffff;
+        fixture.bytes.writeUInt16LE(65_535, 0x400 + name);
+      },
     ],
   ])("rejects %s without partial success", async (_name, mutate) => {
     const fixture = peResourceFixture();
