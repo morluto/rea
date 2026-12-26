@@ -1281,6 +1281,8 @@
 
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
+- Report unknown coverage for nonzero reserved bytes in an EROFS superblock while keeping the file list and contents. [#24867](https://github.com/morluto/rea/pull/24867). Thanks @XiaoBinGan.
+
 - Report a minimum byte allowance when a Linux romfs directory walk stops early. A complete inventory still reports the exact total. [#16518](https://github.com/morluto/rea/issues/16518).
 
 - Report how many volume name bytes are present and the minimum needed for the missing terminator in a short romfs image. [#24344](https://github.com/morluto/rea/pull/24344). Thanks @XiaoBinGan.
