@@ -43,6 +43,35 @@ it.for([["setup", "--yes"], ["update"]])(
   },
 );
 
+it.for([
+  [["config", "--set", "GHIDRA_INSTALL_DIR=/opt/ghidra"], "toon|json|yaml|md"],
+  [["config", "--unset=GHIDRA_INSTALL_DIR"], "toon|json|yaml|md"],
+  [["config", "--unset", "--format"], "toon|json|yaml|md"],
+  [["config", "--get", "--set"], "toon|json|yaml|md|jsonl|csv|tsv"],
+  [["setup", "--yes"], "toon|json|yaml|md|csv|tsv"],
+  [["setup", "-y", "--dry-run=false"], "toon|json|yaml|md|csv|tsv"],
+  [["setup", "--yes", "--dry-run"], "toon|json|yaml|md|jsonl|csv|tsv"],
+] as const)("completes report formats for %j", async ([args, formats]) => {
+  const registration =
+    args[0] === "config"
+      ? CLI_COMMAND_REGISTRATIONS.userConfig
+      : CLI_COMMAND_REGISTRATIONS.setup;
+  const cli = createCliShell({
+    selectedEnvironment: { COMPLETE: "bash" },
+    registrations: [{ registration, module: await registration.load() }],
+  });
+  const complete = async (...words: string[]) =>
+    (await serveInProcessCli(cli, ["--", "rea", ...args, ...words])).stdout;
+  const values = formats.split("|");
+  expect(await complete("--format", "")).toBe(values.join("\v"));
+  expect(await complete("--format=")).toBe(
+    values.map((value) => "--format=" + value).join("\v"),
+  );
+  expect(await complete("--col")).toBe(
+    values.includes("csv") ? "--columns" : "",
+  );
+});
+
 cliTest.for([
   ["evidence-export", "toon|json|yaml|md"],
   ["update", "toon|json|yaml|md|csv|tsv"],
