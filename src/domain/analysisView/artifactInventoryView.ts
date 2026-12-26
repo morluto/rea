@@ -361,7 +361,9 @@ export const projectArtifactInventoryView = (
 
 export function* prepareArtifactInventoryProjector(
   parent: AnalysisViewParent,
-  view: OccurrenceView | SummaryAnalysisView,
+  view:
+    | z.output<typeof artifactInventoryViewRequestSchema>
+    | SummaryAnalysisView,
 ): Generator<
   void,
   (() => ReturnType<typeof projectArtifactInventoryView>) | undefined

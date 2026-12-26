@@ -148,7 +148,13 @@ it("returns a small extraction inline when detail is omitted", async () => {
   });
 });
 
-mcpTest.for(["plain", "filtered", "summary"] as const)(
+mcpTest.for([
+  "plain",
+  "filtered",
+  "residual_paths",
+  "integrity_contradictions",
+  "summary",
+] as const)(
   "stops a retained extraction %s view when MCP cancels the scan",
   async (kind, { mcp, onTestFinished }) => {
     const root = await createTestTempDirectory("rea-extraction-cancel-");
@@ -185,12 +191,22 @@ mcpTest.for(["plain", "filtered", "summary"] as const)(
       fields: ["relative_path"],
       limit: 1,
     };
-    const view =
-      kind === "summary"
-        ? { kind }
-        : kind === "filtered"
-          ? { ...artifactPage, path_globs: ["res/raw/**"] }
-          : artifactPage;
+    const views = {
+      plain: artifactPage,
+      filtered: { ...artifactPage, path_globs: ["res/raw/**"] },
+      residual_paths: {
+        kind: "artifact-extraction",
+        collection: "residual_paths",
+        limit: 1,
+      },
+      integrity_contradictions: {
+        kind: "artifact-extraction",
+        collection: "integrity_contradictions",
+        limit: 1,
+      },
+      summary: { kind: "summary" },
+    };
+    const view = views[kind];
     const request = {
       name: "inspect_analysis_view",
       arguments: { source, view },
@@ -198,12 +214,12 @@ mcpTest.for(["plain", "filtered", "summary"] as const)(
     const recordIds = () =>
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
     const phases =
-      kind === "plain"
-        ? (["source admission"] as const)
-        : ([
+      kind === "summary" || kind === "filtered"
+        ? ([
             "source admission",
             kind === "summary" ? "summarizing" : "filtering",
-          ] as const);
+          ] as const)
+        : (["source admission"] as const);
     for (const phase of phases) {
       if (phase !== "source admission")
         await callOk(client, request.name, { source, view: artifactPage });
@@ -310,7 +326,7 @@ mcpTest.for(["plain", "filtered", "summary"] as const)(
           },
         },
       });
-    } else {
+    } else if (kind === "plain" || kind === "filtered") {
       const firstIndex = kind === "filtered" ? 1 : 0;
       const resultPaths =
         kind === "filtered" ? paths : ["README.txt", ...paths];
@@ -329,6 +345,15 @@ mcpTest.for(["plain", "filtered", "summary"] as const)(
           coverage: { total: resultPaths.length, next_offset: offset + 1 },
         });
       }
+    } else {
+      const reply = await callOk(client, request.name, request.arguments);
+      expect(
+        parseEvidence(reply.structuredContent).normalized_result,
+      ).toMatchObject({
+        parent_evidence_id: parent.evidence_id,
+        items: [],
+        coverage: { total: 0, exhausted: true },
+      });
     }
     const extraction = artifactExtractionResultSchema.parse(
       parent.normalized_result,

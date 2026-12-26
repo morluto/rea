@@ -396,10 +396,6 @@ const projectInterruptibleResolvedView = async (
     (parent.operation === "compare_bundles" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
-  const inventoryOccurrences =
-    view.kind === "inventory" && view.collection === "occurrences";
-  const extractionArtifacts =
-    view.kind === "artifact-extraction" && view.collection === "artifacts";
   const artifactInventorySummary =
     view.kind === "summary" &&
     (parent.operation === "inventory_artifact" ||
@@ -414,9 +410,9 @@ const projectInterruptibleResolvedView = async (
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
       view.kind !== "source-to-bundle" &&
-      !inventoryOccurrences &&
+      view.kind !== "inventory" &&
       !artifactInventorySummary &&
-      !extractionArtifacts &&
+      view.kind !== "artifact-extraction" &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
   )
