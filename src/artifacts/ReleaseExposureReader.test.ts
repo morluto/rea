@@ -776,6 +776,52 @@ it("keeps observed embedded sources when generated coordinates exceed their budg
   expect(sourceMapSourcesStatus(scanned)).toBe("exposed");
 });
 
+it.each(["opening", "admitted", "consuming"] as const)(
+  "ReleaseExposureReader falls back on I/O errors only between admission and consumption (%s)",
+  async (phase) => {
+    const root = await createTestTempDirectory("rea-release-inventory-");
+    const path = join(root, "notes.txt");
+    await writeFile(path, "notes\n");
+    const failure = new ArtifactReaderFailure("io", "inventory read failed");
+    const real = stableRead.impl;
+    const read = vi.fn(real);
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    stableRead.impl = read;
+    if (phase === "consuming") {
+      inventoryMemberWrap.wrap = (members) => ({
+        ...members,
+        readRootBytes: undefined,
+      });
+      read.mockRejectedValueOnce(failure);
+    } else {
+      inventoryRead.impl = (_, options) => {
+        if (phase === "admitted") options.onRootAdmitted?.();
+        throw failure;
+      };
+    }
+    try {
+      const result = await reader.inspect({ path }, undefined, ignoreText);
+      expect(read).toHaveBeenCalledTimes(phase === "opening" ? 0 : 1);
+      if (phase === "admitted") {
+        if (!result.ok) throw result.error;
+        expect(result.value.coverage).toBe("unknown");
+        expect(result.value.limitations).toContain(
+          "Artifact inventory did not complete. Member coverage is unknown.",
+        );
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          error: { cause: failure },
+        });
+      }
+    } finally {
+      inventoryRead.impl = undefined;
+      inventoryMemberWrap.wrap = undefined;
+      stableRead.impl = real;
+    }
+  },
+);
+
 describe("ReleaseExposureReader limits", () => {
   it("counts sourcesContent nested past the old depth-8 walker", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-depth-");

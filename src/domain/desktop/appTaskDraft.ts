@@ -3,6 +3,7 @@ import { boundedList } from "../boundedList.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
+import { passesWithoutFile } from "./appTaskChecks.js";
 import {
   decisive,
   generatedRecordId,
@@ -321,9 +322,6 @@ const suggestedChecks = (
       ...NO_VALUES,
       ...presenceOnly(baseline, final),
     };
-  const created: Suggestion[] = baseline.present
-    ? []
-    : [{ kind: "file_present", file }];
   const content: FileDraft =
     final.format === "text"
       ? textSuggestions(file, baseline, final)
@@ -332,11 +330,16 @@ const suggestedChecks = (
         : final.format === "sqlite"
           ? { suggested: rowSuggestions(file, baseline, final), ...NO_VALUES }
           : valueSuggestions(file, baseline, final, document);
-  return {
-    ...content,
-    // generation-cap: suggested checks an author picks among
-    suggested: [...created, ...content.suggested].slice(0, MAX_SUGGESTIONS),
-  };
+  // generation-cap: suggested checks an author picks among
+  const suggested = content.suggested.slice(0, MAX_SUGGESTIONS);
+  if (
+    !baseline.present ||
+    (suggested.length > 0 && suggested.every(passesWithoutFile))
+  ) {
+    if (suggested.length === MAX_SUGGESTIONS) suggested.pop();
+    suggested.unshift({ kind: "file_present", file });
+  }
+  return { ...content, suggested };
 };
 
 const netChange = (baseline: Version, final: Version) => {

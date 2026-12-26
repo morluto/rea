@@ -35,7 +35,7 @@ interface HarProducerProfile {
   readonly label?: string;
   readonly bracketedIpv6?: true;
   readonly emptyServerAddress?: true;
-  readonly unavailableFailedRequestTimings?: true;
+  readonly unmeasuredTimings?: true;
   readonly nullPostDataText?: true;
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
@@ -76,19 +76,19 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     name: "Playwright",
     version: "1.64.1",
     bracketedIpv6: true,
-    unavailableFailedRequestTimings: true,
+    unmeasuredTimings: true,
   },
   {
     name: "Playwright",
     version: "1.65.1",
     bracketedIpv6: true,
-    unavailableFailedRequestTimings: true,
+    unmeasuredTimings: true,
   },
   {
     name: "Playwright",
     version: "1.65.2",
     bracketedIpv6: true,
-    unavailableFailedRequestTimings: true,
+    unmeasuredTimings: true,
   },
   {
     name: "WebInspector",
@@ -149,7 +149,7 @@ interface HarEntryAdaptation {
 interface HarProducerAdaptations {
   readonly bracketedIpv6: HarEntryAdaptation | null;
   readonly emptyServerAddress: HarEntryAdaptation | null;
-  readonly failedRequests: HarEntryAdaptation | null;
+  readonly unmeasuredTimings: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
   readonly nullStrings?: HarEntryAdaptation;
   readonly firefoxOmissions?: HarEntryAdaptation;
@@ -335,6 +335,13 @@ const fillUnavailableTimings = ({
   return adapted;
 };
 
+const fillUnmeasuredTimings = (candidate: Record<string, unknown>): boolean => {
+  const adapted = fillUnavailableTimings(candidate);
+  if (candidate.time !== -1) return adapted;
+  candidate.time = 0;
+  return true;
+};
+
 const adaptReqableOmissions = (candidate: Record<string, unknown>): boolean => {
   const { response } = candidate;
   if (!captureObject(response)) return false;
@@ -356,11 +363,6 @@ const adaptReqableOmissions = (candidate: Record<string, unknown>): boolean => {
   }
   return adapted;
 };
-
-const isFailedRequest = ({ response }: Record<string, unknown>): boolean =>
-  captureObject(response) &&
-  typeof response._failureText === "string" &&
-  response._failureText.length > 0;
 
 const adaptServerIpAddress = (
   profile: HarProducerProfile,
@@ -448,7 +450,7 @@ const allowObservedProducerRepresentations = (
   const none = {
     bracketedIpv6: null,
     emptyServerAddress: null,
-    failedRequests: null,
+    unmeasuredTimings: null,
     emptyCookieExpiry: null,
   };
   if (!captureObject(value) || !captureObject(value.log)) return none;
@@ -457,7 +459,7 @@ const allowObservedProducerRepresentations = (
   if (!captureObject(creator) || !Array.isArray(log.entries)) return none;
   const profile = findProducerProfile(creator.name, creator.version);
   if (profile === undefined) return none;
-  const failedRequests: number[] = [];
+  const unmeasuredTimingEntries: number[] = [];
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
   const emptyExpiryEntries: number[] = [];
@@ -471,12 +473,8 @@ const allowObservedProducerRepresentations = (
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
     const candidate: unknown = entries[ordinal];
     if (!captureObject(candidate)) continue;
-    if (
-      profile.unavailableFailedRequestTimings &&
-      isFailedRequest(candidate) &&
-      fillUnavailableTimings(candidate)
-    )
-      failedRequests.push(ordinal);
+    if (profile.unmeasuredTimings && fillUnmeasuredTimings(candidate))
+      unmeasuredTimingEntries.push(ordinal);
     if (profile.unavailableTimings && fillUnavailableTimings(candidate))
       unavailableTimingEntries.push(ordinal);
     if (profile.reqableOmissions && adaptReqableOmissions(candidate))
@@ -508,10 +506,10 @@ const allowObservedProducerRepresentations = (
       emptyAddressEntries.length === 0
         ? null
         : { producer, entries: emptyAddressEntries },
-    failedRequests:
-      failedRequests.length === 0
+    unmeasuredTimings:
+      unmeasuredTimingEntries.length === 0
         ? null
-        : { producer, entries: failedRequests },
+        : { producer, entries: unmeasuredTimingEntries },
     emptyCookieExpiry:
       emptyExpiryEntries.length === 0
         ? null
