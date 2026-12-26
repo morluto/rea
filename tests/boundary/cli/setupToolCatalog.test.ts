@@ -295,6 +295,7 @@ cliTest(
     for (const [pack, families] of [
       ["evidence", "application,session"],
       ["files", "artifact,session"],
+      ["native", "native,session"],
     ] as const) {
       const switched = await setup("--yes", "--tool-pack", pack);
       expect(switched.exitCode, switched.stderr).toBe(0);
