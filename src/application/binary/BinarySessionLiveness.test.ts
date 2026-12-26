@@ -398,12 +398,12 @@ const openSession = async (
     ]),
     new InvestigationRecords(),
   );
+  const executable = await createSessionExecutable();
   onTestFinished(async () => {
     options.releaseBeforeCleanup?.();
     const closed = await session.close();
     if (!closed.ok) throw closed.error;
   });
-  const executable = await createSessionExecutable();
   const opened = await session.open(executable);
   if (!opened.ok) throw opened.error;
   return {

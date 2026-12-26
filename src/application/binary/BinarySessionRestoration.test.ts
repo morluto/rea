@@ -133,10 +133,11 @@ const restorationSession = async () => {
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
   );
+  const executable = await createSessionExecutable();
   onTestFinished(async () => {
     await session.close();
   });
-  const target = await session.resolveTarget(await createSessionExecutable());
+  const target = await session.resolveTarget(executable);
   if (!target.ok) throw target.error;
   return {
     session,
