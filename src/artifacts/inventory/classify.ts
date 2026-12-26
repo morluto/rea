@@ -755,7 +755,7 @@ const classifyRootFormat = async (
       );
       if (bundle !== undefined)
         return {
-          admission: { kind: "squirrel-setup", source, payload: bundle },
+          admission: { kind: "squirrel-setup", source, bundle },
           rootNativeFacts,
         };
     }

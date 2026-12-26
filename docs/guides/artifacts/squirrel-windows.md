@@ -73,6 +73,12 @@ reporting part of an app, and so does a payload cut before its ZIP directory.
 ZIP offsets in those failures and in `limitations` count from the start of the
 payload, not of the file.
 
+Only one payload is read. When the `DATA/131` resource has more language entries,
+or a ZIP also starts the overlay, coverage is `partial` and a limitation names
+what was not read. When the resource tree or the overlay cannot be read, coverage
+is `unknown`. A `squirrel-setup` inventory from `inspect_artifact` keeps these
+limitations and reports `unknown` coverage.
+
 ## Packages
 
 Each entry in `packages` gives the package file `name`, where it came from

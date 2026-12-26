@@ -6,6 +6,7 @@ import {
   locateSquirrelSetupPayload,
   type SquirrelSetupPayload,
 } from "../domain/squirrel/squirrelSetupPayload.js";
+import type { CoverageStatus } from "../domain/coverage.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
 import {
@@ -22,25 +23,29 @@ import {
 
 const HEADER_PREFIX_BYTES = 4096;
 
+export interface SquirrelSetupBundle {
+  readonly payload: SquirrelSetupPayload;
+  readonly coverage: CoverageStatus;
+  readonly limitations: readonly string[];
+}
+
 export interface SquirrelSetupAdmission {
   readonly kind: "squirrel-setup";
   readonly source: StableRegularFileDescriptor;
-  readonly payload: SquirrelSetupPayload;
+  readonly bundle: SquirrelSetupBundle;
 }
 
 export const locateSquirrelSetupBundle = async (
   read: (offset: number, length: number) => Promise<Buffer>,
   prefix: Buffer,
   size: number,
-): Promise<SquirrelSetupPayload | undefined> => {
+): Promise<SquirrelSetupBundle | undefined> => {
   try {
-    const located = await locateSquirrelSetupPayload({
-      size,
-      prefix,
-      readRange: read,
-    });
-    return located.payload?.location === "resource"
-      ? located.payload
+    const { payload, coverage, limitations } = await locateSquirrelSetupPayload(
+      { size, prefix, readRange: read },
+    );
+    return payload?.location === "resource"
+      ? { payload, coverage, limitations }
       : undefined;
   } catch (cause: unknown) {
     if (
@@ -55,7 +60,7 @@ export const locateSquirrelSetupBundle = async (
 export const probeSquirrelSetupBundle = async (
   source: StableRegularFileDescriptor,
   signal?: AbortSignal,
-): Promise<SquirrelSetupPayload | undefined> => {
+): Promise<SquirrelSetupBundle | undefined> => {
   const read = (offset: number, length: number) =>
     readFileHandleRange(source.handle, offset, length, () =>
       abortIfNeeded(signal),
@@ -67,12 +72,17 @@ export const probeSquirrelSetupBundle = async (
   );
 };
 
+interface OpenedSquirrelSetup {
+  readonly zip: ZipArtifactReader;
+  readonly bundle: SquirrelSetupBundle;
+}
+
 export class SquirrelSetupArtifactReader implements ArtifactReader {
   readonly format = "squirrel-setup" as const;
   readonly #source: ArtifactFileSource;
   readonly #scope = new ArtifactResourceScope();
-  #payload: SquirrelSetupPayload | undefined;
-  #zip: Promise<ZipArtifactReader> | undefined;
+  #bundle: SquirrelSetupBundle | undefined;
+  #zip: Promise<OpenedSquirrelSetup> | undefined;
   #opened: ZipArtifactReader | undefined;
 
   constructor(
@@ -82,7 +92,7 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
     private readonly memberCount?: number,
   ) {
     if (admitted !== undefined && "kind" in admitted) {
-      this.#payload = admitted.payload;
+      this.#bundle = admitted.bundle;
       this.#source = new ArtifactFileSource(
         path,
         "Squirrel Setup",
@@ -92,26 +102,26 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
       this.#source = new ArtifactFileSource(path, "Squirrel Setup", admitted);
   }
 
-  #reader(signal?: AbortSignal): Promise<ZipArtifactReader> {
+  #reader(signal?: AbortSignal): Promise<OpenedSquirrelSetup> {
     this.#zip ??= this.#scope.run(async () => {
       const source = await this.#source.read(signal);
-      const payload =
-        this.#payload ?? (await probeSquirrelSetupBundle(source, signal));
-      if (payload === undefined)
+      const bundle =
+        this.#bundle ?? (await probeSquirrelSetupBundle(source, signal));
+      if (bundle === undefined)
         throw unsupportedArtifact(
           "squirrel-setup",
           "Selected file has no Squirrel DATA/131 bundle resource",
         );
-      this.#payload = payload;
+      this.#bundle = bundle;
       const zip = new ZipArtifactReader(this.path, "squirrel-setup", {
         admitted: source,
-        region: { offset: payload.offset, bytes: payload.bytes },
+        region: { offset: bundle.payload.offset, bytes: bundle.payload.bytes },
         expandedBytes: this.expandedBytes,
         memberCount: this.memberCount,
         memberNames: "recorded",
       });
       this.#opened = zip;
-      return zip;
+      return { zip, bundle };
     });
     this.#zip.catch(() => {
       this.#zip = undefined;
@@ -123,8 +133,16 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    const zip = await this.#reader(signal);
-    yield* zip.entries(signal, options);
+    const { zip, bundle } = await this.#reader(signal);
+    yield* zip.entries(signal, {
+      ...options,
+      onCoverage: (listing) =>
+        options?.onCoverage?.({
+          ...listing,
+          status: bundle.coverage === "complete" ? listing.status : "unknown",
+          limitations: [...bundle.limitations, ...listing.limitations],
+        }),
+    });
   }
 
   open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -146,9 +164,9 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
 
   async close(): Promise<void> {
     const failures: unknown[] = [];
-    const zip = await this.#zip?.catch(() => undefined);
-    if (zip !== undefined)
-      await zip.close().catch((cause: unknown) => failures.push(cause));
+    const opened = await this.#zip?.catch(() => undefined);
+    if (opened !== undefined)
+      await opened.zip.close().catch((cause: unknown) => failures.push(cause));
     await this.#scope.close().catch((cause: unknown) => failures.push(cause));
     await this.#source.close().catch((cause: unknown) => failures.push(cause));
     if (failures.length === 1) throw failures[0];

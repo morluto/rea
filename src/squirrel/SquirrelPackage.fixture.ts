@@ -124,6 +124,31 @@ export const squirrelSetupImage = (bundle: Buffer, plus = false): Buffer => {
   return bytes;
 };
 
+export const setupImagesWithUnreadPayload = (bundle: Buffer) => {
+  const languages = peResourceFixture(
+    false,
+    [1033, 1041].map((language) => ({
+      type: "DATA",
+      name: 131,
+      language,
+      payload: bundle,
+    })),
+    bundle.length * 2 + 4096,
+  ).bytes;
+  languages.writeUInt32LE(0x1000, PE_OFFSET + 24 + 32);
+  languages.writeUInt32LE(0x200, PE_OFFSET + 24 + 36);
+  const unlocatedOverlay = squirrelSetupImage(bundle);
+  unlocatedOverlay.writeUInt32LE(
+    unlocatedOverlay.length + 1,
+    PE_OFFSET + 24 + 60,
+  );
+  return {
+    languages,
+    overlay: Buffer.concat([squirrelSetupImage(bundle), bundle]),
+    unlocatedOverlay,
+  };
+};
+
 export const appendedPackageImage = (pkg: Buffer): Buffer =>
   peOverlayImage({ trailing: pkg });
 

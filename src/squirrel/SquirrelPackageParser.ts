@@ -651,9 +651,10 @@ const parseSetup = async (
   const {
     imageFormat,
     payload,
-    limitations: located,
+    coverage: located,
+    limitations: locationLimitations,
   } = await locateSquirrelSetupPayload(source);
-  limitations.push(...located);
+  limitations.push(...locationLimitations);
   if (payload === undefined) {
     limitations.push(SQUIRREL_SETUP_LIMITATIONS.noPayload);
     return {
@@ -733,7 +734,11 @@ const parseSetup = async (
         releases: null,
         packages: [entry],
         coverage: {
-          status: joinCoverageStatus([listing.coverage.status, entry.coverage]),
+          status: joinCoverageStatus([
+            located,
+            listing.coverage.status,
+            entry.coverage,
+          ]),
           entries: entry.entries,
         },
         limitations: finishLimitations(limitations, [entry]),
@@ -920,7 +925,7 @@ const parseSetup = async (
       packages,
       coverage: {
         status: squirrelSetupCoverage(
-          listing.coverage.status,
+          joinCoverageStatus([located, listing.coverage.status]),
           packages,
           releases,
           unreadMembers,

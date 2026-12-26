@@ -19,6 +19,7 @@ import { peOverlayImage } from "../native/pe/PeOverlay.fixture.js";
 import {
   appendedPackageImage,
   releasesText,
+  setupImagesWithUnreadPayload,
   sha1Hex,
   squirrelBundle,
   squirrelDeltaPackage,
@@ -240,6 +241,27 @@ it.each([
           Promise.reject(new Error("A Setup payload has no sibling files")),
       });
     });
+  },
+);
+
+it.each([
+  ["languages", "partial", "has 2 language entries; the first was read"],
+  ["overlay", "partial", "also carries a ZIP at the start of its overlay"],
+  ["unlocatedOverlay", "unknown", "an appended payload was not looked for"],
+] as const)(
+  "does not call a bundle report complete beside an unread payload (%s)",
+  async (image, status, limitation) => {
+    const { bundle } = await squirrelBundle();
+    const report = reportOf(
+      await inspectFile(
+        "Setup.exe",
+        setupImagesWithUnreadPayload(bundle)[image],
+      ),
+    );
+    expect(report.setup?.payload?.location).toBe("resource");
+    expect(report.packages).toHaveLength(1);
+    expect(report.coverage.status).toBe(status);
+    expect(report.limitations.join(" ")).toContain(limitation);
   },
 );
 

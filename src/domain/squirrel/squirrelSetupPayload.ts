@@ -1,4 +1,5 @@
 import type { PrefixedByteSource } from "../byteSource.js";
+import { joinCoverageStatus, type CoverageStatus } from "../coverage.js";
 import { readPeImageFromReader } from "../native/peImage.js";
 import {
   computePeOverlay,
@@ -38,9 +39,11 @@ export const locateSquirrelSetupPayload = async (
 ): Promise<{
   readonly imageFormat: "pe32" | "pe32-plus";
   readonly payload: SquirrelSetupPayload | undefined;
+  readonly coverage: CoverageStatus;
   readonly limitations: readonly string[];
 }> => {
   const limitations: string[] = [];
+  const gaps: CoverageStatus[] = [];
   const image = await readPeImageFromReader(
     { size: source.size, prefix: source.prefix, readRange: source.readRange },
     "headers",
@@ -72,10 +75,12 @@ export const locateSquirrelSetupPayload = async (
       MAX_INSPECT_PE_DIRECTORY_ENTRIES,
     );
     const first = ranges[0];
-    if (ranges.length > 1)
+    if (ranges.length > 1) {
+      gaps.push("partial");
       limitations.push(
         SQUIRREL_SETUP_LIMITATIONS.multipleResourceLanguages(ranges.length),
       );
+    }
     if (first !== undefined) {
       const head = await read(first.offset, Math.min(4, first.bytes));
       if (head !== undefined && hasZipSignature(head))
@@ -93,6 +98,7 @@ export const locateSquirrelSetupPayload = async (
   } catch (cause: unknown) {
     if (!(cause instanceof ParseFailureError) || cause.kind === "limit")
       throw cause;
+    gaps.push("unknown");
     limitations.push(
       SQUIRREL_SETUP_LIMITATIONS.resourceUnknown(cause.failure.detail),
     );
@@ -119,11 +125,19 @@ export const locateSquirrelSetupPayload = async (
   } catch (cause: unknown) {
     if (!(cause instanceof ParseFailureError) || cause.kind === "limit")
       throw cause;
+    gaps.push("unknown");
     limitations.push(
       SQUIRREL_SETUP_LIMITATIONS.overlayUnknown(cause.failure.detail),
     );
   }
-  if (resource !== undefined && overlay !== undefined)
+  if (resource !== undefined && overlay !== undefined) {
+    gaps.push("partial");
     limitations.push(SQUIRREL_SETUP_LIMITATIONS.overlayBesideResource);
-  return { imageFormat, payload: resource ?? overlay, limitations };
+  }
+  return {
+    imageFormat,
+    payload: resource ?? overlay,
+    coverage: joinCoverageStatus(["complete", ...gaps]),
+    limitations,
+  };
 };

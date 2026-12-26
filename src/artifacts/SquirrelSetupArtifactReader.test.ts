@@ -15,8 +15,10 @@ import {
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { bufferByteSource } from "../domain/byteSource.js";
 import { locateSquirrelSetupPayload } from "../domain/squirrel/squirrelSetupPayload.js";
+import type { ArtifactReaderTraversal } from "../resources/index.js";
 import {
   appendedPackageImage,
+  setupImagesWithUnreadPayload,
   squirrelBundle,
   squirrelFullPackage,
   squirrelSetupImage,
@@ -122,6 +124,43 @@ it("lists a bundle member written on Windows under its recorded name", async () 
       .map((row) => [row.logical_path, row.source_path, row.hash_status]),
   ).toEqual([[name, undefined, "verified"]]);
 });
+
+it.each([
+  ["languages", "has 2 language entries; the first was read"],
+  ["overlay", "also carries a ZIP at the start of its overlay"],
+  ["unlocatedOverlay", "an appended payload was not looked for"],
+] as const)(
+  "keeps an unread payload in the inventory's coverage (%s)",
+  async (image, limitation) => {
+    const { bundle } = await squirrelBundle();
+    const path = await write(
+      "DemoSetup.exe",
+      setupImagesWithUnreadPayload(bundle)[image],
+    );
+    const graph = await inventoryArtifact(path);
+    expect(graph.manifest.root_format).toBe("squirrel-setup");
+    expect(graph.occurrences).toHaveLength(4);
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations.join(" ")).toContain(limitation);
+
+    const reader = new SquirrelSetupArtifactReader(path);
+    const coverage: ArtifactReaderTraversal[] = [];
+    try {
+      for await (const _entry of reader.entries(undefined, {
+        onCoverage: (value) => coverage.push(value),
+      }))
+        void _entry;
+    } finally {
+      await reader.close();
+    }
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining(limitation)],
+      },
+    ]);
+  },
+);
 
 it("reports bytes after the bundle's ZIP directory as unaccounted", async () => {
   const { bundle } = await squirrelBundle();
