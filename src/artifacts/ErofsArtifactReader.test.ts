@@ -641,6 +641,15 @@ describe("damaged and incomplete images", () => {
       limitation: /1 erofs directory listing\(s\) are incomplete/u,
     },
     {
+      name: "a directory entry with a nonzero reserved byte",
+      damage: ({ bytes, inodeOffset }) => {
+        const block = bytes.readUInt32LE(inodeOffset.get("bin")! + 16);
+        bytes[block * BLOCK + 11] = 1;
+      },
+      limitation:
+        /1 erofs directory listing\(s\) are incomplete.*bin: .*reserved/u,
+    },
+    {
       name: "bytes after the filesystem",
       damage: ({ bytes }) => Buffer.concat([bytes, Buffer.alloc(BLOCK)]),
       limitation: /4096 byte\(s\) after the EROFS filesystem/u,
