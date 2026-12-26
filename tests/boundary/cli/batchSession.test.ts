@@ -13,6 +13,10 @@ import { once } from "node:events";
 import { expect } from "vitest";
 import { UNKNOWN_CONTRACT_EXAMPLES } from "../../../src/contracts/unknownContractExamples.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import {
+  CPU,
+  machoImage,
+} from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { waitForExit } from "../../support/process/processFixture.js";
@@ -708,6 +712,79 @@ cliTest.for([2, 3])(
         ? [path]
         : [...control[0].error.details.resources, path].sort(),
     );
+  },
+);
+
+cliTest.skipIf(process.platform !== "darwin")(
+  "reports the saved snapshot path when a batch is cancelled after publication",
+  async ({ cli }) => {
+    const root = await realpath(
+      await createTestTempDirectory("rea-batch-snapshot-cancel-"),
+    );
+    const binary = join(root, "owned.macho");
+    const snapshot = join(root, "snapshot.json");
+    const marker = join(root, "observed.json");
+    await writeFile(binary, machoImage({ cpu: CPU.arm64, commands: [] }));
+    const result = await cli.run({
+      arguments: ["batch", "-", "--target", binary, "--snapshot", snapshot],
+      input: JSON.stringify([
+        {
+          id: "dispatch",
+          tool: "inspect_native_dispatch_metadata",
+          arguments: {},
+        },
+      ]),
+      freshProcess: true,
+      environment: {
+        HOME: root,
+        REA_ANALYSIS_PROVIDER: "auto",
+        HOPPER_LAUNCHER_PATH: join(root, "missing-hopper"),
+        GHIDRA_INSTALL_DIR: join(root, "missing-ghidra"),
+        JAVA_HOME: join(root, "missing-java"),
+        REA_IDA_MCP_CONFIG: join(root, "missing-ida.json"),
+        REA_KUNA_COMMAND: join(root, "missing-kuna"),
+        REA_KUNA_CACHE_DIR: join(root, "missing-kuna-cache"),
+        REA_LOG_LEVEL: "silent",
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
+        REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
+          prefix: join(root, ".rea-write-"),
+          marker,
+          phase: "publication",
+          signal: "SIGTERM",
+          delivery: "event",
+        }),
+      },
+    });
+    expect(result.exitCode, result.stderr + result.stdout.slice(-1500)).toBe(
+      143,
+    );
+    expect(JSON.parse(await readFile(marker, "utf8"))).toMatchObject({
+      phase: "publication",
+      signal: "SIGTERM",
+    });
+    const responses = lines(result.stdout);
+    expect(responses).toMatchObject([
+      { id: "batch-open", status: "ok" },
+      { id: "dispatch", status: "ok" },
+    ]);
+    expect(JSON.parse(await readFile(snapshot, "utf8"))).toMatchObject({
+      evidence_bundle: {
+        records: expect.arrayContaining([responses[1].result]),
+      },
+    });
+    expect(lines(result.stderr)).toMatchObject([
+      {
+        id: null,
+        tool: "batch",
+        status: "error",
+        error: {
+          category: "cancelled",
+          details: {
+            diagnostics: { batch_failed: false, published_path: snapshot },
+          },
+        },
+      },
+    ]);
   },
 );
 
