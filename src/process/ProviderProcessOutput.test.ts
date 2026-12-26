@@ -12,26 +12,24 @@ import {
 } from "./ProviderProcess.js";
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
 
-const createProducer = () => {
-  const producer = Object.assign(new EventEmitter(), {
+const createProducer = () =>
+  Object.assign(new EventEmitter(), {
     stdout: new PassThrough(),
     stderr: new PassThrough(),
     exitCode: null,
     signalCode: null,
     kill: () => false,
   });
-  onTestFinished(() => {
-    producer.stdout.destroy();
-    producer.stderr.destroy();
-  });
-  return producer;
-};
 
 const supervise = (
   ...args: ConstructorParameters<typeof ProviderProcessSupervisor>
 ): ProviderProcessSupervisor => {
   const supervisor = new ProviderProcessSupervisor(...args);
-  onTestFinished(() => supervisor.dispose());
+  onTestFinished(() => {
+    supervisor.dispose();
+    const { stdin, stdout, stderr } = supervisor.launch.process;
+    for (const stream of [stdin, stdout, stderr]) stream?.destroy();
+  });
   return supervisor;
 };
 
@@ -221,8 +219,6 @@ it("releases borrowed capture as incomplete without killing or destroying stream
   }
   expect(borrowedProcess.stderr.destroyed).toBe(false);
   expect(borrowed.snapshot().outputIncomplete).toBe(true);
-  borrowedProcess.stdout.destroy();
-  borrowedProcess.stderr.destroy();
 });
 
 it("retains stream failure incompleteness even after output close", async () => {
