@@ -281,6 +281,18 @@ plus SizeOfRawData; the loader's 512-byte rounded pointer is recorded per
 section and does not shorten that end. See
 [PE overlay](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-overlay.md).
 
+## PDB files
+
+Use `inspect_pdb` for an explicit local `.pdb` when the question is whether it
+belongs to an executable or DLL, or which object files and libraries a Windows
+program was linked from. The CLI equivalent is
+`inspect-pdb PATH --pe-path IMAGE`. Compare identity before spending a
+decompiler session on the symbols. `mismatch` with only `age` in `differences`
+is not proof of a different build; check `pe_match.pdb.dbi_age` against the
+image's age. `not_comparable` is not a mismatch. Symbols, types and line numbers
+are listed in `coverage.not_read` and stay unknown. See
+[PDB files](https://github.com/morluto/rea/blob/main/docs/guides/native/pdb.md).
+
 ## Binary hardening
 
 Use `inspect_binary_hardening` for an explicit local ELF, PE, or Mach-O file
