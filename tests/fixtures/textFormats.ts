@@ -2,7 +2,7 @@ import { TEXT_FORMAT_PROBE_BYTES } from "../../src/domain/textFormatProbe.js";
 
 type TextFormat = "maven-pom" | "openapi-json";
 
-export interface TextFormatCase {
+interface TextFormatCase {
   readonly name: string;
   readonly file: string;
   readonly bytes: Buffer;

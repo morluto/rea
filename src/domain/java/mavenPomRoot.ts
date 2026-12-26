@@ -1,6 +1,6 @@
 export const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
 
-export interface XmlElementName {
+interface XmlElementName {
   readonly uri: string;
   readonly local: string;
 }
