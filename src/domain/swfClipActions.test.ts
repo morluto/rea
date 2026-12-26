@@ -47,21 +47,20 @@ const handler = clip(3, ...record(3, [7, 0]));
 const movie = (bytes: number[]) => swfMovie([swfTag(26, Buffer.from(bytes))]);
 
 it.each([
-  { code: 26, earlier: 2, minimum: 3, bytes: Buffer.from([0, 1, 0]) },
-  { code: 70, earlier: 7, minimum: 8, bytes: Buffer.from([0, 0, 1, 0]) },
+  { code: 26, minimum: 3, bytes: Buffer.of(2, 9, 0, 23, 0) },
+  { code: 70, minimum: 8, bytes: Buffer.of(2, 0, 9, 0, 23, 0) },
+  { code: 94, minimum: 19, bytes: Buffer.of(2, 0, 9, 0, 23, 0) },
 ])(
-  "rejects tag $code before SWF $minimum even without clip actions",
-  ({ code, earlier, minimum, bytes }) => {
-    const decodeAt = (version: number) => {
-      const data = swfMovie([swfTag(code, bytes)]);
-      data[3] = version;
-      return decode(data);
-    };
-    expect(decodeAt(earlier)).toMatchObject({
+  "checks the version of placement tag $code without clip actions at SWF $minimum",
+  ({ code, minimum, bytes }) => {
+    const data = swfMovie([swfTag(code, bytes)]);
+    data[3] = minimum - 1;
+    expect(decode(data)).toMatchObject({
       ok: false,
       error: { kind: "malformed" },
     });
-    expect(decodeAt(minimum)).toMatchObject({ ok: true });
+    data[3] = minimum;
+    expect(decode(data)).toMatchObject({ ok: true });
   },
 );
 

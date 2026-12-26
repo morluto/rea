@@ -11,8 +11,7 @@ import {
 type Clip = NonNullable<SwfScriptMetadata["clip"]>;
 
 const fixedFilterBytes = [23, 9, 15, 27, undefined, undefined, 80];
-const minimumTagVersion = { 26: 3, 70: 8 } as const;
-const minimumClipVersion = { 26: 5, 70: 8, 94: 19 } as const;
+const minimumPlacementVersion = { 26: 3, 70: 8, 94: 19 } as const;
 
 export const afterFilters = (bytes: Buffer, start: number) => {
   let at = start;
@@ -76,10 +75,10 @@ export const readClipActions = (
   version: number,
   visit: (start: number, end: number, clip: Clip) => boolean,
 ): "ok" | "malformed" | "limited" => {
-  if (code !== 94 && version < minimumTagVersion[code]) return "malformed";
+  if (version < minimumPlacementVersion[code]) return "malformed";
   const flags = reader.bytes[0];
   if (!flags || !(flags & 0x80)) return "ok";
-  if (version < minimumClipVersion[code]) return "malformed";
+  if (version < 5) return "malformed";
   try {
     const extra = code === 26 ? 0 : reader.u8(1);
     const hasClass =
