@@ -138,12 +138,20 @@ describe("replayEnvironmentTool bodies", () => {
   });
 
   it("decodes only the replayable prefix of a large retained base64 body and flags it truncated", async () => {
-    for (const [fill, encoding] of [
-      [0x61, "utf-8"],
-      [0xff, "base64"],
+    for (const [fill, encoding, size] of [
+      [0x61, "utf-8", REPLAY_BODY_LIMIT_BYTES + 1],
+      [0xff, "base64", REPLAY_BODY_LIMIT_BYTES + 1],
+      [0x61, "utf-8", REPLAY_BODY_LIMIT_BYTES * 2],
+      [0xff, "base64", REPLAY_BODY_LIMIT_BYTES * 2],
     ] as const) {
-      const large = Buffer.alloc(REPLAY_BODY_LIMIT_BYTES + 1, fill);
-      const result = replay(await base64Source(large));
+      const large = Buffer.alloc(size, fill);
+      const retained = await base64Source(large);
+      if (size === REPLAY_BODY_LIMIT_BYTES * 2) {
+        const exchange = retained.exchanges.get(0);
+        expect(exchange?.bodyCut).toBe(true);
+        expect(exchange?.bodyText?.length).toBeLessThan(size);
+      }
+      const result = replay(retained);
       expect(result.replay).toMatchObject({
         truncated: true,
         body_encoding: encoding,
