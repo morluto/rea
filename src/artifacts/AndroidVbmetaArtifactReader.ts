@@ -104,6 +104,7 @@ export class AndroidVbmetaArtifactReader extends PositionalArtifactReader<Androi
       coverage: {
         status:
           parsed.value.layoutSupported &&
+          parsed.value.unknownHeaderFlags === 0 &&
           parsed.value.authenticationAccounted &&
           parsed.value.auxiliaryAccounted &&
           parsed.value.metadata.descriptor_failure === null &&
