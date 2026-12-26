@@ -682,6 +682,12 @@ operation explicit. For example,
 `AVM2.applytype(__AS3__.vec.Vector, int)` applies the argument before
 the constructor runs. The reader leaves the runtime result unknown.
 
+On XML, `data.item` looks for direct children. A descendant search such
+as `data..item` also includes matches below those children. For the same
+name in pool entry 1, compare `AVM2.getproperty(data, 1, "item")` with
+`AVM2.getdescendants(data, 1, "item")`. Each search in `data..section..item`
+keeps its own pool index.
+
 For a named XML attribute, `AVM2.getproperty(data, AVM2.attribute(2, "id"))`
 reads `data.@id`. A descendant search such as `data..@id` uses
 `AVM2.getdescendants(data, AVM2.attribute(2, "id"))`. The number identifies

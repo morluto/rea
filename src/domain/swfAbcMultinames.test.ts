@@ -128,6 +128,61 @@ it("keeps the multiname index without resolving the declaration or choosing a na
   });
 });
 
+it.each([{}, lookup])(
+  "keeps a descendant search distinct from a child read for %j",
+  (options) => {
+    expect(method([0xd1, 0x59, 1, 0x48], options).reconstruction).toEqual({
+      status: "inferred",
+      source: 'return AVM2.getdescendants(arg1, 1, "draw");',
+    });
+    expect(
+      method([0xd1, 0x59, 1, 0x59, 1, 0x48], options).reconstruction,
+    ).toEqual({
+      status: "inferred",
+      source:
+        'return AVM2.getdescendants(AVM2.getdescendants(arg1, 1, "draw"), 1, "draw");',
+    });
+    expect(method([0x59, 1, 0x48], options).reconstruction).toEqual({
+      status: "malformed",
+      offset: 0,
+    });
+  },
+);
+
+it("keeps a descendant lookup on the stack for the filter test", () => {
+  expect(
+    method([0xd1, 0x59, 2, 0x78, 0x48], {
+      ...lookup,
+      second: true,
+      name: 'a."b',
+    }).reconstruction,
+  ).toEqual({
+    status: "inferred",
+    source: 'return AVM2.checkfilter(AVM2.getdescendants(arg1, 2, "a.\\"b"));',
+  });
+});
+
+it.each([
+  { nameIndex: 0 },
+  { members: [0, 1] },
+  { members: [] },
+  { uri: "game.ui" },
+  { name: "game.item" },
+  { parameter: "AVM2" },
+])("declines an ambiguous descendant name or notation for %j", (options) => {
+  expect(method([0xd1, 0x59, 1, 0x48], options).reconstruction).toEqual({
+    status: "unsupported",
+    offset: 1,
+  });
+});
+
+it("does not turn a scope search into a descendant receiver", () => {
+  expect(method([0x5d, 1, 0x59, 1, 0x48], lookup).reconstruction).toEqual({
+    status: "unsupported",
+    offset: 2,
+  });
+});
+
 it("distinguishes the name and set indices and quotes the local name", () => {
   expect(
     method([0xd1, 0x66, 2, 0x48], {

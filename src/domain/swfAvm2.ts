@@ -6,6 +6,7 @@ import {
   integerLiteral,
   isIntegerPush,
   lookupLabel,
+  namedDescendants,
   numberOperations,
   operationCall,
 } from "./swfAvm2Values.js";
@@ -303,7 +304,8 @@ export const inferAvm2 = (
         const receiver = source.pop().text;
         return `${lexical("AVM2")}.${operation}(${receiver}, ${label}${extra})`;
       }
-      if (operation === "getdescendants") return fail("unsupported");
+      if (operation === "getdescendants")
+        return namedDescendants(source, pools, lexical("AVM2"), id);
       const key = pools.lookupKeys?.get(id);
       const name =
         key !== undefined
