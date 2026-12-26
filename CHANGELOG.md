@@ -792,6 +792,8 @@
 
 - Report APK native library ABI directories in Android application graph results.
 
+- Stop reporting a Windows Android verifier's MCP server PID after the connection closes and keep the last diagnostic lines for failed checks. [#24905](https://github.com/morluto/rea/pull/24905). Thanks @sx4im.
+
 - Compare a locally rebuilt Windows addon with a release manifest offline using `npm run verify:windows-native:artifact -- --reference-manifest PATH`. [#4099](https://github.com/morluto/rea/issues/4099).
 
 - Keep the Windows addon digest stable across checkout paths when rebuilding with the same MinGW toolchain. [#4099](https://github.com/morluto/rea/issues/4099).

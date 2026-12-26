@@ -113,8 +113,9 @@ it("closes cleanly after a launch failure that transferred no cleanup", async ()
 });
 
 const protocolChild = (exitCode: number | null = null) => {
+  const stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
+    stdout,
     stderr: new PassThrough(),
     stdin: new PassThrough(),
     pid: 99999,
@@ -127,7 +128,7 @@ const protocolChild = (exitCode: number | null = null) => {
     child.emit("exit", 0, null);
   };
   const close = () => {
-    child.stdout.end();
+    stdout.end();
     child.stderr.end();
     child.emit("close", 0, null);
   };
@@ -138,6 +139,34 @@ const protocolChild = (exitCode: number | null = null) => {
   });
   return { child, exit, close, launch };
 };
+
+it("keeps cleanup but rejects protocol access when the child lacks stdout", async () => {
+  const { child, exit, close, launch } = protocolChild();
+  let cleaned = false;
+  const owned = transport(async (options) => {
+    const spawned = await launch(options);
+    return {
+      ...spawned,
+      process: Object.assign(child, { stdout: null }),
+      cleanup: async () => {
+        cleaned = true;
+        return { cleaned: true, signaled: false };
+      },
+    };
+  });
+  try {
+    await expect(owned.start()).rejects.toThrow("protocol stdin/stdout");
+    expect(owned.pid).toBeNull();
+    await expect(
+      owned.send({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    ).rejects.toThrow("not writable");
+  } finally {
+    exit();
+    close();
+    await owned.close();
+  }
+  expect(cleaned).toBe(true);
+});
 
 it("stops delivery mid-chunk and notifies once across cleanup retries", async () => {
   const { child, exit, close, launch } = protocolChild();
@@ -176,6 +205,7 @@ it("stops delivery mid-chunk and notifies once across cleanup retries", async ()
   const frame2 = JSON.stringify({ jsonrpc: "2.0", id: 2, result: {} });
   child.stdout.push(`${frame1}\n${frame2}\n`);
   await expect(owned.close()).rejects.toBeInstanceOf(ProviderCleanupError);
+  expect(owned.pid).toBeNull();
   expect(seenIds).toEqual([1]);
   expect(closeNotifications).toBe(1);
 
@@ -206,7 +236,9 @@ it.each([
     owned.onclose = () => {
       closeNotifications += 1;
     };
+    expect(owned.pid).toBe(99999);
     exit();
+    expect(owned.pid).toBeNull();
     expect(closeNotifications).toBe(notifyOnExit ? 1 : 0);
     close();
     expect(closeNotifications).toBe(1);
@@ -252,11 +284,61 @@ it("settles backpressured sends on exit before stdin drains and rejects later se
   }
 });
 
+it("keeps the PID unavailable when launch completes after close begins", async () => {
+  const { exit, close, launch } = protocolChild();
+  const owned = transport(launch);
+  const starting = owned.start();
+  const stopping = owned.close();
+  try {
+    await expect(starting).rejects.toThrow("closed during startup");
+    expect(owned.pid).toBeNull();
+  } finally {
+    exit();
+    close();
+    await stopping;
+  }
+});
+
+it("ends writes and retains the final stderr marker on close without exit", async () => {
+  const marker = '{"status":"error"}\n';
+  const { child, close, launch } = protocolChild();
+  const owned = new OwnedMcpStdioTransport(
+    { command: "/fixture/server", arguments: [] },
+    {
+      provider: "fixture",
+      label: "Fixture MCP",
+      maxFrameBytes: 4096,
+      maxDiagnosticBytes: { stdout: 0, stderr: Buffer.byteLength(marker) },
+      diagnosticRetention: "tail",
+    },
+    launch,
+  );
+  const output = "x".repeat(128) + "\n" + marker;
+  await owned.start();
+  child.stderr.push(output);
+  await new Promise((resolve) => setImmediate(resolve));
+  close();
+  try {
+    expect(owned.pid).toBeNull();
+    await expect(
+      owned.send({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    ).rejects.toThrow("not writable");
+  } finally {
+    await owned.close();
+  }
+  expect(owned.diagnostics()).toMatchObject({
+    stderr: marker,
+    stderr_bytes: Buffer.byteLength(output),
+    truncated: true,
+  });
+});
+
 it("rejects sends when the owned child exited before transport adoption", async () => {
   const { close, launch } = protocolChild(0);
   const owned = transport(launch);
   try {
     await owned.start();
+    expect(owned.pid).toBeNull();
     await expect(
       owned.send({ jsonrpc: "2.0", id: 1, method: "ping" }),
     ).rejects.toThrow("not writable");
@@ -265,46 +347,4 @@ it("rejects sends when the owned child exited before transport adoption", async 
     close();
     await owned.close();
   }
-});
-
-it("keeps the final diagnostic marker when tail retention exceeds the budget", async () => {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const stdin = new PassThrough();
-  const child = Object.assign(new EventEmitter(), {
-    stdout,
-    stderr,
-    stdin,
-    pid: 99999,
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    killed: false,
-    kill: () => true,
-  });
-  const owned = new OwnedMcpStdioTransport(
-    { command: "/fixture/server", arguments: [] },
-    {
-      provider: "fixture",
-      label: "Fixture MCP",
-      maxFrameBytes: 4096,
-      maxDiagnosticBytes: 32,
-      diagnosticRetention: "tail",
-    },
-    async () => ({
-      process: child as never,
-      ownership: { runId: "run-1", leaderPid: 99999, processGroupId: 99999 },
-      cleanup: async () => ({ cleaned: true, signaled: false }),
-    }),
-  );
-  await owned.start();
-  stderr.push(`${"x".repeat(128)}\n{"status":"error"}\n`);
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(owned.diagnostics()?.stderr).toContain('{"status":"error"}');
-  expect(owned.diagnostics()?.stderr).not.toContain("x".repeat(64));
-  child.exitCode = 0;
-  child.emit("exit", 0, null);
-  stdout.end();
-  stderr.end();
-  child.emit("close", 0, null);
-  await owned.close();
 });
