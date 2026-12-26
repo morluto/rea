@@ -261,6 +261,19 @@ Counts cover every entry. A stripped image can still carry these tables. The
 reader does not disassemble. See
 [Mach-O function starts and data in code](https://github.com/morluto/rea/blob/main/docs/guides/native/macho-function-starts.md).
 
+## Mach-O compact unwind function ranges
+
+Use `inspect_macho_unwind_ranges` for an explicit local thin Mach-O, or one
+slice of a universal Mach-O, when the question is where functions start and end
+without symbols, which functions carry C++, Objective-C or Swift exception data,
+or which fall back to DWARF unwinding. Pass `architecture` for a universal file.
+The CLI equivalent is `inspect-macho-unwind-ranges PATH`. Lengths are derived
+from the next entry, and one entry can cover several neighbouring functions, so
+do not count entries as functions. Use `kind: "lsda"` or `kind: "dwarf"` to
+narrow the list. Only x86_64 and arm64 are decoded. `__eh_frame` is not decoded;
+`dwarf_fde_offset` gives the offset into it. See
+[Mach-O compact unwind function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/macho-unwind-ranges.md).
+
 ## PE overlay
 
 Use `inspect_pe_overlay` for an explicit local PE32/PE32+ image when the
