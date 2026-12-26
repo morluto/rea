@@ -1757,6 +1757,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-mfc-classes": inProcess(
+    covered(
+      test(
+        "tests/acceptance/mfcClassesCli.test.ts",
+        "lists MFC classes identically over CLI and MCP",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
   "rea-pe-unwind-ranges": inProcess(
     covered(
       test(
@@ -1869,6 +1878,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-privacy-manifest": inProcess(
+    covered(
+      test(
+        "tests/acceptance/privacyManifestCli.test.ts",
+        "matches privacy reports and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/PrivacyManifestProvider.test.ts",
+        "returns a cancellation instead of a partial report",
+      ),
+    ),
   ),
   "rea-provisioning-profile": inProcess(
     covered(

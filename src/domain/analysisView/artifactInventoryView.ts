@@ -414,6 +414,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "game-boy-rom" ||
     inventory.manifest.root_format === "gba-rom" ||
     inventory.manifest.root_format === "nds" ||
+    inventory.manifest.root_format === "renpy-archive" ||
     inventory.manifest.root_format === "anvil-region" ||
     inventory.manifest.root_format === "lua-bytecode" ||
     inventory.manifest.root_format === "mega-drive-rom" ||

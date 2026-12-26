@@ -111,7 +111,11 @@ const appendRowCounts = (
       : countTaskRows(newRows.table.columns, newRows.table.rows, where);
     if (previous === count) continue;
     const kind =
-      count === 0 ? "row_absent" : previous === 0 ? "row_present" : "row_count";
+      count === 0
+        ? "row_absent"
+        : previous === 0 && count === 1
+          ? "row_present"
+          : "row_count";
     if (kind === "row_count")
       suggestions.push({ kind, ...tableLocation, where, equals: count });
     else suggestions.push({ kind, ...tableLocation, where });

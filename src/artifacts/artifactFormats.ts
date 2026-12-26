@@ -59,6 +59,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
@@ -546,6 +547,17 @@ const NON_ZIP_FORMATS = {
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, the declared icon/title banner, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "renpy-archive": container("renpy-archive", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Ren'Py archive inventory reads version 2.0 and 3.0 indexes as pickle data without executing them and serves members stored as one byte range. Members split over several ranges or partly held in the index are listed without bytes, and compiled scripts are not decompiled.",
+    createReader: (path, options) =>
+      new RenpyArchiveArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
