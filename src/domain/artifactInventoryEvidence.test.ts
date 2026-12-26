@@ -203,6 +203,20 @@ it("keeps the supplied sealed inventory Evidence as the inspection's substep and
   expect(kept).toEqual(sealed);
 });
 
+it("derives the inspection from the authenticated inventory when a different parsed page is supplied", () => {
+  const sealed = immutableEvidence(inventoryEvidence);
+  const inventory = artifactInventoryResultSchema.parse(
+    sealed.normalized_result,
+  );
+  const different = {
+    ...inventory,
+    manifest: { ...inventory.manifest, root_format: "unknown" as const },
+  };
+  expect(
+    createArtifactInspection(sealed, undefined, undefined, different),
+  ).toEqual(createArtifactInspection(sealed));
+});
+
 it("retains the authenticated parent's nested facts without a second inventory copy", () => {
   const owned = freezeJsonSnapshot(createArtifactInspection(inventoryEvidence));
   const parsed = parseArtifactInspectionInventoryResult(owned, target);
