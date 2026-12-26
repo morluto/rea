@@ -26,7 +26,6 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { BinaryNinjaConfiguration } from "./BinaryNinjaConfiguration.js";
-import { parseBinaryNinjaInput } from "./BinaryNinjaInput.js";
 import type {
   BinaryNinjaMcpConnection,
   BinaryNinjaToolReply,
@@ -133,6 +132,17 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     return call;
   }
 
+  #executionRefusal(
+    operation: AnalysisOperation,
+    signal: AbortSignal | undefined,
+  ) {
+    if (this.#closed || this.#closing)
+      return new AnalysisProtocolError(
+        "Binary Ninja session is closing or closed; reopen the target.",
+      );
+    return isAborted(signal) ? cancelledBy(operation, signal) : undefined;
+  }
+
   async #execute(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
@@ -140,14 +150,9 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   ): Promise<
     Result<ReturnType<typeof createAnalysisExecution>, AnalysisError>
   > {
-    if (this.#closed || this.#closing)
-      return err(
-        new AnalysisProtocolError(
-          "Binary Ninja session is closing or closed; reopen the target.",
-        ),
-      );
     const signal = options?.signal;
-    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    const refusal = this.#executionRefusal(operation, signal);
+    if (refusal !== undefined) return err(refusal);
     if (operation !== "health" && !isBinaryNinjaOperation(operation))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -157,6 +162,9 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         ),
       );
     if (operation !== "health") {
+      const { parseBinaryNinjaInput } = await import("./BinaryNinjaInput.js");
+      const interrupted = this.#executionRefusal(operation, signal);
+      if (interrupted !== undefined) return err(interrupted);
       const parsed = parseBinaryNinjaInput(operation, parameters, this.target);
       if (!parsed.ok) return parsed;
       parameters = parsed.value;
