@@ -404,25 +404,39 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
 });
 
-it("charges plain and escaped fragments at the exact retained read limits", async () => {
+it("charges escaped fragments identically for retained links and reads", async () => {
   const evidence = createEvidence(
     unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: contract.name,
       parameters: {},
-      result: { text: "é😀".repeat(8192) + '"\\\n' },
+      result: {
+        text: "é😀".repeat(8192),
+        escaped: '"\\\n\t\u0000'.repeat(2048),
+      },
     },
+    { immutable: true },
   );
   const encoded = JSON.stringify(JSON.stringify(evidence));
   const bytes = 1024 + Buffer.byteLength(encoded) - 2;
   const units = 1024 + encoded.length - 2;
+  const size = Buffer.byteLength(JSON.stringify(evidence));
+  await expect(
+    retainedEvidenceLinkCooperatively(evidence, size, bytes),
+  ).resolves.toMatchObject({
+    size,
+    uri: retainedEvidenceUri(evidence.evidence_id),
+  });
+  await expect(
+    retainedEvidenceLinkCooperatively(evidence, size, bytes - 1),
+  ).resolves.toBeUndefined();
   const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
-  const read = (budgetBytes: number, stringLimit: number) =>
+  const read = (budgetBytes: number, stringLimit: number, record = evidence) =>
     readRetainedEvidenceResource(
       uri,
       evidence.evidence_id,
-      { lookup: () => evidence, budgetBytes, stringLimit },
+      { lookup: () => record, budgetBytes, stringLimit },
       new AbortController().signal,
     );
   await expect(read(bytes, units)).resolves.toMatchObject({
@@ -433,6 +447,15 @@ it("charges plain and escaped fragments at the exact retained read limits", asyn
   });
   await expect(read(bytes, units - 1)).rejects.toMatchObject({
     data: { constraint: "string-length" },
+  });
+  const limitations = [...evidence.limitations];
+  const mutable = { ...evidence, limitations };
+  await expect(read(bytes, units, mutable)).resolves.toMatchObject({
+    contents: [{ text: JSON.stringify(evidence) }],
+  });
+  limitations.push("more");
+  await expect(read(bytes, units + 100, mutable)).rejects.toMatchObject({
+    data: { constraint: "receive-buffer" },
   });
 });
 
@@ -800,7 +823,7 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
   expect(ledger.statistics().evidenceRecords).toBe(0);
 });
 
-it("scans a retained link when its escaped size may exceed either limit", async () => {
+it("reuses a completed link measurement only for the same immutable record", async () => {
   const evidence = await largeEntropyEvidence();
   const size = Buffer.byteLength(JSON.stringify(evidence), "utf8");
   const budget = 2 * size + 1024;
@@ -824,13 +847,18 @@ it("scans a retained link when its escaped size may exceed either limit", async 
     expect(tighterLink).toEqual(link);
     expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
     serialize.mockClear();
+    await expect(
+      retainedEvidenceLinkCooperatively(evidence, size, budget - 1),
+    ).resolves.toEqual(link);
+    expect(serialize).not.toHaveBeenCalled();
     const reportedSize = Math.floor(MCP_RESULT_STRING_LIMIT / 2) + 1;
+    const other = structuredClone(evidence);
     await retainedEvidenceLinkCooperatively(
-      evidence,
+      other,
       reportedSize,
       2 * reportedSize + 1024,
     );
-    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(other);
     const read = await readRetainedEvidenceResource(
       new URL(link!.uri),
       evidence.evidence_id,

@@ -3,10 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import {
-  cliAnalysisFailure,
-  cliFailureFromDocument,
-} from "../../src/cliLogging.js";
+import { CliOutcome, cliAnalysisFailure } from "../../src/cliLogging.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../../src/domain/analysisErrorCore.js";
 import {
@@ -48,7 +45,7 @@ it("keeps the original failure when a labelled result needs no delivery changes"
 it("keeps an unstructured command failure through Evidence delivery", async () => {
   const failure = { error: "The command did not complete" };
   const output = await publishCliEvidenceOutcome(
-    cliFailureFromDocument(failure),
+    new CliOutcome(failure, { kind: "command" }),
     {
       operation: "fixture",
       signal: new AbortController().signal,
@@ -59,6 +56,39 @@ it("keeps an unstructured command failure through Evidence delivery", async () =
   expect(output.failure).toEqual({ kind: "command" });
   expect(output.value).toBe(failure);
 });
+
+it.each(["command", "completedReport"] as const)(
+  "does not publish an incidental partial observation in a %s failure",
+  async (kind) => {
+    const destination = join(
+      await createTestTempDirectory("rea-cli-command-"),
+      "bundle.json",
+    );
+    const partial = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      { operation: "fixture", parameters: {}, result: { recovered: true } },
+      { immutable: true },
+    );
+    const failure = new CliOutcome(
+      {
+        ...projectAnalysisError(new AnalysisInputError("fixture")),
+        details: { partial_observation: partial },
+      },
+      { kind },
+    );
+    const output = await publishCliEvidenceOutcome(failure, {
+      operation: "fixture",
+      signal: new AbortController().signal,
+      detail: "complete",
+      evidenceOutput: destination,
+    });
+    await expect(readFile(destination)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(output).toBe(failure);
+  },
+);
 
 it("publishes CLI Evidence without re-authenticating the complete graph", async () => {
   const root = await createTestTempDirectory("rea-cli-evidence-");

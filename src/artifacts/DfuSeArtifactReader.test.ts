@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -113,63 +115,53 @@ it("inventories one region per element with its file range and target facts", as
 
 it("rejects a decoded member whose source changes after opening", async () => {
   const path = await writeImage("changing.dfu", dfuseFile(FIRMWARE));
-  const reader = new DfuSeArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const entry = entries[0]!;
-    expect(
-      (await buffer(await reader.open(entry))).equals(
-        Buffer.from([1, 2, 3, 4]),
-      ),
-    ).toBe(true);
+  const reader = closedAfterTest(new DfuSeArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const entry = entries[0]!;
+  expect(
+    (await buffer(await reader.open(entry))).equals(Buffer.from([1, 2, 3, 4])),
+  ).toBe(true);
 
-    const stream = await reader.open(entry);
-    await appendFile(path, Buffer.from([0]));
-    await expect(buffer(stream)).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "container-identity",
-    });
-  } finally {
-    await reader.close();
-  }
+  const stream = await reader.open(entry);
+  await appendFile(path, Buffer.from([0]));
+  await expect(buffer(stream)).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "container-identity",
+  });
 });
 
 it("extracts elements and carries a root contradiction into the extraction", async () => {
   const directory = await createTestTempDirectory("rea-dfuse-extract-");
   const path = join(directory, "firmware.dfu");
   await writeFile(path, dfuseFile({ ...FIRMWARE, crc: 0 }));
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "dfuse",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "record-and-continue",
-      resourceScope,
-    });
-    expect([
-      ...(await readFile(
-        join(
-          extracted.output_root,
-          "target-1/element-0-0x1fffc000-0x1fffc001.bin",
-        ),
-      )),
-    ]).toEqual([0xaa, 0x55]);
-    expect(extracted.artifacts).toHaveLength(3);
-    expect(extracted.integrity_contradictions).toEqual([
-      expect.objectContaining({ logical_path: ".", algorithm: "dfu-crc32" }),
-    ]);
-    expect(extracted.limitations).toContainEqual(
-      expect.stringMatching(/container.*integrity.*observed-untrusted/iu),
-    );
-    expect(extracted.limitations.join("\n")).not.toContain(
-      "extracted file(s) contradict",
-    );
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "dfuse",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "record-and-continue",
+    resourceScope,
+  });
+  expect([
+    ...(await readFile(
+      join(
+        extracted.output_root,
+        "target-1/element-0-0x1fffc000-0x1fffc001.bin",
+      ),
+    )),
+  ]).toEqual([0xaa, 0x55]);
+  expect(extracted.artifacts).toHaveLength(3);
+  expect(extracted.integrity_contradictions).toEqual([
+    expect.objectContaining({ logical_path: ".", algorithm: "dfu-crc32" }),
+  ]);
+  expect(extracted.limitations).toContainEqual(
+    expect.stringMatching(/container.*integrity.*observed-untrusted/iu),
+  );
+  expect(extracted.limitations.join("\n")).not.toContain(
+    "extracted file(s) contradict",
+  );
 });
 
 it("requires a valid suffix for full-length DfuSe files, including inside a directory", async () => {
@@ -266,28 +258,24 @@ it.each([5, 6, 26])(
       ok: true,
       value: { kind: "archive", format: "dfuse" },
     });
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      await expect(
-        extractArtifact({
-          inputPath: path,
-          inputFormat: "dfuse",
-          outputRoot: join(directory, "out"),
-          environment: process.env,
-          integrityPolicy: "record-and-continue",
-          resourceScope,
-        }),
-      ).rejects.toMatchObject({
-        reason: "truncated",
-        parseFailure: {
-          kind: "truncated",
-          format: "dfuse",
-          extent: { availableBytes, requiredBytes: 27 },
-        },
-      });
-    } finally {
-      await resourceScope.close();
-    }
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    await expect(
+      extractArtifact({
+        inputPath: path,
+        inputFormat: "dfuse",
+        outputRoot: join(directory, "out"),
+        environment: process.env,
+        integrityPolicy: "record-and-continue",
+        resourceScope,
+      }),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "dfuse",
+        extent: { availableBytes, requiredBytes: 27 },
+      },
+    });
   },
 );
 

@@ -1,6 +1,8 @@
 import { access } from "node:fs/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../../process/DarwinProcessRunTokenReader.js";
 import { SourceMapDecoder } from "./SourceMapDecoder.js";
@@ -133,64 +135,57 @@ it("retains physical failure and late cancellation through cleanup failure and r
         ],
       }),
   };
-  const decoder = new SourceMapDecoder(dependencies);
-  try {
-    const failed = await decoder.trace(input, { signal: controller.signal });
-    if (failed.ok)
-      throw new Error("expected physical failure with cleanup failure");
-    const primary = failed.error.cleanupPrimary;
-    expect(primary).toMatchObject({
-      _tag: "ProviderAdapterError",
-      diagnostics: {
-        exit_code: 7,
-        stderr: "physical exit 7",
-      },
-    });
-    expect(primary?.capturedOutput?.stderr).toBe("physical exit 7");
-    expect(primary?.secondaryFailures).toHaveLength(1);
-    expect(primary?.secondaryFailures[0]).toBeInstanceOf(
-      AnalysisCancelledError,
-    );
-    expect(primary?.secondaryFailures[0]?.cause).toBe(reason);
-    expect(failed.error.capturedOutput).toEqual(primary?.capturedOutput);
-    expect(failed.error.cleanupResources).toEqual([root.path]);
-    expect(failed.error.diagnostics).toMatchObject({
-      primary_error: { code: "execution_failure" },
-      cleanup_error: {
-        details: {
-          diagnostics: {
-            cleanup_failures: ["injected root cleanup failure"],
-          },
+  const decoder = closedAfterTest(new SourceMapDecoder(dependencies));
+  const failed = await decoder.trace(input, { signal: controller.signal });
+  if (failed.ok)
+    throw new Error("expected physical failure with cleanup failure");
+  const primary = failed.error.cleanupPrimary;
+  expect(primary).toMatchObject({
+    _tag: "ProviderAdapterError",
+    diagnostics: {
+      exit_code: 7,
+      stderr: "physical exit 7",
+    },
+  });
+  expect(primary?.capturedOutput?.stderr).toBe("physical exit 7");
+  expect(primary?.secondaryFailures).toHaveLength(1);
+  expect(primary?.secondaryFailures[0]).toBeInstanceOf(AnalysisCancelledError);
+  expect(primary?.secondaryFailures[0]?.cause).toBe(reason);
+  expect(failed.error.capturedOutput).toEqual(primary?.capturedOutput);
+  expect(failed.error.cleanupResources).toEqual([root.path]);
+  expect(failed.error.diagnostics).toMatchObject({
+    primary_error: { code: "execution_failure" },
+    cleanup_error: {
+      details: {
+        diagnostics: {
+          cleanup_failures: ["injected root cleanup failure"],
         },
       },
-    });
-    expect(projectAnalysisError(failed.error).code).toBe("cleanup_incomplete");
-    await expect(access(root.path)).resolves.toBeUndefined();
+    },
+  });
+  expect(projectAnalysisError(failed.error).code).toBe("cleanup_incomplete");
+  await expect(access(root.path)).resolves.toBeUndefined();
 
-    const invalidInput = { ...input, text: null } as unknown as typeof input;
-    const retried = await decoder.trace(invalidInput);
-    if (retried.ok)
-      throw new Error("expected invalid input after cleanup retry");
-    expect(retried.error._tag).toBe("AnalysisInputError");
-    await expect(access(root.path)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(failed.error.cleanupIncomplete).toBe(false);
-    expect(failed.error.cleanupResources).toEqual([]);
-    expect(projectAnalysisError(failed.error).code).toBe("execution_failure");
-    expect(failed.error.cleanupPrimary).toBe(primary);
-    expect(primary?.secondaryFailures).toHaveLength(1);
-    expect(primary?.secondaryFailures[0]?.cause).toBe(reason);
-    expect(failed.error.diagnostics).toMatchObject({
-      cleanup_error: {
-        details: {
-          diagnostics: {
-            cleanup_failures: ["injected root cleanup failure"],
-          },
+  const invalidInput = { ...input, text: null } as unknown as typeof input;
+  const retried = await decoder.trace(invalidInput);
+  if (retried.ok) throw new Error("expected invalid input after cleanup retry");
+  expect(retried.error._tag).toBe("AnalysisInputError");
+  await expect(access(root.path)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(failed.error.cleanupIncomplete).toBe(false);
+  expect(failed.error.cleanupResources).toEqual([]);
+  expect(projectAnalysisError(failed.error).code).toBe("execution_failure");
+  expect(failed.error.cleanupPrimary).toBe(primary);
+  expect(primary?.secondaryFailures).toHaveLength(1);
+  expect(primary?.secondaryFailures[0]?.cause).toBe(reason);
+  expect(failed.error.diagnostics).toMatchObject({
+    cleanup_error: {
+      details: {
+        diagnostics: {
+          cleanup_failures: ["injected root cleanup failure"],
         },
       },
-    });
-  } finally {
-    await decoder.close();
-  }
+    },
+  });
 });
 
 it("settles every source-map cleanup failure when final close releases the exact runtime", async () => {
@@ -688,52 +683,48 @@ const launchSessionFixture = (
 
 it("reuses the session codec and replaces it after a process exit", async () => {
   let launches = 0;
-  const decoder = new SourceMapDecoder(
-    {
-      launcher: (options) => {
-        launches += 1;
-        return launchSessionFixture(options);
+  const decoder = closedAfterTest(
+    new SourceMapDecoder(
+      {
+        launcher: (options) => {
+          launches += 1;
+          return launchSessionFixture(options);
+        },
       },
-    },
-    true,
+      true,
+    ),
   );
-  try {
-    const expected = { ok: true, value: sessionReply().report };
-    expect(await decoder.trace(input)).toEqual(expected);
-    expect(await decoder.trace(input)).toEqual(expected);
-    expect(launches).toBe(1);
+  const expected = { ok: true, value: sessionReply().report };
+  expect(await decoder.trace(input)).toEqual(expected);
+  expect(await decoder.trace(input)).toEqual(expected);
+  expect(launches).toBe(1);
 
-    expect((await decoder.trace({ ...input, text: "{" })).ok).toBe(false);
-    expect(await decoder.trace(input)).toEqual(expected);
-    expect(launches).toBe(2);
-  } finally {
-    await decoder.close();
-  }
+  expect((await decoder.trace({ ...input, text: "{" })).ok).toBe(false);
+  expect(await decoder.trace(input)).toEqual(expected);
+  expect(launches).toBe(2);
 });
 
 it("releases a session codec acquired after cancellation and can decode again", async () => {
   const controller = new AbortController();
   const reason = { caller: "cancel while the session codec is launching" };
   let launches = 0;
-  const decoder = new SourceMapDecoder(
-    {
-      launcher: async (options) => {
-        const child = await launchSessionFixture(options);
-        launches += 1;
-        if (launches === 1) controller.abort(reason);
-        return child;
+  const decoder = closedAfterTest(
+    new SourceMapDecoder(
+      {
+        launcher: async (options) => {
+          const child = await launchSessionFixture(options);
+          launches += 1;
+          if (launches === 1) controller.abort(reason);
+          return child;
+        },
       },
-    },
-    true,
+      true,
+    ),
   );
-  try {
-    const cancelled = await decoder.trace(input, { signal: controller.signal });
-    if (cancelled.ok) throw new Error("expected cancellation");
-    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(cancelled.error.cause).toBe(reason);
-    expect((await decoder.trace(input)).ok).toBe(true);
-    expect(launches).toBe(2);
-  } finally {
-    await decoder.close();
-  }
+  const cancelled = await decoder.trace(input, { signal: controller.signal });
+  if (cancelled.ok) throw new Error("expected cancellation");
+  expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(cancelled.error.cause).toBe(reason);
+  expect((await decoder.trace(input)).ok).toBe(true);
+  expect(launches).toBe(2);
 });

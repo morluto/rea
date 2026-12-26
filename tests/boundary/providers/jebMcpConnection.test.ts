@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { settledCause } from "../../support/lifecycleHarness.js";
@@ -205,106 +207,92 @@ const startEndpoint = async (
 it.each([200, 404])(
   "reconnects after session expiry (HTTP %s) on the next explicit call without replaying the failed operation",
   async (status) => {
-    const endpoint = await startEndpoint(status);
-    try {
-      await expect(
-        endpoint.connection.call("get_client_information", {}),
-      ).resolves.toMatchObject({ success: true, generation: 1 });
-      endpoint.restart();
-      await expect(
-        endpoint.connection.call("open_project", {
-          path: "/fixtures/project.jdb2",
-        }),
-      ).rejects.toMatchObject({
-        cause: expect.objectContaining({
-          message: expect.stringContaining("Session not found"),
-        }),
-      });
-      expect(endpoint.handshakes()).toBe(1);
-      const recovered = await Promise.all([
-        endpoint.connection.call("get_client_information", {}),
-        endpoint.connection.call("list_units", {}),
-      ]);
-      expect(recovered).toMatchObject([
-        { success: true, generation: 2 },
-        { success: true, generation: 2 },
-      ]);
-      expect(endpoint.handshakes()).toBe(2);
-      expect(
-        endpoint.calls.filter((name) => name === "open_project"),
-      ).toHaveLength(1);
-    } finally {
-      await endpoint.close();
-    }
-  },
-);
-
-it("reconnects after a catalog refresh loses its session without replaying the refresh", async () => {
-  const endpoint = await startEndpoint();
-  try {
-    await endpoint.connection.connect();
+    const endpoint = closedAfterTest(await startEndpoint(status));
+    await expect(
+      endpoint.connection.call("get_client_information", {}),
+    ).resolves.toMatchObject({ success: true, generation: 1 });
     endpoint.restart();
-    await expect(endpoint.connection.listTools()).rejects.toMatchObject({
+    await expect(
+      endpoint.connection.call("open_project", {
+        path: "/fixtures/project.jdb2",
+      }),
+    ).rejects.toMatchObject({
       cause: expect.objectContaining({
         message: expect.stringContaining("Session not found"),
       }),
     });
     expect(endpoint.handshakes()).toBe(1);
-    expect(endpoint.catalogs()).toBe(2);
-    await expect(endpoint.connection.listTools()).resolves.toEqual([
-      "get_client_information",
-      "open_project",
-      "list_units",
-      "decompile_code_item",
+    const recovered = await Promise.all([
+      endpoint.connection.call("get_client_information", {}),
+      endpoint.connection.call("list_units", {}),
+    ]);
+    expect(recovered).toMatchObject([
+      { success: true, generation: 2 },
+      { success: true, generation: 2 },
     ]);
     expect(endpoint.handshakes()).toBe(2);
-    expect(endpoint.catalogs()).toBe(3);
-  } finally {
-    await endpoint.close();
-  }
+    expect(
+      endpoint.calls.filter((name) => name === "open_project"),
+    ).toHaveLength(1);
+  },
+);
+
+it("reconnects after a catalog refresh loses its session without replaying the refresh", async () => {
+  const endpoint = closedAfterTest(await startEndpoint());
+  await endpoint.connection.connect();
+  endpoint.restart();
+  await expect(endpoint.connection.listTools()).rejects.toMatchObject({
+    cause: expect.objectContaining({
+      message: expect.stringContaining("Session not found"),
+    }),
+  });
+  expect(endpoint.handshakes()).toBe(1);
+  expect(endpoint.catalogs()).toBe(2);
+  await expect(endpoint.connection.listTools()).resolves.toEqual([
+    "get_client_information",
+    "open_project",
+    "list_units",
+    "decompile_code_item",
+  ]);
+  expect(endpoint.handshakes()).toBe(2);
+  expect(endpoint.catalogs()).toBe(3);
 });
 
 it.each(["tools/call", "tools/list"])(
   "preserves the session failure for an overlapping %s without caller cancellation or replay",
   async (method) => {
-    const endpoint = await startEndpoint();
-    try {
-      await endpoint.connection.connect();
-      const received = endpoint.holdNextRequest(method);
-      const caller = new AbortController();
-      const pending =
-        method === "tools/call"
-          ? endpoint.connection.call("open_project", {}, caller.signal)
-          : endpoint.connection.listTools(caller.signal);
-      const rejected = pending.catch((cause: unknown) => cause);
-      await received;
-      endpoint.restart();
-      const failure = await endpoint.connection
-        .call("list_units", {})
-        .catch((cause: unknown) => cause);
-      const overlappingFailure = await rejected;
-      expect(caller.signal.aborted).toBe(false);
-      expect(overlappingFailure).not.toBeInstanceOf(AnalysisCancelledError);
-      expect(failure).toMatchObject({
-        cause: expect.objectContaining({
-          message: expect.stringContaining("Session not found"),
-        }),
-      });
-      expect(overlappingFailure).toBe(failure);
-      expect(endpoint.handshakes()).toBe(1);
-      expect(endpoint.calls).toEqual(
-        method === "tools/call"
-          ? ["open_project", "list_units"]
-          : ["list_units"],
-      );
-      expect(endpoint.catalogs()).toBe(method === "tools/list" ? 2 : 1);
-      await expect(
-        endpoint.connection.call("get_client_information", {}),
-      ).resolves.toMatchObject({ success: true, generation: 2 });
-      expect(endpoint.handshakes()).toBe(2);
-    } finally {
-      await endpoint.close();
-    }
+    const endpoint = closedAfterTest(await startEndpoint());
+    await endpoint.connection.connect();
+    const received = endpoint.holdNextRequest(method);
+    const caller = new AbortController();
+    const pending =
+      method === "tools/call"
+        ? endpoint.connection.call("open_project", {}, caller.signal)
+        : endpoint.connection.listTools(caller.signal);
+    const rejected = pending.catch((cause: unknown) => cause);
+    await received;
+    endpoint.restart();
+    const failure = await endpoint.connection
+      .call("list_units", {})
+      .catch((cause: unknown) => cause);
+    const overlappingFailure = await rejected;
+    expect(caller.signal.aborted).toBe(false);
+    expect(overlappingFailure).not.toBeInstanceOf(AnalysisCancelledError);
+    expect(failure).toMatchObject({
+      cause: expect.objectContaining({
+        message: expect.stringContaining("Session not found"),
+      }),
+    });
+    expect(overlappingFailure).toBe(failure);
+    expect(endpoint.handshakes()).toBe(1);
+    expect(endpoint.calls).toEqual(
+      method === "tools/call" ? ["open_project", "list_units"] : ["list_units"],
+    );
+    expect(endpoint.catalogs()).toBe(method === "tools/list" ? 2 : 1);
+    await expect(
+      endpoint.connection.call("get_client_information", {}),
+    ).resolves.toMatchObject({ success: true, generation: 2 });
+    expect(endpoint.handshakes()).toBe(2);
   },
 );
 
@@ -347,41 +335,37 @@ it.each(["tools/call", "tools/list"])(
 );
 
 it("retains a working connection after an engine refusal or caller cancellation", async () => {
-  const endpoint = await startEndpoint();
-  try {
-    await expect(
-      endpoint.connection.call("decompile_code_item", {}),
-    ).resolves.toEqual({
-      success: false,
-      message: "Item is missing",
-    });
-    endpoint.failNextCall("Engine could not decode this item");
-    await expect(
-      endpoint.connection.call("decompile_code_item", {}),
-    ).rejects.toBeInstanceOf(AnalysisProtocolError);
-    for (const method of ["tools/call", "tools/list"]) {
-      const received = endpoint.holdNextRequest(method);
-      const cancellation = new AbortController();
-      const pending =
-        method === "tools/call"
-          ? endpoint.connection.call("list_units", {}, cancellation.signal)
-          : endpoint.connection.listTools(cancellation.signal);
-      const rejected = settledCause(pending);
-      await awaitAcknowledgement(received, pending, method);
-      const reason = new Error(`Cancel ${method}`);
-      cancellation.abort(reason);
-      const failure = await rejected;
-      expect(failure).toBeInstanceOf(AnalysisCancelledError);
-      if (failure instanceof AnalysisCancelledError)
-        expect(failure.cause).toBe(reason);
-    }
-    await expect(
-      endpoint.connection.call("get_client_information", {}),
-    ).resolves.toMatchObject({ success: true, generation: 1 });
-    expect(endpoint.handshakes()).toBe(1);
-  } finally {
-    await endpoint.close();
+  const endpoint = closedAfterTest(await startEndpoint());
+  await expect(
+    endpoint.connection.call("decompile_code_item", {}),
+  ).resolves.toEqual({
+    success: false,
+    message: "Item is missing",
+  });
+  endpoint.failNextCall("Engine could not decode this item");
+  await expect(
+    endpoint.connection.call("decompile_code_item", {}),
+  ).rejects.toBeInstanceOf(AnalysisProtocolError);
+  for (const method of ["tools/call", "tools/list"]) {
+    const received = endpoint.holdNextRequest(method);
+    const cancellation = new AbortController();
+    const pending =
+      method === "tools/call"
+        ? endpoint.connection.call("list_units", {}, cancellation.signal)
+        : endpoint.connection.listTools(cancellation.signal);
+    const rejected = settledCause(pending);
+    await awaitAcknowledgement(received, pending, method);
+    const reason = new Error(`Cancel ${method}`);
+    cancellation.abort(reason);
+    const failure = await rejected;
+    expect(failure).toBeInstanceOf(AnalysisCancelledError);
+    if (failure instanceof AnalysisCancelledError)
+      expect(failure.cause).toBe(reason);
   }
+  await expect(
+    endpoint.connection.call("get_client_information", {}),
+  ).resolves.toMatchObject({ success: true, generation: 1 });
+  expect(endpoint.handshakes()).toBe(1);
 });
 
 it("retains the typed timeout when disposal fails and retries owned cleanup before reconnecting", async () => {
@@ -490,7 +474,9 @@ it("retains failed cleanup ownership and does not reuse the invalid session befo
 it.each([false, true])(
   "refreshes engine provenance after reconnect (initial version omitted=%s)",
   async (omitInitialVersion) => {
-    const endpoint = await startEndpoint(200, undefined, omitInitialVersion);
+    const endpoint = closedAfterTest(
+      await startEndpoint(200, undefined, omitInitialVersion),
+    );
     const provider = new JebProvider({
       environment: { REA_JEB_MCP_URL: endpoint.url.toString() },
       connectionFactory: () => endpoint.connection,
@@ -499,49 +485,45 @@ it.each([false, true])(
       operation: "list_jeb_units",
       input: { count: 10, index: 0 },
     } as const;
-    try {
-      const initial = await provider.execute(request);
-      if (!initial.ok) throw initial.error;
-      expect(initial.value).toMatchObject({
-        provider: { version: omitInitialVersion ? null : "fixture-1" },
-        result: {
-          engine: {
-            version: omitInitialVersion ? null : "fixture-1",
-            gui_client: false,
-          },
+    const initial = await provider.execute(request);
+    if (!initial.ok) throw initial.error;
+    expect(initial.value).toMatchObject({
+      provider: { version: omitInitialVersion ? null : "fixture-1" },
+      result: {
+        engine: {
+          version: omitInitialVersion ? null : "fixture-1",
+          gui_client: false,
         },
+      },
+    });
+    const cachedInitial = await provider.execute(request);
+    if (!cachedInitial.ok) throw cachedInitial.error;
+    expect(
+      endpoint.calls.filter((name) => name === "get_client_information"),
+    ).toHaveLength(1);
+    const received = endpoint.holdNextRequest();
+    const overlapping = provider.execute(request);
+    await received;
+    endpoint.restart();
+    const failed = await provider.execute(request);
+    for (const result of [failed, await overlapping]) {
+      if (result.ok) throw new Error("Expected session failure");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
       });
-      const cachedInitial = await provider.execute(request);
-      if (!cachedInitial.ok) throw cachedInitial.error;
-      expect(
-        endpoint.calls.filter((name) => name === "get_client_information"),
-      ).toHaveLength(1);
-      const received = endpoint.holdNextRequest();
-      const overlapping = provider.execute(request);
-      await received;
-      endpoint.restart();
-      const failed = await provider.execute(request);
-      for (const result of [failed, await overlapping]) {
-        if (result.ok) throw new Error("Expected session failure");
-        expect(result.error).toMatchObject({
-          _tag: "AnalysisCapabilityUnavailableError",
-        });
-        expect(result.error.message).toContain("Session not found");
-      }
-      const recovered = await provider.execute(request);
-      if (!recovered.ok) throw recovered.error;
-      expect(recovered.value).toMatchObject({
-        provider: { version: "fixture-2" },
-        result: { engine: { version: "fixture-2", gui_client: true } },
-      });
-      const cached = await provider.execute(request);
-      if (!cached.ok) throw cached.error;
-      expect(
-        endpoint.calls.filter((name) => name === "get_client_information"),
-      ).toHaveLength(2);
-    } finally {
-      await endpoint.close();
+      expect(result.error.message).toContain("Session not found");
     }
+    const recovered = await provider.execute(request);
+    if (!recovered.ok) throw recovered.error;
+    expect(recovered.value).toMatchObject({
+      provider: { version: "fixture-2" },
+      result: { engine: { version: "fixture-2", gui_client: true } },
+    });
+    const cached = await provider.execute(request);
+    if (!cached.ok) throw cached.error;
+    expect(
+      endpoint.calls.filter((name) => name === "get_client_information"),
+    ).toHaveLength(2);
   },
 );
 
