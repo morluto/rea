@@ -633,6 +633,17 @@ it.each([
   },
 );
 
+it.each([
+  ["src/resources/AnalysisCleanupLease.ts", true],
+  ["scripts/lib/verifier-cleanup.mjs", true],
+  ["scripts/lib/verifier-fixture.mjs", true],
+  ["scripts/verify-go-binary.mjs", true],
+  ["scripts/lib/verifier-run.mjs", true],
+  ["scripts/lib/release-package-canary.mjs", false],
+])("routes real Go verification for %s", async (path, selected) => {
+  expect(await classifyPaths([path])).toMatchObject({ go_binary: selected });
+});
+
 it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });

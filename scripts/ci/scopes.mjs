@@ -1154,7 +1154,12 @@ export const CI_LANES = {
     ],
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"], {
-    earlyInputs: ARTIFACT_VERIFIER_INPUTS,
+    earlyInputs: [
+      ...ARTIFACT_VERIFIER_INPUTS,
+      "src/resources/AnalysisCleanupLease.ts",
+      "scripts/lib/verifier-cleanup.mjs",
+      "scripts/lib/verifier-fixture.mjs",
+    ],
   }),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
     testInputs: true,
