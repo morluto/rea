@@ -2666,7 +2666,7 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./`,
+normalization changes its spelling, including Unicode NFC, empty or `.` folder segments,
 Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
@@ -3110,6 +3110,7 @@ The catalog profile is independent of this selection.
 | `firmware` | `firmware,uefi,direct,session`                |
 | `evidence` | `application,session`                         |
 | `files`    | `artifact,session`                            |
+| `native`   | `native,session`                              |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
@@ -3120,6 +3121,9 @@ The `files` pack includes `inspect_artifact`, `extract_artifact` and
 package readers such as `inspect_python_wheel`. To also page through
 results with `inspect_analysis_view`, use
 `--tool-families artifact,session,application`.
+The `native` pack covers program file details such as Windows resources,
+Mach-O headers and ELF dependencies. For archives and program files in
+one session, use `--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

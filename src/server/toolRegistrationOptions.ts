@@ -17,30 +17,30 @@ import {
 } from "../contracts/toolSchemaMetadata.js";
 import { registerToolInput } from "./evidenceInputRegistration.js";
 
-export const toolRegistrationOptions = <Contract extends ToolContract>(
+const registrationOptions = <
+  Contract extends ToolContract,
+  Input = unknown,
+  Output = Input,
+>(
   contract: Contract,
+  validate: StandardSchemaWithJSON<Input, Output>["~standard"]["validate"],
+  vendor?: string,
 ): {
   readonly title: Contract["title"];
   readonly description: string;
-  readonly inputSchema: StandardSchemaWithJSON<
-    z.input<Contract["inputSchema"]>,
-    EvidenceRequestFrameInput<z.output<Contract["inputSchema"]>>
-  >;
+  readonly inputSchema: StandardSchemaWithJSON<Input, Output>;
   readonly outputSchema: Contract["outputSchema"];
   readonly annotations: Contract["annotations"];
   readonly _meta?: ToolFamilyMeta;
 } => {
   const family = toolFamilyId(contract.name);
-  const advertised = toolInputSchemaWithMetadata(contract);
-  const evidenceInputs = getEvidenceInputContract<Contract["inputSchema"]>(
-    contract.inputSchema,
-  );
+  const advertised = toolInputSchemaWithMetadata(contract)["~standard"];
   const inputSchema = {
     "~standard": {
-      version: advertised["~standard"].version,
-      vendor: advertised["~standard"].vendor,
-      jsonSchema: advertised["~standard"].jsonSchema,
-      validate: evidenceInputs.frameSchema["~standard"].validate,
+      version: advertised.version,
+      vendor: vendor ?? advertised.vendor,
+      jsonSchema: advertised.jsonSchema,
+      validate,
     },
   };
   return {
@@ -58,21 +58,26 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   };
 };
 
+export const toolRegistrationOptions = <Contract extends ToolContract>(
+  contract: Contract,
+) =>
+  registrationOptions<
+    Contract,
+    z.input<Contract["inputSchema"]>,
+    EvidenceRequestFrameInput<z.output<Contract["inputSchema"]>>
+  >(
+    contract,
+    getEvidenceInputContract<Contract["inputSchema"]>(contract.inputSchema)
+      .frameSchema["~standard"].validate,
+  );
+
 export const applicationToolRegistrationOptions = <
   Contract extends ToolContract,
 >(
   contract: Contract,
-) => {
-  const registration = toolRegistrationOptions(contract);
-  const inputSchema: StandardSchemaWithJSON = {
-    "~standard": {
-      ...registration.inputSchema["~standard"],
-      vendor: "rea-application",
-      validate: (value: unknown) => ({ value }),
-    },
-  };
-  return {
-    ...registration,
-    inputSchema: registerToolInput(inputSchema, contract.inputSchema),
-  };
-};
+) =>
+  registrationOptions(
+    contract,
+    (value: unknown) => ({ value }),
+    "rea-application",
+  );

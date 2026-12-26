@@ -1,3 +1,4 @@
+import { isInputRequiredResult } from "@modelcontextprotocol/server";
 import {
   isToolFamilyAdvertised,
   type ToolFamilyId,
@@ -36,16 +37,19 @@ import {
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import { toolReturnsTargetContent } from "../contracts/toolEffects.js";
 import {
-  mcpInputRefusal,
+  advertisedSchema,
   inputIssueDiagnostic,
-  type InputValidation,
-} from "./mcpInputRefusal.js";
+} from "./toolRegistrationSchema.js";
+import { mcpInputRefusal, type InputValidation } from "./mcpInputRefusal.js";
 import {
   projectedErrorEncoding,
   type ToolResultDelivery,
 } from "./ToolResultDelivery.js";
 import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
-import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisOutputError,
+  AnalysisTargetFailureError,
+} from "../domain/analysisErrorCore.js";
 import {
   DISCOVER_TOOLS,
   progressiveCatalogIdentity,
@@ -78,17 +82,6 @@ import { isRecord } from "../kernel/isRecord.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
-
-export const advertisedArguments = (
-  jsonSchema: StandardSchemaWithJSON["~standard"]["jsonSchema"],
-): StandardSchemaWithJSON => ({
-  "~standard": {
-    version: 1,
-    vendor: "rea",
-    jsonSchema,
-    validate: (value) => ({ value }),
-  },
-});
 
 const hasAdvertisedInputJsonSchema = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) return false;
@@ -229,12 +222,18 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       {
         ...config,
         ...presented,
-        inputSchema: advertisedArguments(
+        inputSchema: advertisedSchema(
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
+        outputSchema: advertisedSchema(
+          config.outputSchema["~standard"].jsonSchema,
+        ),
       },
-      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
-        catalog.discover(input, mcpReq.signal),
+      this.scopedTool(
+        name,
+        config.inputSchema,
+        config.outputSchema,
+        (input, { mcpReq }) => catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
@@ -385,13 +384,24 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       ...(presented.inputSchema === undefined
         ? {}
         : {
-            inputSchema: advertisedArguments(
+            inputSchema: advertisedSchema(
               presented.inputSchema["~standard"].jsonSchema,
             ),
           }),
-      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(outputSchema === undefined
+        ? {}
+        : {
+            outputSchema: advertisedSchema(
+              outputSchema["~standard"].jsonSchema,
+            ),
+          }),
     };
-    const scoped = this.scopedTool(name, config.inputSchema, callback);
+    const scoped = this.scopedTool(
+      name,
+      config.inputSchema,
+      config.outputSchema,
+      callback,
+    );
     const registered = this.bindTool(
       name,
       registeredConfig,
@@ -406,6 +416,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   private scopedTool<Args extends StandardSchemaWithJSON | undefined>(
     name: string,
     schema: Args,
+    outputSchema: StandardSchemaWithJSON | undefined,
     callback: ToolCallback<Args>,
   ): ToolCallback<StandardSchemaWithJSON> {
     const registration = toolInputRegistration(schema);
@@ -471,15 +482,12 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                 parsed,
                 context,
               );
-        let result: Awaited<ReturnType<typeof invoke>>;
-        try {
-          result = await (this.analysisSettings === undefined
-            ? invoke()
-            : this.analysisSettings.run(invoke));
-        } catch (cause: unknown) {
-          if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
-          result = await this.delivery.toErrorToolResult(cause, true);
-        }
+        const result = await this.invokeTool(
+          name,
+          outputSchema,
+          invoke,
+          context.mcpReq.signal,
+        );
         if (request !== undefined)
           request.projectedErrorEncoding = projectedErrorEncoding(result);
         return result;
@@ -487,6 +495,45 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         request?.finishHandler();
       }
     };
+  }
+
+  private async invokeTool(
+    name: string,
+    schema: StandardSchemaWithJSON | undefined,
+    invoke: () => ReturnType<ToolCallback>,
+    signal: AbortSignal,
+  ) {
+    let result: Awaited<ReturnType<ToolCallback>>;
+    try {
+      result = await (this.analysisSettings === undefined
+        ? invoke()
+        : this.analysisSettings.run(invoke));
+    } catch (cause: unknown) {
+      if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
+      return this.delivery.toErrorToolResult(cause, true);
+    }
+    if (schema === undefined || isInputRequiredResult(result) || result.isError)
+      return result;
+    const content = result.structuredContent;
+    if (content !== undefined) {
+      const validation = await schema["~standard"].validate(content);
+      signal.throwIfAborted();
+      if (validation.issues === undefined) return result;
+    }
+    const error = new AnalysisOutputError(
+      name,
+      content === undefined
+        ? "The tool omitted required structured content."
+        : "The structured content does not match the tool's output schema.",
+      {
+        remediationAction:
+          "Do not retry this call. Keep the original input and report the tool name and error to the REA maintainer.",
+      },
+    );
+    return this.delivery.toErrorToolResult(
+      error,
+      toolReturnsTargetContent(name),
+    );
   }
 
   private async inputRefusal(

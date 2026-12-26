@@ -44,17 +44,25 @@ it.each([
     scope: "session",
     runtimeTools: [],
     managedOption: "--tool-pack dotnet",
+    nativeOption: "--tool-pack native",
   },
   {
     outputProfile: "compact",
     scope: "session,javascript-runtime",
     managedOption: "--tool-families session,javascript-runtime,managed",
+    nativeOption: "--tool-families session,javascript-runtime,native",
     runtimeTools:
       TOOL_CONTRACT_GROUPS.JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
   },
 ] as const)(
   "keeps stdio discovery, status and calls in the same $scope scope with $outputProfile schemas",
-  async ({ outputProfile, scope, runtimeTools, managedOption }) => {
+  async ({
+    outputProfile,
+    scope,
+    runtimeTools,
+    managedOption,
+    nativeOption,
+  }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: scope,
       ...(outputProfile === "compact"
@@ -86,7 +94,7 @@ it.each([
       call("inspect_native_exports", {
         path: join(process.cwd(), "disabled-target-is-never-read.elf"),
       }),
-    ).rejects.toThrow(`--tool-families ${scope},native`);
+    ).rejects.toThrow(nativeOption);
     await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
       managedOption,
     );
@@ -98,6 +106,13 @@ it.each([
   ["application", "import_evidence_bundle", "--tool-pack evidence"],
   ["session", "inspect_artifact", "--tool-pack files"],
   ["artifact", "binary_session", "--tool-pack files"],
+  ["session", "inspect_pe_resources", "--tool-pack native"],
+  ["native", "binary_session", "--tool-pack native"],
+  [
+    "native,session",
+    "inspect_artifact",
+    "--tool-families native,session,artifact",
+  ],
   [
     "artifact,session",
     "inspect_analysis_view",
@@ -125,6 +140,32 @@ it.each([
     await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
   },
 );
+
+it("finds native tools by compiler, section and stream names without loading them", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "native,session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const before = await client.listTools();
+  for (const [query, name] of [
+    ["gfortran", "identify_native_toolchain"],
+    ["Flang", "identify_native_toolchain"],
+    [".debug_str_offsets", "inspect_dwarf_units"],
+    ["__kcrctab", "inspect_kernel_module"],
+    ["DT_RUNPATH", "inspect_elf_dependencies"],
+    ["Memory64List", "inspect_windows_minidump"],
+  ] as const) {
+    const reply = await call("discover_tools", { query, load: false });
+    const page = DISCOVER_TOOLS.outputSchema.parse(reply.structuredContent);
+    expect
+      .soft(
+        page.tools.map((tool) => tool.name),
+        query,
+      )
+      .toContain(name);
+  }
+  expect(await client.listTools()).toEqual(before);
+});
 
 it("keeps the selected family when recommending a pack for a session tool", async () => {
   const { client, call } = await connectLocalToolsMcp({

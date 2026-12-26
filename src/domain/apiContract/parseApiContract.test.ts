@@ -20,8 +20,8 @@ const document = (paths: unknown, openapi = "3.0.4") => ({
   info: { title: "Owned API", version: "1" },
   paths,
 });
-const parse = (value: unknown, source = artifact) => {
-  const steps = parseApiContractSteps(value, source);
+const parse = (value: unknown, source = artifact, maxFactBytes?: number) => {
+  const steps = parseApiContractSteps(value, source, undefined, maxFactBytes);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -515,13 +515,13 @@ it("handles 3.2 QUERY and case-sensitive additional methods, diagnosing invalid 
   );
 });
 
-it("bounds expanded identities and source pointers before building a giant row", () => {
-  const result = parse(
-    document({
-      "/retained": { get: {} },
-      [`/${"a".repeat(1_100_000)}`]: { get: {} },
-    }),
-  );
+it("bounds expanded identities at the default and retains them with a raised allowance", () => {
+  const largePath = `/${"a".repeat(1_100_000)}`;
+  const input = document({
+    "/retained": { get: {} },
+    [largePath]: { get: {} },
+  });
+  const result = parse(input);
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected a retained-facts refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
@@ -539,6 +539,16 @@ it("bounds expanded identities and source pointers before building a giant row",
   expect(partial.source_coverage).toMatchObject({
     status: "partial",
     path_entries_examined: 1,
+  });
+  const retried = parse(input, artifact, API_CONTRACT_FACT_BYTES * 2);
+  if (!retried.ok) throw retried.error;
+  expect(retried.value.operations.map((row) => row.path)).toEqual([
+    "/retained",
+    largePath,
+  ]);
+  expect(retried.value.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    path_entries_examined: 2,
   });
 });
 

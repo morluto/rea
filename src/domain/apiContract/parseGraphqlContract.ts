@@ -91,7 +91,6 @@ export function* parseGraphqlContractSteps(
           cause.source,
         );
       } catch (diagnosticFailure) {
-        // A small fact budget may exclude the diagnostic for a source refusal.
         if (!(diagnosticFailure instanceof AnalysisResourceConstraintError))
           throw diagnosticFailure;
       }

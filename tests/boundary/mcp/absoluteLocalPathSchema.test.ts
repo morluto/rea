@@ -251,6 +251,7 @@ const relativeInspectionPaths = [
   ["inspect_erlang_beam", "app.beam"],
   ["inspect_kernel_build_config", "vmlinux"],
   ["inspect_kernel_module", "demo.ko"],
+  ["inspect_jvm_debug_metadata", "Example.class"],
   ["inspect_maven_gradle_metadata", "pom.xml"],
   ["inspect_native_initializers", "program"],
   ["inspect_nuget_nupkg", "pkg.nupkg"],

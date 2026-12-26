@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 
@@ -10,19 +11,22 @@ export const writeJsonOutput = async (
   value: unknown,
   destination: Writable,
   format: JsonOutputFormat = "json",
+  signal?: AbortSignal,
 ): Promise<void> => {
   await writeOutputParts(
     destination,
     jsonOutputParts(value, format, isTerminalOutput(destination)),
+    signal,
   );
 };
 
 export const writeOutputParts = async (
   destination: Writable,
   parts: Iterable<string>,
+  signal?: AbortSignal,
 ): Promise<void> => {
   for (const part of bufferedJsonParts(parts))
-    await writeOutputText(destination, part);
+    await writeOutputText(destination, part, signal);
 };
 
 export const isTerminalOutput = (destination: Writable): boolean =>
@@ -47,13 +51,21 @@ export const jsonTextForTokenCount = (
 export const writeOutputText = (
   destination: Writable,
   part: string,
+  signal?: AbortSignal,
 ): Promise<void> =>
   new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const cancellation =
+      signal === undefined
+        ? undefined
+        : addAbortListener(signal, () => reject(signal.reason));
     const onClose = (): void => {
+      cancellation?.[Symbol.dispose]();
       destination.off("error", onError);
       reject(new Error("Output closed before the write was acknowledged"));
     };
     const onError = (cause: unknown): void => {
+      cancellation?.[Symbol.dispose]();
       destination.off("close", onClose);
       reject(cause);
     };
@@ -61,6 +73,7 @@ export const writeOutputText = (
     destination.once("error", onError);
     try {
       destination.write(part, (cause) => {
+        cancellation?.[Symbol.dispose]();
         destination.off("close", onClose);
         if (cause) {
           setImmediate(() => destination.off("error", onError));
@@ -71,6 +84,7 @@ export const writeOutputText = (
         }
       });
     } catch (cause: unknown) {
+      cancellation?.[Symbol.dispose]();
       destination.off("close", onClose);
       destination.off("error", onError);
       reject(cause);

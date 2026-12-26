@@ -403,12 +403,10 @@ it("keeps a malformed SDL refusal when the fact budget excludes its diagnostic",
   expect(report.diagnostics).toEqual([]);
 });
 
-it("retains a bounded prefix when expanded field facts exceed the shared allowance", () => {
-  const result = parse(
-    "type Query { " +
-      Array.from({ length: 18000 }, (_, i) => `field${i}: String`).join(" ") +
-      " }",
-  );
+it("retains a bounded prefix at the default and all fields with a raised allowance", () => {
+  const fields = Array.from({ length: 18000 }, (_, index) => `field${index}`);
+  const schema = `type Query { ${fields.map((field) => `${field}: String`).join(" ")} }`;
+  const result = parse(schema);
   if (result.ok) throw new Error("Expected fact capacity refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
   const projected = projectAnalysisError(result.error);
@@ -426,6 +424,13 @@ it("retains a bounded prefix when expanded field facts exceed the shared allowan
   expect(report.source_coverage).toMatchObject({
     status: "partial",
     schema_declarations: "partial",
+  });
+  const retried = parse(schema, undefined, API_CONTRACT_FACT_BYTES * 2);
+  if (!retried.ok) throw retried.error;
+  expect(retried.value.fields.map((field) => field.name)).toEqual(fields);
+  expect(retried.value.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    schema_declarations: "complete",
   });
 });
 

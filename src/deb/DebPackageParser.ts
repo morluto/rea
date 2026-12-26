@@ -6,9 +6,12 @@ import { matchesMagic } from "../domain/binaryContainer.js";
 import {
   AR_MAGIC,
   arArchiveKind,
+  arReadRange,
   ArNameTable,
   readArMember,
   type ArHeader,
+  type ArMemberFailure,
+  type ArReadRange,
 } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
@@ -62,6 +65,7 @@ import {
   DebPackageAllowanceFailure,
   DebPackageCapacityFailure,
   DebPackageFormatFailure,
+  debFormatFailure,
 } from "./DebPackage.errors.js";
 import { decodeXz, hasXzMagic } from "./xzDecoder.js";
 
@@ -218,6 +222,56 @@ const arNameFailure = (
           ? "GNU ar name is empty, not valid UTF-8, or contains a NUL."
           : "ar name is empty, not valid UTF-8, or contains a NUL.";
 
+const truncatedAr = (
+  field:
+    | "magic"
+    | "header"
+    | "inline_name"
+    | "name_table"
+    | "member_data"
+    | "padding",
+  { offset, ...extent }: ArReadRange,
+  detail: string,
+) =>
+  new DebPackageFormatFailure({
+    kind: "truncated",
+    format: "deb",
+    detail,
+    offset,
+    field,
+    extent,
+  });
+
+const arMemberFailure = (
+  failure: ArMemberFailure,
+): DebPackageFormatFailure | DebPackageAllowanceFailure => {
+  switch (failure.kind) {
+    case "truncated-header":
+      return truncatedAr(
+        "header",
+        failure.range,
+        "ar member header extends past the end of the file.",
+      );
+    case "header":
+      return debFormatFailure("malformed", `Invalid ar ${failure.reason}.`);
+    case "name-limit":
+      return memberNameTooLong(failure.required);
+    case "inline-name-bounds":
+      return failure.range.requiredBytes > MAX_AR_MEMBER_NAME_BYTES
+        ? memberNameTooLong(failure.range.requiredBytes)
+        : truncatedAr(
+            "inline_name",
+            failure.range,
+            "BSD ar long name extends past the end of the file.",
+          );
+    case "inline-name":
+      return debFormatFailure(
+        "malformed",
+        "BSD ar long name length is invalid.",
+      );
+  }
+};
+
 const parseArMembers = async (
   bytes: Uint8Array,
   maxMembers: number,
@@ -226,20 +280,18 @@ const parseArMembers = async (
     bytes.length === AR_MAGIC.length - 1 &&
     AR_MAGIC.subarray(0, bytes.length).equals(bytes)
   )
-    throw new DebPackageFormatFailure(
-      "truncated",
+    throw truncatedAr(
+      "magic",
+      arReadRange(bytes.length, 0, AR_MAGIC.length),
       `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
     );
   if (arArchiveKind(bytes) !== "regular")
-    throw new DebPackageFormatFailure(
+    throw debFormatFailure(
       "malformed",
       "File does not begin with Debian ar magic !<arch>\\n.",
     );
   const members: ParsedArMember[] = [];
-  const formatFailure = (
-    kind: "malformed" | "truncated",
-    detail: string,
-  ): ArParse => ({ members, error: new DebPackageFormatFailure(kind, detail) });
+  const stop = (error: DebPackageReadFailure): ArParse => ({ members, error });
   const read = (start: number, length: number) =>
     Buffer.from(bytes.subarray(start, start + length));
   let offset = AR_MAGIC.length;
@@ -251,64 +303,52 @@ const parseArMembers = async (
       maxNameBytes: MAX_AR_MEMBER_NAME_BYTES,
     });
     if (!step.ok) {
-      const failure = step.error;
-      if (failure.kind === "truncated-header") {
-        if (isZeroBlock(bytes.subarray(offset))) break;
-        return formatFailure(
-          "truncated",
-          "ar member header extends past the end of the file.",
-        );
-      }
-      if (failure.kind === "header")
-        return formatFailure("malformed", `Invalid ar ${failure.reason}.`);
-      if (failure.kind === "name-limit")
-        return { members, error: memberNameTooLong(failure.required) };
-      if (failure.kind === "inline-name-bounds")
-        return failure.length > MAX_AR_MEMBER_NAME_BYTES
-          ? { members, error: memberNameTooLong(failure.length) }
-          : formatFailure(
-              "truncated",
-              "BSD ar long name extends past the end of the file.",
-            );
-      return formatFailure("malformed", "BSD ar long name length is invalid.");
+      if (
+        step.error.kind === "truncated-header" &&
+        isZeroBlock(bytes.subarray(offset))
+      )
+        break;
+      return stop(arMemberFailure(step.error));
     }
     const { header, dataOffset: dataStart, dataSize } = step.value;
     if (!step.value.name.ok)
-      return formatFailure(
-        "malformed",
-        arNameFailure(header.name.kind, step.value.name.error),
+      return stop(
+        debFormatFailure(
+          "malformed",
+          arNameFailure(header.name.kind, step.value.name.error),
+        ),
       );
     const name = step.value.name.value;
-    const { size } = header;
-    if (header.name.kind === "gnu-table") {
-      if (size > bytes.length - dataStart)
-        return formatFailure(
-          "truncated",
-          "GNU ar string table extends past the end of the file.",
-        );
-      stringTable = new ArNameTable(read(dataStart, size));
-    }
+    const table = header.name.kind === "gnu-table";
     const memberEnd = dataStart + dataSize;
     if (memberEnd > bytes.length)
-      return formatFailure(
-        "truncated",
-        `ar member ${name} declares ${String(dataSize)} bytes past the end of the file.`,
+      return stop(
+        truncatedAr(
+          table ? "name_table" : "member_data",
+          arReadRange(bytes.length, dataStart, dataSize),
+          table
+            ? "GNU ar string table extends past the end of the file."
+            : `ar member ${name} needs ${String(dataSize)} bytes of data, but only ${String(bytes.length - dataStart)} are available.`,
+        ),
       );
-    const nextOffset = memberEnd + (size % 2);
+    const nextOffset = memberEnd + (header.size % 2);
     if (nextOffset > bytes.length)
-      return formatFailure(
-        "truncated",
-        `ar member ${name} is missing its padding byte at the end of the file.`,
+      return stop(
+        truncatedAr(
+          "padding",
+          arReadRange(bytes.length, memberEnd, 1),
+          `ar member ${name} is missing its padding byte at the end of the file.`,
+        ),
       );
     if (members.length >= maxMembers)
-      return {
-        members,
-        error: new DebPackageCapacityFailure(
+      return stop(
+        new DebPackageCapacityFailure(
           "max_ar_members",
           maxMembers,
           `ar member count exceeds the selected max_ar_members budget of ${String(maxMembers)}.`,
         ),
-      };
+      );
+    if (table) stringTable = new ArNameTable(read(dataStart, dataSize));
     const payload = bytes.subarray(dataStart, memberEnd);
     const role = debArMemberRole(name);
     members.push({
@@ -341,7 +381,7 @@ const PAX_KEY_SET: ReadonlySet<string> = new Set(PAX_KEYS);
 const isPaxKey = (key: string): key is PaxKey => PAX_KEY_SET.has(key);
 
 const sparseTarFailure = (memberName: string, offset: number) =>
-  new DebPackageFormatFailure(
+  debFormatFailure(
     "unsupported",
     `${memberName} has a GNU sparse entry at offset ${String(offset)}; this reader does not expand sparse files.`,
   );
@@ -374,7 +414,7 @@ const parseTar = (
       ? result
       : {
           ...result,
-          error: new DebPackageFormatFailure(
+          error: debFormatFailure(
             "malformed",
             `Tar per-file extension at offset ${String(pendingMemberHeader)} in ${memberName} has no following member.`,
           ),
@@ -402,7 +442,7 @@ const parseTar = (
     if (!tarHeaderChecksumMatches(header))
       return {
         ...result,
-        error: new DebPackageFormatFailure(
+        error: debFormatFailure(
           "malformed",
           `tar header checksum failed in ${memberName} at offset ${String(offset)}.`,
         ),
@@ -421,7 +461,7 @@ const parseTar = (
     if (pendingExtensionTypes.has(typeFlag))
       return {
         ...result,
-        error: new DebPackageFormatFailure(
+        error: debFormatFailure(
           "malformed",
           `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
         ),
@@ -433,7 +473,7 @@ const parseTar = (
       if (parsedSize === undefined)
         return {
           ...result,
-          error: new DebPackageFormatFailure(
+          error: debFormatFailure(
             "malformed",
             `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
           ),
@@ -447,7 +487,7 @@ const parseTar = (
       if (globalSize === "invalid")
         return {
           ...result,
-          error: new DebPackageFormatFailure(
+          error: debFormatFailure(
             "malformed",
             `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
           ),
@@ -459,7 +499,7 @@ const parseTar = (
     if (size === null)
       return {
         ...result,
-        error: new DebPackageFormatFailure(
+        error: debFormatFailure(
           "malformed",
           `tar size field is unreadable in ${memberName} at offset ${String(offset)}.`,
         ),
@@ -480,7 +520,7 @@ const parseTar = (
     if (dataStart + storedSize > bytes.length)
       return {
         ...result,
-        error: new DebPackageFormatFailure(
+        error: debFormatFailure(
           "truncated",
           `tar member in ${memberName} extends past the end of the archive.`,
         ),
@@ -531,7 +571,7 @@ const parseTar = (
       if (paxError !== undefined)
         return {
           ...result,
-          error: new DebPackageFormatFailure(
+          error: debFormatFailure(
             "malformed",
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
           ),
@@ -653,7 +693,7 @@ const parseTar = (
   if (offset !== bytes.length)
     return {
       ...result,
-      error: new DebPackageFormatFailure(
+      error: debFormatFailure(
         "truncated",
         `${memberName} ends inside a tar block at offset ${String(Math.min(offset, bytes.length))}.`,
       ),
@@ -691,12 +731,11 @@ const unreadableStream = (
   truncated: boolean,
   cause?: unknown,
 ) =>
-  new DebPackageFormatFailure(
+  debFormatFailure(
     truncated ? "truncated" : "malformed",
     truncated
       ? `${name} is a truncated ${format} stream.`
       : `${name} is not a readable ${format} stream.`,
-    undefined,
     cause === undefined ? undefined : { cause },
   );
 
@@ -716,7 +755,7 @@ const expandArchive = async (
       `${member.name} ${expanded ? "expands past" : "exceeds"} the selected ${resource} budget of ${String(limit)}.`,
     );
   if (compression === "bzip2" || compression === "lzma")
-    throw new DebPackageFormatFailure(
+    throw debFormatFailure(
       "unsupported",
       `${member.name} is ${compression}-compressed; this reader has no ${compression} decoder.`,
     );
@@ -731,7 +770,7 @@ const expandArchive = async (
           `${member.name} requires an XZ LZMA2 dictionary of ${String(decoded.error.dictionaryBytes)} bytes, above the fixed ${String(decoded.error.maximum / 2 ** 20)} MiB allowance; the stream is not necessarily corrupt.`,
         );
       if (decoded.error.kind === "unavailable")
-        throw new DebPackageFormatFailure(
+        throw debFormatFailure(
           "unsupported",
           `${member.name} is xz-compressed; the xz decoder is unavailable on this platform.`,
         );
@@ -1079,9 +1118,7 @@ const attachPartial = (cause: unknown, partial: DebPackage): never => {
       },
     });
   if (cause instanceof DebPackageFormatFailure && cause.partial === undefined)
-    throw new DebPackageFormatFailure(cause.kind, cause.message, partial, {
-      cause,
-    });
+    throw new DebPackageFormatFailure(cause.failure, partial, { cause });
   if (cause instanceof DebPackageCapacityFailure && cause.partial === undefined)
     throw new DebPackageCapacityFailure(
       cause.resource,
