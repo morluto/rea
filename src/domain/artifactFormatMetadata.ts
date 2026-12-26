@@ -48,6 +48,7 @@ import {
   pyInstallerMetadataSchema,
   unityFsEntryMetadataSchema,
   unityFsMetadataSchema,
+  jimageMetadataSchema,
   wxapkgEntryMetadataSchema,
   wxapkgMetadataSchema,
   tarMetadataSchema,
@@ -87,6 +88,10 @@ import {
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
+  erofsMetadataSchema,
+  erofsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -128,6 +133,11 @@ import {
   swfMetadataSchema,
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
+  swfImageAlphaMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
   mqlProgramEntryMetadataSchema,
@@ -137,16 +147,30 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import { javaCardCapMetadataSchema } from "./formatMetadata/javaCardCapMetadata.js";
+import {
+  renpyArchiveEntryMetadataSchema,
+  renpyArchiveMetadataSchema,
+} from "./formatMetadata/renpyArchiveMetadata.js";
+import {
+  anvilChunkMetadataSchema,
+  anvilRegionMetadataSchema,
+} from "./formatMetadata/anvilRegionMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jvmClassMetadataSchema,
+  z.strictObject({
+    kind: z.literal("document-header"),
+    leading_bytes: z.string().regex(/^(?:[0-9a-f]{2}){1,16}$/u),
+  }),
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
+  jimageMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
@@ -187,6 +211,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   ubiVolumeMetadataSchema,
   romfsMetadataSchema,
   romfsEntryMetadataSchema,
+  ext4MetadataSchema,
+  ext4EntryMetadataSchema,
+  erofsMetadataSchema,
+  erofsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -208,6 +236,11 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfMetadataSchema,
   swfScriptMetadataSchema,
   swfSoundMetadataSchema,
+  swfImageAlphaMetadataSchema,
+  swfImageMetadataSchema,
+  swfShapeMetadataSchema,
+  swfSoundBlockMetadataSchema,
+  swfSoundStreamMetadataSchema,
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
@@ -238,6 +271,11 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  javaCardCapMetadataSchema,
+  renpyArchiveEntryMetadataSchema,
+  renpyArchiveMetadataSchema,
+  anvilRegionMetadataSchema,
+  anvilChunkMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
   luaBytecodeMetadataSchema,
@@ -282,6 +320,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "document-header":
+    "The leading bytes are part of the document covered by content comparison.",
   "jvm-class":
     "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
@@ -291,6 +331,8 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
+  jimage:
+    "Its fields come from the image's own bytes, which content comparison covers.",
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
@@ -400,6 +442,11 @@ const declarationsByKind: {
     "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
   romfs:
     "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  ext4: "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "ext4-entry": declaredFields("mode", "uid", "gid"),
+  erofs:
+    "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "erofs-entry": declaredFields("mode", "uid", "gid"),
   "romfs-entry": {
     declaration: (metadata) =>
       metadata.entry_type === "hardlink"
@@ -493,6 +540,16 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "java-card-cap":
+    "Its identities and component list come from ZIP directory and member bytes, which content comparison covers.",
+  "renpy-archive":
+    "Its header and index facts come from the archive's own bytes, which content comparison covers.",
+  "renpy-archive-entry":
+    "index and segment count are layout, and the stored name restates the entry's path; member bytes are compared by content when they can be read.",
+  "anvil-region":
+    "Its table facts come from the region file's own bytes, which content comparison covers.",
+  "anvil-chunk":
+    "Coordinates and compression restate the entry's path, and its sector range is layout; the timestamp comes from the region file's table, which the file's content comparison covers.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
   "lua-bytecode":
     "Its header facts come from the chunk's own bytes, which content comparison covers.",
@@ -570,6 +627,70 @@ const declarationsByKind: {
     }),
   },
   "swf-binary-data": declaredFields("symbol_names"),
+  "swf-image": {
+    declaration: ({ tag_code, character_id, deblock_raw, bitmap_format }) => ({
+      tag_code,
+      character_id,
+      ...(tag_code === 90 ? { deblock_raw: deblock_raw ?? null } : {}),
+      ...(tag_code === 20 || tag_code === 36
+        ? { bitmap_format: bitmap_format ?? null }
+        : {}),
+    }),
+    unreadable: ({ character_id, tag_code, deblock_raw, bitmap_format }) => {
+      const fields = character_id === null ? ["character_id"] : [];
+      if (tag_code === 90 && deblock_raw === undefined)
+        fields.push("deblock_raw");
+      if ((tag_code === 20 || tag_code === 36) && bitmap_format === undefined)
+        fields.push("bitmap_format");
+      return fields;
+    },
+  },
+  "swf-image-alpha": declaredFields(
+    "tag_code",
+    "character_id",
+    "width",
+    "height",
+  ),
+  "swf-shape": {
+    ...declaredFields("tag_code", "character_id"),
+    unreadable: ({ character_id }) =>
+      character_id === null ? ["character_id"] : [],
+  },
+  "swf-sound-block": {
+    ...declaredFields(
+      "header_code",
+      "sprite_id",
+      "frame",
+      "sound_format",
+      "rate_code",
+      "sample_bits",
+      "channels",
+      "samples_per_block",
+      "latency_seek",
+      "sample_count",
+      "seek_samples",
+    ),
+    unreadable: ({ sound_format, sample_count, seek_samples }) => {
+      if (sound_format !== 2 || seek_samples !== null) return [];
+      return sample_count === null
+        ? ["sample_count", "seek_samples"]
+        : ["seek_samples"];
+    },
+  },
+  "swf-sound-stream": declaredFields(
+    "header_code",
+    "sprite_id",
+    "sound_format",
+    "rate_code",
+    "sample_bits",
+    "channels",
+    "samples_per_block",
+    "latency_seek",
+    "first_frame",
+    "last_frame",
+    "block_count",
+    "sample_count",
+  ),
   "swf-sound": declaredFields(
     "sound_format",
     "rate_code",

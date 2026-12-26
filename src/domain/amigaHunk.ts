@@ -222,11 +222,6 @@ export const amigaHunkPrefixDecision = (
   return decision?.state === "truncated" ? { state: "recognized" } : decision;
 };
 
-export const hasAmigaHunkMagic = (
-  prefix: Uint8Array,
-  fileSize = prefix.length,
-): boolean => amigaHunkPrefixDecision(prefix, fileSize)?.state === "recognized";
-
 const loadHeaderDecision = (
   prefix: Uint8Array,
   fileSize: number,
@@ -392,6 +387,7 @@ export const parseAmigaHunk = (
     throw truncatedInput(FORMAT, "Amiga Hunk header is shorter than 4 bytes.", {
       offset: 0,
       field: "magic",
+      extent: { availableBytes: bytes.length, requiredBytes: 4 },
     });
   const parser = new AmigaHunkParser(bytes, resolveLimits(limits));
   parser.parse();

@@ -1,30 +1,40 @@
-import { open, writeFile, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { getEventListeners } from "node:events";
+import { open, type FileHandle } from "node:fs/promises";
+import { scheduler } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
+  observeOutcome,
   phaseGate,
   settledCause,
 } from "../../tests/support/lifecycleHarness.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 
+const fixture = async () => {
+  const path = await createTestTempFile(
+    "rea-source-admission-",
+    "input",
+    "source",
+  );
+  const observed = await open(path, "r");
+  const prototype = Object.getPrototypeOf(observed) as FileHandle;
+  await observed.close();
+  return {
+    path,
+    source: new ArtifactFileSource(path, "fixture"),
+    prototype,
+    stat: prototype.stat,
+  };
+};
+
 it.each(["closed", "close refused"] as const)(
   "handles cancelled source admission with its descriptor %s",
   async (outcome) => {
-    const path = join(
-      await createTestTempDirectory("rea-source-admission-"),
-      "input",
-    );
-    await writeFile(path, "source");
-    const source = new ArtifactFileSource(path, "fixture");
+    const { path, source, prototype, stat } = await fixture();
     const controller = new AbortController();
     const reason = { stop: "admission" };
-    const observed = await open(path, "r");
-    const prototype = Object.getPrototypeOf(observed) as FileHandle;
-    await observed.close();
-    const stat = prototype.stat;
     const closeFailure = new Error("close denied");
-    let admitted: FileHandle | undefined;
+    const observed: { handle?: FileHandle } = {};
     const spy = vi
       .spyOn(prototype, "stat")
       .mockImplementationOnce(async function (
@@ -32,7 +42,7 @@ it.each(["closed", "close refused"] as const)(
         ...args: Parameters<typeof stat>
       ) {
         const result = await stat.apply(this, args);
-        admitted = this;
+        observed.handle = this;
         if (outcome === "close refused")
           vi.spyOn(this, "close").mockRejectedValueOnce(closeFailure);
         controller.abort(reason);
@@ -44,6 +54,7 @@ it.each(["closed", "close refused"] as const)(
         reason: "cancelled",
         cancellation: { reason },
       });
+      const admitted = observed.handle;
       if (admitted === undefined)
         throw new Error("Expected the admitted descriptor");
       if (outcome === "close refused") {
@@ -65,6 +76,7 @@ it.each(["closed", "close refused"] as const)(
       try {
         await source.close();
       } finally {
+        const admitted = observed.handle;
         if (admitted !== undefined && admitted.fd >= 0) await admitted.close();
       }
     }
@@ -72,35 +84,28 @@ it.each(["closed", "close refused"] as const)(
 );
 
 it("lets another caller continue when shared admission is cancelled", async () => {
-  const path = join(
-    await createTestTempDirectory("rea-artifact-source-shared-"),
-    "input",
-  );
-  await writeFile(path, "source");
-  const source = new ArtifactFileSource(path, "fixture");
+  const { source, prototype, stat } = await fixture();
   const controller = new AbortController();
   const reason = { stop: "first admission" };
-  const observed = await open(path, "r");
-  const prototype = Object.getPrototypeOf(observed) as FileHandle;
-  await observed.close();
-  const stat = prototype.stat;
-  const admission = phaseGate();
+  const admission = phaseGate<FileHandle>();
   let firstDescriptor: FileHandle | undefined;
-  const spy = vi.spyOn(prototype, "stat").mockImplementation(async function (
-    this: FileHandle,
-    ...args: Parameters<typeof stat>
-  ) {
-    const result = await stat.apply(this, args);
-    if (firstDescriptor === undefined) {
-      firstDescriptor = this;
-      await admission.hold();
-    }
-    return result;
-  });
+  const spy = vi
+    .spyOn(prototype, "stat")
+    .mockImplementationOnce(async function (
+      this: FileHandle,
+      ...args: Parameters<typeof stat>
+    ) {
+      const result = await stat.apply(this, args);
+      await admission.hold(this);
+      return result;
+    });
   const first = source.read(controller.signal);
   const inFlight = [first];
   try {
-    await admission.reached(first, "artifact source admission");
+    firstDescriptor = await admission.reached(
+      first,
+      "artifact source admission",
+    );
     const second = source.read();
     inFlight.push(second);
     const results = Promise.allSettled([first, second]);
@@ -128,3 +133,80 @@ it("lets another caller continue when shared admission is cancelled", async () =
     }
   }
 });
+
+it.each(["succeeds", "fails"] as const)(
+  "cancels a waiting reader while the shared admission %s",
+  async (outcome) => {
+    const { source, prototype, stat } = await fixture();
+    const controller = new AbortController();
+    const reason = { stop: "waiting reader" };
+    const admissionFailure = new Error("admission failed");
+    const admission = phaseGate<FileHandle>();
+    const spy = vi
+      .spyOn(prototype, "stat")
+      .mockImplementationOnce(async function (
+        this: FileHandle,
+        ...args: Parameters<typeof stat>
+      ) {
+        await admission.hold(this);
+        return stat.apply(this, args);
+      });
+    const leader = source.read();
+    const leaderOutcome = observeOutcome(leader);
+    const inFlight = [leaderOutcome];
+    let descriptor: FileHandle | undefined;
+    try {
+      descriptor = await admission.reached(leader, "shared source admission");
+      const cancelled = settledCause(source.read(controller.signal));
+      await Promise.resolve();
+      controller.abort(reason);
+      await expect(
+        Promise.race([cancelled, scheduler.yield()]),
+      ).resolves.toMatchObject({
+        reason: "cancelled",
+        cause: reason,
+        cancellation: { reason },
+      });
+
+      const peerSignal = new AbortController().signal;
+      const peer = observeOutcome(source.read(peerSignal));
+      inFlight.push(peer);
+      await scheduler.yield();
+      expect(getEventListeners(peerSignal, "abort")).toHaveLength(1);
+      expect(new Set(spy.mock.contexts)).toEqual(new Set([descriptor]));
+
+      if (outcome === "fails") {
+        admission.reject(admissionFailure);
+        const failed = await leaderOutcome;
+        expect(failed).toMatchObject({
+          ok: false,
+          cause: { reason: "io", cause: admissionFailure },
+        });
+        expect(await peer).toEqual(failed);
+        expect(descriptor.fd).toBe(-1);
+      } else {
+        admission.release();
+        for (const result of await Promise.all(inFlight))
+          expect(result).toMatchObject({
+            ok: true,
+            value: { handle: descriptor },
+          });
+        expect(descriptor.fd).toBeGreaterThanOrEqual(0);
+        await source.close();
+        expect(descriptor.fd).toBe(-1);
+      }
+      expect(new Set(spy.mock.contexts)).toEqual(new Set([descriptor]));
+      expect(getEventListeners(peerSignal, "abort")).toHaveLength(0);
+    } finally {
+      admission.release();
+      await Promise.all(inFlight);
+      spy.mockRestore();
+      try {
+        await source.close();
+      } finally {
+        if (descriptor !== undefined && descriptor.fd >= 0)
+          await descriptor.close();
+      }
+    }
+  },
+);

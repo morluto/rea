@@ -1,4 +1,7 @@
-import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
+import type {
+  EvidenceInspectionRecords,
+  EvidenceMembershipSnapshot,
+} from "../../domain/evidenceRecordSummary.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
@@ -100,8 +103,16 @@ export class InvestigationRecords
     return this.#evidence.evidenceInspectionRecords(operation);
   }
 
+  captureEvidenceMembership(): EvidenceMembershipSnapshot {
+    return this.#evidence.captureEvidenceMembership();
+  }
+
   immutableEvidenceBundle(): EvidenceBundle {
     return this.#evidence.immutableBundle();
+  }
+
+  snapshotEvidenceBundle(operation: string, signal?: AbortSignal) {
+    return this.#evidence.snapshotBundle(operation, signal);
   }
 
   mergeEvidenceBundle(
@@ -177,8 +188,18 @@ export class InvestigationRecords
     return this.#evidence.listUnknownsPage(query);
   }
 
-  listUnresolvedUnknownIds(prefix: string): string[] {
-    return this.#evidence.listUnresolvedUnknownIds(prefix);
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>> {
+    return this.#evidence.listUnknownsPageForRequest(query, signal);
+  }
+
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    return this.#evidence.listUnresolvedUnknownIds(prefix, signal);
   }
 
   verifyUnknownResolution(unknownId: string) {

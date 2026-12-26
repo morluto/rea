@@ -51,6 +51,59 @@ unload table RVAs and the bound timestamp must be zero, matching GNU dlltool
 output. A refusal means the linker output must be rebuilt with the required
 MinGW toolchain before publication.
 
+## Compare a rebuild with a release
+
+Every published Windows package includes the expected SHA-256 in
+`package/native/windows/build/manifest.json` under `artifactSha256`.
+Use the matching version of the package and verify the archive against
+the registry integrity value as described below. Extract the manifest to
+a separate directory. Keep your local build and its manifest in place.
+
+Run this from the checkout root after building the addon. Replace the
+last argument with the path to the extracted manifest.
+
+```sh
+npm run verify:windows-native:artifact -- --reference-manifest release/package/native/windows/build/manifest.json
+```
+
+The verifier works offline. It checks the local addon against its own
+manifest and validates the reference for the same version, architecture
+and ABI. A match adds `referenceManifestMatches: true` to the JSON result.
+A digest mismatch exits with an error and prints both digests. Use a
+manifest from an independently verified archive. A comparison alone
+cannot establish who published that archive.
+
+### Published Windows x64 addon digests
+
+Compare `artifactSha256` from `npm run verify:windows-native:artifact` with the
+row for your exact `rea-agents` version. These SHA-256 values cover the bytes of
+`package/native/windows/build/rea-windows-x64.node` in the npm archive.
+The registry's `dist.integrity` covers the entire archive.
+
+| npm version | Addon SHA-256                                                      |
+| ----------- | ------------------------------------------------------------------ |
+| `7.2.0`     | `d6a066407b06139f3a70f33d36f8800c65dc8b5de3004775abd035d7e038b043` |
+| `7.1.0`     | `d1c385aa100e18d7154fb408a59b8ed3fad12b66a365ed4c0e01948f11421506` |
+| `7.0.0`     | `a07cefc9e818b7fa356c1b0634d0c7ffdf24e3292e99e0131378f1bf03c49007` |
+| `6.10.1`    | `801a9994a5edaef8479d63a8ffed08c52013f5c044a6a04b0a3164cd60bee9a5` |
+| `6.9.0`     | `c69d65ea75e401add3bde7929730064227367070a8e235499a22cfd70d92b33e` |
+| `6.8.0`     | `6a015bfefee7fafb6cbafab659f040170848a45425bbcef6caf962fd39b6ff7b` |
+| `6.7.0`     | `28e0a01f74b30232db559bf98f574be82e5c71ad36a86e4c38fe7fb448029856` |
+| `6.5.0`     | `665c57ab90aef0712a6aafc423c7992a88bf608bea63b370cb30c695900f9aed` |
+| `6.4.0`     | `c4fd9f377e567bcf15ba3fec3e0b0ed965d82b765a2adcdac49e46f14524b6d5` |
+| `6.3.0`     | `fedfd4ce8b3e15784d1a6ef7e9ba7eb9052e8335a1c75b6d69cd7e94f29ab1f8` |
+| `6.2.0`     | `fedfd4ce8b3e15784d1a6ef7e9ba7eb9052e8335a1c75b6d69cd7e94f29ab1f8` |
+| `6.1.0`     | `9914815706dcd4ef94d01543e31cb0b20035e98d5011d4b4e7f8e509823c8b1d` |
+| `6.0.0`     | `9914815706dcd4ef94d01543e31cb0b20035e98d5011d4b4e7f8e509823c8b1d` |
+| `5.0.0`     | `f9ae5fa99de3207da630f59be2450febd60c79ed1862abfcf90e9cf080c2c977` |
+| `4.1.0`     | `47a8d4d03d1cd764c68e8881aecb9cda63c8bdbc00f770e5b428f31debc83b90` |
+
+The table covers the versions available on npm from 4.1.0 through 7.2.0
+that include the addon. Two versions can contain the same addon. Releases
+through [7.2.0](https://github.com/morluto/rea/releases/tag/rea-agents-7.2.0)
+predate the relative linker output path. Rebuilding one of those tags in a
+different checkout can change the digest even with the same compiler.
+
 ## Restore the artifact in a source checkout
 
 The source tree omits `native/windows/build/` from Git. To run Windows

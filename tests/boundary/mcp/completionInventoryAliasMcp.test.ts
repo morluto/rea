@@ -1,6 +1,8 @@
 import type { Client } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -38,48 +40,43 @@ it.each([false, true])(
   "completes every uniquely named procedure across inventory order (reversed: %s)",
   async (reversed) => {
     const rows = reversed ? [...inventory].reverse() : inventory;
-    const server = createServer({
-      kind: "fixed",
-      analysis: {
-        execute: async (operation) =>
-          ok(
-            createAnalysisExecution(
-              operation === "list_procedures" ? rows : null,
-              provider,
+    const server = closedAfterTest(
+      createServer({
+        kind: "fixed",
+        analysis: {
+          execute: async (operation) =>
+            ok(
+              createAnalysisExecution(
+                operation === "list_procedures" ? rows : null,
+                provider,
+              ),
             ),
-          ),
-      },
+        },
+      }),
+    );
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "procedure-completion",
+        version: "1",
+      }),
+    );
+
+    const listed = await client.callTool({
+      name: "list_procedures",
+      arguments: {},
     });
-    const client = await linkFixtureClient(server, {
-      name: "procedure-completion",
-      version: "1",
+    expect(listed.isError).not.toBe(true);
+    expect(listed.structuredContent).toMatchObject({
+      normalized_result: rows,
     });
 
-    try {
-      const listed = await client.callTool({
-        name: "list_procedures",
-        arguments: {},
-      });
-      expect(listed.isError).not.toBe(true);
-      expect(listed.structuredContent).toMatchObject({
-        normalized_result: rows,
-      });
-
-      expect(await completeProcedure(client, "")).toEqual(
-        fullPage(6, "0x1000", "0x2000", "0x3000", "bar", "foo", "other"),
-      );
-      expect(await completeProcedure(client, "bar")).toEqual(
-        fullPage(1, "bar"),
-      );
-      expect(await completeProcedure(client, "foo")).toEqual(
-        fullPage(1, "foo"),
-      );
-      expect(await completeProcedure(client, "shared")).toEqual(fullPage(0));
-      expect(await completeProcedure(client, "later")).toEqual(fullPage(0));
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    expect(await completeProcedure(client, "")).toEqual(
+      fullPage(6, "0x1000", "0x2000", "0x3000", "bar", "foo", "other"),
+    );
+    expect(await completeProcedure(client, "bar")).toEqual(fullPage(1, "bar"));
+    expect(await completeProcedure(client, "foo")).toEqual(fullPage(1, "foo"));
+    expect(await completeProcedure(client, "shared")).toEqual(fullPage(0));
+    expect(await completeProcedure(client, "later")).toEqual(fullPage(0));
   },
 );
 
@@ -92,34 +89,33 @@ it("evaluates later alias rows before the MCP completion limit is applied", asyn
     { address: "entry:0", value: "late_alias" },
     { address: "entry:119", value: "name_000" },
   );
-  const server = createServer({
-    kind: "fixed",
-    analysis: {
-      execute: async () => ok(createAnalysisExecution(rows, provider)),
-    },
+  const server = closedAfterTest(
+    createServer({
+      kind: "fixed",
+      analysis: {
+        execute: async () => ok(createAnalysisExecution(rows, provider)),
+      },
+    }),
+  );
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "large-completion-inventory",
+      version: "1",
+    }),
+  );
+  expect(await completeProcedure(client, "name_")).toEqual({
+    values: Array.from(
+      { length: 100 },
+      (_, index) => `name_${String(index + 1).padStart(3, "0")}`,
+    ),
+    total: 119,
+    hasMore: true,
   });
-  const client = await linkFixtureClient(server, {
-    name: "large-completion-inventory",
-    version: "1",
-  });
-  try {
-    expect(await completeProcedure(client, "name_")).toEqual({
-      values: Array.from(
-        { length: 100 },
-        (_, index) => `name_${String(index + 1).padStart(3, "0")}`,
-      ),
-      total: 119,
-      hasMore: true,
-    });
-    expect(await completeProcedure(client, "name_000")).toEqual(fullPage(0));
-    expect(await completeProcedure(client, "LATE_A")).toEqual(
-      fullPage(1, "late_alias"),
-    );
-    expect(await completeProcedure(client, "entry:119")).toEqual(
-      fullPage(1, "entry:119"),
-    );
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  expect(await completeProcedure(client, "name_000")).toEqual(fullPage(0));
+  expect(await completeProcedure(client, "LATE_A")).toEqual(
+    fullPage(1, "late_alias"),
+  );
+  expect(await completeProcedure(client, "entry:119")).toEqual(
+    fullPage(1, "entry:119"),
+  );
 });

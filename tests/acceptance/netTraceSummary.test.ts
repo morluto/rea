@@ -11,6 +11,8 @@ import {
 } from "../../src/domain/netTrace/netTrace.js";
 import {
   eventBlock,
+  exceptionThrownPayload,
+  exceptionThrownType,
   metadataBlock,
   traceStream,
 } from "../fixtures/netTrace.js";
@@ -106,3 +108,34 @@ cliTest(
     });
   },
 );
+
+cliTest("decodes an opted-in runtime exception on the CLI", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-nettrace-exception-");
+  const payload = exceptionThrownPayload();
+  await writeFile(
+    join(root, "app.nettrace"),
+    traceStream([
+      metadataBlock([exceptionThrownType]),
+      eventBlock([{ sequence: 1, payload }]),
+    ]),
+  );
+  const result = await cli.run({
+    arguments: [
+      "inspect-nettrace",
+      "./app.nettrace",
+      "--max-exception-payload-bytes",
+      String(payload.length),
+      "--json",
+    ],
+    cwd: root,
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  const trace = netTraceSchema.parse(
+    parseEvidence(result.json).normalized_result,
+  );
+  expect(trace.events[0]?.exception_payload).toMatchObject({
+    status: "decoded",
+    exception_type: "System.InvalidOperationException",
+    exception_message: "fixture café 🚦",
+  });
+});

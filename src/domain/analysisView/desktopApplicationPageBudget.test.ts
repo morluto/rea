@@ -1,70 +1,24 @@
 import { expect, it } from "vitest";
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import {
-  inspectDesktopApplicationInputSchema,
-  type DesktopApplication,
-  type DesktopFile,
-} from "../desktopApplication.js";
+  desktopFile,
+  desktopFilesReport,
+} from "../../../tests/fixtures/desktopFilesReport.js";
+import type { DesktopFile } from "../desktopApplication.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
-
-const rootPath = "/fixtures/app";
-const sha256 = "a".repeat(64);
-const file = (index: number, issues: string[], prefix = ""): DesktopFile => {
-  const path = `${prefix}file-${index}.dll`;
-  return {
-    file_id: `dsf_${index.toString(16).padStart(64, "0")}`,
-    path,
-    local_path: `${rootPath}/${path}`,
-    kind: "file",
-    bytes: 1,
-    identity: null,
-    read_status: "examined",
-    ranges: [],
-    facts: [],
-    issues,
-  };
-};
 
 const read = (
   files: DesktopFile[],
   offset: number,
   fields?: Array<keyof DesktopFile>,
 ) => {
-  const { max_entries, max_probe_bytes } =
-    inspectDesktopApplicationInputSchema.parse({ path: rootPath });
-  const report: DesktopApplication = {
-    root: {
-      path: rootPath,
-      canonical_path: rootPath,
-      namespace_id: `dsr_${sha256}`,
-      identity: { device: "1", inode: "2" },
-      snapshot_sha256: sha256,
-      identity_scope: "examined-metadata-and-read-ranges",
-    },
-    files,
-    omissions: [],
-    candidates: [],
-    components: [],
-    next_probes: [],
-    deferred_probes: [],
-    coverage: {
-      status: "complete-within-scan",
-      entries_examined: files.length,
-      files_probed: files.length,
-      bytes_read: files.length,
-      symlinks_not_followed: 0,
-      special_entries_omitted: 0,
-      limits: { max_entries, max_probe_bytes },
-    },
-    limitations: [],
-  };
   const result = projectAnalysisView(
     {
-      evidenceId: `ev_${sha256}`,
+      evidenceId: `ev_${"a".repeat(64)}`,
       operation: "inspect_desktop_application",
       predicateType: "fixture",
-      normalizedResult: report,
+      normalizedResult: desktopFilesReport(files),
       subject: UNKNOWN_EVIDENCE_SUBJECT,
       limitations: [],
     },
@@ -87,7 +41,11 @@ it("continues large desktop file inventories without losing file IDs", () => {
   const prefix =
     Array.from({ length: 12 }, () => "d".repeat(170)).join("/") + "/";
   const files = Array.from({ length: 300 }, (_, index) =>
-    file(index, index % 10 === 0 ? [] : ["Unsupported file header"], prefix),
+    desktopFile(
+      index,
+      index % 10 === 0 ? [] : ["Unsupported file header"],
+      prefix,
+    ),
   );
   const first = read(files, 0);
   const next = first.coverage.next_offset;
@@ -107,9 +65,9 @@ it("continues large desktop file inventories without losing file IDs", () => {
 });
 
 it("retains an oversized matching file and continues after it", () => {
-  const large = file(1, ["!".repeat(ANALYSIS_VIEW_PAGE_BYTES + 1)]);
-  const small = file(2, ["Unsupported file header"]);
-  const files = [file(0, []), large, small];
+  const large = desktopFile(1, ["!".repeat(ANALYSIS_VIEW_PAGE_BYTES + 1)]);
+  const small = desktopFile(2, ["Unsupported file header"]);
+  const files = [desktopFile(0, []), large, small];
   const first = read(files, 0);
   expect(first.items).toEqual([large]);
   expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });

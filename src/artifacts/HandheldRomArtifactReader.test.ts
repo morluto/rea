@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -112,25 +114,20 @@ describe("Game Boy ROM reader", () => {
 
   it("charges both members against artifact_limits.expanded_bytes", async () => {
     const rom = gameBoyRom();
-    const reader = new GameBoyRomArtifactReader(
-      await write(rom, "game.gb"),
-      undefined,
-      16,
+    const reader = closedAfterTest(
+      new GameBoyRomArtifactReader(await write(rom, "game.gb"), undefined, 16),
     );
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 16,
-          required_value: 0x50 + rom.length,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 16,
+        required_value: 0x50 + rom.length,
+      },
+    });
   });
 });
 

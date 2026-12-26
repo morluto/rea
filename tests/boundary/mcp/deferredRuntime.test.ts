@@ -318,13 +318,24 @@ registerHooks({
 
 const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
 
+it("warns before work starts when the scoped catalog excludes session records", async () => {
+  const { client } = await connect("legacy", {
+    REA_MCP_TOOL_FAMILIES: "direct,electron,application",
+  });
+  expect(client.getInstructions()).toContain("cannot list Unknowns");
+  for (const name of ["list_unknowns", "export_evidence_bundle"]) {
+    await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(
+      /disabled/u,
+    );
+  }
+});
+
 it.each([
-  { name: "deferred", environment: {}, eager: false },
+  { name: "deferred", environment: {} },
   {
     name: "family-scoped deferred",
     environment: { REA_MCP_TOOL_FAMILIES: "artifact,session" },
     scope: "artifact,session",
-    eager: false,
   },
   {
     name: "hot/cold with every family selected",
@@ -334,7 +345,15 @@ it.each([
         ",",
       ),
     },
-    eager: false,
+  },
+  {
+    name: "hot/cold scoped compact output",
+    environment: {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_TOOL_FAMILIES: "artifact,session",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    },
+    scope: "artifact,session",
   },
   {
     name: "hot/cold missing one family",
@@ -343,26 +362,22 @@ it.each([
       REA_MCP_TOOL_FAMILIES: `${withoutDirect},session`,
     },
     scope: withoutDirect,
-    eager: true,
   },
   {
     name: "hot/cold deferred",
     environment: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" },
-    eager: false,
   },
   {
     name: "compact deferred",
     environment: { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
-    eager: false,
   },
   {
     name: "output-compact deferred",
     environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
-    eager: false,
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",
-  async ({ environment, eager, scope }) => {
+  async ({ environment, scope }) => {
     const { nodeArguments, loadedModules } = await observeRuntimeModules();
     const { client, stderr } = await connect(
       "legacy",
@@ -370,6 +385,7 @@ it.each([
       nodeArguments,
     );
     const instructions = client.getInstructions();
+    expect(instructions).not.toContain("cannot list Unknowns");
     if (scope !== undefined) {
       expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
       expect(instructions).toContain("#choosing-families-for-common-workflows");
@@ -379,12 +395,13 @@ it.each([
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {
+      expect(discovery.tools.some(({ name }) => name === "list_unknowns")).toBe(
+        false,
+      );
       await callOk(client, "discover_tools", { names: ["list_unknowns"] });
       discovery = await client.listTools();
     }
-    expect(await loadedModules()).toEqual(
-      new Set(eager ? ["entrypoint", ...analysisModules] : ["entrypoint"]),
-    );
+    expect(await loadedModules()).toEqual(new Set(["entrypoint"]));
     const toolDefinition = discovery.tools.find(
       ({ name }) => name === "list_unknowns",
     );

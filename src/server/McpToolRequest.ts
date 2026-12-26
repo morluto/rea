@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { RequestId } from "@modelcontextprotocol/server";
-import type { z } from "zod";
+import type { CallToolResult, RequestId } from "@modelcontextprotocol/server";
 
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -16,6 +15,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { callerAnalysisParameters } from "../application/AnalysisInput.js";
 import { isDigest } from "../domain/digests.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import type { ProjectedErrorEncoding } from "./ToolResultDelivery.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 
@@ -24,6 +24,7 @@ const currentRequest = new AsyncLocalStorage<McpToolRequest>();
 export class McpToolRequest {
   readonly cancellation = new AbortController();
   readonly knownMetadata?: { readonly digest: string; retainedId?: string };
+  deliverInputRefusal?: () => Promise<CallToolResult>;
   projectedErrorEncoding?: ProjectedErrorEncoding | undefined;
   readonly #parameterSelections = new WeakMap<
     object,
@@ -32,11 +33,6 @@ export class McpToolRequest {
       readonly select: ReturnType<typeof callerAnalysisParameters>;
     }
   >();
-  validation?: {
-    readonly issues: readonly z.core.$ZodIssue[];
-    readonly schema?: z.ZodType | undefined;
-    readonly input: unknown;
-  };
   deliverySelection?: {
     readonly detail: unknown;
     readonly pageable: boolean;
@@ -44,6 +40,7 @@ export class McpToolRequest {
     readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;
+  #pendingInput: unknown;
   #finishHandler: () => void = () => undefined;
   readonly #handlerDone = new Promise<void>((resolve) => {
     this.#finishHandler = resolve;
@@ -62,7 +59,9 @@ export class McpToolRequest {
     readonly id: RequestId,
     readonly tool: string,
     knownMetadataDigest?: unknown,
+    arguments_?: unknown,
   ) {
+    this.#pendingInput = arguments_;
     if (isDigest(knownMetadataDigest))
       this.knownMetadata = { digest: knownMetadataDigest };
   }
@@ -89,11 +88,21 @@ export class McpToolRequest {
     ) as Readonly<Record<string, JsonValue>>;
   }
 
-  get handlerStarted(): boolean {
-    return this.#handlerStarted;
+  withCancellation(signal: AbortSignal | undefined): AbortSignal {
+    return signal === undefined
+      ? this.cancellation.signal
+      : AbortSignal.any([signal, this.cancellation.signal]);
+  }
+
+  exceededInputLimit(maximum: number): boolean {
+    return (
+      this.#pendingInput !== undefined &&
+      !fitsMcpInputLimit(this.#pendingInput, maximum)
+    );
   }
 
   beginHandler(): void {
+    this.#pendingInput = undefined;
     this.#handlerStarted = true;
   }
 
@@ -106,10 +115,12 @@ export class McpToolRequest {
   }
 
   finishPublication(): void {
+    this.#pendingInput = undefined;
     this.#finishPublication();
   }
 
   cancel(reason: CallerAbort | OwnerCancellation): void {
+    this.#pendingInput = undefined;
     this.cancellation.abort(reason);
     if (!this.#publicationStarted) this.#finishPublication();
   }
@@ -165,9 +176,7 @@ export class McpToolRequest {
     try {
       held = session.withAdmittedAnalysis(
         operationName,
-        signal === undefined
-          ? this.cancellation.signal
-          : AbortSignal.any([signal, this.cancellation.signal]),
+        this.withCancellation(signal),
         async (analysis) => {
           resolveBinding(ok(analysis));
           try {

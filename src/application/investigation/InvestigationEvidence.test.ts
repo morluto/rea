@@ -56,16 +56,22 @@ it("keeps a selected transitive closure distinct from unrelated records and reje
   const leaf = observation("/leaf");
   const middle = observation("/middle", [leaf.evidence_id]);
   const root = observation("/root", [middle.evidence_id, leaf.evidence_id]);
-  const unrelated = observation("/unrelated", [root.evidence_id]);
-  for (const record of [leaf, middle, root, unrelated]) {
+  const selected = observation("/selected", [root.evidence_id]);
+  const unrelated = observation("/unrelated", [selected.evidence_id]);
+  for (const record of [leaf, middle, root, selected, unrelated]) {
     const added = records.recordEvidence(record);
     if (!added.ok) throw added.error;
   }
   expect(
-    resolveInvestigationEvidenceClosure(records, [root.evidence_id]),
+    resolveInvestigationEvidenceClosure(records, [selected.evidence_id]),
   ).toEqual({
     ok: true,
-    value: [leaf.evidence_id, middle.evidence_id, root.evidence_id].sort(),
+    value: [
+      leaf.evidence_id,
+      middle.evidence_id,
+      root.evidence_id,
+      selected.evidence_id,
+    ].sort(),
   });
   records.clear();
   const added = records.recordEvidence(root);
@@ -119,7 +125,6 @@ it("resolves an authenticated source with a wide repeated-link array", () => {
     "/wide-source",
     Array(500_000).fill(leaf.evidence_id),
   );
-  expect(source.evidence_links).toHaveLength(500_000);
   const records = new InvestigationRecords();
   for (const record of [leaf, source]) {
     const added = records.recordEvidence(record);
@@ -136,31 +141,7 @@ it("resolves an authenticated source with a wide repeated-link array", () => {
   });
 });
 
-it("reuses a complete shared source graph without weakening missing-source checks", () => {
-  const leaf = observation("/shared-leaf");
-  const source = observation("/shared-source", [leaf.evidence_id]);
-  const records = new Map(
-    [leaf, source].map((record) => [record.evidence_id, record]),
-  );
-  let lookups = 0;
-  const check = createInvestigationEvidenceClosureChecker({
-    evidenceForAnalysis: (id) => {
-      lookups++;
-      return records.get(id);
-    },
-  });
-  expect(check([source.evidence_id])).toBe(true);
-  expect(lookups).toBe(2);
-  expect(check([source.evidence_id, leaf.evidence_id])).toBe(true);
-  expect(lookups).toBe(2);
-  const missing = `ev_${"0".repeat(64)}`;
-  expect(check([missing])).toBe(false);
-  expect(check([missing])).toBe(false);
-  expect(lookups).toBe(3);
-  expect(check([source.evidence_id, missing])).toBe(false);
-});
-
-it("checks a shared broken source path once without rejecting its healthy siblings", () => {
+it("caches complete and broken source paths independently without poisoning unvisited siblings", () => {
   const missing = `ev_${"0".repeat(64)}`;
   const healthy = observation("/healthy");
   const waiting = observation("/waiting", [healthy.evidence_id]);
@@ -185,10 +166,15 @@ it("checks a shared broken source path once without rejecting its healthy siblin
   });
   expect(check([branch.evidence_id, healthy.evidence_id])).toBe(false);
   expect(check([other.evidence_id])).toBe(false);
-  expect(check([healthy.evidence_id])).toBe(true);
   expect(check([waiting.evidence_id, shared.evidence_id])).toBe(false);
   expect(reads).not.toContain(waiting.evidence_id);
   expect(check([waiting.evidence_id])).toBe(true);
+  const readsBeforeReplay = reads.length;
+  expect(check([healthy.evidence_id])).toBe(true);
+  expect(check([waiting.evidence_id, healthy.evidence_id])).toBe(true);
+  expect(check([missing])).toBe(false);
+  expect(check([waiting.evidence_id, missing])).toBe(false);
+  expect(reads).toHaveLength(readsBeforeReplay);
   expect(reads.filter((id) => id === shared.evidence_id)).toHaveLength(1);
   expect(reads.filter((id) => id === missing)).toHaveLength(1);
 });

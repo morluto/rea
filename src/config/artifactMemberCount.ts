@@ -1,5 +1,6 @@
 import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
   type AnalysisResourceConstraintError,
@@ -65,7 +66,10 @@ export const zipMemberCountReason = (effectiveValue: number): string =>
 export const zipMemberCountRefusal = (
   operation: string,
   resolved: ArtifactMemberCount,
-  cause?: unknown,
+  options?: Pick<
+    AnalysisErrorOptions,
+    "cause" | "cleanup" | "partialObservation"
+  >,
 ): AnalysisResourceConstraintError =>
   sessionSettingConstraint(
     operation,
@@ -73,7 +77,7 @@ export const zipMemberCountRefusal = (
     zipMemberCountReason(resolved.value),
     { member_count: resolved.value },
     {
-      ...(cause === undefined ? {} : { cause }),
+      ...options,
       limit: analysisSettingLimit(
         ARTIFACT_MEMBER_COUNT_SETTING,
         resolved.value,
@@ -84,7 +88,7 @@ export const zipMemberCountRefusal = (
 
 export const zipMemberCountConstraint = (
   operation: string,
-  cause: {
+  cause: Pick<AnalysisErrorOptions, "cleanup" | "partialObservation"> & {
     readonly readerLimit?:
       | { readonly parameter: string; readonly effective_value: number }
       | undefined;
@@ -98,6 +102,10 @@ export const zipMemberCountConstraint = (
     limit.effective_value === resolved.value
       ? resolved
       : { value: limit.effective_value, source: resolved.source },
-    cause,
+    {
+      cause,
+      cleanup: cause.cleanup,
+      partialObservation: cause.partialObservation,
+    },
   );
 };

@@ -5,6 +5,9 @@ import {
   ASN1_MAX_TAG_NUMBER_OCTETS,
   Asn1BerFailure,
   Asn1BerReader,
+  hasNonMinimalAsn1Length,
+  hasRedundantAsn1IntegerSign,
+  isCanonicalDerBoolean,
   readAsn1BerHeader,
   type Asn1BerHeader,
   type Asn1BerNode,
@@ -131,6 +134,8 @@ const image4MagicOffset = (prefix: Uint8Array): number | undefined => {
     inner.constructed ||
     inner.length !== 4
   )
+    return undefined;
+  if (outer.length !== null && outer.length < inner.headerLength + inner.length)
     return undefined;
   return outer.headerLength + inner.headerLength;
 };
@@ -282,17 +287,6 @@ const countNodes = (node: Asn1BerNode): number => {
   return count;
 };
 
-const minimalWidth = (length: number): number =>
-  length < 0x100 ? 1 : length < 0x10000 ? 2 : length < 0x1000000 ? 3 : 4;
-
-const nonMinimalLengthOctets = (
-  lengthOctets: number,
-  contentLength: number,
-): boolean =>
-  contentLength < 0x80
-    ? lengthOctets !== 1
-    : lengthOctets - 1 !== minimalWidth(contentLength);
-
 const MAX_HEADER_BYTES = 1 + ASN1_MAX_TAG_NUMBER_OCTETS + 1 + 4;
 
 const berFailure = (
@@ -368,12 +362,7 @@ const readHeader = async (
     contentStart,
     contentEnd,
     end: contentEnd,
-    nonMinimal:
-      !indefinite &&
-      nonMinimalLengthOctets(
-        header.headerLength - header.identifierLength,
-        length,
-      ),
+    nonMinimal: hasNonMinimalAsn1Length(header),
   };
 };
 
@@ -393,49 +382,26 @@ const parseDer = (
   }
 };
 
-const identifierOctets = (node: Asn1BerNode): number => {
-  if ((node.tag & 0x1f) !== 0x1f) return 1;
-  let octets = 1;
-  for (let rest = node.tagNumber; rest > 0; rest = Math.floor(rest / 128))
-    octets += 1;
-  return octets;
-};
-
-const nonMinimalLength = (node: Asn1BerNode): boolean =>
-  node.lengthForm === "definite" &&
-  nonMinimalLengthOctets(
-    node.contentStart - node.start - identifierOctets(node),
-    node.contentEnd - node.contentStart,
-  );
-
-const isNonMinimalInteger = (bytes: Uint8Array): boolean => {
-  if (bytes.length <= 1) return false;
-  const first = bytes[0] ?? 0;
-  const second = bytes[1] ?? 0;
-  return (
-    (first === 0x00 && (second & 0x80) === 0) ||
-    (first === 0xff && (second & 0x80) !== 0)
-  );
-};
-
 const noteStructure = (node: Asn1BerNode, notes: Notes, base: number): void => {
   const offset = base + node.start;
   if (node.lengthForm === "indefinite")
     notes.add(`Image4 value at offset ${offset} uses indefinite length.`);
-  else if (nonMinimalLength(node))
+  else if (node.nonMinimalLength)
     notes.add(`Image4 value at offset ${offset} uses a non-minimal length.`);
   noteConstructedString(node, notes, offset);
   const universal = node.tagClass === "universal";
-  if (universal && node.tagNumber === UNIVERSAL.boolean && !node.constructed) {
-    const byte = node.content[0];
-    if (node.content.length !== 1 || (byte !== 0x00 && byte !== 0xff))
-      notes.add(`Image4 boolean at offset ${offset} is not canonical.`);
-  }
+  if (
+    universal &&
+    node.tagNumber === UNIVERSAL.boolean &&
+    !node.constructed &&
+    !isCanonicalDerBoolean(node.content)
+  )
+    notes.add(`Image4 boolean at offset ${offset} is not canonical.`);
   if (
     universal &&
     node.tagNumber === UNIVERSAL.integer &&
     !node.constructed &&
-    isNonMinimalInteger(node.content)
+    hasRedundantAsn1IntegerSign(node.content)
   )
     notes.add(`Image4 integer at offset ${offset} is not minimally encoded.`);
   for (const child of node.children) noteStructure(child, notes, base);

@@ -1,6 +1,10 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as jsonValueSizing from "./jsonValueByteLength.js";
 
-import { boundedFailureSummary } from "./agentBudgetFailure.js";
+import {
+  boundedFailureSummary,
+  boundedFailureSummarySteps,
+} from "./agentBudgetFailure.js";
 import type { AgentBudgetDelivery } from "./agentResultBudget.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
@@ -10,7 +14,7 @@ const delivery = {
 } as unknown as AgentBudgetDelivery;
 
 it("keeps a code's required details even when they exceed the budget", () => {
-  const logicalPath = `${"member/".repeat(700)}payload.bin`;
+  const logicalPath = `${"member/".repeat(12_000)}payload.bin`;
   const failure = {
     code: "artifact_integrity_mismatch",
     category: "integrity_mismatch",
@@ -28,11 +32,47 @@ it("keeps a code's required details even when they exceed the budget", () => {
   expect(analysisErrorProjectionSchema.safeParse(failure).success).toBe(true);
 
   const summary = boundedFailureSummary(failure, 4096, delivery);
+  const steps = boundedFailureSummarySteps(failure, 4096, delivery, true);
+  let step = steps.next();
+  expect(step.done).toBe(false);
+  while (!step.done) step = steps.next();
+  expect(step.value).toEqual(summary);
 
   expect(analysisErrorProjectionSchema.safeParse(summary).success).toBe(true);
   expect(summary.details).toMatchObject({ logical_path: logicalPath });
   expect(summary.details).not.toHaveProperty("trace");
   expect(summary.details?.omitted_details).toEqual(["trace"]);
+});
+
+it("sizes omitted diagnostics only against the budget when the summary already conforms", () => {
+  const trace = Array.from({ length: 800 }, (_, offset) => ({
+    offset,
+    name: `entry-${String(offset)}`,
+  }));
+  const failure = {
+    code: "execution_failure",
+    category: "execution_failure",
+    message: "The operation stopped with diagnostics.",
+    retryable: false,
+    remediation: { action: "Select a smaller range." },
+    details: { trace },
+  } as unknown as AnalysisErrorProjection;
+  const limit = 4096;
+  const measure = vi.spyOn(jsonValueSizing, "jsonValueByteLength");
+  try {
+    const summary = boundedFailureSummary(failure, limit, delivery);
+
+    expect(analysisErrorProjectionSchema.safeParse(summary).success).toBe(true);
+    expect(summary.details?.omitted_details).toEqual(["trace"]);
+    expect(summary.details).not.toHaveProperty("trace");
+    expect(
+      measure.mock.calls
+        .filter(([value]) => value === trace)
+        .map(([, maximum]) => maximum),
+    ).toEqual([limit + 1]);
+  } finally {
+    measure.mockRestore();
+  }
 });
 
 it("truncates only the oversized message, leaves short remediation intact, and reuses the remaining budget", () => {

@@ -231,7 +231,7 @@ export const executeComposedWorkflow = async (
 };
 
 const TRACE_FEATURE_REFERENCE_LIMITATION =
-  "Reference queries cover only each matched start address, not interior bytes of strings and procedures. Empty references and truncated: false do not establish complete reference coverage.";
+  "Reference queries cover each matched start address and, where the provider supports byte ranges (Ghidra), the rest of a matched string. Interior bytes of procedures are not covered. Empty references and truncated: false do not establish complete reference coverage.";
 
 export interface WorkflowEvidenceInput {
   readonly target: BinaryTarget | undefined;

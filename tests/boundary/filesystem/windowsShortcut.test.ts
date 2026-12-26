@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { createWindowsShortcutService } from "../../../src/composition/binaryDiagnostics/windowsShortcut.js";
 import { WindowsShortcutProvider } from "../../../src/native/windows/WindowsShortcutProvider.js";
@@ -161,58 +163,53 @@ it.each([false, true])(
         extraData: [],
       }),
     );
-    const service = createWindowsShortcutService();
-    try {
-      const retainedBytes =
-        Buffer.byteLength(target, "latin1") +
-        (unicode ? Buffer.byteLength(target, "utf16le") : 0);
-      const admitted = await service.inspect({
-        path,
-        max_string_bytes: retainedBytes,
-      });
-      if (!admitted.ok) throw admitted.error;
-      expect(admitted.value.normalized_result).toMatchObject({
-        link_info: {
-          local_base_path: target,
-          local_base_path_unicode: unicode ? target : null,
-        },
-        coverage: { status: "complete" },
-      });
-      const maximum = retainedBytes - 1;
-      const limited = await service.inspect({
-        path,
-        max_string_bytes: maximum,
-      });
-      if (limited.ok)
-        throw new Error("Expected retained-text capacity failure");
-      const projected = projectAnalysisError(limited.error);
-      expect(projected).toMatchObject({
-        code: "resource_constraint",
-        details: { resource: "capacity" },
-        remediation: {
-          action: expect.stringContaining(
-            "Pass a larger max_string_bytes on the next inspect_windows_shortcut call",
-          ),
-        },
-        retryable: false,
-      });
-      expect(projected.details?.reported_limits).toEqual({
-        boundary: "string_bytes",
-        maximum,
-      });
-      expect(projected.details?.limit).toEqual({
-        control_kind: "parameter",
-        parameter: "max_string_bytes",
-        effective_value: maximum,
-        unit: "bytes",
-        minimum: 1,
-        maximum: 1024 * 1024,
-        default_value: 65536,
-        applies_at: "next_call",
-      });
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createWindowsShortcutService());
+    const retainedBytes =
+      Buffer.byteLength(target, "latin1") +
+      (unicode ? Buffer.byteLength(target, "utf16le") : 0);
+    const admitted = await service.inspect({
+      path,
+      max_string_bytes: retainedBytes,
+    });
+    if (!admitted.ok) throw admitted.error;
+    expect(admitted.value.normalized_result).toMatchObject({
+      link_info: {
+        local_base_path: target,
+        local_base_path_unicode: unicode ? target : null,
+      },
+      coverage: { status: "complete" },
+    });
+    const maximum = retainedBytes - 1;
+    const limited = await service.inspect({
+      path,
+      max_string_bytes: maximum,
+    });
+    if (limited.ok) throw new Error("Expected retained-text capacity failure");
+    const projected = projectAnalysisError(limited.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      details: { resource: "capacity" },
+      remediation: {
+        action: expect.stringContaining(
+          "Pass a larger max_string_bytes on the next inspect_windows_shortcut call",
+        ),
+      },
+      retryable: false,
+    });
+    expect(projected.details?.reported_limits).toEqual({
+      boundary: "string_bytes",
+      maximum,
+    });
+    expect(projected.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_string_bytes",
+      effective_value: maximum,
+      unit: "bytes",
+      minimum: 1,
+      maximum: 1024 * 1024,
+      default_value: 65536,
+      applies_at: "next_call",
+    });
   },
 );
 

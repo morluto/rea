@@ -314,7 +314,7 @@ const runReferenceSourceImport = async (
     options.signal,
     "reference source",
   );
-  if (!result.ok) return err({ error: IMPORT_FAILURE, ...result.error });
+  if (!result.ok) return result;
   return outlineDepth === undefined
     ? result
     : ok(createHistoricalSourceSummary(result.value, outlineDepth));

@@ -379,6 +379,9 @@ export class HistoricalCaptureDecoder {
             runtime_attribution: "unknown" as const,
             limitations: [
               ...(adapter.limitations ?? []),
+              ...("limitations" in reply.value
+                ? (reply.value.limitations ?? [])
+                : []),
               "This is retained producer evidence, without live browser transaction IDs, scenario provenance, execution attribution or deployment authenticity. Recorded URLs are never fetched.",
               "Every record is decoded before selection; no partial success is returned on malformed input or a resource limit.",
               "Known authentication headers/cookies and explicitly marked literal values are excluded. Unknown extension names do not establish sensitivity.",
