@@ -3150,6 +3150,8 @@
 
 - Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
 
+- Reuse the most recent size ranking when it covers a requested page of retained artifact inventory.
+
 - Reuse observations from renamed or relocated copies when repeating a native function match. [#20754](https://github.com/morluto/rea/pull/20754). Thanks @sx4im and @Entrpi.
 
 - Identify the selected read-byte Evidence and show how to recover when native function matching cannot verify its address space. [#21209](https://github.com/morluto/rea/issues/21209).
