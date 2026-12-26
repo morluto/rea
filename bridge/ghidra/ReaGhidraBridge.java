@@ -6916,8 +6916,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
             : null;
     }
 
-    private String instructionRuleLimitation(String mnemonic) {
-        return xtensaRules == null ? null : ReaGhidraXtensaRules.limitation(xtensaRules, mnemonic);
+    private String instructionRuleLimitation(Instruction instruction, Set<String> observed) {
+        String mnemonic = instruction.getMnemonicString();
+        return xtensaRules != null && observed.add(mnemonic)
+            ? ReaGhidraXtensaRules.limitation(xtensaRules, mnemonic)
+            : null;
     }
 
     private final class FunctionBoundaryLimitations {
@@ -6977,8 +6980,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (checkXtensa) {
                 String loop = hardwareLoopLimitation(instruction);
                 if (loop != null && !retain(loop)) return;
-                String mnemonic = instruction.getMnemonicString();
-                String rule = observedRules.add(mnemonic) ? instructionRuleLimitation(mnemonic) : null;
+                String rule = instructionRuleLimitation(instruction, observedRules);
                 if (rule != null && !retain(rule)) return;
             }
             if (checkBorlandSeh) {

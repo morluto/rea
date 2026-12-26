@@ -611,7 +611,7 @@ const JAVA_GHIDRA_STUBS = String.raw`
     private String hardwareLoopLimitation(Instruction instruction) {
         throw new AssertionError("No Xtensa instructions in this probe");
     }
-    private String instructionRuleLimitation(String mnemonic) {
+    private String instructionRuleLimitation(Instruction instruction, Set<String> observed) {
         throw new AssertionError("No Xtensa instructions in this probe");
     }
     private TerminalCall terminalCall(Instruction instruction) {
