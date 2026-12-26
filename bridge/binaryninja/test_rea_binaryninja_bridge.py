@@ -332,7 +332,9 @@ OPEN = {
 class HelpersTest(unittest.TestCase):
     def test_merge_ranges_orders_and_joins_adjacent_ranges(self):
         self.assertEqual(
-            bridge.merge_ranges([(0x20, 0x30), (0x10, 0x20), (0x40, 0x50), (0x48, 0x4C), (5, 5)]),
+            bridge.ReplyBudget(1024).merge_ranges(
+                [(0x20, 0x30), (0x10, 0x20), (0x40, 0x50), (0x48, 0x4C), (5, 5)]
+            ),
             [(0x10, 0x30), (0x40, 0x50)],
         )
 
@@ -346,6 +348,104 @@ class HelpersTest(unittest.TestCase):
 
 
 class ReplyBudgetTest(unittest.TestCase):
+    def test_nested_collections_stop_before_consuming_the_whole_source(self):
+        class Rows:
+            fetched = 0
+
+            def __len__(self):
+                return 50000
+
+            def __iter__(self):
+                for index in range(len(self)):
+                    self.fetched += 1
+                    if self.fetched > 256:
+                        raise AssertionError("enumerated past the reply budget")
+                    address = 0x5000 + 2 * index
+                    if source == "functions":
+                        yield Function(address, "main", [(address, address + 1)])
+                    elif source == "symbols":
+                        symbol = Symbol("imported")
+                        symbol.address = address
+                        yield symbol
+                    elif source == "ranges":
+                        yield Range(address, address + 1)
+                    elif source == "sites":
+                        yield Site(address)
+                    elif source == "references":
+                        yield Block(address, address + 1)
+                    else:
+                        yield types.SimpleNamespace(
+                            target=types.SimpleNamespace(start=address)
+                        )
+
+        for source in ("functions", "symbols", "ranges", "sites", "references", "successors"):
+            with self.subTest(source=source):
+                view = FakeView()
+                main = view.get_function_at(0x1000)
+                rows = Rows()
+                params = {"procedure": "main"}
+                if source == "functions":
+                    view.functions = rows
+                elif source == "symbols":
+                    params = {"procedure": "imported", "facets": ["callers"]}
+                    view.get_symbols_by_name = lambda name: rows
+                elif source == "ranges":
+                    main.address_ranges = rows
+                elif source == "sites":
+                    params["facets"] = ["callees"]
+                    main.call_sites = rows
+                elif source == "references":
+                    params["facets"] = ["references"]
+                    main.basic_blocks = rows
+                    view.get_data_refs = lambda target: [0x4000]
+                else:
+                    params["facets"] = ["blocks"]
+                    main.basic_blocks[0].outgoing_edges = rows
+                _, frames, _ = run(
+                    [
+                        OPEN,
+                        {"op": "function", "id": 2, "params": params, "max_reply_bytes": 1024},
+                        {"op": "health", "id": 3},
+                        {"op": "close", "id": 4},
+                    ],
+                    lambda _: view,
+                )
+                self.assertEqual(frames[2]["error"]["code"], "reply_limit")
+                self.assertEqual(frames[2]["error"]["details"]["maximum_bytes"], 1024)
+                self.assertGreater(frames[2]["error"]["details"]["bytes_at_least"], 1024)
+                self.assertLess(rows.fetched, 256)
+                self.assertTrue(frames[3]["result"]["open"])
+                self.assertTrue(view.closed)
+
+    def test_compact_nested_results_fit_the_exact_wire_budget(self):
+        def compact_view(_):
+            view = FakeView()
+            main = view.get_function_at(0x1000)
+            main.address_ranges = [Range(i, i + 1) for i in reversed(range(0x1000, 0x2000))]
+            main.call_sites = [Site(0x1008)] * 1000
+            main.basic_blocks = [Block(0x1000, 0x2000, [0x2000] * 1000)]
+            return view
+
+        query = {
+            "op": "function",
+            "id": 2,
+            "params": {"procedure": "main", "facets": ["blocks", "callees"]},
+        }
+        _, frames, _ = run([OPEN, query], compact_view)
+        expected = frames[2]["result"]
+        self.assertEqual(
+            expected["procedure"]["body"]["ranges"], [{"start": "0x1000", "end": "0x1fff"}]
+        )
+        self.assertEqual(expected["callees"]["unresolved_sites"], ["0x1008"])
+        self.assertEqual(expected["basic_blocks"][0]["successors"], ["0x2000"])
+        size = len(json.dumps(frames[2], separators=(",", ":")))
+        _, frames, _ = run(
+            [OPEN, {**query, "max_reply_bytes": size - 1}, {**query, "max_reply_bytes": size}],
+            compact_view,
+        )
+        self.assertEqual(frames[2]["error"]["code"], "reply_limit")
+        self.assertEqual(frames[3]["result"], expected)
+
     def test_exact_ascii_json_size_and_envelope_expansion(self):
         for value in (
             [],

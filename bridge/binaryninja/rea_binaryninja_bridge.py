@@ -5,7 +5,9 @@ import os
 import re
 import sys
 import time
+from bisect import bisect_left
 from functools import cached_property
+from itertools import chain, islice
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -62,24 +64,12 @@ def parse_address(value: Any) -> int:
     return int(value, 16)
 
 
-def merge_ranges(ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
-    merged: List[Tuple[int, int]] = []
-    for start, end in sorted(ranges):
-        if end <= start:
-            continue
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return merged
-
-
 class ReplyBudget:
     def __init__(self, maximum: int):
         self.maximum = maximum
         self.remaining = maximum
 
-    def charge(self, size: int) -> None:
+    def check(self, size: int) -> None:
         if size > self.remaining:
             raise BridgeError(
                 "reply_limit",
@@ -89,7 +79,38 @@ class ReplyBudget:
                     "bytes_at_least": self.maximum - self.remaining + size,
                 },
             )
+
+    def charge(self, size: int) -> None:
+        self.check(size)
         self.remaining -= size
+
+    def address_map(self, entries: Iterable[Tuple[int, Any]]) -> Dict[int, Any]:
+        result = {}
+        size = 0
+        for address, value in entries:
+            if address not in result:
+                size += len(hex_address(address)) + 2
+                self.check(size)
+            result[address] = value
+        return result
+
+    def merge_ranges(self, ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
+        merged: List[Tuple[int, int]] = []
+        for start, end in ranges:
+            if end <= start:
+                continue
+            first = bisect_left(merged, (start,))
+            if first and merged[first - 1][1] >= start:
+                first -= 1
+            after = first
+            while after < len(merged) and merged[after][0] <= end:
+                start = min(start, merged[after][0])
+                end = max(end, merged[after][1])
+                after += 1
+            if first == after:
+                self.check((len(merged) + 1) * len('{"start":"0x0","end":"0x0"}'))
+            merged[first:after] = [(start, end)]
+        return merged
 
     def take(self, value: Any) -> None:
         if isinstance(value, str):
@@ -147,13 +168,14 @@ def send_reply(writer: ProtocolWriter, frame: Dict[str, Any], maximum: int) -> N
 
 
 class FunctionCallSites:
-    def __init__(self, view: Any, function: Any):
+    def __init__(self, view: Any, function: Any, budget: ReplyBudget):
         self.view = view
         self.function = function
+        self.budget = budget
 
     @cached_property
     def sites(self) -> Dict[int, Optional[Sequence[int]]]:
-        return dict.fromkeys(site.address for site in self.function.call_sites)
+        return self.budget.address_map((site.address, None) for site in self.function.call_sites)
 
     def targets(self, source: int) -> Sequence[int]:
         if source not in self.sites:
@@ -384,7 +406,8 @@ class Session:
         address, function = self._resolve(selector, allow_reference_target=wanted == {"callers"})
         if function is None:
             return self._reference_callers(address, selector)
-        result: Dict[str, Any] = {"procedure": self._identity(function)}
+        ranges = self._ranges(function)
+        result: Dict[str, Any] = {"procedure": self._identity(function, ranges)}
         self.budget.take(result["procedure"])
         if "pseudocode" in wanted:
             lines, header = self._pseudocode(function)
@@ -396,7 +419,7 @@ class Session:
             result["callers"] = self._callers(
                 (site.address, site.function) for site in function.caller_sites
             )
-        calls = FunctionCallSites(self.require_view(), function)
+        calls = FunctionCallSites(self.require_view(), function, self.budget)
         if "callees" in wanted:
             result["callees"] = self._callees(calls)
         if "blocks" in wanted:
@@ -406,7 +429,9 @@ class Session:
         if "comments" in wanted:
             result["comments"] = self._comments(function)
         if "references" in wanted or "strings_names" in wanted:
-            incoming, outgoing, owners = self._references(function, calls)
+            incoming, outgoing, owners = self._references(
+                function, calls, ranges, result["procedure"]
+            )
             if "references" in wanted:
                 result["reference_functions"] = owners
                 result["incoming_references"] = incoming
@@ -431,19 +456,24 @@ class Session:
                     {"procedure": selector, "address": hex_address(address)},
                 )
             return address, function
-        matches = {}
-        for function in view.functions:
-            symbol = function.symbol
-            names = {function.name}
-            if symbol is not None:
-                names.update({symbol.short_name, symbol.full_name, symbol.raw_name})
-            if selector in names:
-                matches[function.start] = function
-        if not matches and allow_reference_target:
-            for lookup in (view.get_symbols_by_name, view.get_symbols_by_raw_name):
-                for symbol in lookup(selector):
-                    if selector in (symbol.short_name, symbol.full_name, symbol.raw_name):
-                        matches[symbol.address] = view.get_function_at(symbol.address)
+
+        def candidates() -> Iterable[Tuple[int, Any]]:
+            found = False
+            for function in view.functions:
+                symbol = function.symbol
+                if selector == function.name or (
+                    symbol is not None
+                    and selector in (symbol.short_name, symbol.full_name, symbol.raw_name)
+                ):
+                    found = True
+                    yield function.start, function
+            if not found and allow_reference_target:
+                for lookup in (view.get_symbols_by_name, view.get_symbols_by_raw_name):
+                    for symbol in lookup(selector):
+                        if selector in (symbol.short_name, symbol.full_name, symbol.raw_name):
+                            yield symbol.address, view.get_function_at(symbol.address)
+
+        matches = self.budget.address_map(candidates())
         if len(matches) == 1:
             return next(iter(matches.items()))
         if not matches:
@@ -461,11 +491,17 @@ class Session:
             },
         )
 
-    def _identity(self, function: Any) -> Dict[str, Any]:
+    def _ranges(self, function: Any) -> List[Tuple[int, int]]:
+        return self.budget.merge_ranges((r.start, r.end) for r in function.address_ranges)
+
+    def _identity(
+        self, function: Any, ranges: Optional[List[Tuple[int, int]]] = None
+    ) -> Dict[str, Any]:
         symbol = function.symbol
-        ranges = merge_ranges((r.start, r.end) for r in function.address_ranges)
+        if ranges is None:
+            ranges = self._ranges(function)
         total = sum(end - start for start, end in ranges)
-        callee_addresses = list(function.callee_addresses) if function.is_thunk else []
+        callee_addresses = list(islice(function.callee_addresses, 2)) if function.is_thunk else []
         return {
             "address": hex_address(function.start),
             "name": function.name,
@@ -641,6 +677,11 @@ class Session:
     def _blocks(self, function: Any) -> List[Dict[str, Any]]:
         blocks = []
         for block in function.basic_blocks:
+            successors = self.budget.address_map(
+                (edge.target.start, None)
+                for edge in block.outgoing_edges
+                if edge.target is not None
+            )
             self.budget.append(
                 blocks,
                 {
@@ -648,14 +689,7 @@ class Session:
                     "end": hex_address(block.end - 1)
                     if block.end > block.start
                     else hex_address(block.start),
-                    "successors": sorted(
-                        {
-                            hex_address(edge.target.start)
-                            for edge in block.outgoing_edges
-                            if edge.target is not None
-                        },
-                        key=lambda a: int(a, 16),
-                    ),
+                    "successors": [hex_address(target) for target in sorted(successors)],
                 },
             )
         blocks.sort(key=lambda item: int(item["start"], 16))
@@ -688,10 +722,13 @@ class Session:
         return comments
 
     def _references(
-        self, function: Any, calls: FunctionCallSites
+        self,
+        function: Any,
+        calls: FunctionCallSites,
+        ranges: List[Tuple[int, int]],
+        procedure: Dict[str, Any],
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         view = self.require_view()
-        ranges = merge_ranges((r.start, r.end) for r in function.address_ranges)
 
         def inside(address: int) -> bool:
             return any(start <= address < end for start, end in ranges)
@@ -704,7 +741,7 @@ class Session:
         def owner_id(owner: Any) -> int:
             if owner not in indexes:
                 index = len(owners)
-                identity = self._identity(owner)
+                identity = procedure if owner is function else self._identity(owner)
                 before = self.budget.remaining
                 self.budget.append(owners, identity)
                 indexes[owner] = index
@@ -746,9 +783,8 @@ class Session:
         this_identity = owner_id(function)
 
         incoming = {}
-        targets = {function.start}
-        targets.update(block.start for block in function.basic_blocks)
-        for target in sorted(targets):
+        starts = (block.start for block in function.basic_blocks if block.start != function.start)
+        for target in chain((function.start,), starts):
             for reference in view.get_code_refs(target):
                 if inside(reference.address):
                     if (

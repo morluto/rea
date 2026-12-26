@@ -11,7 +11,10 @@ import {
   selectedProviderSettings,
   settingAffectsProbe,
 } from "./doctorRuntime.js";
-import { doctorHealthy } from "./application/DoctorScope.js";
+import {
+  doctorHealthy,
+  doctorProviderSummary,
+} from "./application/DoctorScope.js";
 import { DOCTOR_PROVIDER_IDS } from "./domain/doctorProviderIds.js";
 import { providerRegistrationEnvironment } from "./application/SetupRegistrationEnvironment.js";
 import { createTestTempDirectory } from "../tests/fixtures/temporaryDirectory.js";
@@ -609,8 +612,16 @@ test("checks the headless installation independently of an unresolved GUI regist
     });
     if (inspection === undefined)
       throw new Error("Expected an installation inspection");
+    const summary = doctorProviderSummary({
+      checks: [],
+      providerInspections: [inspection],
+    });
+    expect(summary.native_analysis.unknown_providers).toContain(
+      "binary-ninja-headless",
+    );
     expect(
       doctorHealthy([], {
+        summary,
         hopperAvailable: false,
         hopperConfigured: false,
         providerInspections: [inspection],

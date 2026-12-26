@@ -63,6 +63,45 @@ describe("Binary Ninja headless availability", () => {
     });
   });
 
+  it.each(["BINARY_NINJA_INSTALL_DIR", "REA_BINARY_NINJA_PYTHON"])(
+    "keeps a rejected %s isolated without probing a default installation",
+    async (setting) => {
+      const environment = {
+        [setting]: "relative",
+        REA_MCP_TOOL_FAMILIES: "pcap",
+      };
+      const parsed = config(environment);
+      expect(parsed.mcpToolFamilies).toEqual(["pcap"]);
+      const provider = new BinaryNinjaHeadlessProvider(parsed, environment, {
+        platform: "win32",
+        installationHost: {
+          platform: "win32",
+          probe: () => {
+            throw new Error("Unexpected installation probe");
+          },
+        },
+      });
+      expect(provider.inspectAvailability()).toMatchObject({
+        status: "unavailable",
+        code: "open_options_invalid",
+        remediation: expect.stringContaining(setting),
+        diagnostics: { requires_explicit_selection: true },
+      });
+      expect(await provider.resolveAnalysisProfile(peTarget)).toMatchObject({
+        ok: false,
+        error: { diagnostics: { availability_code: "open_options_invalid" } },
+      });
+      const client = provider.createClient(peTarget);
+      try {
+        expect(await client.execute("list_procedures", {})).toMatchObject({
+          ok: false,
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
   it("probes the Windows vendor default without reading PATH", () => {
     const installDir = win32.join(
       "C:\\Program Files",

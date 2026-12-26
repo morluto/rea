@@ -26,6 +26,7 @@ import {
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import type { BinaryNinjaHeadlessLauncher } from "./BinaryNinjaHeadlessBridgeProcess.js";
 import {
@@ -33,7 +34,6 @@ import {
   inspectBinaryNinjaHeadlessInstallation,
   systemBinaryNinjaHeadlessInstallationHost,
   type AvailableBinaryNinjaHeadlessInstallation,
-  type BinaryNinjaHeadlessInstallation,
   type BinaryNinjaHeadlessInstallationHost,
 } from "./BinaryNinjaHeadlessInstallation.js";
 import {
@@ -105,24 +105,17 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
   inspectAvailability(): ProviderAvailability {
     const installation = this.#inspectInstallation();
     const diagnostics = {
-      ...binaryNinjaHeadlessInstallationDiagnostics(
-        installation,
-        this.#platform,
-      ),
+      ...(installation.status === "available"
+        ? binaryNinjaHeadlessInstallationDiagnostics(
+            installation,
+            this.#platform,
+          )
+        : installation.diagnostics),
       requires_explicit_selection: this.requiresExplicitSelection,
     };
     return installation.status === "available"
       ? { status: "available", code: null, reason: null, diagnostics }
-      : {
-          status: "unavailable",
-          code: installation.code,
-          reason: installation.reason,
-          remediation:
-            installation.component === "python"
-              ? "Set REA_BINARY_NINJA_PYTHON to the absolute path of a compatible Python 3 interpreter you can execute."
-              : "Ask which locally licensed installation to use. Set BINARY_NINJA_INSTALL_DIR to its directory containing python/binaryninja. Free and Personal editions cannot run headless analysis.",
-          diagnostics,
-        };
+      : { ...installation, diagnostics };
   }
 
   inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {
@@ -192,10 +185,7 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
             userMessage: installation.reason,
             diagnostics: {
               availability_code: installation.code,
-              ...binaryNinjaHeadlessInstallationDiagnostics(
-                installation,
-                this.#platform,
-              ),
+              ...installation.diagnostics,
             },
           },
         ),
@@ -246,11 +236,33 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
     return this.#sessionClient(target, profile, installation, context);
   }
 
-  #inspectInstallation(): BinaryNinjaHeadlessInstallation {
-    return inspectBinaryNinjaHeadlessInstallation(
+  #inspectInstallation():
+    | AvailableBinaryNinjaHeadlessInstallation
+    | Extract<ProviderAvailability, { status: "unavailable" }> {
+    const refused = this.config.binaryNinjaHeadlessConfigurationFailure;
+    if (refused !== undefined)
+      return refusedLaunchSettings(
+        refused,
+        "Unsetting restores platform defaults where available.",
+      );
+    const installation = inspectBinaryNinjaHeadlessInstallation(
       this.config,
       this.#installationHost,
     );
+    if (installation.status === "available") return installation;
+    return {
+      status: "unavailable",
+      code: installation.code,
+      reason: installation.reason,
+      remediation:
+        installation.component === "python"
+          ? "Set REA_BINARY_NINJA_PYTHON to the absolute path of a compatible Python 3 interpreter you can execute."
+          : "Ask which locally licensed installation to use. Set BINARY_NINJA_INSTALL_DIR to its directory containing python/binaryninja. Free and Personal editions cannot run headless analysis.",
+      diagnostics: binaryNinjaHeadlessInstallationDiagnostics(
+        installation,
+        this.#platform,
+      ),
+    };
   }
 
   #sessionClient(

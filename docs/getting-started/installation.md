@@ -129,7 +129,7 @@ without changing it. You can also ask your agent to run the check.
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
 | One analysis engine                | `rea doctor --provider ghidra --json`                    |
-| Binary Ninja installation files    | `rea doctor --provider binary-ninja-headless --json`      |
+| Binary Ninja installation files    | `rea doctor --provider binary-ninja-headless --json`     |
 | One agent registration             | `rea doctor --client codex --json`                       |
 | Installed workflow instructions    | `rea doctor --skill --json`                              |
 | Agent and analysis engine together | `rea doctor --client qwen_code --provider ghidra --json` |
