@@ -191,6 +191,8 @@
 
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
 
+- Report a runtime string limit when Node cannot format a completed CLI result. Keep any saved Evidence reference and the original failure code and category.
+
 - Report a failed CLI output write when the output callback throws a value that cannot be inspected.
 - Finish semantic analysis of minified JavaScript with large groups of variables that alias each other, such as the pdf.js OpenJPEG fallback, instead of stopping at the member-mutation limit. [#2498](https://github.com/morluto/rea/issues/2498).
 
