@@ -57,7 +57,10 @@ import type {
   JavaScriptFindingContext as FindingContext,
   JavaScriptReferenceInput as ReferenceInput,
 } from "./javascriptStaticAnalysisState.js";
-import { VITE_OUTPUT_DEPENDENCY_PREFIX } from "./javascriptStaticAnalysisTypes.js";
+import {
+  VITE_OUTPUT_DEPENDENCY_PREFIX,
+  type RequireResolveSearchPaths,
+} from "./javascriptStaticAnalysisTypes.js";
 import {
   resolveSemanticBindingState,
   semanticBindingLookupAt,
@@ -78,6 +81,7 @@ import {
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
 import {
+  requireResolveSearchBase,
   semanticFactoryLoaderMemberAt,
   semanticRequireCallAt,
   semanticRequireLoaderAt,
@@ -134,6 +138,9 @@ export const inspectCall = (
       ...(requireCall.resolutionBasePath === undefined
         ? {}
         : { resolutionBasePath: requireCall.resolutionBasePath }),
+      ...(requireCall.resolutionSearchPaths === undefined
+        ? {}
+        : { resolutionSearchPaths: requireCall.resolutionSearchPaths }),
       ...(requireCall.loader === undefined
         ? {}
         : { loader: requireCall.loader }),
@@ -400,6 +407,7 @@ const requireCallSpecifier = (
   readonly specifier: string | undefined;
   readonly operation: "load" | "resolve";
   readonly resolutionBasePath?: string;
+  readonly resolutionSearchPaths?: RequireResolveSearchPaths;
   readonly loader?: "commonjs-loader" | "factory-loader" | "create-require";
   readonly loaderAuthority?: "candidate";
 } | null => {
@@ -424,12 +432,15 @@ const requireCallSpecifier = (
         : { loaderAuthority: "candidate" as const }),
     };
   }
+  const specifier = argumentValue(call.arguments?.[0]);
+  const searchBase = requireResolveSearchBase(call, bindings, node);
   return {
     operation: call.operation,
-    specifier: argumentValue(call.arguments?.[0]),
+    specifier,
     ...(call.sourceRelativePath === undefined
       ? {}
       : { resolutionBasePath: call.sourceRelativePath }),
+    ...(searchBase === "loader" ? {} : { resolutionSearchPaths: searchBase }),
     ...(call.loader === "commonjs-loader" ||
     call.loader === "factory-loader" ||
     call.loader === "create-require"
@@ -453,6 +464,9 @@ export const finishModuleRequireCalls = (
         ...(call.resolutionBasePath === undefined
           ? {}
           : { resolutionBasePath: call.resolutionBasePath }),
+        ...(call.resolutionSearchPaths === undefined
+          ? {}
+          : { resolutionSearchPaths: call.resolutionSearchPaths }),
         ...(call.loader === undefined ? {} : { loader: call.loader }),
         ...(call.loaderAuthority === undefined
           ? {}
@@ -1322,6 +1336,9 @@ export const addReference = (
       ...(input.resolutionBasePath === undefined
         ? {}
         : { resolution_base_path: input.resolutionBasePath }),
+      ...(input.resolutionSearchPaths === undefined
+        ? {}
+        : { resolution_search_paths: input.resolutionSearchPaths }),
       ...(input.loader === undefined ? {} : { loader: input.loader }),
       ...(input.loaderAuthority === undefined
         ? {}

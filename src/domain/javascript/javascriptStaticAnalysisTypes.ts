@@ -26,6 +26,11 @@ export interface JavaScriptSourceRange {
   readonly end: JavaScriptSourcePoint;
 }
 
+export type RequireResolveSearchPaths =
+  | "source-file"
+  | "package-scope"
+  | "unknown";
+
 interface JavaScriptStaticReferenceState {
   readonly operation: "load" | "resolve";
   readonly kind:
@@ -38,6 +43,7 @@ interface JavaScriptStaticReferenceState {
   readonly module_key: string | null;
   readonly module_runtime?: string;
   readonly resolution_base_path?: string;
+  readonly resolution_search_paths?: RequireResolveSearchPaths;
   readonly loader?: "commonjs-loader" | "factory-loader" | "create-require";
   readonly loader_authority?: "candidate";
   readonly path_base?: "source-directory";

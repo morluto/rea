@@ -3077,6 +3077,8 @@
 
 - Track CommonJS module-wrapper exposure through getter reads and external property stores while preserving local member-write precision. [#15021](https://github.com/morluto/rea/pull/15021). Thanks @cyanseek.
 
+- Keep JavaScript application lookups unresolved when explicit require.resolve paths leave the target unknown. Preserve imports and self-exports in the loader’s package. [#10266](https://github.com/morluto/rea/pull/10266). Thanks @wunianze666-netizen.
+
 - Release interruption waiters after each completed or rejected filesystem step. [#19490](https://github.com/morluto/rea/pull/19490). Thanks @ShuaixinHuang01.
 
 - Keep all equally shallow launch candidates when inspecting releases with many executables. [#19780](https://github.com/morluto/rea/pull/19780). Thanks @ShuaixinHuang01.
