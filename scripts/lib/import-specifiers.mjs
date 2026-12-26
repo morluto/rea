@@ -66,7 +66,7 @@ const readModuleSpecifiers = (source, includeVerifierSources) => {
   const imports = [];
   const verifierSources = [];
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
-  traverseFast(tree, (node) => {
+  const visit = (node) => {
     const specifier = importSpecifier(node);
     if (specifier !== undefined) {
       imports.push({
@@ -90,7 +90,12 @@ const readModuleSpecifiers = (source, includeVerifierSources) => {
         specifier: sourceSpecifier,
         line: node.loc?.start.line ?? 1,
       });
-  });
+  };
+  for (const statement of tree.program.body) {
+    const { start, end } = statement.declaration ?? statement;
+    if (/import|export|\\u/u.test(source.slice(start, end)))
+      traverseFast(statement, visit);
+  }
   return { imports, verifierSources };
 };
 
