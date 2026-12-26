@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Report the saved snapshot path when a batch is cancelled after publication.
+- Omit SWF embedded AMF0 date values whose reserved timezone field is nonzero. The packet is reported as unavailable rather than exposing a date whose reserved bytes were never validated.
 
 - Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
