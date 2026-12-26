@@ -31,6 +31,7 @@ const CHUNK_OVERLAYABLE_POLICY = 0x0205;
 const CHUNK_STAGED_ALIAS = 0x0206;
 
 const ENTRY_COMPLEX = 0x0001;
+const ENTRY_COMPACT = 0x0008;
 const SPEC_PUBLIC = 0x40000000;
 const NO_ENTRY = 0xffffffff;
 
@@ -42,7 +43,6 @@ const TYPE_HEADER_MIN_BYTES = 24;
 
 const TYPE_FLAG_SPARSE = 0x01;
 const TYPE_FLAG_OFFSET16 = 0x02;
-const TYPE_FLAG_COMPACT = 0x08;
 
 const ARSC_MAX_FILE_BYTES = 64 * 1024 * 1024;
 const ARSC_MAX_PACKAGES = 256;
@@ -437,14 +437,9 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
         );
       const sparse = (flags & TYPE_FLAG_SPARSE) !== 0;
       const offset16 = (flags & TYPE_FLAG_OFFSET16) !== 0;
-      const compact = (flags & TYPE_FLAG_COMPACT) !== 0;
       if (sparse && offset16)
         return formatFailure(
           `type ${typeId} combines the sparse and offset16 layouts`,
-        );
-      if (sparse && compact)
-        return formatFailure(
-          `type ${typeId} combines the sparse and compact layouts`,
         );
       if (entriesStart < header.headerSize || entriesStart > header.size)
         return formatFailure(
@@ -491,8 +486,12 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
       const slotAt = (i: number): { index: number; rel: number } => {
         const at = base + header.headerSize + i * slotBytes;
         if (sparse) {
-          const slot = reader.u32(at);
-          return { index: slot >>> 16, rel: (slot & 0xffff) * 4 };
+          const index = reader.u16(at);
+          const offset = reader.u16(at + 2);
+          return {
+            index,
+            rel: offset === 0xffff ? NO_ENTRY : offset * 4,
+          };
         }
         if (offset16) {
           const slot = reader.u16(at);
@@ -507,13 +506,18 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
         const { index, rel } = slotAt(i);
         if (rel === NO_ENTRY) continue;
         const entryBase = entriesBase + rel;
-        if (compact) {
-          if (rel + 8 > header.size - entriesStart)
+        if (rel + 8 > header.size - entriesStart)
+          return formatFailure(
+            `entry ${index} of type ${typeId} lies outside the entry block`,
+          );
+        const entryFlags = reader.u16(entryBase + 2);
+        if ((entryFlags & ENTRY_COMPACT) !== 0) {
+          if ((entryFlags & ENTRY_COMPLEX) !== 0)
             return formatFailure(
-              `compact entry ${index} of type ${typeId} lies outside the entry block`,
+              `entry ${index} of type ${typeId} combines compact and complex flags`,
             );
           const keyIndex = reader.u16(entryBase);
-          const valueType = reader.bytes[entryBase + 3]!;
+          const valueType = entryFlags >>> 8;
           const valueData = reader.u32(entryBase + 4);
           const name = keyStrings.get(keyIndex);
           if (name === undefined || name === null)
@@ -556,16 +560,11 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           if (inner !== undefined) return inner;
           continue;
         }
-        if (rel + 8 > header.size - entriesStart)
-          return formatFailure(
-            `entry ${index} of type ${typeId} lies outside the entry block`,
-          );
         const entrySize = reader.u16(entryBase);
         if (entryBase + entrySize > base + header.size)
           return formatFailure(
             `entry ${index} of type ${typeId} extends past the chunk end`,
           );
-        const entryFlags = reader.u16(entryBase + 2);
         const keyIndex = reader.u32(entryBase + 4);
         if (entrySize < RES_VALUE_BYTES)
           return formatFailure(

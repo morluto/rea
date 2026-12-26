@@ -296,16 +296,18 @@ describe("arsc entry layouts", () => {
           name: "string",
           layout: "sparse",
           entries: [
-            { name: "app_name", typed: [0x03, 0] },
-            { name: "theme", typed: [0x01, 0x7f0d0001] },
+            { index: 2, name: "app_name", typed: [0x03, 0] },
+            { index: 7, name: "theme", typed: [0x01, 0x7f0d0001] },
           ],
         },
       ],
     });
     await withReader(bytes, async (reader) => {
       const xml = await xmlOf(reader);
-      expect(xml).toContain('name="app_name" value="Fanqie Novel"');
-      expect(xml).toContain('id="0x7f010001" name="theme"');
+      expect(xml).toContain(
+        'id="0x7f010002" name="app_name" value="Fanqie Novel"',
+      );
+      expect(xml).toContain('id="0x7f010007" name="theme" value="@0x7f0d0001"');
     });
   });
 
@@ -351,6 +353,66 @@ describe("arsc entry layouts", () => {
     });
   });
 
+  it("decodes sparse and offset16 types mixing compact simple entries and full bags", async () => {
+    const bytes = buildArsc({
+      values: ARSC_BASIC_VALUES,
+      types: [
+        {
+          name: "string",
+          layout: "sparse",
+          entries: [
+            { index: 3, name: "app_name", compact: true, typed: [0x03, 0] },
+            {
+              index: 9,
+              name: "gravityBag",
+              parent: 0x7f010001,
+              items: [[0x01010000, 0x10, 0x11]],
+            },
+          ],
+        },
+        {
+          name: "attr",
+          layout: "offset16",
+          entries: [
+            { name: "versionCode", compact: true, typed: [0x10, 7] },
+            { name: "theme", typed: [0x01, 0x7f0d0001] },
+          ],
+        },
+      ],
+    });
+    await withReader(bytes, async (reader) => {
+      const xml = await xmlOf(reader);
+      expect(xml).toContain(
+        'id="0x7f010003" name="app_name" value="Fanqie Novel"',
+      );
+      expect(xml).toContain(
+        'id="0x7f010009" name="gravityBag" parent="0x7f010001"',
+      );
+      expect(xml).toContain('id="0x7f020000" name="versionCode" value="7"');
+      expect(xml).toContain('id="0x7f020001" name="theme" value="@0x7f0d0001"');
+    });
+  });
+
+  it("rejects an entry combining compact and complex flags", async () => {
+    const bytes = buildArsc({
+      values: ARSC_BASIC_VALUES,
+      types: [
+        {
+          name: "string",
+          layout: "compact",
+          entries: [{ name: "app_name", typed: [0x03, 0] }],
+        },
+      ],
+    });
+    const type = bytes.indexOf(Buffer.from([0x01, 0x02, 0x30, 0x00]));
+    expect(type).toBeGreaterThan(0);
+    const entriesStart = bytes.readUInt32LE(type + 16);
+    bytes.writeUInt8(0x09, type + entriesStart + 2);
+    await withReader(bytes, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+    });
+  });
+
   it("rejects conflicting sparse+offset16 layout flags", async () => {
     const bytes = buildArsc({
       types: ARSC_BASIC_TYPES,
@@ -372,7 +434,6 @@ describe("arsc entry layouts", () => {
     });
     const type = bytes.indexOf(Buffer.from([0x01, 0x02, 0x30, 0x00]));
     expect(type).toBeGreaterThan(0);
-    const headerSize = bytes.readUInt16LE(type + 2);
     const entriesStart = bytes.readUInt32LE(type + 16);
     const entryBase = type + entriesStart;
     bytes.writeUInt16LE(4, entryBase + 8);

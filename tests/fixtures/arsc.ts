@@ -11,6 +11,8 @@ const u32 = (value: number): Buffer => {
 
 export interface ArscEntry {
   readonly name: string;
+  readonly index?: number;
+  readonly compact?: boolean;
   readonly typed?: readonly [number, number];
   readonly items?: readonly (readonly [number, number, number])[];
   readonly parent?: number;
@@ -113,11 +115,15 @@ export const buildArsc = (options: ArscOptions = {}): Buffer => {
   const inner: Buffer[] = [];
   for (const t of types) {
     const typeId = (typeIndex.get(t.name) ?? 0) + 1;
+    const specCount = Math.max(
+      t.entries.length,
+      ...t.entries.map((entry, idx) => (entry.index ?? idx) + 1),
+    );
     const specBody = Buffer.concat([
       Buffer.from([typeId, 0]),
       u16(0),
-      u32(t.entries.length),
-      ...t.entries.map((_, i) => u32(t.public?.[i] ?? 0)),
+      u32(specCount),
+      ...Array.from({ length: specCount }, (_, i) => u32(t.public?.[i] ?? 0)),
     ]);
     inner.push(
       Buffer.concat([u16(0x0202), u16(16), u32(8 + specBody.length), specBody]),
@@ -126,13 +132,7 @@ export const buildArsc = (options: ArscOptions = {}): Buffer => {
     const cfg = configBytes(t.config);
     const typeHeaderSize = 20 + cfg.length;
     const typeFlags =
-      t.layout === "sparse"
-        ? 1
-        : t.layout === "offset16"
-          ? 2
-          : t.layout === "compact"
-            ? 8
-            : 0;
+      t.layout === "sparse" ? 1 : t.layout === "offset16" ? 2 : 0;
     const slotBytes = t.layout === "offset16" ? 2 : 4;
     const entriesStart = typeHeaderSize + t.entries.length * slotBytes;
     let entryCursor = 0;
@@ -140,16 +140,17 @@ export const buildArsc = (options: ArscOptions = {}): Buffer => {
     const entryBytes: Buffer[] = [];
     for (let i = 0; i < t.entries.length; i++) {
       const e = t.entries[i]!;
+      const entryIndex = e.index ?? i;
       if (t.layout === "sparse")
-        offsets.push(u32((i << 16) | (entryCursor >>> 2)));
+        offsets.push(Buffer.concat([u16(entryIndex), u16(entryCursor >>> 2)]));
       else if (t.layout === "offset16") offsets.push(u16(entryCursor >>> 2));
       else offsets.push(u32(entryCursor));
       const key = keyIndex.get(e.name) ?? 0;
-      if (t.layout === "compact") {
+      if ((e.compact ?? t.layout === "compact") && !e.items) {
         const [dtype, data] = e.typed ?? [0x10, 0];
         const blob = Buffer.concat([
           u16(key),
-          Buffer.from([0, dtype]),
+          Buffer.from([0x08, dtype]),
           u32(data >>> 0),
         ]);
         entryBytes.push(blob);
