@@ -343,6 +343,11 @@ const readAttribute = (
     return malformed("Attribute name is outside its declared extent");
   const nameEnd = nameBytes === 0 ? headerBytes : nameOffset + nameBytes;
   const flags = reader.u16(12);
+  const reservedFlags = flags & ~(0x0001 | 0x4000 | 0x8000) & 0xffff;
+  if (reservedFlags !== 0)
+    return malformed(
+      `NTFS attribute flags 0x${flags.toString(16).padStart(4, "0")} set reserved bits`,
+    );
   const common = detail
     ? {
         fileOffset,

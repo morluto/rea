@@ -272,3 +272,19 @@ it.each([48, 49, 60, 71, 72])(
     expect(detail.attributeCoverage).toBe(summary.attributeCoverage);
   },
 );
+
+it.each([0x0002, 0x3ffe, 0xc003])(
+  "reports reserved NTFS attribute flag bits 0x%x as malformed",
+  (rawFlags) => {
+    const attribute = residentMftAttribute(0x80, 0, Buffer.from("data"));
+    attribute.writeUInt16LE(rawFlags, 12);
+    expect(scan(attribute)).toMatchObject({
+      attributeCoverage: "incomplete",
+      attributeIssue: {
+        kind: "malformed",
+        message: `NTFS attribute flags 0x${rawFlags.toString(16).padStart(4, "0")} set reserved bits`,
+      },
+      attributes: [],
+    });
+  },
+);
