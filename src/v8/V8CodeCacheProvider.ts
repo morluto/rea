@@ -4,17 +4,14 @@ import {
 } from "../domain/parseFailureAnalysisError.js";
 import {
   ArtifactResourceScope,
-  ArtifactReaderFailure,
   withStableArtifactHandle,
   closeArtifactScope,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../ports/v8CodeCache/V8CodeCachePort.js";
-import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
   MAX_INSPECT_V8_CODE_CACHE_MIN_STRING_BYTES,
-  MAX_INSPECT_V8_CODE_CACHE_STRINGS,
   v8CodeCacheBudgetLimit,
   type InspectV8CodeCacheInput,
   type V8CodeCache,
@@ -80,27 +77,12 @@ export class V8CodeCacheProvider implements V8CodeCachePort {
   }
 }
 
-const fileSizeBudgetLimit = (
-  effectiveValue: number,
-  observedBytes: bigint | undefined,
-): AnalysisParameterLimit => ({
-  ...v8CodeCacheBudgetLimit("max_file_bytes", effectiveValue),
-  ...(observedBytes === undefined ||
-  observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
-    ? {}
-    : { required_value: Number(observedBytes) }),
-});
-
 const v8CodeCacheFailure = (
   cause: unknown,
   input: InspectV8CodeCacheInput,
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: V8CodeCache | undefined,
 ) => {
-  const reportedLimits = {
-    max_file_bytes: input.max_file_bytes,
-    max_strings: input.max_strings,
-  };
   return projectOfflineArtifactFailure(
     cause,
     {
@@ -109,7 +91,15 @@ const v8CodeCacheFailure = (
       path: input.path,
       description: "V8 code cache",
       fallbackMessage: "V8 code cache inspection failed.",
-      recognise: (failure, origin) => {
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          v8CodeCacheBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
+        ),
+      recognise: (failure) => {
         if (
           isParseLimit(failure, V8_CODE_CACHE_FORMAT) &&
           failure.failure.limit.name === "max_strings"
@@ -125,27 +115,6 @@ const v8CodeCacheFailure = (
               ? { related: { parameters: ["min_string_bytes"] } }
               : {}),
           });
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            failure.boundary ?? "memory",
-            failure.message,
-            reportedLimits,
-            failure.boundary === "file-size"
-              ? {
-                  cause: failure,
-                  retryable: false,
-                  limit: fileSizeBudgetLimit(
-                    input.max_file_bytes,
-                    failure.observedBytes,
-                  ),
-                }
-              : { cause: failure },
-          );
         return undefined;
       },
     },

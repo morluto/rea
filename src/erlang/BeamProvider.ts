@@ -1,13 +1,12 @@
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "./ErlangBeamProviderIdentity.js";
 import {
   closeArtifactScope,
-  ArtifactReaderFailure,
   withStableArtifactHandle,
   ArtifactResourceScope,
 } from "../resources/index.js";
 import type { BeamPort } from "../ports/erlang/BeamPort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
   erlangBeamBudgetLimit,
   type ErlangBeam,
@@ -97,7 +96,15 @@ const beamFailure = (
       path: input.path,
       description: "BEAM file",
       fallbackMessage: "BEAM inspection failed.",
-      recognise: (failure, origin) => {
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          erlangBeamBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
+        ),
+      recognise: (failure) => {
         if (origin === "owned-or-classified" && isParseLimit(failure, "beam")) {
           const { limit } = failure.failure;
           const parameter = BEAM_COUNT_BUDGETS.find(
@@ -119,27 +126,6 @@ const beamFailure = (
                 }),
           });
         }
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            failure.boundary ?? "memory",
-            failure.message,
-            reportedLimits,
-            failure.boundary === "file-size"
-              ? {
-                  cause: failure,
-                  retryable: false,
-                  limit: erlangBeamBudgetLimit(
-                    "max_file_bytes",
-                    input.max_file_bytes,
-                  ),
-                }
-              : { cause: failure },
-          );
         return undefined;
       },
     },
