@@ -62,6 +62,12 @@ import {
 } from "./GhidraDolProfile.js";
 
 import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isPsxExecutableTarget } from "../domain/binaryTargetTypes.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
+import {
+  GHIDRA_PSX_LANGUAGE,
+  ghidraPsxLoadCommitment,
+} from "./GhidraPsxProfile.js";
 import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraPspExtension } from "./GhidraPspExtension.js";
 import {
@@ -82,10 +88,12 @@ const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
-  ghidraMipsLanguageOverride(target) ??
-  ghidraArmLanguageOverride(target) ??
-  ghidraRiscvLanguageOverride(target) ??
-  ghidraPowerPcLanguage(target);
+  isPsxExecutableTarget(target)
+    ? GHIDRA_PSX_LANGUAGE
+    : (ghidraMipsLanguageOverride(target) ??
+      ghidraArmLanguageOverride(target) ??
+      ghidraRiscvLanguageOverride(target) ??
+      ghidraPowerPcLanguage(target));
 
 /** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
@@ -118,7 +126,10 @@ const languageOverrideConflict = (
   });
 
 const binaryLoaderPolicy = (
-  target: Extract<BinaryTarget, { format: "raw-binary" | "gamecube-dol" }>,
+  target: Extract<
+    BinaryTarget,
+    { kind: "executable"; format: "raw-binary" | "gamecube-dol" | "psx-exe" }
+  >,
   installation: GhidraInstallationInspection,
 ): Readonly<Record<string, JsonValue>> => ({
   target_kind: target.kind,
@@ -198,6 +209,37 @@ export const resolveGhidraAnalysisProfile = async (
     );
   };
   const analyzerParameters = ghidraAnalyzerParameters(analysis);
+  if (target.format === "psx-exe") {
+    if (installation.platform === "win32")
+      return err(
+        unsupportedTarget(
+          "resolve_analysis_profile",
+          target.path,
+          target.format,
+          "PS-X EXE analysis is outside the Windows Ghidra P0 target set.",
+        ),
+      );
+    if (languageOverride !== undefined)
+      return err(
+        languageOverrideConflict(
+          languageOverride,
+          "The PS-X EXE profile does not accept processor or compiler specification overrides.",
+        ),
+      );
+    return ok({
+      profile: createProfile({
+        ...binaryLoaderPolicy(target, installation),
+        loader: "BinaryLoader",
+        language_id: GHIDRA_PSX_LANGUAGE.languageId,
+        compiler_spec_id: GHIDRA_PSX_LANGUAGE.compilerSpecId,
+        language_selection: "provider-pinned",
+        entry_point: hex(target.psx.entryPoint),
+        psx_exe: ghidraPsxLoadCommitment(target.psx),
+        mips_support_lane: "psx-exe-r3000a-static-v1",
+        ...analyzerParameters,
+      }),
+    });
+  }
   if (target.format === "gamecube-dol") {
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
     if (reason !== null && languageOverride !== undefined)

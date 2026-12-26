@@ -70,7 +70,9 @@ const installedMipsConfig = async (languageId = "MIPS:LE:32:16e") => {
   return installed.value;
 };
 
-const target = (change: Partial<MipsElfMetadata> = {}): BinaryTarget => ({
+const target = (
+  change: Partial<MipsElfMetadata> = {},
+): Extract<BinaryTarget, { format: "elf"; architecture: "mips" }> => ({
   path: "/fixture.elf",
   sha256: "a".repeat(64),
   kind: "executable",
@@ -710,7 +712,12 @@ describe("repeatable MIPS analysis", () => {
     },
   );
 
-  const x86 = { ...target(), architecture: "x86" } as BinaryTarget;
+  const { mips: _mips, ...elf } = target();
+  const x86: BinaryTarget = {
+    ...elf,
+    architecture: "x86",
+    availableArchitectures: ["x86"],
+  };
   it.each([
     ["detected MIPS", target(), "auto-from-header", "linux", 1],
     ["PSP", target(), "Allegrex:LE:32:default", "linux", 1],

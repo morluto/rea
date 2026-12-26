@@ -1,4 +1,5 @@
 import type { AnalysisDatabaseEngine } from "./analysisDatabase.js";
+import type { PsxExeLoad } from "./psxExeAdmission.js";
 import type { DolHeader } from "./gamecubeDol.js";
 import type {
   ArchitectureVariant,
@@ -339,7 +340,23 @@ export interface MachODebugCompanion {
   readonly uuid: string;
 }
 
+export type PsxExecutableTarget = BinaryTargetIdentity & {
+  readonly kind: "executable";
+  readonly format: "psx-exe";
+  readonly architecture: "mips";
+  readonly availableArchitectures: readonly ["mips"];
+  readonly psx: PsxExeLoad;
+  readonly executableRole?: never;
+  readonly managed?: never;
+};
+
+export const isPsxExecutableTarget = (
+  target: BinaryTarget,
+): target is PsxExecutableTarget =>
+  target.kind === "executable" && target.format === "psx-exe";
+
 export type BinaryTarget =
+  | PsxExecutableTarget
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
   | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
   | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })

@@ -13,6 +13,11 @@ import {
 } from "./GhidraFileArtifacts.js";
 import { copyExistingGhidraProject } from "./GhidraProjectSnapshot.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
+import type { PsxExeLoad } from "../domain/psxExeAdmission.js";
+import {
+  GHIDRA_PSX_LANGUAGE,
+  ghidraPsxScriptArguments,
+} from "./GhidraPsxProfile.js";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 import {
   snapshotGhidraAnalysisSeeds,
@@ -273,6 +278,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly psx?: PsxExeLoad;
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -525,6 +531,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         return err(cancelledBy("open_binary", options.signal));
       const headlessArguments = ghidraHeadlessArguments({
         platform,
+        ...(this.options.psx === undefined ? {} : { psx: this.options.psx }),
         ...(psp === undefined ? {} : { psp: true as const }),
         ...(this.options.mipsSoftFloat === undefined
           ? {}
@@ -954,6 +961,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly psx?: PsxExeLoad;
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -1045,7 +1053,25 @@ export const ghidraHeadlessArguments = (
   const rawBinary = options.rawBinary;
   const existing = options.existingProject;
   const gamecubeDol = options.gamecubeDol;
+  const psx = options.psx;
   validateExistingProjectOptions(options);
+  if (
+    psx !== undefined &&
+    (existing !== undefined ||
+      options.packedProgramPath !== undefined ||
+      gamecubeDol !== undefined ||
+      options.psp === true ||
+      options.dosMz === true ||
+      options.dosCom !== undefined ||
+      rawBinary !== undefined ||
+      override !== undefined ||
+      options.mipsSoftFloat === true ||
+      options.xtensaCall0 === true ||
+      options.riscvCallingConvention !== undefined ||
+      options.riscvLoadPreparation !== undefined ||
+      options.elfImageBase !== undefined)
+  )
+    throw new GhidraAdmissionError("psx_exe_combined");
   if (
     gamecubeDol !== undefined &&
     (options.psp === true ||
@@ -1134,6 +1160,8 @@ export const ghidraHeadlessArguments = (
     !/^[0-9a-f]{1,8}$/u.test(options.elfImageBase)
   )
     throw new GhidraAdmissionError("elf_image_base_format");
+  const preparedBinaryLanguage =
+    psx === undefined ? gamecubeDol : GHIDRA_PSX_LANGUAGE;
   return [
     options.projectRoot,
     existing?.projectName ?? "rea-project",
@@ -1141,17 +1169,17 @@ export const ghidraHeadlessArguments = (
       ? [
           "-import",
           options.packedProgramPath ?? options.targetPath,
-          ...(gamecubeDol !== undefined
+          ...(preparedBinaryLanguage !== undefined
             ? [
                 "-loader",
                 "BinaryLoader",
                 "-loader-baseAddr",
                 "0x0",
                 "-processor",
-                gamecubeDol.languageId,
-                ...(gamecubeDol.compilerSpecId === undefined
+                preparedBinaryLanguage.languageId,
+                ...(preparedBinaryLanguage.compilerSpecId === undefined
                   ? []
-                  : ["-cspec", gamecubeDol.compilerSpecId]),
+                  : ["-cspec", preparedBinaryLanguage.compilerSpecId]),
               ]
             : options.dosMz === true
               ? [
@@ -1255,6 +1283,13 @@ export const ghidraHeadlessArguments = (
           "-preScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.prepareDol),
           gamecubeDol.sectionFilePath,
+        ]),
+    ...(psx === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.preparePsx),
+          ...ghidraPsxScriptArguments(psx),
         ]),
     ...(options.riscvLoadPreparation === undefined
       ? []

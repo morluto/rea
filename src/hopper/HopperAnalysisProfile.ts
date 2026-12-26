@@ -287,6 +287,7 @@ export const hopperLoaderArgsForTarget = (
     case "dos-mz":
     case "dos-com":
     case "gamecube-dol":
+    case "psx-exe":
       return err(
         new ProviderAdapterError("hopper", "resolve_analysis_profile"),
       );

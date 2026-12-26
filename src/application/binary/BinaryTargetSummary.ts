@@ -3,6 +3,8 @@ import type {
   RawBinaryLoad,
 } from "../../domain/binaryTargetTypes.js";
 
+import { isPsxExecutableTarget } from "../../domain/binaryTargetTypes.js";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
 import {
   isLegacyRawLoad,
@@ -28,7 +30,9 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
       ? rawLoadSummary(target.rawLoad)
       : target.format === "gamecube-dol"
         ? { entry_point: target.entryPoint }
-        : {}),
+        : isPsxExecutableTarget(target)
+          ? { entry_point: hex(target.psx.entryPoint) }
+          : {}),
     ...(target.format !== "mach-o" && target.format !== "mach-o-universal"
       ? {}
       : target.debugCompanion === undefined

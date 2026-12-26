@@ -202,6 +202,9 @@ import {
   ghidraRawBinaryLimitations,
   GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
 } from "./GhidraRawBinaryLanguage.js";
+import { isPsxExecutableTarget } from "../domain/binaryTargetTypes.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
+import { ghidraPsxLoadCommitment } from "./GhidraPsxProfile.js";
 import { ghidraDolLanguage, ghidraDolSectionFile } from "./GhidraDolProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -378,6 +381,23 @@ export const createGhidraProviderClient = (input: {
   const prerequisites = ghidraClientPrerequisites(profile, installation);
   if (!prerequisites.ok) return prerequisites;
   const committedProfile = prerequisites.value.profile;
+  const psx = isPsxExecutableTarget(target) ? target.psx : undefined;
+  if (
+    psx !== undefined &&
+    (committedProfile.parameters.loader !== "BinaryLoader" ||
+      committedProfile.parameters.import_mode !==
+        "ephemeral-source-immutable" ||
+      !isDeepStrictEqual(
+        committedProfile.parameters.psx_exe,
+        ghidraPsxLoadCommitment(psx),
+      ))
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "Resolve the admitted PS-X EXE mappings and entry in the current Ghidra profile before opening the session.",
+      ),
+    );
   const comImport =
     target.format === "dos-com"
       ? ghidraProfileComImport(committedProfile.parameters)
@@ -742,6 +762,11 @@ export const createGhidraProviderClient = (input: {
           "Static DOS analysis does not emulate BIOS, DOS interrupts, device ports, or self-modifying unpacking code. Packed targets require a separately identified unpacked artifact for original-program analysis; appended overlays are not the initialized load module.",
         ]
       : []),
+    ...(psx === undefined
+      ? []
+      : [
+          "PS-X EXE inspection maps the declared payload and BSS with generic little-endian MIPS. R3000A load-delay behavior, GTE/COP2, BIOS, and runtime overlays are outside this static profile.",
+        ]),
     ...(target.format === "gamecube-dol"
       ? [
           "GameCube DOL analysis maps the header's text and data sections at their load addresses; file bytes outside those sections (the 256-byte header and any padding) are not mapped.",
@@ -752,7 +777,7 @@ export const createGhidraProviderClient = (input: {
     ...(target.format === "raw-binary" && rawLanguage !== undefined
       ? ghidraRawBinaryLimitations(target.rawLoad, rawLanguage)
       : []),
-    ...(target.architecture === "mips"
+    ...(target.format === "elf" && target.architecture === "mips"
       ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
       : []),
     ...(target.format === "elf" &&
@@ -899,6 +924,7 @@ export const createGhidraProviderClient = (input: {
         : { riscvCallingConvention }),
       ...(riscvLoadPreparation === undefined ? {} : { riscvLoadPreparation }),
       ...(target.format === "dos-mz" ? { dosMz: true } : {}),
+      ...(psx === undefined ? {} : { psx }),
       ...(comSelection === undefined
         ? {}
         : { dosCom: { loader: comSelection.loader } }),
@@ -929,7 +955,7 @@ export const createGhidraProviderClient = (input: {
               sectionFile: ghidraDolSectionFile(target.dol),
             },
           }
-        : importLanguage === undefined
+        : importLanguage === undefined || psx !== undefined
           ? {}
           : { languageOverride: importLanguage }),
       ...(config.ghidraDisabledAnalyzers === undefined
@@ -984,7 +1010,9 @@ export const createGhidraProviderClient = (input: {
         }
       : {}),
     ...(elfImageBase === undefined
-      ? {}
+      ? psx === undefined
+        ? {}
+        : { expectedImageBase: hex(psx.text.address) }
       : { expectedImageBase: `0x${elfImageBase}` }),
     ...(analysisThreads === undefined
       ? {}

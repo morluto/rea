@@ -453,6 +453,21 @@ const formatProbes = (
           ),
         ]
       : [];
+  if (format === "psx-exe") {
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
+    return rootMeta?.kind === "psx-exe" &&
+      rootMeta.size_agrees &&
+      rootMeta.text.size > 0
+      ? [
+          {
+            operation: "open_binary",
+            rationale:
+              "Check native admission for this PS-X EXE with Ghidra's bounded static profile.",
+            authority: "native-analysis-provider",
+          },
+        ]
+      : [];
+  }
   if (format === "bflt") return bfltProbes(inventory);
   if (format === "esp-image" || format === "esp-flash-image")
     return espImageProbes(inventory);

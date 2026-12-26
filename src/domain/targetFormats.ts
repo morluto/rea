@@ -103,6 +103,13 @@ export const BINARY_TARGET_FORMAT_KINDS = {
 
 export type TargetFormat = keyof typeof BINARY_TARGET_FORMAT_KINDS;
 type TargetKind = (typeof BINARY_TARGET_FORMAT_KINDS)[TargetFormat];
+export const binaryTargetKindMatches = (
+  format: TargetFormat,
+  kind: TargetKind,
+): boolean =>
+  BINARY_TARGET_FORMAT_KINDS[format] === kind ||
+  (format === "psx-exe" && kind === "executable");
+
 export type TargetFormatsOfKind<Kind extends TargetKind> = {
   [
     Format in TargetFormat

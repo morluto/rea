@@ -128,6 +128,7 @@ interface FormatRow {
   readonly format: string;
   readonly members: Readonly<Record<string, object | undefined>>;
   readonly complete?: boolean;
+  readonly probe?: string;
 }
 
 const writeBytes =
@@ -435,6 +436,7 @@ it.each([
     file: "SLUS_000.01",
     bytes: () => psxExe(),
     format: "psx-exe",
+    probe: "open_binary",
     members: {
       ".": {
         kind: "psx-exe",
@@ -476,10 +478,12 @@ it.each([
   },
 ] satisfies readonly FormatRow[])(
   "inventories $name and its members",
-  async ({ file, bytes, format, members, complete }: FormatRow) => {
+  async ({ file, bytes, format, members, complete, probe }: FormatRow) => {
     const inspected = await inspectBytes(file, bytes());
     expect(inspected.format).toBe(format);
-    expect(inspected.probes).toEqual([]);
+    expect(inspected.probes.map(({ operation }) => operation)).toEqual(
+      probe === undefined ? [] : [probe],
+    );
     const paths = inspected.inventory.occurrences.map(
       ({ logical_path }) => logical_path,
     );

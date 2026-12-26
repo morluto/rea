@@ -92,6 +92,14 @@ export const liveBinaryTargetSummaryVariants = [
     ),
   }),
   z.object({
+    ...executable,
+    format: z.literal("psx-exe"),
+    architecture: z.literal("mips"),
+    entry_point: rawBinaryEntryPointSchema.describe(
+      "Entry address declared by the PS-X EXE header.",
+    ),
+  }),
+  z.object({
     ...identity,
     kind: z.literal("database"),
     format: z.literal("analysis-database"),
@@ -139,7 +147,6 @@ export const liveBinaryTargetSummaryVariants = [
   }),
 ] as const;
 
-export const liveBinaryTargetSummarySchema = z.discriminatedUnion(
-  "format",
+export const liveBinaryTargetSummarySchema = z.union(
   liveBinaryTargetSummaryVariants,
 );

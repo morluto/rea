@@ -94,10 +94,10 @@ export const executeArtifactPathInspection = async (
     const finalized = await withSessionCleanup(
       session,
       async () => {
-        const opened = await session.open(
-          path,
-          options.signal === undefined ? {} : { signal: options.signal },
-        );
+        const opened = await session.open(path, {
+          targetIntent: "artifact-inspection",
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        });
         if (!opened.ok) return opened;
         const execution = await session.execute(
           "inspect_artifact",

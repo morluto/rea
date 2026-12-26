@@ -68,7 +68,7 @@ import {
 } from "./relationshipCoverage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import {
-  BINARY_TARGET_FORMAT_KINDS,
+  binaryTargetKindMatches,
   BINARY_TARGET_FORMATS,
 } from "./targetFormats.js";
 
@@ -114,13 +114,18 @@ const targetSchema = z
   ])
   .superRefine((target, context) => {
     const { kind, identity } = target;
-    if (kind !== BINARY_TARGET_FORMAT_KINDS[identity.format])
+    if (!binaryTargetKindMatches(identity.format, kind))
       context.addIssue({
         code: "custom",
         path: ["kind"],
         message: `Snapshot target kind ${kind} does not match format ${identity.format}`,
       });
-    if (!snapshotArchitectureAllowed(identity.format, identity.architecture))
+    if (
+      !snapshotArchitectureAllowed(identity.format, identity.architecture) ||
+      (kind === "executable" &&
+        identity.format === "psx-exe" &&
+        identity.architecture !== "mips")
+    )
       context.addIssue({
         code: "custom",
         path: ["identity", "architecture"],

@@ -88,6 +88,8 @@ import {
   type RawBinaryAdmissionRejection,
 } from "../domain/rawBinary.js";
 import { admitGamecubeDol } from "../domain/gamecubeDolAdmission.js";
+import { admitPsxExeLoad } from "../domain/psxExeAdmission.js";
+import { PSX_EXE_HEADER_BYTES } from "../domain/psxExe.js";
 import { DOL_HEADER_SIZE } from "../domain/gamecubeDol.js";
 import {
   createXmlPlistSignatureProbe,
@@ -150,6 +152,7 @@ export interface BinaryTargetResolverOptions {
   readonly cwd?: string;
   readonly hostArchitecture?: NodeJS.Architecture;
   readonly targetKind?: BinaryTarget["kind"];
+  readonly targetIntent?: "artifact-inspection";
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
@@ -593,6 +596,7 @@ const readOpenedBinaryTarget = async (
       artifactFormat !== "plist" &&
       artifactFormat !== "iso9660" &&
       artifactFormat !== "jvm-class" &&
+      artifactFormat !== "psx-exe" &&
       databaseEngine !== null);
   if (databaseTarget && dsymPath !== undefined)
     return rejectDebugCompanion(
@@ -622,6 +626,38 @@ const readOpenedBinaryTarget = async (
         rejection: "non_macho_target",
       },
     );
+  if (
+    recognizedArtifact === "psx-exe" &&
+    (targetKind === "executable" ||
+      (targetKind === undefined && options.targetIntent === undefined))
+  ) {
+    const header = await readLeadingBytes(
+      handle,
+      Math.min(metadata.size, PSX_EXE_HEADER_BYTES),
+      path,
+      signal,
+    );
+    const admitted = admitPsxExeLoad(header, metadata.size);
+    if (!admitted.ok)
+      return err(
+        new BinaryTargetError(path, admitted.error.reason, {
+          constraint: "file_format_rejected",
+          ...(admitted.error.cause === undefined
+            ? {}
+            : { cause: admitted.error.cause }),
+          remediationAction:
+            "Use inspect_artifact to read the PS-X EXE header and available file ranges.",
+        }),
+      );
+    return ok({
+      ...(await identity()),
+      kind: "executable",
+      format: "psx-exe",
+      architecture: "mips",
+      availableArchitectures: ["mips"],
+      psx: admitted.value,
+    });
+  }
   if (typeof recognizedArtifact === "object")
     return ok({
       ...(await artifactIdentity()),

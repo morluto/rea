@@ -15,7 +15,10 @@ import {
   type SnapshotBindingMismatch,
   type AnalysisSnapshot,
 } from "../../domain/analysisSnapshot.js";
-import { parseBinaryTarget } from "../BinaryTargetResolver.js";
+import {
+  parseBinaryTarget,
+  type BinaryTargetResolverOptions,
+} from "../BinaryTargetResolver.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import {
   EvidenceIntegrityError,
@@ -37,6 +40,9 @@ export type AnalysisSnapshotLoader = () => Promise<
 export interface BinarySessionOpenOptions {
   readonly signal?: AbortSignal;
   readonly targetKind?: BinaryTarget["kind"];
+  readonly targetIntent?: NonNullable<
+    BinaryTargetResolverOptions["targetIntent"]
+  >;
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
@@ -90,6 +96,9 @@ export const resolveSessionOpen = async (
     ...(options.targetKind === undefined
       ? {}
       : { targetKind: options.targetKind }),
+    ...(options.targetIntent === undefined
+      ? {}
+      : { targetIntent: options.targetIntent }),
     ...(options.loadSelection === undefined
       ? {}
       : { loadSelection: options.loadSelection }),

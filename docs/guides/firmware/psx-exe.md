@@ -110,12 +110,10 @@ For example, a load address of `0x80010000` and an entry point of
 include that instruction. Obtain the complete executable if the capture
 ends before all four bytes.
 
-In a loader that accepts raw little-endian MIPS R3000A images, map `text.bin`
-at `text.address` and start at `initial_pc` if the instruction is present.
-Set GP to `initial_gp` when it is non-zero. REA's `raw-binary` does not admit MIPS,
-and the MIPS Ghidra lane admits ELF images, so REA does not disassemble
-this image. First-party PS1 analysis is discussed in
-[#4138](https://github.com/morluto/rea/issues/4138).
+For static analysis of an admitted executable, give the original PS-X EXE file
+to REA's Ghidra profile. It uses the declared load address and entry and keeps
+original-file offsets. Use the extracted `text.bin` only with a different
+loader that accepts raw little-endian MIPS R3000A images. [PS-X EXE Ghidra profile](../../providers/ghidra-psx.md)
 
 ## Verification scope
 

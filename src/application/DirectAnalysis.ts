@@ -23,7 +23,10 @@ import {
   routeAllowsSnapshotReplay,
   routeProviderIdentity,
 } from "./binary/SessionProviderPolicy.js";
-import type { ResolvedSessionOpen } from "./binary/BinarySessionOpen.js";
+import type {
+  BinarySessionOpenOptions,
+  ResolvedSessionOpen,
+} from "./binary/BinarySessionOpen.js";
 import { silentLogger } from "../logger.js";
 import type { Logger } from "pino";
 import {
@@ -161,7 +164,11 @@ const targetSelection = (options: {
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
+  readonly targetIntent?: BinarySessionOpenOptions["targetIntent"];
 }) => ({
+  ...(options.targetIntent === undefined
+    ? {}
+    : { targetIntent: options.targetIntent }),
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
@@ -461,12 +468,18 @@ const runAnalysis = async (
         ),
       );
     }
+    const selection = targetSelection({
+      ...options,
+      ...(ARTIFACT_ANALYSIS_OPERATION_SET.has(tool)
+        ? { targetIntent: "artifact-inspection" }
+        : {}),
+    });
     const prepared = await prepareSnapshot({
       session,
       path,
       snapshotPath,
       signal,
-      ...targetSelection(options),
+      ...selection,
     });
     if (!prepared.ok) return prepared;
     const { snapshot } = prepared.value;
@@ -475,7 +488,7 @@ const runAnalysis = async (
       const preview = await session.previewTarget(prepared.value.target, {
         signal,
         snapshot,
-        ...targetSelection(options),
+        ...selection,
         ...(options.providerId === undefined
           ? {}
           : { providerId: options.providerId }),
@@ -532,7 +545,7 @@ const runAnalysis = async (
     }
     const openOptions = {
       signal,
-      ...targetSelection(options),
+      ...selection,
       ...(snapshot === undefined ? {} : { snapshot }),
       ...(options.providerId === undefined
         ? {}
@@ -882,6 +895,7 @@ const prepareSnapshot = async (options: {
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
+  readonly targetIntent?: BinarySessionOpenOptions["targetIntent"];
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;
 }): Promise<

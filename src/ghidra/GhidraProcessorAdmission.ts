@@ -13,7 +13,8 @@ export const ghidraProcessorUnsupportedReason = (
   target: BinaryTarget,
 ): string | null => {
   if (target.kind !== "executable") return null;
-  if (target.format === "gamecube-dol") return null;
+  if (target.format === "gamecube-dol" || target.format === "psx-exe")
+    return null;
   switch (target.architecture) {
     case "arm":
       return ghidraArmUnsupportedReason(target);

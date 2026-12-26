@@ -50,15 +50,23 @@ const isDeclaredMips32Exec = (metadata: MipsElfMetadata): boolean =>
   (metadata.flags & (EF_MIPS_ARCH_ASE | EF_MIPS_MACH)) === 0 &&
   (metadata.flags & EF_MIPS_ABI) === EF_MIPS_ABI_O32;
 
-const isGhidraMips16SharedTarget = (target: BinaryTarget): boolean =>
-  target.kind === "executable" &&
+type MipsElfTarget = Extract<
+  BinaryTarget,
+  { format: "elf"; architecture: "mips" }
+>;
+
+const isMipsElfTarget = (target: BinaryTarget): target is MipsElfTarget =>
+  target.format === "elf" &&
   target.architecture === "mips" &&
+  target.mips !== undefined;
+
+const isGhidraMips16SharedTarget = (target: BinaryTarget): boolean =>
+  isMipsElfTarget(target) &&
   target.mips.type === MIPS_ET_DYN &&
   (target.mips.flags & EF_MIPS_ARCH_ASE) === EF_MIPS_ARCH_ASE_M16;
 
 const isGhidraMipsStandardSharedTarget = (target: BinaryTarget): boolean =>
-  target.kind === "executable" &&
-  target.architecture === "mips" &&
+  isMipsElfTarget(target) &&
   target.mips.type === MIPS_ET_DYN &&
   (target.mips.flags & EF_MIPS_ARCH_ASE) === 0;
 
@@ -107,21 +115,17 @@ const recordlessO32FloatAbi = (
 };
 
 export const isGhidraMipsGnuFloatTarget = (target: BinaryTarget): boolean =>
-  target.kind === "executable" &&
-  target.architecture === "mips" &&
-  recordlessO32FloatAbi(target.mips) !== undefined;
+  isMipsElfTarget(target) && recordlessO32FloatAbi(target.mips) !== undefined;
 
 export const ghidraMipsLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
+  isMipsElfTarget(target) &&
   (isGhidraMips16SharedTarget(target) ||
     hasLegacyMipsHeaderShape(target) ||
     isGhidraMipsGnuFloatTarget(target) ||
-    (target.architecture === "mips" &&
-      target.mips !== undefined &&
-      isDeclaredMips32Exec(target.mips))) &&
-  ghidraMipsUnsupportedReason(target) === null &&
-  target.architecture === "mips"
+    isDeclaredMips32Exec(target.mips)) &&
+  ghidraMipsUnsupportedReason(target) === null
     ? {
         languageId: `MIPS:${target.mips.byteOrder === "little" ? "LE" : "BE"}:32:default`,
         compilerSpecId: "default",
@@ -137,13 +141,7 @@ const isOnlyTruncatedSectionTable = (
   );
 
 const hasLegacyMipsHeaderShape = (target: BinaryTarget): boolean => {
-  if (
-    target.kind !== "executable" ||
-    target.architecture !== "mips" ||
-    target.format !== "elf" ||
-    target.mips === undefined
-  )
-    return false;
+  if (!isMipsElfTarget(target)) return false;
   return (
     isRecordlessLegacyMipsExecHeader(target.mips) &&
     target.mips.abiFlags === null &&
@@ -191,9 +189,9 @@ export const ghidraMipsUnsupportedReason = (
 ): string | null => {
   if (target.kind !== "executable" || target.architecture !== "mips")
     return null;
-  const metadata = target.mips;
-  if (target.format !== "elf" || metadata === undefined)
+  if (!isMipsElfTarget(target))
     return "MIPS analysis requires ELF header metadata; a family name alone does not select an ISA or ABI.";
+  const metadata = target.mips;
   const shared = isGhidraMips16SharedTarget(target);
   const standardShared = isGhidraMipsStandardSharedTarget(target);
   const dynamic = metadata.sharedLoad;
@@ -338,8 +336,7 @@ export const isLegacyMipsAdmission = (target: BinaryTarget): boolean =>
   ghidraMipsUnsupportedReason(target) === null;
 
 const isMips1Header = (target: BinaryTarget): boolean =>
-  target.architecture === "mips" &&
-  target.mips !== undefined &&
+  isMipsElfTarget(target) &&
   (target.mips.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_1;
 
 export const isMips1LegacyAdmission = (target: BinaryTarget): boolean =>
@@ -367,8 +364,7 @@ export const ghidraMips1Limitations = (
 export const GHIDRA_MIPS_SOFT_FLOAT_STORAGE = "o32-soft-float-prototype-v1";
 
 export const isGhidraMipsSoftFloatTarget = (target: BinaryTarget): boolean =>
-  target.kind === "executable" &&
-  target.architecture === "mips" &&
+  isMipsElfTarget(target) &&
   ((target.mips.abiFlags?.cpr1Size === 0 &&
     target.mips.abiFlags.fpAbi === MIPS_FP_ABI_SOFT) ||
     recordlessO32FloatAbi(target.mips) === MIPS_FP_ABI_SOFT);
@@ -407,7 +403,7 @@ export const ghidraMipsSoftFloatLimitations = (
 export const ghidraMipsGnuFloatLimitations = (
   target: BinaryTarget,
 ): readonly string[] => {
-  if (target.kind !== "executable" || target.architecture !== "mips") return [];
+  if (!isMipsElfTarget(target)) return [];
   const fpAbi = recordlessO32FloatAbi(target.mips);
   if (fpAbi === undefined) return [];
   return [
@@ -425,9 +421,7 @@ export const ghidraMipsGnuFloatLimitations = (
 export const ghidraMipsRelocatableLimitations = (
   target: BinaryTarget,
 ): readonly string[] =>
-  target.kind === "executable" &&
-  target.architecture === "mips" &&
-  target.mips?.type === MIPS_ET_REL
+  isMipsElfTarget(target) && target.mips?.type === MIPS_ET_REL
     ? [
         "Relocatable MIPS ELF: Ghidra assigns each allocated section an analysis address and applies the object's relocations there. Returned addresses are analysis coordinates, not the addresses a kernel or linker would choose at load time.",
         "Undefined symbols (for example kernel exports used by a module) are placed in Ghidra's EXTERNAL block; their definitions are outside this artifact. inspect_native_load_image reports each relocation with Ghidra's status; HI16 entries report PARTIAL because Ghidra applies them together with their paired LO16.",
@@ -437,7 +431,7 @@ export const ghidraMipsRelocatableLimitations = (
 export const ghidraMipsSharedLimitations = (
   target: BinaryTarget,
 ): readonly string[] => {
-  if (target.kind !== "executable" || target.architecture !== "mips") return [];
+  if (!isMipsElfTarget(target)) return [];
   const coordinates =
     "Shared-image addresses are Ghidra analysis coordinates, not runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status. External GOT bindings remain unverified without their defining images.";
   if (isGhidraMips16SharedTarget(target))
@@ -477,8 +471,8 @@ export const ghidraMipsElfImageBase = (
   target: BinaryTarget,
 ): string | undefined => {
   if (
+    !isMipsElfTarget(target) ||
     !isGhidraMipsStandardSharedTarget(target) ||
-    target.architecture !== "mips" ||
     target.mips.sharedLoad?.status !== "complete"
   )
     return undefined;
@@ -533,12 +527,7 @@ export const ghidraMipsProfileParameters = (
   target: BinaryTarget,
   languageOverride?: GhidraLanguageOverride,
 ): Readonly<Record<string, JsonValue>> => {
-  if (
-    target.kind !== "executable" ||
-    target.architecture !== "mips" ||
-    target.mips === undefined
-  )
-    return {};
+  if (!isMipsElfTarget(target)) return {};
   const abi = target.mips.abiFlags;
   const gnuFloatAbi = recordlessO32FloatAbi(target.mips);
   const imageBase = ghidraMipsElfImageBaseCommitment(target);
@@ -659,7 +648,7 @@ export const ghidraMipsProfileMismatchReason = (
   parameters: Readonly<Record<string, unknown>>,
   existingProject: boolean,
 ): string | null => {
-  if (target.architecture !== "mips" || target.mips === undefined) return null;
+  if (!isMipsElfTarget(target)) return null;
   const expected = ghidraMipsProfileParameters(target);
   const pspLane = "psp-elf32-exec-eabi32-allegrex";
   const committedLane = parameters.mips_support_lane;

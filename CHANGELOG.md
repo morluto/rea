@@ -1324,6 +1324,7 @@
 - Name the MCUboot `ENC_X25519_SHA512` (`0x34`), decompression (`0x70`..`0x73`) and UUID (`0x74`, `0x75`) TLV types, and list an `ENC_X25519_SHA512` wrapped key in `encryption_tlvs`. Thanks @mvanhorn.
 
 - Report a PS-X EXE file that ends inside its eight-byte magic after `PS-X` as a truncated header. Thanks @Plastic-time.
+- Open complete PlayStation PS-X EXE files for static analysis in Ghidra. REA preserves the original file offsets and uses the header to map text and BSS and identify the entry. [#1948](https://github.com/morluto/rea/pull/1948). Thanks @Doriandarko.
 
 - Flag an incomplete Android boot or vendor boot header page even when the image declares no components. Report the available and required header bytes. [#24406](https://github.com/morluto/rea/pull/24406). Thanks @XiaoBinGan.
 

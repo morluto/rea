@@ -276,6 +276,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final String UNSTRUCTURED_PTRSUB_DIAGNOSTIC = "PTRSUB off of non structured pointer type";
     private ValueFlowLimits valueFlowLimits = defaultValueFlowLimits();
     private List<String> entryContextRegisters = List.of();
+
+    private boolean psxEntryPrepared() {
+        return currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getBoolean("REA PS-X EXE prepared", false);
+    }
     private static final Set<String> ENTRY_CONTEXT_REGISTERS = Set.of("TMode");
     private static final int MAX_DECOMPILE_TIMEOUT_SECONDS = Integer.MAX_VALUE / 1000;
     private final ReaGhidraExtensions analysisExtensions = new ReaGhidraExtensions();
@@ -313,7 +318,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 .equals("x86:LE:16:Real Mode");
             String preparation = dosCom ? "REA DOS COM prepared" : "REA raw binary prepared";
             if (!currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
-                .getBoolean(preparation, false)) {
+                .getBoolean(preparation, false) && (dosCom || !psxEntryPrepared())) {
                 throw new IllegalStateException(
                     dosCom ? "REA DOS COM entry/context preparation failed" :
                         "REA raw binary entry preparation failed"
@@ -976,9 +981,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
             context.addProperty("address", canonicalAddress(entry));
             JsonArray registers = new JsonArray();
             List<String> names = new ArrayList<>(List.of("CS", "DS", "ES", "SS"));
+            if (psxEntryPrepared()) names.addAll(List.of("gp", "sp", "fp"));
             for (String name : entryContextRegisters) if (!names.contains(name)) names.add(name);
             for (String name : names) {
                 Register register = currentProgram.getRegister(name);
+                if (register == null && name.equals("fp")) register = currentProgram.getRegister("s8");
                 if (register == null) continue;
                 JsonObject row = new JsonObject();
                 row.addProperty("name", name);
