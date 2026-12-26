@@ -164,13 +164,13 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_artifacts",
     artifactInspectionEffects,
-    'Compare inventories by occurrence path, content, metadata and graph relations, including FIT and legacy uImage. Root . is the outer container. Use complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact or nested inventories, {kind:"evidence-file",path} with optional evidence_id, or {kind:"path",path} for a file or directory. Paths must be absolute. Summaries require their complete parent in the same session or bundle. Page changes via inspect_analysis_view with kind artifact-comparison, offset and limit. Gaps stay truncated or unknown, never equivalent.',
+    'Compare inventories by occurrence path, content, metadata and graph relations, including FIT and legacy uImage. Root . is the outer container. Use complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact or nested inventories, {kind:"evidence-file",path} with optional evidence_id, or {kind:"path",path} for a file or directory. Paths must be absolute. Pass summaries whose complete parent is in this session or bundle. Page changes via inspect_analysis_view with kind artifact-comparison, offset and limit. Gaps stay truncated or unknown, never equivalent.',
     artifactComparisonInputSchema,
   ),
   session(
     "cluster_artifacts",
     evidenceEffects,
-    'Group at least two labelled inventory or inspection Evidence records by exact root bytes and shared content. Supply inline or {kind:"retained-evidence",evidence_id}. Summaries need their complete parent. Incomplete, conflicting or incompatible inventories stay unplaced. Singletons require proven absence elsewhere. Retains Evidence and sources. max_members, max_index_nodes and max_working_bytes bound work. offset/limit page families only.',
+    'Group at least two labelled inventory or inspection Evidence records by exact root bytes and shared content. Supply inline or {kind:"retained-evidence",evidence_id}. Pass summaries whose parent is complete. Incomplete, conflicting or incompatible inventories stay unplaced. Singletons require proven absence elsewhere. Retains Evidence and sources. max_members, max_index_nodes and max_working_bytes bound work. offset/limit page families only.',
     artifactFamilyClusteringInputSchema,
   ),
   session(

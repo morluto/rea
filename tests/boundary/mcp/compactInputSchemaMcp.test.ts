@@ -75,6 +75,12 @@ it("advertises compact inputs and guidance with matching default catalog identit
   const comparison = byName.get("compare_artifacts");
   for (const source of ['kind:"path"', "evidence-file", "retained-evidence"])
     expect(comparison?.description).toContain(source);
+  expect(comparison?.description).toContain(
+    "Pass summaries whose complete parent is in this session or bundle.",
+  );
+  expect(byName.get("cluster_artifacts")?.description).toContain(
+    "Pass summaries whose parent is complete.",
+  );
   expect(comparison?.description).toContain("inspect_analysis_view");
   expect(comparison?.description).toContain("artifact-comparison");
   expect(comparison?.inputSchema).toMatchObject({
