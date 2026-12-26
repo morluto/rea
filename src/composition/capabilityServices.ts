@@ -125,6 +125,7 @@ import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
 import { createNativeInitializersService } from "./binaryDiagnostics/nativeInitializers.js";
 import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
 import { createAppleIpsService } from "./binaryDiagnostics/appleIps.js";
+import { createProvisioningProfileService } from "./binaryDiagnostics/provisioningProfile.js";
 import { createKernelModuleService } from "./binaryDiagnostics/kernelModule.js";
 import { createElfDependenciesService } from "./binaryDiagnostics/elfDependencies.js";
 import { createKernelBuildConfigService } from "./binaryDiagnostics/kernelBuildConfig.js";
@@ -455,6 +456,7 @@ const modules = {
   nativeInitializers: service(() => createNativeInitializersService()),
   elfUnwindRanges: service(() => createElfUnwindRangesService()),
   appleIps: service(() => createAppleIpsService()),
+  provisioningProfile: service(() => createProvisioningProfileService()),
   kernelModule: service(() => createKernelModuleService()),
   elfDependencies: service(() => createElfDependenciesService()),
   kernelBuildConfig: service(() => createKernelBuildConfigService()),

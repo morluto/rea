@@ -22,13 +22,14 @@ import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import {
   CliOutcome,
+  cliFailureFromDocument,
   cliOutcomeFromResult,
   logCliCommand,
   cliFailureOutcome,
 } from "../../../src/cliLogging.js";
 import { z } from "zod";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { MANAGED_TOOL_CONTRACTS } from "../../../src/contracts/managed/managedToolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
@@ -62,10 +63,12 @@ const registerDeliveryFailure = (
       expect(sessionTarget).toBe(
         operation === "inspect_managed_members" ? "fixture.dll" : "missing.dll",
       );
-      return publishCliAnalysisEvidence(
-        { ok: false, error },
-        { operation, signal, callerInputPath: sessionTarget, ...delivery },
-      );
+      return publishCliEvidenceOutcome(cliFailureFromDocument(error), {
+        operation,
+        signal,
+        callerInputPath: sessionTarget,
+        ...delivery,
+      });
     },
   );
 
@@ -533,7 +536,7 @@ describe("logger classification handoff", () => {
     message: "Source data describes a missing target.",
     retryable: false,
     remediation: { action: "Use the value as source data." },
-  };
+  } as const;
   it.each([{ healthy: false }, sourceError, { error: sourceError }])(
     "delivers successful command data without reserving failure fields: %j",
     async (value) => {
@@ -650,7 +653,7 @@ describe("full-output token counts", () => {
       retryable: false,
       remediation: { action: "Check that the path exists." },
       details: { source: "artifact-open" },
-    };
+    } as const;
     const argv = [
       "inspect-managed-artifact",
       "missing.dll",

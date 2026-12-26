@@ -526,7 +526,8 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   const snapshot = session.evidenceInspectionRecords();
   expect(snapshot).toBe(session.evidenceInspectionRecords());
   expect(Object.isFrozen(snapshot.records)).toBe(true);
-  const builder = vi.spyOn(session, "immutableEvidenceBundle");
+  const immutableBundle = vi.spyOn(session, "immutableEvidenceBundle");
+  const snapshotBundle = vi.spyOn(session, "snapshotEvidenceBundle");
   try {
     for (const detail of ["summary", "records", "links"] as const) {
       const options = { detail, offset: 0, limit: 1 };
@@ -538,12 +539,16 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
         result: expected.value,
       });
     }
-    expect(builder).not.toHaveBeenCalled();
+    expect(immutableBundle).not.toHaveBeenCalled();
+    expect(snapshotBundle).not.toHaveBeenCalled();
     const complete = await reply({ detail: "complete" });
     expect(complete.structuredContent).toMatchObject({
       result: canonicalBundle,
     });
-    expect(builder).toHaveBeenCalledOnce();
+    expect(snapshotBundle).toHaveBeenCalledExactlyOnceWith(
+      "get_evidence_bundle",
+      expect.any(AbortSignal),
+    );
     expect(session.evidenceInspectionRecords()).toBe(snapshot);
     expect(session.recordEvidence(unretainedSource).ok).toBe(true);
     const updated = await reply({
@@ -567,9 +572,11 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     expect(page.structuredContent).toMatchObject({
       result: { records: [unretainedSource] },
     });
-    expect(builder).toHaveBeenCalledOnce();
+    expect(immutableBundle).not.toHaveBeenCalled();
+    expect(snapshotBundle).toHaveBeenCalledOnce();
   } finally {
-    builder.mockRestore();
+    snapshotBundle.mockRestore();
+    immutableBundle.mockRestore();
   }
 });
 

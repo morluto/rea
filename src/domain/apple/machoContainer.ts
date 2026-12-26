@@ -570,7 +570,7 @@ export const validateFatSlice = (
 };
 
 export const inspectFatSliceBounds = (
-  declaration: FatSliceDeclaration,
+  declaration: Pick<FatSliceDeclaration, "index" | "offset" | "size">,
   containerSize: number,
   tableEnd: number,
 ): FatSliceRangeFailure | null => {

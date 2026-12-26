@@ -218,7 +218,12 @@ const admissionFixture = async (
     join(directory, "member"),
     uuidImage("11111111-2222-3333-4444-555555555555"),
   );
-  const admit = async () => {
+  const admit = async (
+    selection: Pick<
+      Parameters<typeof admitDebugCompanion>[0],
+      "targetSlice" | "targetSlices"
+    > = {},
+  ) => {
     const targetHandle = await open(target, "r");
     try {
       return await admitDebugCompanion({
@@ -226,6 +231,7 @@ const admissionFixture = async (
         targetHandle,
         targetSize: 56,
         architecture: "x86_64",
+        ...selection,
       });
     } finally {
       await targetHandle.close();
@@ -233,6 +239,30 @@ const admissionFixture = async (
   };
   return { directory, admit };
 };
+
+it("reports only the remaining bytes for an admitted slice declaration past EOF", async () => {
+  const fixture = await admissionFixture();
+  const targetSlice = { offset: 40, size: 24 };
+  expect(
+    await fixture.admit({
+      targetSlice,
+      targetSlices: [{ ...targetSlice, cpuType: 0x01000007, cpuSubtype: 3 }],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      diagnostics: {
+        parse_failure: {
+          kind: "truncated",
+          field: "fat_arch",
+          offset: 40,
+          available_bytes: 16,
+          required_bytes: 24,
+        },
+      },
+    },
+  });
+});
 
 it("rejects different matching members and admits byte-identical duplicates", async () => {
   const fixture = await admissionFixture();

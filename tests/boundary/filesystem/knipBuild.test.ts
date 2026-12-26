@@ -15,6 +15,10 @@ it("checks the same imports again after the missing build outputs appear", async
   ]))
     await copyFile(script, join(cwd, script));
   await writeFile(
+    join(cwd, "scripts/record-catalog-digests.mjs"),
+    "export {};\n",
+  );
+  await writeFile(
     join(cwd, "index.js"),
     'import "#dist/cli-runtime/cli.js";\nimport "#javascript-analysis-worker";\nimport "#web-bundle-analysis-worker";\n',
   );

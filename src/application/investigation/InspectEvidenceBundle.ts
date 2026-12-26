@@ -1,3 +1,7 @@
+import {
+  compactEvidencePageSteps,
+  type EvidenceMetadataPage,
+} from "../../domain/compactEvidencePage.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import {
   AnalysisInputError,
@@ -6,12 +10,9 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
-  inspectEvidenceLinks,
   inspectEvidenceLinkSteps,
   selectEvidenceRecordSteps,
-  selectEvidenceRecords,
   type EvidenceRecordLookup,
-  summarizeEvidenceBundle,
   summarizeEvidenceBundleSteps,
   type EvidenceBundleSummary,
   type EvidenceLinkInspection,
@@ -19,10 +20,12 @@ import {
   type EvidenceRecordSelection,
 } from "../../domain/evidenceRecordSummary.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
+import type { InvestigationRecordPort } from "./InvestigationRecordPort.js";
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
 const DELIVERY_FIELDS = [
+  ["compact", ["summary", "links"]],
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
   ["traversal", ["links"]],
@@ -30,15 +33,15 @@ const DELIVERY_FIELDS = [
   ["link_status", ["links"]],
 ] as const;
 
-const inspectWithCancellation = async <Inspection>(
+const inspect = async <Inspection>(
   steps: Generator<void, Inspection>,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
 ): Promise<Result<Inspection, AnalysisCancelledError>> => {
   try {
-    while (!signal.aborted) {
+    while (signal === undefined || !signal.aborted) {
       const step = steps.next();
       if (step.done) return ok(step.value);
-      await dispatchQueuedInterrupts();
+      if (signal !== undefined) await dispatchQueuedInterrupts();
     }
     return err(cancelledBy("get_evidence_bundle", signal));
   } finally {
@@ -49,11 +52,11 @@ const inspectWithCancellation = async <Inspection>(
 export const inspectEvidenceBundle = async (
   source:
     | EvidenceBundle
-    | (EvidenceRecordLookup & {
-        immutableEvidenceBundle(): EvidenceBundle;
-      }),
+    | (EvidenceRecordLookup &
+        Pick<InvestigationRecordPort, "snapshotEvidenceBundle">),
   options: {
     readonly detail: InspectionDetail;
+    readonly compact?: boolean | undefined;
     readonly filters?: EvidenceRecordFilters | undefined;
     readonly offset?: number | undefined;
     readonly limit?: number | undefined;
@@ -64,10 +67,7 @@ export const inspectEvidenceBundle = async (
   signal?: AbortSignal,
 ): Promise<
   Result<
-    | EvidenceBundle
-    | EvidenceBundleSummary
-    | EvidenceRecordSelection
-    | EvidenceLinkInspection,
+    EvidenceBundle | EvidenceMetadataPage | EvidenceRecordSelection,
     AnalysisInputError | AnalysisCancelledError
   >
 > => {
@@ -106,37 +106,40 @@ export const inspectEvidenceBundle = async (
         }),
       ),
     );
-  if (options.detail === "complete")
-    return ok(
-      "immutableEvidenceBundle" in source
-        ? source.immutableEvidenceBundle()
-        : source,
-    );
-  if (options.detail === "summary")
-    return signal === undefined
-      ? ok(summarizeEvidenceBundle(source, options.filters, options))
-      : inspectWithCancellation(
-          summarizeEvidenceBundleSteps(source, options.filters, options, true),
-          signal,
-        );
+  if (options.detail === "complete") {
+    if (signal?.aborted) return err(cancelledBy("get_evidence_bundle", signal));
+    return "snapshotEvidenceBundle" in source
+      ? source.snapshotEvidenceBundle("get_evidence_bundle", signal)
+      : ok(source);
+  }
+  const cooperative = signal !== undefined;
   if (options.detail === "records")
-    return signal === undefined
-      ? ok(selectEvidenceRecords(source, options.filters, options))
-      : inspectWithCancellation(
-          selectEvidenceRecordSteps(source, options.filters, options, true),
-          signal,
-        );
-  const linkOptions = {
-    traversal: options.traversal,
-    linkedEvidenceId: options.linked_evidence_id,
-    linkStatus: options.link_status,
-    offset: options.offset,
-    limit: options.limit,
-  };
-  if (signal === undefined)
-    return ok(inspectEvidenceLinks(source, options.filters, linkOptions));
-  return inspectWithCancellation(
-    inspectEvidenceLinkSteps(source, options.filters, linkOptions, true),
+    return inspect(
+      selectEvidenceRecordSteps(source, options.filters, options, cooperative),
+      signal,
+    );
+  const page = await inspect<EvidenceBundleSummary | EvidenceLinkInspection>(
+    options.detail === "summary"
+      ? summarizeEvidenceBundleSteps(
+          source,
+          options.filters,
+          options,
+          cooperative,
+        )
+      : inspectEvidenceLinkSteps(
+          source,
+          options.filters,
+          {
+            traversal: options.traversal,
+            linkedEvidenceId: options.linked_evidence_id,
+            linkStatus: options.link_status,
+            offset: options.offset,
+            limit: options.limit,
+          },
+          cooperative,
+        ),
     signal,
   );
+  if (!page.ok || options.compact !== true) return page;
+  return inspect(compactEvidencePageSteps(page.value), signal);
 };

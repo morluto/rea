@@ -9,6 +9,7 @@ import {
 import {
   swfShape,
   gradientShape,
+  lastStyleShape,
   layeredShape,
   morphGradient,
   morphShape,
@@ -187,6 +188,35 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   },
 ];
 
+it.each([
+  [Buffer.of(42, 0, 0x7f, 1, 0, 0, 0), "uses reserved sound format 7"],
+  [Buffer.of(42, 0, 0x30), "has an incomplete header"],
+  [Buffer.of(0, 0, 0x30, 1, 0, 0, 0), "uses reserved character ID 0"],
+  [Buffer.of(42, 0, 0x2f, 1, 0, 0, 0, 0), "has an incomplete MP3 seek offset"],
+] as const)(
+  "reports the reason an event sound was rejected (%#)",
+  (payload, reason) => {
+    expect(decode(swfMovie([swfTag(14, payload)]))).toEqual({
+      ok: false,
+      error: { kind: "malformed", message: `SWF DefineSound ${reason}.` },
+    });
+  },
+);
+
+it("preserves a defined event sound without a converter and rejects a repeated ID", () => {
+  const tag = swfTag(14, Buffer.of(42, 0, 0xbf, 1, 0, 0, 0, 0xab));
+  const result = decode(swfMovie([tag]));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.sounds[0]?.bytes).toEqual(Buffer.of(0xab));
+  expect(decode(swfMovie([tag, tag]))).toEqual({
+    ok: false,
+    error: {
+      kind: "malformed",
+      message: "SWF DefineSound repeats a character ID.",
+    },
+  });
+});
+
 const mp3StreamHead = swfTag(18, Buffer.of(0x0e, 0x2f, 0x80, 4, 0xfe, 0xff));
 const streamBlock = swfTag(19, Buffer.of(0x40, 2, 3, 0, 0xff, 0xfb));
 const spriteStream = (...tags: Buffer[]) =>
@@ -314,6 +344,38 @@ it.each([0, 1, 2, 3])("retains an MP3 block with %i prefix bytes", (length) => {
   });
   expect(result.value.streamLimitations).toHaveLength(1);
 });
+
+it.each([18, 45])(
+  "stops the previous stream at nonzero reserved bits in tag %i",
+  (code) => {
+    const header = (flags: number) =>
+      swfTag(code, Buffer.of(flags, 0x30, 1, 0));
+    const block = (value: number) => swfTag(19, Buffer.of(value, value));
+    const result = decode(
+      swfMovie([
+        header(0x0f),
+        block(1),
+        swfTag(SHOW_FRAME),
+        header(0x1f),
+        block(2),
+        swfTag(SHOW_FRAME),
+        header(0x0f),
+        block(3),
+        swfTag(SHOW_FRAME),
+      ]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.streamLimitations).toEqual([
+      "An SWF sound stream header has nonzero reserved bits and was skipped.",
+      "An SWF sound block without a readable header on its timeline was skipped.",
+    ]);
+    expect(
+      result.value.soundStreams.map((stream) =>
+        stream.joined?.bytes.subarray(44),
+      ),
+    ).toEqual([Buffer.of(1, 1), Buffer.of(3, 3)]);
+  },
+);
 
 it("does not borrow a stale header or repeat the same limitation for every block", () => {
   const result = decode(
@@ -1334,6 +1396,181 @@ it("keeps the alpha offset independent of a legacy JPEG prefix", () => {
   );
 });
 
+const STRAY_MARKERS = Buffer.of(255, 217, 255, 216);
+const withStrayMarkers = (image: Buffer, ...offsets: readonly number[]) =>
+  offsets
+    .toSorted((left, right) => right - left)
+    .reduce(
+      (bytes, at) =>
+        Buffer.concat([
+          bytes.subarray(0, at),
+          STRAY_MARKERS,
+          bytes.subarray(at),
+        ]),
+      image,
+    );
+const imageOf = (version: number, tag: Buffer) => {
+  const movie = swfMovie([tag]);
+  movie[3] = version;
+  const result = decode(movie);
+  if (!result.ok) throw new Error(result.error.message);
+  return { movie, image: result.value.images[0]! };
+};
+const jpegSegments = (jpeg: Buffer) => {
+  const tables = jpeg.indexOf(Buffer.of(255, 219));
+  const frame = jpeg.indexOf(Buffer.of(255, 192));
+  const scan = jpeg.indexOf(Buffer.of(255, 218));
+  return { tables, frame, scan };
+};
+
+it.each([
+  { version: 7, place: "start" },
+  { version: 7, place: "tables" },
+  { version: 9, place: "tables" },
+  { version: 9, place: "frame" },
+] as const)(
+  "removes stray JPEG markers before the $place in SWF $version",
+  ({ version, place }) => {
+    const { jpeg } = embeddedImages();
+    const at = place === "start" ? 2 : jpegSegments(jpeg)[place];
+    const alpha = deflateSync(Buffer.of(1, 2, 3, 4, 5, 6));
+    const { movie, image } = imageOf(
+      version,
+      swfTag(35, splitImagePayload(35, withStrayMarkers(jpeg, at), alpha)),
+    );
+    const start = movie.indexOf(jpeg.subarray(0, at));
+    expect(image.bytes.equals(jpeg)).toBe(true);
+    expect(image.metadata).toMatchObject({
+      conversion: "embedded",
+      image_format: "jpeg",
+      width: 3,
+      height: 2,
+      normalized_payload_offset: start,
+      normalized_removed_markers_offset: start + at,
+    });
+    expect(
+      movie.subarray(start + at, start + at + 4).equals(STRAY_MARKERS),
+    ).toBe(true);
+    expect(image.alpha?.bytes.equals(alpha)).toBe(true);
+    expect(image.alpha?.metadata.normalized_payload_offset).toBe(
+      movie.indexOf(alpha),
+    );
+  },
+);
+
+it.each(["FWS", "CWS"] as const)(
+  "charges only assembled JPEGs before their masks in %s",
+  (signature) => {
+    const { jpeg } = embeddedImages();
+    const joined = withStrayMarkers(jpeg, jpegSegments(jpeg).frame);
+    const payload = splitImagePayload(90, joined, sixCompressed);
+    const movie = swfMovie(
+      [
+        swfTag(21, Buffer.concat([Buffer.of(1, 0), STRAY_MARKERS, jpeg])),
+        swfTag(21, Buffer.concat([Buffer.of(2, 0), joined])),
+        swfTag(90, payload),
+      ],
+      signature,
+    );
+    const images = (expanded: number) => {
+      const result = decode(movie, movie.length, expanded);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value.images;
+    };
+    const inflated = signature === "FWS" ? 0 : movie.readUInt32LE(4) - 8;
+    const minimum = inflated + 2 * jpeg.length;
+    const [leading, first, last] = images(minimum - 1);
+    expect(leading?.bytes).toEqual(jpeg);
+    expect(first?.bytes).toEqual(jpeg);
+    expect(last?.bytes).toEqual(payload);
+    expect(last?.metadata).toMatchObject({
+      conversion: "limited",
+      deblock_raw: 128,
+      conversion_limits: [
+        {
+          parameter: "artifact_limits.expanded_bytes",
+          effective: minimum - 1,
+          required_at_least: minimum,
+        },
+      ],
+    });
+    expect(last?.alpha).toBeUndefined();
+    const exact = images(minimum)[2]!;
+    expect(exact.bytes).toEqual(jpeg);
+    expect(exact.alpha?.bytes).toEqual(sixCompressed);
+    expect(exact.alpha?.metadata.conversion).toBe("limited");
+  },
+);
+
+it("charges a JPEG assembled from shared tables and split scan data once", () => {
+  const { jpeg, tables, scans } = splitJpeg();
+  const raw = sharedPhoto(withStrayMarkers(scans, 2));
+  const movie = swfMovie([swfTag(8, tables), swfTag(6, raw)]);
+  const short = firstImage(movie, jpeg.length - 1);
+  expect(short.bytes).toEqual(raw);
+  expect(short.metadata.conversion_limits).toEqual([
+    {
+      parameter: "artifact_limits.expanded_bytes",
+      effective: jpeg.length - 1,
+      required_at_least: jpeg.length,
+    },
+  ]);
+  const exact = firstImage(movie, jpeg.length);
+  expect(exact.bytes).toEqual(jpeg);
+  expect(exact.metadata).toMatchObject({
+    conversion: "jpeg",
+    normalized_removed_markers_offset: movie.indexOf(raw) + 4,
+  });
+});
+
+it("skips leading stray JPEG markers in SWF 9", () => {
+  const { jpeg } = embeddedImages();
+  const { movie, image } = imageOf(
+    9,
+    swfTag(21, Buffer.concat([Buffer.of(22, 0), STRAY_MARKERS, jpeg])),
+  );
+  expect(image.bytes.equals(jpeg)).toBe(true);
+  expect(image.metadata.normalized_payload_offset).toBe(movie.indexOf(jpeg));
+  expect(image.metadata).not.toHaveProperty(
+    "normalized_removed_markers_offset",
+  );
+});
+
+it("does not skip stray JPEG markers before a PNG", () => {
+  const { png } = embeddedImages();
+  const payload = Buffer.concat([Buffer.of(22, 0), STRAY_MARKERS, png]);
+  const { image } = imageOf(9, swfTag(21, payload));
+  expect(image.metadata.conversion).toBe("unsupported");
+  expect(image.bytes.equals(payload)).toBe(true);
+});
+
+it.each([
+  "repeated",
+  "after the frame header",
+  "end marker alone",
+  "two end markers",
+])("keeps a JPEG malformed when its stray markers are %s", (problem) => {
+  const { jpeg } = embeddedImages();
+  const { tables, frame, scan } = jpegSegments(jpeg);
+  const image =
+    problem === "repeated"
+      ? withStrayMarkers(jpeg, tables, frame)
+      : problem === "after the frame header"
+        ? withStrayMarkers(jpeg, scan)
+        : Buffer.concat([
+            jpeg.subarray(0, tables),
+            STRAY_MARKERS.subarray(0, 2),
+            problem === "two end markers"
+              ? STRAY_MARKERS.subarray(0, 2)
+              : Buffer.alloc(0),
+            jpeg.subarray(tables),
+          ]);
+  const payload = Buffer.concat([Buffer.of(22, 0), image]);
+  const result = imageOf(9, swfTag(21, payload)).image;
+  expect(result.metadata.conversion).toBe("malformed");
+  expect(result.bytes.equals(payload)).toBe(true);
+});
+
 it("keeps a standalone JPEG after the legacy end and start markers", () => {
   const { jpeg } = embeddedImages();
   const tag = swfTag(
@@ -1447,6 +1684,26 @@ it("leaves compressed image data byte-for-byte even with no expansion allowance"
   if (!result.ok) throw new Error(result.error.message);
   expect(result.value.images[0]?.bytes.equals(png)).toBe(true);
 });
+
+it.each([
+  [2, 255, [0xff]],
+  [22, 254, [0xfe]],
+  [22, 255, [0xff, 0xff, 0]],
+  [22, 256, [0xff, 0, 1]],
+] as const)(
+  "uses the last fill and stroke of shape tag %i with %i styles",
+  (code, count, encodedCount) => {
+    const result = decode(
+      swfMovie([lastStyleShape(code, count, encodedCount)]),
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    const shape = result.value.shapes[0]!;
+    expect(shape.metadata.conversion).toBe("svg");
+    const svg = shape.bytes.toString();
+    expect(svg).toContain('fill="#1464b4"');
+    expect(svg).toContain('stroke="#321428"');
+  },
+);
 
 it.each([2, 22, 32, 83] as const)(
   "exports solid fills and round strokes for shape tag %i",

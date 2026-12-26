@@ -83,7 +83,17 @@ export class Avm2Switch {
     return this.#boundary ?? this.#end;
   }
 
-  checkBranch(input: AbcCursor, target: number) {
+  checkBranch(input: AbcCursor, target: number, guardEnd?: number) {
+    if (
+      guardEnd === target &&
+      target === this.#end &&
+      !this.#directParent &&
+      this.#index + 1 === this.#arms.length &&
+      this.#deadExit?.target === target
+    ) {
+      this.#exit = { target, returnsVoid: false };
+      this.#deadExit = undefined;
+    }
     const end = this.armEnd ?? input.reader.bytes.length - 1;
     if (
       target <= input.offset ||

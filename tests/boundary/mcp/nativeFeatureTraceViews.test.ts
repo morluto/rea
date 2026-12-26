@@ -11,6 +11,8 @@ import { ok } from "../../../src/domain/result.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { minimalElfImage } from "../../fixtures/nativeHeaders.js";
+import { noStringInteriorReferences } from "../../fixtures/noStringInteriorReferences.js";
 import { fakeGhidraStringItem } from "../../fixtures/fakeGhidraReplies.mjs";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -21,7 +23,10 @@ import {
   createApplicationMcpHarness,
 } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../fixtures/temporaryDirectory.js";
 import { callStructured } from "../../support/mcp/mcpFixture.js";
 
 const traceFixture = () => ({
@@ -47,6 +52,11 @@ const recoverTrace = async (
   sources: string[],
   query = "goal",
 ) => {
+  const targetPath = await createTestTempFile(
+    "rea-native-trace-overflow-",
+    "target.elf",
+    minimalElfImage(),
+  );
   const { mcp, calls, close } = await connectGhidraMcp(
     "retained-trace-overflow",
     async (operation, input) => {
@@ -64,11 +74,19 @@ const recoverTrace = async (
             procedure: null,
             reason: "not_in_procedure",
           });
+        case "procedure_references":
+          return ok({
+            value: noStringInteriorReferences(
+              z.string().parse(input.procedure),
+              z.number().parse(input.size),
+            ),
+            limitations: [],
+          });
         default:
           throw new Error(`Unexpected call: ${operation}`);
       }
     },
-    { delivery: createToolResultDelivery(128 * 1024) },
+    { targetPath, delivery: createToolResultDelivery(128 * 1024) },
   );
   onTestFinished(close);
   const reply = await mcp.callTool({

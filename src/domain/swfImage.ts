@@ -1,4 +1,8 @@
-import { jpegDimensions, jpegPrefixBytes } from "./swfJpeg.js";
+import {
+  jpegDimensions,
+  jpegMarkerPairBytes,
+  jpegPrefixBytes,
+} from "./swfJpeg.js";
 import {
   mediaLimit,
   reserve,
@@ -30,7 +34,10 @@ const gif = Buffer.from("GIF89a");
 const imageSize = (
   bytes: Buffer,
   format: NonNullable<SwfImageMetadata["image_format"]>,
-) => {
+):
+  | { width: number; height: number; strayMarkersAt?: number }
+  | null
+  | undefined => {
   if (format === "jpeg") return jpegDimensions(bytes);
   if (format === "png")
     return bytes.subarray(-endPng.length).equals(endPng)
@@ -60,6 +67,8 @@ export interface SwfImageRecord {
   readonly tagOffset: number;
   readonly payloadOffset: number;
 }
+
+const minimumVersion = { 6: 1, 21: 2, 35: 3, 90: 10 } as const;
 
 export const readSwfImage = (
   { code, bytes, tagOffset, payloadOffset }: SwfImageRecord,
@@ -93,26 +102,39 @@ export const readSwfImage = (
   });
   const header = code === 35 ? 6 : code === 90 ? 8 : 2;
   if (!character_id || bytes.length <= header) return raw("malformed");
+  if (version < minimumVersion[code]) return raw("unsupported");
   const end = header === 2 ? bytes.length : header + reader.u32(2);
   if (end === header || end > bytes.length) return raw("malformed");
   const encoded = bytes.subarray(header, end);
-  const start = header + jpegPrefixBytes(encoded, version);
+  const start =
+    header + jpegPrefixBytes(encoded, code === 6 ? version : undefined);
   const image = bytes.subarray(start, end);
   const format = imageFormat(image, version);
   if (!format || (code === 6 && format !== "jpeg")) return raw("unsupported");
   if (end < bytes.length && format !== "jpeg") return raw("malformed");
-  const dimensions = imageSize(image, format);
-  if (!dimensions) return raw("malformed");
-  let output = image;
+  const size = imageSize(image, format);
+  if (!size) return raw("malformed");
+  const { strayMarkersAt, ...dimensions } = size;
+  const parts: Buffer[] = [];
   if (code === 6) {
     if (!tables) return raw(tables === undefined ? "unsupported" : "malformed");
-    const size = tables.length + image.length - 2;
+    parts.push(tables);
+  }
+  if (strayMarkersAt !== undefined) {
+    parts.push(
+      image.subarray(code === 6 ? 2 : 0, strayMarkersAt),
+      image.subarray(strayMarkersAt + jpegMarkerPairBytes),
+    );
+  } else if (code === 6) parts.push(image.subarray(2));
+  let output = image;
+  if (parts.length) {
+    const length = parts.reduce((total, part) => total + part.length, 0);
     try {
-      reserve(budgets.output, size, mediaLimit);
+      reserve(budgets.output, length, mediaLimit);
     } catch (cause) {
       return raw("limited", stoppedBy(cause, budgets));
     }
-    output = Buffer.concat([tables, image.subarray(2)], size);
+    output = Buffer.concat(parts, length);
   }
   return {
     bytes: output,
@@ -120,6 +142,12 @@ export const readSwfImage = (
       ...metadata,
       ...dimensions,
       normalized_payload_offset: payloadOffset + start,
+      ...(strayMarkersAt === undefined
+        ? {}
+        : {
+            normalized_removed_markers_offset:
+              payloadOffset + start + strayMarkersAt,
+          }),
       conversion: code === 6 ? "jpeg" : "embedded",
       image_format: format,
     },
