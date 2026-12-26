@@ -34,6 +34,7 @@ export interface Ext4FixtureNode {
   readonly name?: Buffer;
   readonly mode?: number;
   readonly flags?: number;
+  readonly attributeSectors?: number;
 }
 
 export interface Ext4FixtureOptions {
@@ -42,6 +43,7 @@ export interface Ext4FixtureOptions {
   readonly blocks?: number;
   readonly mapping?: "extents" | "nested-extents" | "blocks";
   readonly incompatible?: number;
+  readonly readOnlyCompatible?: number;
   readonly state?: number;
   readonly descriptorBytes?: 32 | 64;
 }
@@ -68,6 +70,7 @@ export const buildExt4Image = (
     blocks = 512,
     mapping = "extents",
     incompatible = 0,
+    readOnlyCompatible = 0,
     state = 1,
     descriptorBytes = 32,
   }: Ext4FixtureOptions = {},
@@ -94,6 +97,7 @@ export const buildExt4Image = (
   bytes.writeUInt32LE(blocks, SUPERBLOCK + 4);
   bytes.writeUInt32LE(firstDataBlock, SUPERBLOCK + 0x14);
   bytes.writeUInt32LE(Math.log2(blockSize / 1024), SUPERBLOCK + 0x18);
+
   bytes.writeUInt32LE(8 * blockSize, SUPERBLOCK + 0x20);
   bytes.writeUInt32LE(INODES, SUPERBLOCK + 0x28);
   bytes.writeUInt16LE(0xef53, SUPERBLOCK + 0x38);
@@ -107,6 +111,7 @@ export const buildExt4Image = (
       incompatible,
     SUPERBLOCK + 0x60,
   );
+  bytes.writeUInt32LE(readOnlyCompatible, SUPERBLOCK + 0x64);
   bytes.write("00112233445566778899aabbccddeeff", SUPERBLOCK + 0x68, "hex");
   bytes.write("vendor", SUPERBLOCK + 0x78, "latin1");
   bytes.write("/vendor", SUPERBLOCK + 0x88, "latin1");
@@ -162,7 +167,11 @@ export const buildExt4Image = (
   const writeInode = (
     inode: number,
     node: Node,
-    { mode = 0o644, flags = 0 }: Pick<Ext4FixtureNode, "mode" | "flags">,
+    {
+      mode = 0o644,
+      flags = 0,
+      attributeSectors = 0,
+    }: Pick<Ext4FixtureNode, "mode" | "flags" | "attributeSectors">,
   ): number | undefined => {
     const at = inodeOffset(inode);
     const map = at + 0x28;
@@ -173,7 +182,11 @@ export const buildExt4Image = (
     bytes.writeUInt16LE(1, at + 0x1a);
     const finish = (size: number, mapped: boolean) => {
       bytes.writeUInt32LE(size, at + 4);
-      bytes.writeUInt32LE(mapped ? blockSize / 512 : 0, at + 0x1c);
+      bytes.writeUInt32LE(
+        (mapped ? blockSize / 512 : 0) + attributeSectors,
+        at + 0x1c,
+      );
+      if (attributeSectors > 0) bytes.writeUInt32LE(allocate(), at + 0x68);
       bytes.writeUInt32LE(
         ((mapped && mapping !== "blocks" ? 0x80000 : 0) | flags) >>> 0,
         at + 0x20,
