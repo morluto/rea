@@ -343,7 +343,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return;
         }
         targetFileOffsetBase = descriptor.targetFileOffsetBase;
-        if (descriptor.xtensaRules()) xtensaRules = ReaGhidraXtensaRules.correct(currentProgram.getLanguage());
+        if (descriptor.xtensaRules())
+            xtensaRules = ReaGhidraXtensaRules.correctForSession(currentProgram, existingProject);
         end(true);
         try {
             if (!descriptor.transport.equals("unix-socket") && descriptor.analysisExtensions.size() > 0)

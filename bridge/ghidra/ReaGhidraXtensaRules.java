@@ -8,9 +8,10 @@ import ghidra.app.plugin.processors.sleigh.template.ConstTpl;
 import ghidra.app.plugin.processors.sleigh.template.ConstructTpl;
 import ghidra.app.plugin.processors.sleigh.template.OpTpl;
 import ghidra.app.plugin.processors.sleigh.template.VarnodeTpl;
-import ghidra.app.script.GhidraScript;
+import ghidra.app.util.headless.HeadlessScript;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.lang.Language;
+import ghidra.program.model.listing.Program;
 import ghidra.program.model.pcode.PcodeOp;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -21,8 +22,9 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
 
-public final class ReaGhidraXtensaRules extends GhidraScript {
+public final class ReaGhidraXtensaRules extends HeadlessScript {
   static final String POLICY = "convert-v1";
+  private static final String BEFORE_ANALYSIS = "REA Xtensa instruction rules before analysis";
 
   private record Rule(
       List<String> faulty,
@@ -80,9 +82,20 @@ public final class ReaGhidraXtensaRules extends GhidraScript {
     if (arguments.length != 1 || !POLICY.equals(arguments[0]))
       throw new IllegalArgumentException("Xtensa instruction rules require the policy " + POLICY);
     println("REA Xtensa instruction rules: " + correct(currentProgram.getLanguage()));
+    currentProgram.getOptions(Program.PROGRAM_INFO).setString(BEFORE_ANALYSIS, POLICY);
   }
 
-  static JsonObject correct(Language language) throws ReflectiveOperationException {
+  static JsonObject correctForSession(Program program, boolean existingProject)
+      throws ReflectiveOperationException {
+    String installed =
+        program.getOptions(Program.PROGRAM_INFO).getString(BEFORE_ANALYSIS, null);
+    if (!existingProject && !POLICY.equals(installed))
+      throw new IllegalStateException(
+          "REA did not correct the Xtensa instruction rules before analysis");
+    return correct(program.getLanguage());
+  }
+
+  private static JsonObject correct(Language language) throws ReflectiveOperationException {
     JsonArray corrected = new JsonArray();
     JsonArray unrecognized = new JsonArray();
     Map<String, List<Constructor>> constructors = constructors((SleighLanguage) language);
@@ -105,13 +118,14 @@ public final class ReaGhidraXtensaRules extends GhidraScript {
       return "Ghidra's own rule for the Xtensa instruction "
           + mnemonic
           + " gives a wrong value. REA corrected the rule for this session, so pseudocode shows the"
-          + " value that the chip computes."
+          + " chip's result."
           + (mnemonic.endsWith(".s")
-              ? " It leaves out one thing: NaN, or a number that does not fit, becomes the largest or"
-                  + " smallest result on the chip."
+              ? " It does not show this: on the chip, NaN or a number that does not fit becomes the"
+                  + " largest or smallest result."
               : "")
           + (mnemonic.equals("round.s")
-              ? " On the chip, a number halfway between two whole numbers goes to the even one."
+              ? " An exact half goes to the even number on the chip, and away from zero in Ghidra's"
+                  + " ROUND."
               : "");
     if (report.getAsJsonArray("unrecognized").contains(name))
       return "REA does not recognize this Ghidra's rule for the Xtensa instruction "

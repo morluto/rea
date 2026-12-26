@@ -86,7 +86,7 @@ every session, including existing projects. It doesn't change the program, the p
 Ghidra installation. It replaces a rule only when it matches the faulty one exactly. Pseudocode still
 leaves out what the chip does with NaN and with a number that does not fit: the result is
 the largest or smallest one. For `round.s` the chip sends an exact half to the even number,
-and Ghidra's own rounding sends it up. A
+and Ghidra's `ROUND` sends it away from zero. A
 result for a function that uses one of these instructions says whether REA corrected it. The
 analysis profile records `xtensa_instruction_rules`.
 

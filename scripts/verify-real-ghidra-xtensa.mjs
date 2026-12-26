@@ -402,12 +402,16 @@ try {
     JSON.stringify(last),
   );
   await call("close_binary");
-  for (const writeConvert of [
-    writeXtensaConvertFixture,
-    writeXtensaConvertBigEndianFixture,
+  for (const [writeConvert, language] of [
+    [writeXtensaConvertFixture, XTENSA_LANGUAGE],
+    [writeXtensaConvertBigEndianFixture, "Xtensa:BE:32:default"],
   ]) {
     const convert = await writeConvert(workspace);
     await open(convert.path, convert.sha256);
+    assert.equal(
+      (await call("inspect_native_load_image")).observations.language_id,
+      language,
+    );
     for (const [name, mnemonic, expected] of [
       ["rea_xtensa_trunc", "trunc.s", /\(int\)\(param_1 \* 1\.0\)/u],
       ["rea_xtensa_trunc_eighths", "trunc.s", /\(int\)\(param_1 \* 8\.0\)/u],
@@ -439,20 +443,13 @@ try {
       );
       assert.match(pseudocode, expected);
       assert.doesNotMatch(pseudocode, /e-45|NAN\(/u);
-      assert.deepEqual(
-        converted.limitations.filter((item) => item.includes("own rule for")),
-        converted.limitations.filter((item) =>
-          item.startsWith(
-            `Ghidra's own rule for the Xtensa instruction ${mnemonic} gives`,
-          ),
-        ),
+      const [note, ...others] = converted.limitations.filter((item) =>
+        item.includes("own rule for"),
       );
-      assert.ok(
-        converted.limitations.some((item) =>
-          item.includes(` ${mnemonic} gives`),
-        ),
-        JSON.stringify(converted.limitations),
-      );
+      assert.deepEqual(others, []);
+      assert.match(note, new RegExp(` ${mnemonic} gives a wrong value`, "u"));
+      assert.equal(note.includes("NaN"), mnemonic !== "nsa");
+      assert.equal(note.includes("even number"), mnemonic === "round.s");
     }
     await call("close_binary");
   }
