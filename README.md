@@ -65,6 +65,17 @@ other agents that support local MCP servers can use
 [installation guide](docs/getting-started/installation.md) also covers NixOS,
 updates and troubleshooting. The Nix package includes Node.js.
 
+### Antidote: neutralize anti-analysis shields
+
+Some artifacts carry decoys, padding or deliberately ambiguous structure that
+exhausts or misleads an AI analyst without changing how the program runs. The
+`antidote` pass is a generalized answer to that whole class of shields, not to
+one tool (the Blind-LLM-Agents project is one reference target).
+
+Run `rea antidote <path>`, or call the `canonicalize_artifact` MCP tool. The
+CLI guide and the MCP contracts, both listed under [Documentation](#documentation),
+cover its options, results and limits.
+
 ## Showcases
 
 Each example starts with one question to an agent. Read the case study to see

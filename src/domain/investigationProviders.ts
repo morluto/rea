@@ -64,6 +64,12 @@ export const ELF_NOTES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const CANONICALIZE_PROVIDER = Object.freeze({
+  id: "rea-canonicalize",
+  name: "REA antidote canonicalizer",
+  version: "1",
+} as const);
+
 export const DWARF_UNITS_PROVIDER = Object.freeze({
   id: "rea-dwarf-units",
   name: "REA DWARF compile-unit parser",

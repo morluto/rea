@@ -24,6 +24,16 @@ export interface JsonDuplicateMember {
   readonly offset: number;
 }
 
+export interface JsonDuplicateScanLimits {
+  readonly maxDepth: number;
+  readonly maxRetainedNames: number;
+}
+
+export interface JsonDuplicateScanResult {
+  readonly member?: JsonDuplicateMember;
+  readonly limitReached: boolean;
+}
+
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 
@@ -123,21 +133,10 @@ class JsonNumberSourceCursor {
   }
 }
 
-/**
- * Find the first object member name that repeats within its object.
- *
- * `JSON.parse` keeps only the last value for a repeated name, so callers that
- * must not lose a declaration check the source text with this. The text must
- * already be valid JSON; the scan is iterative, so nesting depth is bounded by
- * memory rather than the call stack.
- */
-export const findDuplicateJsonMember = (
-  text: string,
-): JsonDuplicateMember | undefined => observeJsonMembers(text).duplicate;
-
 const observeJsonMembers = (
   text: string,
   observation?: JsonNumberObservation,
+  limits?: JsonDuplicateScanLimits,
 ) => {
   const cursor =
     observation !== undefined && mayHaveDecimalMember.test(text)
@@ -146,6 +145,7 @@ const observeJsonMembers = (
   const open: (Set<string> | null)[] = [];
   let expectName = false;
   let firstObjectMember: string | undefined;
+  let retainedNames = 0;
   for (let index = 0; index < text.length; index++) {
     const code = text.charCodeAt(index);
     if (code === QUOTE) {
@@ -182,9 +182,16 @@ const observeJsonMembers = (
         : raw.slice(1, -1);
       if (open.length === 1) firstObjectMember ??= name;
       if (names.has(name))
-        return { firstObjectMember, duplicate: { name, offset: start } };
+        return {
+          firstObjectMember,
+          duplicate: { name, offset: start },
+          limitReached: false,
+        };
       names.add(name);
       cursor?.member(name, text, index + 1);
+      retainedNames++;
+      if (limits !== undefined && retainedNames > limits.maxRetainedNames)
+        return { firstObjectMember, duplicate: undefined, limitReached: true };
       continue;
     }
     switch (text[index]) {
@@ -192,17 +199,31 @@ const observeJsonMembers = (
         cursor?.enter(true);
         open.push(new Set());
         expectName = true;
+        if (limits !== undefined && open.length > limits.maxDepth)
+          return {
+            firstObjectMember,
+            duplicate: undefined,
+            limitReached: true,
+          };
         break;
       case "[":
         cursor?.enter(false);
         open.push(null);
+        if (limits !== undefined && open.length > limits.maxDepth)
+          return {
+            firstObjectMember,
+            duplicate: undefined,
+            limitReached: true,
+          };
         break;
       case "}":
-      case "]":
+      case "]": {
         cursor?.leave();
-        open.pop();
+        const closed = open.pop();
+        if (closed instanceof Set) retainedNames -= closed.size;
         expectName = false;
         break;
+      }
       case ",":
         expectName = open.at(-1) instanceof Set;
         break;
@@ -210,5 +231,19 @@ const observeJsonMembers = (
         break;
     }
   }
-  return { firstObjectMember, duplicate: undefined };
+  return { firstObjectMember, duplicate: undefined, limitReached: false };
+};
+
+export const findDuplicateJsonMember = (
+  text: string,
+): JsonDuplicateMember | undefined => observeJsonMembers(text).duplicate;
+
+export const findDuplicateJsonMemberBounded = (
+  text: string,
+  limits: JsonDuplicateScanLimits,
+): JsonDuplicateScanResult => {
+  const members = observeJsonMembers(text, undefined, limits);
+  return members.duplicate === undefined
+    ? { limitReached: members.limitReached }
+    : { member: members.duplicate, limitReached: members.limitReached };
 };

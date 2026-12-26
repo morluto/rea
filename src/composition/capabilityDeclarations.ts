@@ -33,6 +33,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  CANONICALIZE_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DELPHI_MAP_PROVIDER,
@@ -293,6 +294,10 @@ export const CAPABILITY_DECLARATIONS = {
     "inspect_elf_dependencies",
   ),
   elfNotes: singleOperation(ELF_NOTES_PROVIDER, "inspect_elf_notes"),
+  canonicalizeArtifact: singleOperation(
+    CANONICALIZE_PROVIDER,
+    "canonicalize_artifact",
+  ),
   elfDebugLink: singleOperation(
     ELF_DEBUG_LINK_PROVIDER,
     "inspect_elf_debug_link",

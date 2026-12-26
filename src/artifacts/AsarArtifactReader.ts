@@ -42,7 +42,7 @@ import {
   assertArtifactSelectedSource,
   admitAsarHeader,
   readAsarHeader,
-  asarHeaderSlack,
+  asarHeaderLimitations,
   type AsarHeaderExtents,
 } from "../resources/index.js";
 import {
@@ -879,18 +879,8 @@ const asarCoverage = (
     extents.archiveBytes,
     members,
   );
-  const headerSlack = asarHeaderSlack(extents);
   const limitations = [
-    ...(firstNonzeroPadding === undefined
-      ? []
-      : [
-          `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(firstNonzeroPadding)}.`,
-        ]),
-    ...(headerSlack === null
-      ? []
-      : [
-          `${String(headerSlack.bytes)} byte(s) in the ASAR header pickle, the first at offset ${String(headerSlack.offset)}, follow the JSON header and its 4-byte alignment padding and were not examined.`,
-        ]),
+    ...asarHeaderLimitations(extents, firstNonzeroPadding),
     ...(unaccounted.firstOffset === null
       ? []
       : [

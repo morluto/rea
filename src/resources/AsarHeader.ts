@@ -84,12 +84,31 @@ export interface AsarHeaderExtents {
 
 const alignedJsonBytes = (length: number): number => Math.ceil(length / 4) * 4;
 
-export const asarHeaderSlack = (
+const asarHeaderSlack = (
   extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
 ): { readonly offset: number; readonly bytes: number } | null => {
   const offset = 16 + alignedJsonBytes(extents.jsonBytes);
   const headerEnd = 8 + extents.headerBytes;
   return headerEnd > offset ? { offset, bytes: headerEnd - offset } : null;
+};
+
+export const asarHeaderLimitations = (
+  extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
+  firstNonzeroPadding: number | undefined,
+): readonly string[] => {
+  const headerSlack = asarHeaderSlack(extents);
+  return [
+    ...(firstNonzeroPadding === undefined
+      ? []
+      : [
+          `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(firstNonzeroPadding)}.`,
+        ]),
+    ...(headerSlack === null
+      ? []
+      : [
+          `${String(headerSlack.bytes)} byte(s) in the ASAR header pickle, the first at offset ${String(headerSlack.offset)}, follow the JSON header and its 4-byte alignment padding and were not examined.`,
+        ]),
+  ];
 };
 
 export type AsarHeaderProbeExtents = Pick<
@@ -409,53 +428,74 @@ export const admitAsarHeader = async (
       requiredBytes: 16,
     });
   assertArtifactReadLength("ASAR size pickle", 0, 16, prefix.length);
-  const parsed = parseAsarHeaderExtents(prefix);
-  if (!parsed.ok) throw ASAR_EXTENT_REFUSALS[parsed.error]();
-  if (!Number.isSafeInteger(observed.size) || observed.size < 16)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "ASAR size pickle exceeds the measured file size",
-      { integrityCheck: "read-coverage" },
-    );
-  if (parsed.value.headerBytes > observed.size - 8)
-    throw truncatedArtifact(
-      "asar",
-      "ASAR header leaves its observed container",
-      {
-        offset: 8,
-        field: "header",
-        availableBytes: observed.size - 8,
-        requiredBytes: parsed.value.headerBytes,
-      },
-    );
+  const parsed = parseAsarHeaderPrefix(prefix, observed.size);
+  if (!parsed.ok) throw parsed.error;
   if (parsed.value.headerBytes > admission.maximumBytes)
     throw asarHeaderAdmissionFailure(admission, parsed.value.headerBytes);
-  return {
-    archiveBytes: observed.size,
-    ...parsed.value,
-  };
+  return parsed.value;
+};
+
+export const parseAsarHeaderPrefix = (
+  prefix: Uint8Array,
+  archiveBytes: number,
+): Result<AsarHeaderExtents, ArtifactReaderFailure> => {
+  const parsed = parseAsarHeaderExtents(prefix);
+  if (!parsed.ok) return err(ASAR_EXTENT_REFUSALS[parsed.error]());
+  if (!Number.isSafeInteger(archiveBytes) || archiveBytes < 16)
+    return err(
+      new ArtifactReaderFailure(
+        "integrity",
+        "ASAR size pickle exceeds the measured file size",
+        { integrityCheck: "read-coverage" },
+      ),
+    );
+  if (parsed.value.headerBytes > archiveBytes - 8)
+    return err(
+      truncatedArtifact("asar", "ASAR header leaves its observed container", {
+        offset: 8,
+        field: "header",
+        availableBytes: archiveBytes - 8,
+        requiredBytes: parsed.value.headerBytes,
+      }),
+    );
+  return ok({ archiveBytes, ...parsed.value });
 };
 
 export const createAsarHeaderSignatureProbe = (
   admission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
 ): AsarHeaderSignatureProbe => new AsarHeaderSignatureProbeImpl(admission);
 
+interface AsarHeaderJson {
+  readonly header: unknown;
+  readonly firstNonzeroPadding: number | undefined;
+}
+
+const asarJsonHeaderBytes = (
+  extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
+): number =>
+  Math.min(alignedJsonBytes(extents.jsonBytes), extents.headerBytes - 8);
+
 export const readAsarHeader = async (
   handle: Pick<FileHandle, "read">,
   extents: AsarHeaderExtents,
   signal?: AbortSignal,
-): Promise<{
-  readonly header: unknown;
-  readonly firstNonzeroPadding: number | undefined;
-}> => {
-  const length = Math.min(
-    alignedJsonBytes(extents.jsonBytes),
-    extents.headerBytes - 8,
-  );
-  const bytes = await readFileHandleRange(handle, 16, length, () =>
-    assertArtifactReadActive(signal),
+): Promise<AsarHeaderJson> => {
+  const bytes = await readFileHandleRange(
+    handle,
+    16,
+    asarJsonHeaderBytes(extents),
+    () => assertArtifactReadActive(signal),
   );
   assertArtifactReadActive(signal);
+  return parseAsarHeaderJson(bytes, extents);
+};
+
+export const parseAsarHeaderJson = (
+  bytesAfterPrefix: Uint8Array,
+  extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
+): AsarHeaderJson => {
+  const length = asarJsonHeaderBytes(extents);
+  const bytes = bytesAfterPrefix.subarray(0, length);
   assertArtifactReadLength("ASAR JSON header", 16, length, bytes.length);
   let json: string;
   try {

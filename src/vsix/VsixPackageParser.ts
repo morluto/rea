@@ -45,6 +45,11 @@ import {
 } from "../domain/xmlDocument.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
+import {
+  NODE_FILE_CANDIDATES,
+  NODE_INDEX_CANDIDATES,
+  resolveEntryPoint,
+} from "../domain/nodePackageEntry.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
@@ -351,25 +356,6 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
     path:
       segments.length === 0 ? "extension" : `extension/${segments.join("/")}`,
   };
-};
-
-const NODE_FILE_CANDIDATES = ["", ".js", ".json", ".node"] as const;
-const NODE_INDEX_CANDIDATES = [
-  "/index.js",
-  "/index.json",
-  "/index.node",
-] as const;
-
-const resolveEntryPoint = (
-  declared: string,
-  suffixes: readonly string[],
-  pathCounts: ReadonlyMap<string, number>,
-): { path: string; present: boolean } => {
-  for (const suffix of suffixes) {
-    const candidate = `${declared}${suffix}`;
-    if (pathCounts.has(candidate)) return { path: candidate, present: true };
-  }
-  return { path: declared, present: false };
 };
 
 const caseOnlyEntryPointMatch = (

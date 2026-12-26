@@ -392,6 +392,18 @@ Supply a new output directory when you set `--output-root`. See the
 and member selection. If you only need one member, select its occurrence ID
 instead of extracting the whole archive.
 
+Reduce a WASM, Electron `.asar` or JSON artifact that may be hardened against
+analysis to bounded facts, without executing it:
+
+```bash
+rea antidote /absolute/path/to/app.asar --json
+rea antidote /absolute/path/to/core.wasm --antidote-format wasm --json
+```
+
+`--antidote-format` selects how the input is read; the global `--format` still
+selects output rendering. See [artifact canonicalization](../reference/mcp-contracts.md#artifact-canonicalization-antidote)
+for what the pass keeps, collapses and leaves unverified, and for its budgets.
+
 ### JAR, WAR, and EAR archives
 
 List the stored entries in a JAR, WAR or EAR without starting Java:
