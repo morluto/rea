@@ -225,8 +225,8 @@ it("projects options only for admitted modern dylib command layouts", async () =
       fields["time stamp"],
     ]),
   ).toEqual([
-    ["LC_REEXPORT_DYLIB", "marked (offset 28)", 0x0a, undefined],
-    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_REEXPORT_DYLIB", "marked (offset 28)", undefined, marker],
+    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 24)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 32)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 28)", undefined, marker + 1],

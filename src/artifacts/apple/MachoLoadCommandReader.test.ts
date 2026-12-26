@@ -1011,6 +1011,33 @@ describe("Mach-O load command reader: decodes thin-image load commands", () => {
       [false, false, false, false],
     ]);
   });
+
+  it("keeps marker-valued timestamps on classic reexport and upward dylib commands", async () => {
+    const image = machoImage({
+      commands: [
+        dylibUseCommand(LC.REEXPORT_DYLIB, "@loader_path/libre.dylib", 0x9),
+        dylibUseCommand(LC.LOAD_UPWARD_DYLIB, "@rpath/libup.dylib", 0x2),
+      ],
+    });
+    const facts = await read(image);
+    if (facts.status !== "parsed") throw new Error(facts.status);
+    const dependencies = facts.slices[0]?.dependencies;
+    expect(
+      dependencies?.map(
+        ({ command, encoding, weak, upward, reexport, delayed_init }) => [
+          command,
+          encoding,
+          weak,
+          upward,
+          reexport,
+          delayed_init,
+        ],
+      ),
+    ).toEqual([
+      ["LC_REEXPORT_DYLIB", "dylib_command", false, false, true, false],
+      ["LC_LOAD_UPWARD_DYLIB", "dylib_command", false, true, false, false],
+    ]);
+  });
 });
 
 describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
