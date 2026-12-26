@@ -73,6 +73,7 @@ it("reports a rejected child close before awaiting its peer and only retries the
     observed = await failure.reached(closing, "artifact rejection");
   } finally {
     nativeClose.release();
+    await closing;
   }
   const first = await closing;
   if (first.ok) throw new Error("Expected mixed close failure");
