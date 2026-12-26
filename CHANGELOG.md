@@ -168,6 +168,7 @@
 - Stop scanning retained artifact inventory matches for a ranked page when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating a retained artifact comparison when an MCP summary or page request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop following retained Evidence links when the caller cancels a call path, changed-behavior analysis, static/runtime correlation, or reconstruction verification. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop sizing large diagnostic details when an automatic MCP failure summary is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Give the Kuna provider your own function boundaries with `open_binary.function_bounds_path` or `--function-bounds`, and limit the inventory to them with `function_bounds_only`. Needs Kuna 1.1021 or later. [#15049](https://github.com/morluto/rea/issues/15049).
 - Analyze large JavaScript bundles with less CPU by not repeating two whole-program checks. Results are unchanged. [#7510](https://github.com/morluto/rea/issues/7510).
 - Keep Expo Router route candidates when JavaScript member-mutation analysis reaches its limit. Route coverage stays partial. [#7510](https://github.com/morluto/rea/issues/7510).

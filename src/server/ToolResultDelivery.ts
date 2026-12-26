@@ -72,7 +72,7 @@ import {
   type RetainedRecoveryTools,
 } from "./retainedEvidenceResource.js";
 import {
-  boundedFailureSummary,
+  boundedFailureSummarySteps,
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
@@ -1106,16 +1106,15 @@ export class ToolResultDelivery {
   }
 }
 
-const measureBudgetedSummary = async (
-  input: Parameters<typeof budgetedSummaryBytesSteps>[0],
+const completeBudgetedSteps = async <Value>(
+  steps: Generator<void, Value>,
   signal: AbortSignal | undefined,
-): Promise<number | undefined> => {
-  signal?.throwIfAborted();
-  const steps = budgetedSummaryBytesSteps(input, signal !== undefined);
+): Promise<Value> => {
   try {
+    signal?.throwIfAborted();
     for (;;) {
       const step = steps.next();
-      if (step.done && step.value === undefined) return undefined;
+      if (step.done && step.value === undefined) return step.value;
       if (signal !== undefined) {
         await dispatchQueuedInterrupts();
         signal.throwIfAborted();
@@ -1123,9 +1122,18 @@ const measureBudgetedSummary = async (
       if (step.done) return step.value;
     }
   } finally {
-    steps.return(undefined);
+    steps.return(undefined as never);
   }
 };
+
+const measureBudgetedSummary = (
+  input: Parameters<typeof budgetedSummaryBytesSteps>[0],
+  signal: AbortSignal | undefined,
+): Promise<number | undefined> =>
+  completeBudgetedSteps(
+    budgetedSummaryBytesSteps(input, signal !== undefined),
+    signal,
+  );
 
 const overBudgetSummary = async (
   evidence: Evidence,
@@ -1417,37 +1425,41 @@ const budgetedFailure = async (
   if (budget === undefined) return undefined;
   if (isRefusedEvidenceCapacityFailure(projected)) return undefined;
   const wire = { error: projected } as unknown as JsonValue;
-  const completeBytes = await measureBudgetedSummary(
-    {
-      detail: undefined,
-      evidence: wire,
-      budget,
-      retained: true,
-      pageable: true,
-    },
-    signal,
-  ).catch((cause: unknown) => {
+  try {
+    const completeBytes = await measureBudgetedSummary(
+      {
+        detail: undefined,
+        evidence: wire,
+        budget,
+        retained: true,
+        pageable: true,
+      },
+      signal,
+    );
+    if (completeBytes === undefined || isAborted(signal)) return undefined;
+    const evidence = failureEvidence("mcp", request.tool, wire);
+    const summary = await completeBudgetedSteps(
+      boundedFailureSummarySteps(
+        projected,
+        budget.bytes - ERROR_WRAPPER_BYTES,
+        agentBudgetDelivery({
+          operation: evidence.operation,
+          evidenceId: evidence.evidence_id,
+          completeBytes,
+          budget,
+          recovery: { kind: "session" },
+          failure: { tool: request.tool },
+        }),
+        signal !== undefined,
+      ),
+      signal,
+    );
+    if (isAborted(signal) || !selection.record(evidence).ok) return undefined;
+    return { evidence, projected: summary };
+  } catch (cause: unknown) {
     if (isAborted(signal) && cause === signal.reason) return undefined;
     throw cause;
-  });
-  if (completeBytes === undefined) return undefined;
-  const evidence = failureEvidence("mcp", request.tool, wire);
-  const summary = boundedFailureSummary(
-    projected,
-    budget.bytes - ERROR_WRAPPER_BYTES,
-    agentBudgetDelivery({
-      operation: evidence.operation,
-      evidenceId: evidence.evidence_id,
-      completeBytes,
-      budget,
-      recovery: { kind: "session" },
-      failure: { tool: request.tool },
-    }),
-  );
-  if (signal !== undefined) await dispatchQueuedInterrupts();
-  if (signal?.aborted === true || !selection.record(evidence).ok)
-    return undefined;
-  return { evidence, projected: summary };
+  }
 };
 
 const inlinePartialObservation = (
