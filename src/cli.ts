@@ -49,7 +49,8 @@ import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
 import * as artifactComparisonModule from "./cli/artifactComparisonCommand.js";
-import * as managedModule from "./cli/managedCommands.js";
+import * as managedInspectionModule from "./cli/managedInspectionCommands.js";
+import * as managedWorkflowModule from "./cli/managedCommands.js";
 import * as firmwareModule from "./cli/firmwareCommands.js";
 import * as uefiModule from "./cli/uefiCommands.js";
 import * as androidModule from "./cli/androidCommands.js";
@@ -124,7 +125,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   artifact: artifactModule,
   artifactComparison: artifactComparisonModule,
   appleBundleArtifact: artifactModule,
-  managed: managedModule,
+  managed: managedInspectionModule,
+  managedWorkflow: managedWorkflowModule,
   firmware: firmwareModule,
   uefi: uefiModule,
   android: androidModule,
