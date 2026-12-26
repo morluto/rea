@@ -113,9 +113,7 @@ cliTest(
 
       const { call } = await connectLocalToolsMcp();
       const input = {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_script_sources: true,
         fetch_source_maps: false,

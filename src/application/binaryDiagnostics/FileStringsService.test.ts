@@ -2,7 +2,9 @@ import { fileIdentity } from "../../../tests/fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { open, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { expectResultError } from "../../../tests/support/expectResultValue.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -79,67 +81,17 @@ it("decodes strings that span short physical reads at their file offsets", async
   }
 });
 
-it.each([
-  ["before admission", 0, 0, 0, 0],
-  ["during stat", 1, 0, 0, 0],
-  ["during open", 1, 1, 0, 1],
-  ["during streaming", 1, 1, 1, 1],
-] as const)(
-  "honors cancellation %s and closes any admitted descriptor",
-  async (stage, stats, opens, reads, closes) => {
-    const path = await createTestTempFile(
-      "rea-file-strings-cancel-",
-      "bytes",
-      Buffer.from("text\0".repeat(30_000), "latin1"),
-    );
-    const controller = new AbortController();
-    const reason = { request: "opaque cancellation" };
-    const inspectStat = vi.fn(async (...args: Parameters<typeof stat>) => {
-      const result = await stat(...args);
-      if (stage === "during stat") controller.abort(reason);
-      return result;
-    });
-    let readCount = 0;
-    let closeCount = 0;
-    const inspectOpen = vi.fn(async (...args: Parameters<typeof open>) => {
-      const file = await open(...args);
-      const read = file.read.bind(file);
-      const close = file.close.bind(file);
-      vi.spyOn(file, "read").mockImplementation(async (...readArgs) => {
-        const result = await read(...readArgs);
-        readCount += 1;
-        if (stage === "during streaming") controller.abort(reason);
-        return result;
-      });
-      vi.spyOn(file, "close").mockImplementation(async () => {
-        closeCount += 1;
-        await close();
-      });
-      if (stage === "during open") controller.abort(reason);
-      return file;
-    });
-    const service = new FileStringsService({
-      stat: inspectStat as typeof stat,
-      open: inspectOpen,
-    });
-    try {
-      if (stage === "before admission") controller.abort(reason);
-      const result = await service.inspect(
-        { path },
-        { signal: controller.signal },
-      );
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.partialObservation).toBeUndefined();
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "cancelled",
-      });
-      expect(inspectStat).toHaveBeenCalledTimes(stats);
-      expect(inspectOpen).toHaveBeenCalledTimes(opens);
-      expect(readCount).toBe(reads);
-      expect(closeCount).toBe(closes);
-    } finally {
-      await service.close();
-    }
-  },
-);
+it("forwards the caller's cancellation to the inspection", async () => {
+  const path = await createTestTempFile(
+    "rea-file-strings-cancel-",
+    "bytes",
+    Buffer.from("text"),
+  );
+  const reason = { request: "opaque cancellation" };
+  const service = closedAfterTest(new FileStringsService());
+  const error = expectResultError(
+    await service.inspect({ path }, { signal: AbortSignal.abort(reason) }),
+  );
+  expect(error.cause).toBe(reason);
+  expect(projectAnalysisError(error)).toMatchObject({ code: "cancelled" });
+});

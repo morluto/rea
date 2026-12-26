@@ -83,6 +83,35 @@ it("accepts a volume partition descriptor and rejects reserved types", () => {
   }
 });
 
+it.each([
+  { joliet: false, label: "primary", index: 0 },
+  { joliet: true, label: "Joliet supplementary", index: 1 },
+])(
+  "reports the reserved bytes of the $label volume descriptor",
+  ({ joliet, label, index }) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const base = layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES;
+    const clean = descriptors(bytes);
+    if (!clean.ok) throw clean.error;
+    bytes.fill(0x55, base + 883, base + 1395);
+    expect(descriptors(bytes)).toEqual(clean);
+
+    bytes[base + 882] = 1;
+    bytes[base + 1395] = 2;
+    bytes[base + ISO9660_SECTOR_BYTES - 1] = 3;
+    const changed = descriptors(bytes);
+    if (!changed.ok) throw changed.error;
+    expect(changed.value).toEqual({
+      ...clean.value,
+      treeCoverage: "unknown",
+      limitations: [
+        `3 nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(base + 882)}, were not interpreted.`,
+        ...clean.value.limitations,
+      ],
+    });
+  },
+);
+
 it("accepts identical primary recordings and rejects a conflicting root", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const first = layout.primaryDescriptor;
