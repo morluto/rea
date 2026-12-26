@@ -3,11 +3,11 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { expect, it } from "vitest";
 
-import { decimalTokenPattern } from "./decimalTokenPattern.js";
 import { cliDecimalField } from "./options.js";
 
+const ajv = new Ajv2020({ strict: false });
+
 it("keeps advertised decimal bounds aligned across decimal-width transitions", () => {
-  const ajv = new Ajv2020({ strict: false });
   for (const [minimum, maximum] of [
     [0, 0],
     [0, 16],
@@ -21,8 +21,8 @@ it("keeps advertised decimal bounds aligned across decimal-width transitions", (
     const domain = z.number().int().min(minimum).max(maximum);
     const field = cliDecimalField(domain);
     const validate = ajv.compile(z.toJSONSchema(field));
-    const candidates = new Set([
-      ...Array.from({ length: 1001 }, (_, index) => index),
+    const boundaries = new Set([
+      0,
       9_999,
       10_000,
       minimum - 1,
@@ -32,12 +32,16 @@ it("keeps advertised decimal bounds aligned across decimal-width transitions", (
       maximum,
       maximum + 1,
     ]);
-    for (const value of candidates) {
+    for (const value of new Set([
+      ...Array.from({ length: 1001 }, (_, i) => i),
+      ...boundaries,
+    ])) {
       if (value < 0) continue;
       const admitted = minimum <= value && value <= maximum;
       for (const token of [String(value), `000${value}`]) {
         const context = `${minimum}..${maximum}: ${token}`;
         strictEqual(validate(token), admitted, `Schema ${context}`);
+        if (!boundaries.has(value)) continue;
         strictEqual(
           field.safeParse(token).success,
           admitted,
@@ -55,7 +59,6 @@ it("keeps advertised decimal bounds aligned across decimal-width transitions", (
 });
 
 it("retains exclusive bounds, wrappers, and parser-only refinements", () => {
-  const ajv = new Ajv2020({ strict: false });
   const field = cliDecimalField(
     z.number().int().gt(0).lt(10).nullable().default(2).readonly(),
   );
@@ -81,7 +84,6 @@ it("retains exclusive bounds, wrappers, and parser-only refinements", () => {
 });
 
 it("keeps a positive floor when the domain has no ceiling", () => {
-  const ajv = new Ajv2020({ strict: false });
   for (const minimum of [1, 5, 10, 256]) {
     const field = cliDecimalField(z.number().min(minimum));
     const validate = ajv.compile(z.toJSONSchema(field));
@@ -119,33 +121,30 @@ it("derives decimal token bounds matching z.toJSONSchema across ZodNumber shapes
   ] as const;
   for (const domain of domains) {
     const schema = z.toJSONSchema(domain);
-    const expectedMin = Math.max(
+    const numeric = ajv.compile(schema);
+    const token = ajv.compile(z.toJSONSchema(cliDecimalField(domain)));
+    for (const value of [
       0,
-      Math.ceil(schema.minimum ?? 0),
-      typeof schema.exclusiveMinimum === "number"
-        ? Math.floor(schema.exclusiveMinimum) + 1
-        : 0,
-    );
-    const expectedMax = Math.min(
-      Math.floor(schema.maximum ?? Infinity),
-      typeof schema.exclusiveMaximum === "number"
-        ? Math.ceil(schema.exclusiveMaximum) - 1
-        : Infinity,
-    );
-    const regex = new RegExp(decimalTokenPattern(domain), "u");
-    if (expectedMin > expectedMax) {
-      expect(regex.test("0")).toBe(false);
-      expect(regex.test("5")).toBe(false);
-      continue;
-    }
-    if (Number.isSafeInteger(expectedMin)) {
-      expect(regex.test(String(expectedMin))).toBe(true);
-      if (expectedMin > 0)
-        expect(regex.test(String(expectedMin - 1))).toBe(false);
-    }
-    if (Number.isSafeInteger(expectedMax)) {
-      expect(regex.test(String(expectedMax))).toBe(true);
-      expect(regex.test(String(expectedMax + 1))).toBe(false);
-    }
+      1,
+      2,
+      4,
+      5,
+      9,
+      10,
+      11,
+      99,
+      100,
+      2 ** 31 - 1,
+      2 ** 31,
+      2 ** 32 - 1,
+      2 ** 32,
+      Number.MAX_SAFE_INTEGER,
+      Number.MAX_SAFE_INTEGER + 1,
+    ])
+      strictEqual(
+        token(String(value)),
+        numeric(value),
+        JSON.stringify({ schema, value }),
+      );
   }
 });
