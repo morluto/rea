@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { residentMftAttribute } from "../../../tests/fixtures/ntfsMftExtension.js";
+import {
+  mftFileNameAttribute,
+  residentMftAttribute,
+} from "../../../tests/fixtures/ntfsMftExtension.js";
 import {
   readMftAttributes,
   summarizeMftAttributes,
@@ -312,5 +315,55 @@ it("keeps a supported compressed control readable", () => {
     attributeCoverage: "complete",
     attributeIssue: null,
     attributes: [{ flags: 0x0001 }],
+  });
+});
+
+it("keeps readable siblings after a rejected attribute flag through both readers", () => {
+  const rejected = residentMftAttribute(0x80, 0, Buffer.from("data"));
+  rejected.writeUInt16LE(0x0100, 12);
+  const marker = Buffer.alloc(8);
+  marker.writeUInt32LE(0xffffffff);
+  const bytes = Buffer.concat([
+    rejected,
+    mftFileNameAttribute(1, "sibling"),
+    marker,
+  ]);
+  const detail = readMftAttributes(bytes, 0, bytes.length, 4096);
+  expect(detail).toMatchObject({
+    attributeCoverage: "incomplete",
+    attributeIssue: {
+      kind: "malformed",
+      message: "NTFS attribute flags 0x0100 set reserved bits",
+    },
+  });
+  expect(detail.attributes.map((attribute) => attribute.type)).toEqual([0x30]);
+  expect(detail.fileNames.map((file) => file.name)).toEqual(["sibling"]);
+  expect(summarizeMftAttributes(bytes, 0, bytes.length, 4096)).toEqual({
+    fileNameCount: 1,
+    fileNameCoverage: "incomplete",
+    attributeCoverage: "incomplete",
+  });
+});
+
+it("still stops the walk on a bad outer attribute length", () => {
+  const bad = residentMftAttribute(0x80, 0, Buffer.from("data"));
+  bad.writeUInt32LE(16, 4);
+  const marker = Buffer.alloc(8);
+  marker.writeUInt32LE(0xffffffff);
+  const bytes = Buffer.concat([bad, mftFileNameAttribute(2, "lost"), marker]);
+  const detail = readMftAttributes(bytes, 0, bytes.length, 4096);
+  expect(detail).toMatchObject({
+    attributes: [],
+    fileNames: [],
+    attributeCoverage: "incomplete",
+    attributeIssue: {
+      kind: "malformed",
+      message: "Invalid attribute length",
+    },
+  });
+  expect(summarizeMftAttributes(bytes, 0, bytes.length, 4096)).toEqual({
+    fileNameCount: 0,
+    fileNameCoverage: "incomplete",
+    attributeCoverage: "incomplete",
   });
 });
