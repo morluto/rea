@@ -74,6 +74,7 @@
 
 - Read Playwright 1.64.1, 1.65.1 and 1.65.2 `recordHar` files that hold a WebSocket, an open event stream or an unfinished request, and files from `mode: "minimal"`. Their unmeasured times are `-1`, and one such entry made REA refuse the whole file. [#25313](https://github.com/morluto/rea/pull/25313). Thanks @Plastic-time.
 
+- Stop measuring forwarded build screenshots when the MCP client cancels the request.
 - Stop encoding large MCP error replies when the client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding MCP replies with known metadata when the client cancels. The complete Evidence remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep available partial Evidence when an MCP request is cancelled and skip building a summary or error report for the cancelled reply. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -304,6 +305,8 @@
 - Report truncated Windows Prefetch signatures when the captured bytes identify the format. [#24376](https://github.com/morluto/rea/pull/24376). Thanks @XiaoBinGan.
 
 - Keep the original file error when reading JSON input in the CLI, so a permission denial still reports which file needs read access even if its error code is available only once.
+
+- Explain when a CLI JSON input path is missing or points to a directory. If the file handle could not be closed, the CLI asks you to check cleanup before retrying. [#25303](https://github.com/morluto/rea/pull/25303).
 
 - Ignore error-shaped data inside a failed CLI report when suggesting flags. Keep the flags recorded by the report itself or its analysis. [#18940](https://github.com/morluto/rea/issues/18940).
 
@@ -685,6 +688,8 @@
 - Shorten MCP descriptions for .NET metadata, feature inventories and protobuf descriptors. Each tool keeps its paging instructions and uses `detail` for shared delivery guidance. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Shorten nine MCP file tool descriptions. The `detail` field explains how to retrieve a full result, and each tool describes its own summary or paging options. [#17345](https://github.com/morluto/rea/issues/17345).
+
+- Trim repeated MCP guidance for artifact inventories and compact input schemas. Keep source choices, coverage limits and paging instructions available in the tool list. [#17345](https://github.com/morluto/rea/issues/17345).
 
 - Keep custom MCP tool lists small when a tool is missing. If no focused pack fits, REA suggests a setup command that keeps the selected families and adds only the missing ones. [#17345](https://github.com/morluto/rea/issues/17345).
 
