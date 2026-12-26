@@ -344,6 +344,10 @@ export function* erofsDirectoryRecords(
       throw invalid(
         `a name at bytes ${String(start)} to ${String(end)} of a block`,
       );
+    if (fields.u8(at + DIRECTORY_RECORD_BYTES - 1) !== 0)
+      throw invalid(
+        `a directory entry at byte ${String(at)} with a nonzero reserved byte`,
+      );
     yield {
       inode: safeNumber(fields.word(at, 64), directory.offset, "nid"),
       name: block.subarray(start, end),
