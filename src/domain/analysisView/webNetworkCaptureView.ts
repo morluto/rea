@@ -36,6 +36,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  inheritedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -437,8 +438,7 @@ export const projectWebNetworkCaptureView = (
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
       ...new Set([
-        ...parent.limitations,
-        ...report.limitations,
+        ...inheritedViewLimitations(parent, report.limitations),
         "Capture record pages cover the records selected into the parent Evidence, in that selected order; total_records counts the original decoded capture.",
       ]),
     ],

@@ -312,7 +312,7 @@ const bundleComparisonFixture = (count: number, malformed?: number) => {
     right_evidence_ids: [`ev_${index.toString(16).padStart(64, "0")}`],
     left_digest: null,
     right_digest: "b".repeat(64),
-    limitations: [],
+    limitations: index === 0 ? ["Only the right record was supplied."] : [],
   }));
   return createEvidence(
     unknownTarget("derived-from-linked-evidence"),
@@ -338,8 +338,9 @@ const bundleComparisonFixture = (count: number, malformed?: number) => {
           unresolved: 0,
         },
         changes,
-        limitations: [],
+        limitations: ["Some bundle records were unavailable."],
       },
+      limitations: ["Some bundle records were unavailable."],
       confidence: "derived",
       authority: "analyst-inference",
     },
@@ -415,7 +416,15 @@ it("stops a cold bundle comparison before selecting the page after cancellation"
       parseEvidence(reply.structuredContent).normalized_result,
     ).toMatchObject({
       parent_evidence_id: parent.evidence_id,
-      items: [{ key: `record-${offset}`, classification: "added" }],
+      limitations: [],
+      items: [
+        {
+          key: `record-${offset}`,
+          classification: "added",
+          limitations:
+            offset === 0 ? ["Only the right record was supplied."] : [],
+        },
+      ],
       coverage: {
         examined: 1,
         total: count,
@@ -755,8 +764,12 @@ it("preserves native relationship coverage through inline and retained MCP views
       expect(evidence.normalized_result).toMatchObject({
         item: [],
         coverage: { total: 0, exhausted: true },
-        limitations: expect.arrayContaining(["Fixture dossier caveat"]),
+        parent_evidence_id: parent.evidence_id,
+        limitations: expect.not.arrayContaining(["Fixture dossier caveat"]),
       });
+      expect(
+        JSON.stringify(session.evidenceById(parent.evidence_id)),
+      ).toContain("Fixture dossier caveat");
       expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
       outputs.push(evidence);
     }
@@ -1199,9 +1212,10 @@ it("projects opted-in query names identically from retained and portable MCP Evi
 it("discovers an oversized native dossier by exact metadata and reads its retained view", async () => {
   const { client, session } = await connect();
   const { tools } = await client.listTools();
-  expect(tools.some((tool) => tool.name === "inspect_analysis_view")).toBe(
-    true,
-  );
+  const reader = tools.find((tool) => tool.name === "inspect_analysis_view");
+  expect(reader?.inputSchema.properties).toMatchObject({
+    view: { description: expect.stringContaining("parent_evidence_id") },
+  });
   const discovery = tools.find((tool) => tool.name === "get_evidence_bundle");
   expect(discovery?.description).toContain(
     "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
@@ -1618,7 +1632,7 @@ it("rejects self-contained WASM and EVM Evidence views when the subject format d
 });
 
 it("admits portable captures before SDK Evidence parsing and preserves capture caveats", async () => {
-  const { client } = await connect(undefined, undefined, 524_288);
+  const { client, session } = await connect(undefined, undefined, 524_288);
   const dense = analysisViewCaptureEvidence(analysisViewObjectDenseCapture());
   const refused = await client.callTool({
     name: "inspect_analysis_view",
@@ -1644,6 +1658,8 @@ it("admits portable captures before SDK Evidence parsing and preserves capture c
   };
   const parent = analysisViewCaptureEvidence(capture);
   expect(parent.limitations).not.toContain(caveat);
+  const recorded = session.recordEvidence(parent);
+  if (!recorded.ok) throw recorded.error;
   const response = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -1652,14 +1668,16 @@ it("admits portable captures before SDK Evidence parsing and preserves capture c
     },
   });
   const result = parseEvidence(response.structuredContent);
-  expect(result.limitations.filter((value) => value === caveat)).toEqual([
-    caveat,
-  ]);
+  expect(result.limitations).not.toContain(caveat);
   expect(result.normalized_result).toMatchObject({
     groups: [{ content_types: [], flags: ["single-sample"] }],
-    limitations: expect.arrayContaining([caveat]),
+    parent_evidence_id: parent.evidence_id,
+    limitations: expect.not.arrayContaining([caveat]),
     unknowns: [expect.stringMatching(/unavailable status or content type/iu)],
   });
+  expect(JSON.stringify(session.evidenceById(parent.evidence_id))).toContain(
+    caveat,
+  );
 });
 
 it("rejects inconsistent portable coverage and accepts caller-ordered ordinal subsets", async () => {

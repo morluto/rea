@@ -12,7 +12,10 @@ import { evmInterfaceSchema } from "../evm/evmInterface.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  inheritedViewLimitations,
+  pageViewCoverage,
+} from "./analysisViewCoverage.js";
 import {
   analysisTextPageItemSchema,
   byteBoundedTextItemView,
@@ -67,7 +70,9 @@ export const projectEvmInterfaceView = createReportProjector(
     const shared = {
       ...viewParentIdentity(parent, "inspect_evm_interface"),
       artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      limitations: uniqueSorted(
+        inheritedViewLimitations(parent, report.limitations),
+      ),
       unknowns: [
         "Candidates remain inferred; discovery completeness, bytecode kind, hardfork and deployment authenticity are unknown. Runtime execution was not performed.",
       ],

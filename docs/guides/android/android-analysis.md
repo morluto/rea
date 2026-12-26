@@ -147,8 +147,9 @@ The same JSON works with CLI `--view` or retained `inspect_analysis_view`.
 declared or resolved name, actions match any requested action, and different
 filters combine with AND. `exported` matches only explicit declarations, keeping
 `exported_default` separate. Empty selectors match nothing. Every selected row
-retains its parent-array `source_index` and `declaration_coverage`; source coverage,
-parent identity and limitations remain alongside the page. Follow
+retains its parent-array `source_index` and `declaration_coverage`. The page reports
+source coverage and identifies the parent. Read the parent Evidence for the
+original limitations. Follow
 `coverage.next_offset`. The 1 MiB projection budget can shorten a page; a single
 oversized row requires fewer selected fields. Exhausting a partial source does
 not establish complete manifest coverage. `facet: "component-summary"` applies

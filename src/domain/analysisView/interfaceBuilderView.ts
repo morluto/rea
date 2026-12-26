@@ -1,3 +1,4 @@
+import { inheritedViewLimitations } from "./analysisViewCoverage.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
@@ -144,7 +145,9 @@ export const projectInterfaceBuilderView = createReportProjector(
       ...(report.resource_root === undefined
         ? {}
         : { resource_root: report.resource_root }),
-      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      limitations: uniqueSorted(
+        inheritedViewLimitations(parent, report.limitations),
+      ),
       unknowns: [
         "Rows describe recognized archive objects and connections only; unrecognized classes, fields and runtime-created UI remain unknown.",
         ...(graph.truncated

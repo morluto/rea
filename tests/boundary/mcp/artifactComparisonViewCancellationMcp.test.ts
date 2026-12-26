@@ -66,7 +66,11 @@ it.each([
       throw new Error("Retained comparison views must not launch a provider");
     });
     const count = 520;
-    const parent = parentEvidence(comparison(count));
+    const limitation = "Only the first manifest was complete.";
+    const parent = parentEvidence({
+      ...comparison(count),
+      limitations: [limitation],
+    });
     expect(session.recordEvidence(parent).ok).toBe(true);
     const lookup = session.evidenceForAnalysis.bind(session);
     const original = lookup(parent.evidence_id);
@@ -152,6 +156,7 @@ it.each([
       parseEvidence(reply.structuredContent).normalized_result,
     ).toMatchObject({
       parent_evidence_id: parent.evidence_id,
+      limitations: view.kind === "summary" ? [limitation] : [],
       ...(view.kind === "summary"
         ? {
             kind: "summary",
@@ -163,6 +168,7 @@ it.each([
             coverage: { total: count, next_offset: 1 },
           }),
     });
+    expect(lookup(parent.evidence_id)).toBe(original);
   },
 );
 

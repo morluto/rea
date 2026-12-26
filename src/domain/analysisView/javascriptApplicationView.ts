@@ -360,11 +360,13 @@ const parentFields = (
   analysis: JavaScriptApplicationAnalysisResult,
   sourceCoverage: JavaScriptApplicationSourceCoverage,
 ) => {
-  const limitations = [
-    ...analysis.limitations,
-    ...analysis.graph.limitations,
-    ...analysis.semantic_graph.limitations,
-  ];
+  const limitations = parent.referenceParentFacts
+    ? []
+    : [
+        ...analysis.limitations,
+        ...analysis.graph.limitations,
+        ...analysis.semantic_graph.limitations,
+      ];
   return {
     limitations,
     fields: {

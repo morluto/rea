@@ -144,8 +144,7 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
   const shared = {
     ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
-    limitations: boundedViewLimitations(parent, [
-      ...limitations,
+    limitations: boundedViewLimitations(parent, limitations, [
       "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
     ]),
     unknowns: [] as string[],

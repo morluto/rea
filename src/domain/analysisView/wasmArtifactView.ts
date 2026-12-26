@@ -15,6 +15,7 @@ import {
 } from "../wasm/wasmArtifact.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
+  inheritedViewLimitations,
   completeWithinViewCoverage,
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -92,7 +93,9 @@ export const projectWasmArtifactView = createReportProjector(
     const shared = {
       ...viewParentIdentity(parent, "inspect_wasm_artifact"),
       artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      limitations: uniqueSorted(
+        inheritedViewLimitations(parent, report.limitations),
+      ),
       unknowns: [
         "Decoded WAT is not original source. Runtime behavior and network acquisition were not performed.",
         ...(report.glue.some((glue) => glue.parse_status !== "complete")

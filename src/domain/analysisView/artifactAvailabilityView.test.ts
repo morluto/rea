@@ -114,5 +114,10 @@ it("retains model producer limitations with no envelope warnings", () => {
     limit: 1,
   });
   if (!result.ok) throw result.error;
-  expect(result.value.limitations).toEqual(model.limitations);
+  expect(result.value.limitations).toEqual([]);
+  const summary = projectAnalysisView(parent("inspect_model_artifact", model), {
+    kind: "summary",
+  });
+  if (!summary.ok) throw summary.error;
+  expect(summary.value.limitations).toEqual(model.limitations);
 });

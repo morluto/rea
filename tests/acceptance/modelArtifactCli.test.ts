@@ -486,7 +486,8 @@ cliTest(
       expect(tensorView.items).toEqual([weight]);
       expect(tensorView.source).toMatchObject({ path, sha256 });
       expect(tensorView.source_coverage).toMatchObject(coverage);
-      expect(tensorView.limitations).toContainEqual(limitation);
+      expect(tensorView.parent_evidence_id).toBe(summary.parent_evidence_id);
+      expect(tensorView.limitations).not.toContainEqual(limitation);
 
       const typeResponse = await call("inspect_analysis_view", {
         source,
@@ -1028,8 +1029,32 @@ it("bounds compact model warnings and omits unselected long labels while retaini
     if (view.kind !== "model-artifact") throw new Error("Incorrect view");
     expect(view.items).toEqual([{ index: 0 }]);
     expect(view.source_coverage.storage_sizes).toBe("partial");
-    expect(view.limitations.join(" ")).toContain(summary.parent_evidence_id);
+    expect(view.parent_evidence_id).toBe(summary.parent_evidence_id);
+    expect(view.limitations).toEqual([]);
   }
+  let offset: number | null = 0;
+  const parts: string[] = [];
+  while (offset !== null) {
+    const page = await call("inspect_analysis_view", {
+      source,
+      view: { kind: "evidence-json", offset },
+      retain_page: false,
+    });
+    const result = analysisViewResultSchema.parse(
+      parseEvidence(page.structuredContent).normalized_result,
+    );
+    if (result.kind !== "evidence-json")
+      throw new Error("Expected a parent Evidence page");
+    parts.push(result.text);
+    if (result.coverage.next_offset !== null)
+      expect(result.coverage.next_offset).toBeGreaterThan(offset);
+    offset = result.coverage.next_offset;
+  }
+  const retained = parseEvidence(JSON.parse(parts.join("")));
+  expect(retained.evidence_id).toBe(summary.parent_evidence_id);
+  expect(
+    modelArtifactSchema.parse(retained.normalized_result).limitations.join(" "),
+  ).toContain(type);
   const full = await call("inspect_model_artifact", {
     path,
     detail: "complete",

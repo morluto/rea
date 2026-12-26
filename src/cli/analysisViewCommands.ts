@@ -98,7 +98,7 @@ export const registerAnalysisViewCommands = (
     contractNamed(ANALYSIS_VIEW_TOOL_CONTRACTS, "inspect_analysis_view"),
     {
       description:
-        "Project a selected view of completed Evidence JSON for a supported analysis operation. For inventory rows, use --format csv or --format tsv with --filter-output normalized_result.items and --columns logical_path,artifact_id (if those fields are included in the view).",
+        "Read a view of completed Evidence. Pages show view-specific warnings. Find source limitations in the original Evidence identified by parent_evidence_id. For inventory rows, use --format csv or --format tsv with --filter-output normalized_result.items and --columns logical_path,artifact_id (if those fields are included in the view).",
       document: "Inline workflow JSON or JSON file path",
       callerPaths: [
         ["source", "path"],

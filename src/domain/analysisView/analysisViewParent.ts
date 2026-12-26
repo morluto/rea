@@ -45,6 +45,7 @@ export interface AnalysisViewParent {
   readonly authority?: Evidence["authority"];
   readonly environment?: Evidence["environment"];
   readonly sealedResult?: boolean;
+  readonly referenceParentFacts?: true;
   readonly subject?: Evidence["subject"];
   readonly limitations: readonly string[];
   readonly artifact?: { readonly path: string; readonly sha256: string } | null;

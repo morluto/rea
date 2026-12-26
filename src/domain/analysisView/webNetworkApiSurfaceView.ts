@@ -9,7 +9,10 @@ import {
   type AdmittedView,
 } from "./analysisViewShape.js";
 import { WebNetworkApiSurfaceAccumulator } from "./WebNetworkApiSurfaceAccumulator.js";
-import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
+import {
+  viewCaptureRecord,
+  admitHarCaptureParent,
+} from "./WebNetworkProjectionAccumulator.js";
 
 import { apiSurfaceViewSchema } from "./apiSurfaceSchema.js";
 
@@ -47,8 +50,6 @@ export const projectWebNetworkApiSurfaceView = (
   if (!admitted.ok) return admitted;
   const capture = admitted.value;
   const limitations = accumulator.addLimitations([
-    ...parent.limitations,
-    ...capture.limitations,
     "Grouping does not establish handler identity, URL-space schemas or causality.",
     ...(view.include_query_parameter_names === true
       ? [
@@ -68,7 +69,7 @@ export const projectWebNetworkApiSurfaceView = (
   ]);
   if (!limitations.ok) return limitations;
   for (const record of capture.records) {
-    const added = accumulator.add(record);
+    const added = accumulator.add(viewCaptureRecord(record));
     if (!added.ok) return added;
   }
   const head = {

@@ -21,6 +21,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  inheritedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -52,12 +53,14 @@ const parentFields = (
     ...viewParentIdentity(parent, "analyze_function"),
     procedure_address: dossier.procedure.address,
     artifact,
-    limitations: uniqueSorted([
-      ...parent.limitations,
-      ...dossier.limitations,
-      ...(flow?.limitations ?? []),
-      ...(api?.available ? api.limitations : []),
-    ]),
+    limitations: uniqueSorted(
+      inheritedViewLimitations(
+        parent,
+        dossier.limitations,
+        flow?.limitations ?? [],
+        api?.available ? api.limitations : [],
+      ),
+    ),
     unknowns: uniqueSorted(unknowns),
   };
 };

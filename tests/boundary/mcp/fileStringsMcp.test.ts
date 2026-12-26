@@ -169,6 +169,9 @@ const fileStringsPage = (evidenceId: string, offset = 0) => ({
 it("stops a cold retained file-strings read before selecting a cancelled page", async () => {
   const count = 8_193;
   const parent = await inspectFixtureStrings(count);
+  expect(
+    fileStringsSchema.parse(parent.normalized_result).limitations.length,
+  ).toBeGreaterThan(0);
   const { client, session } = await connect("file-strings-cancel-view");
   expect(session.recordEvidence(parent).ok).toBe(true);
   const controller = new AbortController();
@@ -234,6 +237,7 @@ it("stops a cold retained file-strings read before selecting a cancelled page", 
       parseEvidence(reply.structuredContent).normalized_result,
     ).toMatchObject({
       parent_evidence_id: parent.evidence_id,
+      limitations: [],
       items: [{ offset: offset * 12, value: entryName(offset) }],
       coverage: {
         examined: 1,

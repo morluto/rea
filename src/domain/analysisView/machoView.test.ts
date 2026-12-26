@@ -285,10 +285,18 @@ it("retains binary names and exact numbers alongside partial command fields", ()
       throw new Error("Expected Mach-O page");
     expect(projected.value.item).toEqual([expected]);
     expect(projected.value.source_exhaustive).toBe(facet === "load_commands");
-    if (facet === "load_commands")
-      expect(projected.value.limitations).toContain(
+    if (facet === "load_commands") {
+      expect(projected.value.limitations).not.toContain(
         "Some binary command fields are not decoded.",
       );
+      const summary = projectAnalysisView(parent(observed), {
+        kind: "summary",
+      });
+      if (!summary.ok) throw summary.error;
+      expect(summary.value.limitations).toContain(
+        "Some binary command fields are not decoded.",
+      );
+    }
     expect(projected.value.unknowns).not.toEqual([]);
     expect(analysisViewResultSchema.safeParse(projected.value).success).toBe(
       true,
@@ -358,7 +366,12 @@ describe("Mach-O analysis views", () => {
       source_exhaustive: false,
       coverage: { status: "page", examined: 1, total: 3, next_offset: 2 },
     });
-    expect(first.value.limitations).toContain(
+    expect(first.value.limitations).not.toContain(
+      "nm output may omit stripped symbols.",
+    );
+    const summary = projectAnalysisView(parent(), { kind: "summary" });
+    if (!summary.ok) throw summary.error;
+    expect(summary.value.limitations).toContain(
       "nm output may omit stripped symbols.",
     );
     for (const facet of ["architectures", "segments", "encryption"] as const) {
@@ -502,6 +515,11 @@ it("keeps raw import spelling and incomplete provenance across an oversized Mach
     importSymbol("_second"),
   ];
   const source = parent({ ...report, imports: coverage(imports, false) });
+  const summary = projectAnalysisView(source, { kind: "summary" });
+  if (!summary.ok) throw summary.error;
+  expect(summary.value.limitations).toContain(
+    "nm output may omit stripped symbols.",
+  );
   for (const [offset, row] of imports.entries()) {
     const result = projectAnalysisView(source, {
       kind: "macho",
@@ -522,9 +540,8 @@ it("keeps raw import spelling and incomplete provenance across an oversized Mach
         exhausted: offset === 1,
         next_offset: offset === 0 ? 1 : null,
       },
-      limitations: expect.arrayContaining([
-        "nm output may omit stripped symbols.",
-      ]),
+      limitations: [],
+      parent_evidence_id: source.evidenceId,
     });
   }
 });

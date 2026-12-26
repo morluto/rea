@@ -208,13 +208,26 @@ mcpTest(
         item: [expected],
         source_exhaustive: facet === "load_commands",
       });
-      if (facet === "load_commands")
-        expect(result).toMatchObject({
-          limitations: expect.arrayContaining([
-            "Some binary command fields are not decoded.",
-          ]),
-        });
+      expect(result).toMatchObject({ parent_evidence_id: source.evidence_id });
+      expect(result).not.toMatchObject({
+        limitations: expect.arrayContaining([
+          "Some binary command fields are not decoded.",
+        ]),
+      });
     }
+    const summary = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "inline", evidence: source },
+          view: { kind: "summary" },
+        },
+      },
+      { toolDefinition: view.toolDefinition },
+    );
+    expect(parseEvidence(summary.structuredContent).limitations).toContain(
+      "Some binary command fields are not decoded.",
+    );
     const historicalSegment = {
       name: "__TEXT",
       vm_address: "0x0",

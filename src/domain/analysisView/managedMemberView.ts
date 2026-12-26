@@ -20,7 +20,10 @@ import {
 } from "../managed/managedArtifact.js";
 import { ok } from "../result.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  inheritedViewLimitations,
+  pageViewCoverage,
+} from "./analysisViewCoverage.js";
 import { z } from "zod";
 import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { managedViewIdentityUnknowns } from "./managedArtifactView.js";
@@ -342,7 +345,9 @@ export const projectManagedMemberView = createReportProjector(
     const shared = {
       ...viewParentIdentity(parent, "inspect_managed_members"),
       artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      limitations: uniqueSorted(
+        inheritedViewLimitations(parent, report.limitations),
+      ),
       unknowns: [
         "Collection counts and pages cover producer-returned rows; member completeness remains the original coverage, not an absence claim about unreturned rows.",
         ...(report.selection === null

@@ -201,7 +201,9 @@ export const analysisViewSourceSchema = declareEvidenceReferenceAlternative(
 export const inspectAnalysisViewInputSchema = z
   .strictObject({
     source: analysisViewSourceSchema,
-    view: analysisViewRequestSchema,
+    view: analysisViewRequestSchema.describe(
+      "Page warnings apply to this view. Read source limitations on the parent Evidence named by parent_evidence_id.",
+    ),
     retain_page: z
       .boolean()
       .exactOptional()

@@ -9,6 +9,7 @@ import {
   analysisViewObjectDenseCapture,
   environmentManifestCaptureFixture,
   environmentStateCaptureFixture,
+  analysisViewJavaScriptAnalysis,
   analysisViewJavaScriptAnalysisWithSource,
   analysisViewJavaScriptEvidence,
   analysisViewLayoutEvidence,
@@ -18,6 +19,7 @@ import { BINARY_LAYOUT_TEST_PROVIDER } from "../../../tests/fixtures/binaryDiagn
 import { describe, expect, it, vi } from "vitest";
 
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascript/javascriptRuntimeReconciliationExample.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 import {
   createEvidence,
   parseEvidence,
@@ -852,6 +854,44 @@ it("refuses an object-dense borrowed capture before making a full schema clone",
   }
   expect(ledger.forAnalysis(parent.evidence_id)).toBe(borrowed);
 });
+
+it.each([
+  { kind: "javascript-facts", property_keys: [] },
+  { kind: "javascript-fact-groups", group_by: ["tag"] },
+])(
+  "keeps source limitations off the $kind page with and without a signal",
+  async (selection) => {
+    const parentLimitation =
+      `Parent limitation: ${"parent fact ".repeat(120)}`.trim();
+    const analysis = javascriptApplicationAnalysisResultSchema.parse({
+      ...analysisViewJavaScriptAnalysis(),
+      limitations: [parentLimitation],
+    });
+    const parent = analysisViewJavaScriptEvidence(analysis);
+    const source = { kind: "inline", evidence: parent };
+    const input = { source, view: { ...selection, where: {}, limit: 1 } };
+    const page = await inspectAnalysisView(input);
+    if (!page.ok) throw page.error;
+    expect(page.value.evidence_links).toEqual([parent.evidence_id]);
+    expect(page.value.parameters).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+    });
+    expect(JSON.stringify(page.value)).not.toContain(parentLimitation);
+    expect(page.value.limitations).not.toContain(parentLimitation);
+    const interruptible = await inspectAnalysisView(input, undefined, {
+      signal: new AbortController().signal,
+    });
+    if (!interruptible.ok) throw interruptible.error;
+    expect(interruptible.value).toEqual(page.value);
+    expect(parent.limitations).toEqual([parentLimitation]);
+    const summary = await inspectAnalysisView({
+      source,
+      view: { kind: "summary" },
+    });
+    if (!summary.ok) throw summary.error;
+    expect(summary.value.limitations).toContain(parentLimitation);
+  },
+);
 
 it("seals an inferred environment manifest and a derived manifest without templated groups", async () => {
   const parent = analysisViewCaptureEvidence(

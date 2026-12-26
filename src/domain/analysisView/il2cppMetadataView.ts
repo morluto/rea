@@ -1,3 +1,4 @@
+import { inheritedViewLimitations } from "./analysisViewCoverage.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
@@ -480,7 +481,7 @@ export const projectIl2cppMetadataView = (
   const shared = {
     ...viewParentIdentity(parent, "inspect_il2cpp_metadata"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: [...parent.limitations],
+    limitations: inheritedViewLimitations(parent),
     unknowns: [
       ...(report.binary != null && report.binary.code_gen_modules_field === null
         ? [

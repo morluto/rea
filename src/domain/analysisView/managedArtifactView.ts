@@ -18,7 +18,10 @@ import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  inheritedViewLimitations,
+  pageViewCoverage,
+} from "./analysisViewCoverage.js";
 
 export const managedViewRequestSchema = z.strictObject({
   kind: z.literal("managed"),
@@ -93,7 +96,9 @@ export const projectManagedArtifactView = createReportProjector(
     const shared = {
       ...viewParentIdentity(parent, "inspect_managed_artifact"),
       artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-      limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
+      limitations: uniqueSorted(
+        inheritedViewLimitations(parent, report.limitations),
+      ),
       unknowns: [
         "Collection counts and pages cover producer-returned rows; metadata completeness remains the original metadata status and coverage, not an absence claim about unreturned rows.",
         ...managedViewIdentityUnknowns(parent, identity_scope.requires_mvid),

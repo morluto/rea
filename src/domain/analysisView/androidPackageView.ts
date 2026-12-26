@@ -21,6 +21,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  inheritedViewLimitations,
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
@@ -154,7 +155,7 @@ export const projectAndroidPackageView = (
   const shared = {
     ...viewParentIdentity(parent, "inspect_android_package"),
     artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: [...parent.limitations],
+    limitations: inheritedViewLimitations(parent),
     unknowns: [
       "APK signatures were not verified; package declarations do not establish authenticity or runtime behavior.",
       ...(report.manifest.status === "partial"

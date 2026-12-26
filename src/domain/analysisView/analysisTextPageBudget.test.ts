@@ -297,8 +297,28 @@ it("accounts for JSON escapes, surrogate pairs, and unpaired surrogates at the b
   expect(lonePages.map((page) => page.text).join("")).toBe(loneBody);
 });
 
-it("advances one complete Unicode character when the envelope alone fills the page budget", () => {
+it("does not count the retained parent's caveats against a pseudocode page", () => {
   const parent = procedureParent("😀A", ["x".repeat(ANALYSIS_VIEW_PAGE_BYTES)]);
+  const pages = collectTextPages(
+    parent,
+    (offset) => ({ kind: "native", facet: "pseudocode", offset, limit: 64 }),
+    readNativePseudocode,
+  );
+  expect(pages).toHaveLength(1);
+  expect(pages[0]!.text).toBe("😀A");
+  expect(pages[0]!.bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  expect(pages[0]!.coverage).toMatchObject({
+    examined: 3,
+    next_offset: null,
+    exhausted: true,
+  });
+});
+
+it("advances one complete Unicode character when the envelope alone fills the page budget", () => {
+  const parent = {
+    ...procedureParent("😀A"),
+    artifact: { ...ARTIFACT, path: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES) },
+  };
   const pages = collectTextPages(
     parent,
     (offset) => ({

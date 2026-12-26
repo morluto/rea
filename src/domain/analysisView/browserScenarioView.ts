@@ -19,6 +19,7 @@ import { selectViewRows } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
+  inheritedViewLimitations,
   pageViewCoverage,
   unavailableViewCoverage,
   type AnalysisViewCoverage,
@@ -334,7 +335,7 @@ export const projectBrowserScenarioView = (
   const shared = {
     ...viewParentIdentity(parent, OPERATION),
     artifact: null,
-    limitations: [...parent.limitations],
+    limitations: inheritedViewLimitations(parent),
     unknowns: [
       "Step states record one controlled replay; they do not establish the application's current state.",
       "Event step references record receipt attribution; they do not prove an action caused a transaction.",

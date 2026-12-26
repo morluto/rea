@@ -1,3 +1,4 @@
+import { inheritedViewLimitations } from "./analysisViewCoverage.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
@@ -101,7 +102,7 @@ export const projectByteEntropyView = (
     ...viewParentIdentity(parent, "inspect_byte_entropy"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
-      ...new Set([...parent.limitations, ...report.limitations]),
+      ...new Set(inheritedViewLimitations(parent, report.limitations)),
     ].sort(),
     unknowns: [] as string[],
   };

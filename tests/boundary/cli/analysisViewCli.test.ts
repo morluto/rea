@@ -387,7 +387,7 @@ cliTest(
     expect(evidence.normalized_result).toMatchObject({
       item: [],
       coverage: { total: 0, exhausted: true },
-      limitations: expect.arrayContaining(["Fixture dossier caveat"]),
+      limitations: [],
     });
     expect(evidence.evidence_links).toEqual([parent.evidence_id]);
     expect(JSON.stringify(parent)).toBe(parentBefore);
@@ -775,13 +775,33 @@ cliTest(
     });
     expect(response.exitCode, response.stdout).toBe(0);
     const result = parseEvidence(response.json);
-    expect(result.limitations.filter((value) => value === caveat)).toEqual([
-      caveat,
+    expect(result.limitations).toEqual([
+      "Grouping does not establish handler identity, URL-space schemas or causality.",
     ]);
+    expect(result.limitations).not.toContain(caveat);
     expect(result.normalized_result).toMatchObject({
       groups: [{ content_types: [], flags: ["single-sample"] }],
-      limitations: expect.arrayContaining([caveat]),
       unknowns: [expect.stringMatching(/unavailable status or content type/iu)],
+    });
+    expect(result.normalized_result).not.toMatchObject({
+      limitations: expect.arrayContaining([caveat]),
+    });
+    await writeFile(
+      path,
+      JSON.stringify({
+        source: { kind: "inline", evidence: parent },
+        view: { kind: "summary" },
+      }),
+    );
+    const summaryResponse = await cli.run({
+      arguments: ["inspect-analysis-view", path, "--json"],
+      environment,
+    });
+    expect(summaryResponse.exitCode, summaryResponse.stdout).toBe(0);
+    const summary = parseEvidence(summaryResponse.json);
+    expect(summary.limitations).toContain(caveat);
+    expect(summary.normalized_result).toMatchObject({
+      limitations: expect.arrayContaining([caveat]),
     });
   },
 );

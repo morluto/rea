@@ -12,7 +12,10 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import {
+  inheritedViewLimitations,
+  completeWithinViewCoverage,
+} from "./analysisViewCoverage.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 export const SUMMARY_STRING_LIMIT = 64;
@@ -102,7 +105,7 @@ const projectFileStringsReport = (
     ...viewParentIdentity(parent, "inspect_file_strings"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
-      ...new Set([...parent.limitations, ...report.limitations]),
+      ...new Set(inheritedViewLimitations(parent, report.limitations)),
     ].sort(),
     unknowns: [] as string[],
   };

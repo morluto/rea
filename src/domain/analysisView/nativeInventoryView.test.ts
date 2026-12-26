@@ -81,8 +81,10 @@ it("binds provenance to the current parent when its inventory facts were already
     source_provider: { id: "other", name: "Other", version: null },
     source_parameters: source.parameters,
     artifact: null,
-    limitations: source.limitations,
+    limitations: [],
   });
+  const summary = project(source, { kind: "summary" });
+  expect(summary.limitations).toEqual(source.limitations);
 });
 
 it("projects normalized inventory rows while retaining caller metadata in Evidence", () => {

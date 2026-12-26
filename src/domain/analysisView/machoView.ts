@@ -193,11 +193,7 @@ export const projectMachoView = createReportProjector(
     const common = {
       kind: "macho" as const,
       ...shared,
-      limitations: uniqueSorted([
-        ...parent.limitations,
-        ...report.limitations,
-        ...source.limitations,
-      ]),
+      limitations: [],
       source_total: source.total,
       source_exhaustive: source.exhaustive,
     };

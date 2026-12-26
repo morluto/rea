@@ -15,7 +15,10 @@ import {
   TEMPLATE_RULES,
   type TemplateRule,
 } from "./environmentManifestRules.js";
-import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
+import {
+  viewCaptureRecord,
+  admitHarCaptureParent,
+} from "./WebNetworkProjectionAccumulator.js";
 import {
   admitScenarioCaptureParent,
   type ScenarioResponseBodyRetention,
@@ -90,8 +93,9 @@ export const groupCaptureRecords = (
   if (!admitted.ok) return admitted;
   const capture = admitted.value;
   const limitations = target.accumulator.addLimitations([
-    ...parent.limitations,
-    ...capture.limitations,
+    ...(capture.operation === "capture_browser_scenario"
+      ? capture.limitations
+      : []),
     "Tool templates, parameters and names are inferences from recorded request lines; they do not establish handler identity, URL-space schemas or causality.",
     ...target.limitations,
     ...(rules.length > 0
@@ -108,7 +112,7 @@ export const groupCaptureRecords = (
   if (!limitations.ok) return limitations;
   for (const record of capture.records) {
     const added = target.accumulator.add(
-      record,
+      viewCaptureRecord(record),
       capture.scenarioResponseBodies?.get(record.ordinal),
     );
     if (!added.ok) return added;

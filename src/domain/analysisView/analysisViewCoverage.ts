@@ -134,15 +134,24 @@ export const boundedViewMessages = (
   return retained;
 };
 
+type ViewFactSource = Pick<
+  AnalysisViewParent,
+  "limitations" | "referenceParentFacts"
+>;
+
+export const inheritedViewLimitations = (
+  parent: ViewFactSource,
+  ...reports: readonly (readonly string[])[]
+): string[] =>
+  parent.referenceParentFacts ? [] : [parent.limitations, ...reports].flat();
+
 export const boundedViewLimitations = (
-  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
-  reportLimitations?: readonly string[],
+  parent: ViewFactSource & Pick<AnalysisViewParent, "evidenceId">,
+  reportLimitations: readonly string[] = [],
   required?: readonly string[],
 ): string[] =>
   boundedViewMessages(
-    reportLimitations === undefined
-      ? parent.limitations
-      : [...parent.limitations, ...reportLimitations],
+    inheritedViewLimitations(parent, reportLimitations),
     parent.evidenceId,
     "limitations",
     required,

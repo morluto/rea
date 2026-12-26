@@ -10,7 +10,10 @@ import { flutterResultSchemas } from "../flutter/flutterBuildAnalysis.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  inheritedViewLimitations,
+  pageViewCoverage,
+} from "./analysisViewCoverage.js";
 
 const aotSchema = flutterResultSchemas.inspect_dart_aot;
 
@@ -62,7 +65,7 @@ export const projectDartAotView = createReportProjector(
     const shared = {
       ...viewParentIdentity(parent, "inspect_dart_aot"),
       artifact: { path: report.target.path, sha256: report.target.sha256 },
-      limitations: [...parent.limitations],
+      limitations: inheritedViewLimitations(parent),
       unknowns: [
         "String-pool entries are byte-pattern observations, not recovered typed classes or functions.",
         "Counts ending in _at_least remain lower bounds; exhausting returned strings does not establish a complete snapshot inventory.",

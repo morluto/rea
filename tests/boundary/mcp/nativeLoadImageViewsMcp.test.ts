@@ -60,6 +60,9 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
         },
       },
     });
+    expect(result.limitations).toEqual(
+      expect.arrayContaining(report.limitations),
+    );
     if (format !== "gamecube-dol") continue;
     const page = await call("inspect_analysis_view", {
       source,
@@ -88,7 +91,7 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
       parent_evidence_id: parent.evidence_id,
       items: { collection: "sections" },
       coverage: { total: 2, next_offset: null, exhausted: true },
-      limitations: expect.arrayContaining(report.limitations),
+      limitations: expect.not.arrayContaining(report.limitations),
     });
   }
 });

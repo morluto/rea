@@ -11,6 +11,7 @@ import { err, ok, type Result } from "../result.js";
 import {
   safeParseOwnedWebNetworkCapture,
   type WebNetworkCapture,
+  type WebNetworkCaptureRecord,
 } from "../webNetworkCapture.js";
 import { admitAnalysisViewData } from "./analysisViewDataAdmission.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
@@ -22,6 +23,11 @@ import {
   type Reserve,
 } from "./webNetworkRouteTemplates.js";
 import { evidenceFileTarget } from "../evidence.js";
+
+export const viewCaptureRecord = (
+  record: WebNetworkCaptureRecord,
+): WebNetworkCaptureRecord =>
+  record.limitations.length === 0 ? record : { ...record, limitations: [] };
 
 export abstract class WebNetworkProjectionAccumulator {
   readonly #limitations = new Set<string>();

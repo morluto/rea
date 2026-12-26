@@ -406,6 +406,7 @@ const prepareSelectedView = (
   const accumulator =
     accumulators.apiSurface ?? accumulators.manifest ?? accumulators.state;
   return createAnalysisViewProjection(
+    view,
     (parent, bytes) =>
       projectSelectedAnalysisView(parent, view, accumulators, bytes),
     sealAnalysisView,

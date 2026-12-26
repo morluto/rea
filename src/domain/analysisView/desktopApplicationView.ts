@@ -1,3 +1,4 @@
+import { inheritedViewLimitations } from "./analysisViewCoverage.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { ok } from "../result.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
@@ -151,7 +152,9 @@ export const projectDesktopApplicationView = createReportProjector(
     const shared = {
       ...viewParentIdentity(parent, "inspect_desktop_application"),
       artifact: { path: report.root.path, sha256: report.root.snapshot_sha256 },
-      limitations: [...new Set([...parent.limitations, ...report.limitations])],
+      limitations: [
+        ...new Set(inheritedViewLimitations(parent, report.limitations)),
+      ],
       unknowns: [
         "Runtime behavior and unread bytes remain unknown.",
         ...(report.coverage.status === "partial"

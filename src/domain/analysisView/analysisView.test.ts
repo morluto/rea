@@ -414,7 +414,11 @@ it("preserves native API limitations and unavailable residual unknowns", () => {
   const available = projectAnalysisView(nativeParent(), view);
   if (!available.ok) throw available.error;
   if (!original.native_api?.available) throw new Error("expected API fixture");
-  expect(available.value.limitations).toEqual(
+  for (const limitation of original.native_api.limitations)
+    expect(available.value.limitations).not.toContain(limitation);
+  const summary = projectAnalysisView(nativeParent(), { kind: "summary" });
+  if (!summary.ok) throw summary.error;
+  expect(summary.value.limitations).toEqual(
     expect.arrayContaining(original.native_api.limitations),
   );
 });
@@ -1491,11 +1495,20 @@ it.each([63, 64, 65, 10_000])(
     ] as const) {
       const result = projectAnalysisView(duplicatedParent, view);
       if (!result.ok) throw result.error;
+      const isSummary = result.value.kind === "summary";
       if (
-        result.value.kind === "summary" &&
+        isSummary &&
         result.value.parent_operation === "analyze_javascript_application"
       )
         expect(result.value.summary.limitation_count).toBe(count);
+      if (!isSummary) {
+        expect(result.value.parent_evidence_id).toBe(parent.evidenceId);
+        expect(result.value.limitations).toEqual([]);
+        expect(result.value.unknowns).toEqual([
+          "semantic_graph.coverage.status is unknown",
+        ]);
+        continue;
+      }
       if (count <= 65) {
         expect(result.value.limitations).toEqual(messages);
         expect(result.value.unknowns).toEqual(
@@ -1537,6 +1550,11 @@ it.each([63, 64, 65, 10_000])(
     ] as const) {
       const result = projectAnalysisView(layoutWithMessages, view);
       if (!result.ok) throw result.error;
+      if (result.value.kind !== "summary") {
+        expect(result.value.parent_evidence_id).toBe(layout.evidenceId);
+        expect(result.value.limitations).toEqual([]);
+        continue;
+      }
       if (count <= 65) expect(result.value.limitations).toEqual(messages);
       else {
         expect(result.value.limitations.length).toBeGreaterThan(65);
@@ -1614,12 +1632,12 @@ it.each(["partial", "unknown"] as const)(
           semantic: { status: "unknown" },
           application_unknown_count: 1,
         });
+      expect(result.value.parent_evidence_id).toBe(parent.evidenceId);
+      expect(result.value.limitations).toEqual([]);
       expect(result.value.unknowns).toEqual([
         "1 application graph unknowns remain in the parent Evidence.",
-        ...messages.slice(0, 65),
         `graph.coverage.status is ${status}`,
         "semantic_graph.coverage.status is unknown",
-        `1 additional unknowns omitted from this view; consult source parent Evidence ${parent.evidenceId} for the complete list (the caller-supplied record, or its retaining session).`,
       ]);
     }
   },

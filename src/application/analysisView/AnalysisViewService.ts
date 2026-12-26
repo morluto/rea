@@ -409,9 +409,12 @@ const projectInterruptibleResolvedView = async (
     selectedTarget === undefined
       ? parent
       : rebindEvidenceToTargetPath(parent, selectedTarget);
-  const viewParent = analysisViewParentOf(parent, presentation);
-  const admitted = admitAnalysisViewParent(viewParent);
+  const admitted = admitAnalysisViewParent(
+    analysisViewParentOf(parent, presentation),
+    view,
+  );
   if (!admitted.ok) return admitted;
+  const viewParent = admitted.value;
   const cancelled = () =>
     err(
       cancelledBy(operation, signal, {

@@ -17,7 +17,10 @@ import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
-import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import {
+  inheritedViewLimitations,
+  completeWithinViewCoverage,
+} from "./analysisViewCoverage.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { byteBoundedTextItemView } from "./analysisViewText.js";
 import { procedurePseudocodeSelectionSchema } from "./procedurePseudocodeSchemas.js";
@@ -68,7 +71,7 @@ export const projectProcedurePseudocodeView = (
   const common = {
     ...viewParentIdentity(parent, "procedure_pseudo_code"),
     artifact: parent.artifact,
-    limitations: [...parent.limitations],
+    limitations: inheritedViewLimitations(parent),
     unknowns:
       text === null
         ? [

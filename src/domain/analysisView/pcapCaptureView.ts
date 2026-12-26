@@ -1,3 +1,4 @@
+import { inheritedViewLimitations } from "./analysisViewCoverage.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
@@ -234,7 +235,7 @@ export const projectPcapCaptureView = createReportProjector(
       ...viewParentIdentity(parent, "inspect_pcap_capture"),
       artifact: { path: capture.target.path, sha256: capture.target.sha256 },
       limitations: [
-        ...parent.limitations,
+        ...inheritedViewLimitations(parent),
         "Page totals count retained rows or UTF-16 diagnostic code units. Exhaustion does not prove whole-network completeness; source coverage and examined counts remain separate.",
       ],
       unknowns: [
