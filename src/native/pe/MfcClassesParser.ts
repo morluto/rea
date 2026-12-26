@@ -109,12 +109,28 @@ class MfcImage {
   }
 }
 
+const isRootClass = (
+  { name, objectSize }: Pick<Candidate, "name" | "objectSize">,
+  { pointerBytes }: PeSectionBytes,
+): boolean => name === "CObject" && objectSize === pointerBytes;
+
+const mayUseImport = ({ kind }: PeCodeStub): boolean =>
+  kind === "indirect-jump" || kind === "returns-loaded";
+
+const importedSlot = (imports: Imports, stub: PeCodeStub): number | null => {
+  const imported =
+    (stub.kind === "indirect-jump" && isImportSlot(imports, stub.slotRva)) ||
+    (stub.kind === "returns-loaded" && imports.slots.has(stub.slotRva));
+  return imported ? stub.slotRva : null;
+};
+
 const resolveBase = (
   image: MfcImage,
   candidates: ReadonlyMap<number, Candidate>,
   imports: Imports,
-  { baseRva }: Candidate,
+  candidate: Candidate,
 ): ResolvedBase => {
+  const { baseRva } = candidate;
   if (baseRva === null) return { base: { kind: "root" }, link: null };
   if (candidates.has(baseRva))
     return { base: { kind: "record", rva: baseRva }, link: "direct" };
@@ -124,10 +140,13 @@ const resolveBase = (
   };
   if (!image.sections.executable(baseRva)) return unknown;
   const getter = image.stub(baseRva);
-  if (getter.kind === "indirect-jump")
-    return isImportSlot(imports, getter.slotRva)
-      ? { base: { kind: "import", iatRva: getter.slotRva }, link: "getter" }
+  if (getter.kind === "returns-null")
+    return isRootClass(candidate, image.sections)
+      ? { base: { kind: "root" }, link: "getter" }
       : unknown;
+  const iatRva = importedSlot(imports, getter);
+  if (iatRva !== null)
+    return { base: { kind: "import", iatRva }, link: "getter" };
   return getter.kind === "returns-address" && candidates.has(getter.rva)
     ? { base: { kind: "record", rva: getter.rva }, link: "getter" }
     : unknown;
@@ -165,8 +184,7 @@ const candidateAt = (
   if (
     baseRva === null
       ? !sections.isNull(baseField) ||
-        name !== "CObject" ||
-        objectSize !== pointerBytes
+        !isRootClass({ name, objectSize }, sections)
       : sections.sectionAt(baseRva) === undefined
   )
     return null;
@@ -395,17 +413,17 @@ export const parseMfcClassesFromHandle = async (
       ? null
       : image.stub(slot);
   };
-  const jumpsIndirectly =
+  const mayImport =
     [...candidates.values()].some(
       ({ baseRva }) =>
         baseRva !== null &&
         sections.executable(baseRva) &&
-        image.stub(baseRva).kind === "indirect-jump",
+        mayUseImport(image.stub(baseRva)),
     ) ||
     [...vftables.values()].some((found) =>
       found.some((vftable) => serializeStub(vftable)?.kind === "indirect-jump"),
     );
-  const imports = jumpsIndirectly
+  const imports = mayImport
     ? await readImports(source, artifact, signal)
     : NO_IMPORTS;
   const accepted = acceptClasses(image, candidates, vftables, imports);
@@ -435,11 +453,13 @@ export const parseMfcClassesFromHandle = async (
       : { kind: "unknown", rva: hex(base.rva) };
   };
   const serializeFact = (stub: PeCodeStub | null): MfcSerializeTarget =>
-    stub?.kind === "code"
-      ? { kind: "code", rva: hex(stub.rva) }
-      : stub?.kind === "indirect-jump" && isImportSlot(imports, stub.slotRva)
-        ? importTarget(stub.slotRva)
-        : { kind: "unknown" };
+    stub === null || stub.kind === "returns-address"
+      ? { kind: "unknown" }
+      : stub.kind !== "indirect-jump"
+        ? { kind: "code", rva: hex(stub.rva) }
+        : isImportSlot(imports, stub.slotRva)
+          ? importTarget(stub.slotRva)
+          : { kind: "unknown" };
   const vftableFact = (vftable: Vftable): MfcVftable => ({
     rva: hex(vftable.rva),
     get_runtime_class_rva: hex(vftable.getter),
