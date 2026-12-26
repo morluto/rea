@@ -489,10 +489,12 @@ and hardware runtime capture are outside their scope.
   does not raise the CPU, memory, report, diagnostic or input limits.
 - Inherited **1 GiB per-process address-space** limit,
   120 CPU seconds and zero core-dump allowance through `prlimit`.
-- JSON reports: at most **8 MiB** and valid UTF-8. An extraction report may use
-  another 2 KiB for each file that `max_output_files` permits, because Unblob
-  reports on every file. Malformed encoding and oversized reports fail without
-  repairing or truncating producer data.
+- A Binwalk JSON report can use up to **8 MiB**. An Unblob extraction report
+  can use **8 MiB plus 2 KiB per entry allowed by `max_output_files`**. Both
+  reports must be valid UTF-8 and stay at least one byte below the inherited
+  file-size limit. If the report reaches both limits, raising just one still
+  leaves the report too large. REA rejects malformed or oversized reports
+  without repairing or truncating the data.
   Exit status 0 is not an empty result: a missing, empty, malformed or
   oversized report fails with `unreadable_output`, its `report_state`, the
   command, exit status and captured output. REA does not retry automatically.

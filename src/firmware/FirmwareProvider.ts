@@ -31,7 +31,7 @@ import { classifyProviderFailure } from "../providers/classifyProviderFailure.js
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import {
@@ -58,6 +58,7 @@ import {
   runFirmwareCommand,
   readFirmwareCommandReport,
   type FirmwareLauncher,
+  type FirmwareStagingBudget,
 } from "./FirmwareCommand.js";
 import {
   inventoryFirmwareOutput,
@@ -412,7 +413,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
       });
       const run = async (
         args: readonly string[],
-        outputBudget?: { root: string; bytes: number; entries: number },
+        outputBudget?: FirmwareStagingBudget,
       ) => {
         for (const selected of [command.command, limiter])
           await assertArtifactCommandPath(selected, request.operation, {

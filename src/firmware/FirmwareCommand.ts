@@ -8,10 +8,7 @@ import {
   type ArtifactResourceScope,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import {
-  selectArtifactCommandPath,
-  type ArtifactCommandPath,
-} from "../process/ArtifactCommandPath.js";
+import { selectArtifactCommandPath } from "../process/ArtifactCommandPath.js";
 import {
   FIRMWARE_TOOL_REQUIREMENTS,
   type FirmwareEngineName,
@@ -189,6 +186,10 @@ export const resolveFirmwareCommand = async (
   };
 };
 
+export interface FirmwareStagingBudget extends FirmwareOutputBudget {
+  readonly root: string;
+}
+
 export const runFirmwareCommand = async (context: {
   engine: string;
   operation: string;
@@ -202,7 +203,7 @@ export const runFirmwareCommand = async (context: {
   deadline: FirmwareDeadline;
   launcher?: FirmwareLauncher;
   resources: ArtifactResourceScope;
-  outputBudget?: FirmwareOutputBudget & { readonly root: string };
+  outputBudget?: FirmwareStagingBudget;
   acceptReportedExtractionFailure?: boolean;
   limiterProbe?: true;
   retainCleanup(supervisor: ProviderProcessSupervisor): void;

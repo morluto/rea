@@ -9,6 +9,7 @@ export interface FirmwareOutputBudget {
 export interface FirmwareFileSizeCap {
   readonly bytes: number;
   readonly reportBytes: number;
+  readonly reportLimit: "host" | "allowance" | "both";
   readonly hostBound: boolean;
   readonly budget: FirmwareOutputBudget | undefined;
 }
@@ -24,10 +25,16 @@ export const firmwareFileSizeCap = (
   const selected =
     Math.max(budget?.bytes ?? 0, reportBytes, FIRMWARE_LIMITS.diagnosticBytes) +
     1;
-  const bytes = Math.min(hostBytes, selected);
+  const hostReportBytes = Math.max(0, hostBytes - 1);
   return {
-    bytes,
-    reportBytes: Math.min(reportBytes, Math.max(0, bytes - 1)),
+    bytes: Math.min(hostBytes, selected),
+    reportBytes: Math.min(reportBytes, hostReportBytes),
+    reportLimit:
+      hostReportBytes < reportBytes
+        ? "host"
+        : hostReportBytes === reportBytes
+          ? "both"
+          : "allowance",
     hostBound: hostBytes <= selected,
     budget,
   };
@@ -76,15 +83,17 @@ export const firmwareReportSizeRecovery = (
   cap: FirmwareFileSizeCap,
 ): string => {
   const allowance = `The firmware report allowance is ${String(cap.reportBytes)} bytes`;
-  const cutByHost = cap.hostBound && cap.reportBytes === cap.bytes - 1;
-  return [
-    ...(cutByHost
-      ? [`${allowance}.`, inheritedFileSizeRecovery(cap.bytes)]
+  const report =
+    cap.reportLimit === "host"
+      ? `${allowance}.`
       : cap.budget === undefined
-        ? [`${allowance}.`, NO_OVERRIDE]
-        : [
-            `${allowance} for max_output_files ${String(cap.budget.entries)}. For a larger report, ${raiseBudget("max_output_files", cap.budget.entries)}.`,
-          ]),
+        ? `${allowance}. ${NO_OVERRIDE}`
+        : `${allowance} for max_output_files ${String(cap.budget.entries)}. For a larger report, ${raiseBudget("max_output_files", cap.budget.entries)}.`;
+  return [
+    report,
+    ...(cap.reportLimit === "allowance"
+      ? []
+      : [inheritedFileSizeRecovery(cap.bytes)]),
     UNCHANGED_REQUEST,
   ].join(" ");
 };

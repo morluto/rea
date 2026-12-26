@@ -661,6 +661,7 @@ it.each([0, 1] as const)(
       `${String(extractionReportBytes(1))} bytes for max_output_files 1. For a larger report, increase max_output_files above 1.`,
     );
     expect(projected.remediation.action).not.toContain("no runtime override");
+    expect(projected.remediation.action).not.toContain("RLIMIT_FSIZE");
     expect(projected.message.includes("exited successfully")).toBe(
       exitCode === 0,
     );
@@ -688,3 +689,28 @@ it.each([0, 1] as const)(
     ).toHaveLength(inherited - 3);
   },
 );
+
+it("names both file limits when neither increase alone admits the report", async () => {
+  const reportBytes = extractionReportBytes(1) + 1;
+  const failure = await extractionReport(reportBytes, 1, 0, reportBytes);
+  if (!(failure instanceof AnalysisError))
+    throw new Error("Expected a typed report failure");
+  const projected = projectAnalysisError(failure);
+  expect(projected).toMatchObject({
+    code: "unreadable_output",
+    details: { diagnostics: { report_state: "oversized" } },
+  });
+  expect(projected.remediation.action).toContain("RLIMIT_FSIZE");
+  expect(projected.remediation.action).toContain(
+    "increase max_output_files above 1",
+  );
+  expect(await extractionReport(reportBytes, 2, 0, reportBytes)).toBeInstanceOf(
+    AnalysisError,
+  );
+  expect(
+    await extractionReport(reportBytes, 1, 0, reportBytes + 1),
+  ).toBeInstanceOf(AnalysisError);
+  expect(
+    await extractionReport(reportBytes, 2, 0, reportBytes + 1),
+  ).toHaveLength(reportBytes - 2);
+});
