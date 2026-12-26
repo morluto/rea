@@ -37,6 +37,11 @@ Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
 [Gradle Module Metadata 1.1 specification](https://github.com/gradle/gradle/blob/v9.2.1/platforms/documentation/docs/src/docs/design/gradle-module-metadata-latest-specification.md#contents)
 
+`inspect-artifact` recognizes a Maven POM by its XML project element and
+suggests `inspect_maven_gradle_metadata` even if the file has been renamed.
+For a project without a Maven namespace, the reader checks for a direct
+`modelVersion` or `artifactId` child.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.

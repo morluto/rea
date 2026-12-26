@@ -107,12 +107,22 @@ export type SwfConversionLimits = z.infer<typeof conversionLimits>;
 
 export const swfImageMetadataSchema = z.strictObject({
   kind: z.literal("swf-image"),
-  tag_code: z.literal([21, 35, 90]),
+  tag_code: z.literal([6, 20, 21, 35, 36, 90]),
+  bitmap_format: z.int().min(0).max(255).exactOptional(),
   deblock_raw: z.int().min(0).max(0xffff).exactOptional(),
   character_id: z.int().min(1).max(0xffff).nullable(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
-  conversion: z.enum(["embedded", "malformed", "unsupported"]),
+  normalized_removed_markers_offset: z.int().min(8).exactOptional(),
+  conversion: z.enum([
+    "embedded",
+    "jpeg",
+    "malformed",
+    "unsupported",
+    "png",
+    "limited",
+  ]),
+  conversion_limits: conversionLimits.exactOptional(),
   image_format: z.enum(["jpeg", "png", "gif"]).nullable(),
   width: z.int().positive().nullable(),
   height: z.int().positive().nullable(),
@@ -127,14 +137,17 @@ export const swfImageAlphaMetadataSchema = z.strictObject({
   normalized_payload_offset: z.int().min(8),
   width: z.int().positive(),
   height: z.int().positive(),
-  encoding: z.literal("zlib"),
+  encoding: z.enum(["zlib", "png"]),
+  conversion: z.enum(["png", "malformed", "limited"]).exactOptional(),
+  conversion_limits: conversionLimits.exactOptional(),
 });
 export type SwfImageAlphaMetadata = z.infer<typeof swfImageAlphaMetadataSchema>;
 
 export const swfShapeMetadataSchema = z.strictObject({
   kind: z.literal("swf-shape"),
   character_id: z.int().min(1).max(0xffff).nullable(),
-  tag_code: z.literal([2, 22, 32, 83]),
+  tag_code: z.literal([2, 22, 32, 46, 83, 84]),
+  morph_endpoint: z.enum(["start", "end"]).exactOptional(),
   normalized_tag_offset: z.int().min(8),
   normalized_payload_offset: z.int().min(8),
   conversion: z.enum(["svg", "malformed", "unsupported", "limited"]),
@@ -190,11 +203,12 @@ export const swfSoundStreamMetadataSchema = swfSoundBlockMetadataSchema
     sample_bits: true,
     channels: true,
     samples_per_block: true,
+    latency_seek: true,
   })
   .extend({
     kind: z.literal("swf-sound-stream"),
-    sound_format: z.literal(2),
-    latency_seek: z.int().min(-32768).max(32767),
+    sound_format: z.literal([0, 1, 2, 3]),
+    wave_rate_hz: swfSoundMetadataSchema.shape.wave_rate_hz,
     first_frame: z.int().positive(),
     last_frame: z.int().positive(),
     block_count: z.int().positive(),

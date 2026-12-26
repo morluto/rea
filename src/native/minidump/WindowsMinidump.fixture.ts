@@ -138,3 +138,21 @@ export const windowsMinidumpFixture = (
   }
   return { bytes, streams, directoryRva, stackRva, memory64Rva };
 };
+
+export const separateStackMinidumpFixture = (
+  startAddress: bigint,
+  bytes: number,
+  memory64Address?: bigint,
+): WindowsMinidumpFixture => {
+  const fixture = windowsMinidumpFixture();
+  const thread = fixture.streams.get(3)!.offset + 4;
+  fixture.bytes.writeBigUInt64LE(startAddress, thread + 24);
+  fixture.bytes.writeUInt32LE(bytes, thread + 32);
+  fixture.bytes.writeUInt32LE(0, thread + 36);
+  if (memory64Address !== undefined)
+    fixture.bytes.writeBigUInt64LE(
+      memory64Address,
+      fixture.streams.get(9)!.offset + 16,
+    );
+  return fixture;
+};

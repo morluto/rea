@@ -2,6 +2,7 @@ import { lstat, unlink, writeFile } from "node:fs/promises";
 import { arch, release, version } from "node:os";
 import { join } from "node:path";
 
+import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
 import {
   spawnOwnedProviderProcess,
   type SpawnedOwnedProviderProcess,
@@ -92,7 +93,18 @@ const observeOsBuild = async (
         : version();
     return { source, value: output.trim() || null };
   } catch (cause) {
-    if (!(cause instanceof VerifierCommandExitError)) throw cause;
+    const probeTimedOutAfterCleanup =
+      cause instanceof OwnedCommandFailure &&
+      cause.reason === "timeout" &&
+      cause.snapshot !== null &&
+      cause.cancellation === undefined &&
+      cause.cleanupFailure === null &&
+      cause.cleanupOwner === undefined;
+    if (
+      !(cause instanceof VerifierCommandExitError) &&
+      !probeTimedOutAfterCleanup
+    )
+      throw cause;
     return { source, value: null };
   }
 };

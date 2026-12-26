@@ -265,8 +265,9 @@ export const inspectNtfsJournalEvidence = async (
       ),
     );
   try {
-    return await resources.run(() =>
-      inspectAdmittedJournal(input, resources, cache, signal),
+    return await resources.run(
+      () => inspectAdmittedJournal(input, resources, cache, signal),
+      signal,
     );
   } catch (cause) {
     return err(

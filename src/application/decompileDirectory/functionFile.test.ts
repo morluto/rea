@@ -60,21 +60,21 @@ describe("decompile function-file headers", () => {
     expect(file.endsWith("\n\nreturn 0;\n")).toBe(true);
   });
 
-  it("truncates long provider diagnostics without changing their prefix", () => {
-    const limitation = "x".repeat(9_000);
-    const encoded = encodeFunctionFile({
-      ...input,
-      procedure: { ...input.procedure, name: "n".repeat(50_000) },
-      limitations: [limitation, ...Array.from({ length: 10_000 }, () => "y")],
-    });
-    const file = encoded.bytes.toString("utf8");
-    expect(file).toContain("// name: " + "n".repeat(2_000) + "\n");
-    expect(file).toContain("// limitations: " + "x".repeat(2_000) + "; y; y");
-    expect(file).toContain("// limitations_truncated: true");
-    const header = file.split("\n\n")[0];
-    const line = header
-      ?.split("\n")
-      .find((row) => row.startsWith("// limitations:"));
-    expect(line?.length).toBe(4_016);
+  it("marks only diagnostics exceeding the joined limit as truncated", () => {
+    const procedure = { ...input.procedure, name: "n".repeat(2001) };
+    const prefix = "x".repeat(2000);
+    const tail = "y".repeat(1998);
+    const render = (suffix: string) =>
+      encodeFunctionFile({
+        ...input,
+        procedure,
+        limitations: [prefix + "x", tail + suffix],
+      }).bytes.toString("utf8");
+    const exact = render("");
+    expect(exact).toContain("// name: " + "n".repeat(2000) + "\n");
+    expect(exact).not.toContain("// limitations_truncated:");
+    const line = "// limitations: " + prefix + "; " + tail + "\n";
+    expect(exact).toContain(line);
+    expect(render("z")).toContain(line + "// limitations_truncated: true");
   });
 });

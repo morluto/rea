@@ -2,6 +2,7 @@ import { BinaryReader } from "../binaryContainer.js";
 import {
   ZIP_CLASSIC_DIRECTORY_LIMITS,
   ZIP_EOCD_BYTES,
+  ZIP_DIRECTORY_SIGNATURE,
   ZIP_MAX_COMMENT_BYTES,
   ZIP64_END,
   ZIP64_LOCATOR,
@@ -43,7 +44,6 @@ export interface ZipTailBoundaries {
   readonly commentShortfall?: TruncatedExtent;
 }
 
-const DIGITAL_SIGNATURE_HEADER_BYTES = 6;
 const WINDOW_BYTES = 64 * 1024;
 const ZIP64_RECORD_CACHE_ENTRIES = Math.floor(
   WINDOW_BYTES / ZIP64_LOCATOR.bytes,
@@ -288,7 +288,7 @@ export const readZipTailBoundaries = async (
   const signatureEnd =
     signatureLength === undefined
       ? recordsEnd
-      : recordsEnd + DIGITAL_SIGNATURE_HEADER_BYTES + signatureLength;
+      : recordsEnd + ZIP_DIRECTORY_SIGNATURE.bytes + signatureLength;
   if (signatureEnd > endOffset) return undefined;
   const pair = await readZip64Pair({
     facts,

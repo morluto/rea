@@ -12,7 +12,8 @@ import {
   readFatContainerHeader,
   readFatHeaderPrefix,
   readMachoHeaderPrefixFacts,
-  validateFatSlice,
+  inspectFatSliceBounds,
+  validateFatSliceIdentity,
   type FatSliceDeclaration,
 } from "../domain/apple/machoContainer.js";
 import { machoCpuSubtypeBase } from "../domain/apple/machoCpuIdentity.js";
@@ -209,6 +210,13 @@ const invalidImage = (failure: MachOUuidParseError): MachOUuidReadFailure => ({
     parse_failure: {
       format: failure.failure.format,
       kind: failure.kind,
+      ...(failure.failure.kind === "truncated" &&
+      failure.failure.extent !== undefined
+        ? {
+            available_bytes: failure.failure.extent.availableBytes,
+            required_bytes: failure.failure.extent.requiredBytes,
+          }
+        : {}),
       ...(failure.failure.offset === undefined
         ? {}
         : { offset: failure.failure.offset }),
@@ -342,7 +350,6 @@ type ValidatedMachoContainer =
   | {
       readonly kind: "fat";
       readonly prefix: Buffer;
-      readonly tableEnd: number;
       readonly slices: readonly FatSliceDeclaration[];
     };
 
@@ -394,10 +401,10 @@ const readValidatedMachoContainer = async (
   }
   for (const slice of container.slices) {
     throwIfCancelled(context.signal);
-    const rangeIssue = validateFatSlice(slice, fileSize, container.tableEnd);
+    const rangeIssue = container.rangeIssues[slice.index] ?? null;
     if (rangeIssue !== null)
       return err(
-        invalidImage(fatSliceRangeParseFailure(slice, fileSize, rangeIssue)),
+        invalidImage(fatSliceRangeParseFailure(rangeIssue, slice.offset)),
       );
   }
   const overlap = findOverlappingFatSlices(container.slices);
@@ -414,7 +421,6 @@ const readValidatedMachoContainer = async (
   return ok({
     kind: "fat",
     prefix: prefix.value,
-    tableEnd: container.tableEnd,
     slices: container.slices,
   });
 };
@@ -463,12 +469,7 @@ export const readMachoFileUuidEntries = async (
       context,
     );
     if (!read.ok) return read;
-    const idIssue = validateFatSlice(
-      slice,
-      fileSize,
-      container.value.tableEnd,
-      read.value,
-    );
+    const idIssue = validateFatSliceIdentity(slice, read.value);
     if (idIssue !== null)
       return err(
         invalidImage(
@@ -719,43 +720,14 @@ const validateProvidedTargetSlices = (
         }),
       ),
     );
-  for (const slice of declarations) {
-    if (
-      !Number.isSafeInteger(slice.offset) ||
-      !Number.isSafeInteger(slice.size) ||
-      slice.offset < 0 ||
-      slice.size <= 0 ||
-      slice.offset > targetSize ||
-      slice.size > targetSize - slice.offset
-    ) {
-      const site = {
-        ...(Number.isSafeInteger(slice.offset) && slice.offset >= 0
-          ? { offset: slice.offset }
-          : {}),
-        field: "fat_arch",
-      };
-      const outOfBounds =
-        Number.isSafeInteger(slice.offset) &&
-        Number.isSafeInteger(slice.size) &&
-        slice.offset >= 0 &&
-        slice.size > 0 &&
-        (slice.offset > targetSize || slice.size > targetSize - slice.offset);
-      return err(
-        invalidImage(
-          outOfBounds
-            ? truncatedInput(
-                MACHO_FORMAT,
-                "the universal Mach-O slice range extends beyond the file",
-                site,
-              )
-            : malformedInput(
-                MACHO_FORMAT,
-                "the universal Mach-O slice range extends beyond the file",
-                site,
-              ),
-        ),
-      );
-    }
+  for (const [index, slice] of declarations.entries()) {
+    const issue = inspectFatSliceBounds(
+      { index, offset: slice.offset, size: slice.size },
+      targetSize,
+      0,
+    );
+    if (issue !== null)
+      return err(invalidImage(fatSliceRangeParseFailure(issue, slice.offset)));
   }
   const overlap = findOverlappingFatSlices(declarations);
   if (overlap !== null)
@@ -833,12 +805,7 @@ const inspectTargetContainerForSlice = async (
           ),
         ),
       );
-    const idIssue = validateFatSlice(
-      slice,
-      fileSize,
-      container.value.tableEnd,
-      facts.identity,
-    );
+    const idIssue = validateFatSliceIdentity(slice, facts.identity);
     if (idIssue !== null)
       return err(
         invalidImage(

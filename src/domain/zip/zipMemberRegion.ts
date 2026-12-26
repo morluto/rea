@@ -34,6 +34,22 @@ const APK_SIGNING_BLOCK_FOOTER_BYTES = 24;
 const APK_SIGNING_BLOCK_ALIGNMENT_BYTES = 4096;
 const READ_WINDOW_BYTES = 64 * 1024;
 
+type ZipReadView = (
+  offset: number,
+  length: number,
+) => BinaryReader | Promise<BinaryReader>;
+
+const windowReader = (
+  bytes: Uint8Array,
+  offset: number,
+  length: number,
+): BinaryReader =>
+  new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset + offset, length),
+    true,
+    "zip",
+  );
+
 export const accountZipMemberRegion = async (
   records: readonly ZipLocalRecord[],
   directoryOffset: number,
@@ -42,28 +58,20 @@ export const accountZipMemberRegion = async (
   let window:
     | { readonly start: number; readonly bytes: Uint8Array }
     | undefined;
-  const view = async (offset: number, length: number) => {
+  const view: ZipReadView = (offset, length) => {
     if (
       window === undefined ||
       offset < window.start ||
       offset + length > window.start + window.bytes.length
     )
-      window = {
-        start: offset,
-        bytes: await read(
-          offset,
-          Math.max(
-            length,
-            Math.min(READ_WINDOW_BYTES, directoryOffset - offset),
-          ),
-        ),
-      };
-    const at = offset - window.start;
-    return new BinaryReader(
-      Buffer.from(window.bytes.buffer, window.bytes.byteOffset + at, length),
-      true,
-      "zip",
-    );
+      return read(
+        offset,
+        Math.max(length, Math.min(READ_WINDOW_BYTES, directoryOffset - offset)),
+      ).then((bytes) => {
+        window = { start: offset, bytes };
+        return windowReader(bytes, 0, length);
+      });
+    return windowReader(window.bytes, offset - window.start, length);
   };
   let unaccountedBytes = 0;
   let unaccountedRanges = 0;
@@ -112,7 +120,11 @@ export const accountZipMemberRegion = async (
       unlocatedHeaders += 1;
       continue;
     }
-    const header = await view(record.offset, ZIP_LOCAL_HEADER_BYTES);
+    const observedHeader = view(record.offset, ZIP_LOCAL_HEADER_BYTES);
+    const header =
+      observedHeader instanceof BinaryReader
+        ? observedHeader
+        : await observedHeader;
     const dataOffset = zipLocalDataOffset(header, record.offset);
     if (dataOffset === undefined) {
       unlocatedHeaders += 1;
@@ -128,7 +140,11 @@ export const accountZipMemberRegion = async (
       // Records are sorted by offset; repeated references share one immutable
       // local header and must not repeatedly walk or charge its extra field.
       if (localSizeOffset !== record.offset) {
-        localSize = await localCompressedSize(header, dataOffset, localExtra);
+        const size = header.u32(18);
+        localSize =
+          size === ZIP64_SIZE_SENTINEL
+            ? await localZip64CompressedSize(header, dataOffset, localExtra)
+            : BigInt(size);
         localSizeOffset = record.offset;
       }
       if (localSize !== BigInt(record.compressedSize)) {
@@ -136,7 +152,8 @@ export const accountZipMemberRegion = async (
         continue;
       }
     }
-    await gap(record.offset);
+    if (record.offset > cursor || descriptor !== undefined)
+      await gap(record.offset);
     if (end > cursor) {
       if (descriptor !== undefined) unverifiedExtents += 1;
       cursor = end;
@@ -167,13 +184,11 @@ export const accountZipMemberRegion = async (
   };
 };
 
-const localCompressedSize = async (
+const localZip64CompressedSize = async (
   header: BinaryReader,
   dataOffset: number,
   view: (offset: number, length: number) => Promise<BinaryReader | undefined>,
 ): Promise<bigint | undefined> => {
-  const size = header.u32(18);
-  if (size !== ZIP64_SIZE_SENTINEL) return BigInt(size);
   const length = header.u16(28);
   if (length === 0) return undefined;
   const extra = await view(dataOffset - length, length);
@@ -199,7 +214,7 @@ const dataDescriptorBytes = async (
   record: ZipLocalRecord,
   at: number,
   end: number,
-  view: (offset: number, length: number) => Promise<BinaryReader>,
+  view: ZipReadView,
   accounts?: (bytes: number) => Promise<boolean>,
 ): Promise<number> => {
   const signed =
@@ -234,7 +249,7 @@ const LATIN1_DECODER = new TextDecoder("latin1");
 const isSigningBlockPadding = async (
   start: number,
   end: number,
-  view: (offset: number, length: number) => Promise<BinaryReader>,
+  view: ZipReadView,
 ): Promise<boolean> =>
   end - start < APK_SIGNING_BLOCK_ALIGNMENT_BYTES &&
   end % APK_SIGNING_BLOCK_ALIGNMENT_BYTES === 0 &&
@@ -245,7 +260,7 @@ const isSigningBlockPadding = async (
 const apkSigningBlockStart = async (
   cursor: number,
   directoryOffset: number,
-  view: (offset: number, length: number) => Promise<BinaryReader>,
+  view: ZipReadView,
 ): Promise<number> => {
   if (directoryOffset - cursor < APK_SIGNING_BLOCK_FOOTER_BYTES + 8)
     return directoryOffset;

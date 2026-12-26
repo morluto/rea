@@ -7,8 +7,15 @@ import { peResourceReportFixture } from "../../../tests/fixtures/binaryDiagnosti
 import { ok } from "../../domain/result.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
+const path = "/fixtures/example.exe";
+const parsed = await peResourceReportFixture();
+const inspect = (report: typeof parsed) =>
+  new PeResourcesService({
+    identity: PE_RESOURCES_PROVIDER,
+    inspect: async () => ok(report),
+  }).inspect({ path });
+
 it.each([
-  "different-path",
   "outside-range",
   "wrong-coverage",
   "bad-icon-reference",
@@ -18,8 +25,7 @@ it.each([
 ])(
   "rejects invalid provider output before creating Evidence: %s",
   async (problem) => {
-    const report = await peResourceReportFixture();
-    if (problem === "different-path") report.artifact.path = "/other.exe";
+    const report = structuredClone(parsed);
     if (problem === "outside-range")
       report.resources[0]!.payload.location.offset = report.artifact.bytes;
     if (problem === "wrong-coverage") report.coverage.resources = 99;
@@ -44,13 +50,10 @@ it.each([
         location: { offset: report.artifact.bytes, bytes: 2 },
       };
     }
-    const service = new PeResourcesService({
-      identity: PE_RESOURCES_PROVIDER,
-      inspect: () => Promise.resolve(ok(report)),
+    expect(await inspect(report)).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError" },
     });
-    expect(
-      await service.inspect({ path: "/fixtures/example.exe" }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
   },
 );
 
@@ -68,14 +71,10 @@ it.each([
 ] as const)(
   "names the subject architecture from the COFF machine: %s",
   async (_case, machine, format, architecture) => {
-    const report = await peResourceReportFixture();
+    const report = structuredClone(parsed);
     report.machine = machine;
     report.format = format;
-    const service = new PeResourcesService({
-      identity: PE_RESOURCES_PROVIDER,
-      inspect: () => Promise.resolve(ok(report)),
-    });
-    const result = await service.inspect({ path: report.artifact.path });
+    const result = await inspect(report);
     if (!result.ok) throw result.error;
     expect(fileIdentity(result.value.subject).architecture ?? null).toBe(
       architecture,
@@ -83,9 +82,16 @@ it.each([
   },
 );
 
-it("keeps a changed artifact path primary over a late cancellation", async () => {
-  const malformed = await peResourceReportFixture();
+it("retains the selected path and rejects a changed path even on late cancellation", async () => {
+  const accepted = await inspect(structuredClone(parsed));
+  if (!accepted.ok) throw accepted.error;
+  expect(accepted.value.parameters).toMatchObject({ path });
+  const malformed = structuredClone(parsed);
   malformed.artifact.path = "/other.exe";
+  expect(await inspect(malformed)).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
   const outputController = new AbortController();
   const invalid = await new PeResourcesService({
     identity: PE_RESOURCES_PROVIDER,
@@ -93,10 +99,7 @@ it("keeps a changed artifact path primary over a late cancellation", async () =>
       outputController.abort();
       return Promise.resolve(ok(malformed));
     },
-  }).inspect(
-    { path: "/fixtures/example.exe" },
-    { signal: outputController.signal },
-  );
+  }).inspect({ path }, { signal: outputController.signal });
   expect(invalid.ok).toBe(false);
   if (!invalid.ok) expect(invalid.error).toBeInstanceOf(AnalysisOutputError);
 });

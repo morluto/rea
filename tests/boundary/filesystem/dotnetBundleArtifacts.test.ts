@@ -6,6 +6,8 @@ import { deflateRawSync } from "node:zlib";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { DEFAULT_DOTNET_BUNDLE_READER_LIMITS } from "../../../src/domain/artifactReaderLimits.js";
 import { DotnetBundleArtifactReader } from "../../../src/artifacts/DotnetBundleArtifactReader.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
@@ -60,17 +62,13 @@ it.each([
     ]);
     fixture.bytes.set(length, fixture.headerOffset + 12);
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      await expect(
-        readDotnetBundle(
-          artifactFileByteSource(handle, fixture.bytes.length),
-          fixture.headerOffset,
-        ),
-      ).rejects.toMatchObject({ reason, message });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    await expect(
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
+    ).rejects.toMatchObject({ reason, message });
   },
 );
 
@@ -97,26 +95,22 @@ it.each([
     const fixture = dotnetBundleFixture();
     const bytes = fixture.bytes.subarray(0, fixture.headerOffset + cut);
     await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    try {
-      await expect(
-        readDotnetBundle(
-          artifactFileByteSource(handle, bytes.length),
-          fixture.headerOffset,
-        ),
-      ).rejects.toMatchObject({
-        reason: "truncated",
-        message: "Truncated .NET bundle manifest",
-        parseFailure: {
-          kind: "truncated",
-          format: "dotnet-bundle",
-          offset: fixture.headerOffset + offset,
-          extent: { availableBytes, requiredBytes },
-        },
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    await expect(
+      readDotnetBundle(
+        artifactFileByteSource(handle, bytes.length),
+        fixture.headerOffset,
+      ),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      message: "Truncated .NET bundle manifest",
+      parseFailure: {
+        kind: "truncated",
+        format: "dotnet-bundle",
+        offset: fixture.headerOffset + offset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
   },
 );
 
@@ -150,25 +144,21 @@ it("reports a truncated manifest before the metadata budget", async () => {
   const rowStart = fixture.fields.entries[0]!.offset;
   const bytes = fixture.bytes.subarray(0, rowStart + 3);
   await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  try {
-    await expect(
-      readDotnetBundle(
-        artifactFileByteSource(handle, bytes.length),
-        fixture.headerOffset,
-        undefined,
-        {
-          ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
-          metadata_bytes: rowStart - fixture.headerOffset,
-        },
-      ),
-    ).rejects.toMatchObject({
-      reason: "truncated",
-      message: "Truncated .NET bundle manifest",
-    });
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r"));
+  await expect(
+    readDotnetBundle(
+      artifactFileByteSource(handle, bytes.length),
+      fixture.headerOffset,
+      undefined,
+      {
+        ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
+        metadata_bytes: rowStart - fixture.headerOffset,
+      },
+    ),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    message: "Truncated .NET bundle manifest",
+  });
 });
 
 it.each(["bundle ID", "entry path"] as const)(
@@ -238,17 +228,13 @@ it.each([
         : fixture.fields.configuration!.deps[field];
     fixture.bytes.writeBigInt64LE(2n ** 53n, at);
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      await expect(
-        readDotnetBundle(
-          artifactFileByteSource(handle, fixture.bytes.length),
-          fixture.headerOffset,
-        ),
-      ).rejects.toMatchObject({ reason: "malformed" });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    await expect(
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
+    ).rejects.toMatchObject({ reason: "malformed" });
   },
 );
 
@@ -260,20 +246,16 @@ it.each([2n, 2n ** 63n])(
     const fixture = dotnetBundleFixture();
     fixture.bytes.writeBigUInt64LE(flags, fixture.fields.configuration!.flags);
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      await expect(
-        readDotnetBundle(
-          artifactFileByteSource(handle, fixture.bytes.length),
-          fixture.headerOffset,
-        ),
-      ).rejects.toMatchObject({
-        reason: "unavailable",
-        message: `Unsupported .NET bundle flags: ${flags}`,
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    await expect(
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
+    ).rejects.toMatchObject({
+      reason: "unavailable",
+      message: `Unsupported .NET bundle flags: ${flags}`,
+    });
   },
 );
 
@@ -286,19 +268,15 @@ it.each(["close", "cancel"] as const)(
       path,
       dotnetBundleFixture([{ path: "member", bytes: Buffer.from("x") }]).bytes,
     );
-    const reader = new DotnetBundleArtifactReader(path);
+    const reader = closedAfterTest(new DotnetBundleArtifactReader(path));
     const controller = new AbortController();
-    try {
-      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-      expect((await entries.next()).done).toBe(false);
-      if (interruption === "close") await reader.close();
-      else controller.abort();
-      await expect(entries.next()).rejects.toMatchObject({
-        reason: interruption === "close" ? "unavailable" : "cancelled",
-      });
-    } finally {
-      await reader.close();
-    }
+    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+    expect((await entries.next()).done).toBe(false);
+    if (interruption === "close") await reader.close();
+    else controller.abort();
+    await expect(entries.next()).rejects.toMatchObject({
+      reason: interruption === "close" ? "unavailable" : "cancelled",
+    });
   },
 );
 
@@ -322,55 +300,51 @@ it.each([
     const needed = retryAt ?? fixture.bytes.length - fixture.headerOffset;
     const selected = maximum ?? needed - 1;
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      const limited = readDotnetBundle(
-        artifactFileByteSource(handle, fixture.bytes.length),
-        fixture.headerOffset,
-        undefined,
-        {
-          ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
-          [field]: selected,
-        },
+    const handle = closedAfterTest(await open(path, "r"));
+    const limited = readDotnetBundle(
+      artifactFileByteSource(handle, fixture.bytes.length),
+      fixture.headerOffset,
+      undefined,
+      {
+        ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
+        [field]: selected,
+      },
+    );
+    await expect(limited).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: `artifact_limits.dotnet_bundle.${field}`,
+        effective_value: selected,
+        applies_at: "next_operation",
+        agent_editable: true,
+        update_mode: "parameter",
+        pending_restart: false,
+      },
+    });
+    if (field === "path_parts" || field === "path_nodes") {
+      await expect(limited).rejects.not.toHaveProperty(
+        "readerLimit.required_value",
       );
-      await expect(limited).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        readerLimit: {
-          parameter: `artifact_limits.dotnet_bundle.${field}`,
-          effective_value: selected,
-          applies_at: "next_operation",
-          agent_editable: true,
-          update_mode: "parameter",
-          pending_restart: false,
-        },
-      });
-      if (field === "path_parts" || field === "path_nodes") {
-        await expect(limited).rejects.not.toHaveProperty(
-          "readerLimit.required_value",
-        );
-      } else {
-        await expect(limited).rejects.toHaveProperty(
-          "readerLimit.required_value",
-          needed,
-        );
-      }
-      const recovered = await readDotnetBundle(
-        artifactFileByteSource(handle, fixture.bytes.length),
-        fixture.headerOffset,
-        undefined,
-        { ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS, [field]: needed },
+    } else {
+      await expect(limited).rejects.toHaveProperty(
+        "readerLimit.required_value",
+        needed,
       );
-      expect(
-        recovered.files.map((file) => ({ path: file.path, size: file.size })),
-      ).toEqual([
-        { path: "dir/first.txt", size: 8 },
-        { path: "dir/second.txt", size: 8 },
-      ]);
-      expect(sha(await readFile(path))).toBe(sha(fixture.bytes));
-    } finally {
-      await handle.close();
     }
+    const recovered = await readDotnetBundle(
+      artifactFileByteSource(handle, fixture.bytes.length),
+      fixture.headerOffset,
+      undefined,
+      { ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS, [field]: needed },
+    );
+    expect(
+      recovered.files.map((file) => ({ path: file.path, size: file.size })),
+    ).toEqual([
+      { path: "dir/first.txt", size: 8 },
+      { path: "dir/second.txt", size: 8 },
+    ]);
+    expect(sha(await readFile(path))).toBe(sha(fixture.bytes));
   },
 );
 
@@ -435,26 +409,22 @@ it("retains the exact integer representation ceiling independently of reader bud
     },
   ]);
   await writeFile(path, fixture.bytes);
-  const handle = await open(path, "r");
-  try {
-    await expect(
-      readDotnetBundle(
-        artifactFileByteSource(handle, fixture.bytes.length),
-        fixture.headerOffset,
-      ),
-    ).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "capacity",
-      fixedAllowance: {
-        name: "The .NET bundle exact integer range",
-        kind: "parser",
-        limit: 9_007_199_254_740_991,
-        unit: "integer units",
-      },
-    });
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r"));
+  await expect(
+    readDotnetBundle(
+      artifactFileByteSource(handle, fixture.bytes.length),
+      fixture.headerOffset,
+    ),
+  ).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    fixedAllowance: {
+      name: "The .NET bundle exact integer range",
+      kind: "parser",
+      limit: 9_007_199_254_740_991,
+      unit: "integer units",
+    },
+  });
 });
 
 it.each(["pyinstaller", "dotnet-bundle"] as const)(
@@ -718,19 +688,15 @@ it("admits many members beneath a shared deep path prefix", async () => {
   }));
   const fixture = dotnetBundleFixture(files);
   await writeFile(path, fixture.bytes);
-  const handle = await open(path, "r");
-  try {
-    expect(
-      (
-        await readDotnetBundle(
-          artifactFileByteSource(handle, fixture.bytes.length),
-          fixture.headerOffset,
-        )
-      ).files,
-    ).toHaveLength(files.length);
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r"));
+  expect(
+    (
+      await readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      )
+    ).files,
+  ).toHaveLength(files.length);
 });
 
 it.each([
@@ -925,22 +891,17 @@ it("keeps listed entries openable after a later enumeration ends early", async (
       { path: "second", bytes: Buffer.from("two") },
     ]).bytes,
   );
-  const reader = new DotnetBundleArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    expect(entries.map(({ path }) => path)).toEqual(["first", "second"]);
-    for await (const entry of reader.entries()) {
-      expect(entry.path).toBe("first");
-      break;
-    }
-    const chunks = [];
-    for await (const chunk of await reader.open(entries[1]!))
-      chunks.push(chunk);
-    expect(Buffer.concat(chunks).equals(Buffer.from("two"))).toBe(true);
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new DotnetBundleArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  expect(entries.map(({ path }) => path)).toEqual(["first", "second"]);
+  for await (const entry of reader.entries()) {
+    expect(entry.path).toBe("first");
+    break;
   }
+  const chunks = [];
+  for await (const chunk of await reader.open(entries[1]!)) chunks.push(chunk);
+  expect(Buffer.concat(chunks).equals(Buffer.from("two"))).toBe(true);
 });
 
 it("rejects replacement, forged entry metadata and cancellation without losing cleanup", async () => {
@@ -1138,16 +1099,12 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   }
   padded.writeBigUInt64LE(0n, 65536 - 10);
   await writeFile(path, padded);
-  const template = await open(path, "r");
-  try {
-    expect(
-      await findDotnetBundleHeader(
-        artifactFileByteSource(template, padded.length),
-      ),
-    ).toBeUndefined();
-  } finally {
-    await template.close();
-  }
+  const template = closedAfterTest(await open(path, "r"));
+  expect(
+    await findDotnetBundleHeader(
+      artifactFileByteSource(template, padded.length),
+    ),
+  ).toBeUndefined();
 });
 
 it("reads the next member offset when it straddles a manifest read window", async () => {
@@ -1165,27 +1122,23 @@ it("reads the next member offset when it straddles a manifest read window", asyn
   const secondRow = fixture.fields.entries[1]!.offset;
   expect(secondRow - fixture.headerOffset).toBe(64 * 1024 - 4);
   await writeFile(path, fixture.bytes);
-  const handle = await open(path, "r");
+  const handle = closedAfterTest(await open(path, "r"));
   const read = vi.spyOn(handle, "read");
-  try {
-    const bundle = await readDotnetBundle(
-      artifactFileByteSource(handle, fixture.bytes.length),
-      fixture.headerOffset,
-    );
-    expect(bundle.files).toMatchObject([
-      { path: firstPath, offset: fixture.offsets[0], size: 1 },
-      { path: "second", offset: fixture.offsets[1], size: 2 },
-    ]);
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(read).toHaveBeenLastCalledWith(
-      expect.any(Buffer),
-      0,
-      fixture.bytes.length - secondRow,
-      secondRow,
-    );
-  } finally {
-    await handle.close();
-  }
+  const bundle = await readDotnetBundle(
+    artifactFileByteSource(handle, fixture.bytes.length),
+    fixture.headerOffset,
+  );
+  expect(bundle.files).toMatchObject([
+    { path: firstPath, offset: fixture.offsets[0], size: 1 },
+    { path: "second", offset: fixture.offsets[1], size: 2 },
+  ]);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith(
+    expect.any(Buffer),
+    0,
+    fixture.bytes.length - secondRow,
+    secondRow,
+  );
 });
 
 it("preserves source I/O failures while reading a manifest string across the cache boundary", async () => {
@@ -1196,7 +1149,7 @@ it("preserves source I/O failures while reading a manifest string across the cac
     { path: name, bytes: Buffer.from("x") },
   ]);
   await writeFile(path, fixture.bytes);
-  const handle = await open(path, "r");
+  const handle = closedAfterTest(await open(path, "r"));
   const originalRead = handle.read.bind(handle);
   const failure = Object.assign(new Error("manifest source read failed"), {
     code: "EIO",
@@ -1210,16 +1163,12 @@ it("preserves source I/O failures while reading a manifest string across the cac
     if (position > fixture.headerOffset) return Promise.reject(failure);
     return originalRead(buffer, offset, length, position);
   }) as typeof handle.read;
-  try {
-    await expect(
-      readDotnetBundle(
-        artifactFileByteSource(handle, fixture.bytes.length),
-        fixture.headerOffset,
-      ),
-    ).rejects.toBe(failure);
-  } finally {
-    await handle.close();
-  }
+  await expect(
+    readDotnetBundle(
+      artifactFileByteSource(handle, fixture.bytes.length),
+      fixture.headerOffset,
+    ),
+  ).rejects.toBe(failure);
 });
 
 it.each([3, 4])(
@@ -1240,30 +1189,26 @@ it.each([3, 4])(
     fixture.bytes.writeBigUInt64LE(2n, selected.size);
     fixture.bytes.writeBigUInt64LE(1n, configuration.flags);
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r+");
-    try {
-      expect(
-        (
-          await readDotnetBundle(
-            artifactFileByteSource(handle, fixture.bytes.length),
-            fixture.headerOffset,
-          )
-        ).files,
-      ).toMatchObject([{ path: "config.json", fileType, size: 2 }]);
-      fixture.bytes.writeBigUInt64LE(3n, selected.size);
-      await handle.write(fixture.bytes, 0, fixture.bytes.length, 0);
-      await expect(
-        readDotnetBundle(
+    const handle = closedAfterTest(await open(path, "r+"));
+    expect(
+      (
+        await readDotnetBundle(
           artifactFileByteSource(handle, fixture.bytes.length),
           fixture.headerOffset,
-        ),
-      ).rejects.toMatchObject({
-        reason: "malformed",
-        message: expect.stringContaining("configuration location disagrees"),
-      });
-    } finally {
-      await handle.close();
-    }
+        )
+      ).files,
+    ).toMatchObject([{ path: "config.json", fileType, size: 2 }]);
+    fixture.bytes.writeBigUInt64LE(3n, selected.size);
+    await handle.write(fixture.bytes, 0, fixture.bytes.length, 0);
+    await expect(
+      readDotnetBundle(
+        artifactFileByteSource(handle, fixture.bytes.length),
+        fixture.headerOffset,
+      ),
+    ).rejects.toMatchObject({
+      reason: "malformed",
+      message: expect.stringContaining("configuration location disagrees"),
+    });
   },
 );
 
@@ -1280,33 +1225,30 @@ it("retains compressed-source I/O failures and leaves a borrowed descriptor to i
       },
     ]).bytes,
   );
-  const handle = await open(path, "r");
-  const reader = new DotnetBundleArtifactReader(path, {
-    handle,
-    initial: await handle.stat(),
-  });
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    handle.read = (async () => {
-      throw Object.assign(new Error("injected source read failure"), {
-        code: "EIO",
-      });
-    }) as typeof handle.read;
-    const stream = await reader.open(entries[0]!);
-    await expect(
-      (async () => {
-        for await (const _chunk of stream) {
-          /* Exhaust until the injected failure. */
-        }
-      })(),
-    ).rejects.toMatchObject({ reason: "io", cause: { code: "EIO" } });
-    await reader.close();
-    expect((await handle.stat()).isFile()).toBe(true);
-  } finally {
-    await reader.close();
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r"));
+  const reader = closedAfterTest(
+    new DotnetBundleArtifactReader(path, {
+      handle,
+      initial: await handle.stat(),
+    }),
+  );
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  handle.read = (async () => {
+    throw Object.assign(new Error("injected source read failure"), {
+      code: "EIO",
+    });
+  }) as typeof handle.read;
+  const stream = await reader.open(entries[0]!);
+  await expect(
+    (async () => {
+      for await (const _chunk of stream) {
+        /* Exhaust until the injected failure. */
+      }
+    })(),
+  ).rejects.toMatchObject({ reason: "io", cause: { code: "EIO" } });
+  await reader.close();
+  expect((await handle.stat()).isFile()).toBe(true);
 });
 
 it.each(["elf", "mach-o"] as const)(

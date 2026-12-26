@@ -189,6 +189,15 @@ export const preparationHostCapacityFailure = (
   return launch?.kind === "host-exhausted" ? launch : undefined;
 };
 
+type IncompleteCommandCleanup = Extract<
+  ProviderProcessStopResult,
+  { status: "incomplete" }
+>;
+type RetainCommandCleanup = (
+  owner: ProviderProcessSupervisor,
+  result: IncompleteCommandCleanup,
+) => void;
+
 export const runOwnedCommand = async (
   spawn: OwnedProviderProcessSpawnOptions,
   limits: OwnedCommandLimits & {
@@ -196,11 +205,7 @@ export const runOwnedCommand = async (
   },
   options: {
     readonly signal?: AbortSignal | undefined;
-    /** Synchronously accept unresolved cleanup ownership; execution still returns its original outcome. Must not throw. */
-    readonly retainCleanup?: (
-      owner: ProviderProcessSupervisor,
-      result: Extract<ProviderProcessStopResult, { status: "incomplete" }>,
-    ) => void;
+    readonly retainCleanup?: RetainCommandCleanup;
     readonly launcher?: (
       input: OwnedProviderProcessSpawnOptions,
     ) => Promise<SpawnedOwnedProviderProcess>;
@@ -271,10 +276,7 @@ const collectOwnedCommand = async (
   ) => Promise<SpawnedOwnedProviderProcess>,
   deadline: Pick<ProviderStartupDeadline, "signal" | "interruption">,
   callerSignal?: AbortSignal,
-  retainCleanup?: (
-    owner: ProviderProcessSupervisor,
-    result: Extract<ProviderProcessStopResult, { status: "incomplete" }>,
-  ) => void,
+  retainCleanup?: RetainCommandCleanup,
 ): Promise<ProviderProcessSnapshot> => {
   const signal = deadline.signal;
   let launched: SpawnedOwnedProviderProcess;
@@ -485,86 +487,71 @@ const collectOwnedCommand = async (
     failure =
       interruptionOrObservedFailure(deadline.interruption, snapshot) ??
       observedProcessFailure(inputFailure, snapshot, true);
-  const cancellation =
+  const observedCancellation =
     failure?.cancellation ??
     (callerSignal?.aborted ? { reason: callerSignal.reason } : undefined);
-  if (stopped.status === "incomplete" && retainCleanup !== undefined)
-    retainCleanup(supervisor, stopped);
-  else if (stopped.status === "incomplete") {
-    const interruption =
-      failure !== undefined
-        ? undefined
-        : callerSignal?.aborted
-          ? ("cancelled" as const)
-          : deadline.interruption === "timeout"
-            ? ("timeout" as const)
-            : undefined;
-    throw new OwnedCommandFailure(
-      failure?.reason ?? interruption ?? "process",
-      failure?.message ??
-        (interruption === "cancelled"
-          ? "Command cancelled during final cleanup."
-          : interruption === "timeout"
-            ? "Command deadline elapsed during final cleanup."
-            : "Command cleanup failed."),
-      snapshot,
-      stopped.reason,
-      {
-        cancellation,
-        ...(failure === undefined
-          ? {}
-          : { cause: failure, processError: failure.processError }),
-        ...(stopped.cleanupResult === undefined
-          ? {}
-          : { cleanupResult: stopped.cleanupResult }),
-        ...(stopped.inspectionCleanup === undefined
-          ? {}
-          : { inspectionCleanup: stopped.inspectionCleanup }),
-        ...(failure?.collectionFailure === true
-          ? { collectionFailure: true }
-          : {}),
-      },
-      ownedCommandResources(launched.ownership, spawn.cwd),
-      supervisor,
-    );
+  let unresolved: IncompleteCommandCleanup | undefined;
+  if (stopped.status === "incomplete") {
+    if (retainCleanup === undefined) unresolved = stopped;
+    else retainCleanup(supervisor, stopped);
   }
-  if (failure !== undefined)
-    throw new OwnedCommandFailure(
-      failure.reason,
-      failure.message,
-      snapshot,
-      failure.cleanupFailure,
-      {
-        cause: failure,
-        cancellation,
-        processError: failure.processError,
-        ...(failure.cleanupResult === undefined
-          ? {}
-          : { cleanupResult: failure.cleanupResult }),
-        ...(failure.inspectionCleanup === undefined
-          ? {}
-          : { inspectionCleanup: failure.inspectionCleanup }),
-        ...(failure.collectionFailure ? { collectionFailure: true } : {}),
-      },
-      failure.resources,
-    );
+  const primary =
+    failure ?? finalCleanupFailure(callerSignal, deadline, unresolved);
+  if (primary === undefined) return snapshot;
+
+  const details = unresolved ?? failure;
+  throw new OwnedCommandFailure(
+    primary.reason,
+    primary.message,
+    snapshot,
+    unresolved?.reason ?? failure?.cleanupFailure,
+    {
+      ...(failure === undefined ? {} : { cause: failure }),
+      cancellation: primary.cancellation ?? observedCancellation,
+      processError: failure?.processError,
+      collectionFailure: failure?.collectionFailure ?? false,
+      ...(details?.cleanupResult === undefined
+        ? {}
+        : { cleanupResult: details.cleanupResult }),
+      ...(details?.inspectionCleanup === undefined
+        ? {}
+        : { inspectionCleanup: details.inspectionCleanup }),
+    },
+    unresolved === undefined
+      ? failure?.resources
+      : ownedCommandResources(launched.ownership, spawn.cwd),
+    unresolved === undefined ? undefined : supervisor,
+  );
+};
+
+const finalCleanupFailure = (
+  callerSignal: AbortSignal | undefined,
+  deadline: Pick<ProviderStartupDeadline, "interruption">,
+  unresolved: IncompleteCommandCleanup | undefined,
+):
+  | Pick<OwnedCommandFailure, "reason" | "message" | "cancellation">
+  | undefined => {
   if (callerSignal?.aborted)
-    throw new OwnedCommandFailure(
-      "cancelled",
-      "Command cancelled.",
-      snapshot,
-      null,
-      {
-        cancellation: { reason: callerSignal.reason },
-      },
-    );
+    return {
+      reason: "cancelled",
+      message:
+        unresolved === undefined
+          ? "Command cancelled."
+          : "Command cancelled during final cleanup.",
+      cancellation: { reason: callerSignal.reason },
+    };
   if (deadline.interruption === "timeout")
-    throw new OwnedCommandFailure(
-      "timeout",
-      "Command deadline elapsed during final cleanup.",
-      snapshot,
-    );
-  return snapshot;
+    return {
+      reason: "timeout",
+      message: "Command deadline elapsed during final cleanup.",
+      cancellation: undefined,
+    };
+  if (unresolved === undefined) return;
+  return {
+    reason: "process",
+    message: `Command cleanup failed (${unresolved.reason}).`,
+    cancellation: undefined,
+  };
 };
 
 const finishCommandInput = (

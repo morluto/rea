@@ -109,8 +109,10 @@ it.each(["replace", "grow", "shrink", "disappear"] as const)(
       vi.spyOn(file, "read").mockImplementationOnce(
         async (...args: Parameters<typeof file.read>) => {
           const result = await read(...args);
-          if (change === "replace") await rename(replacement, path);
-          else if (change === "disappear")
+          if (change === "replace") {
+            await rename(path, join(root, "retired"));
+            await rename(replacement, path);
+          } else if (change === "disappear")
             await rename(path, join(root, "retired"));
           else if (change === "grow") await appendFile(path, "growth");
           else await truncate(path, 1);

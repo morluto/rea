@@ -35,7 +35,7 @@ const moduleNames = (
       const end = offset + size;
       if (end > bytes.length)
         throw new WabtAdmissionError("incomplete_name_metadata");
-      if (type === 0 && size !== 0) {
+      if (type === 0) {
         const length = uint32(end);
         const nameEnd = offset + length;
         if (nameEnd > end)

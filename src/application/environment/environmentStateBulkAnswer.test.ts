@@ -22,9 +22,9 @@ const BULK_DELETE_ROWS: readonly TimedCaptureRow[] = [
 
 const RENAMED_AT_3 = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-const BULK_RENAME_ROWS: readonly TimedCaptureRow[] = [
+const renameRows = (id: string | number): TimedCaptureRow[] => [
   ...BOOK_INIT_ROWS,
-  ["PATCH", "/api/books", "", 204, { ids: [1], name: "Renamed Book" }],
+  ["PATCH", "/api/books", "", 204, { ids: [id], name: "Renamed Book" }],
   ["GET", "/api/books/1", RENAMED_AT_3],
   ["GET", "/api/books", [RENAMED_AT_3, SECOND_BOOK]],
 ];
@@ -77,34 +77,6 @@ describe("bulk response records and rendering", () => {
     expect(books.answer("delete_books", { body: { ids: [2] } }).body).toEqual([
       2,
     ]);
-  });
-
-  it("updates each returned entity without copying the first entity's fields to the others", () => {
-    const renamed = [
-      renamedBook(FIRST_BOOK, "Recorded", 3),
-      renamedBook(SECOND_BOOK, "Recorded", 3),
-    ];
-    const books = servedFrom([
-      ...BOOK_INIT_ROWS,
-      ["PATCH", "/api/books", renamed, 200, { ids: [1, 2], name: "Recorded" }],
-      ["GET", "/api/books/1", renamed[0]!],
-      ["GET", "/api/books/2", renamed[1]!],
-      ["GET", "/api/books", renamed],
-    ]);
-    expect(books.state.writes.get("patch_books")).toMatchObject({
-      served: true,
-    });
-    expect(
-      books.answer("patch_books", { body: { ids: [1, 2], name: "Changed" } })
-        .body,
-    ).toMatchObject([
-      { id: 1, name: "Changed", created_at: FIRST_BOOK.created_at },
-      { id: 2, name: "Changed", created_at: SECOND_BOOK.created_at },
-    ]);
-    expect(books.answer("get_books_by_id", { id: "2" }).body).toMatchObject({
-      id: 2,
-      name: "Changed",
-    });
   });
 });
 
@@ -188,10 +160,7 @@ describe("bulk response proof and refusals", () => {
 
   it("withholds a tool whose later response changes its modelled shape", () => {
     const books = servedFrom([
-      ...BOOK_INIT_ROWS,
-      ["DELETE", "/api/books", [{ id: 2 }], 200, [{ id: 2 }]],
-      ["GET", "/api/books/2", BOOK_NOT_FOUND, 404],
-      ["GET", "/api/books", [FIRST_BOOK]],
+      ...BULK_DELETE_ROWS,
       ["DELETE", "/api/books", { ok: true }, 200, [{ id: 1 }]],
       ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
       ["GET", "/api/books", []],
@@ -206,8 +175,13 @@ describe("bulk response proof and refusals", () => {
 const shelved = (entity: Book, archived: boolean) => ({ ...entity, archived });
 
 describe("served bulk writes", () => {
-  it("deletes every row a call names, answering one element per row", () => {
+  it("refuses an unknown target atomically and then deletes all named books in order", () => {
     const books = servedFrom(BULK_DELETE_ROWS);
+    const before = books.snapshot();
+    expect(
+      books.refusal("delete_books", { body: [{ id: 1 }, { id: 9 }] }).message,
+    ).toContain("holds no /api/books entity 9");
+    expect(books.snapshot()).toBe(before);
     expect(
       books.answer("delete_books", { body: [{ id: 1 }, { id: 2 }] }),
     ).toMatchObject({
@@ -221,17 +195,6 @@ describe("served bulk writes", () => {
       },
     });
     expect(books.store.ofType("/api/books")).toEqual([]);
-  });
-
-  it("refuses a call naming a row the state does not hold, leaving the state unchanged", () => {
-    const books = servedFrom(BULK_DELETE_ROWS);
-    const before = books.snapshot();
-    expect(
-      books.refusal("delete_books", { body: [{ id: 1 }, { id: 9 }] }),
-    ).toMatchObject({
-      message: expect.stringContaining("holds no /api/books entity 9"),
-    });
-    expect(books.snapshot()).toBe(before);
   });
 });
 
@@ -259,12 +222,15 @@ describe("served bulk write queries and capacity", () => {
   });
 
   it("refuses a bulk update the state cannot hold, leaving every entity as it was", () => {
-    const books = servedFrom(BULK_RENAME_ROWS);
+    const books = servedFrom(renameRows(1));
     const before = books.snapshot();
-    const name = "x".repeat(9 * 1024 * 1024);
+    const name = "x".repeat(8 * 1024 * 1024);
     expect(
       books.refusal("patch_books", { body: { ids: [1, 2], name } }),
-    ).toMatchObject({ code: "resource_constraint" });
+    ).toMatchObject({
+      code: "resource_constraint",
+      details: { reported_limits: { max_state_bytes: 32 * 1024 * 1024 } },
+    });
     expect(books.snapshot()).toBe(before);
   });
 });
@@ -292,33 +258,19 @@ describe("served bulk write targets", () => {
     },
   );
 
-  it.each(["number", "string"] as const)(
-    "refuses ids whose JSON kind differs from the recorded %s array, without changing state",
-    (kind) => {
-      const books = servedFrom([
-        ...BOOK_INIT_ROWS,
-        [
-          "PATCH",
-          "/api/books",
-          "",
-          204,
-          { ids: [kind === "number" ? 1 : "1"], name: "Renamed Book" },
-        ],
-        ["GET", "/api/books/1", RENAMED_AT_3],
-        ["GET", "/api/books", [RENAMED_AT_3, SECOND_BOOK]],
-      ]);
+  it.each([
+    [1, "1"],
+    ["1", 1],
+  ] as const)(
+    "accepts recorded ID %j and refuses the other JSON kind %j",
+    (id, wrong) => {
+      const books = servedFrom(renameRows(id));
+      const patch = (value: string | number) =>
+        books.call("patch_books", { body: { ids: [value], name: "Changed" } });
       const before = books.snapshot();
-      expect(
-        books.call("patch_books", {
-          body: { ids: [kind === "number" ? "1" : 1], name: "Changed" },
-        }).ok,
-      ).toBe(false);
+      expect(patch(wrong).ok).toBe(false);
       expect(books.snapshot()).toBe(before);
-      expect(
-        books.call("patch_books", {
-          body: { ids: [kind === "number" ? 1 : "1"], name: "Changed" },
-        }).ok,
-      ).toBe(true);
+      expect(patch(id).ok).toBe(true);
       expect(books.answer("get_books_by_id", { id: "1" }).body).toMatchObject({
         name: "Changed",
       });
@@ -326,12 +278,7 @@ describe("served bulk write targets", () => {
   );
 
   it("takes a body's ids as written, refusing one that only decodes to a held id", () => {
-    const books = servedFrom([
-      ...BOOK_INIT_ROWS,
-      ["PATCH", "/api/books", "", 204, { ids: ["1"], name: "Renamed Book" }],
-      ["GET", "/api/books/1", RENAMED_AT_3],
-      ["GET", "/api/books", [RENAMED_AT_3, SECOND_BOOK]],
-    ]);
+    const books = servedFrom(renameRows("1"));
     const before = books.snapshot();
     expect(
       books.refusal("patch_books", { body: { ids: ["1", "%31"], name: "B" } }),
@@ -341,15 +288,18 @@ describe("served bulk write targets", () => {
     expect(books.snapshot()).toBe(before);
   });
 
-  it("keeps the size data/get writes when one replacement names an entity twice", () => {
-    const { store } = servedFrom(BULK_RENAME_ROWS);
+  it("stores and counts only the last replacement for a repeated entity", () => {
+    const { store } = servedFrom(renameRows(1));
     const held = store.ofType("/api/books")[0]!;
     const renamed = (name: string) => ({
       ...held,
       fields: { ...held.fields, name },
     });
-    const updated = store.updateAll([renamed("A"), renamed("B")]);
+    const last = renamed("Second title");
+    const updated = store.updateAll([renamed("A"), last]);
     expect(updated.ok).toBe(true);
+    expect(store.entity(held.type, held.collection, held.id)).toEqual(last);
+    expect(store.snapshot().rea_state.entities).toContainEqual(last);
     expect(store.byteLength()).toBe(
       Buffer.byteLength(JSON.stringify(store.snapshot()), "utf8"),
     );
@@ -359,13 +309,26 @@ describe("served bulk write targets", () => {
 describe("served bulk writes whose recordings answered every entity", () => {
   it("answers an update with each entity it wrote, in the call's order", () => {
     const books = servedFrom(BOTH_BOOKS_RENAMED_ROWS);
+    expect(books.state.writes.get("patch_books")).toMatchObject({
+      served: true,
+    });
     const answer = books.answer("patch_books", {
       body: { ids: [2, 1], name: "Other Book" },
     });
     expect(answer).toMatchObject({
       body: [
-        { id: 2, name: "Other Book", slug: "other-book" },
-        { id: 1, name: "Other Book", slug: "other-book" },
+        {
+          id: 2,
+          name: "Other Book",
+          slug: "other-book",
+          created_at: SECOND_BOOK.created_at,
+        },
+        {
+          id: 1,
+          name: "Other Book",
+          slug: "other-book",
+          created_at: FIRST_BOOK.created_at,
+        },
       ],
       state: { source: "state", view: "update", ids: ["2", "1"] },
     });
@@ -442,25 +405,19 @@ describe("served bulk updates of what each entity holds", () => {
         expect.objectContaining({ field: "edit", rule: "nested-clock" }),
       ]),
     });
-    const loaded = cards.store.snapshot();
-    expect(
-      cards.store.replace({
-        rea_state: {
-          ...loaded.rea_state,
-          entities: loaded.rea_state.entities.map((entity) =>
-            entity.id === "2"
-              ? {
-                  ...entity,
-                  fields: {
-                    ...entity.fields,
-                    edit: { at: EDITED_AT, by: "ops" },
-                  },
-                }
-              : entity,
-          ),
-        },
-      }).ok,
-    ).toBe(true);
+    const { rea_state } = cards.store.snapshot();
+    const entities = rea_state.entities.map((entity) =>
+      entity.id === "2"
+        ? {
+            ...entity,
+            fields: { ...entity.fields, edit: { at: EDITED_AT, by: "ops" } },
+          }
+        : entity,
+    );
+    const loaded = cards.store.replace({
+      rea_state: { ...rea_state, entities },
+    });
+    if (!loaded.ok) throw loaded.error;
     cards.answer("patch_cards", { body: { ids: [2], name: "Edited" } });
     expect(cards.answer("get_cards_by_id", { id: "2" }).body).toMatchObject({
       name: "Edited",
@@ -468,7 +425,7 @@ describe("served bulk updates of what each entity holds", () => {
     });
     const before = cards.snapshot();
     expect(
-      cards.refusal("patch_cards", { body: { ids: [3], name: "Edited" } }),
+      cards.refusal("patch_cards", { body: { ids: [1, 3], name: "Changed" } }),
     ).toMatchObject({
       message: expect.stringContaining("holds no edit object"),
     });

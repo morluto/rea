@@ -1,4 +1,6 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, onTestFinished } from "vitest";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { noProviderEffects } from "../../../tests/fixtures/analysisExecution.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import {
@@ -32,10 +34,7 @@ import {
   completedOperationEvidence,
   bindFreshNativeExecution,
 } from "./SessionEvidenceReuse.js";
-import {
-  createBinarySessionTargets,
-  createTestProviderRouter,
-} from "../../../tests/fixtures/binarySession.js";
+import { createTestProviderRouter } from "../../../tests/fixtures/binarySession.js";
 
 import { BinarySession } from "./BinarySession.js";
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
@@ -48,12 +47,19 @@ import {
   type RecoveryAdmission,
 } from "../investigation/InvestigationRetention.js";
 
-const fixture = (
+const fixture = async (
   id: string,
-  shared: readonly string[] = [],
-  delivery: "inline" | "reference" = "inline",
-  sources: readonly Evidence[] = [],
-  records?: InvestigationRecords,
+  {
+    shared = [],
+    delivery = "inline",
+    sources = [],
+    records,
+  }: {
+    shared?: readonly string[];
+    delivery?: "inline" | "reference";
+    sources?: readonly Evidence[];
+    records?: InvestigationRecords;
+  } = {},
 ) => {
   const identity = { id, name: `${id} fixture`, version: "1" };
   const profile = createAnalysisProfile(identity, { fixture: true });
@@ -71,13 +77,9 @@ const fixture = (
     available: true,
     reason: null,
     effects: {
+      ...noProviderEffects(),
       mutatesArtifact: operation === "set_address_name",
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
       mayWriteFilesystem: operation === "read_bytes",
-      changesPermissions: false,
-      requiresRoot: false,
     },
     limitations: [],
   });
@@ -128,134 +130,132 @@ const fixture = (
       close: async () => ok(null),
     }),
   };
-  return {
-    session: new BinarySession(
-      createTestProviderRouter(provider),
-      records,
-      undefined,
-      delivery,
-    ),
-    calls,
-    provider,
+  const path = await sessionPath();
+  const session = new BinarySession(
+    createTestProviderRouter(provider),
+    records,
+    undefined,
+    delivery,
+  );
+  onTestFinished(async () => {
+    const disposed = await session.dispose();
+    if (!disposed.ok) throw disposed.error;
+  });
+  const open = async () => {
+    const opened = await session.open(path, { providerId: id });
+    if (!opened.ok) throw opened.error;
+    return opened.value;
   };
+  return { session, calls, provider, open, path };
 };
+
+const sessionPath = () =>
+  createTestTempFile("rea-native-selection-", "first.hop", "one");
 
 it.each(["hopper", "ghidra", "ida", "kuna"])(
   "attributes fresh %s materializations and preserves historical replay",
   async (id) => {
-    const [path] = await createBinarySessionTargets();
-    const { session, calls } = fixture(id);
-    try {
-      const opened = await session.open(path, { providerId: id });
-      if (!opened.ok) throw opened.error;
-      const unselectedSource = createEvidence(
-        opened.value,
-        { id: "rea", name: "REA", version: null },
-        {
-          operation: "derived_fixture",
-          parameters: {},
-          result: "historical source",
-        },
-      );
-      expect(session.recordEvidence(unselectedSource).ok).toBe(true);
-      expect(
-        session.evidenceForAnalysis(unselectedSource.evidence_id)
-          ?.provider_selection,
-      ).toBeUndefined();
-      const parameters = { address: "0x1000", document: "fixture" };
-      const executed = await session.execute("address_name", parameters);
-      if (!executed.ok) throw executed.error;
-      const materialize = (execution: AnalysisExecution) =>
-        completedOperationEvidence("address_name", parameters, execution, {
-          target: opened.value,
-          admitRecovery: session.admitRecoveryObservation.bind(session),
-          evidenceById: (evidenceId) => session.evidenceForAnalysis(evidenceId),
-        });
-      const fresh = materialize(executed.value);
-      if (!fresh.ok) throw fresh.error;
-      expect(fresh.value.provider_selection).toMatchObject({
-        selection_source: "request",
-        candidates: [
-          expect.objectContaining({
-            provider: expect.objectContaining({ id }),
-            selected: true,
-          }),
-        ],
+    const { open, session, calls } = await fixture(id);
+    const target = await open();
+    const unselectedSource = createEvidence(
+      target,
+      { id: "rea", name: "REA", version: null },
+      {
+        operation: "derived_fixture",
+        parameters: {},
+        result: "historical source",
+      },
+    );
+    expect(session.recordEvidence(unselectedSource).ok).toBe(true);
+    expect(
+      session.evidenceForAnalysis(unselectedSource.evidence_id)
+        ?.provider_selection,
+    ).toBeUndefined();
+    const parameters = { address: "0x1000", document: "fixture" };
+    const executed = await session.execute("address_name", parameters);
+    if (!executed.ok) throw executed.error;
+    const materialize = (execution: AnalysisExecution) =>
+      completedOperationEvidence("address_name", parameters, execution, {
+        target,
+        admitRecovery: session.admitRecoveryObservation.bind(session),
+        evidenceById: (evidenceId) => session.evidenceForAnalysis(evidenceId),
       });
-      expect(fresh.value.evidence_id).toBe(executed.value.evidenceId);
-      const historical = withEvidenceProviderSelection(fresh.value, {
-        ...fresh.value.provider_selection!,
-        selection_source: "environment",
-      });
-      expect(
-        session.importEvidenceBundle(createEvidenceBundle([historical])).ok,
-      ).toBe(true);
-      const replay = await session.execute("address_name", parameters);
-      if (!replay.ok) throw replay.error;
-      const restored = materialize(replay.value);
-      if (!restored.ok) throw restored.error;
-      expect(restored.value.evidence_id).not.toBe(fresh.value.evidence_id);
-      expect(restored.value.evidence_links).toContain(fresh.value.evidence_id);
-      expect(restored.value.normalized_result).toEqual(
-        fresh.value.normalized_result,
-      );
-      expect(restored.value.provider_selection).toEqual(
-        historical.provider_selection,
-      );
-      expect(
-        calls.filter((operation) => operation === "address_name"),
-      ).toHaveLength(1);
-      const generic = { ...historical };
-      delete generic.provider_selection;
-      expect(session.recordEvidence(generic).ok).toBe(true);
-      expect(
-        session.evidenceForAnalysis(generic.evidence_id)?.provider_selection,
-      ).toEqual(historical.provider_selection);
-      const legacy = { ...historical };
-      delete legacy.provider_selection;
-      expect(
-        session.importEvidenceBundle(createEvidenceBundle([legacy])).ok,
-      ).toBe(true);
-      const oldReplay = await session.execute("address_name", parameters);
-      if (!oldReplay.ok) throw oldReplay.error;
-      const absent = materialize(oldReplay.value);
-      if (!absent.ok) throw absent.error;
-      expect(absent.value.provider_selection).toBeUndefined();
-    } finally {
-      await session.dispose();
-    }
+    const fresh = materialize(executed.value);
+    if (!fresh.ok) throw fresh.error;
+    expect(fresh.value.provider_selection).toMatchObject({
+      selection_source: "request",
+      candidates: [
+        expect.objectContaining({
+          provider: expect.objectContaining({ id }),
+          selected: true,
+        }),
+      ],
+    });
+    expect(fresh.value.evidence_id).toBe(executed.value.evidenceId);
+    const historical = withEvidenceProviderSelection(fresh.value, {
+      ...fresh.value.provider_selection!,
+      selection_source: "environment",
+    });
+    expect(
+      session.importEvidenceBundle(createEvidenceBundle([historical])).ok,
+    ).toBe(true);
+    const replay = await session.execute("address_name", parameters);
+    if (!replay.ok) throw replay.error;
+    const restored = materialize(replay.value);
+    if (!restored.ok) throw restored.error;
+    expect(restored.value.evidence_id).not.toBe(fresh.value.evidence_id);
+    expect(restored.value.evidence_links).toContain(fresh.value.evidence_id);
+    expect(restored.value.normalized_result).toEqual(
+      fresh.value.normalized_result,
+    );
+    expect(restored.value.provider_selection).toEqual(
+      historical.provider_selection,
+    );
+    expect(
+      calls.filter((operation) => operation === "address_name"),
+    ).toHaveLength(1);
+    const generic = { ...historical };
+    delete generic.provider_selection;
+    expect(session.recordEvidence(generic).ok).toBe(true);
+    expect(
+      session.evidenceForAnalysis(generic.evidence_id)?.provider_selection,
+    ).toEqual(historical.provider_selection);
+    const legacy = { ...historical };
+    delete legacy.provider_selection;
+    expect(
+      session.importEvidenceBundle(createEvidenceBundle([legacy])).ok,
+    ).toBe(true);
+    const oldReplay = await session.execute("address_name", parameters);
+    if (!oldReplay.ok) throw oldReplay.error;
+    const absent = materialize(oldReplay.value);
+    if (!absent.ok) throw absent.error;
+    expect(absent.value.provider_selection).toBeUndefined();
   },
 );
 
 it("tags nonretainable native output only when it is materialized, without extra retention", async () => {
-  const [path] = await createBinarySessionTargets();
-  const { session } = fixture("ghidra");
-  try {
-    const opened = await session.open(path, { providerId: "ghidra" });
-    if (!opened.ok) throw opened.error;
-    const parameters = { address: "0x1000" };
-    const executed = await session.execute("read_bytes", parameters);
-    if (!executed.ok) throw executed.error;
-    expect(executed.value.evidenceId).toBeUndefined();
-    expect(session.exportEvidenceBundle().records).toHaveLength(0);
-    expect((await session.close()).ok).toBe(true);
-    const materialized = completedOperationEvidence(
-      "read_bytes",
-      parameters,
-      executed.value,
-      {
-        target: opened.value,
-        admitRecovery: session.admitRecoveryObservation.bind(session),
-      },
-    );
-    if (!materialized.ok) throw materialized.error;
-    expect(materialized.value.provider_selection?.selection_source).toBe(
-      "request",
-    );
-    expect(session.exportEvidenceBundle().records).toHaveLength(0);
-  } finally {
-    await session.dispose();
-  }
+  const { open, session } = await fixture("ghidra");
+  const target = await open();
+  const parameters = { address: "0x1000" };
+  const executed = await session.execute("read_bytes", parameters);
+  if (!executed.ok) throw executed.error;
+  expect(executed.value.evidenceId).toBeUndefined();
+  expect(session.exportEvidenceBundle().records).toHaveLength(0);
+  expect((await session.close()).ok).toBe(true);
+  const materialized = completedOperationEvidence(
+    "read_bytes",
+    parameters,
+    executed.value,
+    {
+      target,
+      admitRecovery: session.admitRecoveryObservation.bind(session),
+    },
+  );
+  if (!materialized.ok) throw materialized.error;
+  expect(materialized.value.provider_selection?.selection_source).toBe(
+    "request",
+  );
+  expect(session.exportEvidenceBundle().records).toHaveLength(0);
 });
 
 it.each([
@@ -266,101 +266,87 @@ it.each([
 ])(
   "does not infer native selection for %s output or generic source retention",
   async (id) => {
-    const [path] = await createBinarySessionTargets();
-    const { session } = fixture(id);
-    try {
-      const opened = await session.open(path, { providerId: id });
-      if (!opened.ok) throw opened.error;
-      const executed = await session.execute("address_name", {
-        address: "0x1000",
-        document: "fixture",
-      });
-      if (!executed.ok) throw executed.error;
-      for (const record of session.exportEvidenceBundle().records)
-        expect(record.provider_selection).toBeUndefined();
-    } finally {
-      await session.dispose();
-    }
+    const { open, session } = await fixture(id);
+    await open();
+    const executed = await session.execute("address_name", {
+      address: "0x1000",
+      document: "fixture",
+    });
+    if (!executed.ok) throw executed.error;
+    const { records } = session.exportEvidenceBundle();
+    expect(records.length).toBeGreaterThan(0);
+    for (const record of records)
+      expect(record.provider_selection).toBeUndefined();
   },
 );
 
 it("carries native proof through function materialization but not arbitrary execution copies", async () => {
-  const [path] = await createBinarySessionTargets();
-  const { session, provider } = fixture("ghidra");
-  try {
-    const opened = await session.open(path, { providerId: "ghidra" });
-    if (!opened.ok) throw opened.error;
-    const route = await createTestProviderRouter(provider).resolve(
-      opened.value,
-      "ghidra",
-    );
-    if (!route.ok) throw route.error;
-    const raw = createAnalysisExecution(
-      ghidraFunctionDossier(),
-      provider.identity(),
-      {
-        subject: opened.value,
-        ...(route.value.profile === null
-          ? {}
-          : { analysisProfile: route.value.profile }),
-      },
-    );
-    const captured = bindFreshNativeExecution(raw, route.value);
-    const result = await executeFunctionAnalysisEvidence(
-      { execute: async () => ok(captured) },
-      { procedure: "fixture_main" },
-      opened.value,
-      undefined,
-      { admitRecovery: session.admitRecoveryObservation.bind(session) },
-    );
-    if (!result.ok) throw result.error;
-    expect(result.value.provider_selection?.selection_source).toBe("request");
-    const summary = summarizeOverBudgetEvidence(result.value);
-    if (!summary.ok) throw summary.error;
-    expect(summary.value.provider_selection).toBeUndefined();
-    expect(summary.value.evidence_links).toContain(result.value.evidence_id);
-    const retainedSummary = summarizeRetainedAnalysis(result.value, {
-      recordEvidence: session.recordEvidence.bind(session),
-      evidenceById: session.evidenceForAnalysis.bind(session),
-    });
-    if (!retainedSummary.ok) throw retainedSummary.error;
-    expect(retainedSummary.value.provider_selection).toBeUndefined();
-    expect(retainedSummary.value.evidence_links).toContain(
-      result.value.evidence_id,
-    );
-    const copy = completedOperationEvidence(
-      "analyze_function",
-      { procedure: "fixture_main" },
-      { ...captured },
-      { target: opened.value },
-    );
-    if (!copy.ok) throw copy.error;
-    expect(copy.value.provider_selection).toBeUndefined();
-    const unknownVersion = bindFreshNativeExecution(
-      createAnalysisExecution(
-        "native value",
-        { ...provider.identity(), version: null },
-        { subject: opened.value },
-      ),
-      route.value,
-    );
-    const unknown = completedOperationEvidence(
-      "read_bytes",
-      {},
-      unknownVersion,
-      { target: opened.value },
-    );
-    if (!unknown.ok) throw unknown.error;
-    expect(unknown.value.provider.version).toBeNull();
-    expect(unknown.value.provider_selection?.selection_source).toBe("request");
-  } finally {
-    await session.dispose();
-  }
+  const { open, session, provider } = await fixture("ghidra");
+  const target = await open();
+  const route = await createTestProviderRouter(provider).resolve(
+    target,
+    "ghidra",
+  );
+  if (!route.ok) throw route.error;
+  const raw = createAnalysisExecution(
+    ghidraFunctionDossier(),
+    provider.identity(),
+    {
+      subject: target,
+      ...(route.value.profile === null
+        ? {}
+        : { analysisProfile: route.value.profile }),
+    },
+  );
+  const captured = bindFreshNativeExecution(raw, route.value);
+  const result = await executeFunctionAnalysisEvidence(
+    { execute: async () => ok(captured) },
+    { procedure: "fixture_main" },
+    target,
+    undefined,
+    { admitRecovery: session.admitRecoveryObservation.bind(session) },
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value.provider_selection?.selection_source).toBe("request");
+  const summary = summarizeOverBudgetEvidence(result.value);
+  if (!summary.ok) throw summary.error;
+  expect(summary.value.provider_selection).toBeUndefined();
+  expect(summary.value.evidence_links).toContain(result.value.evidence_id);
+  const retainedSummary = summarizeRetainedAnalysis(result.value, {
+    recordEvidence: session.recordEvidence.bind(session),
+    evidenceById: session.evidenceForAnalysis.bind(session),
+  });
+  if (!retainedSummary.ok) throw retainedSummary.error;
+  expect(retainedSummary.value.provider_selection).toBeUndefined();
+  expect(retainedSummary.value.evidence_links).toContain(
+    result.value.evidence_id,
+  );
+  const copy = completedOperationEvidence(
+    "analyze_function",
+    { procedure: "fixture_main" },
+    { ...captured },
+    { target },
+  );
+  if (!copy.ok) throw copy.error;
+  expect(copy.value.provider_selection).toBeUndefined();
+  const unknownVersion = bindFreshNativeExecution(
+    createAnalysisExecution(
+      "native value",
+      { ...provider.identity(), version: null },
+      { subject: target },
+    ),
+    route.value,
+  );
+  const unknown = completedOperationEvidence("read_bytes", {}, unknownVersion, {
+    target,
+  });
+  if (!unknown.ok) throw unknown.error;
+  expect(unknown.value.provider.version).toBeNull();
+  expect(unknown.value.provider_selection?.selection_source).toBe("request");
 });
 
 it("keeps native CLI materialization provenance and the exact caller path", async () => {
-  const [path] = await createBinarySessionTargets();
-  const { session } = fixture("ghidra");
+  const { session, path } = await fixture("ghidra");
   const createSession = () => session;
   const result = await runDirectAnalysis(
     {
@@ -385,118 +371,105 @@ it("keeps native CLI materialization provenance and the exact caller path", asyn
 it.each(["ghidra", "managed-static"])(
   "preserves %s provenance when a workflow materializes a noncacheable source",
   async (id) => {
-    const [path] = await createBinarySessionTargets();
-    const { session } = fixture(id);
-    try {
-      const opened = await session.open(path, { providerId: id });
-      if (!opened.ok) throw opened.error;
-      const parameters = { address: "0x1000", length: 1 };
-      let issued: AnalysisExecution | undefined;
-      const composed = await executeComposedWorkflow(
-        session,
-        async (observed) => {
-          const result = await observed.execute("read_bytes", parameters, {
-            retainEvidence: true,
-          });
-          if (!result.ok) return result;
-          issued = result.value;
-          return ok({ source: result.value.evidenceId ?? null });
-        },
-      );
-      if (!composed.ok) throw composed.error;
-      expect(composed.sourceEvidence).toHaveLength(1);
-      const source = composed.sourceEvidence![0]!;
-      expect(source.operation).toBe("read_bytes");
-      expect(source.provider_selection?.selection_source).toBe(
-        id === "ghidra" ? "request" : undefined,
-      );
-      expect(composed.value.evidenceLinks).toContain(source.evidence_id);
-      expect(session.exportEvidenceBundle().records).toHaveLength(0);
-      if (issued === undefined)
-        throw new Error("Expected the workflow's completed execution");
-      const rematerialized = completedOperationEvidence(
-        "read_bytes",
-        parameters,
-        issued,
-        { target: opened.value },
-      );
-      if (!rematerialized.ok) throw rematerialized.error;
-      expect(rematerialized.value.provider_selection).toEqual(
-        source.provider_selection,
-      );
-      expect(rematerialized.value.evidence_id).toBe(source.evidence_id);
-      expect(session.recordEvidence(source).ok).toBe(true);
-      const derived = createWorkflowEvidence({
-        target: opened.value,
-        operation: "trace_call_path",
-        parameters: {},
-        result: composed.value.result,
-        upstreamProfile: session.analysisProfile() ?? undefined,
-        upstreamEvidenceLinks: composed.value.evidenceLinks ?? [],
-        upstreamLimitations: composed.value.limitations,
-      });
-      expect(derived.provider_selection).toBeUndefined();
-      expect(derived.evidence_links).toContain(source.evidence_id);
-      expect(session.recordEvidence(derived).ok).toBe(true);
-      expect(
-        session
-          .exportEvidenceBundle()
-          .records.find((record) => record.evidence_id === source.evidence_id)
-          ?.provider_selection,
-      ).toEqual(source.provider_selection);
-    } finally {
-      await session.dispose();
-    }
+    const { open, session } = await fixture(id);
+    const target = await open();
+    const parameters = { address: "0x1000", length: 1 };
+    let issued: AnalysisExecution | undefined;
+    const composed = await executeComposedWorkflow(
+      session,
+      async (observed) => {
+        const result = await observed.execute("read_bytes", parameters, {
+          retainEvidence: true,
+        });
+        if (!result.ok) return result;
+        issued = result.value;
+        return ok({ source: result.value.evidenceId ?? null });
+      },
+    );
+    if (!composed.ok) throw composed.error;
+    expect(composed.sourceEvidence).toHaveLength(1);
+    const source = composed.sourceEvidence![0]!;
+    expect(source.operation).toBe("read_bytes");
+    expect(source.provider_selection?.selection_source).toBe(
+      id === "ghidra" ? "request" : undefined,
+    );
+    expect(composed.value.evidenceLinks).toContain(source.evidence_id);
+    expect(session.exportEvidenceBundle().records).toHaveLength(0);
+    if (issued === undefined)
+      throw new Error("Expected the workflow's completed execution");
+    const rematerialized = completedOperationEvidence(
+      "read_bytes",
+      parameters,
+      issued,
+      { target },
+    );
+    if (!rematerialized.ok) throw rematerialized.error;
+    expect(rematerialized.value.provider_selection).toEqual(
+      source.provider_selection,
+    );
+    expect(rematerialized.value.evidence_id).toBe(source.evidence_id);
+    expect(session.recordEvidence(source).ok).toBe(true);
+    const derived = createWorkflowEvidence({
+      target,
+      operation: "trace_call_path",
+      parameters: {},
+      result: composed.value.result,
+      upstreamProfile: session.analysisProfile() ?? undefined,
+      upstreamEvidenceLinks: composed.value.evidenceLinks ?? [],
+      upstreamLimitations: composed.value.limitations,
+    });
+    expect(derived.provider_selection).toBeUndefined();
+    expect(derived.evidence_links).toContain(source.evidence_id);
+    expect(session.recordEvidence(derived).ok).toBe(true);
+    expect(
+      session
+        .exportEvidenceBundle()
+        .records.find((record) => record.evidence_id === source.evidence_id)
+        ?.provider_selection,
+    ).toEqual(source.provider_selection);
   },
 );
 
 it("preserves native selection when a named query is rebound without reusing the address record", async () => {
-  const [path] = await createBinarySessionTargets();
-  const { session } = fixture("ghidra");
-  try {
-    const opened = await session.open(path, { providerId: "ghidra" });
-    if (!opened.ok) throw opened.error;
-    const parameters = { address: "entry", document: "fixture" };
-    const executed = await executeWithNativeSymbolSelection(
-      session,
-      "xrefs",
-      parameters,
-      (resolved) => session.execute("xrefs", resolved),
+  const { open, session } = await fixture("ghidra");
+  const target = await open();
+  const parameters = { address: "entry", document: "fixture" };
+  const executed = await executeWithNativeSymbolSelection(
+    session,
+    "xrefs",
+    parameters,
+    (resolved) => session.execute("xrefs", resolved),
+  );
+  if (!executed.ok) throw executed.error;
+  const materialized = completedOperationEvidence(
+    "xrefs",
+    parameters,
+    executed.value,
+    {
+      target,
+      admitRecovery: session.admitRecoveryObservation.bind(session),
+      evidenceById: session.evidenceForAnalysis.bind(session),
+    },
+  );
+  if (!materialized.ok) throw materialized.error;
+  expect(materialized.value.parameters).toEqual(parameters);
+  expect(materialized.value.provider_selection?.selection_source).toBe(
+    "request",
+  );
+  expect(
+    materialized.value.limitations.some((text) =>
+      text.includes('REA resolved "entry"'),
+    ),
+  ).toBe(true);
+  const addressRecord = session
+    .exportEvidenceBundle()
+    .records.find(
+      (record) =>
+        record.operation === "xrefs" && record.parameters.address === "0x1000",
     );
-    if (!executed.ok) throw executed.error;
-    const materialized = completedOperationEvidence(
-      "xrefs",
-      parameters,
-      executed.value,
-      {
-        target: opened.value,
-        admitRecovery: session.admitRecoveryObservation.bind(session),
-        evidenceById: session.evidenceForAnalysis.bind(session),
-      },
-    );
-    if (!materialized.ok) throw materialized.error;
-    expect(materialized.value.parameters).toEqual(parameters);
-    expect(materialized.value.provider_selection?.selection_source).toBe(
-      "request",
-    );
-    expect(
-      materialized.value.limitations.some((text) =>
-        text.includes('REA resolved "entry"'),
-      ),
-    ).toBe(true);
-    const addressRecord = session
-      .exportEvidenceBundle()
-      .records.find(
-        (record) =>
-          record.operation === "xrefs" &&
-          record.parameters.address === "0x1000",
-      );
-    expect(addressRecord).toBeDefined();
-    expect(materialized.value.evidence_id).not.toBe(addressRecord?.evidence_id);
-    expect(materialized.value.evidence_id).toBe(executed.value.evidenceId);
-  } finally {
-    await session.dispose();
-  }
+  expect(addressRecord).toBeDefined();
+  expect(materialized.value.evidence_id).not.toBe(addressRecord?.evidence_id);
+  expect(materialized.value.evidence_id).toBe(executed.value.evidenceId);
 });
 
 it.each([
@@ -507,85 +480,75 @@ it.each([
 ] as const)(
   "preserves %s dispatch provenance through %s session limitations",
   async (id, delivery) => {
-    const [path] = await createBinarySessionTargets();
     const historicalSources: Evidence[] = [];
-    const { session, provider } = fixture(
-      id,
-      ["Shared provider limitation"],
+    const { open, session, provider } = await fixture(id, {
+      shared: ["Shared provider limitation"],
       delivery,
-      historicalSources,
+      sources: historicalSources,
+    });
+    const target = await open();
+    const history = createEvidence(
+      target,
+      provider.identity(),
+      {
+        operation: "health",
+        parameters: { facet: "historical-project-analysis-reports" },
+        result: { origin: "caller-project" },
+      },
+      { immutable: true },
     );
-    try {
-      const opened = await session.open(path, { providerId: id });
-      if (!opened.ok) throw opened.error;
-      const history = createEvidence(
-        opened.value,
-        provider.identity(),
-        {
-          operation: "health",
-          parameters: { facet: "historical-project-analysis-reports" },
-          result: { origin: "caller-project" },
-        },
-        { immutable: true },
+    historicalSources.push(history);
+    const parameters = { address: "0x1000", document: "fixture" };
+    const execution = await session.execute("address_name", parameters);
+    if (!execution.ok) throw execution.error;
+    const result = completedOperationEvidence(
+      "address_name",
+      parameters,
+      execution.value,
+      {
+        target,
+        admitRecovery: session.admitRecoveryObservation.bind(session),
+        evidenceById: session.evidenceForAnalysis.bind(session),
+      },
+    );
+    if (!result.ok) throw result.error;
+    expect(
+      execution.value.sourceEvidence?.find(
+        (source) => source.evidence_id === history.evidence_id,
+      ),
+    ).toBe(history);
+    expect(history.provider_selection).toBeUndefined();
+    expect(
+      session.evidenceForAnalysis(history.evidence_id)?.provider_selection,
+    ).toBeUndefined();
+    const expected = id === "ghidra" ? "request" : undefined;
+    expect(result.value.provider_selection?.selection_source).toBe(expected);
+    const contexts = session
+      .exportEvidenceBundle()
+      .records.filter(
+        (record) =>
+          record.operation === "health" &&
+          record.parameters.facet === "session-limitations",
       );
-      historicalSources.push(history);
-      const parameters = { address: "0x1000", document: "fixture" };
-      const execution = await session.execute("address_name", parameters);
-      if (!execution.ok) throw execution.error;
-      const result = completedOperationEvidence(
-        "address_name",
-        parameters,
-        execution.value,
-        {
-          target: opened.value,
-          admitRecovery: session.admitRecoveryObservation.bind(session),
-          evidenceById: session.evidenceForAnalysis.bind(session),
-        },
-      );
-      if (!result.ok) throw result.error;
-      expect(
-        execution.value.sourceEvidence?.find(
-          (source) => source.evidence_id === history.evidence_id,
-        ),
-      ).toBe(history);
-      expect(history.provider_selection).toBeUndefined();
-      expect(
-        session.evidenceForAnalysis(history.evidence_id)?.provider_selection,
-      ).toBeUndefined();
-      const expected = id === "ghidra" ? "request" : undefined;
-      expect(result.value.provider_selection?.selection_source).toBe(expected);
-      const contexts = session
-        .exportEvidenceBundle()
-        .records.filter(
-          (record) =>
-            record.operation === "health" &&
-            record.parameters.facet === "session-limitations",
-        );
-      expect(contexts).toHaveLength(delivery === "reference" ? 1 : 0);
-      if (delivery === "reference") {
-        const context = contexts[0]!;
-        expect(context.provider_selection?.selection_source).toBe(expected);
-        expect(context.normalized_result).toEqual({
-          limitations: ["Shared provider limitation"],
-        });
-        expect(result.value.evidence_links).toContain(context.evidence_id);
-      } else
-        expect(result.value.limitations).toContain(
-          "Shared provider limitation",
-        );
-    } finally {
-      await session.dispose();
-    }
+    expect(contexts).toHaveLength(delivery === "reference" ? 1 : 0);
+    if (delivery === "reference") {
+      const context = contexts[0]!;
+      expect(context.provider_selection?.selection_source).toBe(expected);
+      expect(context.normalized_result).toEqual({
+        limitations: ["Shared provider limitation"],
+      });
+      expect(result.value.evidence_links).toContain(context.evidence_id);
+    } else
+      expect(result.value.limitations).toContain("Shared provider limitation");
   },
 );
 
 it.each(["ghidra", "artifact-graph"])(
   "keeps %s completed recovery provenance when source retention is full",
   async (id) => {
-    const [path] = await createBinarySessionTargets();
     const records = new InvestigationRecords({ maximumRepresentationBytes: 0 });
     const sources: Evidence[] = [];
-    const { session, provider } = fixture(id, [], "inline", sources, records);
+    const { open, session, provider } = await fixture(id, { sources, records });
     let charged: ReturnType<typeof estimateJsonStorage> | undefined;
     const admit = records.admitRecoveryObservation.bind(records);
     const admission = vi
@@ -600,10 +563,9 @@ it.each(["ghidra", "artifact-graph"])(
         return admit(input, operation, additional);
       });
     try {
-      const opened = await session.open(path, { providerId: id });
-      if (!opened.ok) throw opened.error;
+      const target = await open();
       const source = createEvidence(
-        opened.value,
+        target,
         provider.identity(),
         {
           operation: "health",
@@ -636,49 +598,39 @@ it.each(["ghidra", "artifact-graph"])(
       );
     } finally {
       admission.mockRestore();
-      await session.dispose();
     }
   },
 );
 
 it("omits recovery before materialization when authentication headroom is exhausted", async () => {
-  const [path] = await createBinarySessionTargets();
   const records = new InvestigationRecords({
     maximumRepresentationBytes: 0,
     availableAuthenticationBytes: () => 0,
   });
   const sources: Evidence[] = [];
-  const { session, provider } = fixture(
-    "ghidra",
-    [],
-    "inline",
+  const { open, session, provider } = await fixture("ghidra", {
     sources,
     records,
+  });
+  const target = await open();
+  sources.push(
+    createEvidence(
+      target,
+      provider.identity(),
+      { operation: "health", parameters: {}, result: "existing source" },
+      { immutable: true },
+    ),
   );
-  try {
-    const opened = await session.open(path, { providerId: "ghidra" });
-    if (!opened.ok) throw opened.error;
-    sources.push(
-      createEvidence(
-        opened.value,
-        provider.identity(),
-        { operation: "health", parameters: {}, result: "existing source" },
-        { immutable: true },
-      ),
-    );
-    const failed = await session.execute("read_bytes", {
-      address: "0x1000",
-      length: 1,
-    });
-    if (failed.ok) throw new Error("Expected source capacity refusal");
-    expect(failed.error.sourcePublicationRecovery?.completed).toMatchObject({
-      kind: "omitted",
-      reason: "insufficient-authentication-headroom",
-    });
-    expect(session.exportEvidenceBundle().records).toHaveLength(0);
-  } finally {
-    await session.dispose();
-  }
+  const failed = await session.execute("read_bytes", {
+    address: "0x1000",
+    length: 1,
+  });
+  if (failed.ok) throw new Error("Expected source capacity refusal");
+  expect(failed.error.sourcePublicationRecovery?.completed).toMatchObject({
+    kind: "omitted",
+    reason: "insufficient-authentication-headroom",
+  });
+  expect(session.exportEvidenceBundle().records).toHaveLength(0);
 });
 
 const admitPayloadOnly: RecoveryAdmission = (input, operation, additional) => {
@@ -705,100 +657,92 @@ const admitPayloadOnly: RecoveryAdmission = (input, operation, additional) => {
 };
 
 it("admits historical selection bytes before replay copies, while legacy absence fits", async () => {
-  const [path] = await createBinarySessionTargets();
-  const { session } = fixture("ghidra");
-  try {
-    const opened = await session.open(path, { providerId: "ghidra" });
-    if (!opened.ok) throw opened.error;
-    const parameters = { address: "0x1000", document: "fixture" };
-    const issued = await session.execute("address_name", parameters);
-    if (!issued.ok) throw issued.error;
-    const fresh = completedOperationEvidence(
-      "address_name",
-      parameters,
-      issued.value,
-      {
-        target: opened.value,
-        evidenceById: session.evidenceForAnalysis.bind(session),
-        admitRecovery: () => {
-          throw new Error("Issued Evidence needs no new materialization");
-        },
+  const { open, session } = await fixture("ghidra");
+  const target = await open();
+  const parameters = { address: "0x1000", document: "fixture" };
+  const issued = await session.execute("address_name", parameters);
+  if (!issued.ok) throw issued.error;
+  const fresh = completedOperationEvidence(
+    "address_name",
+    parameters,
+    issued.value,
+    {
+      target,
+      evidenceById: session.evidenceForAnalysis.bind(session),
+      admitRecovery: () => {
+        throw new Error("Issued Evidence needs no new materialization");
       },
-    );
-    if (!fresh.ok) throw fresh.error;
-    const historical = withEvidenceProviderSelection(fresh.value, {
-      ...fresh.value.provider_selection!,
-      selection_source: "environment",
-      candidates: [
-        ...fresh.value.provider_selection!.candidates,
-        {
-          provider: {
-            id: "unselected",
-            name: "historical alternative",
-            version: null,
-          },
-          selected: false,
-          availability: "unavailable",
-          target_support: "unknown",
-          rejection_codes: ["recorded reason ".repeat(32)],
+    },
+  );
+  if (!fresh.ok) throw fresh.error;
+  const historical = withEvidenceProviderSelection(fresh.value, {
+    ...fresh.value.provider_selection!,
+    selection_source: "environment",
+    candidates: [
+      ...fresh.value.provider_selection!.candidates,
+      {
+        provider: {
+          id: "unselected",
+          name: "historical alternative",
+          version: null,
         },
-      ],
-    });
-    expect(
-      session.importEvidenceBundle(createEvidenceBundle([historical])).ok,
-    ).toBe(true);
-    const replay = await session.execute("address_name", parameters);
-    if (!replay.ok) throw replay.error;
-    const refused = completedOperationEvidence(
-      "address_name",
-      parameters,
-      replay.value,
-      { target: opened.value, admitRecovery: admitPayloadOnly },
-    );
-    expect(refused).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisResourceConstraintError", resource: "memory" },
-    });
-    const admitted = completedOperationEvidence(
-      "address_name",
-      parameters,
-      replay.value,
-      { target: opened.value },
-    );
-    if (!admitted.ok) throw admitted.error;
-    expect(admitted.value.provider_selection).toEqual(
-      historical.provider_selection,
-    );
-    const legacy = { ...historical };
-    delete legacy.provider_selection;
-    expect(
-      session.importEvidenceBundle(createEvidenceBundle([legacy])).ok,
-    ).toBe(true);
-    const oldReplay = await session.execute("address_name", parameters);
-    if (!oldReplay.ok) throw oldReplay.error;
-    const plain = completedOperationEvidence(
-      "address_name",
-      parameters,
-      oldReplay.value,
-      { target: opened.value, admitRecovery: admitPayloadOnly },
-    );
-    if (!plain.ok) throw plain.error;
-    expect(plain.value.provider_selection).toBeUndefined();
-  } finally {
-    await session.dispose();
-  }
+        selected: false,
+        availability: "unavailable",
+        target_support: "unknown",
+        rejection_codes: ["recorded reason ".repeat(32)],
+      },
+    ],
+  });
+  expect(
+    session.importEvidenceBundle(createEvidenceBundle([historical])).ok,
+  ).toBe(true);
+  const replay = await session.execute("address_name", parameters);
+  if (!replay.ok) throw replay.error;
+  const refused = completedOperationEvidence(
+    "address_name",
+    parameters,
+    replay.value,
+    { target, admitRecovery: admitPayloadOnly },
+  );
+  expect(refused).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisResourceConstraintError", resource: "memory" },
+  });
+  const admitted = completedOperationEvidence(
+    "address_name",
+    parameters,
+    replay.value,
+    { target },
+  );
+  if (!admitted.ok) throw admitted.error;
+  expect(admitted.value.provider_selection).toEqual(
+    historical.provider_selection,
+  );
+  const legacy = { ...historical };
+  delete legacy.provider_selection;
+  expect(session.importEvidenceBundle(createEvidenceBundle([legacy])).ok).toBe(
+    true,
+  );
+  const oldReplay = await session.execute("address_name", parameters);
+  if (!oldReplay.ok) throw oldReplay.error;
+  const plain = completedOperationEvidence(
+    "address_name",
+    parameters,
+    oldReplay.value,
+    { target, admitRecovery: admitPayloadOnly },
+  );
+  if (!plain.ok) throw plain.error;
+  expect(plain.value.provider_selection).toBeUndefined();
 });
 
 it("includes native selection in the session's first retained-record admission", async () => {
-  const [path] = await createBinarySessionTargets();
   const records = new InvestigationRecords();
   const admission = vi
     .spyOn(records, "admitRecoveryObservation")
     .mockImplementation(admitPayloadOnly);
-  const { session } = fixture("ghidra", [], "inline", [], records);
+  const { open, session } = await fixture("ghidra", { records });
   try {
-    const opened = await session.open(path, { providerId: "ghidra" });
-    if (!opened.ok) throw opened.error;
+    await open();
     const refused = await session.execute("address_name", {
       address: "0x1000",
       document: "fixture",
@@ -810,14 +754,12 @@ it("includes native selection in the session's first retained-record admission",
     expect(session.exportEvidenceBundle().records).toHaveLength(0);
   } finally {
     admission.mockRestore();
-    await session.dispose();
   }
 });
 
 it.each(["recover", "omit", "normal"] as const)(
   "preserves a completed native mutation through context admission: %s",
   async (outcome) => {
-    const [path] = await createBinarySessionTargets();
     const records = new InvestigationRecords();
     const originalAdmission = records.admitRecoveryObservation.bind(records);
     let attempts = 0;
@@ -836,16 +778,13 @@ it.each(["recover", "omit", "normal"] as const)(
               additional,
             );
       });
-    const { session, calls } = fixture(
-      "ghidra",
-      ["Shared provider limitation"],
-      "reference",
-      [],
+    const { open, session, calls } = await fixture("ghidra", {
+      shared: ["Shared provider limitation"],
+      delivery: "reference",
       records,
-    );
+    });
     try {
-      const opened = await session.open(path, { providerId: "ghidra" });
-      if (!opened.ok) throw opened.error;
+      await open();
       const parameters = { address: "0x1000", name: "renamed" };
       const result = await session.execute("set_address_name", parameters);
       expect(
@@ -911,7 +850,6 @@ it.each(["recover", "omit", "normal"] as const)(
       expect(session.exportEvidenceBundle().records).toHaveLength(0);
     } finally {
       admission.mockRestore();
-      await session.dispose();
     }
   },
 );

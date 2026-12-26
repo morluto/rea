@@ -45,7 +45,10 @@ import {
   type ElfSectionDirectory,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const DW_EH_PE_OMIT = 0xff;
 const AUG_Z = 0x7a;
@@ -250,9 +253,8 @@ export const parseElfUnwindRangesFromHandle = async (
     assertArtifactReadActive(signal);
     const { offset, length } = next.value;
     const slice =
-      source.prefix !== undefined && offset + length <= source.prefix.length
-        ? source.prefix.subarray(offset, offset + length)
-        : await source.readRange(offset, length);
+      byteSourcePrefixRange(source, offset, length) ??
+      (await source.readRange(offset, length));
     if (slice.length !== length)
       throw new ArtifactReaderFailure(
         "integrity",

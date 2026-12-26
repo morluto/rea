@@ -5,9 +5,17 @@ import { inspectAbc } from "./swfAbc.js";
 
 const read = (
   code: readonly number[],
-  { kind = 27, ns = 22, uri = "", set = [1], index = 1, maxStack = 5 } = {},
+  {
+    kind = 27,
+    ns = 22,
+    uri = "",
+    set = [1],
+    index = 1,
+    maxStack = 5,
+    receiver = "items",
+  } = {},
 ) => {
-  const strings = [uri, "draw", "items", "key", "value"];
+  const strings = [uri, "draw", receiver, "key", "value"];
   return inspectAbc(
     traceAbc(code, {
       constantPool: [
@@ -69,16 +77,128 @@ it.each([
 });
 
 it.each([
-  { kind: 28 },
+  { kind: 27, set: [1, 2], label: "multinameL" },
+  { kind: 28, set: [1], label: "multinameLA" },
+  { kind: 28, set: [1, 2], label: "multinameLA" },
+])(
+  "keeps a runtime key and its namespace set for $label ($set)",
+  ({ kind, set, label }) => {
+    const options = { kind, set };
+    for (const [op, operation] of [
+      [0x66, "getproperty"],
+      [0x59, "getdescendants"],
+      [0x6a, "deleteproperty"],
+    ] as const) {
+      expect(infer([0xd1, 0xd2, op, 1, 0x48], options)).toEqual({
+        status: "inferred",
+        source: `return AVM2.${operation}(items, AVM2.${label}(1, key));`,
+      });
+      expect(infer([0xd1, op, 1, 0x48], options)).toEqual({
+        status: "malformed",
+        offset: 1,
+      });
+      expect(
+        infer([0xd1, 0xd2, op, 1, 0x48], { ...options, receiver: "AVM2" }),
+      ).toEqual({ status: "unsupported", offset: 2 });
+      expect(infer([0x5e, 2, 0xd2, op, 1, 0x48], options)).toEqual({
+        status: "unsupported",
+        offset: 3,
+      });
+    }
+    const write = [0xd1, 0xd2, 0xd3, 0x61, 1, 0x47];
+    expect(infer(write, options)).toEqual({
+      status: "inferred",
+      source: `AVM2.setproperty(items, AVM2.${label}(1, key), value);`,
+    });
+    expect(infer(write.slice(1), options)).toEqual({
+      status: "malformed",
+      offset: 2,
+    });
+    expect(infer(write, { ...options, receiver: "AVM2" })).toEqual({
+      status: "unsupported",
+      offset: 3,
+    });
+    expect(infer([0x5e, 2, ...write.slice(1)], options)).toEqual({
+      status: "unsupported",
+      offset: 4,
+    });
+    expect(infer([0xd1, 0xd2, 0xd3, 0x68, 1, 0x47], options)).toEqual({
+      status: "unsupported",
+      offset: 3,
+    });
+  },
+);
+
+it("reads the receiver before the key and evaluates both calls once", () => {
+  expect(
+    infer([0xd1, 0x46, 2, 0, 0xd2, 0x46, 2, 0, 0x66, 1, 0x48], { kind: 28 }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "return AVM2.getproperty((items).draw(), AVM2.multinameLA(1, (key).draw()));",
+  });
+});
+
+it("evaluates the receiver, key and replacement once in that order", () => {
+  const call = [0x46, 2, 0];
+  const code = [0xd1, ...call, 0xd2, ...call, 0xd3, ...call, 0x61, 1, 0x47];
+  expect(infer(code, { kind: 28 })).toEqual({
+    status: "inferred",
+    source:
+      "AVM2.setproperty((items).draw(), AVM2.multinameLA(1, (key).draw()), (value).draw());",
+  });
+});
+
+it("keeps the internal namespace set Royale uses to delete an attribute", () => {
+  const code = [0xd1, 0xd2, 0x6a, 1, 0x48];
+  expect(infer(code, { kind: 28, ns: 23 })).toEqual({
+    status: "inferred",
+    source: "return AVM2.deleteproperty(items, AVM2.multinameLA(1, key));",
+  });
+});
+
+it("keeps a deletion when the script discards or branches on its result", () => {
+  const drop = [0xd1, 0xd2, 0x6a, 1];
+  const options = { kind: 28 };
+  const call = "AVM2.deleteproperty(items, AVM2.multinameLA(1, key))";
+  expect(infer([...drop, 0x29, 0x47], options)).toEqual({
+    status: "inferred",
+    source: `${call};`,
+  });
+  expect(
+    infer([...drop, 0x12, 2, 0, 0, 0x26, 0x48, 0x27, 0x48], options),
+  ).toEqual({
+    status: "inferred",
+    source: `if (${call}) {\n  return true;\n}\nreturn false;`,
+  });
+});
+
+it("leaves a numeric key in an explicit namespace search", () => {
+  expect(infer([0xd1, 0x24, 0, 0x66, 1, 0x48], { set: [1, 2] })).toEqual({
+    status: "inferred",
+    source: "return AVM2.getproperty(items, AVM2.multinameL(1, 0));",
+  });
+});
+
+it.each([
+  { kind: 28, set: [0] },
+  { kind: 28, set: [] },
+  { kind: 28, set: [1, 0] },
+  { kind: 28, ns: 5 },
+  { kind: 28, index: 0 },
   { ns: 5 },
   { ns: 8 },
   { ns: 23 },
   { uri: "private" },
-  { set: [1, 2] },
+  { set: [0, 2] },
   { set: [] },
   { set: [0] },
   { index: 0 },
-])("leaves ambiguous or attribute lookups unsupported for %j", (options) => {
+])("leaves unresolved namespace sets unsupported for %j", (options) => {
+  expect(infer([0xd1, 0xd2, 0xd3, 0x61, 1, 0x47], options)).toEqual({
+    status: "unsupported",
+    offset: 3,
+  });
   expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
     status: "unsupported",
     offset: 2,

@@ -5,7 +5,6 @@ import { execFile } from "node:child_process";
 import { access, lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { fileURLToPath } from "node:url";
 import { expect, it as nativeTest, onTestFinished, vi } from "vitest";
 import { ZodError } from "zod";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -23,27 +22,18 @@ import {
   SQLITE_NATIVE_LIMITS_AVAILABLE,
 } from "../../fixtures/sqlite/database.js";
 import {
+  launchSqliteWorker,
+  sqliteWorkerUrl,
+} from "../../fixtures/sqlite/worker.js";
+import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 
 const it = nativeTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE);
 
-const workerUrl = new URL(
-  "../../../dist/sqlite/SqliteDatabaseWorker.js",
-  import.meta.url,
-);
-const workerArguments = (args: readonly string[]) =>
-  args.map((argument, index) =>
-    index === 1 ? fileURLToPath(workerUrl) : argument,
-  );
 const createProvider = () =>
-  new SqliteDatabaseProvider(process.env, (spawn) =>
-    spawnOwnedProviderProcess({
-      ...spawn,
-      arguments: workerArguments(spawn.arguments),
-    }),
-  );
+  new SqliteDatabaseProvider(process.env, launchSqliteWorker);
 
 const createFixture = async (wal = false) => {
   const workspace = await createTestWorkspace("rea-sqlite-boundary-");
@@ -95,10 +85,7 @@ it("reports a SQLite worker that fails to launch and removes its snapshot before
       launches += 1;
       if (launches === 1)
         throw Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" });
-      return spawnOwnedProviderProcess({
-        ...spawn,
-        arguments: workerArguments(spawn.arguments),
-      });
+      return launchSqliteWorker(spawn);
     },
     async () => {
       const root = await PrivateRuntimeRoot.create({
@@ -141,15 +128,12 @@ it("enforces a selected worker budget and completes the corrected same-database 
         arguments: [
           spawn.arguments[0] ?? "--max-old-space-size=256",
           "-e",
-          `process.argv[2]=process.argv[1];setTimeout(()=>import(${JSON.stringify(workerUrl.href)}),250)`,
+          `process.argv[2]=process.argv[1];setTimeout(()=>import(${JSON.stringify(sqliteWorkerUrl.href)}),250)`,
           spawn.arguments[2] ?? "",
         ],
       });
     }
-    return spawnOwnedProviderProcess({
-      ...spawn,
-      arguments: workerArguments(spawn.arguments),
-    });
+    return launchSqliteWorker(spawn);
   });
   onTestFinished(() => provider.close());
   const failed = await provider.inspect({
@@ -467,11 +451,7 @@ it.each(["late-cancellation", "cleanup-failure", "cancelled cleanup-failure"])(
     let root: PrivateRuntimeRoot | undefined;
     const provider = new SqliteDatabaseProvider(
       process.env,
-      (spawn) =>
-        spawnOwnedProviderProcess({
-          ...spawn,
-          arguments: workerArguments(spawn.arguments),
-        }),
+      launchSqliteWorker,
       async () => {
         root = await PrivateRuntimeRoot.create({ parent: workspace.root });
         const acquired = root;
@@ -1302,7 +1282,7 @@ nativeTest(
           arguments: [
             "--input-type=module",
             "-e",
-            `await import(${JSON.stringify(workerUrl.href)}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);`,
+            `await import(${JSON.stringify(sqliteWorkerUrl.href)}); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);`,
             "sqlite-worker-test",
             requestPath,
           ],
@@ -1343,11 +1323,11 @@ it("keeps a native SQLite allocation failure separate from the V8 heap", async (
   let ownedRoot = "";
   const provider = new SqliteDatabaseProvider(process.env, (spawn) => {
     ownedRoot = spawn.cwd ?? "";
-    return spawnOwnedProviderProcess({
+    return launchSqliteWorker({
       ...spawn,
       arguments: [
         `--import=data:text/javascript,${encodeURIComponent(failure)}`,
-        ...workerArguments(spawn.arguments),
+        ...spawn.arguments,
       ],
     });
   });

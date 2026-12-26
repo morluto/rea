@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/real-client-registration.yml"
+      - ".github/actions/windows-cross-compiler/action.yml"
       - ".nvmrc"
       - ".npmrc"
       - "package*.json"
@@ -17,10 +18,13 @@ on:
       - "!scripts/lib/test-projects.d.mts"
       - "src/application/*Client*.ts"
       - "src/application/Setup*.ts"
+      - "src/cli*.ts"
       - "src/cli/**"
       - "src/composition/**"
       - "src/config/**"
       - "src/contracts/**"
+      - "src/main.ts"
+      - "src/main/**"
       - "src/server/**"
       - "!src/**/*.test.ts"
 

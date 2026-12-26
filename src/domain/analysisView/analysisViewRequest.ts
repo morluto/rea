@@ -55,6 +55,7 @@ import {
 } from "../evidenceReference.js";
 import { z } from "zod";
 import { browserScenarioViewRequestSchema } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioViewRequestSchema } from "./nativeUiScenarioView.js";
 import { nativeLoadImageViewRequestSchema } from "./nativeLoadImageView.js";
 import { desktopViewRequestSchema } from "./desktopApplicationView.js";
 import { javascriptModuleReferencesRequestSchema } from "./javascriptModuleReferences.js";
@@ -171,6 +172,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   environmentCoverageViewRequestSchema,
   captureViewRequestSchema,
   browserScenarioViewRequestSchema,
+  nativeUiScenarioViewRequestSchema,
   protobufViewRequestSchema,
   qlogViewRequestSchema,
   pcapViewRequestSchema,

@@ -346,6 +346,7 @@ export class McpSessionSlot {
 
   async #openInitialize(request: Request): Promise<Response> {
     if (this.#closed) return SHUTTING_DOWN();
+    if (isAborted(request.signal)) return REQUEST_CANCELLED();
     if (this.#draining) await this.#live?.transport.close();
     if (this.#closed) return SHUTTING_DOWN();
     const open = this.#live;

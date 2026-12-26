@@ -152,7 +152,9 @@ const validateArchive = async (
   originalPath: string,
   signal?: AbortSignal,
 ): Promise<boolean> => {
-  const reader = new ZipArtifactReader(path, "zip", JVM_METADATA_BYTES);
+  const reader = new ZipArtifactReader(path, "zip", {
+    maximumMetadataReadBytes: JVM_METADATA_BYTES,
+  });
   return useReader(
     scope,
     { kind: "reader", resource: path, reader },
@@ -342,7 +344,9 @@ export const publishJvmSources = async (
       : undefined;
   const reader =
     staging.format === "zip"
-      ? new ZipArtifactReader(staging.path, "zip", JVM_METADATA_BYTES)
+      ? new ZipArtifactReader(staging.path, "zip", {
+          maximumMetadataReadBytes: JVM_METADATA_BYTES,
+        })
       : new DirectoryArtifactReader(staging.path);
   const sources: JvmDecompilationResult["sources"] = [];
   const budget = new JvmMetadataBudget();

@@ -4,6 +4,8 @@ import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { PYTHON_WHEEL_TOOL_CONTRACTS } from "../../../src/contracts/python/pythonWheelToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -102,7 +104,7 @@ mcpTest(
 mcpTest(
   "summarizes a wheel over the agent result budget and keeps complete Evidence retained",
   async ({ mcp }) => {
-    const owner = session();
+    const owner = closedAfterTest(session());
     const environment = testDeliveryEnvironment(process.env, "budgeted");
     const client = await mcp.connect(
       createServer({ kind: "session", session: owner }, { environment }),
@@ -110,69 +112,65 @@ mcpTest(
       undefined,
       "budgeted",
     );
-    try {
-      const root = await createTestTempDirectory("rea-wheel-mcp-");
-      const small = join(root, PYTHON_WHEEL_FIXTURE_NAME);
-      await writeFile(small, await pythonWheelFixture());
-      const inline = await client.callTool({
-        name: "inspect_python_wheel",
-        arguments: { path: small },
-      });
-      expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
-      expect(
-        completeWheelEvidenceSchema.parse(inline.structuredContent).operation,
-      ).toBe("inspect_python_wheel");
+    const root = await createTestTempDirectory("rea-wheel-mcp-");
+    const small = join(root, PYTHON_WHEEL_FIXTURE_NAME);
+    await writeFile(small, await pythonWheelFixture());
+    const inline = await client.callTool({
+      name: "inspect_python_wheel",
+      arguments: { path: small },
+    });
+    expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
+    expect(
+      completeWheelEvidenceSchema.parse(inline.structuredContent).operation,
+    ).toBe("inspect_python_wheel");
 
-      const largePath = join(
-        await createTestTempDirectory("rea-wheel-mcp-large-"),
-        PYTHON_WHEEL_FIXTURE_NAME,
-      );
-      const members = Object.fromEntries(
-        Array.from({ length: 400 }, (_, index) => [
-          `demo_pkg/generated/member_${String(index).padStart(4, "0")}.py`,
-          "x",
-        ]),
-      );
-      await writeFile(largePath, await pythonWheelFixture({ members }));
-      const summarized = await client.callTool({
-        name: "inspect_python_wheel",
-        arguments: { path: largePath },
-      });
-      expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
-        true,
-      );
-      const summary = wheelContract.outputSchema.parse(
-        budgetedSummaryOf(summarized),
-      );
-      expect(summary).toMatchObject({
-        operation: "inspect_analysis_view",
-        normalized_result: {
-          kind: "summary",
-          parent_operation: "inspect_python_wheel",
-          summary: {
-            name: "demo-pkg",
-            record_states: { verified: 406, no_hash: 1 },
-          },
+    const largePath = join(
+      await createTestTempDirectory("rea-wheel-mcp-large-"),
+      PYTHON_WHEEL_FIXTURE_NAME,
+    );
+    const members = Object.fromEntries(
+      Array.from({ length: 400 }, (_, index) => [
+        `demo_pkg/generated/member_${String(index).padStart(4, "0")}.py`,
+        "x",
+      ]),
+    );
+    await writeFile(largePath, await pythonWheelFixture({ members }));
+    const summarized = await client.callTool({
+      name: "inspect_python_wheel",
+      arguments: { path: largePath },
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const summary = wheelContract.outputSchema.parse(
+      budgetedSummaryOf(summarized),
+    );
+    expect(summary).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "inspect_python_wheel",
+        summary: {
+          name: "demo-pkg",
+          record_states: { verified: 406, no_hash: 1 },
         },
-      });
-      const { parent_evidence_id: parentId, summary: facts } =
-        summary.normalized_result as {
-          readonly parent_evidence_id: string;
-          readonly summary: { readonly content_count: number };
-        };
-      const complete = await client.callTool({
-        name: "inspect_python_wheel",
-        arguments: { path: largePath, detail: "complete" },
-      });
-      const evidence = completeWheelEvidenceSchema.parse(
-        complete.structuredContent,
-      );
-      expect(evidence.evidence_id).toBe(parentId);
-      expect(facts.content_count).toBe(
-        evidence.normalized_result.contents.length,
-      );
-    } finally {
-      await owner.close();
-    }
+      },
+    });
+    const { parent_evidence_id: parentId, summary: facts } =
+      summary.normalized_result as {
+        readonly parent_evidence_id: string;
+        readonly summary: { readonly content_count: number };
+      };
+    const complete = await client.callTool({
+      name: "inspect_python_wheel",
+      arguments: { path: largePath, detail: "complete" },
+    });
+    const evidence = completeWheelEvidenceSchema.parse(
+      complete.structuredContent,
+    );
+    expect(evidence.evidence_id).toBe(parentId);
+    expect(facts.content_count).toBe(
+      evidence.normalized_result.contents.length,
+    );
   },
 );

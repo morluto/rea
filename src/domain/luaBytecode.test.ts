@@ -567,7 +567,7 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
         integral_numbers: null,
         main_upvalues: null,
         prototype_count: 2,
-        max_depth: 0,
+        max_depth: null,
         source: "@app.lua",
         trailing_bytes: 0,
         luajit: {
@@ -592,7 +592,7 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
         kind: "lua-bytecode-entry",
         prototype: 0,
         parent: null,
-        depth: 0,
+        depth: null,
         source: "@app.lua",
         linedefined: 5,
         lastlinedefined: 8,
@@ -602,7 +602,7 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
         instructions: 2,
         constants: 2,
         upvalues: 1,
-        children: 0,
+        children: null,
         line_info: true,
         luajit: {
           flags: 0x02,
@@ -620,7 +620,7 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
       expect(second.metadata).toMatchObject({
         prototype: 1,
         parent: null,
-        depth: 0,
+        depth: null,
         source: "@app.lua",
         linedefined: 0,
         lastlinedefined: 0,

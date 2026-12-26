@@ -11,6 +11,7 @@ import {
   selectedArtifactDirectory,
 } from "./artifacts/ArtifactPathInspection.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../domain/rawBinary.js";
@@ -45,6 +46,7 @@ import {
 } from "../contracts/artifactToolContracts.js";
 import {
   isManagedToolName,
+  managedProviderInputSchemas,
   type ManagedToolName,
 } from "../contracts/managed/managedToolContracts.js";
 import {
@@ -115,6 +117,7 @@ export const runDirectAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
     readonly includeEvidenceSources?: boolean;
     readonly progress?: ProgressReporter;
   } = {},
@@ -151,18 +154,23 @@ export const runDirectAnalysis = async (
 export interface ArtifactTargetSelection {
   readonly loadSelection?: NativeLoadSelection;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }
 
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }) => ({
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
   ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
+  ...(options.functionBounds === undefined
+    ? {}
+    : { functionBounds: options.functionBounds }),
 });
 
 export const runProviderAnalysis = async (
@@ -286,9 +294,12 @@ export const runManagedProviderExecution = async (
   recoveryParameters?: Readonly<Record<string, JsonValue>>,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   withProcessCancellation(signal, async (operationSignal) => {
-    const { admitOneShotOperation } =
-      await import("./oneShotOperationInput.js");
-    const admitted = admitOneShotOperation(tool, parameters, operationSignal);
+    const admitted = admitSelectedAnalysisInput(
+      tool,
+      parameters,
+      managedProviderInputSchemas[tool],
+      operationSignal,
+    );
     if (!admitted.ok) return admitted;
     const session = await dependencies.createManagedBinarySession();
     return withSessionCleanup(
@@ -358,6 +369,7 @@ const runAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
   },
 ): Promise<DirectAnalysisResult<Evidence>> => {
   const { logger, signal, snapshotPath } = options;
@@ -393,13 +405,17 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
-    const directory =
-      tool === "inspect_artifact" &&
-      dependencies.inspectArtifactDirectory !== undefined
-        ? await selectedArtifactDirectory(path)
+    const inspectDirectory =
+      tool === "inspect_artifact"
+        ? dependencies.inspectArtifactDirectory
         : undefined;
-    if (directory !== undefined && dependencies.inspectArtifactDirectory) {
-      const inspectDirectory = dependencies.inspectArtifactDirectory;
+    const selectedDirectory =
+      inspectDirectory !== undefined
+        ? await selectedArtifactDirectory(path, signal)
+        : ok(undefined);
+    if (!selectedDirectory.ok) return selectedDirectory;
+    const directory = selectedDirectory.value;
+    if (directory !== undefined && inspectDirectory !== undefined) {
       const execution = await runInRetainedArtifactScope(
         session.resourceScope,
         path,
@@ -869,6 +885,7 @@ const prepareSnapshot = async (options: {
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;
 }): Promise<

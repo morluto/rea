@@ -404,6 +404,7 @@ const UTF16LE = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
 export interface DotnetResourceNameRecord {
   readonly nameBytes: Buffer;
   readonly dataOffset: number;
+  readonly recordBytes: number;
 }
 
 export const readDotnetResourceName = (
@@ -423,6 +424,7 @@ export const readDotnetResourceName = (
   return ok({
     nameBytes: bytes.subarray(start, end),
     dataOffset: nameSection.i32(end),
+    recordBytes: end + 4 - position,
   });
 };
 

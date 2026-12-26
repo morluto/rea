@@ -26,6 +26,7 @@ export const bamlDocumentSummarySchema = bamlDocumentSchema
     keyed_element_count: count,
     connection_count: count,
     binding_count: count,
+    event_handler_count: count.exactOptional(),
     resource_reference_count: count,
     limitation_count: count,
   });
@@ -52,6 +53,9 @@ export const projectBamlDocumentView = createSummaryReportProjector(
       keyed_element_count: countPresent("key"),
       connection_count: countPresent("connection_id"),
       binding_count: report.bindings.length,
+      ...(report.event_handlers === undefined
+        ? {}
+        : { event_handler_count: report.event_handlers.length }),
       resource_reference_count: report.resource_references.length,
       limitation_count: report.limitations.length,
     };

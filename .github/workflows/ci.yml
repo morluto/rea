@@ -119,6 +119,7 @@ jobs:
       go_binary: ${{ steps.plan.outputs.go_binary }}
       rizin_provider: ${{ steps.plan.outputs.rizin_provider }}
       android_metadata: ${{ steps.plan.outputs.android_metadata }}
+      android_cli_mcp: ${{ steps.plan.outputs.android_cli_mcp }}
       website: ${{ steps.plan.outputs.website }}
       matrix: ${{ steps.plan.outputs.matrix }}
       test_selection: ${{ steps.plan.outputs.test_selection }}
@@ -452,7 +453,7 @@ jobs:
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
-        run: npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
+        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
@@ -661,26 +662,9 @@ jobs:
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: npm run test:prepare
-      - name: Restore Knip analysis cache
-        if: needs.changes.outputs.code == 'true'
-        id: knip-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/knip
-          key: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
-      - name: Save Knip analysis cache
-        if: >-
-          success() && needs.changes.outputs.code == 'true' &&
-          steps.npm-cache.outputs.can-save == 'true' &&
-          steps.knip-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/knip
-          key: ${{ steps.knip-cache.outputs.cache-primary-key }}
       - name: Find available trusted timing history
         id: history
         if: >-
@@ -994,7 +978,7 @@ jobs:
   windows-native-build:
     name: Build bundled Windows x64 native controls
     needs: [changes, static, build]
-    if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true'
+    if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true' || needs.changes.outputs.evm == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
@@ -1389,6 +1373,11 @@ jobs:
           tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
           tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts
+          tests/boundary/providers/ghidra/ghidraClient.test.ts
+          tests/boundary/providers/startupCloseWaiters.test.ts
+          tests/boundary/filesystem/ghidraExecutableHeader.test.ts
+          tests/boundary/filesystem/ghidraInstallationProperties.test.ts
+          tests/boundary/providers/ghidra/ghidraLaunchOutcome.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts
@@ -1564,13 +1553,14 @@ jobs:
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
   evm:
-    needs: [changes, static, build]
+    needs: [changes, static, build, windows-native-build]
     if: needs.changes.outputs.evm == 'true'
     secrets:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
     uses: ./.github/workflows/real-evm-interface.yml
     with:
       build_cache_artifact: rea-build-cache
+      windows_native_artifact: windows-native-controls
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
   apk_signature:
@@ -1700,8 +1690,10 @@ jobs:
 
   android_metadata:
     needs: [changes, static]
-    if: needs.changes.outputs.android_metadata == 'true'
+    if: needs.changes.outputs.android_metadata == 'true' || needs.changes.outputs.android_cli_mcp == 'true'
     uses: ./.github/workflows/real-android-metadata.yml
+    with:
+      verify_x64: ${{ needs.changes.outputs.android_cli_mcp == 'true' }}
 
   website:
     needs: [changes, static]

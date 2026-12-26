@@ -26,6 +26,12 @@ can leave bytes from the old name after the new terminator. REA reports the
 count and first file offset of nonzero padding while retaining the tree's
 observations when all fields fit.
 
+`totalsize` can also cover bytes that belong to no block, such as alignment
+between blocks or free space after the strings block. `dtc` fills them with
+zeros, and zeros are not reported. Nonzero bytes there make coverage `partial`,
+with their count and first file offset in `limitations`. They can be appended
+data, or old bytes that libfdt left behind when it edited the tree in place.
+
 ```bash
 rea inspect-devicetree /artifacts/board.dtb --json
 rea inspect-devicetree /artifacts/board.dtb --detail summary --evidence_output /artifacts/board-evidence.json --json

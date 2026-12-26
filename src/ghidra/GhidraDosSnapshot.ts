@@ -11,6 +11,7 @@ import {
   parseDeclaredMzHeaderEvidence,
   withMzWindowsHeaderSignature,
 } from "../domain/dosMz.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { err } from "../domain/result.js";
 import type { NativeLoadImageObservation } from "../domain/native/nativeLoadImage.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
@@ -36,14 +37,14 @@ export const attestGhidraDosSnapshot = async (
   const header = Buffer.allocUnsafe(headerBytes);
   let headerRead = 0;
   while (headerRead < headerBytes) {
-    if (signal?.aborted) throw cancelled(signal.reason);
+    if (isAborted(signal)) throw cancelled(signal.reason);
     const { bytesRead } = await handle.read(
       header,
       headerRead,
       headerBytes - headerRead,
       headerRead,
     );
-    if (signal?.aborted) throw cancelled(signal.reason);
+    if (isAborted(signal)) throw cancelled(signal.reason);
     if (bytesRead === 0) throw new RegularFileChangedError(path);
     headerRead += bytesRead;
   }
@@ -78,7 +79,7 @@ export const attestGhidraDosSnapshot = async (
     const signatureBytes = Buffer.allocUnsafe(size);
     let read = 0;
     while (read < size) {
-      if (signal?.aborted) throw cancelled(signal.reason);
+      if (isAborted(signal)) throw cancelled(signal.reason);
       const { bytesRead } = await handle.read(
         signatureBytes,
         read,

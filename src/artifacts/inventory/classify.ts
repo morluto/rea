@@ -421,6 +421,29 @@ const readRootHeaderEvidence = async (
   };
 };
 
+const readRootSignatures = async (
+  evidence: ArtifactClassificationEvidence,
+  archiveBytes: number,
+  read: ReturnType<typeof createCachedPrefixReader>,
+): Promise<ArtifactClassificationEvidence> => {
+  const suffix =
+    evidence.suffix === undefined &&
+    archiveBytes >= DFUSE_SUFFIX_BYTES &&
+    hasDfuSePrefix(evidence.prefix)
+      ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
+      : evidence.suffix;
+  const iso9660Descriptor =
+    evidence.iso9660Descriptor === undefined &&
+    archiveBytes >= ISO9660_RECOGNITION_BYTES
+      ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
+      : evidence.iso9660Descriptor;
+  return {
+    ...evidence,
+    ...(suffix === undefined ? {} : { suffix }),
+    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
+  };
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -439,7 +462,11 @@ const classifyRootFormat = async (
   readonly jvmClass?: JvmClassMetadata;
 }> => {
   const { handle } = source;
-  const probe = createArtifactClassificationProbe(asarHeaderAdmission);
+  const probe = createArtifactClassificationProbe(
+    asarHeaderAdmission,
+    "root",
+    source.initial.size,
+  );
   const chunk = Buffer.alloc(64 * 1024);
   while (probe.length < probe.limit) {
     abortIfNeeded(signal);
@@ -582,57 +609,26 @@ const classifyRootFormat = async (
   )
     return { admission: "uefi", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const pck = await embeddedProbes.godotPck(evidence.prefix);
-  if (pck !== undefined) {
-    const pckHeaderEvidence = await readRootHeaderEvidence(
-      handle,
-      evidence,
-      archiveBytes,
-      signal,
-    );
-    const pckContent = classifyArtifactContent(
-      classificationPath,
-      pckHeaderEvidence,
-      archiveBytes,
-    );
-    return {
-      admission: { kind: "godot-pck", source, location: pck },
-      rootNativeFacts: {
-        nativeFormat: asRootNativeFormat(pckContent.format),
-        malformedPe: pckContent.malformedPe === true,
-      },
-    };
+  if (pck === undefined) {
+    const flash = await locateFlash({}, false);
+    if (flash.ok)
+      return {
+        admission: { kind: "esp-flash-image", source, location: flash.value },
+        rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+      };
+    if (typeof flash.error !== "string")
+      throw artifactFormatFailure(flash.error.failure);
   }
-  const flash = await locateFlash({}, false);
-  if (flash.ok)
-    return {
-      admission: { kind: "esp-flash-image", source, location: flash.value },
-      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
-    };
-  if (typeof flash.error !== "string")
-    throw artifactFormatFailure(flash.error.failure);
   const headerEvidence = await readRootHeaderEvidence(
     handle,
     evidence,
     archiveBytes,
     signal,
   );
-  const suffix =
-    headerEvidence.suffix === undefined &&
-    archiveBytes >= DFUSE_SUFFIX_BYTES &&
-    hasDfuSePrefix(evidence.prefix)
-      ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
-      : headerEvidence.suffix;
-  // Likewise the ISO 9660 descriptor signature lies past the bounded prefix.
-  const iso9660Descriptor =
-    headerEvidence.iso9660Descriptor === undefined &&
-    archiveBytes >= ISO9660_RECOGNITION_BYTES
-      ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
-      : headerEvidence.iso9660Descriptor;
-  const classificationEvidence = {
-    ...headerEvidence,
-    ...(suffix === undefined ? {} : { suffix }),
-    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
-  };
+  const classificationEvidence =
+    pck?.embedded === true
+      ? headerEvidence
+      : await readRootSignatures(headerEvidence, archiveBytes, read);
   const content = classifyArtifactContent(
     classificationPath,
     classificationEvidence,
@@ -643,6 +639,11 @@ const classifyRootFormat = async (
     nativeFormat: asRootNativeFormat(format),
     malformedPe: content.malformedPe === true,
   };
+  if (pck !== undefined && (pck.embedded || format === "godot-pck"))
+    return {
+      admission: { kind: "godot-pck", source, location: pck },
+      rootNativeFacts,
+    };
   if ((format === "file" || format === "unknown") && header?.format === "ines")
     return { admission: "ines", rootNativeFacts };
   if (

@@ -1199,7 +1199,7 @@ it("reuses the compiled HAR validator across failing and valid calls without err
   expect(secondValidate(good)).toEqual({
     bracketedIpv6: null,
     emptyServerAddress: null,
-    failedRequests: null,
+    unmeasuredTimings: null,
     emptyCookieExpiry: null,
   });
 
@@ -1211,7 +1211,7 @@ it("reuses the compiled HAR validator across failing and valid calls without err
   expect(secondValidate(ipv6Doc)).toEqual({
     bracketedIpv6: { producer: "Playwright 1.64.1", entries: [0] },
     emptyServerAddress: null,
-    failedRequests: null,
+    unmeasuredTimings: null,
     emptyCookieExpiry: null,
   });
 });

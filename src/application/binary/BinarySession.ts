@@ -1409,11 +1409,15 @@ export class BinarySession
     return call.finally(() => this.#calls.delete(call));
   }
 
-  executeIfProviderReady(
+  withReadyProviderResult<Value>(
     name: Parameters<AnalysisOperationPort["execute"]>[0],
     arguments_: Readonly<Record<string, JsonValue>>,
+    project: (
+      execution: AnalysisExecution,
+      signal: AbortSignal,
+    ) => Promise<Value>,
     options?: Pick<ExecutionOptions, "signal" | "selectorOrigin" | "workScope">,
-  ): Promise<Result<AnalysisExecution, AnalysisError> | undefined> {
+  ): Promise<Result<Value, AnalysisError> | undefined> {
     const active = this.#active;
     if (
       this.#shutdownStarted ||
@@ -1430,10 +1434,16 @@ export class BinarySession
         ? controller.signal
         : AbortSignal.any([controller.signal, options.signal]);
     const generation = this.#transitionGeneration;
-    const call = active.client.executeIfReady(name, arguments_, {
-      ...options,
-      signal,
-    });
+    const execute = active.client.executeIfReady.bind(active.client);
+    const call = (async (): Promise<
+      Result<Value, AnalysisError> | undefined
+    > => {
+      const result = await execute(name, arguments_, { ...options, signal });
+      if (!result?.ok) return result;
+      if (isAborted(signal)) return err(cancelledBy(name, signal));
+      const projected = await project(result.value, signal);
+      return isAborted(signal) ? err(cancelledBy(name, signal)) : ok(projected);
+    })();
     this.#calls.set(call, generation);
     return call.finally(() => {
       this.#calls.delete(call);

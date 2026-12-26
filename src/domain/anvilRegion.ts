@@ -161,6 +161,7 @@ export interface AnvilRegionLayout {
 
 type ChunkIssue =
   | "past-end"
+  | "sector-past-end"
   | "no-length"
   | "oversized"
   | "external"
@@ -171,6 +172,7 @@ type ChunkIssue =
 
 const ISSUE_TEXT: Readonly<Record<ChunkIssue, string>> = {
   "past-end": "extend past the end of the file and are not listed",
+  "sector-past-end": "declare a sector allocation that ends past the file",
   "no-length": "declare a zero length and are not listed",
   oversized:
     "declare more bytes than their allocated sectors hold and are not listed",
@@ -201,7 +203,7 @@ const readChunk = async (
 }> => {
   const { x, z } = location;
   const start = location.sectorOffset * ANVIL_SECTOR_BYTES;
-  const allocated = location.sectorCount * ANVIL_SECTOR_BYTES;
+  const allocationEnd = start + location.sectorCount * ANVIL_SECTOR_BYTES;
   const refuse = (issue: ChunkIssue) => {
     report(issue, location);
     return {};
@@ -214,15 +216,16 @@ const readChunk = async (
   const type = header.u8(LENGTH_FIELD_BYTES);
   const end = start + LENGTH_FIELD_BYTES + length;
   if (length === 0) return refuse("no-length");
-  if (end > start + allocated) return refuse("oversized");
+  if (end > allocationEnd) return refuse("oversized");
   if (end > fileSize) return refuse("past-end");
+  if (allocationEnd > fileSize) report("sector-past-end", location);
 
   const compressionType = type & ~EXTERNAL_FLAG;
   const { name, suffix } =
     COMPRESSIONS.get(compressionType) ?? UNKNOWN_COMPRESSION;
   const compression = { compression_type: compressionType, compression: name };
   if (name === "unknown") report("unknown-compression", location);
-  const slack = Math.min(start + allocated, fileSize) - end;
+  const slack = Math.min(allocationEnd, fileSize) - end;
   const padding = slack > 0 ? { padding: { offset: end, length: slack } } : {};
   if ((type & EXTERNAL_FLAG) !== 0) {
     report(length === 1 ? "external" : "external-payload", location);

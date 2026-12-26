@@ -335,15 +335,20 @@ with the original directory range and each path's own entry locations. These
 rows are included in the metadata budget. A present empty root remains distinct
 from an absent resource data directory (`directory: null`, `directories: []`).
 
+Some files hold two leaves with the same type, name and language, such as the
+two version resources in Microsoft's `System.ValueTuple.dll`. REA lists each leaf
+in stored order with its own `index` and does not choose the one Windows would
+load.
+
 RT_GROUP_ICON records expose original image descriptors and RT_ICON candidates.
-A reference resolves only when an icon with the same numeric ID and language
-exists. Missing references, other-language candidates and declared-size mismatch
-remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
+A reference resolves only when exactly one icon with the same numeric ID and
+language exists. Missing references, repeated or other-language candidates and
+declared-size mismatch remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
 This is static reference inspection; no image decoding, language fallback,
 resource loading or selected-file execution occurs.
 
 An absent resource data directory is a complete empty inventory. Headers follow
-[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling identities, unbacked or
+[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling types or names, unbacked or
 ambiguous RVA mappings, nonidentical overlapping ranges and unsupported tree
 shapes fail explicitly, rather than returning partial inventories. Exact shared
 payload ranges are supported. The supported tree has three levels: type, name,

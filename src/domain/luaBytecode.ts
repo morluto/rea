@@ -114,7 +114,7 @@ export const luaBytecodeMetadataSchema = z.strictObject({
   integral_numbers: z.boolean().nullable(),
   main_upvalues: uint8.nullable(),
   prototype_count: offset,
-  max_depth: offset,
+  max_depth: offset.nullable(),
   source: z.string().nullable(),
   trailing_bytes: offset,
   luajit: luajitHeaderSchema.exactOptional(),
@@ -125,7 +125,7 @@ export const luaBytecodeEntryMetadataSchema = z.strictObject({
   kind: z.literal("lua-bytecode-entry"),
   prototype: offset,
   parent: offset.nullable(),
-  depth: offset,
+  depth: offset.nullable(),
   source: z.string().nullable(),
   linedefined: uint32,
   lastlinedefined: uint32,
@@ -136,7 +136,7 @@ export const luaBytecodeEntryMetadataSchema = z.strictObject({
   code: z.strictObject({ offset, length: offset }),
   constants: offset,
   upvalues: offset,
-  children: offset,
+  children: offset.nullable(),
   line_info: z.boolean(),
   luajit: luajitEntrySchema.exactOptional(),
 });
@@ -947,7 +947,7 @@ const parseLuaJitBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
         kind: "lua-bytecode-entry",
         prototype: index,
         parent: null,
-        depth: 0,
+        depth: null,
         source,
         linedefined,
         lastlinedefined,
@@ -958,7 +958,7 @@ const parseLuaJitBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
         code: { offset: codeOffset, length: codeLength },
         constants: sizekgc + sizekn,
         upvalues,
-        children: 0,
+        children: null,
         line_info: sizedbg !== null && sizedbg > 0,
         luajit: {
           flags: protoFlags,
@@ -1007,7 +1007,7 @@ const parseLuaJitBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
       integral_numbers: null,
       main_upvalues: null,
       prototype_count: regions.length,
-      max_depth: 0,
+      max_depth: null,
       source,
       trailing_bytes: trailing,
       luajit: {
@@ -1064,8 +1064,11 @@ export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
     return region;
   });
   let maxDepth = 0;
-  for (const region of regions)
-    maxDepth = Math.max(maxDepth, region.metadata.depth);
+  for (const {
+    metadata: { depth },
+  } of regions) {
+    if (depth !== null) maxDepth = Math.max(maxDepth, depth);
+  }
   return {
     metadata: {
       ...header.metadata,

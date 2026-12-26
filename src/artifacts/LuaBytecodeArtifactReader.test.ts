@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { readArtifactEntriesWithFailure } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -105,27 +107,23 @@ it("inventories a Lua chunk and extracts each prototype's code", async () => {
     is_vararg: true,
   });
 
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extraction = await extractArtifact({
-      inputPath: path,
-      inputFormat: "lua-bytecode",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const first = await readFile(
-      join(extraction.output_root, "prototypes/0000/code.bin"),
-    );
-    const second = await readFile(
-      join(extraction.output_root, "prototypes/0001/code.bin"),
-    );
-    expect(first.equals(bytes.subarray(48, 60))).toBe(true);
-    expect(second.equals(bytes.subarray(98, 106))).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extraction = await extractArtifact({
+    inputPath: path,
+    inputFormat: "lua-bytecode",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const first = await readFile(
+    join(extraction.output_root, "prototypes/0000/code.bin"),
+  );
+  const second = await readFile(
+    join(extraction.output_root, "prototypes/0001/code.bin"),
+  );
+  expect(first.equals(bytes.subarray(48, 60))).toBe(true);
+  expect(second.equals(bytes.subarray(98, 106))).toBe(true);
 });
 
 it("auto-detects a magic-only Lua chunk and reports its short header as truncated", async () => {
@@ -205,7 +203,7 @@ it.each(["2.0", "2.1"] as const)(
         format_byte: null,
         endianness: "little",
         prototype_count: 2,
-        max_depth: 0,
+        max_depth: null,
         source: "@jit.lua",
         trailing_bytes: 0,
         luajit: {

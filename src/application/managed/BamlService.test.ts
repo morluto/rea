@@ -37,20 +37,39 @@ const report: BamlDocument = {
       properties: [],
       content: [],
     },
+    {
+      index: 1,
+      parent: 0,
+      depth: 1,
+      type: "App.MainWindow",
+      property: null,
+      role: "element",
+      name: null,
+      key: null,
+      uid: null,
+      connection_id: null,
+      properties: [],
+      content: [],
+    },
   ],
   bindings: [],
   resource_references: [],
   record_counts: {
     DocumentStart: 1,
-    ElementStart: 1,
-    ElementEnd: 1,
+    ElementStart: 2,
+    ElementEnd: 2,
     DocumentEnd: 1,
   },
-  coverage: { status: "complete", records: 4, elements: 1 },
+  coverage: { status: "complete", records: 6, elements: 2 },
   limitations: [],
 };
 
-it("refuses a report that exceeds the caller's element budget", async () => {
+it.each([
+  { max_elements: 1, ok: false },
+  { max_records: 5, ok: false },
+  { max_elements: 2, max_records: 6, ok: true },
+])("admits a report only within the caller's budgets: %j", async (limits) => {
+  const { ok, ...budgets } = limits;
   const service = new BamlService({
     close: async () => {},
     identity,
@@ -58,8 +77,7 @@ it("refuses a report that exceeds the caller's element budget", async () => {
   });
   const result = await service.inspect({
     path: report.artifact.path,
-    max_elements: 1,
-    max_records: 3,
+    ...budgets,
   });
-  expect(result.ok).toBe(false);
+  expect(result.ok).toBe(ok);
 });

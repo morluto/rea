@@ -13,10 +13,6 @@ import { artifactInventorySummaryViewResultSchema } from "../domain/analysisView
 import { batchDecompileSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/batchDecompileSummarySchema.js";
 import { interfaceBuilderSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/interfaceBuilderSummarySchema.js";
 import { machoSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/machoSummarySchema.js";
-import {
-  managedArtifactSummaryViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "../domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { nativeFeatureTraceSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeFeatureTraceSummarySchema.js";
 import { nativeFunctionMatchingSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeFunctionMatchingSummarySchema.js";
 import { nativeFunctionSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/nativeFunctionSummarySchema.js";
@@ -50,7 +46,12 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { byteSignatureResultSchema } from "../domain/native/byteSignature.js";
 import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
+import {
+  compactEvidenceBundleSummarySchema,
+  compactEvidenceLinkInspectionSchema,
+} from "../domain/compactEvidencePage.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -94,15 +95,6 @@ import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js"
 import { jvmMemberResultSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveResultSchema } from "../domain/apple/keyedArchive.js";
 import { appleAssetCatalogResultSchema } from "../domain/apple/appleAssetCatalog.js";
-import {
-  managedArtifactInspectionSchema,
-  managedMemberInspectionSchema,
-  managedNativeBoundaryInspectionSchema,
-} from "../domain/managed/managedArtifact.js";
-import { managedMemberComparisonResultSchema } from "../domain/managed/managedMemberComparison.js";
-import { managedNativeVerificationResultSchema } from "../domain/managed/managedNativeVerificationSchemas.js";
-import { managedReconstructionImportResultSchema } from "../domain/managed/managedReconstruction.js";
-import { managedApplicationGraphResultSchema } from "../domain/managed/managedApplicationGraph.js";
 import { artifactComparisonResultSchema } from "../domain/artifactComparison.js";
 import { artifactFamilyClusteringResultSchema } from "../domain/artifactFamilyClustering.js";
 import { functionComparisonResultSchema } from "../domain/functionComparisonSchemas.js";
@@ -171,6 +163,7 @@ const inventoryOutput = <
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
   search_instructions: evidenceResultOf(instructionSearchResultSchema),
+  derive_byte_signature: evidenceResultOf(byteSignatureResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,
@@ -462,35 +455,6 @@ export const artifactOutputSchemas = {
   trace_dylib_resolution: evidenceResultOf(dylibResolutionResultSchema),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
-export const managedOutputSchemas = {
-  inspect_managed_artifact: analysisDetailOutputSchemaOf(
-    managedArtifactInspectionSchema,
-    managedArtifactSummaryViewResultSchema,
-  ),
-  inspect_managed_members: analysisDetailOutputSchemaOf(
-    managedMemberInspectionSchema,
-    managedMemberSummaryViewResultSchema,
-  ),
-  inspect_managed_native_boundaries: evidenceResultOf(
-    managedNativeBoundaryInspectionSchema,
-  ),
-} as const satisfies Readonly<Record<string, z.ZodObject>>;
-
-export const managedWorkflowOutputSchemas = {
-  compare_managed_members: evidenceResultOf(
-    managedMemberComparisonResultSchema,
-  ),
-  verify_managed_native_boundaries: evidenceResultOf(
-    managedNativeVerificationResultSchema,
-  ),
-  import_managed_reconstruction: evidenceResultOf(
-    managedReconstructionImportResultSchema,
-  ),
-  project_managed_application_graph: evidenceResultOf(
-    managedApplicationGraphResultSchema,
-  ),
-} as const satisfies Readonly<Record<string, z.ZodObject>>;
-
 export const sessionOutputSchemas = {
   reset_investigation: lifecycleResultOf(resetInvestigationReceiptSchema),
   open_binary: openBinaryOutputSchema,
@@ -547,6 +511,8 @@ export const sessionOutputSchemas = {
       evidenceBundleSummarySchema,
       evidenceRecordSelectionSchema,
       evidenceLinkInspectionSchema,
+      compactEvidenceBundleSummarySchema,
+      compactEvidenceLinkInspectionSchema,
     ]),
   ),
   get_navigation_context: lifecycleResultOf(

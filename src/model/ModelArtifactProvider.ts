@@ -188,18 +188,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           primary.code,
           { cause: primary },
         );
-      else if (
-        origin === "owned-or-classified" &&
-        primary instanceof ArtifactReaderFailure &&
-        primary.reason === "limit"
-      )
-        error = new AnalysisResourceConstraintError(
-          OPERATION,
-          "memory",
-          primary.message,
-          {},
-          { cause: primary },
-        );
       else if (selectedFile !== undefined) error = selectedFile;
       else
         error =

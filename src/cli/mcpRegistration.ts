@@ -28,7 +28,6 @@ import {
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
 import {
-  CLI_DOCUMENT_OUTPUT_FORMATS,
   readCliOutputArguments,
   renderCliOutputArgumentError,
   validateReportOutput,
@@ -56,6 +55,7 @@ import {
 } from "./cliResultOutput.js";
 import {
   isMcpRegistrationCommand,
+  mcpAddOutputFormats,
   MCP_ADD_GLOBAL_OPTIONS,
 } from "./mcpBuiltinCommands.js";
 import { formatCommandHelp } from "./help.js";
@@ -157,12 +157,10 @@ const createRegistrationPresentation = (
     else process.exitCode = 1;
   };
   const output = readCliOutputArguments(global);
-  const discovery = classifyMcpAddDiscovery(global.flags);
-  const formats =
-    discovery === "bypass" || discovery === "version"
-      ? CLI_DOCUMENT_OUTPUT_FORMATS
-      : MCP_ADD_GLOBAL_OPTIONS.formats;
-  const validation = validateReportOutput(output, formats);
+  const validation = validateReportOutput(
+    output,
+    mcpAddOutputFormats(global.flags),
+  );
   if (!validation.ok) {
     write(renderCliOutputArgumentError(validation));
     fail();

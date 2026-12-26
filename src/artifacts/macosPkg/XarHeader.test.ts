@@ -43,11 +43,16 @@ it("names unknown checksum algorithms instead of failing", () => {
   expect(parsed.value.checksumAlgorithm).toBe("unknown");
 });
 
-it("refuses a truncated header", () => {
+it("refuses a truncated header with the measured byte bounds", () => {
   const parsed = parseXarHeader(Buffer.from("xar!"));
   expect(parsed.ok).toBe(false);
   if (parsed.ok) return;
-  expect(parsed.error.kind).toBe("truncated");
+  expect(parsed.error.failure).toMatchObject({
+    kind: "truncated",
+    offset: 0,
+    field: "header",
+    extent: { availableBytes: 4, requiredBytes: XAR_HEADER_MIN_BYTES },
+  });
 });
 
 it("refuses a compressed TOC above the fixed allowance", () => {

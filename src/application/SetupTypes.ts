@@ -123,7 +123,9 @@ export interface SetupHost extends HostPlatform {
     signal?: AbortSignal,
   ): Promise<SetupHopperInstallResult>;
   close?(): Promise<AnalysisError | undefined>;
-  detectedClients(): Promise<readonly SetupClient[]>;
+  detectedClients(
+    clients: readonly SetupClient[],
+  ): Promise<readonly SetupClient[]>;
   supportedClients(): Promise<readonly SetupClient[]>;
   configureClient(
     client: SetupClient,
