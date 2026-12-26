@@ -36,14 +36,10 @@ export const decodeSazCapture = async (
   sensitiveValues: readonly string[],
   memberCount: number = operationZipMemberCount(process.env).value,
 ) => {
-  const reader = new ZipArtifactReader(
-    snapshotPath,
-    "zip",
-    captureBudgets().inputBytes,
-    undefined,
-    undefined,
+  const reader = new ZipArtifactReader(snapshotPath, "zip", {
+    maximumMetadataReadBytes: captureBudgets().inputBytes,
     memberCount,
-  );
+  });
   try {
     const groups = new Map<string, SessionMember[]>();
     const inventory: SazValue[] = [];

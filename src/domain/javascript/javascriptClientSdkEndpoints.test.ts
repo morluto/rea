@@ -3,6 +3,16 @@ import { describe, expect, it } from "vitest";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { resolveBundleClientSdkFindings } from "./javascriptClientSdkEndpoints.js";
 
+const sdkUnit = (
+  id: string,
+  facts: ReturnType<typeof analyzeJavaScriptStaticSource>,
+) => ({
+  id,
+  endpoints: facts.endpoints,
+  sdkClients: facts.sdk_clients ?? [],
+  deferredCalls: facts.deferred_sdk_calls ?? [],
+});
+
 const sdkEndpoints = (source: string) =>
   analyzeJavaScriptStaticSource(source).endpoints.filter(
     (endpoint) => endpoint.sdk_profile === "supabase-js",
@@ -224,12 +234,7 @@ describe("supabase-js client SDK static endpoint detection", () => {
       analysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
     ).toEqual([]);
     const resolved = resolveBundleClientSdkFindings([
-      {
-        id: "app.js",
-        endpoints: analysis.endpoints,
-        sdkClients: analysis.sdk_clients ?? [],
-        deferredCalls: analysis.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("app.js", analysis),
     ]);
     expect(resolved[0]?.promotedCalls).toEqual([]);
   });
@@ -254,24 +259,9 @@ describe("supabase-js client SDK static endpoint detection", () => {
     `);
     expect(rpcOnlyChunk.deferred_sdk_calls).toHaveLength(1);
     const resolved = resolveBundleClientSdkFindings([
-      {
-        id: "assets/supabase-chunk.js",
-        endpoints: clientChunk.endpoints,
-        sdkClients: clientChunk.sdk_clients ?? [],
-        deferredCalls: clientChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "assets/rpc-chunk.js",
-        endpoints: rpcOnlyChunk.endpoints,
-        sdkClients: rpcOnlyChunk.sdk_clients ?? [],
-        deferredCalls: rpcOnlyChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "assets/functions-chunk.js",
-        endpoints: functionsChunk.endpoints,
-        sdkClients: functionsChunk.sdk_clients ?? [],
-        deferredCalls: functionsChunk.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("assets/supabase-chunk.js", clientChunk),
+      sdkUnit("assets/rpc-chunk.js", rpcOnlyChunk),
+      sdkUnit("assets/functions-chunk.js", functionsChunk),
     ]);
     expect(resolved[1]!.promotedCalls).toContainEqual(
       expect.objectContaining({
@@ -317,24 +307,9 @@ describe("supabase-js client SDK static endpoint detection", () => {
       `function f(c) { return c.functions.invoke("ping", { body: { k: 1 } }); }`,
     );
     const resolved = resolveBundleClientSdkFindings([
-      {
-        id: "a.js",
-        endpoints: chunkA.endpoints,
-        sdkClients: chunkA.sdk_clients ?? [],
-        deferredCalls: chunkA.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "b.js",
-        endpoints: chunkB.endpoints,
-        sdkClients: chunkB.sdk_clients ?? [],
-        deferredCalls: chunkB.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "caller.js",
-        endpoints: caller.endpoints,
-        sdkClients: caller.sdk_clients ?? [],
-        deferredCalls: caller.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("a.js", chunkA),
+      sdkUnit("b.js", chunkB),
+      sdkUnit("caller.js", caller),
     ]);
     expect(resolved[2]?.endpoints[0]).toMatchObject({
       value: "/functions/v1/ping",
@@ -371,24 +346,9 @@ describe("supabase-js client SDK static endpoint detection", () => {
       sb.rpc("do_work", { ok: true });
     `);
     const resolved = resolveBundleClientSdkFindings([
-      {
-        id: "dyn.js",
-        endpoints: exportedDynamic.endpoints,
-        sdkClients: exportedDynamic.sdk_clients ?? [],
-        deferredCalls: exportedDynamic.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "sibling.js",
-        endpoints: literalSibling.endpoints,
-        sdkClients: literalSibling.sdk_clients ?? [],
-        deferredCalls: literalSibling.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "consumer.js",
-        endpoints: consumer.endpoints,
-        sdkClients: consumer.sdk_clients ?? [],
-        deferredCalls: consumer.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("dyn.js", exportedDynamic),
+      sdkUnit("sibling.js", literalSibling),
+      sdkUnit("consumer.js", consumer),
     ]);
     expect(resolved[2]?.promotedCalls).toEqual(
       expect.arrayContaining([
@@ -577,18 +537,8 @@ describe("supabase-js client SDK static endpoint detection", () => {
       }
     `);
     const resolved = resolveBundleClientSdkFindings([
-      {
-        id: "sb.js",
-        endpoints: sbChunk.endpoints,
-        sdkClients: sbChunk.sdk_clients ?? [],
-        deferredCalls: sbChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "sql.js",
-        endpoints: sqlChunk.endpoints,
-        sdkClients: sqlChunk.sdk_clients ?? [],
-        deferredCalls: sqlChunk.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("sb.js", sbChunk),
+      sdkUnit("sql.js", sqlChunk),
     ]);
     expect(resolved[1]?.endpoints).toEqual([]);
     expect(resolved[1]?.promotedCalls).toEqual([]);
@@ -654,48 +604,13 @@ describe("supabase-js client SDK static endpoint detection", () => {
       dynDb.functions.invoke("dyn-edge", { body: { a: 1 } });
     `);
     const bundleResolved = resolveBundleClientSdkFindings([
-      {
-        id: "src/client.js",
-        endpoints: clientChunk.endpoints,
-        sdkClients: clientChunk.sdk_clients ?? [],
-        deferredCalls: clientChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/index.js",
-        endpoints: barrelChunk.endpoints,
-        sdkClients: barrelChunk.sdk_clients ?? [],
-        deferredCalls: barrelChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/consumer.js",
-        endpoints: consumerChunk.endpoints,
-        sdkClients: consumerChunk.sdk_clients ?? [],
-        deferredCalls: consumerChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/runtime.js",
-        endpoints: runtimeMarkerChunk.endpoints,
-        sdkClients: runtimeMarkerChunk.sdk_clients ?? [],
-        deferredCalls: runtimeMarkerChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/caller.js",
-        endpoints: markerRpcCaller.endpoints,
-        sdkClients: markerRpcCaller.sdk_clients ?? [],
-        deferredCalls: markerRpcCaller.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/dyn-client.js",
-        endpoints: dynOriginClient.endpoints,
-        sdkClients: dynOriginClient.sdk_clients ?? [],
-        deferredCalls: dynOriginClient.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/dyn-consumer.js",
-        endpoints: consumerWithUnrelatedLiteral.endpoints,
-        sdkClients: consumerWithUnrelatedLiteral.sdk_clients ?? [],
-        deferredCalls: consumerWithUnrelatedLiteral.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("src/client.js", clientChunk),
+      sdkUnit("src/index.js", barrelChunk),
+      sdkUnit("src/consumer.js", consumerChunk),
+      sdkUnit("src/runtime.js", runtimeMarkerChunk),
+      sdkUnit("src/caller.js", markerRpcCaller),
+      sdkUnit("src/dyn-client.js", dynOriginClient),
+      sdkUnit("src/dyn-consumer.js", consumerWithUnrelatedLiteral),
     ]);
     expect(bundleResolved[2]?.promotedCalls).toContainEqual(
       expect.objectContaining({
@@ -732,36 +647,11 @@ describe("supabase-js client SDK static endpoint detection", () => {
       db.from("items").select("*");
     `);
     const shadowedBundle = resolveBundleClientSdkFindings([
-      {
-        id: "src/client.js",
-        endpoints: clientChunk.endpoints,
-        sdkClients: clientChunk.sdk_clients ?? [],
-        deferredCalls: clientChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/shadow-index.js",
-        endpoints: shadowedBarrel.endpoints,
-        sdkClients: shadowedBarrel.sdk_clients ?? [],
-        deferredCalls: shadowedBarrel.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/shadow-consumer.js",
-        endpoints: shadowedConsumer.endpoints,
-        sdkClients: shadowedConsumer.sdk_clients ?? [],
-        deferredCalls: shadowedConsumer.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/runtime.js",
-        endpoints: runtimeMarkerChunk.endpoints,
-        sdkClients: runtimeMarkerChunk.sdk_clients ?? [],
-        deferredCalls: runtimeMarkerChunk.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/caller.js",
-        endpoints: markerRpcCaller.endpoints,
-        sdkClients: markerRpcCaller.sdk_clients ?? [],
-        deferredCalls: markerRpcCaller.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("src/client.js", clientChunk),
+      sdkUnit("src/shadow-index.js", shadowedBarrel),
+      sdkUnit("src/shadow-consumer.js", shadowedConsumer),
+      sdkUnit("src/runtime.js", runtimeMarkerChunk),
+      sdkUnit("src/caller.js", markerRpcCaller),
     ]);
     expect(shadowedBundle[2]?.promotedCalls).toEqual([]);
     expect(shadowedBundle[4]?.promotedCalls[0]).toMatchObject({
@@ -814,15 +704,9 @@ it.each([
       ["index.js", barrel],
       ["consumer.js", 'import { db } from "./index.js"; db.rpc("ping");'],
     ];
-    const units = sources.map(([id, source]) => {
-      const analyzed = analyzeJavaScriptStaticSource(source!);
-      return {
-        id: id!,
-        endpoints: analyzed.endpoints,
-        sdkClients: analyzed.sdk_clients ?? [],
-        deferredCalls: analyzed.deferred_sdk_calls ?? [],
-      };
-    });
+    const units = sources.map(([id, source]) =>
+      sdkUnit(id!, analyzeJavaScriptStaticSource(source!)),
+    );
     expect(resolveBundleClientSdkFindings(units).at(-1)?.promotedCalls).toEqual(
       [],
     );
@@ -840,15 +724,9 @@ it("deduplicates a diamond that forwards the same client binding", () => {
     ["index.js", 'export * from "./one.js"; export * from "./two.js";'],
     ["consumer.js", 'import { db } from "./index.js"; db.rpc("ping");'],
   ];
-  const units = sources.map(([id, source]) => {
-    const analyzed = analyzeJavaScriptStaticSource(source!);
-    return {
-      id: id!,
-      endpoints: analyzed.endpoints,
-      sdkClients: analyzed.sdk_clients ?? [],
-      deferredCalls: analyzed.deferred_sdk_calls ?? [],
-    };
-  });
+  const units = sources.map(([id, source]) =>
+    sdkUnit(id!, analyzeJavaScriptStaticSource(source!)),
+  );
   expect(
     resolveBundleClientSdkFindings(units).at(-1)?.promotedCalls[0]
       ?.resolvedValue,
@@ -866,15 +744,9 @@ it("deduplicates differently named exports of the same original client", () => {
     ["index.js", 'export * from "./one.js"; export * from "./two.js";'],
     ["consumer.js", 'import { db } from "./index.js"; db.rpc("ping");'],
   ];
-  const units = sources.map(([id, source]) => {
-    const analyzed = analyzeJavaScriptStaticSource(source!);
-    return {
-      id: id!,
-      endpoints: analyzed.endpoints,
-      sdkClients: analyzed.sdk_clients ?? [],
-      deferredCalls: analyzed.deferred_sdk_calls ?? [],
-    };
-  });
+  const units = sources.map(([id, source]) =>
+    sdkUnit(id!, analyzeJavaScriptStaticSource(source!)),
+  );
   expect(
     resolveBundleClientSdkFindings(units).at(-1)?.promotedCalls[0]
       ?.resolvedValue,
@@ -904,18 +776,8 @@ it.each([
       'import { createClient } from "@supabase/supabase-js"; export const client = createClient("https://other.supabase.co", "key");',
     );
     const resolved = resolveBundleClientSdkFindings([
-      {
-        id: specifier,
-        endpoints: client.endpoints,
-        sdkClients: client.sdk_clients ?? [],
-        deferredCalls: client.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "caller.js",
-        endpoints: caller.endpoints,
-        sdkClients: caller.sdk_clients ?? [],
-        deferredCalls: caller.deferred_sdk_calls ?? [],
-      },
+      sdkUnit(specifier, client),
+      sdkUnit("caller.js", caller),
     ]);
     expect(resolved[1]?.endpoints).toEqual([]);
     expect(resolved[1]?.promotedCalls).toEqual([]);
@@ -940,12 +802,7 @@ const markerCandidateBundle = (
   return resolveBundleClientSdkFindings(
     sources.map(([id, source]) => {
       const facts = analyzeJavaScriptStaticSource(source!);
-      return {
-        id: id!,
-        endpoints: facts.endpoints,
-        sdkClients: facts.sdk_clients ?? [],
-        deferredCalls: facts.deferred_sdk_calls ?? [],
-      };
+      return sdkUnit(id!, facts);
     }),
   )[1]!;
 };
@@ -1018,12 +875,7 @@ it("requires explicit candidate metadata and keeps wildcard candidates ambiguous
         sdkClients: withoutCandidate,
         deferredCalls: exporter.deferred_sdk_calls ?? [],
       },
-      {
-        id: "src/caller.js",
-        endpoints: caller.endpoints,
-        sdkClients: caller.sdk_clients ?? [],
-        deferredCalls: caller.deferred_sdk_calls ?? [],
-      },
+      sdkUnit("src/caller.js", caller),
     ])[1]?.promotedCalls,
   ).toEqual([]);
   const barrel = analyzeJavaScriptStaticSource(
@@ -1031,24 +883,9 @@ it("requires explicit candidate metadata and keeps wildcard candidates ambiguous
   );
   expect(
     resolveBundleClientSdkFindings([
-      ...["src/one.js", "src/two.js"].map((id) => ({
-        id,
-        endpoints: exporter.endpoints,
-        sdkClients: exporter.sdk_clients ?? [],
-        deferredCalls: exporter.deferred_sdk_calls ?? [],
-      })),
-      {
-        id: "src/runtime.js",
-        endpoints: barrel.endpoints,
-        sdkClients: barrel.sdk_clients ?? [],
-        deferredCalls: barrel.deferred_sdk_calls ?? [],
-      },
-      {
-        id: "src/caller.js",
-        endpoints: caller.endpoints,
-        sdkClients: caller.sdk_clients ?? [],
-        deferredCalls: caller.deferred_sdk_calls ?? [],
-      },
+      ...["src/one.js", "src/two.js"].map((id) => sdkUnit(id, exporter)),
+      sdkUnit("src/runtime.js", barrel),
+      sdkUnit("src/caller.js", caller),
     ])[3]?.promotedCalls,
   ).toEqual([]);
 });
@@ -1102,15 +939,9 @@ it.each([
         'import * as sdk from "@supabase/supabase-js"; const db = sdk.createClient("https://other.supabase.co", "public-fixture-key"); db.rpc("factory_client");',
       ],
     ];
-    const units = sources.map(([id, source]) => {
-      const result = analyzeJavaScriptStaticSource(source!);
-      return {
-        id: id!,
-        endpoints: result.endpoints,
-        sdkClients: result.sdk_clients ?? [],
-        deferredCalls: result.deferred_sdk_calls ?? [],
-      };
-    });
+    const units = sources.map(([id, source]) =>
+      sdkUnit(id!, analyzeJavaScriptStaticSource(source!)),
+    );
     const resolved = resolveBundleClientSdkFindings(units);
     const namespace = resolved.find((unit) => unit.id === "consumer.js")!;
     expect([...namespace.endpoints, ...namespace.promotedCalls]).toEqual([]);
@@ -1458,24 +1289,9 @@ it.each([
         'export {db} from "./client.js";',
       );
       const resolved = resolveBundleClientSdkFindings([
-        {
-          id: "client.js",
-          endpoints: analyzed.endpoints,
-          sdkClients: analyzed.sdk_clients ?? [],
-          deferredCalls: analyzed.deferred_sdk_calls ?? [],
-        },
-        {
-          id: "barrel.js",
-          endpoints: barrel.endpoints,
-          sdkClients: barrel.sdk_clients ?? [],
-          deferredCalls: barrel.deferred_sdk_calls ?? [],
-        },
-        {
-          id: "consumer.js",
-          endpoints: consumer.endpoints,
-          sdkClients: consumer.sdk_clients ?? [],
-          deferredCalls: consumer.deferred_sdk_calls ?? [],
-        },
+        sdkUnit("client.js", analyzed),
+        sdkUnit("barrel.js", barrel),
+        sdkUnit("consumer.js", consumer),
       ]);
       expect(
         resolved.find((unit) => unit.id === "consumer.js")?.promotedCalls,
@@ -1512,12 +1328,7 @@ it("keeps legacy imported client paths unresolved when only their origin is know
       ],
       deferredCalls: [],
     },
-    {
-      id: "consumer.js",
-      endpoints: consumer.endpoints,
-      sdkClients: consumer.sdk_clients ?? [],
-      deferredCalls: consumer.deferred_sdk_calls ?? [],
-    },
+    sdkUnit("consumer.js", consumer),
   ]);
   const result = resolved.find((unit) => unit.id === "consumer.js");
   expect(

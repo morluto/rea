@@ -22,9 +22,8 @@ import { createManagedBinarySession } from "../../../src/composition/binary.js";
 import { startMcpTransport } from "../../../src/main/transport.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import { fileURLToPath } from "node:url";
 import {
   createSqliteDatabaseFixture,
   SQLITE_NATIVE_LIMITS_AVAILABLE,
@@ -56,20 +55,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const runtimeRoot = phaseGate();
     const provider = new SqliteDatabaseProvider(
       process.env,
-      (spawn) =>
-        spawnOwnedProviderProcess({
-          ...spawn,
-          arguments: spawn.arguments.map((argument, index) =>
-            index === 1
-              ? fileURLToPath(
-                  new URL(
-                    "../../../dist/sqlite/SqliteDatabaseWorker.js",
-                    import.meta.url,
-                  ),
-                )
-              : argument,
-          ),
-        }),
+      launchSqliteWorker,
       async () => {
         const root = await PrivateRuntimeRoot.create({
           parent: workspace.root,
@@ -131,20 +117,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     let removalAllowed = false;
     const provider = new SqliteDatabaseProvider(
       process.env,
-      (spawn) =>
-        spawnOwnedProviderProcess({
-          ...spawn,
-          arguments: spawn.arguments.map((argument, index) =>
-            index === 1
-              ? fileURLToPath(
-                  new URL(
-                    "../../../dist/sqlite/SqliteDatabaseWorker.js",
-                    import.meta.url,
-                  ),
-                )
-              : argument,
-          ),
-        }),
+      launchSqliteWorker,
       async () => {
         const root = await PrivateRuntimeRoot.create({
           parent: workspace.root,

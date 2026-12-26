@@ -7,6 +7,11 @@ import {
   peCertificateFixture,
   pkcs7SignedDataFixture,
 } from "../../../../src/native/pe/PeCertificates.fixture.js";
+import {
+  cmsMessage,
+  profilePlist,
+  unsupportedCmsType,
+} from "../../../fixtures/provisioningProfile.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { safetensorsFixture } from "../../../fixtures/model/model.js";
@@ -398,6 +403,29 @@ export default targetFailureReaders([
         name: "ips-truncated-body",
         kind: "malformed",
         bytes: () => appleIpsBytes({ truncateBody: true }),
+        identity: true,
+      },
+    ],
+  },
+  {
+    operation: "inspect_provisioning_profile",
+    cases: [
+      {
+        name: "provisioning-profile-truncated",
+        kind: "truncated",
+        bytes: () => cmsMessage(profilePlist()).subarray(0, 700),
+        facts: {
+          format: "provisioning-profile",
+          offset: 0,
+          available_bytes: 700,
+          required_bytes: cmsMessage(profilePlist()).length,
+        },
+        identity: true,
+      },
+      {
+        name: "provisioning-profile-other-cms-type",
+        kind: "malformed",
+        bytes: unsupportedCmsType,
         identity: true,
       },
     ],

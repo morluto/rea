@@ -10,6 +10,7 @@ export type AnalysisResultWithSources<Value, Failure = AnalysisError> = Result<
   Failure
 > & {
   readonly sourceEvidence?: readonly Evidence[];
+  readonly completedEvidence?: Evidence;
 };
 
 export const withEvidenceSources = <
@@ -24,7 +25,12 @@ export const retainAnalysisResultSources = <Value>(
   operation: string,
   recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
   result: AnalysisResultWithSources<Value>,
-  options: { readonly sourceOwner?: "caller" } = {},
+  options: {
+    readonly sourceOwner?: "caller";
+    readonly evidenceForAnalysis?:
+      | ((id: string) => Evidence | undefined)
+      | undefined;
+  } = {},
 ): Result<Value, AnalysisError> => {
   const sources = result.sourceEvidence ?? [];
   const retained =
@@ -43,9 +49,20 @@ export const retainAnalysisResultSources = <Value>(
           ),
         )
       : recordEvidenceSources(recordEvidence, sources);
-  if (retained.ok) return result;
+  const { completedEvidence } = result;
+  if (retained.ok) {
+    if (!result.ok && completedEvidence !== undefined)
+      result.error.retainPartialObservation(completedEvidence);
+    return result;
+  }
   if (result.ok) return retained;
   result.error.retainSecondaryFailure(retained.error);
+  if (completedEvidence !== undefined)
+    preserveCompletedSourceEvidence(
+      result.error,
+      completedEvidence,
+      options.evidenceForAnalysis,
+    );
   return result;
 };
 

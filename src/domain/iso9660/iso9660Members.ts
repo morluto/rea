@@ -2,13 +2,10 @@
  * ISO 9660 directory members: the records of one file or directory grouped,
  * their identifiers decoded, and the path segments inventory lists them by.
  */
-import { hasControlCharacter } from "../controlCharacter.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
-import { win32 } from "node:path";
 
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { unpairedSurrogateIndex } from "../../kernel/hasUnpairedSurrogate.js";
-import { logicalPathNfc } from "../artifactIdentity.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import {
   extentOf,
@@ -279,30 +276,3 @@ export const iso9660MemberIsHidden = (member: Iso9660Member): boolean =>
 
 export const iso9660MemberIsAssociated = (member: Iso9660Member): boolean =>
   (member.flags & FLAG_ASSOCIATED) !== 0;
-
-const unsafeSegment = (name: string): boolean =>
-  name.length === 0 ||
-  name === "." ||
-  name === ".." ||
-  name.includes("/") ||
-  name.includes("\\") ||
-  hasControlCharacter(name);
-
-export const iso9660PathSegment = (
-  name: string,
-  index: number,
-  used: Set<string>,
-  rootDirectory = false,
-): { readonly segment: string; readonly renamed: boolean } => {
-  const renamed =
-    unsafeSegment(name) || (rootDirectory && win32.isAbsolute(`${name}/`));
-  const base = renamed ? `entry-${String(index)}` : logicalPathNfc(name);
-  let unique = used.has(base) ? `${base}-${String(index)}` : base;
-  let extra = 2;
-  while (used.has(unique)) {
-    unique = `${base}-${String(index)}-${String(extra)}`;
-    extra += 1;
-  }
-  used.add(unique);
-  return { segment: unique, renamed };
-};

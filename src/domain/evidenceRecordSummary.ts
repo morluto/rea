@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { selectViewRows } from "./analysisView/selectViewRows.js";
+import { selectViewRowsSteps } from "./analysisView/selectViewRows.js";
 import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
@@ -202,10 +202,15 @@ interface EvidenceRecordPage {
 export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
+  captureEvidenceMembership(): EvidenceMembershipSnapshot;
   ownsEvidenceMembership?(records: readonly Evidence[]): boolean;
   investigationStatistics(): InvestigationStatistics;
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
+
+export type EvidenceMembershipSnapshot = () =>
+  | { has(id: string): boolean }
+  | Iterable<string>;
 
 type EvidenceRecordSource =
   | EvidenceInspectionRecords
@@ -320,11 +325,65 @@ const summaryRow = (
   native_dossier: nativeSummary(evidence, native),
 });
 
+export const EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL = 256;
+
+const inspectionCheckpoint = (cooperative: boolean) => {
+  let remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+  return () => {
+    if (!cooperative || --remaining > 0) return false;
+    remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;
+    return true;
+  };
+};
+
+const directLinkMembership = (
+  source: EvidenceRecordSource | undefined,
+  hasEvidence: (id: string) => boolean,
+  checkpoint: () => boolean,
+) => {
+  let membership =
+    source !== undefined && "evidenceForAnalysis" in source
+      ? source.captureEvidenceMembership()
+      : undefined;
+  let retained: { has(id: string): boolean } | undefined;
+  function* pause(): Generator<void> {
+    yield;
+    if (membership === undefined) return;
+    const snapshot = membership();
+    if ("has" in snapshot) {
+      retained = snapshot;
+      return;
+    }
+    const retainedIds = new Set<string>();
+    for (const id of snapshot) {
+      retainedIds.add(id);
+      if (checkpoint()) yield;
+    }
+    retained = retainedIds;
+    membership = undefined;
+  }
+  return {
+    pause,
+    hasEvidence: (id: string) => retained?.has(id) ?? hasEvidence(id),
+  };
+};
+
 export const summarizeEvidenceBundle = (
+  source: EvidenceRecordSource,
+  filters?: EvidenceRecordFilters,
+  options?: EvidenceRecordPage,
+): EvidenceBundleSummary => {
+  const step = summarizeEvidenceBundleSteps(source, filters, options).next();
+  if (!step.done) throw new Error("Synchronous Evidence summary yielded");
+  return step.value;
+};
+
+export function* summarizeEvidenceBundleSteps(
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   options: EvidenceRecordPage = {},
-): EvidenceBundleSummary => {
+  cooperative = false,
+): Generator<void, EvidenceBundleSummary> {
   const paged = options.offset !== undefined || options.limit !== undefined;
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
@@ -363,12 +422,20 @@ export const summarizeEvidenceBundle = (
     for (const evidence of bundle.records.slice(offset, offset + limit))
       records.push(summaryRow(evidence));
   } else {
+    const checkpoint = inspectionCheckpoint(cooperative);
+    const { hasEvidence, pause } = directLinkMembership(
+      cooperative ? source : undefined,
+      bundle.hasEvidence,
+      checkpoint,
+    );
     for (const evidence of bundle.records) {
+      if (checkpoint()) yield* pause();
       const native = matchEvidence(evidence, filters);
       if (native === false) continue;
       for (const link of distinctSummaryLinks(evidence.evidence_links)) {
+        if (checkpoint()) yield* pause();
         directLinks += 1;
-        if (!bundle.hasEvidence(link)) missingDirectLinks += 1;
+        if (!hasEvidence(link)) missingDirectLinks += 1;
       }
       const selected =
         !paged || (matchingRecords >= offset && records.length < limit);
@@ -398,7 +465,7 @@ export const summarizeEvidenceBundle = (
         }
       : {}),
   };
-};
+}
 
 export const EVIDENCE_RECORD_SELECTION_LIMIT = 8;
 
@@ -429,9 +496,21 @@ export type EvidenceRecordSelection = z.infer<
 
 export const selectEvidenceRecords = (
   source: EvidenceRecordSource,
+  filters?: EvidenceRecordFilters,
+  page?: EvidenceRecordPage,
+): EvidenceRecordSelection => {
+  const step = selectEvidenceRecordSteps(source, filters, page).next();
+  if (!step.done)
+    throw new Error("Synchronous Evidence record selection yielded");
+  return step.value;
+};
+
+export function* selectEvidenceRecordSteps(
+  source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   page: EvidenceRecordPage = {},
-): EvidenceRecordSelection => {
+  cooperative = false,
+): Generator<void, EvidenceRecordSelection> {
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
@@ -443,17 +522,42 @@ export const selectEvidenceRecords = (
     offset >= 0 &&
     Number.isSafeInteger(limit) &&
     limit >= 0;
-  const { rows: records, total: matching } = selectViewRows(
+  const steps = selectViewRowsSteps(
     bundle.records,
     { offset, limit },
     unfiltered
       ? undefined
       : (evidence) => matchEvidence(evidence, filters) !== false,
     (evidence) => evidence,
+    undefined,
+    cooperative ? EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL : undefined,
   );
-  const missing = records.flatMap(({ evidence_links: links }) =>
-    links.filter((link) => !bundle.hasEvidence(link)),
+  let selection = steps.next();
+  const membership =
+    selection.done || !("evidenceForAnalysis" in source)
+      ? undefined
+      : source.captureEvidenceMembership();
+  while (!selection.done) {
+    yield;
+    selection = steps.next();
+  }
+  const { rows: records, total: matching } = selection.value;
+  const missing = new Set(
+    records.flatMap(({ evidence_links }) => evidence_links),
   );
+  const retained = missing.size > 0 ? membership?.() : undefined;
+  if (retained === undefined) {
+    for (const id of missing) if (bundle.hasEvidence(id)) missing.delete(id);
+  } else if ("has" in retained) {
+    for (const id of missing) if (retained.has(id)) missing.delete(id);
+  } else {
+    const checkpoint = inspectionCheckpoint(cooperative);
+    for (const id of retained) {
+      missing.delete(id);
+      if (missing.size === 0) break;
+      if (checkpoint()) yield;
+    }
+  }
   return {
     kind: "evidence-record-selection",
     filters: selected,
@@ -463,10 +567,10 @@ export const selectEvidenceRecords = (
     limit,
     next_offset: nextOffset(offset + records.length, matching),
     records,
-    missing_evidence_links: uniqueSorted(missing),
+    missing_evidence_links: uniqueSorted([...missing]),
     limitations: [...EVIDENCE_RECORD_SELECTION_LIMITATIONS],
   };
-};
+}
 
 export const evidenceLinkTraversalSchema = z.enum([
   "direct",
@@ -560,41 +664,22 @@ type EvidenceLinkOptions = EvidenceRecordPage & {
   readonly linkedEvidenceId?: string | undefined;
 };
 
-const EVIDENCE_LINK_CHECKPOINT_INTERVAL = 256;
-
-export function* inspectEvidenceLinkSteps(
+const retainedLinkClosure = (
   source: EvidenceRecordSource,
-  filters: EvidenceRecordFilters = {},
-  options: EvidenceLinkOptions = {},
-  cooperative = false,
-): Generator<void, EvidenceLinkInspection> {
-  const traversal = options.traversal ?? "direct";
-  const linkedEvidenceId = options.linkedEvidenceId;
-  const linkStatus =
-    options.linkStatus ?? (linkedEvidenceId === undefined ? "missing" : "all");
-  // optional-fact-default: a request default for paging, not an observed fact.
-  const offset = options.offset ?? 0;
-  const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const evidenceId = filters.evidence_id;
-  const pointLookup =
-    evidenceId !== undefined && "evidenceForAnalysis" in source
-      ? source
-      : undefined;
-  const bundle = linkSource(source, evidenceId);
+  bundle: ReturnType<typeof linkSource>,
+  checkpoint: () => boolean,
+) => {
   let snapshot:
     | {
         readonly records: readonly Evidence[];
         readonly byId: ReadonlyMap<string, Evidence>;
       }
     | undefined;
-  let remaining = EVIDENCE_LINK_CHECKPOINT_INTERVAL;
-  const checkpoint = () => cooperative && --remaining === 0;
   const getEvidence = (id: string) =>
     snapshot === undefined ? bundle.getEvidence(id) : snapshot.byId.get(id);
   const hasEvidence = (id: string) =>
     snapshot === undefined ? bundle.hasEvidence(id) : snapshot.byId.has(id);
   function* pause(): Generator<void> {
-    remaining = EVIDENCE_LINK_CHECKPOINT_INTERVAL;
     if (snapshot !== undefined || !("evidenceForAnalysis" in source)) {
       yield;
       return;
@@ -604,10 +689,7 @@ export function* inspectEvidenceLinkSteps(
     const byId = new Map<string, Evidence>();
     for (const record of records) {
       byId.set(record.evidence_id, record);
-      if (checkpoint()) {
-        remaining = EVIDENCE_LINK_CHECKPOINT_INTERVAL;
-        yield;
-      }
+      if (checkpoint()) yield;
     }
     snapshot = { records, byId };
   }
@@ -631,43 +713,101 @@ export function* inspectEvidenceLinkSteps(
       }
     }
   }
+  return {
+    pause,
+    hasEvidence,
+    getEvidence,
+    followRetainedLinks,
+    records: () => snapshot?.records,
+  };
+};
+
+const evidenceLinkScan = (
+  source: EvidenceRecordSource,
+  filters: EvidenceRecordFilters,
+  traversal: EvidenceLinkInspection["traversal"],
+  cooperative: boolean,
+) => {
+  const evidenceId = filters.evidence_id;
+  const pointLookup =
+    evidenceId !== undefined && "evidenceForAnalysis" in source
+      ? source
+      : undefined;
+  const bundle = linkSource(source, evidenceId);
+  const checkpoint = inspectionCheckpoint(cooperative);
+  const closure =
+    traversal === "retained-closure"
+      ? retainedLinkClosure(source, bundle, checkpoint)
+      : undefined;
+  const { hasEvidence, pause } =
+    closure ??
+    directLinkMembership(
+      cooperative ? source : undefined,
+      bundle.hasEvidence,
+      checkpoint,
+    );
   const allRoots =
-    traversal === "retained-closure" &&
-    Object.keys(selectedFilters(filters)).length === 0;
-  const examined =
-    traversal === "direct" && bundle.uniqueRecords()
-      ? undefined
-      : new Set<string>();
-  const linkedRecords: Evidence[] = [];
-  let matching = 0;
-  if (examined !== undefined) {
+    closure !== undefined && Object.keys(selectedFilters(filters)).length === 0;
+  function* selectRecords() {
+    if (closure === undefined && bundle.uniqueRecords())
+      return { ordered: bundle.records, examined: undefined, matching: 0 };
+    const examined = new Set<string>();
     const pending: Evidence[] = [];
     for (const evidence of bundle.records) {
       if (checkpoint()) yield* pause();
       if (matchEvidence(evidence, filters) === false) continue;
       examined.add(evidence.evidence_id);
-      if (traversal === "retained-closure" && !allRoots) pending.push(evidence);
+      if (closure !== undefined && !allRoots) pending.push(evidence);
     }
-    matching = examined.size;
-    if (pending.length > 0)
-      yield* followRetainedLinks(
+    const matching = examined.size;
+    const reached: Evidence[] = [];
+    if (closure !== undefined && pending.length > 0)
+      yield* closure.followRetainedLinks(
         pending,
         examined,
-        pointLookup === undefined ? undefined : linkedRecords,
+        pointLookup === undefined ? undefined : reached,
       );
+    const ordered =
+      pointLookup === undefined || reached.length === 0
+        ? bundle.records
+        : examined.size * 2 >= bundle.total
+          ? (closure?.records() ??
+            pointLookup.evidenceInspectionRecords().records)
+          : sortByStringKey([...bundle.records, ...reached], "evidence_id");
+    return { ordered, examined, matching };
   }
+  return {
+    total: bundle.total,
+    checkpoint,
+    pause,
+    hasEvidence,
+    selectRecords,
+    unfilteredClosure: allRoots ? closure : undefined,
+  };
+};
+
+export function* inspectEvidenceLinkSteps(
+  source: EvidenceRecordSource,
+  filters: EvidenceRecordFilters = {},
+  options: EvidenceLinkOptions = {},
+  cooperative = false,
+): Generator<void, EvidenceLinkInspection> {
+  const traversal = options.traversal ?? "direct";
+  const linkedEvidenceId = options.linkedEvidenceId;
+  const linkStatus =
+    options.linkStatus ?? (linkedEvidenceId === undefined ? "missing" : "all");
+  // optional-fact-default: a request default for paging, not an observed fact.
+  const offset = options.offset ?? 0;
+  const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
+  const scan = evidenceLinkScan(source, filters, traversal, cooperative);
+  const { checkpoint, pause, hasEvidence, unfilteredClosure } = scan;
+  const selectedRecords = yield* scan.selectRecords();
+  const { examined, ordered } = selectedRecords;
+  let matching = selectedRecords.matching;
   const rows: EvidenceLinkInspection["rows"] = [];
   const counts = { total: 0, retained: 0, missing: 0 };
   let hasMissingLink = false;
   let matchingLinks = 0;
-  const ordered =
-    examined === undefined ||
-    pointLookup === undefined ||
-    linkedRecords.length === 0
-      ? bundle.records
-      : examined.size * 2 >= bundle.total
-        ? (snapshot?.records ?? pointLookup.evidenceInspectionRecords().records)
-        : sortByStringKey([...bundle.records, ...linkedRecords], "evidence_id");
   for (const evidence of ordered) {
     if (checkpoint()) yield* pause();
     const id = evidence.evidence_id;
@@ -678,11 +818,15 @@ export function* inspectEvidenceLinkSteps(
     const links = evidence.evidence_links;
     for (const link of links.length < 2 ? links : uniqueSorted(links)) {
       if (checkpoint()) yield* pause();
-      if (allRoots && examined !== undefined && !examined.has(link)) {
-        const linked = getEvidence(link);
+      if (
+        unfilteredClosure !== undefined &&
+        examined !== undefined &&
+        !examined.has(link)
+      ) {
+        const linked = unfilteredClosure.getEvidence(link);
         if (linked !== undefined) {
           examined.add(link);
-          yield* followRetainedLinks([linked], examined);
+          yield* unfilteredClosure.followRetainedLinks([linked], examined);
         }
       }
       const selected =
@@ -707,7 +851,7 @@ export function* inspectEvidenceLinkSteps(
       ? {}
       : { linked_evidence_id: linkedEvidenceId }),
     link_status: linkStatus,
-    total_retained_records: bundle.total,
+    total_retained_records: scan.total,
     matching_records: matching,
     examined_records: examined?.size ?? matching,
     links: counts,

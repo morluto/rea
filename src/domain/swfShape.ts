@@ -124,7 +124,7 @@ interface Edge {
   readonly control: string | undefined;
 }
 
-interface Paint {
+export interface Paint {
   readonly attrs: string;
   readonly define?: (add: Append) => void;
   readonly noClose?: boolean;
@@ -132,6 +132,56 @@ interface Paint {
 }
 
 type Append = (chunk: string) => void;
+
+export class ShapeGradient {
+  readonly #matrix: string;
+  readonly #stops: { ratio: number; color: string }[] = [];
+
+  constructor(
+    input: ShapeReader,
+    readonly id: string,
+    readonly kind: number,
+  ) {
+    this.#matrix = input.matrix();
+  }
+
+  readStop(input: ShapeReader) {
+    const ratio = input.bits(8);
+    if (ratio < (this.#stops.at(-1)?.ratio ?? -1))
+      throw new ShapeStop("malformed");
+    this.#stops.push({ ratio, color: input.color("stop") });
+  }
+
+  paint(
+    attribute: "fill" | "stroke",
+    spread = "pad",
+    interpolation = "sRGB",
+    focal = 0,
+  ): Paint {
+    const { id } = this;
+    return {
+      attrs: `${attribute}="url(#${id})"`,
+      edges: [],
+      define: (add) => this.#write(add, spread, interpolation, focal),
+    };
+  }
+
+  #write(add: Append, spread: string, interpolation: string, focal: number) {
+    const { id, kind } = this;
+    const matrix = this.#matrix;
+    const tag = kind === 0x10 ? "linearGradient" : "radialGradient";
+    const geometry =
+      kind === 0x10
+        ? 'x1="-16384" y1="0" x2="16384" y2="0"'
+        : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
+    add(
+      `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
+    );
+    for (const stop of this.#stops)
+      add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
+    add(`  </${tag}></defs>\n`);
+  }
+}
 
 const paintStyle = (
   input: ShapeReader,
@@ -144,7 +194,7 @@ const paintStyle = (
   const id = attribute + String(index + 1);
   if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
     throw new ShapeStop("unsupported");
-  const matrix = input.matrix();
+  const gradient = new ShapeGradient(input, id, kind);
   const spread = ["pad", "reflect", "repeat"][input.bits(2)];
   const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
   const count = input.bits(4);
@@ -160,32 +210,10 @@ const paintStyle = (
   )
     throw new ShapeStop("malformed");
   reserve(work, count);
-  let previous = -1;
-  const stops = Array.from({ length: count }, () => {
-    const ratio = input.bits(8);
-    if (ratio < previous) throw new ShapeStop("malformed");
-    previous = ratio;
-    return { ratio, color: input.color("stop") };
-  });
+  for (let i = 0; i < count; i++) gradient.readStop(input);
   const focal = kind === 0x13 ? input.short(true) : 0;
   if (Math.abs(focal) > 256) throw new ShapeStop("malformed");
-  const tag = kind === 0x10 ? "linearGradient" : "radialGradient";
-  const geometry =
-    kind === 0x10
-      ? 'x1="-16384" y1="0" x2="16384" y2="0"'
-      : `cx="0" cy="0" r="16384" fx="${focal * 64}" fy="0"`;
-  return {
-    attrs: `${attribute}="url(#${id})"`,
-    edges: [],
-    define(add) {
-      add(
-        `  <defs><${tag} id="${id}" gradientUnits="userSpaceOnUse" ${geometry} gradientTransform="${matrix}" spreadMethod="${spread}" color-interpolation="${interpolation}">\n`,
-      );
-      for (const stop of stops)
-        add(`    <stop offset="${stop.ratio / 255}" ${stop.color}/>\n`);
-      add(`  </${tag}></defs>\n`);
-    },
-  };
+  return gradient.paint(attribute, spread, interpolation, focal);
 };
 
 const strokeStyle = (

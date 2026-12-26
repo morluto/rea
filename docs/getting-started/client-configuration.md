@@ -166,8 +166,11 @@ npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
 Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
-or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
-choice in a terminal. Interactive setup offers this choice automatically
+or `firmware` for the task at hand. To reopen a saved Evidence bundle and
+read selected pages of results, use `--tool-pack evidence`.
+
+Use `--tool-pack choose` for a guided choice in a terminal.
+Interactive setup offers this choice automatically
 when you select only Cline clients and have no explicit family or catalog
 setting. Press Enter to keep your settings. A new setup starts with all tools.
 

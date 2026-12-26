@@ -352,11 +352,7 @@ const inspectBuildHar = async (
     "inspect_web_network_capture",
     signal,
   );
-  if (!inspected.ok)
-    return err({
-      error: WORKFLOW_FAILURE,
-      ...inspected.error,
-    });
+  if (!inspected.ok) return inspected;
   return environmentExportEvidenceFile(
     "evidence",
     capturePath,

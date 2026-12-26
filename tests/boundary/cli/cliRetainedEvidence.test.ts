@@ -260,7 +260,8 @@ it.each([
       rerun: { complete: ["--detail", "complete"] },
     });
     expect(first.evidence_bundle).toBeUndefined();
-    expect((await run()).delivery.evidence_id).toBe(first.delivery.evidence_id);
+    expect((await run()).delivery.retained).toBe("not-retained");
+    expect(await readdir(root)).toEqual(before);
   },
 );
 

@@ -75,6 +75,10 @@ import {
   evidenceEffects,
   toolEffects,
 } from "../toolEffects.js";
+import {
+  inspectProvisioningProfileInputSchema,
+  provisioningProfileReportSchema,
+} from "../../domain/apple/provisioningProfile.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import {
   inspectPeResourcesInputSchema,
@@ -297,7 +301,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
     kind: "native-provider",
     description:
-      "Look up recorded public symbols or source lines in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default) or lines, filter by exact hexadecimal segment:offset with address, and optionally filter publics by exact case-sensitive symbol. Pages retain aliases and first row provenance from both public tables. Malformed rows give partial coverage. When the requested collection has no table, page.table_present is false. The recorded coordinate and source text are MAP evidence. Executable association and conversion to file offsets, RVAs or runtime addresses require separate evidence.",
+      "Inspect recorded public symbols, source lines, or detailed segments in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default), lines, or segments. Filter by exact hexadecimal segment:offset with address, or by exact case-sensitive symbol in publics. Public pages retain aliases and provenance from both tables. Segment rows retain the recorded start, hexadecimal length, class, name, group, module and attributes. Malformed rows give partial coverage. If the selected table is absent, page.table_present is false. Executable association and address conversion require separate evidence.",
     inputSchema: inspectDelphiMapInputSchema,
     outputSchema: evidenceResultOf(delphiMapSchema),
     examples: [
@@ -423,6 +427,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
         input: {
           path: "/artifacts/app.ips",
           join_path: "/artifacts/App.app/Contents/MacOS/App",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_provisioning_profile",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_provisioning_profile", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an Apple provisioning profile (.mobileprovision, .provisionprofile) on any OS: signer, expiry, devices, developer certificates, entitlement allowlist, likely distribution, and whether its property list matches DER-Encoded-Profile. Select an app bundle directory or IPA to also compare the entitlements in the executable's signature with the allowlist; a bundle without a profile returns profile null. For an IPA with extensions, bundle_path selects another bundle. Certificates and signatures are reported, not verified. No target execution or Xcode required.",
+    inputSchema: inspectProvisioningProfileInputSchema,
+    outputSchema: evidenceResultOf(provisioningProfileReportSchema),
+    examples: [
+      {
+        title: "Compare an app's entitlements with its profile",
+        input: { path: "/artifacts/App.app" },
+      },
+      {
+        title: "Decode an extension's profile in an IPA",
+        input: {
+          path: "/artifacts/App.ipa",
+          bundle_path: "Payload/App.app/PlugIns/Widget.appex",
         },
       },
     ],
@@ -783,7 +811,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), ARM M-profile vector tables with a load base checked against the program's own function pointers, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
     inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
     outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
     examples: [

@@ -234,7 +234,7 @@ describe("CLI JSON input", () => {
     expect(await parseCliJsonInput(missing, "test-input")).toMatchObject({
       ok: false,
       kind: "input-failure",
-      error: { input: { input_path: missing, input_reason: "read-failed" } },
+      error: { source: { path: missing, reason: "read-failed" } },
     });
   });
 

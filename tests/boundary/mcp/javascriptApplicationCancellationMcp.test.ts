@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
+import * as applicationEvidence from "../../../src/application/javascript/JavaScriptApplicationEvidence.js";
 import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
 import {
   ArtifactResourceScope,
@@ -21,14 +22,18 @@ import {
 } from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import * as applicationAnalysis from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import * as sourceMapPaths from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import {
@@ -152,15 +157,10 @@ const partialStatisticsSchema = z.object({
 });
 
 const partialStatistics = (test: Fixture, result: CallToolResult) => {
-  const { error } = parseMcpToolError(result);
-  const reference = z
-    .object({
-      partial_observation: z.object({
-        kind: z.literal("retained-evidence"),
-        evidence_id: z.string(),
-      }),
-    })
-    .parse(error.details).partial_observation;
+  const error = parseCancelledMcpDelivery(result);
+  const reference = retainedEvidenceDetailsSchema.parse(
+    error.details,
+  ).partial_observation;
   const evidence = test.session.evidenceById(reference.evidence_id);
   expect(evidence?.operation).toBe(TOOL);
   return {
@@ -262,7 +262,6 @@ const cancelOneFileAt = async (
     await cancelHeld({ test, controller, observed, call, reason, boundary });
     expect(await test.completion()).toBe("error");
     const partial = partialStatistics(test, await test.delivered());
-    expect(partial.error.code).toBe("cancelled");
     await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     return { test, progress: [...observed.progress], ...partial };
@@ -294,7 +293,6 @@ it("cancels one large source at its first worker boundary through the SDK and se
     const result = await test.delivered();
     const { error, evidenceId, statistics } = partialStatistics(test, result);
     expect(error).toMatchObject({
-      code: "cancelled",
       category: "cancelled",
       retryable: true,
       details: { operation: TOOL, cleanup: "complete" },
@@ -425,11 +423,10 @@ it("stops source-map declaration projection on cancellation", async () => {
       "cancelled source-map projection settlement",
     );
     expect(resolutions).toBe(1);
-    const { error, evidenceId, statistics } = partialStatistics(
+    const { evidenceId, statistics } = partialStatistics(
       test,
       await test.delivered(),
     );
-    expect(error.code).toBe("cancelled");
     expect(statistics.parsed_javascript_files).toBe(1);
     expect(observed.replies).toEqual([]);
     expect(test.roots).toHaveLength(1);
@@ -490,9 +487,7 @@ it("reports cancellation during ASAR reader close before classifying an empty so
       message: expect.stringContaining(reason.message),
     });
     await observed.settled(SERVER_SIDE, "source reader close settlement");
-    expect(parseMcpToolError(await test.delivered()).error.code).toBe(
-      "cancelled",
-    );
+    parseCancelledMcpDelivery(await test.delivered());
     expect(closes).toBe(1);
     expect(test.roots).toEqual([]);
     expect(observed.replies).toEqual([]);
@@ -589,9 +584,7 @@ it("cancels after preload analyzer cleanup without acquiring the main analyzer",
       message: expect.stringContaining(reason.message),
     });
     await observed.settled(SERVER_SIDE, "preload cleanup settlement");
-    expect(parseMcpToolError(await test.delivered()).error.code).toBe(
-      "cancelled",
-    );
+    parseCancelledMcpDelivery(await test.delivered());
     expect(releases).toEqual([
       { resource: "JavaScript preload discovery", outcome: "released" },
     ]);
@@ -654,8 +647,7 @@ it("cancels between files of a multi-file application, keeping the parsed files"
     reached.release();
     expect(await test.completion()).toBe("error");
     const result = await test.delivered();
-    const { error, evidenceId, statistics } = partialStatistics(test, result);
-    expect(error.code).toBe("cancelled");
+    const { evidenceId, statistics } = partialStatistics(test, result);
     expect(statistics.relevant_files).toBe(files);
     expect(started).toBe(cancelledFile);
     expect(statistics.parsed_javascript_files).toBe(cancelledFile - 1);
@@ -722,11 +714,10 @@ it.each(["parsing", "traversal"] as const)(
       );
       expect(processed).toBeGreaterThan(0);
       expect(await test.completion()).toBe("error");
-      const { error, evidenceId, statistics } = partialStatistics(
+      const { evidenceId, statistics } = partialStatistics(
         test,
         await test.delivered(),
       );
-      expect(error.code).toBe("cancelled");
       expect(statistics).toEqual({
         relevant_files: 2,
         parsed_javascript_files: 1,
@@ -738,9 +729,10 @@ it.each(["parsing", "traversal"] as const)(
       );
       expect(processed).toBeLessThan(paragraphs);
       const evidence = test.session.evidenceById(evidenceId);
-      const { graph } = javascriptApplicationAnalysisResultSchema.parse(
-        evidence?.normalized_result,
-      );
+      const { graph } =
+        applicationAnalysis.javascriptApplicationAnalysisResultSchema.parse(
+          evidence?.normalized_result,
+        );
       expect(
         graph.edges.map(({ properties }) => properties.script_path),
       ).not.toContain("app.js");
@@ -782,6 +774,70 @@ it.each([
   },
 );
 
+it("stops cache admission on cancellation and retains the sealed application Evidence", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel during sealed application cache admission");
+  const seal = vi.spyOn(
+    applicationEvidence,
+    "createOwnedJavaScriptApplicationEvidenceCooperatively",
+  );
+  const admit =
+    applicationAnalysis.admitSealedOwnedJavaScriptApplicationResultSteps;
+  let candidate:
+    | applicationAnalysis.JavaScriptApplicationAnalysisResult
+    | undefined;
+  let resumed = false;
+  const registration = vi
+    .spyOn(
+      applicationAnalysis,
+      "admitSealedOwnedJavaScriptApplicationResultSteps",
+    )
+    .mockImplementationOnce(function* (result) {
+      candidate = result;
+      setImmediate(() => controller.abort(reason));
+      vi.spyOn(performance, "now").mockReturnValueOnce(performance.now() + 100);
+      yield;
+      resumed = true;
+      return yield* admit(result);
+    });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(
+      SERVER_SIDE,
+      "cache admission cancellation delivery",
+    );
+    expect(await test.completion()).toBe("error");
+    const { evidenceId, statistics } = partialStatistics(
+      test,
+      await test.delivered(),
+    );
+    await observed.settled(
+      SERVER_SIDE,
+      "cache admission cancellation settlement",
+    );
+    expect(resumed).toBe(false);
+    expect(registration).toHaveBeenCalledTimes(1);
+    expect(seal).toHaveBeenCalledTimes(1);
+    expect(candidate).toBeDefined();
+    expect(
+      test.session.evidenceById(evidenceId)?.normalized_result,
+    ).toStrictEqual(candidate);
+    expect(statistics.parsed_javascript_files).toBe(1);
+    expect(observed.replies).toEqual([]);
+    await expectRetainedAndServing(test, evidenceId);
+    expect(registration).toHaveBeenCalledTimes(2);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
 it("keeps finished Evidence without preparing a success after cancellation reaches delivery", async () => {
   const test = await fixture();
   const root = await oneFileApplication();
@@ -810,8 +866,7 @@ it("keeps finished Evidence without preparing a success after cancellation reach
     expect(prepared).toHaveLength(1);
     const [result] = prepared;
     if (result === undefined) throw new Error("Expected an Evidence result");
-    expect(result.isError).toBe(true);
-    expect(parseMcpToolError(result).error.code).toBe("cancelled");
+    parseCancelledMcpDelivery(result);
     expect(observed.replies).toEqual([]);
     expect(test.statuses).toEqual(["ok"]);
     const records = test.session.exportEvidenceBundle().records;

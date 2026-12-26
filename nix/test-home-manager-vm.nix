@@ -22,17 +22,21 @@ let
     enable = true;
     package = nextRea;
   };
-  saveCommand = ''
+  client = ''
     setup() {
       env -i HOME="$HOME" PATH=/no-ambient-tools "$cli" setup --client claude_code --skill=false --yes --json
     }
-    setup > setup.json
-    jq -e '.status == "ready"' setup.json
-    jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
-    cp .claude.json before.json
-    mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
+    saveCommand() {
+      test ! -e "$HOME/.claude.json"
+      setup > setup.json
+      jq -e '.status == "ready"' setup.json
+      jq -e --arg cli "$cli" '.mcpServers.rea | .command == $cli and .args == ["mcp"]' .claude.json
+      cp .claude.json before.json
+    }
   '';
   checkCommand = ''
+    cmp before.json .claude.json
+    mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
     env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
       "''${command[@]}" doctor --json > mcp.json || {
       status=$?
@@ -58,8 +62,8 @@ let
     ${enabled}/activate
     test "$cli" -ef ${selected}/bin/rea
     test "$HOME/.nix-profile/bin/rea-agents" -ef ${selected}/bin/rea-agents
-    test ! -e "$HOME/.claude.json"
-    ${saveCommand}
+    ${client}
+    saveCommand
 
     ${disabled}/activate
     test ! -e "$cli"
@@ -71,7 +75,6 @@ let
       test "$cli" -ef "$2/bin/rea"
       test "$HOME/.nix-profile/bin/rea-agents" -ef "$2/bin/rea-agents"
       test "$(head -n 1 "$cli")" = "#!$3/bin/node"
-      cmp before.json .claude.json
       ${checkCommand}
     }
     switchAndCheck ${enabled} ${selected} ${nodejs}
@@ -81,22 +84,34 @@ let
   integrated = pkgs.writeShellScript "rea-home-user-packages" ''
     set -euo pipefail
     test "$(id -u)" != 0
-    test ! -e "$HOME/.claude.json"
-    test ! -e /run/current-system/sw/bin/rea
     cli=/etc/profiles/per-user/managed/bin/rea
     test "$(command -v rea)" = "$cli"
-    test "$cli" -ef ${selected}/bin/rea
-    test "$(command -v rea-agents)" -ef ${selected}/bin/rea-agents
-    ${saveCommand}
+    test "$cli" -ef "$1/bin/rea"
+    test "$(command -v rea-agents)" -ef "$1/bin/rea-agents"
+    test "$(head -n 1 "$cli")" = "#!$2/bin/node"
+    if test "$3" = mixed; then
+      test /run/current-system/sw/bin/rea -ef ${selected}/bin/rea
+    else
+      test ! -e /run/current-system/sw/bin/rea
+    fi
+    ${client}
+    if test "$3" = initial; then saveCommand; fi
     ${checkCommand}
   '';
 in
 pkgs.testers.runNixOSTest {
   name = "rea-home-manager";
   requiredFeatures.kvm = false;
-  globalTimeout = 1800;
+  globalTimeout = 3000;
   nodes.machine = {
-    imports = [ "${source}/nixos" ];
+    imports = [
+      "${source}/nixos"
+      rea.nixosModules.default
+    ];
+    specialisation.mixed.configuration = {
+      programs.rea.enable = true;
+      home-manager.users.managed.programs.rea.package = nextRea;
+    };
     users.users.tester.isNormalUser = true;
     users.users.managed.isNormalUser = true;
     home-manager = {
@@ -128,8 +143,16 @@ pkgs.testers.runNixOSTest {
     from datetime import timedelta
 
     machine.wait_for_unit("multi-user.target")
-    machine.wait_for_unit("home-manager-managed.service")
-    machine.succeed("su - managed -c ${integrated}", timeout=timedelta(minutes=10))
+    for phase, system, package, node in [
+        ("initial", None, "${selected}", "${nodejs}"),
+        ("mixed", "/run/booted-system/specialisation/mixed", "${nextRea}", "${nextNode}"),
+        ("restored", "/run/booted-system", "${selected}", "${nodejs}"),
+    ]:
+        if system is not None:
+            machine.succeed(f"{system}/bin/switch-to-configuration test", timeout=timedelta(minutes=5))
+        machine.wait_for_unit("home-manager-managed.service")
+        command = f"${integrated} {package} {node} {phase}"
+        machine.succeed(f"su - managed -c '{command}'", timeout=timedelta(minutes=10))
     machine.succeed("su - tester -c ${activate}", timeout=timedelta(minutes=20))
     machine.succeed("test ! -e /root/.claude.json")
   '';
