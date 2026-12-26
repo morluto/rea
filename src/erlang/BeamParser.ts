@@ -15,6 +15,7 @@ import type {
   ErlangBeam,
   InspectErlangBeamInput,
 } from "../domain/erlang/beam.js";
+import { openBeamForm } from "./BeamCompression.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
@@ -49,7 +50,7 @@ const requireRange = (
   if (!isSafeByteRange(offset, length) || offset > boundary - length)
     failTruncated(
       detail ??
-        `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
+        `BEAM range ${String(offset)} + ${String(length)} leaves the module.`,
       {
         offset,
         field,
@@ -270,10 +271,15 @@ const beamLimitations = (
 };
 
 export const parseErlangBeamFromHandle = async (
-  handle: StableArtifactHandle,
+  stored: StableArtifactHandle,
   artifact: ErlangBeam["artifact"],
   input: InspectErlangBeamInput,
 ): Promise<ErlangBeam> => {
+  const {
+    handle,
+    decompressed,
+    limitations: storageLimitations,
+  } = await openBeamForm(stored, input);
   const { formSize, formEnd, chunks, payloads, paddingLimitations } =
     await readBeamLayout(handle, input);
   const utf8AtomChunk = payloads.get("AtU8");
@@ -345,14 +351,13 @@ export const parseErlangBeamFromHandle = async (
     ["ImpT", importTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
   ] as const;
-  const unexamined = beamLimitations(
-    paddingLimitations,
-    formEnd,
-    trailingBytes,
-    tableTails,
-  );
+  const unexamined = [
+    ...storageLimitations,
+    ...beamLimitations(paddingLimitations, formEnd, trailingBytes, tableTails),
+  ];
   return {
     artifact,
+    ...(decompressed === undefined ? {} : { decompressed }),
     form: { location: { offset: 0, bytes: formEnd }, size: formSize },
     chunks,
     atoms,
