@@ -167,6 +167,23 @@ export function parseAndroidDtboHeader(
   fileSize: number,
   limits: AndroidDtboReaderLimits = DEFAULT_ANDROID_DTBO_READER_LIMITS,
 ): Result<AndroidDtboHeader, AndroidDtboParseError> {
+  const availableMagicBytes = Math.max(
+    0,
+    Math.min(prefix.byteLength, fileSize, ANDROID_DTBO_SIGNATURE.length),
+  );
+  if (
+    availableMagicBytes > 0 &&
+    !matchesMagic(
+      prefix.subarray(0, availableMagicBytes),
+      ANDROID_DTBO_SIGNATURE.subarray(0, availableMagicBytes),
+    )
+  ) {
+    return malformedField(
+      "Missing Android DTBO dt_table_header magic (expected 0xd7b7ab1e).",
+      { offset: 0, field: "magic" },
+    );
+  }
+
   if (
     prefix.byteLength < ANDROID_DTBO_SIGNATURE.length ||
     fileSize < ANDROID_DTBO_SIGNATURE.length
@@ -176,13 +193,6 @@ export function parseAndroidDtboHeader(
       { offset: 0, field: "magic" },
       Math.min(prefix.byteLength, fileSize),
       ANDROID_DTBO_HEADER_MIN_SIZE,
-    );
-  }
-
-  if (!hasAndroidDtboMagic(prefix)) {
-    return malformedField(
-      "Missing Android DTBO dt_table_header magic (expected 0xd7b7ab1e).",
-      { offset: 0, field: "magic" },
     );
   }
 
