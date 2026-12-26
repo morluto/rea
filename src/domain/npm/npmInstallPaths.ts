@@ -17,12 +17,6 @@ export const npmInstalledPath = (storedName: string): string | null => {
   return installed === "" ? null : installed;
 };
 
-export const isNpmManifestVariant = (storedName: string): boolean =>
-  /package\.json$/iu.test(storedName) &&
-  npmInstalledPath(storedName) !== PACKAGE_MANIFEST &&
-  npmInstalledPath(storedName.replaceAll("\\", "/"))?.toLowerCase() ===
-    PACKAGE_MANIFEST;
-
 export const npmBundledPackageLocation = (
   installedPath: string,
 ): string | undefined => {
@@ -40,4 +34,22 @@ export const npmBundledPackageLocation = (
     index += name.startsWith("@") ? 3 : 2;
   }
   return segments.join("/");
+};
+
+const INSTALL_INPUT = /(?:^|\/)(?:package\.json|binding\.gyp)$/iu;
+
+export const npmInstallInputVariant = (
+  storedName: string,
+): string | undefined => {
+  const installed = npmInstalledPath(storedName.replaceAll("\\", "/"));
+  if (installed === null || !INSTALL_INPUT.test(installed)) return undefined;
+  const path = installed
+    .replace(/(?<=^|\/)node_modules(?=\/)/giu, "node_modules")
+    .replace(/[^/]+$/u, (name) => name.toLowerCase());
+  if (path === npmInstalledPath(storedName)) return undefined;
+  const directory = path.slice(0, path.lastIndexOf("/") + 1);
+  return directory === "" ||
+    npmBundledPackageLocation(`${directory}${PACKAGE_MANIFEST}`) !== undefined
+    ? path
+    : undefined;
 };

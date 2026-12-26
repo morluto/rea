@@ -48,10 +48,14 @@ export const decodeNpmManifest = (bytes: Uint8Array): NpmManifestDecoding => {
 };
 
 const GITHUB_SHORTHAND = /^[^\s@:/#.][^\s@:/#]*\/[^\s@:/#]+(?:#|$)/u;
-const SCP_ADDRESS = /^[^\s@:/#]+@[^\s@:/#]+:/u;
+const SCP_ADDRESS =
+  /^(?:[^\s@:/#]+@[^\s@:/#]+|[^\s@:/#]+:[^\s/#]*@[^\s@:/#]+\.[^\s@:/#]+):/u;
+const FOLDER = /^(?:file:|\.|~\/|\/|[a-z]:)/iu;
+const GIT_USER_INFO =
+  /^((?:git|git\+[a-z]+|ssh|github|gitlab|bitbucket|gist|sourcehut):)?[^\s/#]+@/iu;
 
 export const npmDependencySource = (spec: string): NpmDependencySource => {
-  if (/^(?:file:|\.|~\/|\/|[a-z]:)/iu.test(spec)) return "path";
+  if (FOLDER.test(spec)) return "path";
   if (/^npm:/iu.test(spec)) return "alias";
   if (/^https?:/iu.test(spec)) return "url";
   if (
@@ -66,6 +70,21 @@ export const npmDependencySource = (spec: string): NpmDependencySource => {
   return spec.includes("/") || /\.(?:tgz|tar\.gz|tar)$/iu.test(spec)
     ? "path"
     : "registry";
+};
+
+const redactDependencySpec = (
+  spec: string,
+  source: NpmDependencySource,
+): Pick<NpmDependency, "spec" | "credentials_redacted"> => {
+  if (FOLDER.test(spec)) return { spec };
+  const recorded = redactRecordedTransportUrl(spec);
+  if (recorded.url_credentials_redacted)
+    return { spec: recorded.url, credentials_redacted: true };
+  if (source !== "git" || !GIT_USER_INFO.test(spec)) return { spec };
+  return {
+    spec: spec.replace(GIT_USER_INFO, "$1"),
+    credentials_redacted: true,
+  };
 };
 
 export const npmInstallScripts = (
@@ -145,15 +164,12 @@ export const readNpmManifestFacts = (
         unreadSpecs += 1;
         continue;
       }
-      const redacted = redactRecordedTransportUrl(spec);
+      const source = npmDependencySource(spec);
       dependencies.push({
         group: field,
         name: dependency,
-        spec: redacted.url,
-        ...(redacted.url_credentials_redacted
-          ? { credentials_redacted: true }
-          : {}),
-        source: npmDependencySource(spec),
+        ...redactDependencySpec(spec, source),
+        source,
       });
     }
   return {

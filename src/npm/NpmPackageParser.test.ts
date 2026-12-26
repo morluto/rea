@@ -184,7 +184,11 @@ it("keeps the file list and says what is unknown when package.json is unusable",
   expect(absent.limitations).toEqual(
     expect.arrayContaining([
       NPM_PACKAGE_LIMITATIONS.noManifest,
-      NPM_PACKAGE_LIMITATIONS.manifestVariant("package/PACKAGE.JSON"),
+      NPM_PACKAGE_LIMITATIONS.installInputVariants(
+        1,
+        "package/PACKAGE.JSON",
+        "package.json",
+      ),
       NPM_PACKAGE_LIMITATIONS.refusedPaths(2),
       NPM_PACKAGE_LIMITATIONS.otherEntries(1),
     ]),
@@ -203,6 +207,23 @@ it("keeps the file list and says what is unknown when package.json is unusable",
       "not-a-json-object",
     ),
   );
+});
+
+it.each([
+  ["package/PACKAGE.JSON", "package.json"],
+  ["package/lib/PACKAGE.JSON", undefined],
+  ["package/BINDING.GYP", "binding.gyp"],
+  ["package/node_modules/dep/Package.json", "node_modules/dep/package.json"],
+])("does not call an empty list complete after %s", async (name, path) => {
+  const report = await inspect([manifest({}), { name, data: "{}" }]);
+  expect(report.install_scripts).toEqual([]);
+  expect(report.coverage.status).toBe(
+    path === undefined ? "complete" : "partial",
+  );
+  if (path !== undefined)
+    expect(report.limitations).toContain(
+      NPM_PACKAGE_LIMITATIONS.installInputVariants(1, name, path),
+    );
 });
 
 it("warns that npm reads past damage where this reader stops", async () => {
@@ -230,16 +251,29 @@ it("notes a published shrinkwrap and fields that were not read", async () => {
     ]),
   );
   expect(report.limitations).not.toContain(
-    NPM_PACKAGE_LIMITATIONS.manifestVariant("package/PACKAGE.JSON"),
+    NPM_PACKAGE_LIMITATIONS.installInputVariants(
+      1,
+      "package/PACKAGE.JSON",
+      "package.json",
+    ),
   );
 });
 
 it("names the control that stops a large archive", async () => {
+  const folders = Array.from({ length: 3 }, () => ({
+    name: "./",
+    type: "5",
+  }));
+  await expect(
+    inspect([...folders, manifest({})], { max_entries: 2 }),
+  ).rejects.toMatchObject({
+    failure: { limit: { name: "max_entries", lowerBound: 3 } },
+  });
   const members = [manifest({}), { name: "package/a", data: "a" }];
   const bytes = gzipTarFixture(members);
   const expanded = gunzipSync(bytes).length;
   await expect(inspectBytes(bytes, { max_entries: 1 })).rejects.toMatchObject({
-    failure: { limit: { name: "max_entries", maximum: 1, required: 2 } },
+    failure: { limit: { name: "max_entries", maximum: 1, lowerBound: 2 } },
   });
   await expect(
     inspectBytes(bytes, { max_expanded_bytes: expanded - 1 }),

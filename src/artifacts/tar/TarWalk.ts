@@ -314,6 +314,7 @@ export const walkTar = async (
   stream: TarByteStream,
   signal: AbortSignal | undefined,
   limits: TarReaderLimits,
+  admitEntry?: () => void,
 ): Promise<TarWalk> => {
   const members: TarMember[] = [];
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
@@ -547,6 +548,7 @@ export const walkTar = async (
         }
         continue;
       }
+      admitEntry?.();
       const warnings = local?.warnings;
       const memberLimitations = warnings?.map(({ text }) => text) ?? [];
       const storedName =

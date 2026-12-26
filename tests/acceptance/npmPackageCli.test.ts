@@ -148,11 +148,7 @@ cliTest(
     for (const [flag, value, limit] of [
       ["--max-file-bytes", 16, { parameter: "max_file_bytes" }],
       ["--max-expanded-bytes", 512, { parameter: "max_expanded_bytes" }],
-      [
-        "--max-entries",
-        1,
-        { parameter: "max_entries", required_value: entries },
-      ],
+      ["--max-entries", 1, { parameter: "max_entries" }],
       [
         "--max-manifest-bytes",
         1,

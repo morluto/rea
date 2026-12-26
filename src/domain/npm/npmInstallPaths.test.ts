@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 
 import {
-  isNpmManifestVariant,
   npmBundledPackageLocation,
   npmInstalledPath,
+  npmInstallInputVariant,
 } from "./npmInstallPaths.js";
 
 it.each([
@@ -30,12 +30,20 @@ it.each([
 });
 
 it.each([
-  ["package/PACKAGE.JSON", true],
-  ["package\\package.json", true],
-  ["package/package.json", false],
-  ["package/lib/PACKAGE.JSON", false],
-])("reports whether %j is package.json only elsewhere: %s", (name, variant) => {
-  expect(isNpmManifestVariant(name)).toBe(variant);
+  ["package/PACKAGE.JSON", "package.json"],
+  ["package\\package.json", "package.json"],
+  ["package/Binding.gyp", "binding.gyp"],
+  [
+    "package/Node_Modules/JSONStream/package.json",
+    "node_modules/JSONStream/package.json",
+  ],
+  ["package/node_modules\\@s/a/BINDING.GYP", "node_modules/@s/a/binding.gyp"],
+  ["package/package.json", undefined],
+  ["package/node_modules/JSONStream/package.json", undefined],
+  ["package/lib/PACKAGE.JSON", undefined],
+  ["package/my-PACKAGE.JSON", undefined],
+])("reads %j as %j where names fold", (name, variant) => {
+  expect(npmInstallInputVariant(name)).toBe(variant);
 });
 
 it.each([

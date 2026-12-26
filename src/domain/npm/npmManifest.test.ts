@@ -21,6 +21,7 @@ it.each([
       "git://example.com/u/r.git",
       "git+ssh://git@example.com:u/r.git",
       "git@github.com:u/r.git",
+      "user:token@github.com:u/r",
     ],
   ],
   ["url", ["https://example.com/x.tgz", "HTTP://example.com/x"]],
@@ -112,6 +113,36 @@ it("removes credentials from addresses and keeps malformed siblings apart", () =
       source: "url",
     },
   ]);
+});
+
+it.each([
+  ["alice@git.example.com:o/r.git", "git.example.com:o/r.git"],
+  ["user:t@k:en@github.com:o/r#v1", "github.com:o/r#v1"],
+  ["github:user:token@o/r", "github:o/r"],
+  ["gist:user:token@abc123", "gist:abc123"],
+  ["git+ssh:user:token@example.com:o/r", "git+ssh:example.com:o/r"],
+  ["git+ssh://git@example.com:o/r", "git+ssh://example.com:o/r"],
+])("removes the user from the Git address %s", (declared, spec) => {
+  const { dependencies } = readNpmManifestFacts({ dependencies: { declared } });
+  expect(dependencies).toMatchObject([
+    { spec, credentials_redacted: true, source: "git" },
+  ]);
+});
+
+it.each([
+  "//vendor@cache/pkg",
+  "/srv/vendor:x@cache",
+  "file://vendor@cache/pkg",
+  "file:git@old:pkg",
+  "npm:@s/other@^2",
+  "workspace:other@^1",
+  "patch:left-pad@npm:1.3.0#fix.patch",
+  "@s/x",
+  "github:o/r#fix@home",
+])("keeps %s as declared", (declared) => {
+  const { dependencies } = readNpmManifestFacts({ dependencies: { declared } });
+  expect(dependencies[0]).toMatchObject({ spec: declared });
+  expect(dependencies[0]).not.toHaveProperty("credentials_redacted");
 });
 
 it("decodes package.json as npm does and refuses what it cannot hold", () => {

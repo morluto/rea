@@ -87,7 +87,8 @@ and `source` says where that text points, judged from its spelling:
 | `path`     | A local file or directory                          | `file:../helper`            |
 | `other`    | Another protocol, which npm itself may not support | `workspace:*`               |
 
-A user name or password inside an address is removed, and the row has
+A user name or password inside an address is removed, also from Git forms such
+as `git@host:path`. Folder paths stay as declared. A changed row has
 `credentials_redacted: true`. `spec` is `null` when it could not be separated
 from the rest. `devDependencies` are not installed with the package; a
 limitation counts them.
@@ -142,7 +143,9 @@ control to raise. The package's own `package.json` must also fit in
 `coverage.status` says how far to trust an empty or short list:
 
 - `complete`: the whole archive and every selected `package.json` was read.
-- `partial`: a `package.json` is missing, could not be read, or was skipped.
+- `partial`: a `package.json` is missing, could not be read, or was skipped, or
+  another entry replaces it where file names ignore case, as on macOS and
+  Windows. A limitation says which.
 - `unknown`: the archive is damaged, cut off, or has bytes after its end. The
   entries before that point are reported. npm can continue past some damage that
   stops REA, so commands may be missing from the list.

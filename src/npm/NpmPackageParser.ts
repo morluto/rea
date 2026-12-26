@@ -15,7 +15,7 @@ import { Budget } from "../domain/budget.js";
 import type { PrefixedByteSource } from "../domain/byteSource.js";
 import { joinCoverageStatus } from "../domain/coverage.js";
 import {
-  isNpmManifestVariant,
+  npmInstallInputVariant,
   npmBundledPackageLocation,
   npmInstalledPath,
 } from "../domain/npm/npmInstallPaths.js";
@@ -69,8 +69,8 @@ export const NPM_PACKAGE_LIMITATIONS = {
     `${String(count)} entries install as package.json. npm keeps the last one in the archive, which is the one read here.`,
   repeatedPaths: (count: number): string =>
     `${String(count)} other file entries install over an earlier entry with the same path; npm keeps the last one.`,
-  manifestVariant: (name: string): string =>
-    `Entry ${quoted(name)} installs as package.json where file names ignore case or "\\" separates directories, as on macOS and Windows. The report does not use it.`,
+  installInputVariants: (count: number, name: string, path: string): string =>
+    `${String(count)} entries install as package.json or binding.gyp files only where file names ignore case or "\\" separates directories, as on macOS and Windows; for example ${quoted(name)} as ${quoted(path)}. The report does not use them, so commands may be missing.`,
   refusedPaths: (count: number): string =>
     `${String(count)} file entries have no path because npm does not extract them: the stored name contains ".." or has nothing after its first directory.`,
   otherEntries: (count: number): string =>
@@ -132,15 +132,32 @@ const listEntries = async (
   signal: AbortSignal | undefined,
 ): Promise<TarWalk> => {
   const stream = openTar(source, input);
-  let walk: TarWalk;
-  try {
-    walk = await walkTar(stream, signal, {
-      ...DEFAULT_TAR_READER_LIMITS,
-      metadata_bytes: Math.max(
-        DEFAULT_TAR_READER_LIMITS.metadata_bytes,
-        input.max_entries * METADATA_BYTES_PER_ENTRY,
+  const entries = new Budget(input.max_entries);
+  const admitEntry = () =>
+    entries.charge(1, () =>
+      decodeLimit(
+        NPM_PACKAGE_FORMAT,
+        `The tarball holds more than ${String(input.max_entries)} entries.`,
+        {
+          name: "max_entries",
+          maximum: input.max_entries,
+          lowerBound: input.max_entries + 1,
+        },
       ),
-    });
+    );
+  try {
+    return await walkTar(
+      stream,
+      signal,
+      {
+        ...DEFAULT_TAR_READER_LIMITS,
+        metadata_bytes: Math.max(
+          DEFAULT_TAR_READER_LIMITS.metadata_bytes,
+          input.max_entries * METADATA_BYTES_PER_ENTRY,
+        ),
+      },
+      admitEntry,
+    );
   } catch (cause: unknown) {
     const limit =
       cause instanceof ArtifactReaderFailure ? cause.readerLimit : undefined;
@@ -160,18 +177,6 @@ const listEntries = async (
   } finally {
     stream.close();
   }
-  const entries = walk.members.length + walk.omissions.length;
-  if (entries > input.max_entries)
-    throw decodeLimit(
-      NPM_PACKAGE_FORMAT,
-      `The tarball holds ${String(entries)} entries, above the ${String(input.max_entries)}-entry budget.`,
-      {
-        name: "max_entries",
-        maximum: input.max_entries,
-        required: entries,
-      },
-    );
-  return walk;
 };
 
 export const parseNpmPackage = async (
@@ -197,13 +202,14 @@ export const parseNpmPackage = async (
   let refusedPaths = 0;
   let repeatedPaths = 0;
   let manifestEntries = 0;
-  let manifestVariant: TarMember | undefined;
+  const variants: InstalledFile[] = [];
   for (const member of walk.members) {
     if (member.kind === "symlink") otherEntries += 1;
     if (member.kind !== "file") continue;
     const path = npmInstalledPath(member.sourcePath);
     contents.push({ name: member.sourcePath, path, bytes: member.size });
-    if (isNpmManifestVariant(member.sourcePath)) manifestVariant = member;
+    const variant = npmInstallInputVariant(member.sourcePath);
+    if (variant !== undefined) variants.push({ member, path: variant });
     if (path === null) {
       refusedPaths += 1;
       continue;
@@ -313,12 +319,22 @@ export const parseNpmPackage = async (
   if (root === undefined) limitations.push(NPM_PACKAGE_LIMITATIONS.noManifest);
   if (manifestEntries > 1)
     limitations.push(NPM_PACKAGE_LIMITATIONS.repeatedManifest(manifestEntries));
-  if (
-    manifestVariant !== undefined &&
-    manifestVariant.dataOffset > (root?.member.dataOffset ?? 0)
-  )
+  const unreadVariants = variants.filter(({ member, path }) => {
+    const used = installed.get(path);
+    return (
+      used === undefined ||
+      (!path.endsWith("binding.gyp") &&
+        member.dataOffset > used.member.dataOffset)
+    );
+  });
+  const [unreadVariant] = unreadVariants;
+  if (unreadVariant !== undefined)
     limitations.push(
-      NPM_PACKAGE_LIMITATIONS.manifestVariant(manifestVariant.sourcePath),
+      NPM_PACKAGE_LIMITATIONS.installInputVariants(
+        unreadVariants.length,
+        unreadVariant.member.sourcePath,
+        unreadVariant.path,
+      ),
     );
   if (repeatedPaths > 0)
     limitations.push(NPM_PACKAGE_LIMITATIONS.repeatedPaths(repeatedPaths));
@@ -356,7 +372,9 @@ export const parseNpmPackage = async (
     coverage: {
       status: joinCoverageStatus([
         tarWalkCoverageStatus(walk),
-        manifest === null || bundledSkipped + bundledUnreadable > 0
+        manifest === null ||
+        unreadVariant !== undefined ||
+        bundledSkipped + bundledUnreadable > 0
           ? "partial"
           : "complete",
       ]),
