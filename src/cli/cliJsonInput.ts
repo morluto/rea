@@ -422,9 +422,35 @@ const jsonFileReadFailure = (
 ): AnalysisInputError | AnalysisAccessDeniedError => {
   if ((code === "EACCES" || code === "EPERM") && cause instanceof Error)
     return new AnalysisAccessDeniedError(operation, path, code, { cause });
-  return new AnalysisInputError(operation, { cause }, [
-    readFailureIssue(path, cause, code),
-  ]);
+  const userMessage = path === "-" ? undefined : jsonInputPathMessage(code);
+  return new AnalysisInputError(
+    operation,
+    userMessage === undefined
+      ? { cause }
+      : {
+          cause,
+          userMessage,
+          conformsToInputContract: true,
+          remediationAction:
+            "Check the input path and retry with a regular JSON file.",
+        },
+    [readFailureIssue(path, cause, code)],
+  );
+};
+
+const jsonInputPathMessage = (code: string | undefined): string | undefined => {
+  switch (code) {
+    case "ENOENT":
+      return "The JSON input file was not found (ENOENT).";
+    case "ENOTDIR":
+      return "A parent of the JSON input path is not a directory (ENOTDIR).";
+    case "EISDIR":
+      return "The JSON input path points to a directory (EISDIR).";
+    case "ENOTFILE":
+      return "The JSON input path does not point to a regular file (ENOTFILE).";
+    default:
+      return undefined;
+  }
 };
 
 const readFailureIssue = (
