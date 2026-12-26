@@ -1417,7 +1417,9 @@ Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired
-surrogates for the same UTF-8 reason. Use JSON or YAML to retain those values.
+surrogates for the same UTF-8 reason. These checks also apply to `--token-count`
+after `--filter-output` selects the fields to count. Use JSON or YAML to retain
+those values.
 An authored replacement character and valid supplementary characters are not
 treated as malformed.
 
