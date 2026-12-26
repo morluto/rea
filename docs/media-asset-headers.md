@@ -84,8 +84,11 @@ header before identifying the codec.
   stay listed. The opaque `audio.bin` tail is not CRC-checked.
 - **RIFF/XMA2**: the RIFF declared size, each chunk id/offset/length inside
   the form, and the `fmt ` tag 0x166 fields (channels, rate, block align,
-  bits). The fmt chunk is the first chunk, which recognition requires; a
-  later fmt chunk is noted and not interpreted. `fmt_extra_bytes` (cbSize) is
+  bits). REA follows top-level chunk boundaries and padding to find the first
+  `fmt ` chunk before audio data. Its format tag must fit in the recognition
+  prefix and the declared form. Leading chunks such as `JUNK` and `LIST`
+  keep their positions in the inventory. REA reports additional `fmt ` chunks
+  and interprets only the first. `fmt_extra_bytes` (cbSize) is
   null when the fmt chunk is too short to hold it. When the fmt holds the
   52-byte XMA2WAVEFORMATEX, the root also reports stream count,
   channel mask, samples encoded, block and loop fields. Chunk headers and
