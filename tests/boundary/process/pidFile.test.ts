@@ -1,34 +1,30 @@
-import { open, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForTestPidFile } from "../../support/process/pidFile.js";
+import { testWaitDeadline } from "../../support/testWait.js";
+
+vi.mock("node:timers/promises", { spy: true });
 
 it("waits through a missing file and an empty file before accepting its PID", async () => {
   const directory = await createTestTempDirectory("rea-pid-file-");
   const path = join(directory, "pid");
-  let settled = false;
-  const reading = waitForTestPidFile(path, 1_000).finally(() => {
-    settled = true;
-  });
-  const observed = reading.catch(() => undefined);
+  const retry = vi
+    .mocked(delay)
+    .mockClear()
+    .mockImplementationOnce(() => writeFile(path, ""))
+    .mockImplementationOnce(() => writeFile(path, String(process.pid)));
   try {
-    await delay(30);
-    expect(settled).toBe(false);
-    const file = await open(path, "w");
-    try {
-      await delay(30);
-      expect(settled).toBe(false);
-      await file.writeFile(String(process.pid));
-      await expect(reading).resolves.toBe(process.pid);
-    } finally {
-      await file.close();
-    }
+    await expect(waitForTestPidFile(path, testWaitDeadline())).resolves.toBe(
+      process.pid,
+    );
+    expect(retry).toHaveBeenCalledTimes(2);
   } finally {
-    await observed;
+    retry.mockReset();
   }
 });
 

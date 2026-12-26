@@ -2,6 +2,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { inspectNativeAnalysisConfiguration } from "../config/parseConfig.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
@@ -127,8 +128,146 @@ const suggestedScope = {
 };
 
 describe("doctor configured scope", () => {
+  it.each([
+    [{ REA_IDA_MCP_CONFIG: "relative.json" }, ["ghidra"]],
+    [{ REA_GHIDRA_PROGRAM_NAME: "unpaired" }, ["ida"]],
+    [{ REA_GHIDRA_STARTUP_TIMEOUT_MS: "invalid" }, ["ida"]],
+    [{ REA_GHIDRA_CANCEL_GRACE_MS: "99" }, ["ida"]],
+    [{ REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "49" }, ["ghidra", "ida"]],
+    [
+      {
+        REA_GHIDRA_CHECKPOINT_DIR: "/checkpoints",
+        REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "49",
+      },
+      ["ida"],
+    ],
+    [
+      {
+        REA_GHIDRA_CHECKPOINT_DIR: "/checkpoints",
+        REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "50",
+        REA_GHIDRA_CANCEL_GRACE_MS: "100",
+        REA_IDA_MCP_CONFIG: "relative.json",
+      },
+      ["ghidra"],
+    ],
+    [{ REA_HOPPER_STARTUP_TIMEOUT_MS: "invalid" }, ["ghidra", "ida"]],
+    [{ REA_REGEX_MATCHING_DEADLINE_MS: "bad" }, ["ghidra", "ida"]],
+    [
+      {
+        REA_IDA_MCP_CONFIG: "relative.json",
+        REA_GHIDRA_PROGRAM_NAME: "unpaired",
+      },
+      [],
+    ],
+  ] as const)(
+    "keeps unaffected providers visible after a configuration refusal in %o",
+    async (environment, expected) => {
+      const system = host({
+        executable: async () => false,
+        nativeConfiguration: inspectNativeAnalysisConfiguration(environment),
+        providerInspections: async () => [
+          ghidra(true),
+          {
+            ...unconfigured("ida"),
+            configured: true,
+            available: true,
+            checks: [],
+          },
+          unconfigured("kuna"),
+        ],
+      });
+      const result = await runDoctor(undefined, system, {
+        providers: ["ghidra"],
+      });
+      expect(result.native_analysis).toMatchObject({
+        status: expected.length ? "available" : "unavailable",
+        available_providers: expected,
+        blocking_checks: [],
+      });
+      expect(
+        result.checks.some(
+          (check) =>
+            !check.ok &&
+            (check.name.startsWith("runtime-configuration:") ||
+              check.name === "hopper-startup-timeout"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("distinguishes a healthy Windows Android setup from native analysis", async () => {
+    const android = {
+      ...unconfigured("jadx"),
+      configured: true,
+      available: true,
+      checks: [],
+    };
+    const report = await runDoctor(
+      undefined,
+      host({
+        platform: "win32",
+        architecture: "x64",
+        executable: async () => false,
+        providerInspections: async () => [
+          android,
+          unconfigured("ghidra"),
+          unconfigured("ida"),
+          unconfigured("kuna"),
+        ],
+      }),
+    );
+    expect(report).toMatchObject({
+      healthy: true,
+      environment_healthy: true,
+      availableProviders: ["jadx"],
+      native_analysis: {
+        status: "unavailable",
+        available_providers: [],
+        unknown_providers: [],
+        target_support: "not_checked",
+      },
+    });
+  });
+
+  it("preserves missing or inconclusive checks without promoting a failed native provider", async () => {
+    const report = await runDoctor(
+      undefined,
+      host({
+        executable: async () => false,
+        providerInspections: async () => [
+          { ...ghidra(false), available: true },
+          {
+            ...unconfigured("ida"),
+            available: null,
+            configured: null,
+            checks: [],
+          },
+        ],
+      }),
+      { providers: ["ghidra"] },
+    );
+    expect(report).toMatchObject({
+      healthy: false,
+      availableProviders: [],
+      native_analysis: {
+        status: "unknown",
+        available_providers: [],
+        unknown_providers: ["ida", "kuna"],
+        target_support: "not_checked",
+      },
+    });
+  });
   it("reports the configured workflow and its command beside an unhealthy audit", async () => {
     const audit = await runDoctor(undefined, workstation(true));
+    expect(audit).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: ["hopper", "ghidra"],
+        blocking_checks: [],
+        unknown_providers: [],
+        target_support: "not_checked",
+      },
+    });
     expect(audit.healthy).toBe(false);
     expect(audit.environment_healthy).toBe(false);
     expect(audit.configured_scope).toEqual({

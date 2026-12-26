@@ -46,7 +46,8 @@ const mapText = [
   "Line numbers for UnitA(VDisk\\Sample project (local)\\UnitA.pas) segment .text",
   " 0012 0001:0020 13 0001:0024",
   " 0012 0002:0020",
-  " 17 0001:NOTHEX",
+  " 17 0001:NOTHEX 18 0001:0020 19 NOTHEX:0000 20 0001:0020",
+  " 21 0001:0020 22 23 0001:0020",
   "Bound resource files",
   "UnitA.DFM",
   "Program entry point at 0001:0020",
@@ -213,19 +214,21 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "preserves recorded source positions and partial coverage",
+  "keeps delimited MAP source pairs after a malformed coordinate",
   async ({ client }) => {
     const path = await createTestTempFile(
       "rea-delphi-lines-",
       "program.map",
       mapText,
     );
-    const args = { path, collection: "lines", address: "0001:20" };
+    const args = { path, collection: "lines", address: "0001:20", limit: 2 };
     const result = await runCli(path, [
       "--collection",
       "lines",
       "--address",
       args.address,
+      "--limit",
+      "2",
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const reply = await callStructured(client, operation, args);
@@ -234,7 +237,7 @@ fileInspectionTest(
       tables: {
         lines: {
           first_header_line: 15,
-          malformed_rows: 1,
+          malformed_rows: 2,
           first_malformed_line: 18,
         },
       },
@@ -246,6 +249,13 @@ fileInspectionTest(
           header_line: 15,
           map_line: 16,
         },
+        {
+          kind: "line",
+          address: "0001:0020",
+          source_line: "18",
+          header_line: 15,
+          map_line: 18,
+        },
       ],
       source_tables: [
         {
@@ -255,7 +265,19 @@ fileInspectionTest(
           section: ".text",
         },
       ],
-      page: { status: "partial", observed_matches: 1, next_offset: null },
+      page: { status: "partial", observed_matches: 4, next_offset: 2 },
+    });
+    const next = schema.parse(
+      await callStructured(client, operation, { ...args, offset: 2 }),
+    ).normalized_result;
+    expect(next.rows).toMatchObject([
+      { address: "0001:0020", source_line: "20", map_line: 18 },
+      { address: "0001:0020", source_line: "21", map_line: 19 },
+    ]);
+    expect(next.page).toMatchObject({
+      status: "partial",
+      observed_matches: 4,
+      next_offset: null,
     });
   },
 );

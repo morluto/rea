@@ -85,6 +85,8 @@ describe("MCP target-content framing", () => {
   it.each([
     { scope: "browser", lifecycle: false },
     { scope: "session,browser", lifecycle: true },
+    { scope: "direct,electron,application", lifecycle: false },
+    { scope: "direct,electron,application,session", lifecycle: true },
   ])(
     "matches lifecycle guidance to the advertised scope ($scope)",
     async ({ scope, lifecycle }) => {
@@ -95,8 +97,17 @@ describe("MCP target-content framing", () => {
       const instructions = client.getInstructions() ?? "";
       const names = (await client.listTools()).tools.map(({ name }) => name);
       expect(names.includes("close_binary")).toBe(lifecycle);
-      if (lifecycle) expect(instructions).toContain("close_binary");
-      else expect(instructions).not.toContain("close_binary");
+      expect(names.includes("list_unknowns")).toBe(lifecycle);
+      expect(names.includes("export_evidence_bundle")).toBe(lifecycle);
+      if (lifecycle) {
+        expect(instructions).toContain("close_binary");
+        expect(instructions).not.toContain("cannot list Unknowns");
+      } else {
+        expect(instructions).not.toContain("close_binary");
+        expect(instructions).toMatch(
+          /cannot list Unknowns or export an Evidence bundle.*include session before starting.*restart.*unsaved.*restart REA/iu,
+        );
+      }
     },
   );
 });
@@ -197,6 +208,7 @@ describe("MCP fixed-target scope guidance", () => {
       const instructions = client.getInstructions() ?? "";
       expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
       expect(instructions).not.toContain("open_binary");
+      expect(instructions).not.toContain("cannot list Unknowns");
       const names = (await client.listTools()).tools.map(({ name }) => name);
       if (dossier) {
         expect(instructions).toContain("analyze_function");

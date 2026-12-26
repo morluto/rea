@@ -65,7 +65,24 @@ describe("DS cartridge header", () => {
     expect(hasNdsHeader(rom.subarray(0, 0x160))).toBe(true);
   });
 
-  it("does not claim bytes whose stored logo CRC is not 0xCF56", () => {
+  it("recognizes homebrew whose logo area holds other bytes when both checksums match", () => {
+    const rom = ndsRomFixture();
+    rom.fill(0xe1, 0xc0, 0x15c);
+    rom.writeUInt16LE(ndsCrc16(rom.subarray(0xc0, 0x15c)), 0x15c);
+    rom.write("HOMEBREW", 0, "latin1");
+    expect(hasNdsHeader(rom)).toBe(false);
+    resealNdsHeader(rom);
+    expect(hasNdsHeader(rom)).toBe(true);
+    expect(hasNdsHeader(rom.subarray(0, 0x15f))).toBe(false);
+    expect(hasNdsHeader(rom.subarray(0, 0x160))).toBe(true);
+    const { metadata, limitations } = parseNdsHeader(rom);
+    expect(metadata.logo_crc.declared).toBe(metadata.logo_crc.computed);
+    expect(limitations).toEqual([]);
+    rom[0x12] = 1;
+    expect(hasNdsHeader(resealNdsHeader(rom))).toBe(false);
+  });
+
+  it("does not claim bytes whose stored logo CRC is neither 0xCF56 nor computed", () => {
     const rom = ndsRomFixture();
     rom.writeUInt16LE(0x1234, 0x15c);
     expect(hasNdsHeader(resealNdsHeader(rom))).toBe(false);

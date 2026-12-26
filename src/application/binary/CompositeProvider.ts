@@ -135,6 +135,7 @@ const executeCompositeHealth = async (
           },
         }),
       );
+    if (client.reuseReadiness?.() === "ready") continue;
     const checked = await client.execute("health", {}, options);
     if (!checked.ok) return checked;
   }

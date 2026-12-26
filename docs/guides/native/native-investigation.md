@@ -321,11 +321,12 @@ Other terminal or trap flows retain the provider's classification, and this
 inspection does not change function extents or prove a calling convention.
 The analysis profile commits this decoder behavior. Snapshots from the earlier
 profile produce a profile mismatch rather than replaying the former generic
-terminal result. The old snapshot's `evidence_bundle` remains valid retained
-Evidence: copy that object to a separate JSON file and use `rea evidence-import`
-to validate it. Run analysis without the old snapshot and save a fresh one
-under the current profile. Other providers may omit the classification
-evidence field.
+terminal result. Call `import_evidence_bundle` with the old snapshot path and
+`snapshot: true` to validate the snapshot and import its historical Evidence.
+On the CLI, `rea evidence-import /absolute/path/to/analysis.json --snapshot`
+validates the snapshot and counts its records. Run analysis without the old
+snapshot and save a fresh one under the current profile. Other providers may
+omit the classification evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
 non-call outcomes from static call references. A `direct` result describes

@@ -5,18 +5,10 @@ import type { CaptureContext } from "./CdpPageCapture.js";
 import { admitWorkerTarget, observedWorkerTarget } from "./CdpWorkerTarget.js";
 import { err, ok } from "../domain/result.js";
 import { exclusionReasonForUrl } from "./CdpCaptureEventHelpers.js";
-import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
-
-export const webPageFrameSections = [
-  "frames",
-  "dom",
-  "accessibility",
-  "scripts",
-  "script_sources",
-  "resources",
-  "metadata",
-  "source_maps",
-] as const;
+import {
+  observeCdpFrameTargetCoverage,
+  webPageFrameSections,
+} from "./CdpFrameTargetCoverage.js";
 
 interface CaptureWorkersInput {
   readonly context: CaptureContext;

@@ -64,6 +64,24 @@ describe("detectStateFormat", () => {
     }
   });
 
+  it.each([
+    ["<!-- chart -->\n<mxfile><diagram/></mxfile>", "xml"],
+    ["<?layout compact?><map/>", "xml"],
+    ["<!DOCTYPE kmpdoc><!-- graph --><?print a?><kmpdoc/>", "xml"],
+    ['<?xml version="1.0"?><!-- layout --><map/>', "xml"],
+    ["<!-- note -->", "text"],
+    ["<?layout compact?> no document", "text"],
+    ["<!-- note --><map></node>", "text"],
+    ["<!-- note --><?layout compact?><!DOCTYPE map []><map/>", "text"],
+    ["< 5 and > 1", "text"],
+  ] as const)(
+    "recognises XML prologs only in complete documents: %s",
+    (text, format) => {
+      expect(detectStateFormat("diagram.dat", bytes(text))).toBe(format);
+      expect(textSyntaxFormat("diagram.dat", text)).toBe(format);
+    },
+  );
+
   it("tells JSON, XML, key files and plain text apart", () => {
     expect(detectStateFormat("/h/a.json", bytes('{"a":1}'))).toBe("json");
     expect(detectStateFormat("/h/notes", bytes("{not json"))).toBe("text");

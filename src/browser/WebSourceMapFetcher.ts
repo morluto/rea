@@ -4,7 +4,10 @@ import * as t from "@babel/types";
 import { createHash } from "node:crypto";
 import { decodeValidatedSourceMapLeaves } from "../domain/decodedSourceMap.js";
 
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  INLINE_SOURCE_MAP_DECLARATION,
+  sanitizeBrowserUrl,
+} from "../domain/browserObservation.js";
 import {
   AnalysisCancelledError,
   isAborted,
@@ -1628,7 +1631,7 @@ const approvedUrl = (
 
 const reportedDeclaredUrl = (request: WebSourceMapRequest): string =>
   /^data:/iu.test(request.declaredUrl) || /^data:/iu.test(request.fetchUrl)
-    ? "data:"
+    ? INLINE_SOURCE_MAP_DECLARATION
     : request.declaredUrl;
 
 const sourceMapContext = (

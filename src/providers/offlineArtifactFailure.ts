@@ -17,6 +17,7 @@ import {
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
+import { parameterFileSizeCeiling } from "../domain/analysisErrorCore.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import type { ProviderFailureDialect } from "./classifyProviderFailure.js";
@@ -97,23 +98,32 @@ export const artifactFileSizeConstraint = (
   format: string,
   cause: ArtifactReaderFailure,
   limit: AnalysisParameterLimit,
-  details: AnalysisErrorOptions = {},
-) =>
-  parseLimitConstraint(
+  details: AnalysisErrorOptions & { readonly path?: string } = {},
+) => {
+  const required = cause.observedBytes;
+  const ceiling = parameterFileSizeCeiling(limit, required);
+  return parseLimitConstraint(
     operation,
     "file-size",
     decodeLimit(
       format,
       cause.message,
-      { name: limit.parameter, maximum: limit.effective_value },
+      {
+        name: limit.parameter,
+        maximum: limit.effective_value,
+        ...(required === undefined ? {} : { required }),
+      },
       { cause },
     ),
     {
       ...details,
       retryable: false,
-      limit: { ...limit, ...selectedFileRequirement(cause) },
+      ...(ceiling === undefined
+        ? { limit: { ...limit, ...selectedFileRequirement(cause) } }
+        : { limit: undefined, fixedAllowance: ceiling }),
     },
   );
+};
 
 export const artifactFileSizeConstraintFor =
   (

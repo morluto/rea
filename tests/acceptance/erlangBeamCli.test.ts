@@ -2,6 +2,7 @@ import { erlangBeamSchema } from "../../src/domain/erlang/beam.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
@@ -11,6 +12,7 @@ import {
   erlangBeamOtp29Fixture,
 } from "../../src/erlang/Beam.fixture.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
@@ -74,6 +76,61 @@ const extendedFirstAtomLength = (): Buffer => {
   extended.writeUInt32BE(extended.length - 8, 4);
   return extended;
 };
+
+cliTest(
+  "identifies the decoded offset of a truncated module inside valid gzip",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-beam-gzip-errors-");
+    const module = erlangBeamFixture();
+    const plain = module.subarray(0, -4);
+    const compressed = gzipSync(plain);
+    const { call } = await sharedMcp();
+    const formExtent = {
+      offset: 8,
+      field: "form",
+      available_bytes: plain.length - 8,
+      required_bytes: module.length - 8,
+    };
+    for (const { label, bytes, extent, decoded } of [
+      { label: "module", bytes: plain, extent: formExtent, decoded: false },
+      {
+        label: "compressed-module",
+        bytes: compressed,
+        extent: formExtent,
+        decoded: true,
+      },
+      {
+        label: "gzip-framing",
+        bytes: compressed.subarray(0, -4),
+        extent: {},
+        decoded: false,
+      },
+    ]) {
+      const path = join(root, `${label}.beam`);
+      await writeFile(path, bytes);
+      const cliResult = await cli.run({
+        arguments: ["inspect-erlang-beam", path, "--json"],
+      });
+      expect(cliResult.exitCode).toBe(1);
+      const reply = await call("inspect_erlang_beam", { path });
+      const { error } = parseMcpToolError(reply);
+      expect(cliResult.json).toMatchObject({
+        code: error.code,
+        details: error.details,
+      });
+      expect(error).toMatchObject({
+        code: "unsupported_target",
+        details: { path, failure_kind: "truncated", format: "beam", ...extent },
+      });
+      if (decoded) {
+        expect(error.details).toHaveProperty("offset_space", "decompressed");
+        expect(error.message).toContain("Decompressed BEAM module");
+      } else {
+        expect(error.details).not.toHaveProperty("offset_space");
+      }
+    }
+  },
+);
 
 cliTest(
   "reports BEAM tables and code for a path relative to the CLI working directory",

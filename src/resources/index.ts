@@ -67,6 +67,11 @@ export {
   artifactReaderLimitFailure,
   zipPackageConstraint,
 } from "./ArtifactReaderLimits.js";
+export {
+  admitArtifactExpansion,
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
+} from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -119,6 +124,7 @@ export {
 } from "./StableArtifactObservation.js";
 export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
+  checkTextFilePath,
   fileAccessFailureReason,
   writeTextFile,
   writeTextParts,
@@ -140,10 +146,8 @@ export {
 export type {
   StableArtifactFileSystem,
   StableArtifactHandle,
-  StableArtifactHandleOptions,
   StableArtifactSnapshot,
   StableArtifactStream,
-  StableArtifactStreamOptions,
 } from "./readStableArtifact.js";
 export {
   ArtifactPathRegistry,
@@ -151,10 +155,10 @@ export {
   DestinationPathUnrepresentableFailure,
   absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
-  currentDirectoryPrefixLimitation,
+  redundantSegmentsLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
 export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
 export {
