@@ -53,6 +53,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   nativeToolchain: {
     cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
+  delphiBinary: {
+    cases: [
+      "tests/acceptance/delphiBinaryCli.test.ts",
+      "tests/boundary/mcp/delphiBinaryMcp.test.ts",
+    ],
+  },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
   },

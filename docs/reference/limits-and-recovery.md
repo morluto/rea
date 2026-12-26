@@ -214,6 +214,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `max_decoded_bytes` (default 32 MiB, at most 256 MiB).
 `inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
+`inspect_delphi_binary` (`max_entries`),
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
 `inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`, `max_fact_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
@@ -289,6 +290,7 @@ whose declared count exceeds `max_entries` reports that count as
 
 ### Static reader read allowance
 
+`inspect_delphi_binary`,
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
 `inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and

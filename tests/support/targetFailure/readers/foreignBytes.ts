@@ -28,6 +28,7 @@ export default targetFailureReaders([
   foreign("inspect_go_binary", "unrecognized", "native-binary"),
   foreign("inspect_elf_notes", "unrecognized", "elf"),
   foreign("inspect_elf_dependencies", "unrecognized", "native-binary"),
+  foreign("inspect_delphi_binary", "unrecognized", "native-binary"),
   foreign("inspect_elf_debug_link", "unrecognized", "elf"),
   foreign("inspect_elf_unwind_ranges", "unrecognized", "elf"),
   foreign("inspect_devicetree", "unsupported", "native-binary"),

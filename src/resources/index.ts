@@ -41,6 +41,7 @@ export {
   yieldArtifactRead,
   bindArtifactFileCleanup,
   mapArtifactFileFailure,
+  stagedArtifactFileFailure,
   withArtifactFileHandle,
   withArtifactRegularFile,
 } from "./ArtifactFileOperation.js";

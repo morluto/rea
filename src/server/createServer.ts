@@ -259,6 +259,7 @@ export const createServer = (
     dwarfUnits,
     delphiMap,
     nativeToolchain,
+    delphiBinary,
     elfDependencies,
     webNetworkCapture,
     javascriptRecovery,
@@ -467,6 +468,7 @@ export const createServer = (
         dwarfUnits,
         delphiMap,
         nativeToolchain,
+        delphiBinary,
         elfDependencies,
       });
     },

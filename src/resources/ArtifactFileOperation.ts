@@ -189,6 +189,23 @@ export const mapArtifactFileFailure = (
   );
 };
 
+export const stagedArtifactFileFailure = (
+  cause: unknown,
+  failure: unknown,
+): unknown => {
+  if (cause instanceof ArtifactFileCancelled) return failure;
+  if (!(cause instanceof ArtifactFileCleanupFailure)) return cause;
+  const physical = cause.fileCleanupFailure;
+  if (physical.outcome.kind !== "completed") return cause;
+  return new ArtifactFileCleanupFailure(
+    new RegularFileCleanupFailure({
+      ...physical,
+      outcome: { kind: "failed", cause: failure },
+    }),
+    cause.cleanupLease,
+  );
+};
+
 export interface ArtifactFilePrimaryFacts {
   readonly cause: unknown;
   readonly origin: "opaque-operation" | "owned-or-classified";

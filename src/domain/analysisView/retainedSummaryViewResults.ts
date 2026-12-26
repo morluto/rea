@@ -36,6 +36,7 @@ import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSu
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
 import { elfDependenciesSummaryViewResultSchema } from "./summarySchemas/elfDependenciesSummarySchema.js";
+import { delphiBinarySummaryViewResultSchema } from "./summarySchemas/delphiBinarySummarySchema.js";
 import { endpointComparisonSummaryViewResultSchema } from "./summarySchemas/endpointComparisonSummarySchemas.js";
 import { erlangBeamSummaryViewResultSchema } from "./summarySchemas/erlangBeamSummarySchemas.js";
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
@@ -131,6 +132,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_pe_imports: peImportsSummaryViewResultSchema,
   inspect_pe_resources: peResourcesSummaryViewResultSchema,
   inspect_elf_dependencies: elfDependenciesSummaryViewResultSchema,
+  inspect_delphi_binary: delphiBinarySummaryViewResultSchema,
   inspect_byte_entropy: byteEntropySummaryViewResultSchema,
   gdb_console: gdbCommandSummaryViewResultSchema,
   inspect_with_objdump: objdumpSummaryViewResultSchema,

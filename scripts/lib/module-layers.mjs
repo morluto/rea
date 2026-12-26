@@ -380,6 +380,7 @@ export const ENTRY_FILES = Object.freeze(
         "pwntools/PwntoolsProviderIdentity.ts",
         "pwntools/PwntoolsRecordedCrashProvider.ts",
         "toolchain/NativeToolchainProvider.ts",
+        "delphi/DelphiBinaryProvider.ts",
         "uniffi/UniffiLibraryProvider.ts",
         "windows/WindowsShortcutProvider.ts",
       ],

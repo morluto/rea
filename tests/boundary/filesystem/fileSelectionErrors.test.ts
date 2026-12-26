@@ -11,6 +11,7 @@ import { createKernelBuildConfigService } from "../../../src/composition/binaryD
 import { createKernelModuleService } from "../../../src/composition/binaryDiagnostics/kernelModule.js";
 import { createNativeInitializersService } from "../../../src/composition/binaryDiagnostics/nativeInitializers.js";
 import { createNativeToolchainService } from "../../../src/composition/binaryDiagnostics/nativeToolchain.js";
+import { createDelphiBinaryService } from "../../../src/composition/binaryDiagnostics/delphiBinary.js";
 import { createPeCertificatesService } from "../../../src/composition/binaryDiagnostics/peCertificates.js";
 import { createPeImportsService } from "../../../src/composition/binaryDiagnostics/peImports.js";
 import { createPeLoadConfigService } from "../../../src/composition/binaryDiagnostics/peLoadConfig.js";
@@ -40,6 +41,7 @@ it.each([
   ["inspect_kernel_module", createKernelModuleService],
   ["inspect_native_initializers", createNativeInitializersService],
   ["identify_native_toolchain", createNativeToolchainService],
+  ["inspect_delphi_binary", createDelphiBinaryService],
   ["inspect_pe_certificates", createPeCertificatesService],
   ["inspect_pe_imports", createPeImportsService],
   ["inspect_pe_load_config", createPeLoadConfigService],

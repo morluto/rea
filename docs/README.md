@@ -36,6 +36,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [DWARF compile units](guides/native/dwarf-units.md)
 - [Delphi MAP symbols and source lines](guides/native/delphi-map.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
+- [Delphi and C++Builder executables](guides/native/delphi-binaries.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
 - [YARA rule matches](guides/native/yara-matches.md)
 - [ELF separate debug files](guides/native/elf-debug-link.md)

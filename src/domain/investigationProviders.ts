@@ -82,6 +82,12 @@ export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const DELPHI_BINARY_PROVIDER = Object.freeze({
+  id: "rea-delphi-binary",
+  name: "REA Delphi and C++Builder RTTI and form reader",
+  version: "1",
+} as const);
+
 export const ELF_DEBUG_LINK_PROVIDER = Object.freeze({
   id: "rea-elf-debug-link",
   name: "REA ELF debug-link parser",

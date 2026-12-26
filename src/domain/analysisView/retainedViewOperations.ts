@@ -56,6 +56,7 @@ const sharedResultParents = {
   inspect_pe_imports: AGENT_BUDGET,
   inspect_pe_resources: AGENT_BUDGET,
   inspect_elf_dependencies: AGENT_BUDGET,
+  inspect_delphi_binary: AGENT_BUDGET,
   inspect_binary_layout: AGENT_BUDGET,
   inspect_go_binary: AGENT_BUDGET,
   gdb_console: AGENT_BUDGET,
