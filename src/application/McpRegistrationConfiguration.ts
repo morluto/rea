@@ -23,6 +23,7 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
+  nativeProjectRegistrationPresent,
   readClientConfigurationFiles,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationFileError,
@@ -168,7 +169,21 @@ export const prepareRegistration = async (
         ),
       );
     }
-    if (imported.value !== undefined) {
+    const projectDirectory =
+      client.scope === "project"
+        ? (client.projectConfiguration?.directory ?? client.projectRoot)
+        : process.cwd();
+    const suppressedProjectImport =
+      imported.value !== undefined &&
+      !(client.setupClient.claudeImportPaths ?? []).includes(
+        imported.value.path,
+      ) &&
+      (await nativeProjectRegistrationPresent(
+        client.setupClient,
+        projectDirectory,
+        platform,
+      ));
+    if (imported.value !== undefined && !suppressedProjectImport) {
       if (
         clientRegistrationOwnership(
           imported.value.entry,

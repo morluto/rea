@@ -24,6 +24,7 @@ import {
   inspectClientConfiguration,
 } from "../../../src/application/SetupClientConfiguration.js";
 import { prepareRegistration } from "../../../src/application/McpRegistrationConfiguration.js";
+import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import {
   runUninstall,
   systemUninstallHost,
@@ -538,9 +539,9 @@ it("preserves owned project import settings when setup and mcp add shadow it", a
   try {
     const row = await mimoRow(home);
     if (row === undefined) throw new Error("MiMo Code row is missing");
-    expect(await configureClientConfiguration(row, {}, command)).toMatchObject(
-      { status: "configured" },
-    );
+    expect(await configureClientConfiguration(row, {}, command)).toMatchObject({
+      status: "configured",
+    });
     const written = parseJsonc(await readFile(row.configPath, "utf8")) as {
       mcp: { rea: Record<string, unknown> };
     };
@@ -598,6 +599,126 @@ it("preserves owned project import settings when setup and mcp add shadow it", a
   });
   expect(candidate.mcp.rea.timeout).toBe(12345);
   expect(candidate.mcp.rea.enabled).toBe(false);
+});
+
+it("does not consult a project import a native project row suppresses", async () => {
+  const writeProject = async (home: string) => {
+    const project = join(home, "project");
+    await mkdir(join(project, ".mimocode"), { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    await writeFile(
+      join(project, ".mimocode", "mimocode.jsonc"),
+      JSON.stringify({
+        mcp: {
+          rea: { type: "local", command: ["mine"], enabled: true },
+        },
+      }),
+    );
+    await writeFile(
+      join(project, ".claude.json"),
+      JSON.stringify({
+        mcpServers: { rea: { command: "other-server", args: ["serve"] } },
+      }),
+    );
+    return project;
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-suppressed-import-");
+  const project = await writeProject(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(await configureClientConfiguration(row, {}, command)).toMatchObject({
+      status: "configured",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+
+  const addHome = await createTestTempDirectory(
+    "rea-mimo-suppressed-import-add-",
+  );
+  const addProject = await writeProject(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: addProject,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(addProject);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  if (!prepared.ok) throw prepared.error;
+});
+
+it("recommends setup for a repairable owned project import", async () => {
+  const home = await createTestTempDirectory("rea-mimo-import-doctor-");
+  const project = join(home, "project");
+  await mkdir(project, { recursive: true });
+  const projectImport = join(project, ".claude.json");
+  const inspect = async (entry: Record<string, unknown>) => {
+    await writeFile(
+      projectImport,
+      JSON.stringify({ mcpServers: { rea: entry } }),
+    );
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      return (
+        await readClientRegistrationStatuses(home, undefined, {
+          platform,
+          environment: {},
+          selectedClientIds: ["mimo_code"],
+        })
+      ).find(({ client }) => client === "mimo_code");
+    } finally {
+      cwd.mockRestore();
+    }
+  };
+
+  const disabled = await inspect({
+    command: command[0],
+    args: command.slice(1),
+    disabled: true,
+  });
+  expect(disabled).toMatchObject({
+    state: "stale",
+    scope: "project",
+    config_path: projectImport,
+  });
+  expect(disabled?.remediation).toContain("rea setup");
+  expect(disabled?.remediation).not.toContain("Update or remove");
+
+  const stale = await inspect({
+    command: "npx",
+    args: ["-y", "rea-agents@1.0.0", "mcp"],
+  });
+  expect(stale).toMatchObject({
+    state: "stale",
+    scope: "project",
+    config_path: projectImport,
+  });
+  expect(stale?.remediation).toContain("rea setup");
+  expect(stale?.remediation).not.toContain("Update or remove");
+  expect(stale?.remediation).not.toContain("Replace the launcher in");
 });
 
 it("writes the override file that loads last", async () => {

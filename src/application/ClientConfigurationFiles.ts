@@ -773,6 +773,7 @@ export interface EffectiveClientRegistrationConfiguration {
     readonly source: ClientConfigurationSource;
   }[];
   readonly preservesOriginalRegistration?: true;
+  readonly importedRegistration?: true;
 }
 
 export const hasProjectRegistrationContribution = ({
@@ -1064,6 +1065,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
   sources.push(...upper);
 
+  let importedRegistration = false;
   if (
     client.format === "mimo_code" &&
     (client.claudeImportPaths?.length ?? 0) > 0 &&
@@ -1079,7 +1081,8 @@ export const readEffectiveClientRegistrationConfiguration = async (
     );
     if (!imported.ok)
       return err({ kind: "unreadable", scope: "project", ...imported.error });
-    if (imported.value !== undefined)
+    if (imported.value !== undefined) {
+      importedRegistration = true;
       sources.push({
         ...mimoCodeClaudeImportDocument(imported.value),
         sourcePath: imported.value.path,
@@ -1087,6 +1090,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
           ? "user"
           : "project",
       });
+    }
   }
 
   if (client.name === "kiro" && project.mode !== "ownership") {
@@ -1160,6 +1164,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     ...(preservesOriginalRegistration
       ? { preservesOriginalRegistration: true as const }
       : {}),
+    ...(importedRegistration ? { importedRegistration: true as const } : {}),
     ...(environmentError === undefined ? {} : { environmentError }),
     ...(userAliases.length === 0 ? {} : { projectUserAliases: userAliases }),
   };
@@ -1367,6 +1372,7 @@ const readEffectiveUserConfiguration = async (
         ...(mimoProjectImportPath === undefined
           ? {}
           : { projectInspection: "evaluated" as const }),
+        importedRegistration: true as const,
         declarations: [{ source, entry: imported.value.entry }],
       });
     }
@@ -1610,6 +1616,40 @@ const presentProjectSources = async (
       return source === undefined ? [] : [source];
     }),
   );
+};
+
+export const nativeProjectRegistrationPresent = async (
+  client: SetupClient,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
+): Promise<boolean> => {
+  const paths = await presentProjectSources(client, projectDirectory, platform);
+  if (!paths.ok) {
+    throwCleanupFailure(paths.error, resources);
+    return false;
+  }
+  for (const { path, userPath } of paths.value) {
+    if (userPath !== undefined) continue;
+    const configuration = await readConfigurationFile(
+      path,
+      projectDocumentFormat(client),
+      resources,
+    );
+    if (!configuration.ok) {
+      throwCleanupFailure(configuration.error, resources);
+      continue;
+    }
+    if (
+      configuration.value !== undefined &&
+      effectiveClientServer(
+        configuration.value,
+        PRODUCT_IDENTITY.mcpServerKey,
+      ) !== undefined
+    )
+      return true;
+  }
+  return false;
 };
 
 const readPiTrustDocument = async (

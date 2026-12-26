@@ -12,6 +12,7 @@ import {
   clientConfigurationForWrite,
   clientWriteDialect,
   effectiveClientConfiguration,
+  nativeProjectRegistrationPresent,
   readConfigurationText,
   type ClientConfigurationSource,
   type ClientConfigurationFileError,
@@ -224,6 +225,17 @@ const mimoCodeImportForSetup = async (
       throw imported.error.cleanupFailure;
     return err(imported.error.detail);
   }
+  if (
+    imported.value !== undefined &&
+    !(client.claudeImportPaths ?? []).includes(imported.value.path) &&
+    (await nativeProjectRegistrationPresent(
+      client,
+      process.cwd(),
+      platform,
+      resources,
+    ))
+  )
+    return ok(undefined);
   if (
     imported.value !== undefined &&
     clientRegistrationOwnership(imported.value.entry, client) !== "owned"
