@@ -56,6 +56,21 @@ const gnuLongNameMember = (path: string): TarFixtureMember => ({
   dialect: "gnu",
 });
 
+const gnuVolumeLabel = (edit?: (block: Buffer) => void): Buffer => {
+  const block = Buffer.alloc(512);
+  block.write("Backup 1", 0, "latin1");
+  block.write("15313546734", 136, "latin1");
+  block.write("V", 156, "latin1");
+  edit?.(block);
+  return writeTarChecksum(block);
+};
+
+const labelled = (label: Buffer): Buffer =>
+  Buffer.concat([
+    label,
+    tarFixture([{ name: "a.txt", data: "a", dialect: "gnu" }]),
+  ]);
+
 const write = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-tar-", name, bytes);
 
@@ -154,6 +169,37 @@ describe("tar recognition", () => {
     expect(recognizeTarPrefix(gzipSync(Buffer.alloc(2048, 7)))).toBeUndefined();
   });
 
+  it("claims an archive that starts with a GNU volume label", () => {
+    const bytes = labelled(gnuVolumeLabel());
+    expect(recognizeTarPrefix(bytes)).toEqual({
+      state: "recognized",
+      compression: "none",
+    });
+    expect(recognizeTarPrefix(gzipSync(bytes))).toEqual({
+      state: "recognized",
+      compression: "gzip",
+    });
+  });
+
+  it.each([
+    [
+      "another typeflag",
+      gnuVolumeLabel((block) => void block.write("0", 156, "latin1")),
+    ],
+    [
+      "bytes in the magic field",
+      gnuVolumeLabel((block) => void block.write("x", 257, "latin1")),
+    ],
+    [
+      "bytes at the end of the block",
+      gnuVolumeLabel((block) => void block.write("x", 511, "latin1")),
+    ],
+    ["a bad checksum", Buffer.from(gnuVolumeLabel()).fill("X", 0, 1)],
+    ["a missing last byte", gnuVolumeLabel().subarray(0, 511)],
+  ])("does not claim a label block with %s", (_name, block) => {
+    expect(recognizeTarPrefix(block)).toBeUndefined();
+  });
+
   it("reports the reason for a bad header checksum", () => {
     const bytes = tarFixture([{ name: "a.txt", data: "a" }]);
     bytes[0] = (bytes[0] ?? 0) ^ 1;
@@ -186,6 +232,35 @@ describe.each([
   ["stored", tarFixture, "none"],
   ["gzip", gzipTarFixture, "gzip"],
 ] as const)("%s tar inventory", (_name, build, compression) => {
+  it.each([
+    { place: "first", before: [], paths: ["a.txt"] },
+    {
+      place: "after another member",
+      before: [{ name: "b.txt", data: "b" }],
+      paths: ["b.txt", "a.txt"],
+    },
+  ])(
+    "reads every member when a GNU volume label is $place",
+    async ({ before, paths }) => {
+      const bytes = Buffer.concat([
+        tarMembers(before),
+        labelled(gnuVolumeLabel()),
+      ]);
+      const result = await read(
+        compression === "gzip" ? gzipSync(bytes) : bytes,
+      );
+      expect(result.entries.map(({ path }) => path)).toEqual(paths);
+      expect(result.contents.get("a.txt")).toBe("a");
+      expect(result.coverage).toMatchObject([
+        { status: "complete", limitations: [] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        dialects: before.length === 0 ? ["gnu"] : ["gnu", "ustar"],
+        end_state: "end-marker",
+      });
+    },
+  );
+
   it("lists members with modes, links and complete coverage", async () => {
     const result = await read(build(RELEASE_TAR_MEMBERS));
     expect(
@@ -387,6 +462,71 @@ describe.each([
     expect(result.omissions).toEqual([
       { path: "disk/image.raw", kind: "unsupported" },
       { path: "disk/long.raw", kind: "unsupported" },
+    ]);
+  });
+
+  it("reads the folders of a GNU incremental backup", async () => {
+    const list = (...names: string[]) => `${names.join("\0")}\0\0`;
+    const gnu = { dialect: "gnu" as const };
+    const result = await read(
+      build([
+        { ...gnu, name: "./", type: "D", data: list("Ya.txt", "Ddeep") },
+        { ...gnu, name: "./deep/", type: "D", data: list("Nold", "Yb.txt") },
+        { ...gnu, name: "./a.txt", data: "a" },
+        { ...gnu, name: "./deep/b.txt", data: "b" },
+      ]),
+    );
+    expect(
+      result.entries.map(({ path, kind, declaredSize }) => [
+        path,
+        kind,
+        declaredSize,
+      ]),
+    ).toEqual([
+      ["deep/", "directory", null],
+      ["a.txt", "file", 1],
+      ["deep/b.txt", "file", 1],
+    ]);
+    expect(result.entries[0]?.formatMetadata).toMatchObject({ typeflag: "D" });
+    expect(result.contents.get("deep/b.txt")).toBe("b");
+    expect(result.omissions).toEqual([]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringMatching(/^2 GNU incremental folder list/u),
+          expect.stringMatching(/^3 tar member name/u),
+        ],
+      },
+    ]);
+  });
+
+  it("does not call a POSIX incremental backup complete", async () => {
+    const result = await read(
+      build([
+        { name: "s/", type: "5", pax: { "GNU.dumpdir": "Nkept\0Ynew\0\0" } },
+        { name: "s/new", data: "a" },
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual(["s/", "s/new"]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringMatching(/^1 GNU incremental folder list/u)],
+      },
+    ]);
+  });
+
+  it("omits typeflag D as a vendor record outside GNU headers", async () => {
+    const result = await read(
+      build([
+        { name: "folder/", type: "D", data: "record" },
+        { name: "after.txt", data: "a" },
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual(["after.txt"]);
+    expect(result.omissions).toMatchObject([
+      { path: "folder", kind: "unsupported" },
     ]);
   });
 

@@ -224,6 +224,8 @@
 
 - Keep the original file error when reading JSON input in the CLI, so a permission denial still reports which file needs read access even if its error code is available only once.
 
+- Ignore error-shaped data inside a failed CLI report when suggesting flags. Keep the flags recorded by the report itself or its analysis. [#18940](https://github.com/morluto/rea/issues/18940).
+
 - Keep recorded limits and partial observations in successful CLI results unchanged. Only command failures get recovery flags from error details. [#18940](https://github.com/morluto/rea/issues/18940).
 
 - Return a failing exit status when an analysis command reports a failure without a structured error. Keep its original CLI output and use the error envelope for `--full-output`. [#18940](https://github.com/morluto/rea/issues/18940).
@@ -388,6 +390,8 @@
 
 - Report how many bytes are available when an Amiga Hunk input ends before the four-byte magic is complete.
 
+- Report the file offset and available and required byte counts for a truncated Debian package member. Keep the inventory of earlier members. [#14239](https://github.com/morluto/rea/issues/14239).
+
 - List the files in a Debian package when other bytes follow a gzip stream inside it, instead of refusing the archive. Nonzero bytes after a gzip or Zstandard stream now make the inspection partial and appear in its limitations. [#24611](https://github.com/morluto/rea/pull/24611). Thanks @Plastic-time.
 
 - Report nonzero bytes after Amiga Hunk name terminators as unknown coverage, with the byte count and first offset, instead of complete. [#24047](https://github.com/morluto/rea/issues/24047).
@@ -501,6 +505,8 @@
 - Read named and typed catches, rethrows and [guarded returns](https://github.com/morluto/rea/pull/23784). Follow [local variables initialized from short constants](https://github.com/morluto/rea/pull/23767) and read-only parameter copies into handlers. A guarded field initializer keeps the original receiver while preparing its value. The listing keeps setup calls outside `try` and can show a protected block inside a loop. Thanks @XiaoBinGan.
 
 - Read Safari HAR exports that contain a cookie without an expiry date instead of refusing the whole capture. [#23658](https://github.com/morluto/rea/pull/23658). Thanks @Plastic-time.
+
+- Report the file offset, available bytes and minimum length when a Mach-O bind or rebase operand or a bind symbol ends early. [#24459](https://github.com/morluto/rea/pull/24459). Thanks @xu91102.
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
 
@@ -670,6 +676,8 @@
 - Keep global npm updates working when the user enables workspaces in their npm configuration. [#22874](https://github.com/morluto/rea/pull/22874). Thanks @Plastic-time.
 
 - Print the compiled CLI version for bare `rea --version` without loading the full command runner. [#23462](https://github.com/morluto/rea/pull/23462). Thanks @ShuaixinHuang.
+
+- Run CodeQL on pull requests from forks into `morluto/rea` when GitHub withholds repository variables.
 
 - Include the verifier CDP command inventory in fast CI test selections for JavaScript and TypeScript script changes. [#23127](https://github.com/morluto/rea/pull/23127). Thanks @Plastic-time.
 
@@ -1022,9 +1030,13 @@
 
 - Map EVM byte PCs to Solidity source locations using a selected compiler artifact. Include snippets when the supplied source bytes match the compiler metadata. [#23509](https://github.com/morluto/rea/pull/23509). Thanks @imawais004.
 
+- Inspect saved Solidity compiler JSON through the CLI and MCP. Select the source file, contract, and creation or runtime bytecode to see the recovered interface with compiler-artifact provenance. [#12743](https://github.com/morluto/rea/pull/12743). Thanks @akshad-exe.
+
 - Pin Solidity source-map attribution to a trusted compiler-output SHA-256. Snippets from unpinned artifacts are marked as candidates.
 
 - Report an HFS+ or HFSX volume header cut before its version as truncated.
+
+- Raise limits per call for web projections, audit logs, Android mappings and Vineflower output. Clients should read `details.limit` or `details.reader_limit` when a refusal reports `adjustable_budget` in place of `fixed_ceiling`. [#24293](https://github.com/morluto/rea/pull/24293). Thanks @gaurav-d03.
 
 - Set separate file and retained fact limits for `inspect_cargo_manifest`. On refusal, clients should read `details.limit` in place of `fixed_ceiling`. [#21928](https://github.com/morluto/rea/pull/21928). Thanks @dark13b.
 
@@ -2157,6 +2169,8 @@
 
 - Report incomplete V8 code cache headers as truncated with their available and required byte counts. [#20968](https://github.com/morluto/rea/pull/20968). Thanks @2SinceJuly.
 
+- Open the ELF debug files that `objcopy --only-keep-debug` writes for dynamically linked programs, instead of refusing them because the interpreter path has no bytes. [#24730](https://github.com/morluto/rea/pull/24730). Thanks @Plastic-time.
+
 - Report legacy Qualcomm `.mbn` files with a known version and a short header as truncated. [#21184](https://github.com/morluto/rea/pull/21184). Thanks @XiaoBinGan.
 
 - Verify the RFC 3533 CRC32 of each examined Ogg Opus header page and report mismatches as a limitation with unknown coverage, keeping the page regions and header facts listed. The opaque audio tail is not CRC-checked. [#20355](https://github.com/morluto/rea/issues/20355).
@@ -2218,6 +2232,8 @@
 - Keep IL2CPP version 108 string samples readable when the byte limit splits a UTF-8 character. [#20556](https://github.com/morluto/rea/pull/20556). Thanks @mvanhorn.
 
 - Name the target of CUDA 13 cubins built for sm_75 through sm_90 in `inspect_gpu_code_objects`, instead of reporting an unknown target and partial coverage. Thanks @mvanhorn.
+
+- Read HAR exports from Proxyman 2.5.3, 4.14.0 and 6.7.0, which write `-1` for the send, wait and receive times and can leave the server address empty, instead of refusing the whole capture. The report keeps those values and says they are unknown. [#24689](https://github.com/morluto/rea/pull/24689). Thanks @Plastic-time.
 
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
@@ -3036,6 +3052,7 @@
 
 - Refuse Evidence and snapshot overwrites when the destination changes during staging. [#19407](https://github.com/morluto/rea/issues/19407). Thanks @PCTEJA.
 
+- **Tar volume labels:** `inspect-artifact` and `extract-artifact` read archives that start with a GNU `tar -V` volume label, stored or in gzip. [#24678](https://github.com/morluto/rea/pull/24678). Thanks @Plastic-time.
 - Report `none` as the source when `rea config --get` has no provider setting value. [#14040](https://github.com/morluto/rea/pull/14040). Thanks @KrishPatel1905.
 
 - Forward caller cancellation to pending Windows snapshot copies and preserve native error details. [#19790](https://github.com/morluto/rea/pull/19790). Thanks @ShuaixinHuang.
@@ -3231,6 +3248,8 @@
 - Cancel CDP discovery and its HTTP request when another listener stops the abort event. [#19656](https://github.com/morluto/rea/pull/19656). Thanks @ShuaixinHuang.
 
 - Cancel source-map requests when a fetch host stops the abort event, and release responses that arrive after cancellation. [#19918](https://github.com/morluto/rea/pull/19918). Thanks @ShuaixinHuang01.
+
+- Read GNU tar incremental backups (`tar -g`) of the current folder instead of refusing them, and list their folders as directories. Coverage of an incremental backup in GNU or POSIX format is now `unknown`, because the names each folder held are not reported. [#25086](https://github.com/morluto/rea/pull/25086). Thanks @Plastic-time.
 
 - Accept loopback browser socket URLs in Electron target listing and page inspection. Redact socket identifiers and report incomplete transport cleanup when a listing is cancelled. [#19909](https://github.com/morluto/rea/pull/19909). Thanks @Ali-Raza-Arain.
 

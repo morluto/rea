@@ -1,4 +1,5 @@
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { controlledCleanup } from "../../tests/support/lifecycleHarness.js";
 import { expect, it } from "vitest";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -134,42 +135,24 @@ it.each([false, true])(
 );
 
 it("shares an in-flight release and permits one new attempt after failure", async () => {
-  const pending: ((failure?: Error) => void)[] = [];
-  let attempts = 0;
-  const lease = new AnalysisCleanupLease(() => {
-    attempts++;
-    return new Promise<void>((resolve, reject) => {
-      pending.push((failure) =>
-        failure === undefined ? resolve() : reject(failure),
-      );
-    });
-  }, ["owned control"]);
+  const failure = new Error("controlled release failure");
+  const cleanup = controlledCleanup({ refused: true, failure });
+  const lease = new AnalysisCleanupLease(cleanup.close, ["owned control"]);
   const owner = lease.asCloseOwner();
-  try {
-    const first = owner.close();
-    const shared = lease.release();
-    const rejected = Promise.allSettled([first, shared]);
-    await Promise.resolve();
-    expect(attempts).toBe(1);
-    const failure = new Error("controlled release failure");
-    pending[0]!(failure);
-    for (const outcome of await rejected)
-      expect(outcome).toEqual({ status: "rejected", reason: failure });
-    expect(owner.cleanupResources).toEqual(["owned control"]);
-    expect(lease.released).toBe(false);
-    const retry = owner.close();
-    const sharedRetry = lease.release();
-    await Promise.resolve();
-    expect(attempts).toBe(2);
-    pending[1]!();
-    await Promise.all([retry, sharedRetry]);
-    expect(lease.released).toBe(true);
-    expect(owner.cleanupResources).toEqual([]);
-    await owner.close();
-    expect(attempts).toBe(2);
-  } finally {
-    for (const settle of pending) settle();
-  }
+  const rejected = await Promise.allSettled([owner.close(), lease.release()]);
+  for (const outcome of rejected)
+    expect(outcome).toEqual({ status: "rejected", reason: failure });
+  expect(cleanup.attempts).toBe(1);
+  expect(owner.cleanupResources).toEqual(["owned control"]);
+  expect(lease.released).toBe(false);
+
+  cleanup.allow();
+  await Promise.all([owner.close(), lease.release()]);
+  expect(cleanup.attempts).toBe(2);
+  expect(lease.released).toBe(true);
+  expect(owner.cleanupResources).toEqual([]);
+  await owner.close();
+  expect(cleanup.attempts).toBe(2);
 });
 
 it("preserves a producer's live attribution when binding direct completion", async () => {

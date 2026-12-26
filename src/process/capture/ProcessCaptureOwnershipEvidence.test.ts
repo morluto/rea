@@ -1,10 +1,8 @@
-import { spawn } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ProcessIdentityObservation,
   ProcessOwnershipHost,
   ProcessTableEntry,
-  ProcessRunTokenObservation,
 } from "../ProcessOwnership.js";
 import { observeOwnedProcessGroups } from "../ProcessOwnershipObservation.js";
 import { ProcessOwnershipEvidenceOwner } from "../ProcessOwnershipEvidence.js";
@@ -13,7 +11,7 @@ import {
   ProcessCaptureResourceScope,
 } from "./ProcessCaptureLifecycle.js";
 import { cleanupOwnedProcessGroup } from "../ProcessOwnership.js";
-import { processRow } from "../ProcessOwnership.fixture.js";
+import { byPid, processRow } from "../ProcessOwnership.fixture.js";
 
 const runId = "capture-run";
 const root: ProcessTableEntry = processRow(100, 1, 100, "capture-root");
@@ -29,55 +27,42 @@ describe("capture ownership evidence lifetime", () => {
       ...(rootAlive ? [root] : []),
       helperMoved ? { ...helper, parentPid: 1, processGroupId: 200 } : helper,
     ];
-    const processIdentities = (
-      members: readonly ProcessTableEntry[],
-    ): Promise<ReadonlyMap<number, ProcessIdentityObservation>> =>
-      Promise.resolve(
-        new Map(
-          members.map((member) => [
-            member.pid,
-            !rootAlive && member.pid === 100
-              ? {
-                  state: "absent" as const,
-                  reason: "not-found-in-caller-pid-namespace" as const,
-                }
-              : {
-                  state: "readable" as const,
-                  identity: member.pid === 101 ? helperIdentity : "start-100",
-                  relation: {
-                    state: "observed" as const,
-                    parentPid: member.pid === 100 ? 1 : helperMoved ? 1 : 100,
-                    processGroupId:
-                      member.pid === 100 ? 100 : helperMoved ? 200 : 100,
-                  },
-                },
-          ]),
-        ),
-      );
     const host: ProcessOwnershipHost = {
-      listProcesses: () => Promise.resolve(processRows()),
-      environment: () => Promise.resolve({}),
-      processIdentities,
-      runTokens: (members) =>
-        Promise.resolve(
-          new Map<number, ProcessRunTokenObservation>(
-            members.map((member) => [
-              member.pid,
-              member.pid === 101 && helperMoved
-                ? {
-                    state: "unavailable" as const,
-                    reason: "platform_binary_environment_withheld",
-                  }
-                : { state: "readable" as const, runId },
-            ]),
-          ),
+      listProcesses: async () => processRows(),
+      environment: async () => ({}),
+      processIdentities: async (members) =>
+        byPid(members, ({ pid }): ProcessIdentityObservation => {
+          if (!rootAlive && pid === root.pid)
+            return {
+              state: "absent",
+              reason: "not-found-in-caller-pid-namespace",
+            };
+          const moved = pid === helper.pid && helperMoved;
+          return {
+            state: "readable",
+            identity: pid === helper.pid ? helperIdentity : "start-100",
+            relation: {
+              state: "observed",
+              parentPid: pid === root.pid || moved ? 1 : 100,
+              processGroupId: moved ? 200 : 100,
+            },
+          };
+        }),
+      runTokens: async (members) =>
+        byPid(members, ({ pid }) =>
+          pid === helper.pid && helperMoved
+            ? {
+                state: "unavailable" as const,
+                reason: "platform_binary_environment_withheld",
+              }
+            : { state: "readable" as const, runId },
         ),
-      signalGroup: () => undefined,
+      signalGroup: vi.fn(),
     };
 
     await expect(
       observeSettlement({
-        runId: runId,
+        runId,
         processGroupIds: [100],
         ownershipEvidence: owner,
         settleMs: 0,
@@ -131,11 +116,13 @@ describe("capture ownership evidence lifetime", () => {
       state: "unverified",
     });
     expect(removeTemporaryRoot).not.toHaveBeenCalled();
+    expect(host.signalGroup).not.toHaveBeenCalled();
 
     helperIdentity = "replacement-101";
     await observeOwnedProcessGroups(runId, [100], host, undefined, owner);
     expect(owner.candidates).toEqual([]);
     await resources.close();
+    expect(host.signalGroup).not.toHaveBeenCalled();
     expect(removeTemporaryRoot).toHaveBeenCalledExactlyOnceWith(
       "authored-root",
     );
@@ -148,22 +135,9 @@ it.each([
   "zombie",
   "unavailable",
 ] as const)(
-  "classifies completed inert-child settlement with native %s facts",
+  "classifies a stale process row with %s identity evidence",
   async (native) => {
-    const child = spawn(process.execPath, ["-e", "process.exit(0)"], {
-      detached: process.platform !== "win32",
-      stdio: "ignore",
-    });
-    await new Promise<void>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", (code) =>
-        code === 0
-          ? resolve()
-          : reject(new Error(`Inert child exit ${String(code)}`)),
-      );
-    });
-    if (child.pid === undefined) throw new Error("Missing inert child PID");
-    const row = processRow(child.pid, process.pid, child.pid, "inert fixture");
+    const row = processRow(321, 1, 321, "completed child");
     const observation: ProcessIdentityObservation =
       native === "absent" || native === "absent-after-unavailable"
         ? { state: "absent", reason: "not-in-snapshot" }
@@ -174,8 +148,8 @@ it.each([
               lifecycle: { state: "observed", lifecycle: "zombie" },
               relation: {
                 state: "observed",
-                parentPid: process.pid,
-                processGroupId: child.pid,
+                parentPid: row.parentPid,
+                processGroupId: row.processGroupId,
               },
             }
           : { state: "unavailable", reason: "native identity unavailable" };
@@ -185,34 +159,26 @@ it.each([
       listProcesses: async () => [row],
       processIdentities: async (rows) => {
         identityReads += 1;
-        return new Map(
-          rows.map(({ pid }) => [
-            pid,
-            native === "absent-after-unavailable" && identityReads === 1
-              ? {
-                  state: "unavailable" as const,
-                  reason: "initial native read unavailable",
-                }
-              : observation,
-          ]),
+        return byPid(rows, () =>
+          native === "absent-after-unavailable" && identityReads === 1
+            ? {
+                state: "unavailable" as const,
+                reason: "initial native read unavailable",
+              }
+            : observation,
         );
       },
       runTokens: async (rows) =>
-        new Map(
-          rows.map(({ pid }) => [
-            pid,
-            {
-              state: "unavailable" as const,
-              reason: "completed child has no token",
-            },
-          ]),
-        ),
+        byPid(rows, () => ({
+          state: "unavailable" as const,
+          reason: "completed child has no token",
+        })),
       environment: async () => ({}),
       signalGroup,
     };
     const settled = await observeSettlement({
       runId: "inert-run",
-      processGroupIds: [child.pid],
+      processGroupIds: [row.processGroupId],
       ownershipEvidence: new ProcessOwnershipEvidenceOwner(),
       settleMs: 100,
       platform: "darwin",
