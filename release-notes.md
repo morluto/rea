@@ -4991,6 +4991,7 @@
 * **windows:** distinguish root inventory from shortcut argument coverage ([#21516](https://github.com/morluto/rea/issues/21516)) ([15c2666](https://github.com/morluto/rea/commit/15c2666e9fb3d1b1b716f1181549befe6501e06b))
 * **windows:** explain portable launcher template mismatches ([#21324](https://github.com/morluto/rea/issues/21324)) ([8b90232](https://github.com/morluto/rea/commit/8b9023295026cf74fbaf67970cf34936be566e59))
 * **windows:** link native prerequisites for portable builds ([#23158](https://github.com/morluto/rea/issues/23158)) ([f3040dc](https://github.com/morluto/rea/commit/f3040dc1c06167fd011fa47b3817fa878f40a9c1))
+* **windows:** list verified addon digests by npm version ([#24810](https://github.com/morluto/rea/issues/24810)) ([ebeda6d](https://github.com/morluto/rea/commit/ebeda6ddf76a1351b175d6f1f73efffb1545156e))
 * **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
 * **wxapkg:** budget for entries sharing a stored range ([#22453](https://github.com/morluto/rea/issues/22453)) ([0566cd3](https://github.com/morluto/rea/commit/0566cd339f0f1db8590a48e491af7ad7a2e1056e))
 * **wxapkg:** distinguish truncated package data from malformed names ([#21653](https://github.com/morluto/rea/issues/21653)) ([13523b3](https://github.com/morluto/rea/commit/13523b3d5809d1dd549703fb0931c3bed862a621))
