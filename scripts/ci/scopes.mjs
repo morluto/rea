@@ -106,6 +106,7 @@ const CLI_LAUNCHER_INPUTS = [
 ];
 
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
+const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 
 const PATH_SCOPES = {
@@ -171,6 +172,10 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     "tests/conformance/readiness/**",
     "scripts/verify-reconstruction-readiness.mjs",
+    "scripts/lib/complete-evidence.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    OWNED_MCP_STDIO,
+    ...CLI_LAUNCHER_INPUTS,
   ],
   reverse_tools: [
     ".github/workflows/mutation.yml",
@@ -1061,7 +1066,7 @@ export const CI_LANES = {
     },
     selectedTests: ["build", "test-shard", "test"],
   },
-  runtime: sameJobs([], ["windows-native-build", "package-e2e"]),
+  runtime: sameJobs([OWNED_MCP_STDIO], ["windows-native-build", "package-e2e"]),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
     testInputs: true,
     earlyInputs: WINDOWS_PROCESS_INPUTS,

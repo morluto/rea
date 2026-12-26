@@ -576,6 +576,16 @@ it("keeps a portable CI reporter on static checks and portable tests", async () 
     if (flag !== "code") expect(plan[flag]).toBe(false);
 });
 
+it("selects package verification and reconstruction readiness for changes to the complete Evidence client", async () => {
+  expect(
+    await classifyPaths(["scripts/lib/complete-evidence.mjs"]),
+  ).toMatchObject({
+    code: true,
+    package: true,
+    readiness: true,
+  });
+});
+
 it("keeps Markdown summary formatting portable without narrowing changes to the planner", async () => {
   const summary = "scripts/ci/summary-text.mjs";
   const planner = "scripts/ci/plan.mjs";
@@ -2686,6 +2696,19 @@ it.each([
     "scripts/verify-reconstruction-readiness.mjs",
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
   ),
+  ...scopeCases(
+    { code: true, readiness: true, runtime: true, package: true },
+    "scripts/rea.mjs",
+    "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/runtime-admission.mjs",
+    "scripts/lib/runtime-admission.d.mts",
+    "scripts/lib/verifier-cleanup.mjs",
+  ),
+  [
+    "scripts/lib/owned-mcp-stdio.mjs",
+    { code: true, readiness: true, runtime: true, package: false },
+  ],
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
