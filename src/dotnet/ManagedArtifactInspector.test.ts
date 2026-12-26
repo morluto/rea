@@ -774,6 +774,20 @@ describe("managed artifact reference inventory", () => {
     expect(result.coverage.state).toBe(fixture.coverage);
   });
 
+  it("qualifies a local nested attribute type with its enclosing type", () => {
+    const result = inspectArtifactFixture(
+      buildManagedPeFixture({
+        additionalEmptyTypes: 1,
+        customAttributeTypeRaw: (1 << 3) | 2,
+        nestedTypes: [[2, 1]],
+        typeName: "InnerAttribute",
+        typeNamespace: "",
+      }),
+    );
+    expect(result.attributes[0]?.type_name).toBe("Empty0+InnerAttribute");
+    expect(result.coverage).toEqual({ state: "complete", issues: [] });
+  });
+
   it("leaves a custom-attribute name unknown when nesting exceeds its cap", () => {
     const nestedTypes: (readonly [number, number])[] = Array.from(
       { length: 64 },
@@ -878,6 +892,34 @@ describe("managed implementation classification", () => {
           expect.objectContaining({ code: "ready-to-run-signature-observed" }),
           expect.objectContaining({ code: evidence }),
         ]),
+      );
+    },
+  );
+
+  it.each([
+    [".NETStandard,Version=v2.0", false, "unknown", "does not identify"],
+    [".NETCoreApp,Version=v8.0", false, "modern-dotnet", "names modern .NET"],
+    [".NETStandard,Version=v2.0", true, "modern-dotnet", "does not identify"],
+  ] as const)(
+    "separates target %s from runtime evidence (ReadyToRun %s)",
+    (targetFramework, readyToRun, runtimeFamily, detail) => {
+      const result = inspectArtifactFixture(
+        buildManagedPeFixture({ targetFramework, readyToRun }),
+      );
+      expect(result).toMatchObject({
+        classification: {
+          runtime_family: runtimeFamily,
+          implementation: readyToRun ? "cil-and-ready-to-run" : "cil",
+        },
+        target_frameworks: [targetFramework],
+        coverage: { state: "complete", issues: [] },
+      });
+      expect(result.classification.evidence).toContainEqual(
+        expect.objectContaining({
+          code: "target-framework-observed",
+          detail: expect.stringContaining(detail),
+          file_offset: expect.any(Number),
+        }),
       );
     },
   );
