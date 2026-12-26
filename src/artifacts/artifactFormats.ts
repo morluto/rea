@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { JavaSerializationArtifactReader } from "./JavaSerializationArtifactReader.js";
 import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
@@ -549,6 +550,15 @@ const NON_ZIP_FORMATS = {
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  "java-serialization": container("java-serialization", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Java serialization inventory walks the stream grammar and reports class descriptors, serialVersionUID values, declared fields and handle counts. No class is loaded and no object is created; field values, strings and custom writeObject data are counted or skipped, not reported.",
+    createReader: (path, options) =>
+      new JavaSerializationArtifactReader(path, sourceOf(options)),
   }),
   "renpy-archive": container("renpy-archive", {
     ...EXTRACTABLE_ROLE_CONTAINER,

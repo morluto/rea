@@ -521,6 +521,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute(
+        "Java serialization streams",
+        "/java-serialization",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Java Card CAP files",
         "/java-card-cap",
         "guides/artifacts/",

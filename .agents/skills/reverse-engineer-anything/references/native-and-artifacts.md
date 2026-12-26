@@ -1292,6 +1292,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 
 - [Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
 - [Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md)
+- [Java serialization streams](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/java-serialization.md)
 - [Java Card CAP files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/java-card-cap.md)
 - [Ren'Py archives](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/renpy-archives.md)
 - [Nintendo DS ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/nds-roms.md)

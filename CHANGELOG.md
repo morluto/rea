@@ -608,6 +608,8 @@
 
 - Report nonzero bytes in Android super geometry padding and the raw image's reserved area as unknown coverage while keeping the listed partitions. [#24068](https://github.com/morluto/rea/issues/24068).
 
+- Inspect Java Object Serialization streams: class descriptors, `serialVersionUID` values, fields and handle references, without loading any class. [#3696](https://github.com/morluto/rea/issues/3696).
+
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
 
 - Report nonzero bytes between or after the blocks of a flattened devicetree as partial coverage, and as unknown coverage in FIT images, instead of complete. [#24021](https://github.com/morluto/rea/pull/24021). Thanks @Plastic-time.

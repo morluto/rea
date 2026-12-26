@@ -174,6 +174,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Minecraft region files](guides/artifacts/anvil-regions.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
+- [Java serialization streams](guides/artifacts/java-serialization.md)
 - [Java Card CAP files](guides/artifacts/java-card-cap.md)
 - [Ren'Py archives](guides/artifacts/renpy-archives.md)
 - [UnityFS AssetBundle archives](unityfs.md)

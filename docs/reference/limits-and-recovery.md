@@ -846,6 +846,13 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Java serialization parsing enforces four representation allowances: a 64 MiB
+stream ("The Java serialization stream byte ceiling"), 1,048,576 assigned
+handles ("The Java serialization handle allowance"), 1,048,576 declared fields
+and proxy interfaces ("The Java serialization member allowance") and 16,777,216
+class data sections ("The Java serialization class data allowance"). This
+release has no runtime override for them. See
+[Java serialization streams](../guides/artifacts/java-serialization.md).
 Ren'Py archive parsing enforces three representation allowances: a 64 MiB index
 ("The Ren'Py archive index byte allowance"), an estimated 256 MiB of parsed index
 objects ("The Ren'Py archive index memory allowance") and 4,194,304 pickle steps

@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { JDK_LINKED_HASH_MAP_STREAM } from "../../../../src/domain/java/javaSerialization.fixture.js";
 import { PYTHON_RENPY_ARCHIVES } from "../../../../src/domain/renpyArchive.fixture.js";
 import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
@@ -295,6 +296,7 @@ it.each([
     "r.0.0.mca",
     () => anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]),
   ],
+  ["java-serialization", "session.ser", () => JDK_LINKED_HASH_MAP_STREAM],
   ["mega-drive-rom", "game.bin", () => megaDriveRom()],
   ["renpy-archive", "archive.rpa", () => PYTHON_RENPY_ARCHIVES[0]!.bytes],
 ] as const)(

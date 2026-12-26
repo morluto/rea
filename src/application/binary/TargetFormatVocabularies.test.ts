@@ -105,6 +105,7 @@ const TARGETS: TargetFixtures = {
   "game-boy-rom": { ...archive, format: "game-boy-rom" },
   "gba-rom": { ...archive, format: "gba-rom" },
   nds: { ...archive, format: "nds" },
+  "java-serialization": { ...archive, format: "java-serialization" },
   "renpy-archive": { ...archive, format: "renpy-archive" },
   "anvil-region": { ...archive, format: "anvil-region" },
   "lua-bytecode": { ...archive, format: "lua-bytecode" },
