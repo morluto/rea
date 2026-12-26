@@ -103,6 +103,14 @@ export const completeEvidenceCliArguments = async (arguments_, cwd) => {
   return [command, "--detail", "complete", ...rest];
 };
 
+export const requireCliEvidence = async (stdout) => {
+  const { readEvidence } =
+    await import("../../dist/domain/evidenceValidation.js");
+  const delivered = readEvidence(JSON.parse(stdout));
+  if (!delivered.ok) throw delivered.error;
+  return delivered.value;
+};
+
 export const completeEvidenceToolArguments = async (name, arguments_) => {
   budgetedOperations ??= new Set(
     (await import("../../dist/domain/analysisView/retainedViewOperations.js"))

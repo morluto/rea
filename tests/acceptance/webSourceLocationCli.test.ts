@@ -1,3 +1,4 @@
+import { requireCliEvidence } from "../../scripts/lib/complete-evidence.mjs";
 import {
   connectLocalToolsMcp,
   lazyLocalToolsMcp,
@@ -638,7 +639,11 @@ cliTest(
     await mkdir(join(root, "files", "modules"), { recursive: true });
     await writeFile(join(root, "files", "modules", "main.js"), fixture.source);
     const manifest = join(root, "manifest.json");
-    await writeFile(manifest, JSON.stringify(fixture.manifest));
+    const captureId = `ev_${"a".repeat(64)}`;
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...fixture.manifest, source_evidence_id: captureId }),
+    );
     const map = join(root, "app.js.map");
     await writeFile(map, text);
     const url = "https://cdn.test/npm/app@1/dist/app.js.map";
@@ -651,6 +656,14 @@ cliTest(
     });
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
     expect(result.json).toMatchObject({
+      source_closure: {
+        complete: false,
+        omitted: [{ evidence_id: captureId, reason: "not_captured" }],
+      },
+    });
+    const evidence = await requireCliEvidence(result.stdout);
+    expect(evidence).toMatchObject({
+      evidence_links: [captureId],
       normalized_result: {
         matches: [
           {
@@ -679,7 +692,7 @@ cliTest(
       generated_position: { line: 1, column: 0 },
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expect(response.structuredContent).toEqual(result.json);
+    expect(response.structuredContent).toEqual(evidence);
   },
 );
 

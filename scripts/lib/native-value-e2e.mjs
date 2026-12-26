@@ -12,7 +12,6 @@ import { AnalysisCleanupLease } from "../../dist/resources/AnalysisCleanupLease.
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
-import { readEvidence } from "../../dist/domain/evidenceValidation.js";
 import { analysisProfileSchema } from "../../dist/domain/analysisProfile.js";
 import { nativeValueTraceSchema } from "../../dist/domain/native/nativeValueTrace.js";
 import {
@@ -26,6 +25,7 @@ import { verifyGhidraProjectIdentity } from "./real-ghidra-project-identity.mjs"
 import { verifyGhidraSocketBoundary } from "./real-ghidra-socket-boundary.mjs";
 import {
   completeEvidenceCliArguments,
+  requireCliEvidence,
   completeEvidenceClient,
 } from "./complete-evidence.mjs";
 
@@ -260,9 +260,7 @@ async function verifyNativeValueAdapters(
     ],
     { env, timeout: 240000, maxBuffer: 72 * 1024 * 1024 },
   );
-  const delivered = readEvidence(JSON.parse(stdout));
-  if (!delivered.ok) throw delivered.error;
-  const evidence = delivered.value;
+  const evidence = await requireCliEvidence(stdout);
   assert.equal(evidence.operation, "trace_native_values");
   assert.equal(evidence.provider.id, "rea-workflow");
   const workflowProfile = analysisProfileSchema.parse(

@@ -28,12 +28,16 @@ const redirected = new Set([
 registerHooks({
   resolve(specifier, context, next) {
     const parent = context.parentURL ? new URL(context.parentURL).pathname : "";
+    if (
+      parent.endsWith("/scripts/lib/complete-evidence.mjs") &&
+      specifier.endsWith("/evidenceValidation.js")
+    )
+      return { shortCircuit: true, url: mockUrl };
     if (!parent.endsWith("/scripts/lib/native-value-e2e.mjs"))
       return next(specifier, context);
     if (
       redirected.has(specifier) ||
       specifier.endsWith("/evidence.js") ||
-      specifier.endsWith("/evidenceValidation.js") ||
       specifier.endsWith("/analysisProfile.js") ||
       specifier.endsWith("/nativeValueTrace.js") ||
       specifier.endsWith("/mcp-verifier-results.mjs") ||
