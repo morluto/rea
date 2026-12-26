@@ -30,6 +30,7 @@ export interface AppConfig {
   readonly analysisProvider: AnalysisProviderSelector;
   readonly idaMcpConfigPath?: string;
   readonly binaryNinjaMcpConfigPath?: string;
+  readonly binaryNinjaConfigurationFailure?: ConfigurationError;
   readonly idaConfigurationFailure?: ConfigurationError;
   readonly ghidraConfigurationFailure?: ConfigurationError;
   readonly ghidraInstallDir: string | undefined;

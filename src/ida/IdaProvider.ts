@@ -56,9 +56,9 @@ import {
   ProviderRegistrationCache,
   registrationDiagnostics,
   registrationFailure,
+  refusedRegistration,
   unavailableRegistration,
 } from "../providers/ReadProviderRegistration.js";
-import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const IDA_ARCHITECTURES = {
@@ -202,20 +202,8 @@ export class IdaProvider implements AnalysisProviderCandidate {
       : this.capabilities();
     const path = this.config.idaMcpConfigPath;
     const refused = this.config.idaConfigurationFailure;
-    if (refused !== undefined) {
-      const availability = refusedLaunchSettings(
-        refused,
-        "Unsetting leaves IDA unconfigured.",
-      );
-      return unavailableRegistration(capabilities, {
-        ...availability,
-        diagnostics: {
-          ...registrationDiagnostics(path),
-          configured: true,
-          ...availability.diagnostics,
-        },
-      });
-    }
+    if (refused !== undefined)
+      return refusedRegistration(capabilities, refused, "IDA");
     if (!config.ok)
       return registrationFailure(capabilities, path, config.error);
     const diagnostics = registrationDiagnostics(path);

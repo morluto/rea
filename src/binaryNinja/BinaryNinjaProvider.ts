@@ -44,6 +44,7 @@ import {
   ProviderRegistrationCache,
   registrationDiagnostics,
   registrationFailure,
+  refusedRegistration,
 } from "../providers/ReadProviderRegistration.js";
 
 export class BinaryNinjaProvider implements AnalysisProviderCandidate {
@@ -99,6 +100,9 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
     const config = await this.#configuration(options);
     const capabilities = this.capabilities();
     const path = this.config.binaryNinjaMcpConfigPath;
+    const refused = this.config.binaryNinjaConfigurationFailure;
+    if (refused !== undefined)
+      return refusedRegistration(capabilities, refused, "Binary Ninja");
     if (!config.ok)
       return registrationFailure(capabilities, path, config.error);
     return {
@@ -207,6 +211,8 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   }
 
   #configuration(options?: AnalysisProviderInspectionOptions) {
+    const refused = this.config.binaryNinjaConfigurationFailure;
+    if (refused !== undefined) return Promise.resolve(err(refused));
     return this.#registrations.read(options?.scope, () => {
       const signal = options?.signal;
       return this.config.binaryNinjaMcpConfigPath === undefined

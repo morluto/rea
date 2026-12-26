@@ -4,6 +4,7 @@ import { nativeSymbolMetadataSchema } from "./nativeSymbol.js";
 import {
   analysisStringSchema,
   nativeStringLayoutSchema,
+  nativeStringTerminationSchema,
 } from "./nativeString.js";
 
 export const addressedValueSchema = z.object({
@@ -23,7 +24,7 @@ export const addressedValueSchema = z.object({
     .object({
       encoding: z.string(),
       encoding_status: z.enum(["observed", "inferred"]).exactOptional(),
-      termination: z.enum(["missing", "present_or_not_required"]),
+      termination: nativeStringTerminationSchema,
       byte_length: z.number().int().min(0),
       layout: nativeStringLayoutSchema.exactOptional(),
     })

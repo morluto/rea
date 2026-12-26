@@ -8,6 +8,7 @@ import {
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
+import { refusedLaunchSettings } from "./refusedLaunchSettings.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisProviderReadinessSnapshot,
@@ -54,6 +55,25 @@ export const unavailableRegistration = (
       : capability,
   ),
 });
+
+export const refusedRegistration = (
+  capabilities: AnalysisProviderReadinessSnapshot["capabilities"],
+  error: ConfigurationError,
+  provider: string,
+): AnalysisProviderReadinessSnapshot => {
+  const availability = refusedLaunchSettings(
+    error,
+    `Unsetting leaves ${provider} unconfigured.`,
+  );
+  return unavailableRegistration(capabilities, {
+    ...availability,
+    diagnostics: {
+      ...registrationDiagnostics(undefined),
+      configured: true,
+      ...availability.diagnostics,
+    },
+  });
+};
 
 export const registrationFailure = (
   capabilities: AnalysisProviderReadinessSnapshot["capabilities"],

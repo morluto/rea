@@ -491,6 +491,55 @@ describe("Binary Ninja target binding", () => {
     },
   );
 
+  it.each(["close", "retry", "lost reply", "user switch"])(
+    "recovers the original view after a Raw read and its restore both fail: %s",
+    async (mode) => {
+      const { client, producer } = await fixture();
+      producer.active = "view_1";
+      const call = producer.call.bind(producer);
+      let failedRead = false;
+      let failedRestore = false;
+      producer.call = async (name, args) => {
+        if (!failedRead && name === "bn_memory_read") {
+          failedRead = true;
+          throw new AnalysisProtocolError("Raw read failed");
+        }
+        if (
+          failedRead &&
+          !failedRestore &&
+          name === "bn_binary_view_set_active"
+        ) {
+          failedRestore = true;
+          if (mode === "lost reply") await call(name, args);
+          throw new AnalysisTimeoutError(name, 1000);
+        }
+        return call(name, args);
+      };
+      try {
+        expect(await client.execute("health", {})).toMatchObject({
+          ok: false,
+          error: { message: "Raw read failed" },
+        });
+        expect(failedRestore).toBe(true);
+        expect(producer.active).toBe(
+          mode === "lost reply" ? "view_1" : "view_2",
+        );
+        if (mode === "retry") await value(client, "health");
+        if (mode === "user switch") {
+          producer.views.push({
+            ...producer.views[0]!,
+            handle: "other",
+            recommended: false,
+          });
+          producer.active = "other";
+        }
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+      expect(producer.active).toBe(mode === "user switch" ? "other" : "view_1");
+    },
+  );
+
   it("does not overwrite a switch during the final analysis status check", async () => {
     const { client, producer } = await fixture();
     producer.views.push({
@@ -977,6 +1026,31 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
     }
   });
 
+  it("attributes data references and direct calls to unnamed addresses", async () => {
+    const { client, producer } = await fixture();
+    producer.dataXrefs.set("0x402000", ["0x401000"]);
+    try {
+      expect(
+        await client.execute("procedure_callers", { procedure: "0x402000" }),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          result: ["0x401000"],
+          relationshipCoverage: {
+            discovery: { callers: { status: "partial" } },
+          },
+        },
+      });
+      producer.symbols.clear();
+      expect(
+        (await value(client, "procedure_callers", { procedure: "0x403000" }))
+          .result,
+      ).toEqual(["0x401100"]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("attributes non-call references to an exact symbol only inside analyzed blocks", async () => {
     const { client, producer } = await fixture();
     const [main, helper] = producer.functions;
@@ -1141,9 +1215,28 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
 
   it("decodes string bytes by type and reads previews Binary Ninja truncated", async () => {
     const { client, producer } = await fixture();
-    expect((await value(client, "list_strings")).result).toEqual([
-      { address: "0x402000", value: "a|b" },
-      { address: "0x402010", value: "wide" },
+    const wide = {
+      address: "0x402010",
+      value: "wide",
+      string: {
+        encoding: "UTF-16LE",
+        encoding_status: "inferred",
+        byte_length: 8,
+        termination: "unknown",
+      },
+    };
+    expect((await value(client, "list_strings")).result).toMatchObject([
+      {
+        address: "0x402000",
+        value: "a|b",
+        string: {
+          encoding: "ASCII",
+          encoding_status: "observed",
+          byte_length: 3,
+          termination: "unknown",
+        },
+      },
+      wide,
       { address: "0x402200", value: "L".repeat(300) },
     ]);
     expect(
@@ -1154,7 +1247,7 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
     ).toBe(true);
     expect(
       (await value(client, "search_strings", { pattern: "WIDE" })).result,
-    ).toEqual([{ address: "0x402010", value: "wide" }]);
+    ).toMatchObject([wide]);
   });
 
   it.each([
@@ -1220,7 +1313,7 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
     const view = producer.views[0];
     if (view !== undefined) view.architecture = "ppc";
     const strings = await value(client, "list_strings");
-    expect(strings.result).toEqual([
+    expect(strings.result).toMatchObject([
       { address: "0x402000", value: "a|b" },
       { address: "0x402200", value: "L".repeat(300) },
     ]);
@@ -1283,11 +1376,13 @@ describe("Binary Ninja long strings", () => {
       producer.strings = [{ address: "0x500000", type, bytes }];
       const expected = [{ address: "0x500000", value: text }];
       try {
-        expect((await value(client, "list_strings")).result).toEqual(expected);
+        expect((await value(client, "list_strings")).result).toMatchObject(
+          expected,
+        );
         expect(
           (await value(client, "search_strings", { pattern: "\uFEFFAB" }))
             .result,
-        ).toEqual(expected);
+        ).toMatchObject(expected);
       } finally {
         expect((await client.close()).ok).toBe(true);
       }
@@ -1311,7 +1406,9 @@ describe("Binary Ninja long strings", () => {
       producer.strings = [{ address: "0x500000", type, bytes }];
       try {
         const listed = await value(client, "list_strings");
-        expect(listed.result).toEqual([{ address: "0x500000", value: text }]);
+        expect(listed.result).toMatchObject([
+          { address: "0x500000", value: text },
+        ]);
         expect(
           (await value(client, "search_strings", { pattern: "needle" })).result,
         ).toEqual(listed.result);
@@ -1334,6 +1431,42 @@ describe("Binary Ninja long strings", () => {
         ]);
       } finally {
         expect((await client.close()).ok).toBe(true);
+      }
+    },
+  );
+
+  it.each(["list_strings", "search_strings"] as const)(
+    "retains both replies if a truncated preview disagrees with memory during %s",
+    async (operation) => {
+      const { client, producer } = await fixture();
+      const bytes = Buffer.alloc(300, 65);
+      producer.strings = [{ address: "0x500000", type: "AsciiString", bytes }];
+      producer.beforeCall = (name) => {
+        if (name === "bn_memory_read" && producer.active === "view_1")
+          bytes[0] = 66;
+      };
+      try {
+        expect(
+          await client.execute(
+            operation,
+            operation === "list_strings" ? {} : { pattern: "B" },
+          ),
+        ).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisProtocolError",
+            partialObservation: {
+              raw_result: {
+                observations: [
+                  { tool: "bn_string_list" },
+                  { tool: "bn_memory_read" },
+                ],
+              },
+            },
+          },
+        });
+      } finally {
+        await client.close();
       }
     },
   );
@@ -1394,7 +1527,7 @@ it("lists and searches a 200,000-character UTF-32 string", async () => {
   producer.strings = [{ address: "0x500000", type: "Utf32String", bytes }];
   try {
     const listed = await value(client, "list_strings");
-    expect(listed.result).toEqual([{ address: "0x500000", value: text }]);
+    expect(listed.result).toMatchObject([{ address: "0x500000", value: text }]);
     expect(
       (await value(client, "search_strings", { pattern: "😀Z" })).result,
     ).toEqual(listed.result);
@@ -1447,7 +1580,9 @@ describe("Binary Ninja string capacity", () => {
     heapCapacity.available = 250000;
     heapCapacity.stringLimit = 16384;
     try {
-      expect((await value(client, "list_strings")).result).toEqual([expected]);
+      expect((await value(client, "list_strings")).result).toMatchObject([
+        expected,
+      ]);
     } finally {
       expect((await client.close()).ok).toBe(true);
     }
@@ -1530,7 +1665,7 @@ describe("Binary Ninja string capacity", () => {
       const selectedStart = producer.calls.length;
       expect(
         (await value(client, "list_strings", { address: "0x00501000" })).result,
-      ).toEqual([{ address: "0x501000", value: "b".repeat(1024) }]);
+      ).toMatchObject([{ address: "0x501000", value: "b".repeat(1024) }]);
       expect(
         producer.calls
           .slice(selectedStart)

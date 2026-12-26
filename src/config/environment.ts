@@ -89,9 +89,18 @@ const idaEnvironmentShape = {
     .optional(),
 };
 
+const binaryNinjaEnvironmentShape = {
+  REA_BINARY_NINJA_MCP_CONFIG: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_BINARY_NINJA_MCP_CONFIG must be absolute")
+    .optional(),
+};
+
 const environmentSchema = z.object({
   ...ghidraEnvironmentShape,
   ...idaEnvironmentShape,
+  ...binaryNinjaEnvironmentShape,
   ...debuggerSessionLimitEnvironmentShape,
   REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
   REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
@@ -105,11 +114,6 @@ const environmentSchema = z.object({
   REA_MCP_TOOL_FAMILIES: mcpToolFamiliesSchema.optional(),
   REA_MCP_OUTPUT_SCHEMA_PROFILE: mcpOutputSchemaProfileSchema.optional(),
   REA_MCP_TOOL_CATALOG_PROFILE: mcpToolCatalogProfileSchema.optional(),
-  REA_BINARY_NINJA_MCP_CONFIG: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "REA_BINARY_NINJA_MCP_CONFIG must be absolute")
-    .optional(),
   REA_JEB_MCP_URL: z
     .string()
     .superRefine((value, context) => {
@@ -326,13 +330,16 @@ export const parseEnvironment = (
   return parsed;
 };
 
-type ProviderEnvironmentId = "ghidra" | "ida";
+type ProviderEnvironmentId = "ghidra" | "ida" | "binary-ninja";
 
 const providerOwningSetting = (
   setting: string,
 ): ProviderEnvironmentId | undefined => {
   if (Object.hasOwn(ghidraEnvironmentShape, setting)) return "ghidra";
-  return Object.hasOwn(idaEnvironmentShape, setting) ? "ida" : undefined;
+  if (Object.hasOwn(idaEnvironmentShape, setting)) return "ida";
+  return Object.hasOwn(binaryNinjaEnvironmentShape, setting)
+    ? "binary-ninja"
+    : undefined;
 };
 
 export const parseRuntimeEnvironment = (

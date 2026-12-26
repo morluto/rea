@@ -374,6 +374,11 @@ it.each([
     value: "/projects/packed.gzf",
   },
   { provider: "ida", setting: "REA_IDA_MCP_CONFIG", value: "relative.json" },
+  {
+    provider: "binary-ninja",
+    setting: "REA_BINARY_NINJA_MCP_CONFIG",
+    value: "relative.json",
+  },
 ])(
   "serves unrelated tools and refuses $provider when $setting is invalid",
   async ({ provider: providerId, setting, value }) => {
