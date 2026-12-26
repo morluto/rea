@@ -333,22 +333,24 @@ class UnwindTableDecoder {
     const page = readUnwindPage(section, entry.pageOffset);
     const { from, to } = unwindLsdaSlice(header.lsda, entry, next);
     this.#visitPage(index, entry, page, to - from);
-    const lsda = await this.#readLsda(from, to, signal);
     const layout = decodedPage(page);
+    const count = layout === null ? 0 : layout.entries.count;
+    const read = (at: number) =>
+      readUnwindEntry(section, {
+        common: header.commonEncodings,
+        base: entry.functionOffset,
+        page: layout!,
+        at,
+      });
+    const wanted = new Set<number>();
+    for (let at = 0; at < count; at += 1) wanted.add(read(at).functionOffset);
+    const lsda = await this.#readLsda(from, to, wanted, signal);
     if (layout === null) {
       this.#coverage.undecoded_pages += 1;
       this.#coverage.unmatched_lsda_entries += to - from;
       return;
     }
     const matched = new Set<number>();
-    const { count } = layout.entries;
-    const read = (at: number) =>
-      readUnwindEntry(section, {
-        common: header.commonEncodings,
-        base: entry.functionOffset,
-        page: layout,
-        at,
-      });
     let current = count === 0 ? null : read(0);
     for (let at = 1; current !== null; at += 1) {
       if (yieldDue(this.#functionIndex)) await yieldToCaller(signal);
@@ -374,6 +376,7 @@ class UnwindTableDecoder {
   async #readLsda(
     from: number,
     to: number,
+    wanted: ReadonlySet<number>,
     signal: AbortSignal | undefined,
   ): Promise<Map<number, number>> {
     const { section, header } = this.table;
@@ -388,7 +391,8 @@ class UnwindTableDecoder {
       if (functionOffset <= this.#previousLsda)
         this.#coverage.unsorted_lsda_entries += 1;
       this.#previousLsda = functionOffset;
-      if (!offsets.has(functionOffset)) offsets.set(functionOffset, lsdaOffset);
+      if (wanted.has(functionOffset) && !offsets.has(functionOffset))
+        offsets.set(functionOffset, lsdaOffset);
     }
     return offsets;
   }
