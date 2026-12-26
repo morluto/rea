@@ -66,6 +66,7 @@ import { projectOciImageLayoutView } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import { projectPeImportsView } from "./peImportsView.js";
 import { projectPeResourcesView } from "./peResourcesView.js";
+import { projectVisualBasicView } from "./visualBasicView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -314,6 +315,7 @@ const retainedViewProjectors: {
   inspect_native_exports: projectNativeExportsView,
   inspect_pe_imports: projectPeImportsView,
   inspect_pe_resources: projectPeResourcesView,
+  inspect_visual_basic: projectVisualBasicView,
   inspect_elf_dependencies: projectElfDependenciesView,
   inspect_native_load_image: projectNativeLoadImageView,
   inspect_python_pyc: projectPythonPycView,

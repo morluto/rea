@@ -54,6 +54,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Linux kernel modules](kernel-modules.md)
 - [PE Authenticode certificate tables](pe-certificates.md)
 - [PE import and delay-load tables](pe-imports.md)
+- [Visual Basic 5 and 6 executables](guides/native/visual-basic.md)
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [PE overlay](guides/native/pe-overlay.md)

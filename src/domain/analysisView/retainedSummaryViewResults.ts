@@ -76,6 +76,7 @@ import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImage
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
+import { visualBasicSummaryViewResultSchema } from "./summarySchemas/visualBasicSummarySchema.js";
 import { playwrightTraceSummaryViewResultSchema } from "./summarySchemas/playwrightTraceSummarySchemas.js";
 import { procedurePseudocodeSummaryViewResultSchema } from "./summarySchemas/procedurePseudocodeSummarySchema.js";
 import { protobufDescriptorsSummaryViewResultSchema } from "./summarySchemas/protobufDescriptorsSummarySchema.js";
@@ -130,6 +131,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_native_exports: nativeExportsSummaryViewResultSchema,
   inspect_pe_imports: peImportsSummaryViewResultSchema,
   inspect_pe_resources: peResourcesSummaryViewResultSchema,
+  inspect_visual_basic: visualBasicSummaryViewResultSchema,
   inspect_elf_dependencies: elfDependenciesSummaryViewResultSchema,
   inspect_byte_entropy: byteEntropySummaryViewResultSchema,
   gdb_console: gdbCommandSummaryViewResultSchema,

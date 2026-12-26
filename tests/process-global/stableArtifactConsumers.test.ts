@@ -133,6 +133,7 @@ import { VsixPackageService } from "../../src/application/vsix/VsixPackageServic
 import { vsixPackageFixture } from "../../src/vsix/VsixPackage.fixture.js";
 import { inspectVsixPackageInputSchema } from "../../src/domain/vsix/vsixPackage.js";
 import { PeResourcesProvider } from "../../src/native/pe/PeResourcesProvider.js";
+import { VisualBasicProvider } from "../../src/native/pe/VisualBasicProvider.js";
 import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.js";
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
@@ -169,6 +170,7 @@ import { inspectErlangBeamInputSchema } from "../../src/domain/erlang/beam.js";
 import { ModelArtifactProvider } from "../../src/model/ModelArtifactProvider.js";
 import { ggufFixture, safetensorsFixture } from "../fixtures/model/model.js";
 import { inspectPeResourcesInputSchema } from "../../src/domain/native/peResources.js";
+import { inspectVisualBasicInputSchema } from "../../src/domain/native/visualBasic.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
@@ -1446,6 +1448,7 @@ const stableArtifactProviders = [
   ["release exposure", () => new ReleaseExposureReader()],
   ["binary hardening", () => new BinaryHardeningProvider()],
   ["PE imports", () => new PeImportsProvider()],
+  ["Visual Basic", () => new VisualBasicProvider()],
   ["Windows shortcut", () => new WindowsShortcutProvider()],
   ["native exports", () => new NativeExportsProvider()],
   ["Python pyc", () => new PythonPycProvider()],
@@ -1586,6 +1589,11 @@ const inspectFileFailure = (
       inspectPeResourcesInputSchema.parse({ path }),
       options,
     );
+  if (provider instanceof VisualBasicProvider)
+    return provider.inspect(
+      inspectVisualBasicInputSchema.parse({ path }),
+      options,
+    );
   if (provider instanceof ReleaseExposureReader)
     return provider.inspect({ path }, options, () => undefined);
   return provider.inspect({ path }, options);
@@ -1628,6 +1636,7 @@ it.each(
           provider instanceof KernelBuildConfigProvider ||
           provider instanceof PeCertificatesProvider ||
           provider instanceof PeResourcesProvider ||
+          provider instanceof VisualBasicProvider ||
           provider instanceof NugetNupkgProvider ||
           provider instanceof PythonWheelProvider ||
           provider instanceof MavenGradleMetadataProvider

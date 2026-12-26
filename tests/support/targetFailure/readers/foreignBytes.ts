@@ -42,6 +42,7 @@ export default targetFailureReaders([
   foreign("inspect_pe_load_config", "unrecognized", "native-binary"),
   foreign("inspect_pe_certificates", "unrecognized", "native-binary"),
   foreign("inspect_pe_resources", "unrecognized", "native-binary"),
+  foreign("inspect_visual_basic", "unrecognized", "native-binary"),
   foreign("inspect_native_exports", "unsupported", "native-binary"),
   foreign("inspect_native_initializers", "unrecognized", "native-binary"),
   foreign("inspect_binary_hardening", "unsupported", "native-binary"),

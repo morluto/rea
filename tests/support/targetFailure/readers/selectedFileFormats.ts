@@ -333,6 +333,7 @@ export default targetFailureReaders([
     "inspect_pe_imports",
     "inspect_pe_load_config",
     "inspect_pe_resources",
+    "inspect_visual_basic",
     "inspect_pe_unwind_ranges",
   ].map((operation) => ({
     operation,

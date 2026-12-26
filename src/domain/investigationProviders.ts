@@ -22,6 +22,12 @@ export const PE_RESOURCES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const VISUAL_BASIC_PROVIDER = Object.freeze({
+  id: "rea-visual-basic",
+  name: "REA Visual Basic 5/6 executable reader",
+  version: "1",
+} as const);
+
 export const WINDOWS_MINIDUMP_PROVIDER = Object.freeze({
   id: "rea-windows-minidump",
   name: "REA Windows minidump parser",

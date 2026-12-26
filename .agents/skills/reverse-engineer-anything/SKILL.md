@@ -288,6 +288,8 @@ explicit path or endpoint and do not need it.
     [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
   - Windows shortcuts. `inspect_windows_shortcut`.
     [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
+  - Visual Basic 5 or 6 binaries. `inspect_visual_basic`.
+    [Visual Basic guide](https://github.com/morluto/rea/blob/main/docs/guides/native/visual-basic.md).
   - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
     `inspect_signature` after opening a Mach-O to check hardened-runtime state.
     [hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md).

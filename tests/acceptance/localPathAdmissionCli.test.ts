@@ -27,6 +27,7 @@ const fileCommands = [
   "inspect-kernel-build-config",
   "inspect-byte-entropy",
   "inspect-pe-resources",
+  "inspect-visual-basic",
   "inspect-pe-certificates",
   "inspect-native-exports",
   "inspect-binary-layout",

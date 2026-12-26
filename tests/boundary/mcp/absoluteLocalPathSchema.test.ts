@@ -258,6 +258,7 @@ const relativeInspectionPaths = [
   ["inspect_python_wheel", "pkg.whl"],
   ["inspect_pe_certificates", "signed.exe"],
   ["inspect_pe_imports", "app.exe"],
+  ["inspect_visual_basic", "program"],
   ["inspect_python_pyc", "sample.pyc"],
   ["inspect_rust_binary", "sample"],
   ["inspect_v8_code_cache", "module.jsc"],

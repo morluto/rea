@@ -107,6 +107,7 @@ import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.
 import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
+import { createVisualBasicService } from "./binaryDiagnostics/visualBasic.js";
 import { createUniffiLibraryService } from "./binaryDiagnostics/uniffiLibrary.js";
 import { createWindowsMinidumpService } from "./binaryDiagnostics/windowsMinidump.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
@@ -441,6 +442,7 @@ const modules = {
     ({ options }) => options.il2cppMetadata ?? createIl2cppMetadataService(),
   ),
   peResources: service(() => createPeResourcesService()),
+  visualBasic: service(() => createVisualBasicService()),
   uniffiLibrary: service(() => createUniffiLibraryService()),
   labviewArtifact: service(() => createLabviewArtifactService()),
   nativeExports: service(() => createNativeExportsService()),

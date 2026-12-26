@@ -30,6 +30,7 @@ import type { MachoFunctionStartsService } from "../application/binaryDiagnostic
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
+import type { VisualBasicService } from "../application/binaryDiagnostics/VisualBasicService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
 import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
 import type { WindowsMinidumpService } from "../application/binaryDiagnostics/WindowsMinidumpService.js";
@@ -98,6 +99,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
+  visualBasic: ((service) => ({
+    inspect_visual_basic: applicationSummary(service),
+  })) satisfies Bind<VisualBasicService>,
   uniffiLibrary: ((service) => ({
     inspect_uniffi_library: applicationSummary(service),
   })) satisfies Bind<UniffiLibraryService>,
