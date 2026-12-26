@@ -1842,6 +1842,8 @@
 
 - Report thin Mach-O files cut before their fixed header as truncated. [#21154](https://github.com/morluto/rea/pull/21154). Thanks @XiaoBinGan.
 
+- Let larger Unblob extraction reports through as `max_output_files` grows. If a report is too large, REA explains whether the file count, the host file-size limit or both need to change. Firmware setup errors on macOS and Windows now explain which Linux tool to use. [#24120](https://github.com/morluto/rea/pull/24120). Thanks @Entrpi.
+
 - Find the load address of Cortex-M firmware that starts after a bootloader. `inspect_firmware_architecture_candidates` used to suggest the start of flash for these images. It now checks where the image's function pointers and interrupt handlers land, also behind an update header, and reports the counts. It calls the address a guess when they do not settle it.
 
 - Guide CLI and MCP users to extract firmware regions and verify the CPU and entry address before opening them as code. [#20824](https://github.com/morluto/rea/pull/20824). Thanks @Entrpi.

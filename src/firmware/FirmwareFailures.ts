@@ -35,6 +35,11 @@ import type { ProviderFailureDialect } from "../providers/classifyProviderFailur
 import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import { firmwareDeadlineElapsed } from "./FirmwareDeadline.js";
 import { z } from "zod";
+import {
+  firmwareFileSizeFact,
+  firmwareFileSizeRecovery,
+  type FirmwareFileSizeCap,
+} from "./FirmwareFileSizeCap.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -79,8 +84,7 @@ export const firmwareLimitRecovery = (allowance: string): string =>
 export const firmwareSignalLimitError = (
   operation: string,
   signal: NodeJS.Signals | null | undefined,
-  fileSizeBytes: number,
-  fileSizeAdjustable: boolean,
+  fileSizeCap: FirmwareFileSizeCap,
   capturedOutput?: AnalysisCapturedOutput,
 ): AnalysisResourceConstraintError | undefined => {
   const recovery = (
@@ -91,10 +95,10 @@ export const firmwareSignalLimitError = (
       signal === "SIGXCPU" ? "cpu" : "file-size",
       signal === "SIGXCPU"
         ? `Firmware analysis reached its ${String(FIRMWARE_LIMITS.cpuSeconds)}-second CPU allowance (cpuSeconds).`
-        : `Firmware analysis reached its ${String(fileSizeBytes)}-byte file-size allowance.`,
+        : `Firmware analysis reached its ${String(fileSizeCap.bytes)}-byte file-size allowance.`,
       signal === "SIGXCPU"
         ? { cpu_seconds: FIRMWARE_LIMITS.cpuSeconds }
-        : { file_size_bytes: fileSizeBytes },
+        : { file_size_bytes: fileSizeCap.bytes },
       {
         retryable: false,
         remediationAction,
@@ -108,24 +112,13 @@ export const firmwareSignalLimitError = (
       ),
     );
   if (signal !== "SIGXFSZ") return undefined;
-  return recovery(
-    fileSizeAdjustable
-      ? `The file-size cap for this extraction is ${String(fileSizeBytes)} bytes, one byte above max_output_bytes. analysis_timeout_ms does not raise it. Increase max_output_bytes when it is below its schema maximum and the larger staging budget is still required. Repeating the unchanged request fails the same way.`
-      : firmwareLimitRecovery(
-          `The firmware file-size allowance is ${String(fileSizeBytes)} bytes`,
-        ),
-  );
+  return recovery(firmwareFileSizeRecovery(fileSizeCap));
 };
 
 export const firmwareProcessLimitRecovery = (
-  fileSizeBytes: number,
-  fileSizeAdjustable: boolean,
+  fileSizeCap: FirmwareFileSizeCap,
 ): string =>
-  `cpuSeconds is ${String(FIRMWARE_LIMITS.cpuSeconds)}. The address-space allowance is ${String(FIRMWARE_LIMITS.addressSpaceBytes)} bytes. This release has no runtime override for those per-process allowances, and analysis_timeout_ms does not raise them. ${
-    fileSizeAdjustable
-      ? `The file-size cap for this call is ${String(fileSizeBytes)} bytes, one byte above max_output_bytes. analysis_timeout_ms does not raise it.`
-      : `The file-size allowance is ${String(fileSizeBytes)} bytes. This release has no runtime override for that allowance, and analysis_timeout_ms does not raise it.`
-  }`;
+  `cpuSeconds is ${String(FIRMWARE_LIMITS.cpuSeconds)}. The address-space allowance is ${String(FIRMWARE_LIMITS.addressSpaceBytes)} bytes. This release has no runtime override for those per-process allowances, and analysis_timeout_ms does not raise them. ${firmwareFileSizeFact(fileSizeCap)} ${fileSizeCap.budget === undefined ? "This release has no runtime override for that allowance, and analysis_timeout_ms" : "analysis_timeout_ms"} does not raise it.`;
 
 type FirmwarePublicationProgress = {
   readonly output_directory: string;
