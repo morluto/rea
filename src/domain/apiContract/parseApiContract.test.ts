@@ -528,11 +528,12 @@ it("bounds expanded identities and source pointers before building a giant row",
   const projected = projectAnalysisError(result.error);
   expect(projected.retryable).toBe(false);
   expect(projected.details?.refusal).toMatchObject({
-    kind: "fixed_ceiling",
-    allowance: "The API contract retained-facts allowance",
-    limit: API_CONTRACT_FACT_BYTES,
+    kind: "adjustable_budget",
+    control: "max_fact_bytes",
+    effective_value: API_CONTRACT_FACT_BYTES,
     unit: "bytes",
   });
+  expect(projected.details?.limit).not.toHaveProperty("required_value");
   const partial = apiContractSchema.parse(result.error.partialObservation);
   expect(partial.operations.map((row) => row.path)).toEqual(["/retained"]);
   expect(partial.source_coverage).toMatchObject({

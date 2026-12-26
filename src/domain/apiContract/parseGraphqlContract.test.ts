@@ -27,10 +27,11 @@ const source = (text: string, name: string): GraphqlSourceDocument => ({
     bytes: Buffer.byteLength(text),
   },
 });
-const parse = (schema: string, operations?: string) => {
+const parse = (schema: string, operations?: string, maxFactBytes?: number) => {
   const steps = parseGraphqlContractSteps(
     source(schema, "schema"),
     operations === undefined ? undefined : source(operations, "operations"),
+    maxFactBytes,
   );
   for (;;) {
     const step = steps.next();
@@ -393,6 +394,15 @@ it("imports the unmodified published SWAPI SDL with independently counted declar
   expect(report.source_coverage.status).toBe("complete-within-scope");
 });
 
+it("keeps a malformed SDL refusal when the fact budget excludes its diagnostic", () => {
+  const result = parse("type Query {", undefined, 1);
+  if (result.ok) throw new Error("Expected a malformed document refusal");
+  expect(projectAnalysisError(result.error).code).toBe("invalid_request");
+  const report = graphqlContractSchema.parse(result.error.partialObservation);
+  expect(report.source_coverage.status).toBe("partial");
+  expect(report.diagnostics).toEqual([]);
+});
+
 it("retains a bounded prefix when expanded field facts exceed the shared allowance", () => {
   const result = parse(
     "type Query { " +
@@ -404,11 +414,12 @@ it("retains a bounded prefix when expanded field facts exceed the shared allowan
   const projected = projectAnalysisError(result.error);
   expect(projected.retryable).toBe(false);
   expect(projected.details?.refusal).toMatchObject({
-    kind: "fixed_ceiling",
-    allowance: "The API contract retained-facts allowance",
-    limit: API_CONTRACT_FACT_BYTES,
+    kind: "adjustable_budget",
+    control: "max_fact_bytes",
+    effective_value: API_CONTRACT_FACT_BYTES,
     unit: "bytes",
   });
+  expect(projected.details?.limit).not.toHaveProperty("required_value");
   const report = graphqlContractSchema.parse(result.error.partialObservation);
   expect(report.fields.length).toBeGreaterThan(1000);
   expect(report.fields.length).toBeLessThan(18000);

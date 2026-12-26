@@ -75,6 +75,7 @@ const retainFailure = (
         artifact,
         secondary,
         version,
+        input.max_fact_bytes,
         input.operations_path !== undefined,
       ).finish(true);
   const projected = apiContractEvidence(input, report);
@@ -116,7 +117,11 @@ export const importGraphqlContract = async (
     operations = { artifact: secondArtifact, text: text.value };
   }
   const parsed = await completeApiContractSteps(
-    parseGraphqlContractSteps({ artifact, text: schemaText.value }, operations),
+    parseGraphqlContractSteps(
+      { artifact, text: schemaText.value },
+      operations,
+      input.max_fact_bytes,
+    ),
     signal,
   );
   if (!parsed.ok)

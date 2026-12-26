@@ -1,6 +1,6 @@
 import { buildASTSchema, version, type GraphQLSchema } from "graphql";
 import { AnalysisError } from "../analysisErrorBase.js";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import { AnalysisInputError, AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 import type { GraphqlContract } from "./graphqlContract.js";
 import { API_CONTRACT_OPERATION } from "./apiContract.js";
@@ -17,11 +17,13 @@ import { collectGraphqlOperationFacts } from "./GraphqlOperationFacts.js";
 export function* parseGraphqlContractSteps(
   schema: GraphqlSourceDocument,
   operations?: GraphqlSourceDocument,
+  maxFactBytes?: number,
 ): Generator<void, Result<GraphqlContract, AnalysisError>> {
   const inventory = new GraphqlInventory(
     schema.artifact,
     operations?.artifact ?? null,
     version,
+    maxFactBytes,
   );
   try {
     const document = parseGraphqlDocument(schema, "schema");
@@ -78,12 +80,18 @@ export function* parseGraphqlContractSteps(
   } catch (cause) {
     let error: AnalysisError;
     if (cause instanceof GraphqlDocumentRefusal) {
-      inventory.diagnostic(
-        "schema-parse-refused",
-        "The schema document was refused by GraphQL syntax/parser allowance checks; inspect this source location and the documented allowances.",
-        "schema",
-        cause.source,
-      );
+      try {
+        inventory.diagnostic(
+          "schema-parse-refused",
+          "The schema document was refused by GraphQL syntax/parser allowance checks; inspect this source location and the documented allowances.",
+          "schema",
+          cause.source,
+        );
+      } catch (diagnosticFailure) {
+        // A small fact budget may exclude the diagnostic for a source refusal.
+        if (!(diagnosticFailure instanceof AnalysisResourceConstraintError))
+          throw diagnosticFailure;
+      }
       error = new AnalysisInputError(API_CONTRACT_OPERATION, { cause }, [
         {
           path: ["path"],
