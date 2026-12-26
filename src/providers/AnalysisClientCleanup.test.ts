@@ -14,42 +14,35 @@ import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
-const clientClosingWith = (cause: unknown): AnalysisClient => ({
-  execute: () => Promise.resolve(err(new ProviderCleanupError("x", [], {}))),
-  close: () => Promise.reject(cause),
-});
+const execute = async (): Promise<never> => {
+  throw new Error("Unexpected provider execution during cleanup");
+};
 
-it("keeps the leftover resources a typed cleanup failure names", async () => {
-  const leftover = "/tmp/rea-ghidra-fixture";
-  const failure = new ProviderCleanupError("ghidra", [leftover], {
-    reason: "runtime directory retained",
+const leftover = "/tmp/rea-ghidra-fixture";
+
+it.each([
+  [
+    new ProviderCleanupError("ghidra", [leftover], {
+      reason: "runtime directory retained",
+    }),
+    leftover,
+  ],
+  [new Error("unexpected"), "provider-client"],
+] as const)("reports %s against %s", async (cause, resource) => {
+  const closed = await closeAnalysisClient(
+    {
+      execute,
+      close: async () => {
+        throw cause;
+      },
+    },
+    "ghidra",
+  );
+  if (closed.ok) throw new Error("Expected close rejection");
+  expect(projectAnalysisError(closed.error)).toMatchObject({
+    code: "cleanup_incomplete",
+    details: { resources: [resource] },
   });
-
-  const closed = await closeAnalysisClient(
-    clientClosingWith(failure),
-    "ghidra",
-  );
-
-  expect(closed.ok).toBe(false);
-  if (!closed.ok)
-    expect(projectAnalysisError(closed.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: { resources: [leftover] },
-    });
-});
-
-it("still reports an untyped close rejection as the provider client", async () => {
-  const closed = await closeAnalysisClient(
-    clientClosingWith(new Error("unexpected")),
-    "ghidra",
-  );
-
-  expect(closed.ok).toBe(false);
-  if (!closed.ok)
-    expect(projectAnalysisError(closed.error)).toMatchObject({
-      code: "cleanup_incomplete",
-      details: { resources: ["provider-client"] },
-    });
 });
 
 it("preserves the original explanation and collected output alongside cleanup uncertainty", () => {
@@ -98,7 +91,7 @@ it.each(["return", "reject"] as const)(
     const failure = new ProviderCleanupError("fixture", ["owned-process"], {});
     const notifications: unknown[] = [];
     const child: AnalysisClient = {
-      execute: clientClosingWith(failure).execute,
+      execute,
       close: (options) => {
         options?.onCleanupFailure?.(failure);
         return outcome === "return"
@@ -107,7 +100,7 @@ it.each(["return", "reject"] as const)(
       },
     };
     const parent: AnalysisClient = {
-      execute: child.execute,
+      execute,
       close: (options) => closeAnalysisClient(child, "fixture", options),
     };
 
@@ -125,7 +118,7 @@ it("reports distinct failures during final cleanup and reports again on retry", 
   const final = new ProviderCleanupError("second", ["second-resource"], {});
   const notifications: unknown[] = [];
   const client: AnalysisClient = {
-    execute: clientClosingWith(first).execute,
+    execute,
     close: (options) => {
       options?.onCleanupFailure?.(first);
       return Promise.resolve(err(final));
@@ -155,16 +148,14 @@ it("does not reuse a stale cleanup lease across replacement clients after extern
   let clientAClosed = 0;
   let clientBClosed = 0;
   const clientA: AnalysisClient = {
-    execute: () =>
-      Promise.resolve(err(new ProviderAdapterError("fixture", "execute", {}))),
+    execute,
     close: async () => {
       clientAClosed += 1;
       return err(clientACleanup);
     },
   };
   const clientB: AnalysisClient = {
-    execute: () =>
-      Promise.resolve(err(new ProviderAdapterError("fixture", "execute", {}))),
+    execute,
     close: async () => {
       clientBClosed += 1;
       return ok(null);
@@ -200,8 +191,7 @@ it("retains the latest close options across concurrent close() calls", async () 
   const gate = phaseGate();
   const seenOptions: unknown[] = [];
   const client: AnalysisClient = {
-    execute: () =>
-      Promise.resolve(err(new ProviderAdapterError("fixture", "execute", {}))),
+    execute,
     close: async (options) => {
       seenOptions.push(options);
       return ok(null);
@@ -242,7 +232,7 @@ it("keeps the client's own close advice and limit on the retained close failure"
   );
   let closes = 0;
   const creation = new AnalysisClientCreation("fixture", async () => ({
-    execute: clientClosingWith(refused).execute,
+    execute,
     close: async () => ((closes += 1) === 1 ? err(refused) : ok(null)),
   }));
   expect((await creation.acquire("open")).ok).toBe(true);
