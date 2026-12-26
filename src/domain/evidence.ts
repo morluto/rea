@@ -17,6 +17,7 @@ import {
   rememberJsonValueByteLength,
 } from "./jsonValueByteLength.js";
 import { nulFreeStringSchema } from "./localPath.js";
+import { jsonRecordSchema } from "./jsonRecord.js";
 import {
   binaryTargetIdentity,
   directoryTargetIdentitySchema,
@@ -197,9 +198,9 @@ const providerSelectionProvenanceSchema = z
 export type ProviderSelectionProvenance = z.infer<
   typeof providerSelectionProvenanceSchema
 >;
-const callerInputPathsSchema = z.record(
-  nulFreeStringSchema,
+const callerInputPathsSchema = jsonRecordSchema(
   z.union([nulFreeStringSchema, z.array(nulFreeStringSchema)]),
+  nulFreeStringSchema,
 );
 export type CallerInputPaths = Readonly<
   Record<string, string | readonly string[]>
