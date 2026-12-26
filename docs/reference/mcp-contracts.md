@@ -2682,7 +2682,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), SWF binary data (`swf-binary-data`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), ext4 entries (`ext4-entry`), EROFS entries (`erofs-entry`), SWF binary data (`swf-binary-data`),
 ActionScript blocks (`swf-script`), SWF event sounds (`swf-sound`),
 SWF audio blocks (`swf-sound-block`),
 SWF audio streams (`swf-sound-stream`),
@@ -2977,7 +2977,12 @@ request order and reject unknown or excluded names before loading anything.
 Use `{"load": false}` with a search to preview candidate names and descriptions.
 The preview's `loaded_count` reports the tools already available on the connection.
 Call the discovery tool again with the exact names of the tools you want to
-load. A normal search loads the matching page in one call.
+load. If the whole preview would exceed `REA_MCP_MAX_INPUT_ELEMENTS`, the next
+step gives the batch size for a call containing only `names`. The field counts
+as one element and each name counts as one more. With an allowance of one,
+pass a tool name in `query` instead. The search ranks that name first and can
+load other matches on the same page. A normal search loads the matching page
+in one call.
 
 Search accepts the MCP name or the CLI spelling. For example, a query of
 `inspect-artifact` ranks `inspect_artifact` ahead of longer names containing it.
@@ -3005,8 +3010,10 @@ include that family. Ask the user before changing the selection. When one focuse
 pack covers the current selection and all the missing families, REA
 suggests it. For example, with only `session` selected, asking for
 `inspect_web_page` and `inspect_electron_page` together suggests `web`.
-If no focused pack fits, add the missing families to the current list.
-For a single missing family, REA also offers `all` in that case.
+If no single focused pack fits, REA gives a setup command with the current
+families and just the missing ones. For example, if you selected
+`managed,session` and need `inspect_analysis_view`, the command uses
+`--tool-families managed,session,application`.
 
 A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
@@ -3102,12 +3109,21 @@ The catalog profile is independent of this selection.
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
 | `evidence` | `application,session`                         |
+| `files`    | `artifact,session`                            |
+| `native`   | `native,session`                              |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
 The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
 so the agent can page through supported results from a saved bundle.
+The `files` pack includes `inspect_artifact`, `extract_artifact` and
+package readers such as `inspect_python_wheel`. To also page through
+results with `inspect_analysis_view`, use
+`--tool-families artifact,session,application`.
+The `native` pack covers program file details such as Windows resources,
+Mach-O headers and ELF dependencies. For archives and program files in
+one session, use `--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

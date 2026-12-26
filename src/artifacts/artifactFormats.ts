@@ -84,6 +84,7 @@ import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js"
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
 import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
+import { ErofsArtifactReader } from "./ErofsArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
@@ -227,16 +228,13 @@ const zipDescriptor = (id: ZipPackageFormat) =>
     id,
     ZIP_FAMILY_CAPABILITIES,
     (path, options) =>
-      new ZipArtifactReader(
-        path,
-        id,
-        undefined,
-        sourceOf(options),
-        options.readerLimits?.expanded_bytes,
-        options.readerLimits?.zip.member_count,
-        options.integrity,
-        id === "zip" ? "windows-folders" : "recorded",
-      ),
+      new ZipArtifactReader(path, id, {
+        admitted: sourceOf(options),
+        expandedBytes: options.readerLimits?.expanded_bytes,
+        memberCount: options.readerLimits?.zip.member_count,
+        integrity: options.integrity,
+        memberNames: id === "zip" ? "windows-folders" : "recorded",
+      }),
   );
 
 function described<Id extends ArtifactFormatId>(
@@ -714,6 +712,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  erofs: container("erofs", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "EROFS inventory lists the files, directories and symbolic links that the directory tree reaches. Extended attributes such as SELinux labels and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new ErofsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.erofs,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   iso9660: container("iso9660", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -792,6 +802,8 @@ const NON_ZIP_FORMATS = {
   }),
   "python-pyc": described("python-pyc", plain),
   "delphi-map": described("delphi-map", plain),
+  "maven-pom": described("maven-pom", plain),
+  "openapi-json": described("openapi-json", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", {
     ...headerOnly,
@@ -1008,16 +1020,20 @@ const NON_ZIP_FORMATS = {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
-    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic.`,
+    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic. Set artifact_limits.auditd_log.file_bytes to change the file-size allowance.`,
     createReader: (path, options) =>
-      new AuditdLogArtifactReader(path, sourceOf(options)),
+      new AuditdLogArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.auditd_log,
+      ),
   }),
   "kubernetes-audit-log": described("kubernetes-audit-log", {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
     readerLimitation:
-      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
+      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance and file_bytes to change the file-size allowance. Request and response object bodies, annotations, user uid/extra fields and audit policy are not interpreted. Source completeness and authenticity are unknown.",
     createReader: (path, options) =>
       new KubernetesAuditLogArtifactReader(
         path,

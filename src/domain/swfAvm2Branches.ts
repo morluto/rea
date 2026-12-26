@@ -1,3 +1,4 @@
+import type { AbcPools } from "./swfAbc.js";
 import { ComparisonSwitch } from "./swfAvm2ComparisonSwitch.js";
 import type { Avm2Locals } from "./swfAvm2Locals.js";
 import { Avm2Switch } from "./swfAvm2Switch.js";
@@ -40,11 +41,6 @@ interface Arm {
 export const block = (text: string) =>
   text ? `{\n  ${text.replaceAll("\n", "\n  ")}\n}` : "{}";
 
-const branchTarget = (input: AbcCursor) => {
-  const delta = input.signed24();
-  return input.offset + delta;
-};
-
 const skipsSibling = (input: AbcCursor, arm: Arm, join: number | undefined) => {
   if (
     arm.first ||
@@ -55,7 +51,7 @@ const skipsSibling = (input: AbcCursor, arm: Arm, join: number | undefined) => {
     return false;
   const check = new AbcCursor(input.reader);
   check.offset = input.offset;
-  return check.byte() === 0x10 && branchTarget(check) === join;
+  return check.byte() === 0x10 && check.branchTarget() === join;
 };
 
 const skipsAlternateJump = (
@@ -91,7 +87,7 @@ const exitsBottomTest = (
     op >= 0x0c &&
     op <= 0x1a &&
     op !== 0x10 &&
-    branchTarget(check) === loop.label
+    check.branchTarget() === loop.label
   );
 };
 
@@ -112,7 +108,7 @@ export class Avm2Branches {
 
   constructor(
     readonly source: ScriptExpressions,
-    readonly strings: readonly string[],
+    readonly pools: AbcPools,
     readonly allowEnd = false,
   ) {}
 
@@ -181,7 +177,7 @@ export class Avm2Branches {
     )?.enclosing;
     this.#switch = new Avm2Switch(
       this.source,
-      this.strings,
+      this.pools.strings,
       input,
       this.#arms.length,
       {
@@ -368,7 +364,7 @@ export class Avm2Branches {
     if (input.offset > arm.end) throw new ScriptStop("malformed", arm.end);
     if (input.offset + 4 !== arm.end || input.byte() !== 0x10)
       throw new ScriptStop("unsupported", this.source.offset);
-    const target = branchTarget(input);
+    const target = input.branchTarget();
     const end = input.reader.bytes.length;
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
@@ -464,7 +460,7 @@ export class Avm2Branches {
 
   branch(op: number, input: AbcCursor, locals: Avm2Locals, maxStack: number) {
     const source = this.source;
-    const target = branchTarget(input);
+    const target = input.branchTarget();
     const parent = this.#arm();
     const end = input.reader.bytes.length;
     if (target < 0 || target > end || (target === end && !this.allowEnd))
@@ -493,7 +489,7 @@ export class Avm2Branches {
       if (!this.#switch && !parent && !this.#guardJoin) {
         this.#comparison = ComparisonSwitch.read(input, target, boundary, {
           locals,
-          strings: this.strings,
+          pools: this.pools,
           maxStack,
         });
         if (this.#comparison) return;
@@ -536,7 +532,7 @@ export class Avm2Branches {
           !parent.depth &&
           !source.stack.length &&
           (parent.end === input.offset ||
-            skipsAlternateJump(input, parent, this.strings))
+            skipsAlternateJump(input, parent, this.pools.strings))
         )
           return source.emit(statement);
         if (!parent && this.#switch.jumpFromCase(input, target, statement))
@@ -620,7 +616,7 @@ export class Avm2Branches {
         )
           return;
         if (target >= loop.test && target <= loop.end) {
-          input.skipDebug(this.strings, parent.end);
+          input.skipDebug(this.pools.strings, parent.end);
           if (
             parent.end === input.offset ||
             skipsSibling(input, parent, join)

@@ -2,6 +2,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -201,39 +203,33 @@ it("accounts for stored bytes of compressed empty NSO segments", async () => {
 
 it("serves compressed NSO segments as their decompressed bytes", async () => {
   const path = await writeCarrier("main.nso", buildNso());
-  const reader = new SwitchExecutableArtifactReader(path, "nso");
-  try {
-    const contents = new Map<string, Buffer>();
-    for await (const entry of reader.entries())
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    expect(contents.get("text.bin")?.equals(defaultText())).toBe(true);
-    expect(contents.get("rodata.bin")?.toString()).toBe(
-      "read-only data segment",
-    );
-    expect(contents.get("data.bin")?.toString()).toBe("writable data");
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nso"),
+  );
+  const contents = new Map<string, Buffer>();
+  for await (const entry of reader.entries())
+    contents.set(entry.path, await buffer(await reader.open(entry)));
+  expect(contents.get("text.bin")?.equals(defaultText())).toBe(true);
+  expect(contents.get("rodata.bin")?.toString()).toBe("read-only data segment");
+  expect(contents.get("data.bin")?.toString()).toBe("writable data");
 });
 
 it("reports a hash mismatch as a limitation without dropping the segment", async () => {
   const path = await writeCarrier("bad-hash.nso", buildNso({ corruptHash: 1 }));
-  const reader = new SwitchExecutableArtifactReader(path, "nso");
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    expect(entries.map((entry) => entry.path)).toEqual([
-      "text.bin",
-      "rodata.bin",
-      "data.bin",
-    ]);
-    expect(entries[1]?.formatMetadata).toMatchObject({
-      hash_status: "mismatch",
-    });
-    expect(entries[1]?.limitations.join(" ")).toContain("does not match");
-    expect(coverage.at(-1)).toMatchObject({ status: "unknown" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nso"),
+  );
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  expect(entries.map((entry) => entry.path)).toEqual([
+    "text.bin",
+    "rodata.bin",
+    "data.bin",
+  ]);
+  expect(entries[1]?.formatMetadata).toMatchObject({
+    hash_status: "mismatch",
+  });
+  expect(entries[1]?.limitations.join(" ")).toContain("does not match");
+  expect(coverage.at(-1)).toMatchObject({ status: "unknown" });
 });
 
 it("reports not-checked when the header does not ask for a hash check", async () => {
@@ -241,17 +237,15 @@ it("reports not-checked when the header does not ask for a hash check", async ()
     "nocheck.nso",
     buildNso({ hashCheck: [false, false, false], corruptHash: 0 }),
   );
-  const reader = new SwitchExecutableArtifactReader(path, "nso");
-  try {
-    const statuses = [];
-    for await (const entry of reader.entries())
-      statuses.push(
-        (entry.formatMetadata as { hash_status: string }).hash_status,
-      );
-    expect(statuses).toEqual(["not-checked", "not-checked", "not-checked"]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nso"),
+  );
+  const statuses = [];
+  for await (const entry of reader.entries())
+    statuses.push(
+      (entry.formatMetadata as { hash_status: string }).hash_status,
+    );
+  expect(statuses).toEqual(["not-checked", "not-checked", "not-checked"]);
 });
 
 it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {
@@ -285,16 +279,14 @@ it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {
     "rodata.bin",
     "text.bin",
   ]);
-  const reader = new SwitchExecutableArtifactReader(path, "nro");
-  try {
-    for await (const entry of reader.entries())
-      if (entry.path === "assets/romfs.bin")
-        expect((await buffer(await reader.open(entry))).toString()).toBe(
-          "romfs-bytes",
-        );
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nro"),
+  );
+  for await (const entry of reader.entries())
+    if (entry.path === "assets/romfs.bin")
+      expect((await buffer(await reader.open(entry))).toString()).toBe(
+        "romfs-bytes",
+      );
 });
 
 it.each([0n, 0x37n])(
@@ -367,22 +359,20 @@ it.each([
       ok: true,
       value: { kind: "archive", format },
     });
-    const reader = new SwitchExecutableArtifactReader(path, format);
-    try {
-      await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
-        reason: "truncated",
-        parseFailure: {
-          kind: "truncated",
-          format,
-          detail: `${format.toUpperCase()} header is truncated: ${String(bytes.length)} of ${String(requiredBytes)} bytes`,
-          offset: 0,
-          field: "header",
-          extent: { availableBytes: bytes.length, requiredBytes },
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new SwitchExecutableArtifactReader(path, format),
+    );
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format,
+        detail: `${format.toUpperCase()} header is truncated: ${String(bytes.length)} of ${String(requiredBytes)} bytes`,
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes },
+      },
+    });
   },
 );
 

@@ -81,6 +81,12 @@ const storageUnits = (
   return formats.map((format) => [format, unit] as const);
 };
 
+const numericLegacyFourCcs = (...formats: readonly number[]): string[] =>
+  formats.map((format) => String.fromCharCode(format, 0, 0, 0));
+const AMBIGUOUS_LEGACY_DDS_FOUR_CCS = new Set(
+  numericLegacyFourCcs(36, 110, 111, 112, 113, 114, 115),
+);
+
 const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(70, 72), ...dxgiRange(79, 81)], 4, 4, 8),
   ...storageUnits(["DXT1", "ATI1", "BC4U", "BC4S"], 4, 4, 8),
@@ -103,7 +109,9 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
-  ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
+  ...storageUnits([68, 69, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
+  ...storageUnits(numericLegacyFourCcs(116), 1, 1, 16),
+  ...storageUnits(numericLegacyFourCcs(117), 1, 1, 2),
 ]);
 
 const ddsStorageUnit = (
@@ -156,6 +164,8 @@ export const ddsLayout = (
   const pfFlags = u32(80);
   const fourCc =
     (pfFlags & DDPF_FOURCC) !== 0 ? header.toString("latin1", 84, 88) : null;
+  const ambiguousFourCc =
+    fourCc !== null && AMBIGUOUS_LEGACY_DDS_FOUR_CCS.has(fourCc);
   const hasDx10 = fourCc === "DX10";
   if (hasDx10 && header.length < 148)
     throw truncatedInput("dds", "DDS_HEADER_DXT10 is cut off", {
@@ -191,7 +201,9 @@ export const ddsLayout = (
         ? 6
         : 1;
   const layers = faces * (dx10 === null ? 1 : Math.max(1, dx10.array_size));
-  const unit = ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
+  const unit = ambiguousFourCc
+    ? undefined
+    : ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
@@ -218,7 +230,11 @@ export const ddsLayout = (
       "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
     );
   }
-  if (expected === null)
+  if (ambiguousFourCc)
+    limitations.push(
+      `DDS numeric FourCC ${String(u32(84))} can name a D3DFORMAT or DXGI_FORMAT. The payload size was not derived.`,
+    );
+  if (expected === null && (!ambiguousFourCc || mips === undefined))
     limitations.push(
       mips === undefined
         ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
@@ -259,7 +275,7 @@ export const ddsLayout = (
             },
           ],
     limitations,
-    regionsExamined: "complete",
+    regionsExamined: ambiguousFourCc ? "unknown" : "complete",
   };
 };
 

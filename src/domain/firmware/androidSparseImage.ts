@@ -575,7 +575,7 @@ export class AndroidSparseImageAccumulator {
       limitations.push(reason);
     };
     if (header.minorVersion !== 0)
-      limitations.push(
+      reportUndecoded(
         `Minor version ${String(header.minorVersion)} is newer than 0; only the version 1.0 header and chunk fields were decoded.`,
       );
     if (undecodedFileHeader.length > 0)

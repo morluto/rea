@@ -39,6 +39,10 @@ import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 import {
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
+} from "./ArtifactExpansionAdmission.js";
+import {
   absoluteArtifactPathBasename,
   redundantSegmentsLimitation,
   withoutRedundantSegments,
@@ -87,8 +91,7 @@ import {
 } from "../domain/zip/zipTailRegion.js";
 import { ZIP_CENTRAL_HEADER } from "../domain/zip/zipCentralHeader.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { Budget } from "../domain/budget.js";
+import type { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
@@ -316,6 +319,15 @@ class NodeFileReader extends Reader<string> {
   }
 }
 
+interface ZipArtifactReaderOptions {
+  readonly maximumMetadataReadBytes?: number;
+  readonly admitted?: StableRegularFileDescriptor | undefined;
+  readonly expandedBytes?: number | undefined;
+  readonly memberCount?: number | undefined;
+  readonly integrity?: ArtifactIntegrityPolicyName | undefined;
+  readonly memberNames?: ZipMemberNames;
+}
+
 export class ZipArtifactReader implements ArtifactReader {
   readonly format: ZipPackageFormat;
   readonly #source: NodeFileReader;
@@ -333,7 +345,10 @@ export class ZipArtifactReader implements ArtifactReader {
       readonly manifest?: ZipJarManifest;
     }
   >();
+  readonly #expandedBytes: number | undefined;
   readonly #memberCount: number;
+  readonly #integrity: ArtifactIntegrityPolicyName;
+  readonly #memberNames: ZipMemberNames;
   #jarManifest: JarManifestMetadata | undefined;
 
   formatMetadata(): JarManifestMetadata | undefined {
@@ -343,16 +358,19 @@ export class ZipArtifactReader implements ArtifactReader {
   constructor(
     path: string,
     format: ZipPackageFormat,
-    maximumMetadataReadBytes?: number,
-    admitted?: StableRegularFileDescriptor,
-    private readonly expandedBytes?: number,
-    memberCount?: number,
-    private readonly integrity: ArtifactIntegrityPolicyName = "fail",
-    private readonly memberNames: ZipMemberNames = "recorded",
+    options: ZipArtifactReaderOptions = {},
   ) {
     this.format = format;
-    this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
-    this.#source = new NodeFileReader(path, maximumMetadataReadBytes, admitted);
+    this.#expandedBytes = options.expandedBytes;
+    this.#memberCount =
+      options.memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
+    this.#integrity = options.integrity ?? "fail";
+    this.#memberNames = options.memberNames ?? "recorded";
+    this.#source = new NodeFileReader(
+      path,
+      options.maximumMetadataReadBytes,
+      options.admitted,
+    );
     this.#reader = new ZipReader(
       new Zip64TailReader(this.#source),
       ZIP_READER_OPTIONS,
@@ -363,7 +381,26 @@ export class ZipArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    const traversal = this.#enumerate(signal, options);
+    return this.#entriesInScope(true, signal, options);
+  }
+
+  entriesForMemberSelection(
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    return this.#entriesInScope(false, signal, options);
+  }
+
+  #entriesInScope(
+    chargeDirectoryExpansion: boolean,
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    const traversal = this.#enumerate(
+      chargeDirectoryExpansion,
+      signal,
+      options,
+    );
     const steps = this.#traversalSteps;
     const step = <T>(running: Promise<T>): Promise<T> => {
       steps.add(running);
@@ -382,13 +419,14 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async *#enumerate(
+    chargeDirectoryExpansion: boolean,
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncGenerator<ArtifactEntry, void> {
     this.#assertOpen(signal);
     let index = 0;
     let expansionBudget: Budget | undefined;
-    const paths = new ZipMemberPaths(this.memberNames);
+    const paths = new ZipMemberPaths(this.#memberNames);
     const records: ZipListingRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
     const enumeration = this.#directoryRecords(signal);
@@ -409,33 +447,29 @@ export class ZipArtifactReader implements ArtifactReader {
         const stored = metadata && this.#entries.get(metadata.adapterKey);
         const candidate =
           this.format === "jar" && isJarManifestName(entry.rawFilename)
-            ? (stored?.manifest ?? { entry, integrity: this.integrity })
+            ? (stored?.manifest ?? { entry, integrity: this.#integrity })
             : undefined;
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
         if (
+          chargeDirectoryExpansion &&
           metadata.kind === "file" &&
           !metadata.encrypted &&
           metadata.declaredSize !== null &&
           Number.isSafeInteger(metadata.declaredSize) &&
           metadata.declaredSize >= 0
         ) {
-          const budget = (expansionBudget ??= new Budget(
-            this.expandedBytes ??
-              artifactExpansionBudgetBytes(this.#source.size),
+          const budget = (expansionBudget ??= createArtifactExpansionBudget(
+            this.#source.size,
+            this.#expandedBytes,
           ));
-          if (!budget.tryCharge(metadata.declaredSize)) {
-            const declared =
-              BigInt(budget.used) + BigInt(metadata.declaredSize);
-            throw artifactReaderLimitFailure(
-              "artifact_limits.expanded_bytes",
-              budget.maximum,
-              "bytes",
-              records.length === declaredEntries
-                ? declared
-                : { lowerBound: declared },
-            );
-          }
+          const refusal = chargeArtifactExpansion(
+            budget,
+            metadata.declaredSize,
+            "capacity",
+            records.length === declaredEntries ? "exact" : "lower-bound",
+          );
+          if (refusal !== undefined) throw refusal;
         }
         if (
           stored !== undefined &&

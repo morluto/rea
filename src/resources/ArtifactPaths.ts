@@ -269,6 +269,9 @@ export const destinationCaseCollision = (
   );
 };
 
+const caseCollisionPath = (prefix: string | undefined, spelling: string) =>
+  prefix === undefined ? spelling : `${prefix}/${spelling}`;
+
 const englishUnicodeCaseCollisions = (
   paths: readonly string[],
 ): ReadonlyMap<string, readonly CaseCollision[]> => {
@@ -299,6 +302,16 @@ const englishUnicodeCaseCollisions = (
       collisions.set(node.terminal, collisionsAlong(chain));
     const children = node.children;
     if (children === undefined) continue;
+    if (children.size === 1) {
+      const [spelling, child] = children.entries().next().value!;
+      if (child.children !== undefined || chain !== undefined)
+        pending.push({
+          node: child,
+          prefix: caseCollisionPath(prefix, spelling),
+          chain,
+        });
+      continue;
+    }
     const spellingsByFold = new Map<string, string[]>();
     for (const spelling of children.keys())
       appendToMapList(spellingsByFold, englishCaseFold(spelling), spelling);
@@ -313,8 +326,7 @@ const englishUnicodeCaseCollisions = (
           other === undefined
         )
           continue;
-        const childPrefix =
-          prefix === undefined ? spelling : `${prefix}/${spelling}`;
+        const childPrefix = caseCollisionPath(prefix, spelling);
         pending.push({
           node: child,
           prefix: childPrefix,
@@ -324,7 +336,7 @@ const englishUnicodeCaseCollisions = (
               : {
                   collision: {
                     prefix: childPrefix,
-                    other: prefix === undefined ? other : `${prefix}/${other}`,
+                    other: caseCollisionPath(prefix, other),
                     additional: spellings.length - 2,
                   },
                   parent: chain,

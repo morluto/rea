@@ -9,7 +9,10 @@ import {
 } from "./analysisResourceLimits.js";
 import { currentAnalysisSettingOverride } from "./analysisOperationSnapshot.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import {
+  jsonValueByteLength,
+  jsonValueByteLengthSteps,
+} from "./jsonValueByteLength.js";
 
 export const AGENT_RESULT_BUDGET_SETTING =
   "delivery.agent_result_budget_bytes" as const;
@@ -76,14 +79,19 @@ export const currentAgentResultBudget = (
 export const estimatedJsonTokens = (bytes: number): number =>
   Math.ceil(bytes / ESTIMATED_JSON_BYTES_PER_TOKEN);
 
-export const budgetedSummaryBytes = (input: {
+interface BudgetedSummaryInput {
   readonly detail: unknown;
   readonly evidence: JsonValue;
   readonly budget: AgentResultBudget | undefined;
   readonly retained: boolean;
   readonly pageable: boolean;
   readonly envelopeBytes?: number;
-}): number | undefined => {
+}
+
+export function* budgetedSummaryBytesSteps(
+  input: BudgetedSummaryInput,
+  cooperative = false,
+): Generator<void, number | undefined> {
   const { budget, evidence } = input;
   if (
     input.detail !== undefined ||
@@ -93,8 +101,18 @@ export const budgetedSummaryBytes = (input: {
   )
     return undefined;
   const remaining = Math.max(0, budget.bytes - (input.envelopeBytes ?? 0));
-  const completeBytes = jsonValueByteLength(evidence);
+  const completeBytes = cooperative
+    ? yield* jsonValueByteLengthSteps(evidence)
+    : jsonValueByteLength(evidence);
   return completeBytes > remaining ? completeBytes : undefined;
+}
+
+export const budgetedSummaryBytes = (
+  input: BudgetedSummaryInput,
+): number | undefined => {
+  const step = budgetedSummaryBytesSteps(input).next();
+  if (!step.done) throw new Error("Synchronous Evidence sizing yielded");
+  return step.value;
 };
 
 export const PARTIAL_OBSERVATION_DELIVERY = "partial_observation_delivery";

@@ -5,6 +5,8 @@ import { buffer } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -96,28 +98,21 @@ it("recovers expanded listing admission independently of the unchanged header bu
 
 it("reads deeply nested packed metadata without recursive listing or member lookup", async () => {
   const path = await archiveWith(nestedAsarHeader(3500, "d", 1));
-  const reader = new AsarArtifactReader(path);
-  try {
-    let count = 0;
-    let files = 0;
-    for await (const entry of reader.entries()) {
-      count++;
-      if (entry.kind === "file") {
-        files++;
-        expect(entry.path).toBe(`${"d/".repeat(3500)}f0`);
-        expect(
-          Buffer.compare(
-            await buffer(await reader.open(entry)),
-            Buffer.alloc(0),
-          ),
-        ).toBe(0);
-      }
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  let count = 0;
+  let files = 0;
+  for await (const entry of reader.entries()) {
+    count++;
+    if (entry.kind === "file") {
+      files++;
+      expect(entry.path).toBe(`${"d/".repeat(3500)}f0`);
+      expect(
+        Buffer.compare(await buffer(await reader.open(entry)), Buffer.alloc(0)),
+      ).toBe(0);
     }
-    expect(count).toBe(3501);
-    expect(files).toBe(1);
-  } finally {
-    await reader.close();
   }
+  expect(count).toBe(3501);
+  expect(files).toBe(1);
 });
 
 it.each(["..", ".", "", "a/../b", "a/b", "a\0b"])(
@@ -211,22 +206,18 @@ it("orders raw names portably and retains prototype-named entries and links", as
       '{"files":{"a0":{"size":0,"offset":"0"},"__proto__":{"size":0,"offset":"0"},"a":{"files":{"b":{"link":"a0"}}},"😀":{"size":0,"offset":"0"},"\uE000":{"size":0,"offset":"0"}}}',
     ),
   );
-  const reader = new AsarArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries())
-      entries.push([entry.path, entry.kind]);
-    expect(entries).toEqual([
-      ["__proto__", "file"],
-      ["a", "directory"],
-      ["a/b", "symlink"],
-      ["a0", "file"],
-      ["\uE000", "file"],
-      ["😀", "file"],
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries())
+    entries.push([entry.path, entry.kind]);
+  expect(entries).toEqual([
+    ["__proto__", "file"],
+    ["a", "directory"],
+    ["a/b", "symlink"],
+    ["a0", "file"],
+    ["\uE000", "file"],
+    ["😀", "file"],
+  ]);
 });
 
 it("preserves POSIX literal backslashes and rejects Windows component separators", async () => {
@@ -235,27 +226,23 @@ it("preserves POSIX literal backslashes and rejects Windows component separators
       JSON.stringify({ files: { "a\\b": { size: 0, offset: "0" } } }),
     ),
   );
-  const reader = new AsarArtifactReader(path);
-  try {
-    const list = async () => {
-      const entries = await collectEntries(reader);
-      return entries;
-    };
-    if (process.platform === "win32") {
-      await expect(list()).rejects.toMatchObject({ reason: "path" });
-    } else {
-      const entries = await list();
-      expect(entries).toHaveLength(1);
-      expect(entries[0]?.path).toBe("a\\b");
-      expect(
-        Buffer.compare(
-          await buffer(await reader.open(entries[0]!)),
-          Buffer.alloc(0),
-        ),
-      ).toBe(0);
-    }
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  const list = async () => {
+    const entries = await collectEntries(reader);
+    return entries;
+  };
+  if (process.platform === "win32") {
+    await expect(list()).rejects.toMatchObject({ reason: "path" });
+  } else {
+    const entries = await list();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.path).toBe("a\\b");
+    expect(
+      Buffer.compare(
+        await buffer(await reader.open(entries[0]!)),
+        Buffer.alloc(0),
+      ),
+    ).toBe(0);
   }
 });
 
@@ -279,27 +266,23 @@ it("retains inventory facts for members with unreadable packed offsets", async (
     Buffer.from("x"),
   ]);
   const path = await archiveWith(bytes);
-  const reader = new AsarArtifactReader(path);
-  try {
-    const seen: string[] = [];
-    for await (const entry of reader.entries()) {
-      seen.push(entry.path);
-      expect(entry).toMatchObject({
-        kind: "file",
-        declaredSize: 0,
-        executable: true,
-        declaredIntegrity: { algorithm: "sha256", digest },
-      });
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        reason: "malformed",
-        parseFailure: { kind: "malformed", format: "asar", field: "offset" },
-      });
-    }
-    expect(seen).toEqual(Object.keys(offsets));
-    expect((await readFile(path)).equals(bytes)).toBe(true);
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  const seen: string[] = [];
+  for await (const entry of reader.entries()) {
+    seen.push(entry.path);
+    expect(entry).toMatchObject({
+      kind: "file",
+      declaredSize: 0,
+      executable: true,
+      declaredIntegrity: { algorithm: "sha256", digest },
+    });
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      reason: "malformed",
+      parseFailure: { kind: "malformed", format: "asar", field: "offset" },
+    });
   }
+  expect(seen).toEqual(Object.keys(offsets));
+  expect((await readFile(path)).equals(bytes)).toBe(true);
 });
 
 it.each([
@@ -318,29 +301,25 @@ it.each([
   const path = await archiveWith(
     Buffer.concat([header, Buffer.from("aaaabbbb")]),
   );
-  const reader = new AsarArtifactReader(path);
-  try {
-    const coverage: ArtifactReaderTraversal[] = [];
-    const paths: string[] = [];
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      paths.push(entry.path);
-    expect(paths).toEqual(["a", "b"]);
-    expect(coverage).toEqual([
-      gap
-        ? {
-            status: "unknown",
-            limitations: [
-              `4 byte(s) in 1 range(s), the first at offset ${String(header.length + 4)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
-              "1 packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.",
-            ],
-          }
-        : { status: "complete", limitations: [] },
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  const coverage: ArtifactReaderTraversal[] = [];
+  const paths: string[] = [];
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  }))
+    paths.push(entry.path);
+  expect(paths).toEqual(["a", "b"]);
+  expect(coverage).toEqual([
+    gap
+      ? {
+          status: "unknown",
+          limitations: [
+            `4 byte(s) in 1 range(s), the first at offset ${String(header.length + 4)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
+            "1 packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.",
+          ],
+        }
+      : { status: "complete", limitations: [] },
+  ]);
 });
 
 it.each([
@@ -387,40 +366,36 @@ it.each([
         Buffer.from("GOOD"),
       ]),
     );
-    const reader = new AsarArtifactReader(path);
-    try {
-      const coverage: ArtifactReaderTraversal[] = [];
-      const entries: ArtifactEntry[] = [];
-      for await (const entry of reader.entries(undefined, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        entries.push(entry);
-      expect(
-        entries.map(({ path: entryPath, limitations }) => ({
-          path: entryPath,
-          limitations,
-        })),
-      ).toEqual([
-        {
-          path: "ghost.txt",
-          limitations: limitation === undefined ? [] : [limitation],
-        },
-        { path: "good.txt", limitations: [] },
-      ]);
-      expect(coverage).toEqual([
-        {
-          status: "unknown",
-          limitations: [
-            "1 packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.",
-          ],
-        },
-      ]);
-      const ghostEntry = entries[0];
-      if (ghostEntry === undefined) throw new Error("ghost entry missing");
-      await expect(reader.open(ghostEntry)).rejects.toThrow(openError);
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new AsarArtifactReader(path));
+    const coverage: ArtifactReaderTraversal[] = [];
+    const entries: ArtifactEntry[] = [];
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (value) => coverage.push(value),
+    }))
+      entries.push(entry);
+    expect(
+      entries.map(({ path: entryPath, limitations }) => ({
+        path: entryPath,
+        limitations,
+      })),
+    ).toEqual([
+      {
+        path: "ghost.txt",
+        limitations: limitation === undefined ? [] : [limitation],
+      },
+      { path: "good.txt", limitations: [] },
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "1 packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.",
+        ],
+      },
+    ]);
+    const ghostEntry = entries[0];
+    if (ghostEntry === undefined) throw new Error("ghost entry missing");
+    await expect(reader.open(ghostEntry)).rejects.toThrow(openError);
   },
 );
 
@@ -440,27 +415,23 @@ it("does not flag an unpacked member without a packed offset", async () => {
   );
   await mkdir(`${path}.unpacked`);
   await writeFile(join(`${path}.unpacked`, "side.txt"), "SIDE");
-  const reader = new AsarArtifactReader(path);
-  try {
-    const coverage: ArtifactReaderTraversal[] = [];
-    const contents = new Map<string, string>();
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    })) {
-      expect(entry.limitations).toEqual([]);
-      contents.set(
-        entry.path,
-        (await buffer(await reader.open(entry))).toString("utf8"),
-      );
-    }
-    expect(Object.fromEntries(contents)).toEqual({
-      "good.txt": "GOOD",
-      "side.txt": "SIDE",
-    });
-    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  const coverage: ArtifactReaderTraversal[] = [];
+  const contents = new Map<string, string>();
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  })) {
+    expect(entry.limitations).toEqual([]);
+    contents.set(
+      entry.path,
+      (await buffer(await reader.open(entry))).toString("utf8"),
+    );
   }
+  expect(Object.fromEntries(contents)).toEqual({
+    "good.txt": "GOOD",
+    "side.txt": "SIDE",
+  });
+  expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
 const invalidSize = (declared: string) =>
@@ -630,36 +601,30 @@ it("preserves directory and link priority with unrecognized integrity declaratio
     }),
   );
   const path = await archiveWith(bytes);
-  const reader = new AsarArtifactReader(path);
-  try {
-    const entries = await collectEntries(reader);
-    expect(entries).toMatchObject([
-      {
-        path: "directory",
-        kind: "directory",
-        declaredSize: 3,
-        declaredIntegrity: null,
-        limitations: [
-          expect.stringContaining(
-            '"algorithm":"SHA512","hash":"source-digest"',
-          ),
-        ],
-      },
-      {
-        path: "link",
-        kind: "symlink",
-        declaredSize: 4,
-        declaredIntegrity: null,
-        limitations: [
-          expect.stringContaining('"algorithm":"SHA256","hash":"INVALID"'),
-          "ASAR symlink target was not followed or disclosed.",
-        ],
-      },
-    ]);
-    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new AsarArtifactReader(path));
+  const entries = await collectEntries(reader);
+  expect(entries).toMatchObject([
+    {
+      path: "directory",
+      kind: "directory",
+      declaredSize: 3,
+      declaredIntegrity: null,
+      limitations: [
+        expect.stringContaining('"algorithm":"SHA512","hash":"source-digest"'),
+      ],
+    },
+    {
+      path: "link",
+      kind: "symlink",
+      declaredSize: 4,
+      declaredIntegrity: null,
+      limitations: [
+        expect.stringContaining('"algorithm":"SHA256","hash":"INVALID"'),
+        "ASAR symlink target was not followed or disclosed.",
+      ],
+    },
+  ]);
+  expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
 });
 
 it("retains uninterpreted integrity declarations through packed and unpacked inventory and extraction", async () => {

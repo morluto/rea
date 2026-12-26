@@ -11,10 +11,7 @@ import { createIdaMcpConnection } from "../ida/IdaMcpConnection.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
 import { KunaProvider } from "../kuna/KunaProvider.js";
 import type { Logger } from "pino";
-import {
-  auxiliaryAnalysisProviderDeclarations,
-  managedStaticProviderDeclaration,
-} from "./auxiliaryAnalysisProviders.js";
+import { auxiliaryAnalysisProviderDeclarations } from "./auxiliaryAnalysisProviders.js";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../application/binary/BinarySessionComposition.js";
 import { LINUX_HOPPER_LAUNCHER_VERIFICATION } from "../application/LinuxHopper.js";
@@ -100,11 +97,6 @@ const composeDeepBinarySession = (
     sessionLimitations,
   );
 };
-
-export const createManagedBinarySession = (): BinarySession =>
-  composeBinarySession(new AnalysisProviderRegistry([]), [
-    new LazyAnalysisProvider(managedStaticProviderDeclaration()),
-  ]);
 
 export const createNativeBinarySession = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,

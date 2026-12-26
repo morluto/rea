@@ -1,8 +1,9 @@
 # CLI and Evidence
 
 Use the CLI for a direct inspection or a script. It uses the same application
-workflows and evidence contracts as REA's MCP server. Each CLI invocation is a
-separate process; save results when you want to use them in a later command.
+workflows and evidence contracts as REA's MCP server. Each invocation starts a
+separate process. Use [batch](#run-several-calls-in-one-session) to share a
+session within one invocation. Save results for use in a later process.
 For a pinned, noninteractive workflow with retained reports, see
 [static analysis in GitHub Actions](../ci-analysis.md).
 
@@ -60,6 +61,57 @@ jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
 
 `command_ms` measures dispatch and result delivery. Unmeasured stages are
 omitted. Version-only reporting does not dispatch a command.
+
+## Run several calls in one session
+
+Use `rea batch` when several queries need the same open file or earlier Evidence.
+A single inspection usually starts faster as a direct CLI command. Batch loads
+the local tool registry once, then runs the calls in order. It opens no network
+listener.
+
+Save this array as `calls.json` to list unresolved questions and view the current
+session.
+
+```json
+[
+  { "id": "questions", "tool": "list_unknowns", "arguments": {} },
+  { "id": "session", "tool": "binary_session", "arguments": {} }
+]
+```
+
+```sh
+rea batch calls.json
+rea batch - --out results < calls.json
+```
+
+Use tool names and argument objects from the MCP contracts. The input is one
+JSON array, including when `-` reads stdin. For more than 8 MiB, use a file.
+Each ID must be a unique nonempty string or safe integer. The CLI checks the
+list structure and destination names before starting the session. Individual
+tools validate their own arguments when called.
+
+- `--target PATH` adds an initial `open_binary` call with the reserved ID
+  `batch-open`. Use `--provider ID` to choose a provider. Use `--snapshot PATH`
+  to save the [analysis snapshot](#save-and-reuse-analysis-snapshots) before
+  closing. Pick a new filename in an existing directory or in the directory
+  created by `--out`. Use a different name from every call result.
+- Stdout uses JSONL by default. `--jsonl` and `--format jsonl` make that choice
+  explicit. Each line carries `id`, `tool`, `status` and `duration_ms`. A successful
+  call includes its structured `result` once, plus any `_meta` and supplementary
+  `content`. A tool failure preserves the tool response under `result`. A request
+  failure carries `error`. Batch failures use `id: null` and `tool: "batch"`.
+- `--out DIR` writes one `<id>.json` file per call and never overwrites a file.
+  Use distinct portable filenames, even after ignoring case. Batch failures
+  still go to stdout. Remove other output controls such as `--json` and
+  `--filter-output`. To narrow the answer, select the appropriate arguments on
+  each call.
+- If you interrupt the batch with `SIGINT` or `SIGTERM`, check stderr for the
+  cancellation record. REA stops writing to stdout, which may end with a
+  partial line. Keep the complete records you already received.
+- The first failed call stops the batch unless you pass `--continue`. Either
+  way, a failure gives a nonzero exit status. `--timeout-ms N` limits each
+  request. The CLI waits for its handler to finish cleanup before moving on.
+  Check earlier records and any `published_path` before retrying a write.
 
 ## JSON Lines record output
 
@@ -1140,7 +1192,8 @@ return and do not establish.
 ## Build an environment bundle
 
 `rea environment-build <capture> [dir] [--name <name>] [--template-rule <rule> ...]
-[--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>] [--dry-run]` builds the bundle
+[--format-rules-only] [--package-tarball <path>] [--capture-timeout-ms <ms>]
+[--max-projection-bytes <bytes>] [--dry-run]` builds the bundle
 `environment-export` writes from one recorded capture: a `.har` file, which it
 inspects as `inspect-web-network-capture` does, or capture Evidence JSON from
 `inspect-web-network-capture` (HAR) or `capture-browser-scenario`. It projects

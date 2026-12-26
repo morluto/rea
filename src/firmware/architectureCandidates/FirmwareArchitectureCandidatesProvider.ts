@@ -70,6 +70,7 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
                   bytes: handle.size,
                 },
                 prefixBytes: handle.prefix,
+                maxPointerComparisons: input.max_pointer_comparisons,
                 checkActive: () => assertArtifactReadActive(options?.signal),
                 onPartialReport: (partial) => {
                   stageCompleted = partial;

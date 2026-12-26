@@ -401,13 +401,17 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
-    const directory =
-      tool === "inspect_artifact" &&
-      dependencies.inspectArtifactDirectory !== undefined
-        ? await selectedArtifactDirectory(path)
+    const inspectDirectory =
+      tool === "inspect_artifact"
+        ? dependencies.inspectArtifactDirectory
         : undefined;
-    if (directory !== undefined && dependencies.inspectArtifactDirectory) {
-      const inspectDirectory = dependencies.inspectArtifactDirectory;
+    const selectedDirectory =
+      inspectDirectory !== undefined
+        ? await selectedArtifactDirectory(path, signal)
+        : ok(undefined);
+    if (!selectedDirectory.ok) return selectedDirectory;
+    const directory = selectedDirectory.value;
+    if (directory !== undefined && inspectDirectory !== undefined) {
       const execution = await runInRetainedArtifactScope(
         session.resourceScope,
         path,

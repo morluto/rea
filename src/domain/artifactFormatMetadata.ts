@@ -90,6 +90,8 @@ import {
   romfsEntryMetadataSchema,
   ext4MetadataSchema,
   ext4EntryMetadataSchema,
+  erofsMetadataSchema,
+  erofsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -155,6 +157,10 @@ import { jvmClassMetadataSchema } from "./formatMetadata/jvmClassMetadata.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   jvmClassMetadataSchema,
+  z.strictObject({
+    kind: z.literal("document-header"),
+    leading_bytes: z.string().regex(/^(?:[0-9a-f]{2}){1,16}$/u),
+  }),
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
@@ -202,6 +208,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   romfsEntryMetadataSchema,
   ext4MetadataSchema,
   ext4EntryMetadataSchema,
+  erofsMetadataSchema,
+  erofsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -304,6 +312,8 @@ const declarationsByKind: {
       }
     | string;
 } = {
+  "document-header":
+    "The leading bytes are part of the document covered by content comparison.",
   "jvm-class":
     "The name, version, flags and counts come from the original class bytes, which content comparison covers.",
   "godot-pck":
@@ -426,6 +436,9 @@ const declarationsByKind: {
     "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
   ext4: "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
   "ext4-entry": declaredFields("mode", "uid", "gid"),
+  erofs:
+    "Its superblock facts and counts come from the filesystem image's own bytes, which content comparison covers.",
+  "erofs-entry": declaredFields("mode", "uid", "gid"),
   "romfs-entry": {
     declaration: (metadata) =>
       metadata.entry_type === "hardlink"

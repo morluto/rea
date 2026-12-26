@@ -3,9 +3,9 @@ import { Budget } from "./budget.js";
 import { inferAvm2 } from "./swfAvm2.js";
 
 const pools = {
-  integers: [0],
-  unsigned: [0],
-  doubles: [NaN],
+  integers: [0, -100003, 4096],
+  unsigned: [0, 4294967295, 4096],
+  doubles: [NaN, 1.25, -0, NaN, Infinity, 80],
   strings: ["", "fare", 'A\n"\u2028', "10", "fare"],
   names: [null],
   qualifiedNames: new Set<number>(),
@@ -80,6 +80,70 @@ it("keeps negative labels signed", () => {
     status: "inferred",
     source: expected.replace("case 10:", "case -1:"),
   });
+});
+
+it("keeps the signed short and integer pool value on their own labels", () => {
+  const code = [
+    ...fare.slice(0, 11),
+    ...jump(38),
+    ...fare.slice(15, 19),
+    ...jump(30),
+    ...fare.slice(23, 27),
+    ...jump(22),
+    0x25,
+    0xff,
+    0xfe,
+    0xff,
+    0xff,
+    0x0f,
+    0xd1,
+    ...jump(-35, 0x19),
+    0x2d,
+    1,
+    0xd1,
+    ...jump(-34, 0x19),
+    ...jump(-30),
+    0xd2,
+    0x48,
+  ];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: expected
+      .replace("case 10:", "case -129:")
+      .replace("case 80:", "case -100003:"),
+  });
+});
+
+it.each([
+  [0x2e, 1, "4294967295"],
+  [0x2f, 1, "1.25"],
+  [0x2f, 2, "-0"],
+] as const)("formats a numeric case label %#", (op, index, label) => {
+  expect(infer(fare.with(31, op).with(32, index))).toEqual({
+    status: "inferred",
+    source: expected.replace("case 10:", "case " + label + ":"),
+  });
+});
+
+it.each([0x2d, 0x2e, 0x2f])(
+  "checks both ends of a numeric pool for opcode %i",
+  (op) => {
+    for (const index of [0, 7])
+      expect(infer(fare.with(31, op).with(32, index)).status).toBe("malformed");
+  },
+);
+
+it("rejects non-finite and repeated numeric cases across encodings", () => {
+  for (const index of [3, 4, 5])
+    expect(infer(fare.with(31, 0x2f).with(32, index)).status).not.toBe(
+      "inferred",
+    );
+  expect(infer(fare.with(31, 0x2f).with(32, 2).with(39, 0)).status).not.toBe(
+    "inferred",
+  );
+  expect(
+    infer(fare.with(31, 0x2d).with(32, 2).with(38, 0x2e).with(39, 2)).status,
+  ).not.toBe("inferred");
 });
 
 it("charges the body and checks the two comparison operands", () => {

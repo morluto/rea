@@ -20,6 +20,7 @@ import {
   type EvidenceRecordSelection,
 } from "../../domain/evidenceRecordSummary.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
+import type { InvestigationRecordPort } from "./InvestigationRecordPort.js";
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
@@ -51,9 +52,8 @@ const inspect = async <Inspection>(
 export const inspectEvidenceBundle = async (
   source:
     | EvidenceBundle
-    | (EvidenceRecordLookup & {
-        immutableEvidenceBundle(): EvidenceBundle;
-      }),
+    | (EvidenceRecordLookup &
+        Pick<InvestigationRecordPort, "snapshotEvidenceBundle">),
   options: {
     readonly detail: InspectionDetail;
     readonly compact?: boolean | undefined;
@@ -106,12 +106,12 @@ export const inspectEvidenceBundle = async (
         }),
       ),
     );
-  if (options.detail === "complete")
-    return ok(
-      "immutableEvidenceBundle" in source
-        ? source.immutableEvidenceBundle()
-        : source,
-    );
+  if (options.detail === "complete") {
+    if (signal?.aborted) return err(cancelledBy("get_evidence_bundle", signal));
+    return "snapshotEvidenceBundle" in source
+      ? source.snapshotEvidenceBundle("get_evidence_bundle", signal)
+      : ok(source);
+  }
   const cooperative = signal !== undefined;
   if (options.detail === "records")
     return inspect(

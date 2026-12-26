@@ -109,7 +109,7 @@ const variable = (name: string, bindings: ActionBindings, offset: number) => {
     scope;
     scope = scope.parent
   ) {
-    if (registerName.test(key)) {
+    if (registerName.test(key) || /^element[1-9]\d*$/u.test(key)) {
       if (scope.generatedNames.has(key))
         throw new ScriptStop("unsupported", offset);
       scope.references.add(key);
@@ -212,6 +212,7 @@ const readOperands = (
 
   const readValue = () => {
     const kind = data.u8(at++);
+    if (version < 5 && kind >= 2) throw new ScriptStop("unsupported", offset);
     if (kind === 0) {
       source.stack.push(string());
     } else if (kind === 2 || kind === 3) {
@@ -277,7 +278,7 @@ const readOperands = (
     )
       throw new ScriptStop("unsupported", offset);
     source.emit(`gotoAndStop(${label.text});`);
-  } else if (code === 0x88) {
+  } else if (code === 0x88 && version >= 5) {
     if (size < 2) return invalid();
     const count = data.u16(0);
     at = 2;
@@ -292,7 +293,7 @@ const readOperands = (
       }
     }
     pool = { values, registerNames };
-  } else if (code === 0x96) {
+  } else if (code === 0x96 && version >= 4) {
     while (at < size) {
       readValue();
     }
@@ -309,10 +310,15 @@ const objectKey = (name: string, quoted: string) =>
     ? name
     : quoted;
 
-const literalList = (
+interface ListOptions {
+  objectVersion?: number;
+  saved?: ReadonlySet<string>;
+  calls?: string[];
+}
+
+const readList = (
   source: ScriptExpressions,
-  objectVersion?: number,
-  saved?: ReadonlySet<string>,
+  { objectVersion, saved, calls }: ListOptions = {},
 ) => {
   const offset = source.offset;
   const count = source.pop().operand;
@@ -322,8 +328,14 @@ const literalList = (
   if (count * (keys ? 2 : 1) > source.stack.length)
     throw new ScriptStop("malformed", offset);
   const args: string[] = [];
+  let readsRegister = false;
   for (let i = 0; i < count; i++) {
     const arg = source.pop();
+    if (arg.operand === "call" && calls) {
+      calls.push(arg.text);
+      args.push("element" + calls.length);
+      continue;
+    }
     if (
       arg.literal === undefined &&
       typeof arg.operand !== "number" &&
@@ -335,6 +347,8 @@ const literalList = (
       )
     )
       throw new ScriptStop("unsupported", offset);
+    if (arg.operand === "reference" && arg.text !== "this")
+      readsRegister = true;
     if (keys && objectVersion !== undefined) {
       const key = source.pop();
       if (key.literal === undefined)
@@ -347,7 +361,54 @@ const literalList = (
     } else args.push(arg.text);
   }
   if (keys) args.reverse();
-  return args.join(", ");
+  return { text: args.join(", "), readsRegister };
+};
+
+const isPrimitiveLiteral = (value: ScriptValue) =>
+  value.literal !== undefined ||
+  typeof value.operand === "number" ||
+  value.operand === "undefined" ||
+  (value.operand === "constant" &&
+    ["true", "false", "null"].includes(value.text));
+
+const readArray = (
+  source: ScriptExpressions,
+  bindings: ActionBindings | undefined,
+) => {
+  const calls: string[] = [];
+  const values = readList(
+    source,
+    bindings && { calls, saved: bindings.generatedNames },
+  );
+  const text = "[" + values.text + "]";
+  if (values.readsRegister) {
+    if (calls.length) throw new ScriptStop("unsupported", source.offset);
+    source.push(text);
+    return;
+  }
+  if (!bindings || calls.length === 0) {
+    pushOperand(source, text, "constant");
+    return;
+  }
+
+  if (!source.stack.every(isPrimitiveLiteral))
+    throw new ScriptStop("unsupported", source.offset);
+
+  const pending = source.stack.splice(0);
+  for (let i = calls.length; i > 0; i--) {
+    const name = "element" + i;
+    if (
+      bindings.references.has(name) ||
+      bindings.parameters.has(name) ||
+      bindings.unavailable.has(name)
+    )
+      throw new ScriptStop("unsupported", source.offset);
+    const prefix = bindings.generatedNames.has(name) ? "" : "var ";
+    source.emit(prefix + name + " = " + calls[i - 1] + ";");
+    bindings.generatedNames.add(name);
+  }
+  for (const value of pending) source.stack.push(value);
+  source.push(text);
 };
 
 const readCall = (
@@ -374,7 +435,7 @@ const readCall = (
     code === 0x3d && !bindings.parent
       ? new Set(bindings.registers.values())
       : undefined;
-  const args = literalList(source, undefined, saved);
+  const args = readList(source, saved && { saved }).text;
   const prefix = code === 0x40 || code === 0x53 ? "new " : "";
   pushOperand(source, `${prefix}${callee}(${args})`, "call");
 };
@@ -866,11 +927,18 @@ export const inferAvm1 = (
             return { source: source.finish(), terminal: true };
           continue;
         }
-        if (version >= 5 && (code === 0x42 || code === 0x43)) {
-          const list = literalList(source, code === 0x43 ? version : undefined);
-          const text =
-            code === 0x42 ? "[" + list + "]" : list ? "{ " + list + " }" : "{}";
-          pushOperand(source, text, "constant");
+        if (version >= 5 && code === 0x42) {
+          readArray(
+            source,
+            kind === "function" && source.statements.length === testMark
+              ? bindings
+              : undefined,
+          );
+          continue;
+        }
+        if (version >= 5 && code === 0x43) {
+          const list = readList(source, { objectVersion: version }).text;
+          pushOperand(source, list ? "{ " + list + " }" : "{}", "constant");
           continue;
         }
         if (code < 0x80) {

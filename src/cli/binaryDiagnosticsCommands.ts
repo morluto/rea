@@ -89,7 +89,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_delphi_map"),
     callerPathHelp(
-      "Look up recorded symbols or source lines in a local Delphi MAP",
+      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
       "Local UTF-8 MAP file",
     ),
     inspectWithService(
@@ -728,6 +728,11 @@ export const registerBinaryDiagnosticsCommands = (
           name: "max-scan-bytes",
           description:
             "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+        max_pointer_comparisons: {
+          name: "max-pointer-comparisons",
+          description:
+            "Work allowed for checking Cortex-M load addresses (default 268435456)",
         },
       },
     },

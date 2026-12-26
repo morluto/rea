@@ -5,10 +5,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 
-export type AnalysisResultWithSources<Value, Failure = AnalysisError> = Result<
-  Value,
-  Failure
-> & {
+export type AnalysisResultWithSources<Value> = Result<Value, AnalysisError> & {
   readonly sourceEvidence?: readonly Evidence[];
   readonly completedEvidence?: Evidence;
 };

@@ -51,7 +51,11 @@ import {
   isImmutableEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { analysisViewLayoutEvidence } from "../../fixtures/analysisView.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { CliOutcome } from "../../../src/cliLogging.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../../src/cli/analysisEvidenceDelivery.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import * as processCaptureParsing from "../../../src/domain/process/processCaptureParsing.js";
@@ -202,8 +206,8 @@ it("preserves tagged refusal JSON without interpreting Evidence-shaped fields", 
     evidence_id: "caller-selected diagnostic",
     normalized_result: { partial: true },
   };
-  const { value: delivered } = await publishCliAnalysisEvidence(
-    { ok: false, error: refusal },
+  const { value: delivered } = await publishCliEvidenceOutcome(
+    new CliOutcome(refusal, { kind: "command" }),
     {
       operation: "inspect_artifact",
       signal: new AbortController().signal,
