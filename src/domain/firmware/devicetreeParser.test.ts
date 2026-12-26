@@ -764,3 +764,34 @@ it("reports a nonzero byte between the v16 header and its reservation block", ()
   expect(report.coverage.status).toBe("partial");
   expect(report.limitations[0]).toContain("The first is at file offset 39.");
 });
+
+it("marks coverage partial for duplicate phandles and nonzero structure padding", () => {
+  const dup = devicetreeSchema.parse(
+    parseTreeWithChildren([
+      { name: "a", properties: { phandle: cells(1) } },
+      { name: "b", properties: { phandle: cells(1) } },
+    ]),
+  );
+  expect(dup.coverage.status).toBe("partial");
+  expect(dup.limitations).toContainEqual(
+    expect.stringMatching(/phandle 0x1 is declared by both \/a and \/b/iu),
+  );
+
+  const bytes = Buffer.from(
+    devicetreeFixture({
+      name: "",
+      properties: { model: Buffer.from("a\0") },
+    }),
+  );
+  const clean = devicetreeSchema.parse(parse(bytes));
+  expect(clean.coverage.status).toBe("complete");
+  const prop = clean.nodes[0]?.properties[0];
+  expect(prop).toBeDefined();
+  const padOffset = (prop?.offset ?? 0) + (prop?.bytes ?? 0);
+  bytes[padOffset] = 0x5a;
+  const dirty = devicetreeSchema.parse(parse(bytes));
+  expect(dirty.coverage.status).toBe("partial");
+  expect(dirty.limitations[0]).toContain(
+    `FDT structure padding contains 1 nonzero byte. The first is at file offset ${String(padOffset)}.`,
+  );
+});
