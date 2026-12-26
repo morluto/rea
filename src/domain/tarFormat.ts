@@ -325,6 +325,7 @@ export const TAR_TYPEFLAGS = {
   directory: 0x35,
   fifo: 0x36,
   paxLocal: 0x78,
+  solarisExtended: 0x58,
   paxGlobal: 0x67,
   gnuLongName: 0x4c,
   gnuLongLink: 0x4b,
@@ -332,6 +333,9 @@ export const TAR_TYPEFLAGS = {
   gnuDumpDirectory: 0x44,
   gnuSparse: 0x53,
 } as const;
+
+export const canonicalTarTypeflag = (flag: number): number =>
+  flag === TAR_TYPEFLAGS.solarisExtended ? TAR_TYPEFLAGS.paxLocal : flag;
 
 export type TarPaxRecords = ReadonlyMap<string, string>;
 

@@ -390,6 +390,32 @@ describe.each([
     });
   });
 
+  it("applies a Solaris X header to just the following member and reads past its extended size", async () => {
+    const path = `docs/${"part-".repeat(21)}café.txt`;
+    const data = "a".repeat(513);
+    const result = await read(
+      build([
+        {
+          name: "XHeader",
+          type: "X",
+          data: paxRecords({ path, size: String(data.length) }),
+        },
+        { name: "short", size: 0, data },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      [path, data],
+      ["after", "ok"],
+    ]);
+    expect(result.metadata).toMatchObject({
+      pax_headers: 1,
+      end_state: "end-marker",
+    });
+    expect(result.omissions).toEqual([]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("applies local pax values without changing inherited metadata", async () => {
     const result = await read(
       build([
@@ -709,6 +735,7 @@ describe.each([
 
   it.each([
     { name: "PaxHeader", type: "x", data: paxRecords({ path: "missing" }) },
+    { name: "XHeader", type: "X", data: paxRecords({ path: "missing" }) },
     gnuLongNameMember("missing"),
     { name: "././@LongLink", type: "K", data: "missing\u0000" },
   ])(
@@ -735,6 +762,14 @@ describe.each([
       extension: (path: string): TarFixtureMember => ({
         name: "PaxHeader",
         type: "x",
+        data: paxRecords({ path }),
+      }),
+    },
+    {
+      type: "X then x",
+      extension: (path: string): TarFixtureMember => ({
+        name: "XHeader",
+        type: path === "first" ? "X" : "x",
         data: paxRecords({ path }),
       }),
     },

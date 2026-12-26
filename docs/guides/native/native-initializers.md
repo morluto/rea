@@ -158,7 +158,12 @@ A record that writes memory with no file bytes, such as zero-fill `.bss`,
 changes only the slots it overlaps in memory, provided its extent is known: a
 kind with a fixed width, or a sized `COPY`. A record of any other kind there
 leaves its table not fully read. In a relocatable object a
-table reaches only the section named by its `sh_info`. In a linked image, a relocation section without `SHF_ALLOC`
+table reaches only the section named by its `sh_info`. The relocation offsets for
+a compressed section, such as `.debug_info` from `gcc -g -gz`, refer to its
+uncompressed data, so REA skips that relocation table. Coverage can still be
+complete when the compressed section has no initializer slots. If it contains
+initializer slots, REA omits them and reports incomplete coverage. In a linked
+image, a relocation section without `SHF_ALLOC`
 (such as one kept by `--emit-relocs`) was already applied by the static
 linker, so the slot's stored word is used rather than applying the record
 again.
