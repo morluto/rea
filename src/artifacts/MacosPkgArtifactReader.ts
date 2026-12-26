@@ -44,7 +44,6 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFormatFailure,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
@@ -65,7 +64,6 @@ import {
 } from "./macosPkg/CpioOdc.js";
 import {
   createBoundedXarInflate,
-  extractedSizeExceedsBudget,
   extractedSizeLimitError,
   extractedSizeMismatchError,
   inflateXarMemberBytes,
@@ -395,16 +393,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
       else if (isXarZlibEncoding(stored.origin.encoding)) {
-        const budget = this.#expansionBudgetBytes;
-        const declared = stored.declaredSize;
-        if (declared !== null && extractedSizeExceedsBudget(declared, budget))
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            budget,
-            "bytes",
-            declared,
-            "memory",
-          );
         source = readFileHandleChunks(handle, {
           start: stored.origin.heapOffset,
           end: stored.origin.heapOffset + stored.origin.archivedLength - 1,
@@ -412,7 +400,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
         decode = createBoundedXarInflate(
-          budget,
+          this.#expansionBudgetBytes,
           stored.path,
           stored.origin.archivedLength,
         );
@@ -474,8 +462,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
-    this.#expansionBudgetBytes =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+    this.#expansionBudgetBytes = artifactExpansionBudgetBytes(
+      initial.size,
+      this.#expandedBytes,
+    );
     const metadata = emptyMetadata();
     const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {
@@ -1258,7 +1248,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       );
     };
     const declared = entry.declaredSize;
-    if (declared !== null && extractedSizeExceedsBudget(declared, maxBytes)) {
+    if (declared !== null && declared > maxBytes) {
       recordRefusal(
         refusalFromParse(
           extractedSizeLimitError(entry.path, declared, maxBytes),

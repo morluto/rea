@@ -85,8 +85,13 @@ const BROWSER_OBSERVATION_INPUTS = [
   "src/composition/browserObservation.ts",
 ];
 
-const RECORDED_HTTP_INPUTS =
-  "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts";
+const HAR_PROJECTION_INPUTS =
+  "src/domain/analysisView/{recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts";
+
+const RECORDED_HTTP_INPUTS = [
+  HAR_PROJECTION_INPUTS,
+  "src/domain/analysisView/scenarioCaptureRecords.ts",
+];
 
 const WEB_SCRIPT_EXPORT_INPUTS = [
   "src/cli/browserScenarioCommands.ts",
@@ -653,7 +658,7 @@ const PATH_SCOPES = {
     "src/domain/environment/**",
     "src/domain/analysisView/environment*.ts",
     "src/domain/analysisView/{EnvironmentManifest*,EnvironmentState*}.ts",
-    RECORDED_HTTP_INPUTS,
+    ...RECORDED_HTTP_INPUTS,
     "src/application/BrowserScenario*.ts",
     "src/ports/BrowserScenario*.ts",
     "src/application/environment/**",
@@ -839,6 +844,7 @@ const PATH_SCOPES = {
     "src/resources/readStableArtifact*.ts",
     "src/domain/analysisError*.ts",
     "scripts/verify-recorded-crash.mjs",
+    "scripts/lib/verify-package-core.mjs",
     "scripts/verify/recorded-crash/**",
     OWNERSHIP_PS_TRACE,
     "scripts/lib/recorded-core-fixtures.py",
@@ -855,6 +861,7 @@ const PATH_SCOPES = {
     "bridge/mitmproxy/**",
     "src/browser/history/**",
     "src/domain/webNetworkCapture*.ts",
+    HAR_PROJECTION_INPUTS,
     "src/domain/analysisError*.ts",
     "src/contracts/errorSchemas.ts",
     "src/domain/explicitSensitive*.ts",
@@ -966,7 +973,7 @@ const PATH_SCOPES = {
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
     "src/domain/environment/**",
-    RECORDED_HTTP_INPUTS,
+    ...RECORDED_HTTP_INPUTS,
     "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",
     "src/process/ProcessOwnership*.ts",

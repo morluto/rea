@@ -645,6 +645,21 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
+  expect(
+    projectAnalysisView(parent, layoutItem("sections", { index: 3 })),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["view", "selector", "index"],
+          reason: "out_of_range",
+          minimum: 0,
+          maximum: 2,
+        },
+      ],
+    },
+  });
   const page = projectAnalysisView(parent, {
     kind: "page",
     collection: "sections",
