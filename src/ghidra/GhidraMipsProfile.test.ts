@@ -1199,7 +1199,7 @@ describe("MIPS32 shared-image profile", () => {
       },
     });
   });
-  it("admits a library carrying both an interpreter and a SONAME without admitting PIE", async () => {
+  it("admits a library carrying both an interpreter and a SONAME", async () => {
     const sharedLoad = {
       status: "complete",
       declaresSoname: true,
@@ -1220,15 +1220,10 @@ describe("MIPS32 shared-image profile", () => {
     expect(health.value.limitations).toContainEqual(
       expect.stringContaining("both PT_INTERP and DT_SONAME"),
     );
+    expect(health.value.limitations).toContainEqual(
+      expect.stringContaining("MIPS32 shared ELF"),
+    );
     const ghidra = new GhidraProvider(config, silentLogger, {}, host);
-    expect(
-      ghidra.inspectTargetSupport(
-        library({
-          hasInterpreter: true,
-          sharedLoad: { ...sharedLoad, declaresPie: true },
-        }),
-      ).status,
-    ).toBe("unsupported");
     expect(
       ghidra.inspectTargetSupport(
         library({
@@ -1241,6 +1236,48 @@ describe("MIPS32 shared-image profile", () => {
       reason: expect.stringContaining("dynamic relocation types"),
     });
   });
+
+  it.each([
+    ["DF_1_PIE", { declaresPie: true }, {}],
+    ["PT_INTERP without DT_SONAME", {}, { hasInterpreter: true }],
+    ["DF_1_PIE and PT_INTERP", { declaresPie: true }, { hasInterpreter: true }],
+  ] as const)(
+    "places a position-independent executable declared by %s at its link base",
+    async (_name, load, header) => {
+      const { profile, client } = await session(
+        library({
+          ...header,
+          sharedLoad: {
+            status: "complete",
+            ...load,
+            relocationCount: 2,
+            relocationTypes: [0, 3, 47],
+            symbolRelativeCount: 1,
+            loadAddresses: [{ headerIndex: 0, virtualAddress: 0x400 }],
+            prelinkBase: null,
+          },
+        }),
+        undefined,
+      );
+      expect(profile.parameters).toMatchObject({
+        mips_support_lane: "elf32-dyn-o32-arch32r2-standard",
+        elf_image_base: { offset: "0x400", selection: "elf-link-base" },
+        mips_elf: {
+          ...("hasInterpreter" in header ? { has_interpreter: true } : {}),
+          shared_load:
+            "declaresPie" in load
+              ? { declares_pie: true }
+              : { status: "complete" },
+        },
+      });
+      const health = await client.execute("health", {});
+      if (!health.ok) throw health.error;
+      const limitations = health.value.limitations.join(" ");
+      expect(limitations).toContain("MIPS32 position-independent executable");
+      expect(limitations).toContain("TLS relocations");
+      expect(limitations).not.toContain("MIPS32 shared ELF");
+    },
+  );
 
   it("reports GOT and TLS limitations only when TLS slots are declared", async () => {
     const withTls = await session(library(), undefined);
@@ -1301,20 +1338,28 @@ describe("MIPS32 shared-image profile", () => {
       },
       "prelink trailer",
     ],
-    [{ hasInterpreter: true }, "position-independent executables"],
     [
       {
+        hasInterpreter: true,
         sharedLoad: {
           status: "complete",
           declaresPie: true,
-          relocationCount: 0,
-          relocationTypes: [],
+          relocationCount: 1,
+          relocationTypes: [3, 126],
           symbolRelativeCount: 0,
           loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
           prelinkBase: null,
         },
       },
-      "position-independent executables",
+      "other dynamic relocation types",
+    ],
+    [
+      { hasInterpreter: true, flags: 0x70001047 },
+      "EF_MIPS_ABI_ON32 or EF_MIPS_32BITMODE",
+    ],
+    [
+      { hasInterpreter: true, flags: 0x70001107 },
+      "EF_MIPS_ABI_ON32 or EF_MIPS_32BITMODE",
     ],
     [{ abiFlags: null }, "explicit, supported GNU"],
     [{ flags: 0x72001007 }, "ET_EXEC and ET_REL"],

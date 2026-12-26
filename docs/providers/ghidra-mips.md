@@ -216,9 +216,12 @@ npm run verify:ghidra:mips-shared
 A third profile admits plain MIPS32 position-independent shared libraries
 (`ET_DYN` with no ASE encoding flag) in either byte order, with explicit o32,
 the `EF_MIPS_ARCH_32R2` header encoding, and the same floating-point ABI
-requirements as the executable lane. Images declaring `DF_1_PIE`, or
-`PT_INTERP` without `DT_SONAME`, require separate verification. A shared library
-declaring both an interpreter and a SONAME uses the shared-library model.
+requirements as the executable lane. Position-independent executables, which
+declare `DF_1_PIE` or `PT_INTERP` without `DT_SONAME`, use the same profile and
+link base. One that also declares `EF_MIPS_ABI_ON32` or `EF_MIPS_32BITMODE`
+stays refused. The profile records `declares_pie` and `has_interpreter`, and session
+Evidence names the image kind. A shared library declaring both an interpreter
+and a SONAME uses the shared-library model.
 As for MIPS16, source inspection must examine the complete dynamic relocation
 declarations. This profile verifies `R_MIPS_NONE`, symbol-index-zero and symbol-bearing
 `R_MIPS_REL32`, and the TLS loader slots `R_MIPS_TLS_DTPMOD32`,
@@ -447,9 +450,16 @@ function that has one, and local entries their original word plus the offset,
 zero included; TLS slots must stay `UNSUPPORTED` with unchanged bytes. The
 fixture covers a local, a defined and an undefined REL32 target, imported code
 and data, both local GOT page entries, general-dynamic DTPMOD32/DTPREL32 and
-initial-exec TPREL32. The lane also
+initial-exec TPREL32.
+
+It also links the same source as a position-independent executable (`-fPIE -pie`,
+with an interpreter and an imported shared library) in both byte orders. The
+same relocation and GOT checks apply. GNU readelf must report the PIE flag and
+the interpreter, and that fixture covers symbol-index-zero and external REL32,
+three local GOT page entries, imports and an imported initial-exec TPREL32. The lane also
 requires the entry function to name the static function called through the
 zero page entry and the import both through its GOT entry and through its REL32
-pointer, reach `__tls_get_addr`, and contain no FPU inputs, plus the committed
-link base, the shared support lane and the placement, GOT and TLS limitations
-in the snapshot and Evidence, CLI evidence and an unchanged source library.
+pointer, and contain no FPU inputs. In a shared library it must also reach
+`__tls_get_addr`. The lane checks the committed link base and the shared support
+lane in the snapshot, the placement, GOT and TLS limitations in CLI Evidence, and
+an unchanged source library.

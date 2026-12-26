@@ -62,6 +62,14 @@ const isGhidraMipsStandardSharedTarget = (target: BinaryTarget): boolean =>
   target.mips.type === MIPS_ET_DYN &&
   (target.mips.flags & EF_MIPS_ARCH_ASE) === 0;
 
+const isPositionIndependentMipsExecutable = ({
+  hasInterpreter,
+  sharedLoad,
+}: MipsElfMetadata): boolean =>
+  sharedLoad?.status === "complete" &&
+  (sharedLoad.declaresPie === true ||
+    (hasInterpreter === true && sharedLoad.declaresSoname !== true));
+
 const MIPS_STANDARD_SHARED_RELOCATIONS = new Set([0, 3, 38, 39, 47]);
 const MIPS_TLS_RELOCATIONS = new Set([38, 39, 47]);
 
@@ -196,14 +204,6 @@ export const ghidraMipsUnsupportedReason = (
     return "MIPS analysis requires ELF header metadata; a family name alone does not select an ISA or ABI.";
   const shared = isGhidraMips16SharedTarget(target);
   const standardShared = isGhidraMipsStandardSharedTarget(target);
-  const dynamic = metadata.sharedLoad;
-  if (
-    standardShared &&
-    dynamic?.status === "complete" &&
-    (dynamic.declaresPie === true ||
-      (metadata.hasInterpreter === true && dynamic.declaresSoname !== true))
-  )
-    return "MIPS32 position-independent executables need separate load verification; this lane verifies shared libraries.";
   if (metadata.elfClass !== 32)
     return "This Ghidra MIPS lane supports ELF32 only; MIPS64 and n64 remain unsupported.";
   const gnuAttributesReason =
@@ -227,6 +227,12 @@ export const ghidraMipsUnsupportedReason = (
     arch !== EF_MIPS_ARCH_32R2
   )
     return "This Ghidra MIPS lane requires EF_MIPS_ARCH_32R2, or a recordless legacy EF_MIPS_ARCH_1 (MIPS-I) or EF_MIPS_ARCH_32 header; other ISA revisions need separate verification.";
+  if (
+    standardShared &&
+    isPositionIndependentMipsExecutable(metadata) &&
+    (metadata.flags & (EF_MIPS_ABI_ON32 | EF_MIPS_32BITMODE)) !== 0
+  )
+    return "This MIPS32 position-independent executable also declares EF_MIPS_ABI_ON32 or EF_MIPS_32BITMODE; those options need separate verification.";
   if ((metadata.flags & EF_MIPS_FP64) !== 0)
     return "EF_MIPS_FP64 requires separate verification of 64-bit floating-point register semantics in this Ghidra lane.";
   if ((metadata.flags & EF_MIPS_NAN2008) !== 0)
@@ -452,8 +458,11 @@ export const ghidraMipsSharedLimitations = (
     ];
   if (!isGhidraMipsStandardSharedTarget(target)) return [];
   const load = target.mips.sharedLoad;
+  const image = isPositionIndependentMipsExecutable(target.mips)
+    ? "MIPS32 position-independent executable"
+    : "MIPS32 shared ELF";
   return [
-    "MIPS32 shared ELF: REA loads the image at its ELF link base, so returned addresses equal the addresses readelf and objdump report, not a process's runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status.",
+    `${image}: REA loads the image at its ELF link base, so returned addresses equal the addresses readelf and objdump report, not a process's runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status.`,
     "Ghidra fills local and global GOT entries itself; global entries for undefined symbols point at the EXTERNAL block, or at an imported function's .MIPS.stubs lazy-binding stub, so calls through them name the imported function without resolving its defining image. External GOT bindings remain unverified without their defining images.",
     ...(target.mips.hasInterpreter === true &&
     load?.status === "complete" &&
