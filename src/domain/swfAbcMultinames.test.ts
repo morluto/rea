@@ -15,11 +15,13 @@ const read = (
     nameIndex = 2,
     parameter = "",
     second = false,
+    firstName = "",
     locals = 2,
     budget = new Budget(4096),
   } = {},
 ) => {
   const strings = parameter ? [uri, name, parameter] : [uri, name];
+  const firstNameIndex = firstName ? strings.push(firstName) : 2;
   const pool = [
     1,
     1,
@@ -35,7 +37,7 @@ const read = (
     members.length,
     ...members,
     second ? 3 : 2,
-    ...(second ? [7, 2, 2] : []),
+    ...(second ? [7, 2, firstNameIndex] : []),
     kind,
     nameIndex,
     index,
@@ -136,11 +138,17 @@ it.each([{}, lookup])(
       source: 'return AVM2.getdescendants(arg1, 1, "draw");',
     });
     expect(
-      method([0xd1, 0x59, 1, 0x59, 1, 0x48], options).reconstruction,
+      method([0xd1, 0x59, 1, 0x59, 2, 0x48], {
+        ...options,
+        second: true,
+        parameter: "data",
+        firstName: "section",
+        name: "item",
+      }).reconstruction,
     ).toEqual({
       status: "inferred",
       source:
-        'return AVM2.getdescendants(AVM2.getdescendants(arg1, 1, "draw"), 1, "draw");',
+        'return AVM2.getdescendants(AVM2.getdescendants(data, 1, "section"), 2, "item");',
     });
     expect(method([0x59, 1, 0x48], options).reconstruction).toEqual({
       status: "malformed",
