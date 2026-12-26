@@ -230,7 +230,7 @@ export const ghidraArmBaseFloatLimitations = (
         `${declaration} This session reads an existing Ghidra project read-only, so REA did not assign Ghidra's __stdcall_softfp prototype and has not checked each function's prototype. Ghidra's default ARM prototype uses VFP registers for typed float and double values.`,
       ]
     : [
-        `${declaration} After auto-analysis, REA assigns Ghidra's __stdcall_softfp prototype to every function and function definition except program entry points. Calls to addresses without a function, calls through untyped pointers and parameters inferred before the assignment can still reflect the default prototype. Compiler helpers such as __aeabi_dadd have no declared parameters. Check float values at these calls against the disassembly.`,
+        `${declaration} After auto-analysis, REA assigns Ghidra's __stdcall_softfp prototype where no explicit function convention is recorded. Calls to addresses without a function, calls through untyped pointers and parameters inferred before the assignment can still reflect the default prototype. Compiler helpers such as __aeabi_dadd have no declared parameters. Check float values at these calls against the disassembly.`,
       ];
 };
 

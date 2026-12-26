@@ -15,7 +15,10 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
   static final String REPORT_KEY = "REA ARM calling convention";
   static final String POLICY = "softfp-prototype-v1";
   static final String PROTOTYPE = "__stdcall_softfp";
-  static final String ENTRY_PROTOTYPE = "processEntry";
+  private static boolean usesDefaultConvention(String convention) {
+    return CompilerSpec.isUnknownCallingConvention(convention) ||
+        CompilerSpec.CALLING_CONVENTION_default.equals(convention);
+  }
 
   static void applyDefault(Program program, FunctionDefinitionDataType definition)
       throws InvalidInputException {
@@ -23,9 +26,7 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     if (report == null ||
         !POLICY.equals(JsonParser.parseString(report).getAsJsonObject().get("policy").getAsString()))
       return;
-    String convention = definition.getCallingConventionName();
-    if (!CompilerSpec.isUnknownCallingConvention(convention) &&
-        !CompilerSpec.CALLING_CONVENTION_default.equals(convention)) return;
+    if (!usesDefaultConvention(definition.getCallingConventionName())) return;
     definition.setCallingConvention(PROTOTYPE);
     if (!PROTOTYPE.equals(definition.getCallingConventionName()))
       throw new IllegalStateException(
@@ -46,7 +47,7 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     currentProgram.getFunctionManager().getExternalFunctions().forEach(callables::add);
     int functions = 0;
     for (Function function : callables) {
-      if (function.isThunk() || ENTRY_PROTOTYPE.equals(function.getCallingConventionName()))
+      if (function.isThunk() || !usesDefaultConvention(function.getCallingConventionName()))
         continue;
       function.setCallingConvention(PROTOTYPE);
       if (!PROTOTYPE.equals(function.getCallingConventionName()))
@@ -57,7 +58,9 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     int definitions = 0;
     Iterator<DataType> types = currentProgram.getDataTypeManager().getAllDataTypes();
     while (types.hasNext()) {
-      if (!(types.next() instanceof FunctionDefinition definition)) continue;
+      if (!(types.next() instanceof FunctionDefinition definition) ||
+          !usesDefaultConvention(definition.getCallingConventionName()))
+        continue;
       definition.setCallingConvention(PROTOTYPE);
       if (!PROTOTYPE.equals(definition.getCallingConventionName()))
         throw new IllegalStateException(

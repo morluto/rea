@@ -26,6 +26,7 @@ import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { BinaryReader } from "../dist/domain/binaryContainer.js";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import {
   buildArmCompatibilityFixtures,
   buildArmFixture,
@@ -598,6 +599,43 @@ try {
       ({ name }) => name === "armv7-base-float-shared",
     );
     assert.ok(callbackTarget);
+    const conventionProject = join(workspace, "arm-convention-proof");
+    await mkdir(conventionProject);
+    const conventionFixtures = fileURLToPath(
+      new URL("../tests/conformance/ghidra/", import.meta.url),
+    );
+    const bridgeSources = fileURLToPath(
+      new URL("../bridge/ghidra/", import.meta.url),
+    );
+    assert.ok(installation.analyzeHeadlessPath);
+    const conventionEnvironment = {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "arm-convention-home"), env)),
+    };
+    const conventionProbe = await execute(
+      installation.analyzeHeadlessPath,
+      [
+        conventionProject,
+        "ArmConventionProof",
+        "-import",
+        callbackTarget.path,
+        "-readOnly",
+        "-deleteProject",
+        "-scriptPath",
+        `${conventionFixtures};${bridgeSources}`,
+        "-postScript",
+        join(conventionFixtures, "ReaGhidraArmBaseFloatProbe.java"),
+      ],
+      {
+        env: conventionEnvironment,
+        timeout: 240000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    );
+    assert.match(
+      conventionProbe.stdout,
+      /REA ARM convention preservation passed/u,
+    );
     const callbackTransport = new VerifierStdioTransport({
       command: process.execPath,
       args: [entrypoint, "mcp"],
@@ -667,6 +705,7 @@ try {
         "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, ARMv5TEJ and ARMv7-A, and EABI4 fixtures",
         "hardware divide and HVC/SMC decoding in the header-selected and pinned languages",
         "base float convention in the unlabeled ARMv7-A object, executable, and shared library",
+        "explicit VFP conventions preserved in imported functions and definitions",
         "base float convention in callback types defined during the session, with explicit conventions kept",
         stripReceipt,
         "snapshot round-trip and CLI parity",
