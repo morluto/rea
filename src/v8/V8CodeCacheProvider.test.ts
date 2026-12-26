@@ -186,17 +186,15 @@ it.each([
     scenario: "default budget with file above 64 MiB ceiling",
     selection: {},
     effectiveValue: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-    expectedMessage: "above the max_file_bytes maximum",
   },
   {
     scenario: "budget already at 64 MiB ceiling",
     selection: { max_file_bytes: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES },
     effectiveValue: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-    expectedMessage: "already at its maximum",
   },
 ])(
   "refuses a file larger than the max_file_bytes ceiling ($scenario)",
-  async ({ selection, effectiveValue, expectedMessage }) => {
+  async ({ selection, effectiveValue }) => {
     const root = await createTestTempDirectory("rea-v8-file-ceiling-");
     const path = join(root, "oversized.jsc");
     const oversizeBytes = MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES + 1;
@@ -210,19 +208,21 @@ it.each([
     if (refused.ok) throw new Error("Expected file-size ceiling refusal");
     const failure = refused.error;
     if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
-    expect(failure.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: effectiveValue,
-      unit: "bytes",
-      minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
-      maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-      default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-      applies_at: "next_call",
-      required_value: oversizeBytes,
-    });
+    expect(failure.limit).toBeUndefined();
     const projected = projectAnalysisError(failure);
-    expect(projected.remediation?.action).toContain(expectedMessage);
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
+      reported_limits: {
+        max_file_bytes: effectiveValue,
+        observed_file_bytes: oversizeBytes,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        limit: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
+        unit: "bytes",
+      },
+    });
+    expect(projected.remediation?.action).toContain("max_file_bytes");
     expect(projected.remediation?.action).not.toContain(
       "Pass a larger max_file_bytes",
     );
