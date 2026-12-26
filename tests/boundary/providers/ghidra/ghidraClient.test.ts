@@ -242,15 +242,17 @@ const startedDosClient = async (bytes: Uint8Array) => {
 const denySnapshotClose = (onAttempt?: () => void) => {
   const native = OwnedFileHandle.prototype.close;
   let allowed = false;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(function (this: OwnedFileHandle) {
-      if (allowed) return native.call(this);
-      onAttempt?.();
-      return Promise.reject(new Error("controlled snapshot close failure"));
-    });
+  const owners = new Set<OwnedFileHandle>();
+  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(function (
+    this: OwnedFileHandle,
+  ) {
+    owners.add(this);
+    if (allowed) return native.call(this);
+    onAttempt?.();
+    return Promise.reject(new Error("controlled snapshot close failure"));
+  });
   return {
-    contexts: close.mock.contexts,
+    owners,
     allow: () => {
       allowed = true;
     },
@@ -522,7 +524,7 @@ it.each([false, true])(
     expect(error.cleanupFailure?.cleanupIncomplete).toBe(true);
     const blocked = await client.attestDosTargetSnapshot(fixture.observation);
     expect(blocked.ok).toBe(false);
-    expect(new Set(denied.contexts).size).toBe(1);
+    expect(denied.owners.size).toBe(1);
     denied.allow();
     expect((await client.close()).ok).toBe(true);
     expect(error.cleanupFailure?.cleanupIncomplete).toBe(false);
@@ -609,10 +611,13 @@ it("reports snapshot descriptor cleanup immediately and resolves its exact error
   const retry = expectResultError(await client.close());
   expect(retry.cleanupIncomplete).toBe(true);
   expect(client.operationHealthSnapshot()).toMatchObject({ state: "unknown" });
+  const descriptor = [...denied.owners][0]?.handle;
+  expect(descriptor?.fd).toBeGreaterThanOrEqual(0);
   denied.allow();
   expect((await client.close()).ok).toBe(true);
   expect(client.operationHealthSnapshot()).toBeUndefined();
-  expect(new Set(denied.contexts).size).toBe(1);
+  expect(denied.owners.size).toBe(1);
+  expect(descriptor?.fd).toBe(-1);
   expect(failed.cleanupFailure?.cleanupIncomplete).toBe(false);
   expect(failed.cleanupFailure?.cleanupResources).toEqual([]);
   expect(blocked.cleanupFailure?.cleanupIncomplete).toBe(false);
