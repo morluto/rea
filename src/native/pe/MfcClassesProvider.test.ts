@@ -440,6 +440,13 @@ it.each<{
     bytes: word(0xd503201f),
   },
   {
+    name: "x86 code that combines two registers",
+    machine: "x86",
+    base: returnsNull,
+    at: 1,
+    bytes: Buffer.from([0xc1]),
+  },
+  {
     name: "x86 code that continues after clearing the result",
     machine: "x86",
     base: returnsNull,
@@ -478,12 +485,18 @@ it.each<{
   });
 });
 
-it("reports a Serialize slot that only returns as code", async () => {
+it.each([
+  { name: "returns null", bytes: [0x33, 0xc0, 0xc3] },
+  {
+    name: "returns a loaded value",
+    bytes: [0x48, 0x8b, 0x05, 0, 0, 0, 0, 0xc3],
+  },
+])("reports a Serialize slot that $name as code", async ({ bytes }) => {
   const image = buildMfcImage([
     { name: "CObject", size: 8, vftables: [{ serialize: 1 }] },
   ]);
   const serialize = image.serializers.get("CObject")!;
-  image.bytes.set([0x33, 0xc0, 0xc3], image.fileOffset(serialize));
+  image.bytes.set(bytes, image.fileOffset(serialize));
   expect(await inspectBytes(image.bytes)).toMatchObject({
     ok: true,
     value: {
