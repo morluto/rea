@@ -738,440 +738,117 @@ See [OpenCode, Grok Build, and Grok Bot settings](client-configuration.md#other-
 
 ## Hopper
 
-Hopper is separate commercial software with its own license. Its free demo has
-vendor-defined limits, and a paid license is optional. REA reuses any detected
-installation and preserves Hopper during uninstall.
+Hopper is separate commercial software. REA can use its free demo or an
+existing paid license. REA reuses an existing installation and leaves it
+installed when you uninstall REA.
 
-The automated Hopper installer supports macOS 12+, subject to the minimum
-macOS version of the current Hopper release, and x86_64 hosts running
-Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy. The
-official Linux packages are x86_64-only, so setup does not offer Hopper on other
-Linux architectures. Configure [Ghidra](#ghidra) there instead. REA recognizes
-NixOS and Linux distributions with an apt, dnf, or pacman package family.
-On NixOS, `rea doctor` checks providers separately and setup skips automatic
-Hopper installation. `HOPPER_LAUNCHER_PATH` selects an existing launcher.
-On NixOS, verification still needs a matching retained signed Hopper package.
-Ghidra and IDA have their own provider-specific host requirements. Windows Ghidra uses
-the [experimental P0 boundary](../providers/windows-ghidra-p0.md).
+Run `rea setup` to review and approve installation. For an unattended install
+you have approved, run `rea setup --yes --install-hopper`. Verify the result:
 
-Bazzite uses RPM packages, but REA does not install Hopper automatically on it.
-Setup skips the Hopper offer because Bazzite is outside the supported host list,
-regardless of whether Xvfb is installed. Bazzite documents
-[containers for installing Linux packages](https://docs.bazzite.gg/Installing_and_Managing_Software/Containers/).
-If using a container, check its distribution and architecture against the list
-above. Install REA and Hopper in that container, give it access to the files you
-want to analyze, and configure your agent to launch REA there. Verify installation
-and analysis before relying on that workflow.
+```sh
+rea doctor --provider hopper --json
+```
 
-`rea doctor` checks health; it does not offer to install Hopper. Run `rea setup`
-for installation. Setup cannot prompt when its output is redirected or during a
-container image build. To approve Hopper installation without prompts, run
-`rea setup --yes --install-hopper`.
+- **macOS.** Automatic installation supports macOS 12 and later, subject to
+  the Hopper release's own minimum. Setup verifies the official DMG and
+  installs the app under `~/Applications`. Complete Hopper's demo or license
+  prompt before using REA. If setup reports `incompatible_host_version`,
+  use a compatible existing Hopper build with `HOPPER_LAUNCHER_PATH` or
+  update macOS.
+- **Linux x86-64.** Automatic installation supports Ubuntu 24.04+, Fedora 41+,
+  Nobara 44+, Arch Linux, CachyOS, and Omarchy. On NixOS use an existing launcher
+  with retained signed package evidence. Bazzite does not get the installer
+  offer. On other architectures, see [Ghidra](#ghidra).
 
-If a Hopper request fails on macOS or Linux, the setup result's `download`
-field names the request (`release_feed`, `package` or `public_key`), its `url`,
-and the observed outcome `kind`: `http_status` with `httpStatus`, `timeout`,
-`network`, `response_too_large`, or `url_refused`. The remediation names the
-same URL and outcome. HTTP 404 or 410 means the file is missing, so an
-immediate retry is unlikely to help; 5xx, 408 and 429 indicate a temporary
-service failure. The status does not establish the underlying cause or guarantee
-that retrying will succeed. Doctor and Linux launches report the same request
-and status when publisher verification cannot download the current package.
+On Linux, setup checks the publisher signature and launcher digest before
+installing the official package. Approved setup retains the archive, key and
+metadata in `${XDG_CACHE_HOME:-$HOME/.cache}/rea/hopper-releases/` for offline
+verification. To repair a damaged owned cache entry, rerun setup and review
+the repair plan. An older installed build without retained evidence may need
+an approved update when the feed only provides the current package.
 
-Hopper metadata and package downloads require HTTPS throughout the redirect
-chain; a redirect to HTTP or to a URL carrying credentials is refused before
-that destination is requested, and those credentials are not reported.
-A package download fails when no bytes arrive for 30 seconds or when it has not
-finished within 15 minutes, so a slow connection that keeps delivering bytes can
-complete. Release metadata and the publisher key keep a 10-second limit. A
-`timeout` failure reports the `limit` it reached (`stalled` or `deadline`), its
-`timeoutMs` and the `receivedBytes` before it stopped.
+REA starts its own private Xvfb display for the Linux demo. If the package is
+installed but the provider is unavailable, check `hopper-demo-runtime` in
+doctor. On Ubuntu, Hopper needs a shared Python library matching the system
+interpreter. Approved setup can install the matching package. On a minimal
+Ubuntu image with missing apt indexes, refresh them before rerunning setup.
+On Arch or CachyOS, resolve a `zlib-ng-compat` package conflict before retrying.
 
-On macOS, approved setup downloads the official DMG, checks its published size
-and digest, validates the application bundle, and atomically installs it to
-`~/Applications/Hopper Disassembler.app`. REA then opens Hopper so the
-operator can choose its demo mode or activate an existing license. Homebrew and
-administrator access are not used.
-
-Each Hopper release declares its own minimum macOS version, so the setup plan
-cannot confirm support before approval. Setup compares this Mac's version with
-the release metadata's `deployment_target` before downloading the DMG, and with
-the signed application's `LSMinimumSystemVersion` before copying it. If this Mac
-is older, setup fails with `incompatible_host_version`, names both versions, and
-installs nothing. Update macOS, or install a Hopper release that supports this
-macOS version yourself and set `HOPPER_LAUNCHER_PATH`. An existing Hopper
-installation is not checked against the current release's minimum.
-
-The Hopper launcher action used by REA creates a document from an executable;
-its supported command-line interface does not attach to an already-open
-document. While another live REA session owns the same target and loader
-profile, a second session reports the owning run ID instead of opening a
-duplicate document. On macOS, normal MCP server shutdown leaves the Hopper
-document open and releases this guard if cleanup is confirmed. A document backed
-by a REA-prepared image closes with that image. Explicitly closing or switching
-the target also closes its bound document. If a document remains open after
-shutdown, a later REA session can open another document for the same target.
-The supported launcher exposes no action to attach to, focus, or reuse the
-existing document.
-
-REA currently declines saved Hopper database (`.hop`) targets on macOS because
-the native `open database` launch route does not run REA's bridge script. To
-analyze that program with REA, select its original executable as the target and
-open it through Hopper; this starts the supported bridge route. This does not
-recover database-only annotations or analysis changes. Saved-database analysis
-on Linux continues to use its supported demo-launch route.
-
-Hopper lease directories must be readable and owned by the current user.
-REA validates and secures an opened directory before reserving a lease. If
-opening that directory fails with a permission error, the diagnostic identifies
-the path and recovery steps while leaving its permissions unchanged. Check
-ownership and parent-directory access, then restore owner-only read, write, and
-search permissions (`0700`) on a directory you own before retrying.
-
-On supported Linux distributions, approved setup verifies Hopper's official
-`.deb`, `.rpm`, or Arch package before invoking the native package manager.
-On apt systems, Hopper's runtime dependencies are installed with
-`--no-upgrade` in their own transaction, so setup does not name an
-already-installed dependency as an upgrade target. apt can still upgrade a
-package that the Hopper package or the Python library repair requires at a
-newer version. Arch's `pacman -S --needed` still updates an outdated
-dependency.
-The official release feed selects the current public demo without a version
-pin. REA verifies the package's detached PGP signature against Hopper's stable
-primary fingerprint `7C2D73BAFAF5B9A710A69DA1A26DF815099B1BCD`, then checks
-that the signed package and installed launcher agree with `main_exe_hash`.
-Rotating signing subkeys remain bound to that primary identity.
-The feed row itself is not PGP-signed; doctor labels its display version as
-`reported_release_version`, separately from the authenticated launcher identity.
-
-Even a correctly signed package can contain a launcher whose hash disagrees with
-the feed. REA stops before installing that package. When reporting this error,
-include the release version, package format and both hashes from the diagnostic.
-Each format needs its own check: a matching Ubuntu DEB does not establish that
-the Fedora RPM matches.
-
-The approval plan includes the caller-selected cache location. Approved setup
-retains the signed archive, public key and release metadata under
-`${XDG_CACHE_HOME:-$HOME/.cache}/rea/hopper-releases/<launcher-sha256>`.
-An empty `XDG_CACHE_HOME` uses `$HOME/.cache`. Approved setup can repair a
-damaged caller-owned entry after authenticating a fresh package; the previous
-entry is preserved beside it as `<launcher-sha256>.backup-<id>`. Ordinary doctor
-and launches reject damaged evidence and never repair it implicitly.
-Approved publications of the same canonical cache entry share a process-backed
-lease. Concurrent setup waits without moving another writer's evidence; a
-failed replacement restores the previous directory when possible and reports
-any retained backup path. Unavailable reads or native inspection tools do not
-authorize replacing existing evidence.
-Doctor and launches authenticate this evidence for offline use; an editable
-digest receipt alone cannot authorize a launcher. Verification reuses at most
-eight immutable package proofs per process, keyed by the complete package,
-key, signature, package format and expected launcher digest. Cached file reads
-still check identity and content. Without retained evidence, inspecting an
-existing install requires the matching current official package and network
-access. Successful live inspection can be reused within that process after
-rehashing the launcher; it does not write a persistent cache or claim that a
-previously observed release is still the latest. Older uncached builds require
-an approved update while the feed exposes only its current release.
-
-REA runs the supported demo build on a private Xvfb display and selects Hopper's
-offered demo mode for each analysis session; it does not require the user's
-desktop display. Unattended package-manager access requires
-`--yes --install-hopper`. If the host exposes `/tmp/.X11-unix` as an immutable
-mount, REA first verifies the conflict and then uses an unprivileged user and
-mount namespace with a private mode-1777 tmpfs over that directory only. The
-host mount and the rest of `/tmp` remain unchanged; this fallback never invokes
-`sudo`. `rea doctor --provider hopper --json` reports the selected
-strategy and both host and effective mount facts.
-
-You do not need to start a separate `Xvfb :99` server. REA starts and manages its
-own display. After installation, run `rea doctor --provider hopper --json` and
-check `hopper-demo-runtime` for display and Python problems. Setup also runs these
-health checks: installing the package is only one step toward a working provider.
-
-If an image build ends with `exit status 1`, read the setup output immediately
-before that summary to find the failing step. On minimal Ubuntu images, run
-`apt-get update` before setup if an earlier layer deleted the package indexes.
-REA's package installation commands do not refresh those indexes.
-
-Hopper also embeds Python; the Python executable and standard library alone
-are insufficient on Ubuntu. Approved setup checks the system interpreter
-at `/usr/bin/python3` and, when necessary, installs its matching
-`libpython3.X` package, then verifies that its shared library can load.
-APT resolves the concrete package (for example, `libpython3.12t64` on Ubuntu
-24.04). Doctor includes these fresh observations in the `embedded_python`
-details of its `hopper-demo-runtime` check, alongside the private-display
-diagnostic. Failed inspections remain unknown rather than proving a library
-absent. Run `rea setup --yes --install-hopper` to repair a supported install.
-This prerequisite check does not launch the bridge or validate a custom Python
-interpreter configured inside Hopper; that interpreter needs its own matching
-shared runtime. Custom installation prefixes or shared-library ABIs require
-manual dependency repair.
-
-When the package-manager step fails, setup reports the failing command and its
-captured output, so a package conflict is distinguishable from an authorization
-failure. Hopper is optional, so setup still applies the approved client
-registrations and skill, then reports `needs_human` with the Hopper failure. On
-Arch Linux and CachyOS, the unversioned compatibility package `zlib-ng-compat`
-may conflict with Hopper's versioned `zlib` dependency. Resolve the package
-conflict yourself, install Hopper's official package manually, or use another
-provider such as Ghidra; rerun `rea setup` after installing Hopper.
-
-If setup cannot finish releasing its resources, a normally returned structured
-result reports `needs_human` and includes `cleanup.reason` with the identified
-paths in `cleanup.resources`. A thrown typed failure reports the same retained
-paths in `details.resources`, preserving the primary failure separately. Reasons
-that do not identify a resource remain explicit without guessing paths from text.
-For in-process callers retaining REA's setup host, a successful retry of its close
-updates the original failure's cleanup state and removes released resource labels.
-Custom `SetupHost` implementations must bind returned or thrown cleanup errors
-to their resource owners to provide the same live recovery. An ownerless error
-remains an unconfirmed snapshot: `runSetup` does not observe later direct calls
-to the caller's port or replace that port's methods.
-
-The supported Linux demo forwards additional launches into its existing
-application, even across private displays. REA therefore reserves one Linux
-Hopper application per user across cooperating REA processes. A competing
-CLI or MCP session receives the owning session ID before Hopper is launched,
-for both the same target and a different target. Switch targets through that
-MCP session, or close it before starting another session. Closing the owner
-releases the reservation and stops REA's owned demo application and private
-display; the headless Linux demo does not retain documents after MCP shutdown.
-Its helper watches a private lifetime pipe, so an owner crash or SIGKILL also
-stops those children, without relying on a reusable PID or a process-name scan.
-A later session recovers the dead owner's stale lease after child cleanup;
-private runtime files can remain when REA itself was killed. This does not attach to
-or claim ownership of manually opened Hopper applications. An application left
-running by an older REA version must still be closed before starting a new session.
-
-Stale lease recovery is serialized. If an interrupted recovery leaves its
-reservation directory, the diagnostic identifies that exact path. Stop REA
-sessions before removing that recovery directory and retrying.
+If setup reports a failed Hopper download, read the request, URL and outcome
+in `download`. A 404 or 410 points to a missing file. A timeout distinguishes
+a stalled transfer from the whole-download deadline. If installation fails,
+use the reported command and output to distinguish a dependency conflict
+from an authorization problem. Approved client registrations and skills can
+still complete when the optional Hopper install fails.
 
 ### Launcher paths and troubleshooting
 
-Hopper setup distinguishes a confirmed occupied destination from a failed
-destination inspection. It also reports local archive staging and installed
-launcher inspection failures separately from download failure or launcher
-absence. Follow the reported operation, path, and available filesystem code; an
-unresolved inspection does not establish that a destination exists or a launcher
-is missing.
-
-On macOS, REA checks executable Hopper launchers in this order: the canonical
-system application, the canonical application installed by `rea setup` under
-`~/Applications`, then other `Hopper*.app` bundles in `/Applications` and
-`~/Applications`. The Homebrew cask location is an optional `rea doctor`
-diagnostic; to use a Homebrew-installed launcher for CLI/MCP startup, set
-`HOPPER_LAUNCHER_PATH` to the path reported by doctor. REA does not run Homebrew
-while loading runtime configuration.
-Automatic discovery accepts executable regular files, including file symlinks,
-and skips directories.
-On Linux, it prefers executable `/opt/hopper/bin/Hopper`, then executable
-`~/.local/share/rea/hopper/bin/Hopper`, followed by `/opt/hopper-v4/bin/hopper`
-and `/usr/bin/hopper`; if none exists, `/opt/hopper/bin/Hopper` remains the
-diagnostic fallback. `rea doctor` checks only the current platform's candidates, in the
-same order; other platforms have no automatic candidates.
-`HOPPER_LAUNCHER_PATH` overrides those choices:
+Doctor checks standard Hopper application or launcher paths on the current
+platform. On macOS it checks the standard system app before the app under
+`~/Applications`. For Homebrew or another nonstandard install, use the
+absolute launcher path reported by doctor:
 
 ```bash
 export HOPPER_LAUNCHER_PATH=/absolute/path/to/Hopper
 rea doctor --provider hopper --json
 ```
 
-Hopper startup allows 120,000 ms for launch, initial analysis, and authenticated
-bridge readiness. For large targets, set `REA_HOPPER_STARTUP_TIMEOUT_MS` to a
-decimal integer from 1 to 2,147,483,647 milliseconds in the environment that
-starts REA. CLI and MCP use the same setting; invalid values fail configuration
-validation. In MCP, `update_analysis_settings` can set
-`hopper.startup_timeout_ms` for the next startup attempt without restarting REA;
-accepted work keeps its budget and retained cleanup must still complete. An
-MCP client's own request timeout must also allow enough time.
-`open_binary` validates and selects a target without waiting for native provider
-readiness. During Hopper startup, `binary_session.provider_operation_health`
-reports `busy` at stage `launch`; `analysis_activity` describes bridge requests
-and can remain idle until the socket is ready. Cleanup work reports `busy` at
-stage `connection`.
+Run `rea setup` and restart the agent if its registration needs the new path.
+On Linux, inspect the library dependencies of your installed Hopper launcher
+if the file exists but won't start:
 
-If macOS denies Apple Events, REA reports
-`details.launch_rejection.boundary: "apple_events_authorization"` with
-`reason: "not_authorized"`,
-`responsibility: "client_or_disclaimed_runtime"`,
-`settings_pane: "privacy_security_automation"`, and
-`entitlement_id: "com.apple.security.automation.apple-events"`,
-category `unavailable`, and `retryable: false`. The helper does not identify
-the responsible process, so `responsibility` covers both an authorizable client
-and a client that disclaims TCC responsibility.
-Allow the application that macOS identifies as responsible for REA under
-**System Settings → Privacy & Security → Automation**. Some MCP clients, including
-Claude Desktop, disclaim responsibility, so macOS attributes the request to the
-REA runtime, such as `node`; changing the client's Automation setting cannot
-authorize that runtime. In this case start REA from a client macOS can authorize,
-such as Claude Code or Terminal. A hardened-runtime application requires the
-`com.apple.security.automation.apple-events` entitlement before macOS will
-prompt; if the responsible client lacks it, ask its developer to add the
-entitlement. Retrying from the same unauthorized client will not succeed until
-authorization changes. REA releases
-the target reservation when the native helper reports its complete authorization
-rejection after literal argument admission. Before application handoff, REA refuses
-double quotes, backslashes, or line breaks in the final launcher path or arguments,
-with `details.launch_rejection.boundary: "argument_encoding"` and the affected source/index.
-Select literal-safe launcher/runtime paths and loader arguments, or another
-compatible provider. REA preserves original file names and evidence: a quoted
-executable name can still work when its prepared image path is literal-safe;
-database paths must themselves be representable. Other failed handoffs
-retain ownership until document closure is confirmed. If a timed-out bridge
-becomes ready later, `close_binary` connects to that run, authenticates its
-identity, and requests document shutdown. Once its listener is ready, the bridge
-allows 30 seconds for the first connection and capability validation. After a
-connection drops, it allows the same grace period for an authenticated cleanup
-reconnect, then releases Hopper's Python execution thread. Initial analysis is
-outside this listener grace period, and authenticated native work is not bounded
-by it. Expiry does not establish document closure, so REA
-retains unconfirmed ownership. Retry close while the bridge remains available.
-
-If a Linux launcher exists but cannot start, inspect its shared libraries:
-
-```bash
+```sh
 ldd /absolute/path/to/Hopper | grep 'not found'
 ```
 
-Install the missing packages and rerun the scoped check. Linux demo sessions
-need Xvfb, Python 3, X11 and XTEST; approved setup installs those dependencies
-on supported distributions. Add the curl installer's reported executable
-directory, commonly `~/.local/bin`, to your shell `PATH` if needed.
+If Hopper opens but REA never connects, check for a pending demo, license, or
+loader dialog. Hopper's startup allowance defaults to 120 seconds. For a large
+target, set `REA_HOPPER_STARTUP_TIMEOUT_MS` in REA's environment or update
+`hopper.startup_timeout_ms` for the next MCP startup. Allow for the client's
+tool-call deadline too. See
+[analysis settings](../reference/limits-and-recovery.md#runtime-settings-through-mcp).
 
-REA starts Hopper when needed. On macOS, complete its demo or license prompt in
-the same user session before the first CLI/MCP operation or unattended job. Open
-Hopper manually if needed; its launcher can also bring the dialog forward.
-If startup reports `Cannot launch Hopper! Connection is invalid.` or waits for
-bridge readiness, check Hopper for a pending demo, license, or loader dialog.
-Complete the dialog and retry. If REA reports `cleanup_incomplete`, follow the
-retained-resource guidance below before reopening the target.
+On macOS, check the reported reason before retrying:
 
-On macOS, Hopper embeds no Python. It runs REA's bridge bootstrap with the
-library named by its `PythonPath` user default, or with a framework it finds
-itself. Without one, Hopper logs `Cannot execute Python script` or shows `Python
-is Unavailable`, and REA reports a startup timeout. `rea doctor` reports a
-`hopper-python` check on macOS:
+- **Automation denied.** Under **Privacy & Security → Automation**, authorize
+  the app macOS identifies as responsible. If the client disclaims responsibility
+  and leaves the request attributed to its runtime, start REA from an
+  authorizable client such as Claude Code or Terminal. A hardened app needs
+  the Apple Events entitlement before macOS can prompt.
+- **Launcher argument encoding.** Use launcher paths and loader arguments
+  without double quotes, backslashes, or line breaks. A prepared image can
+  still let Hopper open an executable with a quoted name.
+- **Python unavailable.** Check `hopper-python` in doctor. If `PythonPath`
+  points to a missing or incompatible library, quit Hopper and correct it:
+  `defaults write <Hopper bundle identifier> PythonPath <path to the Python library>`.
+  Match the library's architecture to Hopper's. Doctor can inspect the file.
+  Verify startup to establish what Hopper actually loads. See
+  [the Python startup report](https://github.com/morluto/rea/issues/7954).
+- **Saved `.hop` database.** macOS Hopper won't start the REA bridge through
+  its database-open route. Use the original executable. Only supported Linux
+  demo launches can open a saved database.
 
-- `config_drift`, failing: `PythonPath` names a missing path, or a file that is
-  not a complete Mach-O image for this host: its header, load commands or the
-  slice for this host are missing or truncated. A freshly launched Hopper 6.6.2
-  loaded no Python from such values and did not fall back to another framework;
-- `unknown`, failing: `PythonPath` or the file it names cannot be read, the
-  launcher is not inside an application bundle, the selected client's
-  registration leaves `HOME` or `DEVELOPER_DIR` unresolved, or no compatible
-  framework exists under `/Library/Frameworks/Python.framework`,
-  `/usr/local/Frameworks/Python.framework` or the active developer directory's
-  `Library/Frameworks/Python3.framework`. Doctor starts Hopper through
-  LaunchServices, so the slice it needs follows Hopper's own executable: an
-  x86_64-only Hopper needs x86_64, and a universal Hopper on Apple silicon runs
-  natively unless it is set to open using Rosetta. That choice is not observed,
-  so there an x86_64-only image is `unknown`. An x64 REA reads
-  `hw.optional.arm64` to tell an Intel Mac from Rosetta; when it cannot, an
-  image with only an arm64 slice is `unknown`. An image whose load commands
-  exceed the shared 16 MiB Mach-O bound is also `unknown`;
-- `unknown`, not failing: `PythonPath` names a compatible image, or it is unset
-  and compatible candidates exist. Mach-O structure does not establish that
-  Hopper loads Python: it refused a compatible library that is not Python.
+REA opens its own Hopper document rather than attaching to a GUI document.
+Linux reserves one demo application per user. If a competing session owns it,
+use or close the named session before starting another. On macOS the
+`Executing Python Script...` overlay can remain visible while the bridge is
+connected. Use `close_binary` when finished. Export Evidence first if you need
+it after ending the REA process.
 
-Launcher aliases are resolved before the bundle is identified. Hopper's full
-search order is not observed, so the interpreter it will load stays `unknown`.
-To choose one, quit Hopper and run
-`defaults write <Hopper bundle identifier> PythonPath <path to the Python library>`,
-then rerun `rea doctor --provider hopper`. See
-[#7954](https://github.com/morluto/rea/issues/7954).
+On explicit close or target switch, REA closes its document. A normal MCP
+shutdown leaves an ordinary macOS document open, while a document backed by a
+prepared image closes with that image. The owned Linux demo stops on close.
+If REA reports `cleanup_incomplete`, inspect the named resources and retry
+`close_binary` on the same connection. If the matching bridge never becomes
+available, inspect and close the reported Hopper document before ending that
+connection.
 
-On macOS, Hopper can show an `Executing Python Script...` overlay while the REA
-bridge serves an active MCP connection. Long-lived MCP clients can keep that
-connection open across agent turns, so the overlay may remain visible after the
-analysis calls finish; by itself, it does not establish a stalled startup. REA
-does not automatically idle-close a still-connected target. When the
-investigation is finished, export an Evidence bundle first if you need to keep
-the session ledger, then call `close_binary`; set `snapshot_path` to save a
-provider-neutral analysis snapshot as part of closing. A successful close
-shuts down the REA bridge and clears its overlay; REA does not control the
-macOS Hopper application lifetime.
-The Hopper GUI Cancel button's behavior for this bridge has not been verified;
-`close_binary` is the supported cleanup path.
-
-Hopper serializes analysis requests. Cancelling a wait can leave provider work
-running, which the session reports. Successful decompilation is cached until
-a relevant rename or comment changes it.
-
-Analysis and annotation calls stay bound to the active target's native Hopper
-document, even when GUI focus changes or other documents have the same display
-name. Use `open_binary` to change targets. Byte reads stop at a segment boundary
-and return the readable prefix with `complete: false`. File-offset mapping checks
-the reverse lookup and original executable bounds; synthetic external-symbol
-memory has no original file offset. For FAT Mach-O, offsets refer to the original
-container file. Results retain Hopper's image-relative offset, the observed slice
-base, and the source executable path.
-Loader selection reads the Mach-O container header, including FAT files with a
-single architecture. For FAT32 and FAT64 containers, REA validates the
-architecture table and selected Mach-O header, prepares a private thin image,
-and loads it with Hopper's native Mach-O loader instead of Hopper's implicit
-FAT slice choice. Hopper reads the slice that `open_binary` admitted for the
-session, the same slice other tools and the session's Evidence name; it does not
-rank slices again. For arm64 targets, admission prefers subtype bases 0 (plain
-arm64), then 2 (arm64e), then 1 (arm64v8), ignoring capability bits for ranking
-while retaining the raw subtype for slice identity. These slices'
-function-entry encodings decode under `--aarch64`, ahead of Apple's arm64e.x1
-variant (base subtype 12), which is selected only when no preferred subtype is
-present. REA checks the entire source's SHA-256 while copying the slice; source
-identity and reported offsets still refer to the original container. When
-admission cannot choose one slice, open an explicitly extracted thin image; REA
-does not guess.
-Set `HOPPER_LOADER_ARGS_JSON` in REA's launch environment to a JSON array of
-strings to override the derived Hopper loader arguments, for example
-`["-l","Mach-O"]`. Empty string elements are preserved; NUL bytes are not
-accepted. An omitted setting or empty array uses the derived arguments. `rea
-setup` forwards an explicitly selected setting to supported registrations;
-restart the MCP server to apply a change. These arguments are Hopper-specific.
-FAT64 is distinct from the CPU architecture: FAT32 containers can contain 64-bit
-executable images. This preparation avoids the Raw Binary loader dialog observed
-with native FAT64 loading on Hopper 6.1.0-demo.
-The prepared image and its owned document close together, including on MCP exit;
-if document closure is unconfirmed, REA retains the backing image and reports
-`cleanup_incomplete` with its path. Ordinary documents retain their existing
-MCP-exit behavior.
-Startup deadlines report missing bridge readiness and preserve the launcher
-outcome; a successful helper exit does not prove that a loader dialog completed.
-If an owned provider process exits, request failures preserve its observed exit
-code or signal and bounded output in `details.launcher`. An exit can precede
-output-stream closure; `output_closed: false` keeps that uncertainty explicit.
-Later requests retain the known exit instead of reducing it to socket loss.
-An external GUI's helper exit does not establish that the GUI itself exited.
-For cursor navigation, string decoding, symbol-name limits, and regex matching,
-see [Hopper analysis behavior](../guides/native/native-investigation.md#hopper-analysis-behavior).
-
-Explicitly closing or switching a target closes its bound Hopper document.
-Normal MCP server shutdown keeps the macOS document open unless it uses a
-REA-prepared image. In both cases REA shuts down the bridge and removes the
-temporary socket directory. The macOS Hopper application and unrelated
-documents remain open. The owned Linux demo application stops. A
-`cleanup_incomplete` result identifies resources whose cleanup could not be
-verified.
-REA retains unresolved cleanup ownership and any confirmed shutdown phases.
-After addressing the reported failure, retry `close_binary` on the same
-connection. Unconfirmed document or process cleanup retains the target/application
-lease and prevents another client from launching against that owned resource.
-Once document and process closure are confirmed, the lease can be released even
-if temporary-file cleanup fails. Another client can then launch, but the owning
-client must finish its retained cleanup before starting again.
-An unconfirmed external document can be retried while its authenticated bridge
-remains available. The same authentication and process-identity capture apply
-when the first successful handshake occurs during cleanup after a startup
-timeout. REA can confirm closure if that exact authenticated process exits,
-including while a shutdown request is in flight. A helper exit alone is
-insufficient, and an application that never authenticated has no verified
-process identity. If no matching bridge becomes available, inspect and close
-the reported document in Hopper before ending the owning REA connection.
-`close_binary` preserves Evidence and complete Unknown history in memory on the
-same connection. Export the bundle before ending the REA process to resume later;
-`reset_investigation(save_path)` checkpoints and explicitly clears those records.
-`binary_session.cleanup_pending` remains true while provider cleanup is retained,
-and provider health remains visible even with `open: false`; that flag alone
-does not establish successful cleanup.
+For a universal Mach-O, Hopper receives the slice REA selected. Evidence
+offsets refer to the original container. If selection is unresolved, use an
+explicitly extracted thin image. To override the loader, set
+`HOPPER_LOADER_ARGS_JSON` to an array of strings in REA's environment.
+An empty array uses the derived arguments. See
+[Hopper analysis behavior](../guides/native/native-investigation.md#hopper-analysis-behavior).
 
 ### Hopper in CI
 
