@@ -882,7 +882,7 @@ $env.config.completions.external.completer = $_incur_complete_rea
   path: ('rea inspect-byte-entropy sam' | commandline complete),
   after_options: ('rea inspect-byte-entropy -- sam' | commandline complete),
   dash_after_options: ('rea inspect-byte-entropy -- --nonexistent' | commandline complete),
-  command: ('rea inspect-byte-ent'| commandline complete),
+  command: ('rea inspect-byte-ent' | commandline complete),
   format: ('rea inspect-byte-entropy --format=y' | commandline complete),
   flag: ('rea inspect-byte-entropy --nonexistent' | commandline complete)
 } | to json --raw
