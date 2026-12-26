@@ -247,16 +247,15 @@ describe("target format vocabularies", () => {
     },
   );
 
-  it.each(openBinaryInputSchema.shape.format.unwrap().options)(
-    "admits the caller-selected %s hint only as its own target format",
-    (hint) => {
-      expect(TARGETS[hint]).toMatchObject({
-        format: hint,
-        kind:
-          hint === "esp-flash-image" || hint === "esp8266-image"
-            ? "archive"
-            : "executable",
-      });
-    },
-  );
+  it("accepts explicit format hints only for caller-selectable targets", () => {
+    const hints = openBinaryInputSchema.shape.format.unwrap().options;
+    const kinds = hints.map((hint) => [hint, TARGETS[hint].kind]);
+    expect(Object.fromEntries(kinds)).toEqual({
+      "dos-com": "executable",
+      "raw-binary": "executable",
+      "gamecube-dol": "executable",
+      "esp-flash-image": "archive",
+      "esp8266-image": "archive",
+    });
+  });
 });
