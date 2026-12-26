@@ -1190,6 +1190,13 @@ SMD block ceiling`). Both are fixed format ceilings. This release has no
 runtime override. See
 [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md).
 
+Silicon Labs GBL inventory admits a file of at most 32 MiB (`The Silicon Labs
+GBL file allowance`) with at most 65,536 tags (`The Silicon Labs GBL tag
+allowance`). EFR32 and EFM32 parts hold a few MiB of flash, and vendor updates
+hold about ten tags. Bytes that fill gaps between program tags never exceed the
+program bytes stored in the file. This release has no runtime override. See
+[Silicon Labs GBL images](../guides/firmware/silabs-gbl-images.md).
+
 Lua precompiled chunk inventory admits a file of at most 32 MiB
 (`The Lua bytecode chunk byte ceiling`) and refuses a prototype tree beyond
 65,536 prototypes (`The Lua chunk prototype allowance`), 64 levels of nesting

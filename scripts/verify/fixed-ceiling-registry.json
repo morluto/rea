@@ -705,6 +705,16 @@
       "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
     }
   },
+  "src/artifacts/SilabsGblArtifactReader.ts": {
+    "\"The Silicon Labs GBL file allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the buffered update at 32 MiB. EFR32 and EFM32 parts hold at most a few MiB of flash. This is a REA representation bound, not a GBL maximum, and this release has no runtime override."
+    },
+    "\"The Silicon Labs GBL tag allowance\"": {
+      "class": "representation",
+      "reason": "Bounds tags walked and entries retained at 65536. Vendor updates hold about ten. This is a REA representation bound, not a GBL maximum, and this release has no runtime override."
+    }
+  },
   "src/evm/SoliditySourceMapProvider.ts": {
     "\"The single-string JSON limit\"": {
       "class": "representation",

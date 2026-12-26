@@ -146,6 +146,7 @@ const TARGETS: TargetFixtures = {
   erofs: { ...archive, format: "erofs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
+  "silabs-gbl": { ...archive, format: "silabs-gbl" },
   "amiga-hunk": { ...archive, format: "amiga-hunk" },
   bflt: { ...archive, format: "bflt" },
   dmg: { ...archive, format: "dmg" },

@@ -93,6 +93,7 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       | "srec"
       | "uf2"
       | "dfuse"
+      | "silabs-gbl"
       | "bflt"
       | "mega-drive-rom"
       | "swf",

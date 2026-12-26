@@ -7,6 +7,10 @@ import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtracti
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
 import {
+  GBL_TAG,
+  gblFile,
+} from "../../src/domain/firmware/silabsGbl.fixture.js";
+import {
   rp2350WorkaroundBlock,
   RP2040_FAMILY,
   patternBytes,
@@ -70,6 +74,27 @@ const cases = [
     regions: {
       "target-0/element-0-0x08000000-0x08000003.bin": FLASH,
       "target-1/element-0-0x1fffc000-0x1fffc001.bin": OPTION_BYTES,
+    },
+  },
+  {
+    format: "silabs-gbl",
+    name: "coordinator.gbl",
+    bytes: gblFile({
+      tags: [
+        { id: GBL_TAG.eraseProgram, words: [0x4000], data: FLASH },
+        { id: GBL_TAG.eraseProgram, words: [0x4006], data: OPTION_BYTES },
+        { id: GBL_TAG.metadata, data: OPTION_BYTES },
+      ],
+    }),
+    root: { kind: "silabs-gbl", program_region_count: 1, tag_count: 5 },
+    regions: {
+      "metadata-0.bin": OPTION_BYTES,
+      "program-0-0x00004000-0x00004007.bin": Uint8Array.from([
+        ...FLASH,
+        0xff,
+        0xff,
+        ...OPTION_BYTES,
+      ]),
     },
   },
 ] as const;

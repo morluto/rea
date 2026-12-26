@@ -67,6 +67,8 @@ import {
   bfltSegmentMetadataSchema,
   dfuSeElementMetadataSchema,
   dfuSeMetadataSchema,
+  silabsGblEntryMetadataSchema,
+  silabsGblMetadataSchema,
   espFlashImageMetadataSchema,
   esp8266ImageMetadataSchema,
   espFlashPartitionMetadataSchema,
@@ -227,6 +229,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   kubernetesAuditLogMetadataSchema,
   dfuSeMetadataSchema,
   dfuSeElementMetadataSchema,
+  silabsGblMetadataSchema,
+  silabsGblEntryMetadataSchema,
   bfltMetadataSchema,
   bfltSegmentMetadataSchema,
   espFlashImageMetadataSchema,
@@ -501,6 +505,10 @@ const declarationsByKind: {
   dfuse:
     "Its fields come from the file's own prefix, target headers and suffix, which content comparison covers.",
   "dfuse-element": declaredFields("alternate_setting", "target_name"),
+  "silabs-gbl":
+    "Its header and tag facts come from the file's own bytes, which content comparison covers.",
+  "silabs-gbl-entry":
+    "Its role and address are in its path; content comparison covers its bytes.",
   bflt: "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
   "bflt-segment":
     "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",

@@ -34,6 +34,8 @@ import { BunStandaloneArtifactReader } from "./BunStandaloneArtifactReader.js";
 import type { DenoStandaloneAdmission } from "./deno/DenoStandaloneAdmission.js";
 import { DenoStandaloneArtifactReader } from "./DenoStandaloneArtifactReader.js";
 import { DfuSeArtifactReader } from "./DfuSeArtifactReader.js";
+import { SilabsGblArtifactReader } from "./SilabsGblArtifactReader.js";
+import { SILABS_GBL_INVENTORY_SCOPE } from "../domain/firmware/silabsGbl.js";
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import { DotnetBundleArtifactReader } from "./DotnetBundleArtifactReader.js";
 import {
@@ -900,6 +902,12 @@ const NON_ZIP_FORMATS = {
       "DfuSe inventory lists each target element as one region at its declared address. It does not establish CPU, byte order, memory map, or an entry point; an alternate setting selects a device memory, not an address space REA can interpret.",
     createReader: (path, options) =>
       new DfuSeArtifactReader(path, sourceOf(options)),
+  }),
+  "silabs-gbl": container("silabs-gbl", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: SILABS_GBL_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new SilabsGblArtifactReader(path, sourceOf(options)),
   }),
   "amiga-hunk": container("amiga-hunk", {
     roleContainer: true,

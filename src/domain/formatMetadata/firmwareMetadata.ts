@@ -12,6 +12,10 @@ import {
   MCUBOOT_INLINE_TLV_LIMIT,
   MCUBOOT_MAGIC,
 } from "../firmware/mcuboot.js";
+import {
+  SILABS_GBL_ENTRY_ROLES,
+  SILABS_GBL_INLINE_TAG_LIMIT,
+} from "../firmware/silabsGbl.js";
 import { QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT } from "../qualcommMbnImage.js";
 import {
   byteRange,
@@ -83,6 +87,58 @@ export const dfuSeElementMetadataSchema = z.strictObject({
   start_address: uint32,
   end_address: uint32,
   length: offset,
+});
+
+export const silabsGblMetadataSchema = z.strictObject({
+  kind: z.literal("silabs-gbl"),
+  format_version: uint32,
+  type: uint32,
+  encrypted: z.boolean(),
+  signed: z.boolean(),
+  application: z
+    .strictObject({
+      type: uint32,
+      type_names: z.array(z.string()),
+      version: uint32,
+      capabilities: uint32,
+      product_id: z.string().regex(/^[a-f0-9]{32}$/u),
+    })
+    .nullable(),
+  bootloader_version: uint32.nullable(),
+  secure_element_version: uint32.nullable(),
+  program_region_count: offset,
+  program_bytes: offset,
+  encrypted_bytes: offset,
+  tag_count: offset,
+  tags: z
+    .array(
+      z.strictObject({
+        index: offset,
+        tag_id: uint32,
+        name: z.string().nullable(),
+        offset,
+        length: uint32,
+      }),
+    )
+    .max(SILABS_GBL_INLINE_TAG_LIMIT),
+  omitted_tags: offset,
+  declared_crc32: uint32,
+  computed_crc32: uint32,
+  trailing_bytes: offset,
+});
+export type SilabsGblMetadata = z.infer<typeof silabsGblMetadataSchema>;
+
+export const silabsGblEntryMetadataSchema = z.strictObject({
+  kind: z.literal("silabs-gbl-entry"),
+  role: z.enum(SILABS_GBL_ENTRY_ROLES),
+  start_address: uint32.nullable(),
+  end_address: uint32.nullable(),
+  length: offset,
+  tag_count: offset,
+  erased_fill_bytes: offset,
+  vector_table: z
+    .strictObject({ initial_stack_pointer: uint32, reset_handler: uint32 })
+    .nullable(),
 });
 
 export const hexRecordsMetadataSchema = z.strictObject({

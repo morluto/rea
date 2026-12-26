@@ -1194,6 +1194,9 @@ with its alternate setting), and `extract_artifact` writes each region. A
 region can hold data or a vector table. Use the default raw mapping only
 when file offset zero is a confirmed code entry. For Cortex-M, follow the
 [region analysis steps](https://github.com/morluto/rea/blob/main/docs/hex-records.md#analyzing-a-region).
+Silicon Labs GBL updates (`silabs-gbl`) list program regions at their flash
+addresses. Use a region's `vector_table` and `start_address` to open it, and
+report `encrypted: true` as the reason no program is available.
 UF2 numbering gaps leave coverage unknown; a DfuSe suffix CRC mismatch follows
 `integrity_policy`. See [UF2 and DfuSe](https://github.com/morluto/rea/blob/main/docs/uf2-dfuse.md).
 
@@ -1272,6 +1275,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Qualcomm MBN images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/qualcomm-mbn-images.md)
 - [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md)
 - [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md)
+- [Silicon Labs GBL images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/silabs-gbl-images.md)
 - [Android OTA update payloads](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-ota-payload.md)
 - [Android Verified Boot vbmeta images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-vbmeta.md)
 - [Android sparse images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-sparse-image.md)

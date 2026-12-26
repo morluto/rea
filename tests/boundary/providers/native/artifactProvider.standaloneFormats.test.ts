@@ -43,6 +43,10 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import {
+  GBL_TAG,
+  gblFile,
+} from "../../../../src/domain/firmware/silabsGbl.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
@@ -650,6 +654,57 @@ it("retains the ar prefix and exact reader-limit recovery through public inspect
   const { occurrence } = inspectionOf(await withHeaders(2));
   for (const member of ["first.o", "second.o"])
     expect(occurrence(member)?.hash_status).toBe("verified");
+});
+
+it("routes a plain GBL program to extraction with its flash address and names encryption", async () => {
+  const vectors = Buffer.alloc(16);
+  vectors.writeUInt32LE(0x2000_1008, 0);
+  vectors.writeUInt32LE(0x4009, 4);
+  const bootloader = { id: GBL_TAG.bootloader, words: [1, 0], data: vectors };
+  const plain = await inspectBytes(
+    "stick.gbl",
+    gblFile({
+      tags: [
+        bootloader,
+        { id: GBL_TAG.eraseProgram, words: [0x4000], data: vectors },
+      ],
+    }),
+  );
+  expect(plain.format).toBe("silabs-gbl");
+  expect(plain.probes).toEqual([
+    expect.objectContaining({
+      operation: "extract_artifact",
+      rationale: expect.stringMatching(
+        /program-0-0x00004000-0x0000400f\.bin[\s\S]*base_address 0x4000\. Omit entry_point/u,
+      ),
+    }),
+  ]);
+  const noTable = await inspectBytes(
+    "data.gbl",
+    gblFile({
+      tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data: [1, 2] }],
+    }),
+  );
+  expect(noTable.probes[0]?.rationale).toMatch(
+    /does not start with a recognizable vector table/u,
+  );
+  expect(noTable.probes[0]?.rationale).not.toContain("Omit entry_point");
+  const mixed = await inspectBytes(
+    "mixed.gbl",
+    gblFile({
+      type: 1,
+      tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data: vectors }],
+    }),
+  );
+  expect(mixed.probes).toEqual([]);
+  const encrypted = await inspectBytes(
+    "bulb.gbl",
+    gblFile({ type: 1, tags: [{ id: GBL_TAG.encryptedData, data: [1] }] }),
+  );
+  expect(encrypted.probes).toEqual([]);
+  expect(encrypted.inspection.limitations).toContainEqual(
+    expect.stringContaining("AES-CCM encryption"),
+  );
 });
 
 it("routes an MCUboot payload to open_binary only when its bytes are readable", async () => {
