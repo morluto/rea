@@ -9,7 +9,10 @@ import {
   elfHeaderTableBatches,
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  assertArtifactReadActive,
+} from "../../resources/index.js";
 import type { ElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
   ELF_NOTE_HEADER_BYTES,
@@ -53,7 +56,10 @@ import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandard
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { decodeFdoNote, type FdoDecodeBudget } from "./ElfFdoNote.js";
-import type { PrefixedByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type PrefixedByteSource,
+} from "../../domain/byteSource.js";
 
 const PT_NOTE = 4;
 const SHT_STRTAB = 3;
@@ -87,6 +93,18 @@ const fail = (message: string): never => {
 
 const failTruncated = (message: string): never => {
   throw truncatedInput("elf", message);
+};
+
+const shortProperty = (
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): never => {
+  throw truncatedInput("elf", "ELF GNU property record is truncated.", {
+    field: "gnu_property",
+    offset,
+    extent: { availableBytes, requiredBytes },
+  });
 };
 
 const chargeText = (
@@ -1143,13 +1161,12 @@ const decodeElfNoteStepsFromSource = async <T>(
       next = steps.next(await decode(step.request));
       continue;
     }
-    if (
-      step.length === 0 ||
-      step.offset + step.length <= source.prefix.length
-    ) {
-      next = steps.next(
-        source.prefix.subarray(step.offset, step.offset + step.length),
-      );
+    const cached =
+      step.length === 0
+        ? Buffer.alloc(0)
+        : byteSourcePrefixRange(source, step.offset, step.length);
+    if (cached !== undefined) {
+      next = steps.next(cached);
       continue;
     }
     if (
@@ -1162,6 +1179,12 @@ const decodeElfNoteStepsFromSource = async <T>(
     }
     if (step.kind === "note-table") recentTable = undefined;
     const bytes = await source.readRange(step.offset, step.length);
+    if (bytes.length !== step.length)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        "ELF note scan did not receive the admitted file range.",
+        { integrityCheck: "read-coverage" },
+      );
     if (step.kind === "note-table")
       recentTable = { offset: step.offset, bytes };
     next = steps.next(bytes);
@@ -1447,8 +1470,7 @@ export function* readGnuPropertyWordsSteps(
     let window = new BinaryReader(Buffer.alloc(0), little, "elf-notes");
     while (cursor < size) {
       assertArtifactReadActive(signal);
-      if (size - cursor < 8)
-        failTruncated("ELF GNU property record is truncated.");
+      if (size - cursor < 8) shortProperty(offset + cursor, size - cursor, 8);
       if (cursor + Math.min(12, size - cursor) > base + window.bytes.length) {
         base = cursor;
         window = new BinaryReader(
@@ -1467,7 +1489,7 @@ export function* readGnuPropertyWordsSteps(
         fail("ELF GNU property data extends outside the note descriptor.");
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
-        failTruncated("ELF GNU property record is truncated.");
+        shortProperty(offset + cursor, size - cursor, step);
       if (previousType !== undefined && type <= previousType)
         fail(
           "ELF GNU property types must be strictly increasing within a note.",

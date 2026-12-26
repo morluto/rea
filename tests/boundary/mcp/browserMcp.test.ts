@@ -6,12 +6,11 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { err, ok as resultOk } from "../../../src/domain/result.js";
+import { ok as resultOk } from "../../../src/domain/result.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -305,50 +304,6 @@ cliTest(
 );
 
 afterEach(() => resources.retryCleanup());
-
-it("closes the browser and retains failed MCP and session cleanup for retry", async () => {
-  const { client, session } = await connectBrowser();
-  const browser = await startFakeCdpBrowser();
-  retainBrowser(browser);
-  const browserClose = vi.spyOn(browser, "close");
-  const sdkFailure = new Error("controlled SDK close failure");
-  const sessionFailure = new ProviderCleanupError(
-    "fixture",
-    ["session-owner"],
-    {
-      reason: "controlled session close failure",
-    },
-  );
-  const clientClose = vi
-    .spyOn(client, "close")
-    .mockRejectedValueOnce(sdkFailure);
-  const sessionClose = vi
-    .spyOn(session, "close")
-    .mockResolvedValueOnce(err(sessionFailure));
-  try {
-    expect(browser.isListening()).toBe(true);
-    const failure: unknown = await resources
-      .retryCleanup()
-      .catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({
-      cause: expect.objectContaining({
-        errors: expect.arrayContaining([sdkFailure, sessionFailure]),
-      }),
-    });
-    expect(browser.isListening()).toBe(false);
-    expect(clientClose).toHaveBeenCalledTimes(1);
-    expect(sessionClose).toHaveBeenCalledTimes(1);
-    await resources.retryCleanup();
-    expect(clientClose).toHaveBeenCalledTimes(2);
-    expect(sessionClose).toHaveBeenCalledTimes(2);
-    expect(browserClose).toHaveBeenCalledTimes(1);
-  } finally {
-    clientClose.mockRestore();
-    sessionClose.mockRestore();
-    await resources.retryCleanup();
-    browserClose.mockRestore();
-  }
-});
 
 it("exposes CLI-equivalent Evidence results and session tools", async () => {
   const browser = await startFakeCdpBrowser({

@@ -1,8 +1,16 @@
 $ rea completions fish
 exit: 0
 --- stdout
-complete --keep-order --exclusive --command rea \
-    --arguments "(COMPLETE=fish rea -- (commandline --current-process --tokenize --cut-at-cursor) (commandline --current-token))"
+function _incur_complete_rea
+    set -l token (commandline --current-token)
+    set -l candidates (COMPLETE=fish rea -- (commandline --current-process --tokenize --cut-at-cursor) $token)
+    if set -q candidates[1]
+        printf '%s\n' $candidates
+    else if not string match --quiet -- '-*' "$token"
+        __fish_complete_path "$token"
+    end
+end
+complete --keep-order --exclusive --command rea --arguments '(_incur_complete_rea)'
 <end>
 --- stderr
 <end>

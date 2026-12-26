@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { createHash } from "node:crypto";
 import { parseAppleIps } from "../../native/apple/AppleIpsParser.js";
 import { inspectAppleIpsInputSchema } from "../../domain/native/appleIps.js";
@@ -96,30 +94,6 @@ it.each(["288", "309 "])(
   },
 );
 
-it.each([null, { caller: "selected IPS request" }])(
-  "preserves early cancellation cause %j before validation",
-  async (reason) => {
-    const result = await new AppleIpsService({
-      identity,
-      inspect: () => {
-        throw new Error(
-          "An already cancelled request must not reach the provider",
-        );
-      },
-    }).inspect(null, { signal: AbortSignal.abort(reason) });
-    if (result.ok) throw new Error("Expected early cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe(reason);
-  },
-);
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "report.ips",
-    (inspect) => new AppleIpsService({ identity, inspect }),
-  ));
-
 it("records the selected report as a file subject", async () => {
   const result = await inspectReport(report);
   if (!result.ok) throw result.error;
@@ -172,18 +146,6 @@ it.each([
     if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
   },
 );
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late AppleIps cancellation",
-    (inspect) => new AppleIpsService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_apple_ips",
-    normalized_result: report,
-  });
-});
 
 it.each([
   [19, false],

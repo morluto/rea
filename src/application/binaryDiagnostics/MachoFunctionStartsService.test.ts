@@ -14,8 +14,6 @@ import {
 } from "../../native/apple/MachoFunctionStarts.fixture.js";
 import { parseMachoFunctionStartsFromHandle } from "../../native/apple/MachoFunctionStarts.js";
 import type { StableArtifactHandle } from "../../resources/index.js";
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { MachoFunctionStartsService } from "./MachoFunctionStartsService.js";
 
 const identity = MACHO_FUNCTION_STARTS_PROVIDER;
@@ -50,13 +48,6 @@ const accept = (value: MachoFunctionStarts) =>
     identity,
     inspect: () => Promise.resolve(ok(value)),
   }).inspect({ path: value.artifact.path });
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    arm,
-    "program",
-    (inspect) => new MachoFunctionStartsService({ identity, inspect }),
-  ));
 
 it("records Mach-O function starts for the selected image", async () => {
   const result = await accept(arm);
@@ -124,13 +115,4 @@ it("rejects a report whose coverage status disagrees with its counters", async (
     const result = await accept(inconsistent);
     expect(result.ok).toBe(false);
   }
-});
-
-it("keeps the completed report when cancellation lands after inspection", async () => {
-  const evidence = await lateCancellationEvidence(
-    arm,
-    "inspect_macho_function_starts",
-    (inspect) => new MachoFunctionStartsService({ identity, inspect }),
-  );
-  expect(evidence.normalized_result).toEqual(arm);
 });

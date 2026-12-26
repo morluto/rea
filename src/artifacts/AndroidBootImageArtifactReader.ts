@@ -2,7 +2,15 @@ import { androidParserFailure } from "./AndroidParserFailure.js";
 import type { FileHandle } from "node:fs/promises";
 import { malformedInput } from "../domain/parseFailure.js";
 
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
+import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
+import { unaccountedRanges } from "../domain/unaccountedBytes.js";
 import { artifactParseFailure } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -38,8 +46,6 @@ type BootEntry = PositionalArtifactEntry & {
 
 const COMPRESSION_LIMITATION =
   "Compression was identified from the leading magic only and the stored bytes were not decompressed.";
-const GAP_SCAN_CHUNK_BYTES = 64 * 1024;
-const ZERO_CHUNK = Buffer.alloc(GAP_SCAN_CHUNK_BYTES);
 
 export class AndroidBootImageArtifactReader extends PositionalArtifactReader<AndroidBootImageMetadata> {
   override readonly format = "android-boot-image" as const;
@@ -106,8 +112,9 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       tableResult.degraded ||
       footerResult.degraded ||
       header.unexposedLayoutBytes ||
-      tableResult.table?.unexposedSectionBytes === true ||
+      tableResult.table?.unexposedLayoutBytes === true ||
       footerResult.avb.undecodedTrailingBytes > 0 ||
+      footerResult.avb.reservedNonZero ||
       gapLimitations.length > 0;
     return {
       entries: [...entries.values()],
@@ -246,43 +253,20 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       ...(avb.present
         ? [{ offset: fileSize - AVB_FOOTER_SIZE, size: AVB_FOOTER_SIZE }]
         : []),
-    ]
-      .filter((range) => range.size > 0 && range.offset < scanEnd)
-      .map((range) => ({
-        start: range.offset,
-        end: Math.min(range.offset + range.size, scanEnd),
-      }))
-      .sort((left, right) => left.start - right.start);
-    let nonzeroBytes = 0;
-    let firstNonzero: number | null = null;
-    let reach = 0;
-    const scanGap = async (start: number, end: number): Promise<void> => {
-      let cursor = start;
-      while (cursor < end) {
-        this.assertOpen(signal);
-        const chunk = await readArtifactFileBytes(
-          "android-boot-image",
-          handle,
-          cursor,
-          Math.min(end - cursor, GAP_SCAN_CHUNK_BYTES),
-          fileSize,
-          signal,
-        );
-        if (!chunk.equals(ZERO_CHUNK.subarray(0, chunk.length)))
-          for (let index = 0; index < chunk.length; index += 1)
-            if (chunk[index] !== 0) {
-              nonzeroBytes += 1;
-              firstNonzero ??= cursor + index;
-            }
-        cursor += chunk.length;
-      }
-    };
-    for (const range of claimed) {
-      await scanGap(reach, range.start);
-      reach = Math.max(reach, range.end);
-    }
-    await scanGap(reach, scanEnd);
-    return firstNonzero === null
+    ];
+    const counts = new PaddingByteCounts();
+    await scanArtifactPadding({
+      ranges: Array.from(
+        unaccountedRanges(0, scanEnd, claimed),
+        ({ offset, length }) => ({ offset, length, counts }),
+      ),
+      budget: scanEnd,
+      read: createExactArtifactRead(this.format, handle, fileSize, () =>
+        this.assertOpen(signal),
+      ),
+    });
+    const { nonzeroBytes, firstNonzero } = counts;
+    return firstNonzero === undefined
       ? []
       : [
           `${String(nonzeroBytes)} nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,

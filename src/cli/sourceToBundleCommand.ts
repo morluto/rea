@@ -1,3 +1,4 @@
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 import { COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT } from "../contracts/sourceToBundleToolContract.js";
@@ -57,8 +58,6 @@ export const registerSourceToBundleCommand = (
             : compared;
         },
       );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
+      return cliOutcomeFromResult(result, "Application workflow failed");
     },
   );

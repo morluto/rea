@@ -51,6 +51,10 @@ cliTest(
       await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
     );
     expect(graph.manifest.root_format).toBe("iso9660");
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations).toContain(
+      "5 nonzero byte(s) in the ISO 9660 system area, the first at offset 0, were not interpreted.",
+    );
   },
 );
 
@@ -82,6 +86,7 @@ cliTest(
         },
       ],
     });
+    bytes.write("NSO0", 0, "ascii");
     await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
@@ -134,7 +139,27 @@ cliTest(
     expect(opened.structuredContent).toMatchObject({
       result: { kind: "archive", format: "iso9660" },
     });
-    const reply = await call("inspect_artifact", {});
+    const expandedBytes = readme.length + setup.length;
+    const { error } = parseMcpToolError(
+      await call("inspect_artifact", {
+        artifact_limits: { expanded_bytes: 1 },
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        boundary: "capacity",
+        reader_limit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 1,
+          required_value: expandedBytes,
+          can_increase: true,
+        },
+      },
+    });
+    const reply = await call("inspect_artifact", {
+      artifact_limits: { expanded_bytes: expandedBytes },
+    });
     const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.manifest.root_format).toBe(graph.manifest.root_format);

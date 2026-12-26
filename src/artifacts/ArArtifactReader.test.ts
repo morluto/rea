@@ -1,5 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -17,38 +19,34 @@ const arFile = (...members: Buffer[]): Buffer =>
 
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
-  const reader = new ArArtifactReader(path, undefined, limits);
-  try {
-    let failure: unknown;
-    const { entries, coverage } = await collectEntriesWithCoverage(
-      reader,
-      (cause) => {
-        failure = cause;
-      },
-    );
-    const contents = new Map<string, string>();
-    for (const entry of entries) {
-      if (entry.kind === "file")
-        contents.set(
-          entry.path,
-          (await buffer(await reader.open(entry))).toString(),
-        );
-      else
-        await expect(reader.open(entry)).rejects.toThrow(
-          "no physical byte range",
-        );
-    }
-    return {
-      entries,
-      failure,
-      coverage,
-      contents,
-      metadata: reader.formatMetadata(),
-      path,
-    };
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new ArArtifactReader(path, undefined, limits));
+  let failure: unknown;
+  const { entries, coverage } = await collectEntriesWithCoverage(
+    reader,
+    (cause) => {
+      failure = cause;
+    },
+  );
+  const contents = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.kind === "file")
+      contents.set(
+        entry.path,
+        (await buffer(await reader.open(entry))).toString(),
+      );
+    else
+      await expect(reader.open(entry)).rejects.toThrow(
+        "no physical byte range",
+      );
   }
+  return {
+    entries,
+    failure,
+    coverage,
+    contents,
+    metadata: reader.formatMetadata(),
+    path,
+  };
 };
 
 it("reads GNU and BSD long names and aligns stored member ranges", async () => {
@@ -497,15 +495,17 @@ it("preserves earlier entries when a later member is truncated", async () => {
     arFile(arMember("first.o/", "ok"), arMember("truncated.o/", "x", 30)),
   );
   expect([...result.contents]).toEqual([["first.o", "ok"]]);
-  expect(result.coverage).toMatchObject([
+  expect(result.coverage).toEqual([
     {
       status: "unknown",
-      limitations: [expect.stringContaining("Truncated ar member")],
+      limitations: [
+        "Truncated ar member at byte 70: the header declares 30 byte(s) of member data, but only 2 byte(s) are available in the 132-byte file.",
+      ],
     },
   ]);
 });
 
-it("reports a cut BSD name as invalid instead of over the name limit", async () => {
+it("reports a cut BSD name as truncated instead of over the name limit", async () => {
   const result = await inspect(
     arFile(arMember("first.o/", "ok"), arMember("#1/6", "x", 7)),
     { ...DEFAULT_AR_READER_LIMITS, name_bytes: 5 },
@@ -515,8 +515,20 @@ it("reports a cut BSD name as invalid instead of over the name limit", async () 
   expect(result.coverage).toMatchObject([
     {
       status: "unknown",
+      limitations: [expect.stringContaining("Truncated ar member name")],
+    },
+  ]);
+});
+
+it("reports the declared and available bytes of a cut BSD member name", async () => {
+  const result = await inspect(arFile(arMember("#1/6", "x", 7)));
+  expect(result.failure).toBeUndefined();
+  expect(result.entries).toEqual([]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
       limitations: [
-        expect.stringContaining("Invalid or unsupported BSD ar name"),
+        "Truncated ar member name at byte 68: the header declares 6 byte(s) of inline name, but only 2 byte(s) are available in the 70-byte file.",
       ],
     },
   ]);

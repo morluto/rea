@@ -514,13 +514,25 @@ export const admitIso9660Extent = (
       throw truncatedInput(
         ISO9660_FORMAT,
         `ISO 9660 image is truncated before the extent at block ${String(extent.location)}`,
-        { offset: extent.recordOffset + 2, field: "extent_location" },
+        {
+          offset: extent.recordOffset + 2,
+          field: "extent_location",
+          ...(Number.isSafeInteger(end)
+            ? { extent: { availableBytes: fileSize, requiredBytes: end } }
+            : {}),
+        },
       );
     if (end > fileSize)
       throw truncatedInput(
         ISO9660_FORMAT,
         `ISO 9660 image is truncated: the extent at block ${String(extent.location)} ends past the end of the image`,
-        { offset: extent.recordOffset + 10, field: "data_length" },
+        {
+          offset: extent.recordOffset + 10,
+          field: "data_length",
+          ...(Number.isSafeInteger(end)
+            ? { extent: { availableBytes: fileSize, requiredBytes: end } }
+            : {}),
+        },
       );
   });
 

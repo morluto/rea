@@ -8,8 +8,11 @@ import {
 } from "../domain/analysisSettingDefinitions.js";
 import { ADVERTISED_INPUT_SCHEMA_MAX_BYTES } from "./advertisedDialect.js";
 import { ANALYSIS_SETTINGS_TOOL_CONTRACTS } from "./analysisSettingsContracts.js";
+import { APPLICATION_TOOL_CONTRACTS } from "./applicationToolContracts.js";
+import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
 import { ELECTRON_TOOL_CONTRACTS } from "./javascript/electronToolContracts.js";
+import { OFFICIAL_TOOL_CONTRACTS } from "./officialToolContracts.js";
 import {
   advertisedInputJsonSchema,
   hasGuaranteedObjectOutputRoot,
@@ -17,7 +20,41 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "./toolSchemaMetadata.js";
-import { APPLICATION_TOOL_CONTRACTS } from "./applicationToolContracts.js";
+
+it("keeps target selection guidance on the schemas that accept those selectors", () => {
+  const page = BROWSER_TOOL_CONTRACTS.find(
+    ({ name }) => name === "inspect_web_page",
+  );
+  const native = OFFICIAL_TOOL_CONTRACTS.find(
+    ({ name }) => name === "inspect_native_instruction",
+  );
+  if (page === undefined || native === undefined)
+    throw new Error("Missing contract fixture");
+  const input = advertisedInputJsonSchema(page);
+  expect(input).toHaveProperty(
+    "properties.target_id.description",
+    expect.stringContaining("CDP target"),
+  );
+  expect(input).toHaveProperty(
+    "properties.cdp_endpoint.description",
+    expect.stringContaining("loopback"),
+  );
+  expect(advertisedInputJsonSchema(native)).toHaveProperty(
+    "properties.document.description",
+    expect.stringContaining("provider document"),
+  );
+  const unrelated = advertisedInputJsonSchema({
+    ...page,
+    examples: [],
+    inputSchema: z.strictObject({
+      target_id: z.string().min(1),
+      cdp_endpoint: z.string(),
+      document: z.string().optional(),
+    }),
+  });
+  for (const field of ["target_id", "cdp_endpoint", "document"])
+    expect(unrelated).not.toHaveProperty(["properties", field, "description"]);
+});
 
 it("shares one advertised wrapper and projection per contract across registrations", () => {
   const contract = ELECTRON_TOOL_CONTRACTS.find(

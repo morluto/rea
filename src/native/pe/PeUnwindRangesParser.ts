@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 
 import {
   assertArtifactReadActive,
+  readAdmittedRange,
   type StableArtifactHandle,
 } from "../../resources/index.js";
 import {
@@ -68,11 +69,13 @@ const windowedReader = (handle: StableArtifactHandle) => {
       offset < windowStart ||
       offset + length > windowStart + window.length
     ) {
-      windowStart = offset;
-      window = await handle.readRange(
+      window = await readAdmittedRange(
+        "PE unwind",
+        handle,
         offset,
         Math.min(Math.max(READ_WINDOW_BYTES, length), handle.size - offset),
       );
+      windowStart = offset;
     }
     return window.subarray(offset - windowStart, offset - windowStart + length);
   };
@@ -496,7 +499,12 @@ export const parsePeUnwindRangesFromHandle = async (
   const bytes =
     tableBytes === 0
       ? Buffer.alloc(0)
-      : await handle.readRange(directoryOffset, tableBytes);
+      : await readAdmittedRange(
+          "PE unwind",
+          handle,
+          directoryOffset,
+          tableBytes,
+        );
   const table = allocateTable(count);
   const context: UnwindContext = {
     table,

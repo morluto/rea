@@ -1,4 +1,5 @@
 import * as operationParser from "../../domain/apiContract/GraphqlOperationFacts.js";
+import * as schemaParser from "../../domain/apiContract/GraphqlSchemaFacts.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,7 +11,6 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
 import * as parser from "../../domain/apiContract/parseGraphqlContract.js";
-import * as reader from "./ApiContractRead.js";
 
 const files = async (
   schema: string | Uint8Array,
@@ -175,13 +175,20 @@ it("keeps real SDL facts on cooperative cancellation rather than dropping them w
       " }",
   );
   const controller = new AbortController();
-  const real = reader.readApiContract;
+  const real = schemaParser.collectGraphqlSchemaFacts;
   const scheduled = vi
-    .spyOn(reader, "readApiContract")
-    .mockImplementationOnce(async (...args) => {
-      const result = await real(...args);
-      setImmediate(() => controller.abort("after-read"));
-      return result;
+    .spyOn(schemaParser, "collectGraphqlSchemaFacts")
+    .mockImplementationOnce(function* (...args) {
+      const steps = real(...args);
+      try {
+        expect(steps.next().done).toBe(false);
+        expect(args[2].fields.length).toBeGreaterThan(0);
+        setImmediate(() => controller.abort("within-schema-facts"));
+        yield;
+        yield* steps;
+      } finally {
+        steps.return(undefined);
+      }
     });
   try {
     await withScope(async (resources) => {
@@ -190,7 +197,7 @@ it("keeps real SDL facts on cooperative cancellation rather than dropping them w
       });
       if (result.ok) throw new Error("Expected cancellation");
       expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe("after-read");
+      expect(result.error.cause).toBe("within-schema-facts");
       const report = reportOf(result.error.partialObservation);
       expect(report.fields.length).toBeGreaterThan(0);
       expect(report.fields.length).toBeLessThan(1000);

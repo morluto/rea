@@ -13,6 +13,7 @@ const GHIDRA_ADMISSION_CODES = [
   "existing_project_xtensa_call0",
   "existing_project_elf_image_base",
   "existing_project_analysis",
+  "existing_project_debug_companion",
   "gamecube_dol_combined",
   "psp_combined",
   "psp_raw_binary",

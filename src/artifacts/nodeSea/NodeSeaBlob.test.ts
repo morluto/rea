@@ -376,3 +376,24 @@ it("preserves cancellation before decoding even a malformed blob", async () => {
     decodeNodeSeaBlob(Buffer.alloc(0), AbortSignal.abort(reason)),
   ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
 });
+
+it("locates short reads inside the SEA blob instead of using the executable size", async () => {
+  const blob = buildNodeSeaBlob({ codePath: "a.js", main: "abc" });
+  for (const [size, field, offset, availableBytes, requiredBytes] of [
+    [6, "header", 0, 6, 9],
+    [15, "size", 9, 6, 8],
+    [20, "value", 17, 3, 12],
+    [blob.length - 1, "value", blob.length - 3, 2, 3],
+  ] as const) {
+    await expect(
+      decodeNodeSeaBlob(blob.subarray(0, size)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        field,
+        offset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  }
+});

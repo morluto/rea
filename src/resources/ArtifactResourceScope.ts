@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   appendCleanupObservation,
   type AnalysisPartialObservation,
@@ -17,6 +18,7 @@ import {
   artifactPrimaryCleanupLeases,
 } from "./ArtifactReader.js";
 import { AnalysisCleanupLease } from "./AnalysisCleanupLease.js";
+import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 
 export interface ArtifactOutputTreeOwner {
   rollback(): Promise<unknown>;
@@ -105,6 +107,24 @@ export interface RetainedResourceScope {
   run<T>(operation: () => Promise<T>): Promise<T>;
 }
 
+const waitForCleanupAdmission = async (
+  cleanup: Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal === undefined) return cleanup;
+  let listener: ReturnType<typeof addAbortListener> | undefined;
+  try {
+    await Promise.race([
+      cleanup,
+      new Promise<void>((resolve) => {
+        listener = addAbortListener(signal, () => resolve());
+      }),
+    ]);
+  } finally {
+    listener?.[Symbol.dispose]();
+  }
+};
+
 export class ArtifactResourceScope {
   readonly #pending = new Set<ArtifactResourceOwner>();
   readonly #leases = new WeakMap<
@@ -149,24 +169,19 @@ export class ArtifactResourceScope {
     };
   }
 
-  async run<T>(operation: () => Promise<T>): Promise<T> {
+  async run<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     while (true) {
       if (this.#closed)
         throw new ArtifactReaderFailure(
           "unavailable",
           "Artifact resource scope is closed",
         );
-      if (this.#draining !== undefined) await this.#draining;
-      if (this.#closed)
-        throw new ArtifactReaderFailure(
-          "unavailable",
-          "Artifact resource scope is closed",
-        );
-      if (this.#pending.size > 0) {
-        await this.retryCleanup();
-        continue;
-      }
-      return this.#track(operation);
+      assertArtifactReadActive(signal);
+      const cleanup =
+        this.#draining ??
+        (this.#pending.size > 0 ? this.retryCleanup() : undefined);
+      if (cleanup === undefined) return this.#track(operation);
+      await waitForCleanupAdmission(cleanup, signal);
     }
   }
 

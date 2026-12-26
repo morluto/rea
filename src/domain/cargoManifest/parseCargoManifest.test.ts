@@ -1,14 +1,19 @@
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it } from "vitest";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../../tests/support/expectResultValue.js";
 import type { CargoManifest } from "./cargoManifest.js";
 import { parseCargoManifest } from "./parseCargoManifest.js";
 import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "../analysisErrorCore.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
-import type { Result } from "../result.js";
-import { CARGO_MANIFEST_FACT_BYTES } from "./cargoManifest.js";
+import {
+  CARGO_MANIFEST_BUDGETS,
+  CARGO_MANIFEST_FACT_BYTES,
+} from "./cargoManifest.js";
 
 const artifact: CargoManifest["artifact"] = {
   path: "/fixtures/Cargo.toml",
@@ -18,33 +23,47 @@ const artifact: CargoManifest["artifact"] = {
 
 const parse = (toml: string) => parseCargoManifest(parseToml(toml), artifact);
 
-const required = <T>(result: Result<T, AnalysisError>): T => {
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+const read = (toml: string): CargoManifest => expectResultValue(parse(toml));
 
-const retainedFactsRefusal = <T>(result: Result<T, AnalysisError>) => {
-  if (result.ok) throw new Error("Expected the retained-facts refusal");
-  const error = result.error;
-  if (!(error instanceof AnalysisResourceConstraintError)) throw error;
-  expect(error.resource).toBe("memory");
-  expect(error.fixedAllowance).toEqual({
-    name: "The Cargo manifest retained-facts allowance",
-    kind: "bytes",
-    limit: CARGO_MANIFEST_FACT_BYTES,
-    unit: "bytes",
-    narrowing:
-      "Select a smaller complete manifest; reply paging does not increase the parser's retained-facts allowance.",
+const readDemo = (body: string): CargoManifest =>
+  read(`[package]\nname = "demo"\n${body}`);
+
+const keyedByPointer = ({ dependencies }: CargoManifest) =>
+  new Map(
+    dependencies.map((dependency) => [dependency.source_pointer, dependency]),
+  );
+
+const FACT_BYTES = 4096;
+const LONG = "x".repeat(FACT_BYTES / 2);
+
+const expectFactRefusal = (document: unknown, maxFactBytes?: number): void => {
+  const effectiveValue = maxFactBytes ?? CARGO_MANIFEST_FACT_BYTES;
+  const error = expectResultError(
+    parseCargoManifest(document, artifact, maxFactBytes),
+  );
+  expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(error).toMatchObject({
+    resource: "memory",
+    reportedLimits: { max_fact_bytes: effectiveValue },
   });
+  expect(error).toHaveProperty("limit", {
+    control_kind: "parameter",
+    parameter: "max_fact_bytes",
+    effective_value: effectiveValue,
+    unit: "bytes",
+    minimum: 1,
+    maximum: CARGO_MANIFEST_BUDGETS.max_fact_bytes.maximum,
+    default_value: CARGO_MANIFEST_FACT_BYTES,
+    applies_at: "next_call",
+  });
+  expect(
+    (error as AnalysisResourceConstraintError).fixedAllowance,
+  ).toBeUndefined();
 };
 
 describe("parseCargoManifest dependencies", () => {
   it("inventories a single package's dependencies without resolving them", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
+    const value = readDemo(`version = "0.1.0"
 edition = "2021"
 rust-version = "1.74"
 
@@ -53,8 +72,7 @@ serde = { version = "1.0", features = ["derive"], default-features = false }
 anyhow = "1"
 local = { path = "../local" }
 tool = { git = "https://example.test/tool", tag = "v1" }
-`),
-    );
+`);
     expect(value.format).toBe("cargo-toml");
     expect(value.packages).toMatchObject([
       {
@@ -65,12 +83,7 @@ tool = { git = "https://example.test/tool", tag = "v1" }
         is_workspace_root: false,
       },
     ]);
-    const byPointer = new Map(
-      value.dependencies.map((dependency) => [
-        dependency.source_pointer,
-        dependency,
-      ]),
-    );
+    const byPointer = keyedByPointer(value);
     expect(byPointer.get("/dependencies/serde")).toMatchObject({
       name: "serde",
       requirement: "1.0",
@@ -111,8 +124,7 @@ tool = { git = "https://example.test/tool", tag = "v1" }
 
 describe("parseCargoManifest workspace and target declarations", () => {
   it("keeps workspace inheritance distinct from a resolved dependency", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 [workspace]
 members = ["crates/*"]
 resolver = "2"
@@ -126,8 +138,7 @@ version = "0.2.0"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-`),
-    );
+`);
     expect(value.workspace).toEqual({
       members: ["crates/*"],
       excludes: [],
@@ -149,16 +160,10 @@ serde = { workspace = true, features = ["derive"] }
   });
 
   it("retains target-specific tables", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
-
+    const value = readDemo(`
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3", optional = true }
-`),
-    );
+`);
     expect(value.summary.target_dependencies).toBe(1);
     expect(value.dependencies[0]).toMatchObject({
       name: "winapi",
@@ -169,16 +174,10 @@ winapi = { version = "0.3", optional = true }
   });
 
   it("keeps a renamed dependency's manifest key apart from its package name", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
-
+    const value = readDemo(`
 [target.x86_64-unknown-linux-gnu.dev-dependencies]
 tokio = { version = "1", package = "tokio-full" }
-`),
-    );
+`);
     expect(value.dependencies[0]).toMatchObject({
       name: "tokio-full",
       alias: "tokio",
@@ -187,16 +186,10 @@ tokio = { version = "1", package = "tokio-full" }
   });
 
   it("records an inherited dependency without claiming the workspace is missing", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
-
+    const value = readDemo(`
 [dependencies]
 serde = { workspace = true }
-`),
-    );
+`);
     expect(value.diagnostics).toEqual([]);
     expect(value.dependencies[0]).toMatchObject({
       name: "serde",
@@ -207,16 +200,10 @@ serde = { workspace = true }
   });
 
   it("reports a dependency that declares no source instead of inventing one", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
-
+    const value = readDemo(`
 [dependencies]
 mystery = { optional = true }
-`),
-    );
+`);
     expect(value.dependencies).toEqual([]);
     expect(value.diagnostics).toMatchObject([
       { code: "invalid-dependency-declaration" },
@@ -224,18 +211,12 @@ mystery = { optional = true }
   });
 
   it("keeps feature declarations verbatim", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
-
+    const value = readDemo(`
 [features]
 default = ["std"]
 std = []
 full = ["std", "dep:serde"]
-`),
-    );
+`);
     expect(value.features).toEqual([
       {
         name: "default",
@@ -252,15 +233,10 @@ full = ["std", "dep:serde"]
   });
 
   it("keeps a path dependency's version requirement", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 helper = { path = "../helper", version = "1.2" }
-`),
-    );
+`);
     expect(value.dependencies[0]).toMatchObject({
       source: "path",
       source_detail: "../helper",
@@ -271,28 +247,11 @@ helper = { path = "../helper", version = "1.2" }
 
 describe("parseCargoManifest field validation", () => {
   it("reads the singular workspace.exclude field", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
-[dependencies]
-private = { git = "https://user:token@example.test/repo" }
-`),
-    );
-    expect(value.dependencies[0]?.source_detail).toBe(
-      "https://example.test/repo",
-    );
-  });
-
-  it("reads the singular workspace.exclude field", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 [workspace]
 members = ["crates/*"]
 exclude = ["vendor/legacy"]
-`),
-    );
+`);
     expect(value.workspace).toMatchObject({
       members: ["crates/*"],
       excludes: ["vendor/legacy"],
@@ -300,27 +259,20 @@ exclude = ["vendor/legacy"]
   });
 
   it("accepts a workspace that omits members", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [workspace]
-`),
-    );
+`);
     expect(value.workspace.members).toEqual([]);
     expect(value.diagnostics).toEqual([]);
   });
 
   it("reports a present but malformed dependency table", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 dependencies = ["serde"]
 
 [package]
 name = "demo"
-`),
-    );
+`);
     expect(value.dependencies).toEqual([]);
     expect(value.diagnostics).toMatchObject([
       { code: "invalid-dependency-table", source_pointer: "/dependencies" },
@@ -329,15 +281,10 @@ name = "demo"
   });
 
   it("reports a malformed dependency field instead of applying a default", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 serde = { version = "1", optional = "yes", features = 7 }
-`),
-    );
+`);
     expect(value.dependencies[0]).toMatchObject({
       name: "serde",
       optional: false,
@@ -349,15 +296,10 @@ serde = { version = "1", optional = "yes", features = 7 }
   });
 
   it("records inherited package settings instead of dropping them", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version.workspace = true
+    const value = readDemo(`version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-`),
-    );
+`);
     expect(value.packages[0]).toMatchObject({
       version: "inherited",
       edition: "inherited",
@@ -366,15 +308,10 @@ rust-version.workspace = true
   });
 
   it("reads the pre-2024 dev_dependencies spelling", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dev_dependencies]
 criterion = "0.5"
-`),
-    );
+`);
     expect(value.dependencies[0]).toMatchObject({
       name: "criterion",
       source_pointer: "/dev_dependencies/criterion",
@@ -383,109 +320,96 @@ criterion = "0.5"
 });
 
 describe("parseCargoManifest retained-fact allowance", () => {
-  it("charges retained array contents against the fact allowance", () => {
-    const members = Array.from({ length: 170 }, () => "x".repeat(100_000));
-    const result = parse(`
-[workspace]
-members = [${members.map((m) => `"${m}"`).join(", ")}]
-`);
-    expect(retainedFactsRefusal(result)).toBeUndefined();
-  });
-
-  it("charges a dependency's inline features, not just its key", () => {
-    const features = Array.from({ length: 180 }, () => "x".repeat(100_000));
-    const result = parse(`
-[package]
-name = "demo"
-
-[dependencies]
-helper = { version = "1", features = [${features
-      .map((f) => `"${f}"`)
-      .join(", ")}] }
-`);
-    expect(retainedFactsRefusal(result)).toBeUndefined();
+  it.each([
+    ["workspace members", { workspace: { members: [LONG, LONG] } }],
+    [
+      "workspace exclusions",
+      { workspace: { members: ["crates/*"], exclude: [LONG, LONG] } },
+    ],
+    [
+      "a dependency's inline features",
+      {
+        package: { name: "demo" },
+        dependencies: { helper: { version: "1", features: [LONG, LONG] } },
+      },
+    ],
+    [
+      "a dependency alias and its source pointer",
+      {
+        package: { name: "demo" },
+        dependencies: {
+          ["a".repeat(FACT_BYTES / 3)]: { package: "real", version: "1" },
+        },
+      },
+    ],
+    [
+      "each repetition of a target selector",
+      {
+        package: { name: "demo" },
+        target: {
+          ["x".repeat(FACT_BYTES / 6)]: { dependencies: { a: "1", b: "1" } },
+        },
+      },
+    ],
+    [
+      "a feature name and its source pointer",
+      {
+        package: { name: "demo" },
+        features: { ["f".repeat(FACT_BYTES / 3)]: [] },
+      },
+    ],
+  ])("charges %s", (_name, document) => {
+    expectFactRefusal(document, FACT_BYTES);
   });
 
   it("charges an emitted feature list once, not the discarded declaration too", () => {
-    const features = Array.from({ length: 90 }, () => "x".repeat(100_000));
-    const result = parse(`
-[package]
-name = "demo"
-
-[dependencies]
-helper = { version = "1", features = [${features
-      .map((f) => `"${f}"`)
-      .join(", ")}] }
-`);
-    expect(result.ok).toBe(true);
-  });
-
-  it("charges an emitted dependency alias and its source pointer", () => {
-    const alias = "a".repeat(9_000_000);
-    const result = parseCargoManifest(
-      {
-        package: { name: "demo" },
-        dependencies: { [alias]: { package: "real", version: "1" } },
-      },
-      artifact,
-    );
-    expect(retainedFactsRefusal(result)).toBeUndefined();
-  });
-
-  it("charges repeated target selectors and feature source pointers", () => {
-    const condition = "x".repeat(5_000_000);
-    const target = parseCargoManifest(
-      {
-        package: { name: "demo" },
-        target: { [condition]: { dependencies: { a: "1", b: "1" } } },
-      },
-      artifact,
-    );
-    expect(retainedFactsRefusal(target)).toBeUndefined();
-    const feature = "f".repeat(9_000_000);
-    const features = parseCargoManifest(
-      { package: { name: "demo" }, features: { [feature]: [] } },
-      artifact,
-    );
-    expect(retainedFactsRefusal(features)).toBeUndefined();
+    const features = ["x".repeat(FACT_BYTES * 0.3)];
+    expect(
+      parseCargoManifest(
+        {
+          package: { name: "demo" },
+          dependencies: { helper: { version: "1", features } },
+        },
+        artifact,
+        FACT_BYTES,
+      ).ok,
+    ).toBe(true);
   });
 
   it("charges only the emitted diagnostic for an unclassified dependency", () => {
-    const name = "d".repeat(6_000_000);
-    const result = parseCargoManifest(
-      {
-        package: { name: "demo" },
-        dependencies: { [name]: { unused: "ignored" } },
-      },
-      artifact,
+    const name = "d".repeat(FACT_BYTES / 6);
+    const value = expectResultValue(
+      parseCargoManifest(
+        {
+          package: { name: "demo" },
+          dependencies: { [name]: { unused: "ignored" } },
+        },
+        artifact,
+        FACT_BYTES,
+      ),
     );
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value.dependencies).toEqual([]);
+    expect(value.dependencies).toEqual([]);
   });
 
-  it("charges workspace exclusions as well as members", () => {
-    const excluded = Array.from({ length: 180 }, () => "y".repeat(100_000));
-    const result = parse(`
-[workspace]
-members = ["crates/*"]
-exclude = [${excluded.map((e) => `"${e}"`).join(", ")}]
-`);
-    expect(retainedFactsRefusal(result)).toBeUndefined();
+  it("applies the default 32 MiB allowance and a raised one", () => {
+    const document = { workspace: { members: ["x".repeat(17_000_000)] } };
+    expectFactRefusal(document);
+    const accepted = expectResultValue(
+      parseCargoManifest(document, artifact, 36 * 1024 * 1024),
+    );
+    expect(accepted.workspace.members).toEqual(document.workspace.members);
   });
+});
 
-  it("rejects a document that is neither a package nor a workspace", () => {
-    expect(parse(`[profile.release]\nlto = true\n`).ok).toBe(false);
-  });
-
+describe("parseCargoManifest root refusals", () => {
   it("rejects a root value that is not a table", () => {
     expect(parseCargoManifest("not a table", artifact).ok).toBe(false);
   });
 
   it("names the document's path and a malformed target, not a request error", () => {
-    const result = parse(`[profile.release]\nlto = true\n`);
-    if (result.ok) throw new Error("Expected a refusal");
-    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
-    expect(result.error).toMatchObject({
+    const error = expectResultError(parse(`[profile.release]\nlto = true\n`));
+    expect(error).toBeInstanceOf(AnalysisTargetFailureError);
+    expect(error).toMatchObject({
       operation: "inspect_cargo_manifest",
       path: artifact.path,
       failure: {
@@ -502,13 +426,11 @@ describe("Cargo's legacy project table", () => {
   it.each(["", 'edition = "2015"', 'edition = "2018"', 'edition = "2021"'])(
     "keeps the original package pointer with %s",
     (setting) => {
-      const value = required(
-        parse(`[project]
+      const value = read(`[project]
 name = "legacy-demo"
 version = "1.0.0"
 ${setting}
-`),
-      );
+`);
       expect(value.packages).toMatchObject([
         { name: "legacy-demo", version: "1.0.0", source_pointer: "/project" },
       ]);
@@ -534,13 +456,11 @@ edition = "2024"
   });
 
   it("keeps unresolved edition support and field diagnostics at the declared path", () => {
-    const value = required(
-      parse(`[project]
+    const value = read(`[project]
 name = "legacy-demo"
 edition.workspace = true
 version = 1
-`),
-    );
+`);
     expect(value.source_coverage.status).toBe("partial");
     expect(value.packages[0]).toMatchObject({
       edition: "inherited",
@@ -552,13 +472,11 @@ version = 1
   });
 
   it("uses [package] when both spellings are present", () => {
-    const value = required(
-      parse(`[project]
+    const value = read(`[project]
 name = "ignored"
 [package]
 name = "chosen"
-`),
-    );
+`);
     expect(value.packages).toMatchObject([
       { name: "chosen", source_pointer: "/package" },
     ]);
@@ -567,23 +485,13 @@ name = "chosen"
 
 describe("parseCargoManifest source fidelity", () => {
   it("keeps the alternate registry a declaration names beside its path", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 helper = { path = "../helper", version = "1.2", registry = "internal" }
 from_git = { git = "https://example.test/tool", registry = "mirror" }
 from_registry = { version = "2", registry = "internal" }
-`),
-    );
-    const byPointer = new Map(
-      value.dependencies.map((dependency) => [
-        dependency.source_pointer,
-        dependency,
-      ]),
-    );
+`);
+    const byPointer = keyedByPointer(value);
     expect(byPointer.get("/dependencies/helper")).toMatchObject({
       source: "path",
       source_detail: "../helper",
@@ -600,11 +508,7 @@ from_registry = { version = "2", registry = "internal" }
   });
 
   it("keeps the registry index that cargo package writes in place of a registry name", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = "0.1.0"
+    const value = readDemo(`version = "0.1.0"
 edition = "2021"
 build = false
 autolib = false
@@ -628,8 +532,7 @@ registry-index = "https://example.test/index"
 
 [dependencies.public]
 version = "4"
-`),
-    );
+`);
     expect(
       value.dependencies.map(({ name, source, source_detail, registry }) => ({
         name,
@@ -683,15 +586,10 @@ version = "4"
   ])(
     "diagnoses a registry source Cargo refuses: %s",
     (fields, registry, message) => {
-      const value = required(
-        parse(`
-[package]
-name = "demo"
-
+      const value = readDemo(`
 [dependencies]
 helper = { version = "1", ${fields} }
-`),
-      );
+`);
       expect(value.dependencies).toMatchObject([
         { name: "helper", source: "registry", registry },
       ]);
@@ -707,15 +605,10 @@ helper = { version = "1", ${fields} }
   );
 
   it("accepts both registry keys beside workspace = true, as Cargo does", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 helper = { workspace = true, registry = "internal", registry-index = "https://example.test/index" }
-`),
-    );
+`);
     expect(value.dependencies).toMatchObject([
       { name: "helper", source: "workspace", registry: "internal" },
     ]);
@@ -723,8 +616,7 @@ helper = { workspace = true, registry = "internal", registry-index = "https://ex
   });
 
   it("leaves an inherited default-features unstated instead of enabled", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 [workspace]
 members = ["crates/*"]
 
@@ -737,14 +629,8 @@ name = "demo"
 [dependencies]
 inherited = { workspace = true }
 explicit = { workspace = true, default-features = true }
-`),
-    );
-    const byPointer = new Map(
-      value.dependencies.map((dependency) => [
-        dependency.source_pointer,
-        dependency,
-      ]),
-    );
+`);
+    const byPointer = keyedByPointer(value);
     expect(byPointer.get("/dependencies/inherited")).toMatchObject({
       source: "workspace",
       default_features: null,
@@ -762,18 +648,13 @@ explicit = { workspace = true, default-features = true }
 
 describe("Cargo default feature spellings", () => {
   it("recognizes legacy default_features without inventing enabled features", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-edition = "2021"
+    const value = readDemo(`edition = "2021"
 [dependencies]
 legacy = { version = "1", default_features = false }
 both = { version = "1", default-features = true, default_features = false }
 invalid = { version = "1", default_features = "no" }
 invalid_modern = { version = "1", default-features = "no" }
-`),
-    );
+`);
     const byName = new Map(
       value.dependencies.map((dependency) => [dependency.name, dependency]),
     );
@@ -792,16 +673,11 @@ invalid_modern = { version = "1", default-features = "no" }
   });
 
   it("reports the unsupported legacy spelling in edition 2024", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-edition = "2024"
+    const value = readDemo(`edition = "2024"
 [dependencies]
 legacy = { version = "1", default_features = false }
 both = { version = "1", default-features = false, default_features = true }
-`),
-    );
+`);
     const byName = new Map(
       value.dependencies.map((dependency) => [dependency.name, dependency]),
     );
@@ -818,16 +694,11 @@ both = { version = "1", default-features = false, default_features = true }
   });
 
   it("keeps legacy support unknown for an inherited package edition", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-edition.workspace = true
+    const value = readDemo(`edition.workspace = true
 [dependencies]
 legacy = { version = "1", default_features = false }
 both = { version = "1", default-features = false, default_features = true }
-`),
-    );
+`);
     const byName = new Map(
       value.dependencies.map((dependency) => [dependency.name, dependency]),
     );
@@ -843,16 +714,11 @@ both = { version = "1", default-features = false, default_features = true }
   });
 
   it("diagnoses a package setting it cannot interpret instead of dropping it", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-version = 42
+    const value = readDemo(`version = 42
 edition = 2024
 [dependencies]
 legacy = { version = "1", default_features = false }
-`),
-    );
+`);
     expect(value.packages[0]).toMatchObject({ version: null, edition: null });
     expect(value.diagnostics).toEqual(
       expect.arrayContaining([
@@ -867,28 +733,18 @@ legacy = { version = "1", default_features = false }
 
 describe("Cargo source paths", () => {
   it("keeps a local path byte for byte instead of redacting it as a URL", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 helper = { path = "//build@cache/helper" }
-`),
-    );
+`);
     expect(value.dependencies[0]?.source_detail).toBe("//build@cache/helper");
   });
 
   it("still redacts credentials from a git source", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 private = { git = "https://user:token@example.test/repo" }
-`),
-    );
+`);
     expect(value.dependencies[0]?.source_detail).toBe(
       "https://example.test/repo",
     );
@@ -897,8 +753,7 @@ private = { git = "https://user:token@example.test/repo" }
 
 describe("parseCargoManifest malformed sections", () => {
   it("keeps valid sibling tables after a malformed dependency table", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 dev-dependencies = ["serde"]
 
 [package]
@@ -906,8 +761,7 @@ name = "demo"
 
 [build-dependencies]
 cc = "1"
-`),
-    );
+`);
     expect(
       [...value.dependencies].sort((a, b) => a.name.localeCompare(b.name)),
     ).toMatchObject([{ name: "cc" }]);
@@ -920,14 +774,12 @@ cc = "1"
   });
 
   it("does not invent feature entries when [features] is not a table", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 features = "malformed"
 
 [package]
 name = "demo"
-`),
-    );
+`);
     expect(value.features).toEqual([]);
     expect(value.diagnostics).toEqual([
       expect.objectContaining({
@@ -938,14 +790,12 @@ name = "demo"
   });
 
   it("does not invent target entries when [target] is not a table", () => {
-    const value = required(
-      parse(`
+    const value = read(`
 target = "malformed"
 
 [package]
 name = "demo"
-`),
-    );
+`);
     expect(value.dependencies).toEqual([]);
     expect(value.diagnostics).toEqual([
       expect.objectContaining({
@@ -956,18 +806,13 @@ name = "demo"
   });
 
   it("does not claim complete coverage when [patch] or [replace] overrides exist", () => {
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
+    const value = readDemo(`
 [dependencies]
 helper = "1"
 
 [patch.crates-io]
 helper = { git = "https://example.test/helper" }
-`),
-    );
+`);
     expect(value.source_coverage.status).toBe("partial");
     expect(value.diagnostics).toEqual([
       expect.objectContaining({
@@ -979,18 +824,10 @@ helper = { git = "https://example.test/helper" }
   });
 
   it("keeps a dependency with a feature list that is too long to spread", () => {
-    const features = Array.from({ length: 200_000 }, (_, i) => `f${i}`);
-    const value = required(
-      parse(`
-[package]
-name = "demo"
-
-[dependencies]
-helper = { version = "1", features = [${features
-        .map((f) => `"${f}"`)
-        .join(", ")}] }
-`),
+    const features = Array.from({ length: 200_000 }, (_, i) => `f${String(i)}`);
+    const value = readDemo(
+      `[dependencies]\nhelper = { version = "1", features = ${JSON.stringify(features)} }\n`,
     );
-    expect(value.dependencies[0]?.features).toHaveLength(200_000);
+    expect(value.dependencies[0]?.features).toEqual(features);
   });
 });
