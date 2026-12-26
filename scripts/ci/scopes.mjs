@@ -839,6 +839,7 @@ const PATH_SCOPES = {
     "src/resources/readStableArtifact*.ts",
     "src/domain/analysisError*.ts",
     "scripts/verify-recorded-crash.mjs",
+    "scripts/lib/verify-package-core.mjs",
     "scripts/verify/recorded-crash/**",
     OWNERSHIP_PS_TRACE,
     "scripts/lib/recorded-core-fixtures.py",
