@@ -139,10 +139,23 @@ export const parseOutputFilter = (
     : ok(selections);
 };
 
-const hasRootKey = (value: unknown, key: string): boolean =>
-  Array.isArray(value)
-    ? value.some((item) => hasRootKey(item, key))
-    : typeof value === "object" && value !== null && Object.hasOwn(value, key);
+const hasRootKey = (value: unknown, key: string): boolean => {
+  if (!Array.isArray(value))
+    return isRecord(value) && Object.hasOwn(value, key);
+  const pending: Iterator<unknown>[] = [value.values()];
+  const seen = new Set<unknown[]>([value]);
+  while (pending.length > 0) {
+    const next = pending.at(-1)!.next();
+    if (next.done) pending.pop();
+    else if (Array.isArray(next.value)) {
+      if (seen.has(next.value)) continue;
+      seen.add(next.value);
+      pending.push(next.value.values());
+    } else if (isRecord(next.value) && Object.hasOwn(next.value, key))
+      return true;
+  }
+  return false;
+};
 
 export const resolveOutputFilter = (
   value: unknown,
@@ -160,6 +173,52 @@ export const resolveOutputFilter = (
 
 type FilterProjection = Result<unknown, string>;
 
+interface RowFrame {
+  source: unknown[];
+  index: number;
+  result?: unknown[];
+}
+
+export const mapArrayRows = (
+  source: unknown[],
+  project: (item: unknown) => FilterProjection,
+  mode: "preserve" | "compact" = "preserve",
+): FilterProjection => {
+  const ancestors = new Set([source]);
+  const frames: RowFrame[] = [{ source, index: 0 }];
+  const store = (frame: RowFrame, value: unknown) => {
+    if (mode === "compact") {
+      if (value !== undefined) (frame.result ??= []).push(value);
+    } else if (value !== frame.source[frame.index]) {
+      frame.result ??= frame.source.slice();
+      frame.result[frame.index] = value;
+    }
+    frame.index++;
+  };
+  while (true) {
+    const frame = frames.at(-1)!;
+    if (frame.index === frame.source.length) {
+      const result =
+        frame.result ?? (mode === "compact" ? undefined : frame.source);
+      frames.pop();
+      if (frames.length === 0) return ok(result);
+      ancestors.delete(frame.source);
+      store(frames.at(-1)!, result);
+      continue;
+    }
+    const item: unknown = frame.source[frame.index];
+    if (Array.isArray(item)) {
+      if (ancestors.has(item)) return err("Cannot filter a circular array.");
+      ancestors.add(item);
+      frames.push({ source: item, index: 0 });
+      continue;
+    }
+    const projected = project(item);
+    if (!projected.ok) return projected;
+    store(frame, projected.value);
+  }
+};
+
 export const applyCliOutputFilter = (
   value: unknown,
   paths: readonly OutputFilterPath[],
@@ -167,14 +226,16 @@ export const applyCliOutputFilter = (
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
     if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
-      return projectArraySlices(value, paths, "row");
-    const selected: unknown[] = [];
-    for (const item of value) {
-      const projection = applyCliOutputFilter(item, paths);
-      if (!projection.ok) return projection;
-      selected.push(projection.value);
-    }
-    return ok(selected);
+      return projectArraySlices(
+        value,
+        paths,
+        new Set(
+          paths.filter(([first]) => first !== undefined && "key" in first),
+        ),
+      );
+    return mapArrayRows(value, (item) =>
+      projectObjectPaths(item, paths, "root"),
+    );
   }
   return projectObjectPaths(value, paths, "root");
 };
@@ -240,7 +301,7 @@ const projectChildPaths = (
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
     paths.some((path) => path[0] !== undefined && !("key" in path[0]))
-    ? projectArraySlices(value, paths, "index")
+    ? projectArraySlices(value, paths)
     : projectObjectPaths(value, paths, "nested");
 };
 
@@ -260,13 +321,9 @@ const selectImplicitRows = (
   let runStart = 0;
   for (let index = 0; index < source.length; index++) {
     const item = source[index];
-    if (isRecord(item) && Object.hasOwn(item, key)) continue;
+    if (hasRootKey(item, key)) continue;
     if (runStart < index) select(runStart, index, path);
     runStart = index + 1;
-    if (Array.isArray(item))
-      selectImplicitRows(item, key, path, (start, end, tail) =>
-        select(index, index + 1, [{ start, end }, ...tail]),
-      );
   }
   if (runStart < source.length) select(runStart, source.length, path);
 };
@@ -274,7 +331,7 @@ const selectImplicitRows = (
 const projectArraySlices = (
   source: readonly unknown[],
   paths: readonly OutputFilterPath[],
-  keyMode: "row" | "index",
+  rowPaths?: ReadonlySet<OutputFilterPath>,
 ): FilterProjection => {
   const intervals: FilterInterval[] = [];
   const select = (start: number, end: number, tail: OutputFilterPath): void => {
@@ -285,7 +342,7 @@ const projectArraySlices = (
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
     if ("key" in segment) {
-      if (keyMode === "row") {
+      if (rowPaths?.has(path)) {
         selectImplicitRows(source, segment.key, path, select);
         continue;
       }
@@ -317,12 +374,36 @@ const projectArraySlices = (
     );
   }
   intervals.sort((left, right) => left.start - right.start);
-  return projectIntervals(source, intervals);
+  return projectIntervals(source, intervals, rowPaths);
+};
+
+const projectMixedRows = (
+  source: unknown[],
+  paths: readonly OutputFilterPath[],
+  rowPaths: ReadonlySet<OutputFilterPath>,
+): FilterProjection => {
+  if (paths.some((path) => !rowPaths.has(path)))
+    return projectArraySlices(source, paths, rowPaths);
+  return mapArrayRows(
+    source,
+    (row) => {
+      if (!isRecord(row)) return ok(undefined);
+      const matches = paths.some(
+        ([first]) =>
+          first !== undefined &&
+          "key" in first &&
+          Object.hasOwn(row, first.key),
+      );
+      return matches ? projectObjectPaths(row, paths, "nested") : ok(undefined);
+    },
+    "compact",
+  );
 };
 
 const projectIntervals = (
   source: readonly unknown[],
   intervals: readonly FilterInterval[],
+  rowPaths?: ReadonlySet<OutputFilterPath>,
 ): FilterProjection => {
   const result: unknown[] = [];
   let active: FilterInterval[] = [];
@@ -348,7 +429,12 @@ const projectIntervals = (
         result.push(item === undefined ? null : item);
         continue;
       }
-      const projection = projectChildPaths(item, siblings);
+      const projection =
+        Array.isArray(item) &&
+        rowPaths &&
+        siblings.some((path) => rowPaths.has(path))
+          ? projectMixedRows(item, siblings, rowPaths)
+          : projectChildPaths(item, siblings);
       if (!projection.ok) return projection;
       result.push(projection.value ?? {});
     }
