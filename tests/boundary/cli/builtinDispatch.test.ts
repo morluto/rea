@@ -45,6 +45,7 @@ it.for([["setup", "--yes"], ["update"]])(
 
 cliTest.for([
   ["evidence-export", "toon|json|yaml|md"],
+  ["evidence-report", "toon|json|yaml|md"],
   ["update", "toon|json|yaml|md|csv|tsv"],
   ["config", "toon|json|yaml|md|jsonl|csv|tsv"],
   ["setup", "toon|json|yaml|md|jsonl|csv|tsv"],

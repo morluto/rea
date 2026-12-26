@@ -258,6 +258,36 @@ cliTest(
 );
 
 cliTest(
+  "rejects JSON Lines before replacing a Markdown report",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-evidence-report-format-");
+    await writeFile(
+      join(root, "bundle.json"),
+      JSON.stringify(revisionBundle()),
+    );
+    await writeFile(join(root, "report.md"), "previous report");
+    const result = await cli.run({
+      arguments: [
+        "evidence-report",
+        "bundle.json",
+        "report.md",
+        "--overwrite",
+        "--format=jsonl",
+      ],
+      cwd: root,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      type: "error",
+      result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+    });
+    expect(await readFile(join(root, "report.md"), "utf8")).toBe(
+      "previous report",
+    );
+  },
+);
+
+cliTest(
   "refuses to write a report over its own source bundle",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-evidence-report-source-");

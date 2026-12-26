@@ -1424,9 +1424,10 @@ use YAML or JSONL when selected and JSON otherwise.
 missing format value reports `MISSING_OUTPUT_VALUE`.
 
 Use `--format json` for a complete report from `mcp add`, `config --set`,
-`config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
-before making changes because their reports have no JSON Lines collection.
-Configuration writes and Evidence exports also reject CSV and TSV. Their
+`config --unset`, `evidence-export`, `evidence-report`, `setup --yes` or
+`update`. These commands reject JSON Lines before making changes because
+their reports have no JSON Lines collection. Configuration writes,
+`evidence-export` and `evidence-report` also reject CSV and TSV. Their
 reports contain setting names or summary counts, with no rows of named fields.
 
 For TOON and Markdown, token limits and offsets must be nonnegative safe

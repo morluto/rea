@@ -146,6 +146,7 @@ export const registerEvidenceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.evidenceReport, {
     description:
       "Write a Markdown report of an Evidence bundle for people to read: targets, findings by confidence, open questions and record summaries",
+    reportFormats: CLI_SINGLE_REPORT_FORMATS,
     args: z.object({
       source: localPathStringSchema.describe(
         "Existing evidence bundle JSON path",
