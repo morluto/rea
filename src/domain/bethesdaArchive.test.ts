@@ -192,6 +192,15 @@ describe("BSA layout", () => {
     expect(layout.entries[0]?.unavailable).toContain("past the end");
   });
 
+  it("reports an empty member placed past the end of the file", async () => {
+    const bytes = bsaFixture([{ path: "x\\a.txt", content: Buffer.alloc(0) }]);
+    const record = bytes.indexOf("a.txt\0") - 16;
+    bytes.writeUInt32LE(bytes.length + 1, record + 12);
+    const layout = await parse(bytes);
+    expect(layout.entries[0]?.offset).toBe(bytes.length + 1);
+    expect(layout.entries[0]?.unavailable).toContain("past the end");
+  });
+
   it("lists unsafe and repeated names by index", async () => {
     const layout = await parse(
       bsaFixture([

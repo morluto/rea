@@ -187,7 +187,7 @@ const readBsaData = async (
   });
   const available = Math.max(0, archive.fileSize - span.offset);
   const cut =
-    span.size > available
+    span.offset > archive.fileSize || span.size > available
       ? "its stored bytes extend past the end of the archive"
       : undefined;
   if (!embeddedNames && sizeFieldBytes === 0)
