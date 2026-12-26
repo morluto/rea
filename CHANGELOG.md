@@ -2391,6 +2391,8 @@
 
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
+- Preserve checks and guards for literal slash keys in JSON desktop task drafts. [#10621](https://github.com/morluto/rea/pull/10621). Thanks @wunianze666-netizen.
+
 - Retry MinGW downloads against the canonical Ubuntu archive after a timeout on the Azure mirror.
 
 - Validate, decode, and sum Intel HEX and Motorola S-record bytes in one pass while preserving malformed-record diagnostics.

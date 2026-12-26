@@ -13,6 +13,21 @@ export const insideSteps = (key: string): readonly string[] | undefined => {
     : undefined;
 };
 
+export const conditionReadsField = (
+  condition: Condition,
+  tokens: readonly string[],
+): boolean => {
+  if (condition.prefix === "@") return false;
+  if (condition.prefix === "")
+    return tokens.length === 1 && tokens[0] === condition.key;
+  const steps = insideSteps(condition.key);
+  return (
+    steps !== undefined &&
+    steps.length === tokens.length &&
+    steps.every((step, index) => step === tokens[index])
+  );
+};
+
 export const spellCondition = ({ prefix, key, value }: Condition) =>
   `[${prefix}${key}=${value}]`;
 
