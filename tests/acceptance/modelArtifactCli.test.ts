@@ -29,6 +29,8 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   SAMPLE_TENSORS,
   legacyCheckpointFixture,
+  op,
+  pickle,
   python2StateDictPickle,
   stateDictPickle,
   storedZip,
@@ -1545,6 +1547,67 @@ cliTest(
       },
     });
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
+  },
+);
+
+cliTest(
+  "keeps distinct PyTorch members from replacing each other after path normalization",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-pytorch-paths-");
+    const path = join(root, "checkpoint.pt");
+    const checkpoint = [
+      "archive/data.pkl",
+      pickle(op.proto(2), op.emptyDict, op.stop),
+    ] as const;
+    for (const [name, first, second] of [
+      ["byteorder", "little", "big"],
+      ["data/0", "0", "01"],
+    ] as const) {
+      const original = `archive/${name}`;
+      const alias = `archive/./${name}`;
+      await writeFile(
+        path,
+        storedZip([checkpoint, [alias, Buffer.from(second)]]),
+      );
+      const control = await cli.run({
+        arguments: completeModelArguments(path),
+      });
+      expect(control.exitCode).toBe(0);
+      const report = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
+        control.json,
+      ).normalized_result;
+      expect(report).toMatchObject({
+        format: "pytorch-zip",
+        pytorch: {
+          records: expect.arrayContaining([
+            expect.objectContaining({ name: original, bytes: second.length }),
+          ]),
+        },
+        ...(name === "byteorder" ? { byte_order: "big" } : {}),
+      });
+
+      await writeFile(
+        path,
+        storedZip([
+          checkpoint,
+          [original, Buffer.from(first)],
+          [alias, Buffer.from(second)],
+        ]),
+      );
+      const duplicate = await cli.run({
+        arguments: completeModelArguments(path),
+      });
+      expect.soft(duplicate.exitCode, original).toBe(1);
+      expect.soft(duplicate.json, original).toMatchObject({
+        ...MALFORMED_MODEL,
+        details: {
+          ...MALFORMED_MODEL.details,
+          failure_kind: "malformed",
+          field: original,
+        },
+      });
+      expect.soft(JSON.stringify(duplicate.json), original).toContain(alias);
+    }
   },
 );
 

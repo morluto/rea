@@ -580,6 +580,20 @@ export const readPytorchZip = async (
   }
 };
 
+const addUniqueModelMember = (
+  entries: Map<string, ArtifactEntry>,
+  key: string,
+  entry: ArtifactEntry,
+): void => {
+  const previous = entries.get(key);
+  if (previous !== undefined)
+    rejectModel(
+      `PyTorch archive records ${JSON.stringify(previous.sourcePath ?? previous.path)} and ${JSON.stringify(entry.sourcePath ?? entry.path)} share the logical path ${JSON.stringify(entry.path)}`,
+      { field: entry.path },
+    );
+  entries.set(key, entry);
+};
+
 const readPytorchArchive = async (
   reader: ZipArtifactReader,
   source: StableRegularFileDescriptor,
@@ -617,6 +631,7 @@ const readPytorchArchive = async (
   ) =>
     records.push({ name: entry.path, role, bytes: entry.declaredSize, value });
   const storageEntries = new Map<string, ArtifactEntry>();
+  const scalarEntries = new Map<string, ArtifactEntry>();
   const values = new Map<RecordRole, string | null>();
   let bytesRead = 0;
   for (const entry of files) {
@@ -625,11 +640,16 @@ const readPytorchArchive = async (
       : undefined;
     const role = relative === undefined ? "other" : recordRole(relative);
     if (role === "storage") {
-      storageEntries.set(relative!.slice("data/".length), entry);
+      addUniqueModelMember(
+        storageEntries,
+        relative!.slice("data/".length),
+        entry,
+      );
       continue;
     }
     let value: string | null = null;
     if (role !== "data-pickle" && role !== "other") {
+      addUniqueModelMember(scalarEntries, entry.path, entry);
       if ((entry.declaredSize ?? Infinity) <= RECORD_TEXT_BYTES) {
         const bytes = await readMember(
           reader,
