@@ -3421,6 +3421,8 @@
 
 - Accept spaces or tabs between CLI output selectors while preserving exact field names with leading whitespace. [#20489](https://github.com/morluto/rea/issues/20489).
 
+- Recognize Termux for Linux process-ownership checks while preserving its PATH-based executable selection. [#18577](https://github.com/morluto/rea/pull/18577). Thanks @sx4im and @opassoca.
+
 - Report the actual shape of a refused JSON Lines output selection that crosses an array. [#20625](https://github.com/morluto/rea/pull/20625). Thanks @2SinceJuly.
 
 - Preserve matching dSYM symbols when Ghidra stages a universal Mach-O slice, including big-endian companion headers and larger FAT tables. [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992.
