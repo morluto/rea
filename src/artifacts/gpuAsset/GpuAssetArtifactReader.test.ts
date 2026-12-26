@@ -210,6 +210,7 @@ describe("DDS headers", () => {
     [115, 2],
     [191, 2],
     [60, 1],
+    [62, 1],
     [65, 1],
   ] as const)(
     "checks the payload extent of DXGI format %i at %i bytes per texel",
@@ -388,14 +389,18 @@ describe("DDS headers", () => {
     );
   });
 
-  it.each([100, 114])(
-    "does not derive a payload size for DXGI format %i",
-    async (dxgiFormat) => {
-      const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));
-      expect(result.metadata).toMatchObject({
+  it.each([
+    [100, 17, "consistent"],
+    [114, 17, "consistent"],
+    [103, 0, "truncated"],
+  ] as const)(
+    "does not derive a payload size for DXGI format %i with %i payload bytes",
+    async (dxgiFormat, payloadBytes, extent) => {
+      const bytes = ddsDx10Fixture(dxgiFormat, payloadBytes);
+      expect((await read("dds", bytes)).metadata).toMatchObject({
         expected_payload_bytes: null,
-        payload_bytes: 17,
-        extent_check: "consistent",
+        payload_bytes: payloadBytes,
+        extent_check: extent,
       });
     },
   );
