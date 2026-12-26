@@ -110,6 +110,7 @@ async function verifyMcp(
     hostEnvironment: environment,
     expectedCommand: null,
     sweepTokenOwnedProcesses: true,
+    gracefulInputCloseMs: 180000,
   });
   const stderr = () => transport.diagnostics()?.stderr ?? "";
   const client = completeEvidenceClient(

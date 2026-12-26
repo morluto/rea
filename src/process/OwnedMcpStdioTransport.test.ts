@@ -304,3 +304,45 @@ it("rejects sends when the owned child exited before transport adoption", async 
     await owned.close();
   }
 });
+
+it("keeps the final diagnostic marker when tail retention exceeds the budget", async () => {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const stdin = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdout,
+    stderr,
+    stdin,
+    pid: 99999,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    killed: false,
+    kill: () => true,
+  });
+  const owned = new OwnedMcpStdioTransport(
+    { command: "/fixture/server", arguments: [] },
+    {
+      provider: "fixture",
+      label: "Fixture MCP",
+      maxFrameBytes: 4096,
+      maxDiagnosticBytes: 32,
+      diagnosticRetention: "tail",
+    },
+    async () => ({
+      process: child as never,
+      ownership: { runId: "run-1", leaderPid: 99999, processGroupId: 99999 },
+      cleanup: async () => ({ cleaned: true, signaled: false }),
+    }),
+  );
+  await owned.start();
+  stderr.push(`${"x".repeat(128)}\n{"status":"error"}\n`);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(owned.diagnostics()?.stderr).toContain('{"status":"error"}');
+  expect(owned.diagnostics()?.stderr).not.toContain("x".repeat(64));
+  child.exitCode = 0;
+  child.emit("exit", 0, null);
+  stdout.end();
+  stderr.end();
+  child.emit("close", 0, null);
+  await owned.close();
+});
