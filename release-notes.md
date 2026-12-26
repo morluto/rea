@@ -5111,6 +5111,7 @@
 * **browser:** share the fake Electron capture setup ([#24574](https://github.com/morluto/rea/issues/24574)) ([57e88b0](https://github.com/morluto/rea/commit/57e88b096db4dbfd243aa884649ee9fb7dc22560))
 * **browser:** share the fake Electron page ([#24852](https://github.com/morluto/rea/issues/24852)) ([9b0167a](https://github.com/morluto/rea/commit/9b0167a742a4d87c83da7efe68cda442a12277e9))
 * **browser:** share web-bundle worker failure setup ([#24143](https://github.com/morluto/rea/issues/24143)) ([3516bec](https://github.com/morluto/rea/commit/3516becbd69e0c9594f791528ab3fbb20d67918f))
+* **browser:** share WebMCP frame discovery setup ([#24922](https://github.com/morluto/rea/issues/24922)) ([94ce3ac](https://github.com/morluto/rea/commit/94ce3acd23b15188a36e995912ba3572b95d6564))
 * **browser:** synchronize source map admission with the first fetch ([#19354](https://github.com/morluto/rea/issues/19354)) ([e5776f4](https://github.com/morluto/rea/commit/e5776f4173bf92c803301feac679ccc2ce1a8b9e))
 * **bundle:** compare relative and absolute path evidence across adapters ([#20733](https://github.com/morluto/rea/issues/20733)) ([e51aa7b](https://github.com/morluto/rea/commit/e51aa7b6e6d6a6b2b1a8a174a5d3134067ddc5e6))
 * **capabilities:** derive the native session tool list from its contract groups ([#10608](https://github.com/morluto/rea/issues/10608)) ([aa975f2](https://github.com/morluto/rea/commit/aa975f2a5a547ebbacefdf0452402834dd66852e))
