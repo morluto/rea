@@ -317,6 +317,23 @@ export const inspectAnalysisViewValidated = (
 ): Result<Evidence, AnalysisError> =>
   projectReadyAnalysisView(input, lookup, viewBudgetBytes(agentBudgetSeed));
 
+export const inspectAnalysisViewValidatedInterruptibly = (
+  input: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  {
+    agentBudgetSeed,
+    signal,
+  }: Pick<AnalysisViewReadOptions, "agentBudgetSeed" | "signal">,
+): Promise<Result<Evidence, AnalysisError>> =>
+  projectInterruptibleAnalysisView(
+    input,
+    lookup,
+    viewBudgetBytes(agentBudgetSeed),
+    {
+      signal,
+    },
+  );
+
 const projectReadyAnalysisView = (
   input: ReadyAnalysisViewInput,
   lookup: EvidenceLookup | undefined,
