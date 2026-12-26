@@ -1980,6 +1980,94 @@ it("marks version tables unreadable and coverage partial when DT_VERNEEDNUM or D
   expect(sectionBacked.coverage.status).toBe("complete");
 });
 
+const keepOnlyDebugSections = (
+  original: Buffer,
+  bits: 32 | 64,
+): { readonly bytes: Buffer; readonly dynamicBytes: number } => {
+  const bytes = Buffer.from(original);
+  const wide = bits === 64;
+  const word = (at: number): number =>
+    wide ? Number(bytes.readBigUInt64LE(at)) : bytes.readUInt32LE(at);
+  const programs = word(wide ? 32 : 28);
+  const programWidth = bytes.readUInt16LE(wide ? 54 : 42);
+  const programCount = bytes.readUInt16LE(wide ? 56 : 44);
+  const sections = word(wide ? 40 : 32);
+  const sectionWidth = bytes.readUInt16LE(wide ? 58 : 46);
+  const sectionCount = bytes.readUInt16LE(wide ? 60 : 48);
+  let dynamicBytes = 0;
+  for (let index = 0; index < programCount; index += 1) {
+    const at = programs + index * programWidth;
+    const fileSize = at + (wide ? 32 : 16);
+    if (bytes.readUInt32LE(at) === 2) dynamicBytes = word(fileSize);
+    bytes.fill(0, fileSize, fileSize + (wide ? 8 : 4));
+  }
+  for (let index = 1; index < sectionCount; index += 1) {
+    const at = sections + index * sectionWidth;
+    if ((word(at + 8) & 2) !== 0) bytes.writeUInt32LE(8, at + 4);
+  }
+  return { bytes, dynamicBytes };
+};
+
+it.each([32, 64] as const)(
+  "reports ELF%i version tables as unreadable when a separate debug file keeps no dynamic bytes",
+  async (bits) => {
+    const original = elfDependencyFixture({ bits, interpreter: null });
+    const control = await parse(original);
+    expect(control.version_requirements.status).toBe("present");
+    expect(control.version_definitions.status).toBe("present");
+
+    const { bytes, dynamicBytes } = keepOnlyDebugSections(original, bits);
+    const report = await parse(bytes);
+    expect(report.version_requirements).toEqual({
+      status: "unreadable",
+      location: null,
+      files: [],
+    });
+    expect(report.version_definitions).toEqual({
+      status: "unreadable",
+      location: null,
+      names: [],
+    });
+    expect(report.coverage.status).toBe("partial");
+    expect(report.issues).toEqual([
+      {
+        code: "table_unavailable",
+        location: `0x${report.dynamic.location!.offset.toString(16)}`,
+        message: `PT_DYNAMIC declares ${String(dynamicBytes)} bytes in memory but none in this file, as in a separate debug file. Inspect the original binary for its dependencies`,
+      },
+      expect.objectContaining({
+        code: "table_unavailable",
+        message: expect.stringContaining("Dynamic symbol count"),
+      }),
+    ]);
+  },
+);
+
+it("reports version tables as unreadable when the dynamic table ends before DT_NULL", async () => {
+  const options = {
+    stripped: true,
+    verneed: [],
+    verdef: [],
+    imports: [{ name: "abort", version: 1 }],
+  };
+  const complete = await parse(elfDependencyFixture(options));
+  expect(complete.version_requirements.status).toBe("absent");
+  expect(complete.version_definitions.status).toBe("absent");
+
+  const cut = await parse(
+    elfDependencyFixture({ ...options, dynamicTailBytes: -16 }),
+  );
+  expect(cut.needed).toEqual(complete.needed);
+  expect(cut.version_requirements.status).toBe("unreadable");
+  expect(cut.version_definitions.status).toBe("unreadable");
+  expect(cut.issues).toEqual([
+    expect.objectContaining({
+      code: "malformed_entry",
+      message: "Dynamic segment is not terminated by DT_NULL",
+    }),
+  ]);
+});
+
 it("marks coverage partial when a hash table declares dynamic symbols without DT_SYMTAB or SHT_DYNSYM", async () => {
   for (const options of [
     { stripped: true, omitSymtabTag: true },

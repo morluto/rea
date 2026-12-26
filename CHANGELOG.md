@@ -5,6 +5,8 @@
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
 
+- Report the GNU version tables of an ELF separate debug file as `unreadable` instead of `absent` in `inspect_elf_dependencies`, and say that the file keeps no dynamic table and the original binary has the dependencies. A dynamic table that ends before `DT_NULL` no longer makes undeclared version tables `absent` either. Thanks @ScriptKittenss.
+
 - Reuse completed size checks when linking and reading the same immutable MCP Evidence. Each read still checks the session and its current response limits. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
