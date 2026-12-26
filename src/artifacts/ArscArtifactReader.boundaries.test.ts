@@ -285,6 +285,46 @@ describe("arsc malformed extents", () => {
       expect(xml).not.toContain('config="default"');
     });
   });
+
+  it("decodes layout direction, screenlong, notnight, input flags, round and color mode qualifiers", async () => {
+    const bytes = buildArsc({
+      types: [
+        {
+          name: "string",
+          config: { size: 52 },
+          entries: [{ name: "k", typed: [0x10, 1] }],
+        },
+      ],
+    });
+    const type = bytes.indexOf(Buffer.from([0x01, 0x02, 0x48, 0x00]));
+    expect(type).toBeGreaterThan(0);
+    bytes.writeUInt8(3, type + 20 + 13);
+    bytes.writeUInt8(2, type + 20 + 16);
+    bytes.writeUInt8(2, type + 20 + 17);
+    bytes.writeUInt8(0x09, type + 20 + 18);
+    bytes.writeUInt8(0xa2, type + 20 + 28);
+    bytes.writeUInt8(0x13, type + 20 + 29);
+    Buffer.from("Latn", "ascii").copy(bytes, type + 20 + 36);
+    bytes.writeUInt8(0x02, type + 20 + 48);
+    bytes.writeUInt8(0x0a, type + 20 + 49);
+    await withReader(bytes, async (reader) => {
+      const xml = await xmlOf(reader);
+      expect(xml).toContain("finger");
+      expect(xml).toContain("qwerty");
+      expect(xml).toContain("dpad");
+      expect(xml).toContain("keysexposed");
+      expect(xml).toContain("navhidden");
+      expect(xml).toContain("normal");
+      expect(xml).toContain("long");
+      expect(xml).toContain("ldrtl");
+      expect(xml).toContain("car");
+      expect(xml).toContain("notnight");
+      expect(xml).toContain("script-Latn");
+      expect(xml).toContain("round");
+      expect(xml).toContain("widecg");
+      expect(xml).toContain("highdr");
+    });
+  });
 });
 
 describe("arsc entry layouts", () => {

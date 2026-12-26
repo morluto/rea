@@ -155,40 +155,140 @@ const readLocaleField = (
 };
 
 const ORIENTATIONS = ["", "port", "land", "square"] as const;
+const TOUCHSCREENS = ["", "notouch", "stylus", "finger"] as const;
+const KEYBOARDS = ["", "nokeys", "qwerty", "12key"] as const;
+const NAVIGATIONS = ["", "nonav", "dpad", "trackball", "wheel"] as const;
+const KEYS_HIDDEN = ["", "keysexposed", "keyshidden", "keyssoft"] as const;
+const NAV_HIDDEN = ["", "navexposed", "navhidden"] as const;
+const GRAMMATICAL_INFLECTIONS = [
+  "",
+  "neuter",
+  "feminine",
+  "masculine",
+] as const;
 const SCREEN_LAYOUT_SIZES = ["", "small", "normal", "large", "xlarge"] as const;
 const UI_MODES = [
   "",
-  "",
-  "",
-  "",
-  "",
-  "car",
+  "normal",
   "desk",
+  "car",
   "television",
   "appliance",
   "watch",
-  "",
-  "",
-  "",
-  "",
-  "",
   "vrheadset",
 ] as const;
-const TOUCHSCREENS = ["", "", "", "notouch", "finger"] as const;
-const KEYBOARDS = ["", "keysexposed", "keyshidden", "keyssoft"] as const;
-const NAVIGATIONS = [
-  "",
-  "",
-  "",
-  "",
-  "nonav",
-  "dpad",
-  "trackball",
-  "wheel",
-] as const;
+const SCREEN_ROUNDS = ["", "notround", "round"] as const;
+const WIDE_COLOR_GAMUTS = ["", "nowidecg", "widecg"] as const;
+const HDR_MODES = ["", "lowdr", "highdr"] as const;
 
-const lookup = (table: readonly string[], index: number): string =>
-  table[index] ?? `unknown${index}`;
+const lookup = (
+  table: readonly string[],
+  index: number,
+  fallback: string,
+): string => {
+  const entry = table[index];
+  return entry !== undefined && entry.length > 0
+    ? entry
+    : `${fallback}${index}`;
+};
+
+const readFixedAscii = (
+  bytes: Uint8Array,
+  start: number,
+  length: number,
+): string | undefined => {
+  let end = start;
+  while (end < start + length && bytes[end] !== 0) end++;
+  if (end === start) return undefined;
+  let out = "";
+  for (let i = start; i < end; i++) {
+    const b = bytes[i]!;
+    if (b < 0x20 || b > 0x7e) return undefined;
+    out += String.fromCharCode(b);
+  }
+  return out;
+};
+
+const hasNonZeroBytes = (
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+): boolean => {
+  for (let i = start; i < end; i++) {
+    if (bytes[i] !== 0) return true;
+  }
+  return false;
+};
+
+const hexSlice = (bytes: Uint8Array, start: number, end: number): string => {
+  let out = "";
+  for (let i = start; i < end; i++) out += byteToHex(bytes[i]!);
+  return out;
+};
+
+const renderExtendedConfig = (
+  bytes: Uint8Array,
+  base: number,
+  size: number,
+  parts: string[],
+): void => {
+  const before = parts.length;
+  if (size >= 40) {
+    const script = readFixedAscii(bytes, base + 36, 4);
+    if (script !== undefined) parts.push(`script-${script}`);
+    else if (hasNonZeroBytes(bytes, base + 36, base + 40))
+      parts.push(`raw36-${hexSlice(bytes, base + 36, base + 40)}`);
+  }
+  if (size >= 48) {
+    const variant = readFixedAscii(bytes, base + 40, 8);
+    if (variant !== undefined) parts.push(`variant-${variant}`);
+    else if (hasNonZeroBytes(bytes, base + 40, base + 48))
+      parts.push(`raw40-${hexSlice(bytes, base + 40, base + 48)}`);
+  }
+  if (size >= 49) {
+    const layout2 = bytes[base + 48]!;
+    if ((layout2 & 0x03) !== 0)
+      parts.push(lookup(SCREEN_ROUNDS, layout2 & 0x03, "round"));
+    if ((layout2 & 0xfc) !== 0)
+      parts.push(`layout2x${byteToHex(layout2 & 0xfc)}`);
+  }
+  if (size >= 50) {
+    const colorMode = bytes[base + 49]!;
+    if ((colorMode & 0x03) !== 0)
+      parts.push(lookup(WIDE_COLOR_GAMUTS, colorMode & 0x03, "widecg"));
+    if ((colorMode & 0x0c) !== 0)
+      parts.push(lookup(HDR_MODES, (colorMode >> 2) & 0x03, "hdr"));
+    if ((colorMode & 0xf0) !== 0)
+      parts.push(`colorx${byteToHex(colorMode & 0xf0)}`);
+  }
+  if (size >= 52 && hasNonZeroBytes(bytes, base + 50, base + 52))
+    parts.push(`raw50-${hexSlice(bytes, base + 50, base + 52)}`);
+  if (size >= 60) {
+    const numbering = readFixedAscii(bytes, base + 52, 8);
+    if (numbering !== undefined) parts.push(`u-nu-${numbering}`);
+    else if (hasNonZeroBytes(bytes, base + 52, base + 60))
+      parts.push(`raw52-${hexSlice(bytes, base + 52, base + 60)}`);
+  }
+  const tailStart =
+    size >= 60
+      ? 60
+      : size >= 52
+        ? 52
+        : size >= 50
+          ? 50
+          : size >= 49
+            ? 49
+            : size >= 48
+              ? 48
+              : size >= 40
+                ? 40
+                : 36;
+  if (size > tailStart && hasNonZeroBytes(bytes, base + tailStart, base + size))
+    parts.push(
+      `raw${tailStart}-${hexSlice(bytes, base + tailStart, base + size)}`,
+    );
+  if (parts.length === before) parts.push(`fields${size}`);
+};
 
 const renderConfig = (
   reader: BinaryReader,
@@ -221,22 +321,34 @@ const renderConfig = (
     const orientation = reader.bytes[base + 12]!;
     const touchscreen = reader.bytes[base + 13]!;
     const density = reader.u16(base + 14);
-    if (orientation !== 0) parts.push(lookup(ORIENTATIONS, orientation));
-    if (touchscreen !== 0) parts.push(lookup(TOUCHSCREENS, touchscreen));
+    if (orientation !== 0)
+      parts.push(lookup(ORIENTATIONS, orientation, "orientation"));
+    if (touchscreen !== 0)
+      parts.push(lookup(TOUCHSCREENS, touchscreen, "touch"));
     if (density === 0xffff) parts.push("nodpi");
+    else if (density === 0xfffe) parts.push("anydpi");
     else if (density !== 0) parts.push(`${density}dpi`);
   }
   if (size >= 20) {
     const keyboard = reader.bytes[base + 16]!;
     const navigation = reader.bytes[base + 17]!;
-    if (keyboard !== 0) parts.push(lookup(KEYBOARDS, keyboard));
-    if (navigation !== 0) parts.push(lookup(NAVIGATIONS, navigation));
+    const inputFlags = reader.bytes[base + 18]!;
+    const grammatical = reader.bytes[base + 19]!;
+    if (keyboard !== 0) parts.push(lookup(KEYBOARDS, keyboard, "kbd"));
+    if (navigation !== 0) parts.push(lookup(NAVIGATIONS, navigation, "nav"));
+    if ((inputFlags & 0x03) !== 0)
+      parts.push(lookup(KEYS_HIDDEN, inputFlags & 0x03, "keyshidden"));
+    if ((inputFlags & 0x0c) !== 0)
+      parts.push(lookup(NAV_HIDDEN, (inputFlags >> 2) & 0x03, "navhidden"));
+    if ((inputFlags & 0xf0) !== 0)
+      parts.push(`inputx${byteToHex(inputFlags & 0xf0)}`);
+    if (grammatical !== 0)
+      parts.push(lookup(GRAMMATICAL_INFLECTIONS, grammatical, "grammatical"));
   }
   if (size >= 24) {
     const width = reader.u16(base + 20);
     const height = reader.u16(base + 22);
-    if (width !== 0) parts.push(`w${width}dp`);
-    if (height !== 0) parts.push(`h${height}dp`);
+    if (width !== 0 || height !== 0) parts.push(`${width}x${height}`);
   }
   if (size >= 28) {
     const sdk = reader.u16(base + 24);
@@ -248,11 +360,22 @@ const renderConfig = (
     const uiMode = reader.bytes[base + 29]!;
     const smallestWidth = reader.u16(base + 30);
     if ((layout & 0x0f) !== 0)
-      parts.push(lookup(SCREEN_LAYOUT_SIZES, layout & 0x0f));
-    if ((layout & 0xc0) === 0x40) parts.push("long");
-    else if ((layout & 0xc0) === 0x80) parts.push("notlong");
-    if ((uiMode & 0x20) !== 0) parts.push("night");
-    if ((uiMode & 0x0f) !== 0) parts.push(lookup(UI_MODES, uiMode & 0x0f));
+      parts.push(lookup(SCREEN_LAYOUT_SIZES, layout & 0x0f, "size"));
+    const screenLong = layout & 0x30;
+    if (screenLong === 0x10) parts.push("notlong");
+    else if (screenLong === 0x20) parts.push("long");
+    else if (screenLong !== 0) parts.push(`long${screenLong >> 4}`);
+    const layoutDir = layout & 0xc0;
+    if (layoutDir === 0x40) parts.push("ldltr");
+    else if (layoutDir === 0x80) parts.push("ldrtl");
+    else if (layoutDir !== 0) parts.push(`ld${layoutDir >> 6}`);
+    if ((uiMode & 0x0f) !== 0)
+      parts.push(lookup(UI_MODES, uiMode & 0x0f, "uimode"));
+    const night = uiMode & 0x30;
+    if (night === 0x10) parts.push("notnight");
+    else if (night === 0x20) parts.push("night");
+    else if (night !== 0) parts.push(`night${night >> 4}`);
+    if ((uiMode & 0xc0) !== 0) parts.push(`uimodex${byteToHex(uiMode & 0xc0)}`);
     if (smallestWidth !== 0) parts.push(`sw${smallestWidth}dp`);
   }
   if (size >= 36) {
@@ -261,7 +384,7 @@ const renderConfig = (
     if (widthDp !== 0) parts.push(`w${widthDp}dp`);
     if (heightDp !== 0) parts.push(`h${heightDp}dp`);
   }
-  if (size > 36) parts.push(`fields${size}`);
+  if (size > 36) renderExtendedConfig(reader.bytes, base, size, parts);
   return parts.length === 0 ? "default" : parts.join("-");
 };
 
