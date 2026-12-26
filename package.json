@@ -94,6 +94,7 @@
     "scripts/prepare.mjs",
     "skills",
     "README.md",
+    "SECURITY.md",
     "DISCLAIMER.md",
     "THIRD_PARTY_NOTICES.md",
     "website/public/assets/licenses/dinosaur.txt",
