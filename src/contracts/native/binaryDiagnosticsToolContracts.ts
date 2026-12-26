@@ -642,7 +642,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_autoit_autohotkey", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify whether a local PE executable was compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe), or whether a file is an AutoIt .a3x script, without executing it. AutoHotkey scripts are stored as plain text: each RT_RCDATA script resource (>AUTOHOTKEY SCRIPT<, or ID 1 starting with Ahk2Exe's ; <COMPILER: vX> line) is returned with its file range, SHA-256, compiler version and complete UTF-8 text. AutoIt is identified from the AU3 container in the RT_RCDATA SCRIPT resource, at the overlay start or at the .a3x file start, with its offset, size and EA05/EA06 subtype; the encrypted AutoIt script is not decrypted or decompiled. Both kinds of payload, or none, are unknown; UPX or MPRESS sections mark a packed image whose resources must be unpacked first. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary without script text; inspect_analysis_view kind evidence-json pages the complete record.",
+      "Identify PE files compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe) and AutoIt .a3x files offline. Returns each AutoHotkey script (RT_RCDATA >AUTOHOTKEY SCRIPT<, or ID 1 with a COMPILER line) with range, SHA-256, compiler version and UTF-8 text. AutoIt gives the AU3 container range (RT_RCDATA SCRIPT, overlay or file start) and EA05/EA06 subtype, not the encrypted script. Both or neither is unknown. Unpack UPX or MPRESS files first. Summary omits text. Page inspect_analysis_view kind evidence-json.",
     inputSchema: inspectAutoitAutohotkeyInputSchema.extend({
       detail: analysisDetailSchema,
     }),
