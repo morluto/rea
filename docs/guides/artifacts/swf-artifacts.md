@@ -1210,6 +1210,9 @@ REA applies the shared style changes to each endpoint's geometry and
 uses its own bounds, line widths and colors. Each SVG keeps its endpoint's
 matrix, stop positions and colors for [linear and radial gradients](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=151).
 Both tags support gradient fills. Tag 84 also supports gradient strokes.
+Each endpoint keeps the spread method (pad, reflect or repeat) and the
+color interpolation (sRGB or linear RGB). REA reads up to eight paired
+stops. A reserved mode keeps the original payload as `malformed`.
 REA does not interpolate intermediate frames.
 
 If either endpoint cannot be converted, `morphs/1.bin` holds the complete
