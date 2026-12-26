@@ -341,15 +341,17 @@ describe("served bulk write targets", () => {
     expect(books.snapshot()).toBe(before);
   });
 
-  it("keeps the size data/get writes when one replacement names an entity twice", () => {
+  it("stores and counts only the last replacement for a repeated entity", () => {
     const { store } = servedFrom(BULK_RENAME_ROWS);
     const held = store.ofType("/api/books")[0]!;
     const renamed = (name: string) => ({
       ...held,
       fields: { ...held.fields, name },
     });
-    const updated = store.updateAll([renamed("A"), renamed("B")]);
+    const last = renamed("Second title");
+    const updated = store.updateAll([renamed("A"), last]);
     expect(updated.ok).toBe(true);
+    expect(store.entity(held.type, held.collection, held.id)).toEqual(last);
     expect(store.byteLength()).toBe(
       Buffer.byteLength(JSON.stringify(store.snapshot()), "utf8"),
     );
