@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { createLabviewArtifactService } from "../../../../src/composition/labview.js";
@@ -41,24 +43,20 @@ it.each([1, 2, 3, 4, 5])(
       },
     });
 
-    const service = createLabviewArtifactService();
-    try {
-      const result = await service.inspect({ path });
-      if (result.ok) throw new Error("Expected a truncated RSRC header");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisTargetFailureError",
-        failure: {
-          kind: "truncated",
-          format: "labview-rsrc",
-          detail: `RSRC header needs 32 bytes; the container has ${String(length)}`,
-          offset: 0,
-          field: "header",
-          extent: { availableBytes: length, requiredBytes: 32 },
-        },
-      });
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createLabviewArtifactService());
+    const result = await service.inspect({ path });
+    if (result.ok) throw new Error("Expected a truncated RSRC header");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "truncated",
+        format: "labview-rsrc",
+        detail: `RSRC header needs 32 bytes; the container has ${String(length)}`,
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 32 },
+      },
+    });
   },
 );
 

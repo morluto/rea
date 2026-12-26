@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, type Transport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   createVerifierMcpOwner,
   VerifierStdioTransport,
@@ -34,15 +36,11 @@ it.each(["initialize", "discovery"])(
       },
       stderr: "pipe",
     });
-    const owner = createVerifierMcpOwner();
-    try {
-      await expect(owner.open(client, transport)).rejects.toThrow(
-        `intentional ${mode} failure`,
-      );
-      expect(await readFile(marker, "utf8")).toBe("exited");
-    } finally {
-      await owner.close();
-    }
+    const owner = closedAfterTest(createVerifierMcpOwner());
+    await expect(owner.open(client, transport)).rejects.toThrow(
+      `intentional ${mode} failure`,
+    );
+    expect(await readFile(marker, "utf8")).toBe("exited");
   },
 );
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { inspectWebPageInputSchema } from "../../../src/domain/browserObservation.js";
 import type { BrowserObservationFailureReason } from "../../../src/domain/browserObservationErrors.js";
@@ -464,32 +466,28 @@ describe("root navigation events through the target session's document owner", (
         },
       });
       trackBrowser(browser);
-      const provider = new CdpWebRuntimeProvider();
-      try {
-        const result = await provider.inspectEventListeners(
-          inspectWebEventListenersInputSchema.parse({
-            cdp_endpoint: browser.endpoint,
-            allowed_origins: [browser.allowedOrigin],
-            target_id: "allowed-page",
-            selector: "#selected",
-          }),
-        );
-        expect(committed).toBe(true);
-        if (changed) {
-          expect(result).toMatchObject({
-            ok: false,
-            error: { reason: "target_changed" },
-          });
-        } else {
-          if (!result.ok) throw result.error;
-          expect(result.value).toMatchObject({
-            selected_node: { selector: "#selected", match: "found" },
-            listeners: [{ type: "click", execution: "unknown" }],
-            cleanup: "confirmed",
-          });
-        }
-      } finally {
-        await provider.close();
+      const provider = closedAfterTest(new CdpWebRuntimeProvider());
+      const result = await provider.inspectEventListeners(
+        inspectWebEventListenersInputSchema.parse({
+          cdp_endpoint: browser.endpoint,
+          allowed_origins: [browser.allowedOrigin],
+          target_id: "allowed-page",
+          selector: "#selected",
+        }),
+      );
+      expect(committed).toBe(true);
+      if (changed) {
+        expect(result).toMatchObject({
+          ok: false,
+          error: { reason: "target_changed" },
+        });
+      } else {
+        if (!result.ok) throw result.error;
+        expect(result.value).toMatchObject({
+          selected_node: { selector: "#selected", match: "found" },
+          listeners: [{ type: "click", execution: "unknown" }],
+          cleanup: "confirmed",
+        });
       }
     },
   );

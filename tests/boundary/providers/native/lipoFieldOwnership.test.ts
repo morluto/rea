@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
 import { ok } from "../../../../src/domain/result.js";
 import {
   CPU,
@@ -52,63 +54,58 @@ it.each(["absent", "valid", "uninterpretable"] as const)(
       "",
     ].join("\n");
     const runner = new NativeFixtureRunner({ lipo: stdout });
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      await nativeMachoTargetForFile(path),
+    const client = closedAfterTest(
+      new NativeMacOSProvider({}, runner, "darwin").createClient(
+        await nativeMachoTargetForFile(path),
+      ),
     );
-    const reader = new MachOSliceArtifactReader(path, {}, runner);
-    try {
-      const listed = await client.execute("list_architectures", {});
-      if (!listed.ok) throw listed.error;
-      const list = listArchitecturesSchema.parse(listed.value.result);
-      expect(list.architectures.items).toMatchObject([
-        {
-          name: "arm64",
-          cpu_type: "16777228",
-          cpu_subtype: "0",
-          file_offset: mode === "valid" ? 4096 : null,
-          size: mode === "valid" ? thin.length : null,
-          alignment: mode === "valid" ? 4096 : null,
-        },
-      ]);
-      const inspected = await client.execute("inspect_macho", {});
-      if (!inspected.ok) throw inspected.error;
-      const macho = inspectMachoSchema.parse(inspected.value.result);
-      expect(macho.architectures).toEqual(list.architectures);
-      expect(macho.selected_architecture.container_file_offset).toBe(4096);
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      expect(entries).toMatchObject([
-        { path: "slices/arm64", byteOffset: 4096, declaredSize: thin.length },
-      ]);
-      if (mode === "uninterpretable") {
-        expect(list.limitations).toHaveLength(3);
-        expect(list.architectures.limitations).toEqual([]);
-        for (const line of badLines) {
-          expect(list.limitations.some((note) => note.includes(line))).toBe(
-            true,
-          );
-          expect(macho.limitations).toContainEqual(
-            expect.stringContaining(line),
-          );
-          expect(
-            entries[0]?.limitations.some((note) => note.includes(line)),
-          ).toBe(true);
-        }
-        expect(entries[0]?.limitations.join(" ")).not.toContain("lipo omitted");
-        expect(entries[0]?.limitations).toContain(
-          "Slice range was derived from structural Mach-O facts because lipo's range declarations could not all be interpreted.",
-        );
-      } else {
-        expect(list.limitations).toEqual([]);
-        expect(entries[0]?.limitations).toEqual(
-          mode === "valid"
-            ? []
-            : [expect.stringMatching(/structural Mach.O.*lipo.*omitted/iu)],
-        );
+    const reader = closedAfterTest(
+      new MachOSliceArtifactReader(path, {}, runner),
+    );
+    const listed = await client.execute("list_architectures", {});
+    if (!listed.ok) throw listed.error;
+    const list = listArchitecturesSchema.parse(listed.value.result);
+    expect(list.architectures.items).toMatchObject([
+      {
+        name: "arm64",
+        cpu_type: "16777228",
+        cpu_subtype: "0",
+        file_offset: mode === "valid" ? 4096 : null,
+        size: mode === "valid" ? thin.length : null,
+        alignment: mode === "valid" ? 4096 : null,
+      },
+    ]);
+    const inspected = await client.execute("inspect_macho", {});
+    if (!inspected.ok) throw inspected.error;
+    const macho = inspectMachoSchema.parse(inspected.value.result);
+    expect(macho.architectures).toEqual(list.architectures);
+    expect(macho.selected_architecture.container_file_offset).toBe(4096);
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries).toMatchObject([
+      { path: "slices/arm64", byteOffset: 4096, declaredSize: thin.length },
+    ]);
+    if (mode === "uninterpretable") {
+      expect(list.limitations).toHaveLength(3);
+      expect(list.architectures.limitations).toEqual([]);
+      for (const line of badLines) {
+        expect(list.limitations.some((note) => note.includes(line))).toBe(true);
+        expect(macho.limitations).toContainEqual(expect.stringContaining(line));
+        expect(
+          entries[0]?.limitations.some((note) => note.includes(line)),
+        ).toBe(true);
       }
-    } finally {
-      await reader.close();
-      await client.close();
+      expect(entries[0]?.limitations.join(" ")).not.toContain("lipo omitted");
+      expect(entries[0]?.limitations).toContain(
+        "Slice range was derived from structural Mach-O facts because lipo's range declarations could not all be interpreted.",
+      );
+    } else {
+      expect(list.limitations).toEqual([]);
+      expect(entries[0]?.limitations).toEqual(
+        mode === "valid"
+          ? []
+          : [expect.stringMatching(/structural Mach.O.*lipo.*omitted/iu)],
+      );
     }
   },
 );
@@ -118,23 +115,21 @@ it("does not replace a parsed contradictory lipo range with structural fallback"
   const path = join(root, "fat");
   const thin = machoImage({ cpu: CPU.arm64 });
   await writeFile(path, fatImage([{ cpu: CPU.arm64, bytes: thin }]));
-  const reader = new MachOSliceArtifactReader(
-    path,
-    {},
-    new NativeFixtureRunner({
-      lipo: `architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 32\n size ${thin.length}\n align 2^12 (4096)\n`,
-    }),
+  const reader = closedAfterTest(
+    new MachOSliceArtifactReader(
+      path,
+      {},
+      new NativeFixtureRunner({
+        lipo: `architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 32\n size ${thin.length}\n align 2^12 (4096)\n`,
+      }),
+    ),
   );
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "layout-consistency",
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "layout-consistency",
+  });
 });
 
 it("refuses retained raw-field expansion as capacity rather than a malformed lipo record", async () => {
@@ -167,57 +162,56 @@ it("refuses retained raw-field expansion as capacity rather than a malformed lip
   };
   const captured = await runner.run("lipo", ["-detailed_info", path]);
   if (!captured.ok) throw captured.error;
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-    await nativeMachoTargetForFile(path),
+  const client = closedAfterTest(
+    new NativeMacOSProvider({}, runner, "darwin").createClient(
+      await nativeMachoTargetForFile(path),
+    ),
   );
-  const reader = new MachOSliceArtifactReader(path, {}, runner);
-  try {
-    const result = await client.execute("list_architectures", {});
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisResourceConstraintError",
-        resource: "memory",
-        capturedOutput: {
-          stdout,
-          stdout_bytes: Buffer.byteLength(stdout),
-          stderr,
-          stderr_bytes: Buffer.byteLength(stderr),
-          exit_code: 0,
-          signal: null,
-          truncated: false,
-        },
+  const reader = closedAfterTest(
+    new MachOSliceArtifactReader(path, {}, runner),
+  );
+  const result = await client.execute("list_architectures", {});
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      resource: "memory",
+      capturedOutput: {
+        stdout,
+        stdout_bytes: Buffer.byteLength(stdout),
+        stderr,
+        stderr_bytes: Buffer.byteLength(stderr),
+        exit_code: 0,
+        signal: null,
+        truncated: false,
       },
-    });
-    const published: ArtifactEntry[] = [];
-    const failure: unknown = await (async () => {
-      for await (const entry of reader.entries()) published.push(entry);
-    })().catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({ reason: "limit", boundary: "memory" });
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure))
-      throw new Error("Expected artifact capacity refusal");
-    expect(failure.cause).toBeInstanceOf(LipoFieldRetentionError);
-    if (!(failure.cause instanceof LipoFieldRetentionError))
-      throw new Error("Expected exact parser capacity cause");
-    expect(failure.cause.requiredBytes).toBeGreaterThan(
-      NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
-    );
-    expect(published).toEqual([]);
-    expect(reader.provenance()).toEqual([
-      {
-        tool: "lipo",
-        arguments: ["-detailed_info", "$ARTIFACT"],
-        tool_version: captured.value.toolVersion,
-        executable_sha256: captured.value.executableSha256,
-        exit_code: captured.value.exitCode,
-        effects: ["read"],
-      },
-    ]);
-  } finally {
-    await reader.close();
-    await client.close();
-  }
+    },
+  });
+  const published: ArtifactEntry[] = [];
+  const failure: unknown = await (async () => {
+    for await (const entry of reader.entries()) published.push(entry);
+  })().catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({ reason: "limit", boundary: "memory" });
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  if (!(failure instanceof ArtifactReaderFailure))
+    throw new Error("Expected artifact capacity refusal");
+  expect(failure.cause).toBeInstanceOf(LipoFieldRetentionError);
+  if (!(failure.cause instanceof LipoFieldRetentionError))
+    throw new Error("Expected exact parser capacity cause");
+  expect(failure.cause.requiredBytes).toBeGreaterThan(
+    NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+  );
+  expect(published).toEqual([]);
+  expect(reader.provenance()).toEqual([
+    {
+      tool: "lipo",
+      arguments: ["-detailed_info", "$ARTIFACT"],
+      tool_version: captured.value.toolVersion,
+      executable_sha256: captured.value.executableSha256,
+      exit_code: captured.value.exitCode,
+      effects: ["read"],
+    },
+  ]);
 });
 
 it("does not publish file locations beyond the selected binary slice", async () => {
@@ -245,46 +239,44 @@ it("does not publish file locations beyond the selected binary slice", async () 
     "dyld_info:-exports": "offset symbol\n0x20 _outside\n",
     nm: "_outside\n",
   });
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-    await nativeMachoTargetForFile(path),
+  const client = closedAfterTest(
+    new NativeMacOSProvider({}, runner, "darwin").createClient(
+      await nativeMachoTargetForFile(path),
+    ),
   );
-  try {
-    const result = await client.execute("inspect_macho", {});
-    if (!result.ok) throw result.error;
-    const inspected = inspectMachoSchema.parse(result.value.result);
-    expect(inspected.exports.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "_outside", address: null }),
-      ]),
-    );
-    expect(inspected.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("no file-backed image base"),
-      ]),
-    );
-    expect(inspected.segments.items[0]).toMatchObject({
-      file_offset: 0,
-      file_size: 0x4000,
-    });
-    expect(inspected.entrypoints.exhaustive).toBe(false);
-    expect(inspected.entrypoints.limitations).toContain(
-      "An entrypoint lies outside the selected Mach-O slice.",
-    );
-    expect(inspected.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("outside the selected slice"),
-      ]),
-    );
-    expect(result.value.locations).not.toContainEqual({
-      kind: "file-offset",
-      offset: 0x1000,
-    });
-    expect(result.value.locations).not.toContainEqual({
-      kind: "file-offset-range",
-      start: 0,
-      end: 0x4000,
-    });
-  } finally {
-    await client.close();
-  }
+  const result = await client.execute("inspect_macho", {});
+  if (!result.ok) throw result.error;
+  const inspected = inspectMachoSchema.parse(result.value.result);
+  expect(inspected.exports.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "_outside", address: null }),
+    ]),
+  );
+  expect(inspected.limitations).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("no file-backed image base"),
+    ]),
+  );
+  expect(inspected.segments.items[0]).toMatchObject({
+    file_offset: 0,
+    file_size: 0x4000,
+  });
+  expect(inspected.entrypoints.exhaustive).toBe(false);
+  expect(inspected.entrypoints.limitations).toContain(
+    "An entrypoint lies outside the selected Mach-O slice.",
+  );
+  expect(inspected.limitations).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("outside the selected slice"),
+    ]),
+  );
+  expect(result.value.locations).not.toContainEqual({
+    kind: "file-offset",
+    offset: 0x1000,
+  });
+  expect(result.value.locations).not.toContainEqual({
+    kind: "file-offset-range",
+    start: 0,
+    end: 0x4000,
+  });
 });

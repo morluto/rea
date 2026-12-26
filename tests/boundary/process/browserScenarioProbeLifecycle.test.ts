@@ -1,6 +1,8 @@
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import type { BrowserScenarioCapturePort } from "../../../src/ports/BrowserScenarioCapturePort.js";
 import { createBrowserObservationProvider } from "../../../src/composition/browserObservation.js";
 import { createElectronObservationProvider } from "../../../src/composition/electronObservation.js";
@@ -112,59 +114,55 @@ const openTransport = async (
 
 it("keeps the shared browser scenario provider open when the SDK discards its discovery probe", async () => {
   let factory: Parameters<RuntimeDependencies["serve"]>[0] | undefined;
-  const fixture = await openTransport((create) => {
-    factory = create;
-    return { close: async () => undefined };
-  }, true);
-  try {
-    const { transport } = fixture;
-    if (!transport.ok || factory === undefined)
-      throw new Error("Expected SDK server factory after transport startup");
-    for (const era of ["modern", "legacy"] as const) {
-      const server = await factory({ era });
-      await server.close();
-      expect(fixture.attempts()).toEqual({
-        browser: 0,
-        scenario: 0,
-        electron: 0,
-        active: 0,
-      });
-    }
-    await expect(transport.closeOptionalProviders()).rejects.toMatchObject({
-      errors: fixture.failures,
-    });
+  const fixture = closedAfterTest(
+    await openTransport((create) => {
+      factory = create;
+      return { close: async () => undefined };
+    }, true),
+  );
+  const { transport } = fixture;
+  if (!transport.ok || factory === undefined)
+    throw new Error("Expected SDK server factory after transport startup");
+  for (const era of ["modern", "legacy"] as const) {
+    const server = await factory({ era });
+    await server.close();
     expect(fixture.attempts()).toEqual({
-      browser: 1,
-      scenario: 1,
-      electron: 1,
-      active: 1,
+      browser: 0,
+      scenario: 0,
+      electron: 0,
+      active: 0,
     });
-
-    fixture.allowCleanup();
-    await transport.closeOptionalProviders();
-    await transport.closeOptionalProviders();
-    expect(fixture.attempts()).toEqual({
-      browser: 1,
-      scenario: 2,
-      electron: 1,
-      active: 2,
-    });
-  } finally {
-    await fixture.close();
   }
+  await expect(transport.closeOptionalProviders()).rejects.toMatchObject({
+    errors: fixture.failures,
+  });
+  expect(fixture.attempts()).toEqual({
+    browser: 1,
+    scenario: 1,
+    electron: 1,
+    active: 1,
+  });
+
+  fixture.allowCleanup();
+  await transport.closeOptionalProviders();
+  await transport.closeOptionalProviders();
+  expect(fixture.attempts()).toEqual({
+    browser: 1,
+    scenario: 2,
+    electron: 1,
+    active: 2,
+  });
 });
 
 it("closes optional providers when MCP server startup throws", async () => {
-  const fixture = await openTransport(() => {
-    throw new Error("Server startup failed");
-  });
-  try {
-    expect(fixture.transport).toMatchObject({ ok: false, cancelled: false });
-    const released = { browser: 1, scenario: 1, electron: 1, active: 1 };
-    expect(fixture.attempts()).toEqual(released);
-    await fixture.close();
-    expect(fixture.attempts()).toEqual(released);
-  } finally {
-    await fixture.close();
-  }
+  const fixture = closedAfterTest(
+    await openTransport(() => {
+      throw new Error("Server startup failed");
+    }),
+  );
+  expect(fixture.transport).toMatchObject({ ok: false, cancelled: false });
+  const released = { browser: 1, scenario: 1, electron: 1, active: 1 };
+  expect(fixture.attempts()).toEqual(released);
+  await fixture.close();
+  expect(fixture.attempts()).toEqual(released);
 });

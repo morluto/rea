@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { ApktoolProvider } from "../../../src/apktool/ApktoolProvider.js";
 import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -53,9 +55,11 @@ it.skipIf(process.platform === "win32")(
     );
     const apk = join(root, "probe.apk");
     await writeFile(apk, "apk-bytes");
-    const provider = new ApktoolProvider({
-      environment: { REA_APKTOOL_COMMAND: command },
-    });
+    const provider = closedAfterTest(
+      new ApktoolProvider({
+        environment: { REA_APKTOOL_COMMAND: command },
+      }),
+    );
     const decode = (producerLimits?: { output_bytes: number }) =>
       provider.execute({
         operation: "decode_android_resources",
@@ -67,41 +71,37 @@ it.skipIf(process.platform === "win32")(
             : { producer_limits: producerLimits }),
         },
       });
-    try {
-      const outcome = await decode();
-      if (outcome.ok) throw new Error("Expected the decode output refusal");
-      const projected = projectAnalysisError(outcome.error);
-      expect(projected).toMatchObject({
-        code: "resource_constraint",
-        details: {
-          reported_limits: {
-            max_output_bytes: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
-          },
+    const outcome = await decode();
+    if (outcome.ok) throw new Error("Expected the decode output refusal");
+    const projected = projectAnalysisError(outcome.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          max_output_bytes: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
         },
-      });
-      expect(projected.details?.limit).toEqual({
-        control_kind: "parameter",
-        parameter: "producer_limits.output_bytes",
-        effective_value: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
-        unit: "bytes",
-        minimum: 1,
-        maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
-        default_value: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
-        applies_at: "next_call",
-      });
-      expect(projected.details?.refusal).toMatchObject({
-        kind: "adjustable_budget",
-        control: "producer_limits.output_bytes",
-      });
-      expect(projected.details?.refusal).not.toHaveProperty("required_value");
-      const raised = await decode({ output_bytes: DECODE_OUTPUT_BYTES });
-      if (!raised.ok) throw raised.error;
-      expect(raised.value.result).toMatchObject({
-        metadata: { package_name: "com.rea.apktool.probe" },
-      });
-    } finally {
-      await provider.close();
-    }
+      },
+    });
+    expect(projected.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "producer_limits.output_bytes",
+      effective_value: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+      unit: "bytes",
+      minimum: 1,
+      maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+      default_value: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+      applies_at: "next_call",
+    });
+    expect(projected.details?.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      control: "producer_limits.output_bytes",
+    });
+    expect(projected.details?.refusal).not.toHaveProperty("required_value");
+    const raised = await decode({ output_bytes: DECODE_OUTPUT_BYTES });
+    if (!raised.ok) throw raised.error;
+    expect(raised.value.result).toMatchObject({
+      metadata: { package_name: "com.rea.apktool.probe" },
+    });
   },
 );
 
@@ -130,40 +130,38 @@ it.skipIf(process.platform === "win32")(
     );
     const apk = join(root, "probe.apk");
     await writeFile(apk, "apk-bytes");
-    const provider = new ApktoolProvider({
-      environment: { REA_APKTOOL_COMMAND: command },
-    });
+    const provider = closedAfterTest(
+      new ApktoolProvider({
+        environment: { REA_APKTOOL_COMMAND: command },
+      }),
+    );
     const decode = () =>
       provider.execute({
         operation: "decode_android_resources",
         input: { path: apk, include_strings: false },
       });
-    try {
-      const lowered = await runWithAnalysisOperationSnapshot(
-        { revision: 1, overrides: { "producer.output_bytes": 1024 } },
-        decode,
-      );
-      if (lowered.ok) throw new Error("Expected the session output refusal");
-      expect(projectAnalysisError(lowered.error).details?.limit).toMatchObject({
-        setting: "producer.output_bytes",
-        parameter: "producer_limits.output_bytes",
-        effective_value: 1024,
-        source: "runtime",
-        maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
-      });
-      const raised = await runWithAnalysisOperationSnapshot(
-        {
-          revision: 1,
-          overrides: { "producer.output_bytes": DECODE_OUTPUT_BYTES },
-        },
-        decode,
-      );
-      if (!raised.ok) throw raised.error;
-      expect(raised.value.result).toMatchObject({
-        metadata: { package_name: "com.rea.apktool.probe" },
-      });
-    } finally {
-      await provider.close();
-    }
+    const lowered = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "producer.output_bytes": 1024 } },
+      decode,
+    );
+    if (lowered.ok) throw new Error("Expected the session output refusal");
+    expect(projectAnalysisError(lowered.error).details?.limit).toMatchObject({
+      setting: "producer.output_bytes",
+      parameter: "producer_limits.output_bytes",
+      effective_value: 1024,
+      source: "runtime",
+      maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+    });
+    const raised = await runWithAnalysisOperationSnapshot(
+      {
+        revision: 1,
+        overrides: { "producer.output_bytes": DECODE_OUTPUT_BYTES },
+      },
+      decode,
+    );
+    if (!raised.ok) throw raised.error;
+    expect(raised.value.result).toMatchObject({
+      metadata: { package_name: "com.rea.apktool.probe" },
+    });
   },
 );
