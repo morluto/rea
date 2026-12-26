@@ -261,7 +261,15 @@ export const parseNroHeader = (
     const at = 0x20 + index * 8;
     return nroFileRange(name, reader.u32(at), reader.u32(at + 4), fileSize);
   });
-  for (const [index, segment] of segments.entries())
+  for (const [index, segment] of segments.entries()) {
+    if (segment.fileOffset < NRO_HEADER_SIZE && segment.size > 0)
+      return fail({
+        kind: "malformed",
+        format: "nro",
+        detail: `NRO ${segment.name} segment offset ${String(segment.fileOffset)} overlaps the header`,
+        offset: 0x20 + index * 8,
+        field: `${segment.name}_segment.file_offset`,
+      });
     if (segment.fileOffset + segment.size > size)
       return fail({
         kind: "malformed",
@@ -270,6 +278,7 @@ export const parseNroHeader = (
         offset: 0x20 + index * 8,
         field: `${segment.name}_segment`,
       });
+  }
   return ok({
     format: "nro",
     version: reader.u32(0x14),

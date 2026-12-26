@@ -194,6 +194,24 @@ it("returns no asset section when the trailer is not ASET", () => {
   });
 });
 
+it("refuses an NRO segment that overlaps the header", () => {
+  const bytes = buildNro();
+  bytes.writeUInt32LE(NRO_HEADER_SIZE - 0x10, 0x20);
+  bytes.writeUInt32LE(0x20, 0x24);
+  const parsed = parseNroHeader(bytes, bytes.length);
+  expect(parsed.ok).toBe(false);
+  if (!parsed.ok) {
+    expect(parsed.error).toBeInstanceOf(ParseFailureError);
+    expect(parsed.error.failure).toEqual({
+      kind: "malformed",
+      format: "nro",
+      detail: expect.stringContaining("overlaps the header"),
+      offset: 0x20,
+      field: "text_segment.file_offset",
+    });
+  }
+});
+
 it("refuses an NRO whose segment ends past the declared image size", () => {
   const bytes = buildNro();
   bytes.writeUInt32LE(0x1000, 0x34);
