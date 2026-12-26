@@ -55,6 +55,8 @@ import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
+import { hasOpenApiJsonVersion } from "./apiContract/openApiJsonProbe.js";
+import { hasMavenPomRoot } from "./java/mavenPomProbe.js";
 import { hasExt4Superblock } from "./firmware/ext4Image.js";
 import { hasErofsSuperblock } from "./firmware/erofsImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
@@ -136,6 +138,8 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "windows-shortcut",
   "python-pyc",
   "delphi-map",
+  "maven-pom",
+  "openapi-json",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -583,6 +587,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "anvil-region" }
       : undefined,
+  ({ prefix, fileSize }) =>
+    hasMavenPomRoot(prefix, fileSize)
+      ? { state: "recognized", format: "maven-pom" }
+      : undefined,
+  when("openapi-json", hasOpenApiJsonVersion),
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
 export type RecognizedArtifactFormat = ArtifactClaim["format"];

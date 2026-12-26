@@ -920,6 +920,16 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Look up recorded public symbols, source lines, and detailed segments by MAP coordinate.",
   },
+  "maven-pom": {
+    operation: "inspect_maven_gradle_metadata",
+    rationale:
+      "Read declared coordinates, dependencies and unresolved references without running Maven or resolving the tree.",
+  },
+  "openapi-json": {
+    operation: "inspect_api_contract",
+    rationale:
+      "List the operations declared in this OpenAPI JSON document without contacting an endpoint.",
+  },
   devicetree: {
     operation: "inspect_devicetree",
     rationale:
