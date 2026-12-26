@@ -398,12 +398,8 @@ const projectInterruptibleResolvedView = async (
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const inventoryOccurrences =
     view.kind === "inventory" && view.collection === "occurrences";
-  const filteredExtractionArtifacts =
-    view.kind === "artifact-extraction" &&
-    view.collection === "artifacts" &&
-    (view.relative_paths !== undefined ||
-      view.path_globs !== undefined ||
-      view.artifact_ids !== undefined);
+  const extractionArtifacts =
+    view.kind === "artifact-extraction" && view.collection === "artifacts";
   const artifactInventorySummary =
     view.kind === "summary" &&
     (parent.operation === "inventory_artifact" ||
@@ -420,7 +416,7 @@ const projectInterruptibleResolvedView = async (
       view.kind !== "source-to-bundle" &&
       !inventoryOccurrences &&
       !artifactInventorySummary &&
-      !filteredExtractionArtifacts &&
+      !extractionArtifacts &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
   )

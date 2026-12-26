@@ -148,7 +148,7 @@ it("returns a small extraction inline when detail is omitted", async () => {
   });
 });
 
-mcpTest.for(["artifact-extraction", "summary"] as const)(
+mcpTest.for(["plain", "filtered", "summary"] as const)(
   "stops a retained extraction %s view when MCP cancels the scan",
   async (kind, { mcp, onTestFinished }) => {
     const root = await createTestTempDirectory("rea-extraction-cancel-");
@@ -182,28 +182,31 @@ mcpTest.for(["artifact-extraction", "summary"] as const)(
     const artifactPage = {
       kind: "artifact-extraction",
       collection: "artifacts",
-      path_globs: ["res/raw/**"],
       fields: ["relative_path"],
       limit: 1,
     };
-    const view = kind === "summary" ? { kind } : artifactPage;
+    const view =
+      kind === "summary"
+        ? { kind }
+        : kind === "filtered"
+          ? { ...artifactPage, path_globs: ["res/raw/**"] }
+          : artifactPage;
     const request = {
       name: "inspect_analysis_view",
       arguments: { source, view },
     };
     const recordIds = () =>
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    const warmPhase = kind === "summary" ? "summarizing" : "filtering";
-    for (const phase of ["source admission", warmPhase] as const) {
-      if (phase === warmPhase)
-        await callOk(client, request.name, {
-          source,
-          view: {
-            kind: "artifact-extraction",
-            collection: "artifacts",
-            limit: 1,
-          },
-        });
+    const phases =
+      kind === "plain"
+        ? (["source admission"] as const)
+        : ([
+            "source admission",
+            kind === "summary" ? "summarizing" : "filtering",
+          ] as const);
+    for (const phase of phases) {
+      if (phase !== "source admission")
+        await callOk(client, request.name, { source, view: artifactPage });
       const originalIds = recordIds();
       const rowValidation = vi.spyOn(
         artifactExtractionResultSchema.shape.artifacts.element,
@@ -264,7 +267,7 @@ mcpTest.for(["artifact-extraction", "summary"] as const)(
         await observed.settled(waiting, "cancelled extraction view");
         if (phase === "source admission") {
           expect.soft(rowValidation.mock.calls.length).toBeGreaterThan(0);
-          expect.soft(rowValidation.mock.calls.length).toBeLessThan(count);
+          expect.soft(rowValidation.mock.calls.length).toBeLessThan(count + 1);
           expect.soft(visits).toBe(0);
         } else if (phase === "filtering") {
           expect.soft(rowValidation).not.toHaveBeenCalled();
@@ -308,17 +311,22 @@ mcpTest.for(["artifact-extraction", "summary"] as const)(
         },
       });
     } else {
+      const firstIndex = kind === "filtered" ? 1 : 0;
+      const resultPaths =
+        kind === "filtered" ? paths : ["README.txt", ...paths];
       for (const offset of [0, 1]) {
         const reply = await callOk(client, request.name, {
           source,
-          view: { ...artifactPage, offset },
+          view: { ...view, offset },
         });
         expect(
           parseEvidence(reply.structuredContent).normalized_result,
         ).toMatchObject({
           parent_evidence_id: parent.evidence_id,
-          items: [{ index: offset + 1, relative_path: paths[offset] }],
-          coverage: { total: count, next_offset: offset + 1 },
+          items: [
+            { index: firstIndex + offset, relative_path: resultPaths[offset] },
+          ],
+          coverage: { total: resultPaths.length, next_offset: offset + 1 },
         });
       }
     }
