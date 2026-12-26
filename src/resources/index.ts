@@ -145,10 +145,8 @@ export {
 export type {
   StableArtifactFileSystem,
   StableArtifactHandle,
-  StableArtifactHandleOptions,
   StableArtifactSnapshot,
   StableArtifactStream,
-  StableArtifactStreamOptions,
 } from "./readStableArtifact.js";
 export {
   ArtifactPathRegistry,

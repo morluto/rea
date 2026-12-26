@@ -1530,6 +1530,19 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   await expectRemoved(launcher.runtimeRoots[0]);
 });
 
+const useStartupClock = () =>
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+const expireAfterSpawn = async (
+  fixture: FixtureLauncher,
+  pending: Promise<unknown>,
+  timeoutMs: number,
+) => {
+  await awaitAcknowledgement(fixture.started, pending, "silent fixture spawn");
+  await vi.advanceTimersByTimeAsync(timeoutMs);
+  return fixture.started;
+};
+
 const writeIntelHexTarget = async () => {
   const table = [0x00, 0x20, 0x00, 0x20, 0x11, 0x00, 0x00, 0x08];
   const code = [0x00, 0xbf, 0x00, 0xbf];
@@ -1580,7 +1593,7 @@ it.skipIf(process.platform === "win32").each([
   "names the %s that stopped the Intel HEX memory map check",
   async (interruption, error) => {
     vi.useFakeTimers({
-      toFake: ["setTimeout", "clearTimeout", "Date"],
+      toFake: ["setTimeout", "clearTimeout", "performance"],
       shouldAdvanceTime: true,
     });
     const target = await writeIntelHexTarget();
@@ -1620,13 +1633,12 @@ it.skipIf(process.platform === "win32").each([
 );
 
 it("applies one startup deadline and removes the private runtime", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  useStartupClock();
   const launcher = new FixtureLauncher("silent");
   const client = clientFor(launcher, { startupTimeoutMs: 30 });
 
   const pending = client.start();
-  const child = await launcher.started;
-  await vi.advanceTimersByTimeAsync(30);
+  const child = await expireAfterSpawn(launcher, pending, 30);
   const result = await waitFor(() => pending);
   vi.useRealTimers();
 
@@ -1659,7 +1671,7 @@ it.skipIf(process.platform === "win32")(
       await snapshotRead.hold(this);
       return Reflect.apply(native, this, args);
     });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    useStartupClock();
     const pending = client.start();
     try {
       const source = await snapshotRead.reached(pending, "startup target copy");
@@ -1684,7 +1696,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("returns an elapsed startup again until its deadline changes or the client closes", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  useStartupClock();
   let deadlineMs = 30;
   const launch = vi.fn<GhidraLauncher["launch"]>();
   const client = clientFor(
@@ -1698,12 +1710,7 @@ it("returns an elapsed startup again until its deadline changes or the client cl
     const fixture = new FixtureLauncher("silent");
     launch.mockImplementationOnce((session) => fixture.launch(session));
     const pending = client.start();
-    await awaitAcknowledgement(
-      fixture.started,
-      pending,
-      "silent fixture spawn",
-    );
-    await vi.advanceTimersByTimeAsync(deadlineMs);
+    await expireAfterSpawn(fixture, pending, deadlineMs);
     return waitFor(() => pending);
   };
 
@@ -1733,14 +1740,17 @@ it("returns an elapsed startup again until its deadline changes or the client cl
 });
 
 it("forgets an elapsed startup that a close interrupted during its cleanup", async () => {
-  const fixture = new FixtureLauncher("silent");
+  useStartupClock();
+  const startupTimeoutMs = 200;
+  const initial = new FixtureLauncher("silent");
+  const restarted = new FixtureLauncher("silent");
   const elapsedCleanup = phaseGate();
   let launches = 0;
   const launcher: GhidraLauncher = {
     launch: async (session) => {
-      const launched = await fixture.launch(session);
-      if (!launched.ok) return launched;
       const held = ++launches === 1;
+      const launched = await (held ? initial : restarted).launch(session);
+      if (!launched.ok) return launched;
       return ok({
         ...launched.value,
         cleanup: async () => {
@@ -1754,20 +1764,28 @@ it("forgets an elapsed startup that a close interrupted during its cleanup", asy
       });
     },
   };
-  const client = clientFor(launcher, { startupTimeoutMs: 200 });
+  const client = clientFor(launcher, { startupTimeoutMs });
   const pending = client.start();
-  await elapsedCleanup.reached(pending, "elapsed startup cleanup");
-  const closing = client.close();
-  elapsedCleanup.release();
+  let closing: ReturnType<typeof client.close>;
+  try {
+    await expireAfterSpawn(initial, pending, startupTimeoutMs);
+    const reached = elapsedCleanup.reached(pending, "elapsed startup cleanup");
+    await waitFor(() => reached);
+    closing = client.close();
+  } finally {
+    elapsedCleanup.release();
+  }
   const elapsed = await pending;
   expect(elapsed).toMatchObject({ ok: false, error: { kind: "timeout" } });
   await expect(closing).resolves.toEqual({ ok: true, value: null });
 
-  const retry = await client.start();
+  const retrying = client.start();
+  await expireAfterSpawn(restarted, retrying, startupTimeoutMs);
+  const retry = await waitFor(() => retrying);
   if (elapsed.ok || retry.ok) throw new Error("Expected startup failures");
   expect(retry.error).not.toBe(elapsed.error);
   expect(retry.error.kind).toBe("timeout");
-  expect(fixture.runtimeRoots).toHaveLength(2);
+  expect(launches).toBe(2);
 });
 
 it("cancels startup promptly and leaves no project or process", async () => {

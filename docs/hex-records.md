@@ -79,7 +79,7 @@ Root `format_metadata` (`hex-records`) records:
 | Field                                             | Meaning                                                                           |
 | ------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `encoding`, `variant`                             | `intel-hex` or `srec`; the variant derived from the record types seen, or `mixed` |
-| `line_count`, `record_count`, `data_record_count` | Lines read, non-blank records, and data records                                   |
+| `line_count`, `record_count`, `data_record_count` | Lines in the file, then records and data records up to the termination record     |
 | `data_bytes`, `duplicate_bytes`, `region_count`   | Unique decoded bytes, bytes rewritten with identical values, and regions          |
 | `lowest_address`, `highest_address`               | Address bounds of the decoded bytes, or `null` without data                       |
 | `termination`                                     | Whether Intel `01` or S-record `S7`/`S8`/`S9` was present                         |
@@ -179,7 +179,10 @@ address range and data values are unchanged.
 | Line longer than 521 (Intel) or 514 (S-record) characters, excluding the line ending        | Fails before the line is decoded                                                           |
 | Intel type `06` or higher, `S4`, wrong fixed length for Intel `01`–`05` or `S5`–`S9`        | Fails                                                                                      |
 | Intel `01` or `S7`–`S9` entirely absent                                                     | Regions are returned with unknown coverage                                                 |
-| A non-blank record after termination, or a second `S0`                                      | Fails; blank lines are allowed after the first record                                      |
+| Content on a line after the termination record                                              | Regions are returned with unknown coverage and a limitation naming the first such line     |
+| Extra characters on the same line as the termination record                                 | Fails, as for any other record                                                             |
+| A second `S0` before the termination record                                                 | Fails                                                                                      |
+| Blank lines after the first record                                                          | Accepted, also after the termination record                                                |
 | `S5`/`S6` count different from the preceding data records                                   | Fails                                                                                      |
 | Data records after the final `S5`/`S6` count                                                | Regions are retained and a limitation identifies the count that does not cover all records |
 | Termination type not matching the data address width                                        | Reported as a limitation; the declared fact is kept                                        |
@@ -189,8 +192,21 @@ address range and data values are unchanged.
 | I16HEX data above `0xFFFFF`, or data crossing the S1/S2/S3 address width                    | Fails                                                                                      |
 
 Lowercase hex, LF and CRLF line endings, and trailing spaces or tabs are
-accepted. A CR not followed by LF is an invalid character. Failures apply to
+accepted. Up to the termination record, a CR not followed by LF is an invalid character. Failures apply to
 the whole file and return no partial regions.
+
+### Content after the termination record
+
+The termination record ends the image, as it does for GNU `objcopy`. Some
+vendor files keep leftovers of a longer, overwritten export on the lines after
+it. REA does not read those lines as records, whether or not they look like
+records. Two joined HEX files therefore return the regions of the first image
+only. If the limitation names a line that starts a second image, split the file
+there and inspect both parts.
+
+If the first of two joined files has no final newline, the second one starts on
+the line of the termination record, and REA refuses the file. Add the missing
+newline first.
 
 ### Missing termination or a cut record
 

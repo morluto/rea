@@ -59,6 +59,7 @@ export interface HexRecordImage {
   readonly intel: IntelHexFacts | null;
   readonly regions: readonly HexRecordRegion[];
   readonly terminated: boolean;
+  readonly trailingLine: number | null;
   readonly limitations: readonly string[];
 }
 
@@ -103,6 +104,9 @@ const formatFailure = (line: number, detail: string): RegionDecodeFailure => ({
   message: `line ${String(line)}: ${detail}`,
 });
 
+const isBlankByte = (byte: number): boolean =>
+  byte === 0x20 || byte === 0x09 || byte === CR;
+
 class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   readonly #encoding: HexRecordEncoding;
   readonly #line: Uint8Array;
@@ -123,6 +127,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #startSegment: DeclaredValue<readonly [number, number]> | undefined;
   #header: DeclaredValue<Uint8Array> | undefined;
   #declaredCount: DeclaredValue<number> | undefined;
+  #trailingLine: number | undefined;
   readonly #dataTypes = new Set<string>();
 
   constructor(encoding: HexRecordEncoding, fileBytes: number) {
@@ -138,9 +143,14 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     while (from < chunk.length) {
       const lf = chunk.indexOf(LF, from);
       const piece = chunk.subarray(from, lf < 0 ? chunk.length : lf);
-      if (this.#lineLength + piece.length > this.#line.length)
-        return err(this.#overlong(this.#lineNumber + 1));
-      this.#line.set(piece, this.#lineLength);
+      if (this.#termination !== undefined) {
+        if (this.#trailingLine === undefined && !piece.every(isBlankByte))
+          this.#trailingLine = this.#lineNumber + 1;
+      } else {
+        if (this.#lineLength + piece.length > this.#line.length)
+          return err(this.#overlong(this.#lineNumber + 1));
+        this.#line.set(piece, this.#lineLength);
+      }
       this.#lineLength += piece.length;
       if (lf < 0) break;
       const ended = this.#endLine(true);
@@ -172,6 +182,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       intel: this.#encoding === "intel-hex" ? this.#intelFacts() : null,
       regions,
       terminated: this.#termination !== undefined,
+      trailingLine: this.#trailingLine ?? null,
       limitations: this.#limitations(),
     });
   }
@@ -187,6 +198,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     this.#lineNumber += 1;
     let length = this.#lineLength;
     this.#lineLength = 0;
+    if (this.#termination !== undefined) return ok(undefined);
     if (lfTerminated && this.#line[length - 1] === CR) length -= 1;
     if (length > maxLineChars(this.#encoding))
       return err(this.#overlong(this.#lineNumber));
@@ -203,10 +215,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         kind: parsed.error.kind,
         message: `line ${String(this.#lineNumber)}: ${parsed.error.detail}`,
       });
-    if (this.#termination !== undefined)
-      return this.#invalidRecord(
-        `record follows the termination record at line ${String(this.#termination.line)}`,
-      );
+
     this.#recordCount += 1;
     return this.#encoding === "intel-hex"
       ? this.#applyIntel(parsed.value)
@@ -407,6 +416,10 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     if (count !== undefined && count.value < this.#dataRecordCount)
       limitations.push(
         `S-record line ${String(count.line)}: the final count covers ${String(count.value)} of ${String(this.#dataRecordCount)} data records. Data after the count is retained.`,
+      );
+    if (this.#termination !== undefined && this.#trailingLine !== undefined)
+      limitations.push(
+        `The termination record at line ${String(this.#termination.line)} ends the ${HEX_RECORD_ENCODING_LABELS[this.#encoding]} image. Content from line ${String(this.#trailingLine)} on was not read as records.`,
       );
     const termination = this.#termination?.value;
     if (termination === undefined) {

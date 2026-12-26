@@ -282,6 +282,7 @@ describe("target format vocabularies", () => {
       "dos-com": "executable",
       "raw-binary": "executable",
       "gamecube-dol": "executable",
+      "intel-hex-program": "executable",
       "esp-flash-image": "archive",
       "esp8266-image": "archive",
     });

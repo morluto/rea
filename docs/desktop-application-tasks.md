@@ -97,6 +97,9 @@ operation `describe_desktop_application_task` and predicate type
   role `document`, or of the app's own state files when no document changed,
   excluding locks the export leaves out of the seed. App state files ending
   in `.log` remain eligible for checks.
+  When a file remains after an edit and all its suggested checks would
+  pass if it were missing, the draft adds `file_present`. For example,
+  removing a line from a list requires keeping the list itself.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
   holding a letter whose count changed; a new line holding an XML attribute
