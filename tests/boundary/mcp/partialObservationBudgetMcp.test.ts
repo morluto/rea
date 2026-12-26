@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest";
 import {
   inspectAnalysisView,
   summarizeOverBudgetEvidence,
+  summarizeOverBudgetEvidenceCooperatively,
 } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { cliAnalysisFailure } from "../../../src/cliLogging.js";
 import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
@@ -263,7 +264,7 @@ const readRecord = async (client: Client, uri: string) => {
   return parseEvidence(JSON.parse(content.text));
 };
 
-it("retains partial Evidence without summarizing a cancelled MCP error", async () => {
+it("retains only partial Evidence when MCP error summary delivery is cancelled", async () => {
   const reference = await connectBudgetedLayout(
     "partial-observation-reference",
   );
@@ -275,7 +276,20 @@ it("retains partial Evidence without summarizing a cancelled MCP error", async (
   expect(Buffer.byteLength(JSON.stringify(partial))).toBeGreaterThan(
     MINIMUM_AGENT_RESULT_BUDGET_BYTES,
   );
-  const summarize = vi.fn(summarizeOverBudgetEvidence);
+  const summaryGate = phaseGate<AbortSignal>();
+  let holdSummary = false;
+  const summarize = vi.fn(async (evidence: Evidence, signal?: AbortSignal) => {
+    const result = await summarizeOverBudgetEvidenceCooperatively(
+      evidence,
+      signal,
+    );
+    if (holdSummary) {
+      if (signal === undefined)
+        throw new Error("Expected the MCP request signal");
+      await summaryGate.hold(signal);
+    }
+    return result;
+  });
   const delivery = new ToolResultDelivery(
     MINIMUM_RESPONSE_BYTES,
   ).withDefaultEvidenceSummary(summarize);
@@ -306,8 +320,17 @@ it("retains partial Evidence without summarizing a cancelled MCP error", async (
   ).toEqual(partial);
   await expect(client.ping()).resolves.toEqual({});
   hold = false;
+  holdSummary = true;
+  await cancelPartial(client, server, toolCall, summaryGate);
+  expect(summarize).toHaveBeenCalledWith(partial, expect.any(AbortSignal));
+  expect(
+    session.recordsForAnalysis().map((evidence) => evidence.evidence_id),
+  ).toEqual([partial.evidence_id]);
+  holdSummary = false;
+  summarize.mockClear();
   const { error } = parseMcpToolError(await client.callTool(toolCall));
   expect(summarize).toHaveBeenCalledOnce();
+  expect(summarize).toHaveBeenCalledWith(partial, expect.any(AbortSignal));
   expect(error).toMatchObject({
     code: "resource_constraint",
     details: {
