@@ -269,14 +269,24 @@ export class PickleWalker {
       : `at offset ${String(offset)} of ${this.site.member}`;
   }
 
-  #truncated(): ParseFailureError<"truncated"> {
+  #truncated(requiredBytes?: number): ParseFailureError<"truncated"> {
     const name = OPCODES[this.#buffer[this.#opcodeStart] ?? -1];
     return truncatedInput(
       MODEL_FORMAT,
       this.#opcodeStart >= this.#end
         ? `Pickle stream ends before STOP ${this.#describe()}`
         : `Pickle ${name ?? "opcode"} ${this.#describe()} is truncated`,
-      this.#where(),
+      {
+        ...this.#where(),
+        ...(requiredBytes === undefined
+          ? {}
+          : {
+              extent: {
+                availableBytes: this.#end - this.#opcodeStart,
+                requiredBytes,
+              },
+            }),
+      },
     );
   }
 
@@ -291,8 +301,20 @@ export class PickleWalker {
     );
   }
 
+  #checkAvailable(length: number): void {
+    if (length <= this.#end - this.position) return;
+    const requiredBytes = this.position - this.#opcodeStart + length;
+    if (
+      this.#final &&
+      this.#opcodeStart < this.#end &&
+      Number.isSafeInteger(requiredBytes)
+    )
+      throw this.#truncated(requiredBytes);
+    throw NEED_MORE;
+  }
+
   #need(length: number): number {
-    if (this.position + length > this.#end) throw NEED_MORE;
+    this.#checkAvailable(length);
     const start = this.position;
     this.position += length;
     return start;
@@ -660,7 +682,7 @@ export class PickleWalker {
       }
       case 0x95: {
         const length = this.#length64();
-        if (this.position + length > this.#end) throw NEED_MORE;
+        this.#checkAvailable(length);
         this.#count(code);
         return;
       }

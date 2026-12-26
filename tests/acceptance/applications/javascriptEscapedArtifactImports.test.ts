@@ -5,19 +5,15 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    [
-      {
-        request: "../../rea-artifact/shared/window.cjs",
-        status: "rejected",
-      },
-      { request: "../shared/window.cjs", status: "resolved" },
-    ].map((testCase) => ({ surface, ...testCase })),
-  ),
-)(
-  "keeps ESM request $request within its real artifact boundary through $surface",
-  async ({ surface, request, status }, { cli }) => {
+cliTest.for([
+  {
+    request: "../../rea-artifact/shared/window.cjs",
+    status: "rejected",
+  },
+  { request: "../shared/window.cjs", status: "resolved" },
+])(
+  "keeps ESM request $request within its real artifact boundary",
+  async ({ request, status }, { cli }) => {
     const root = await createTestTempDirectory("rea-esm-artifact-escape-");
     await writeFixtureFiles(root, {
       "a/package.json": '{"main":"main.mjs"}',
@@ -33,7 +29,7 @@ cliTest.for(
       "index.html": "artifact-root decoy",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );

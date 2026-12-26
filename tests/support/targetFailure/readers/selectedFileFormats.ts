@@ -7,9 +7,15 @@ import {
   peCertificateFixture,
   pkcs7SignedDataFixture,
 } from "../../../../src/native/pe/PeCertificates.fixture.js";
+import {
+  cmsMessage,
+  profilePlist,
+  unsupportedCmsType,
+} from "../../../fixtures/provisioningProfile.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { safetensorsFixture } from "../../../fixtures/model/model.js";
+import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
@@ -36,6 +42,11 @@ const truncatedElfHeader: TargetFailureCase = {
 const malformedElfMagic: TargetFailureCase = {
   ...elfMagicOnly,
   kind: "malformed",
+};
+
+const unsupportedElfMagic: TargetFailureCase = {
+  ...elfMagicOnly,
+  kind: "unsupported",
 };
 
 const truncatedMzHeader: TargetFailureCase = {
@@ -197,7 +208,7 @@ export default targetFailureReaders([
   {
     operation: "inspect_devicetree",
     cases: [
-      malformedElfMagic,
+      unsupportedElfMagic,
       shortFdtHeader,
       {
         name: "fdt-totalsize-past-eof",
@@ -392,6 +403,29 @@ export default targetFailureReaders([
         name: "ips-truncated-body",
         kind: "malformed",
         bytes: () => appleIpsBytes({ truncateBody: true }),
+        identity: true,
+      },
+    ],
+  },
+  {
+    operation: "inspect_provisioning_profile",
+    cases: [
+      {
+        name: "provisioning-profile-truncated",
+        kind: "truncated",
+        bytes: () => cmsMessage(profilePlist()).subarray(0, 700),
+        facts: {
+          format: "provisioning-profile",
+          offset: 0,
+          available_bytes: 700,
+          required_bytes: cmsMessage(profilePlist()).length,
+        },
+        identity: true,
+      },
+      {
+        name: "provisioning-profile-other-cms-type",
+        kind: "malformed",
+        bytes: unsupportedCmsType,
         identity: true,
       },
     ],
@@ -613,6 +647,27 @@ export default targetFailureReaders([
           available_bytes: 2,
           required_bytes: 8,
         },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-entry-cut-short",
+        kind: "truncated",
+        bytes: () => pytorchZipFixture().subarray(0, 100),
+        facts: {
+          format: "zip",
+          offset: 0,
+          field: "data",
+          available_bytes: 100,
+          required_bytes: 317,
+        },
+        identity: false,
+      },
+      {
+        name: "pytorch-zip-deferred-entry-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          pytorchZipFixture({ dataDescriptors: true }).subarray(0, 100),
+        facts: { format: "zip", offset: 0, field: "data" },
         identity: false,
       },
     ],

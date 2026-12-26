@@ -45,7 +45,7 @@ function initializeGuideSearch() {
         .replaceAll("ς", "σ");
     return /^ru(?:-|$)/i.test(locale())
       ? normalized.replaceAll("ё", "е")
-      : normalized;
+      : foldLatinAccents(normalized, locale());
   };
   let revision = 0;
   let query = "";
@@ -79,7 +79,7 @@ function initializeGuideSearch() {
         labels.clear();
         labelLocale = language;
       }
-      const matches = guideMatcher(query, normalize, labels);
+      const matches = guideMatcher(query, normalize, labels, language);
 
       for (const guide of guides) {
         const add = (label, fragment = "") => {
@@ -154,14 +154,20 @@ function foldGuideCharacters(text) {
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 
-function guideMatcher(query, normalize, labels) {
+function guideMatcher(query, normalize, labels, language) {
   const terms = foldGuideCharacters(query).split(/\s+/).map(normalize);
   if (terms.every((term) => !term)) return () => false;
+  const chinese = /^zh(?:-|$)/i.test(language);
   return (text) => {
     let variants = labels.get(text);
     if (!variants) {
       const folded = foldGuideCharacters(text);
-      const localized = normalize(folded);
+      let localized = normalize(folded);
+      if (chinese)
+        localized = localized.replaceAll(
+          /(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu,
+          "",
+        );
       variants = [localized];
       if (localized.includes("ı")) {
         const tools = folded.replaceAll(
@@ -185,4 +191,15 @@ function englishLabel(message, { count } = {}) {
 function persianSearchText(text) {
   const joined = text.replaceAll("\u200c", "");
   return joined.replaceAll("ي", "ی").replaceAll("ك", "ک");
+}
+
+function foldLatinAccents(text, locale) {
+  const accents = /^fr(?:-|$)/i.test(locale)
+    ? /[àâäçéèêëîïôöùûüÿ]/gu
+    : /^es(?:-|$)/i.test(locale)
+      ? /[áéíóú]/gu
+      : null;
+  return accents
+    ? text.replaceAll(accents, (letter) => letter.normalize("NFD")[0])
+    : text;
 }

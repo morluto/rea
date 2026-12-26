@@ -201,31 +201,32 @@ it("bounds aliases separately and rejects invalid source rows", () => {
       },
     ]),
   );
-  const refused = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse({
-      kind: "native-inventory-aliases",
-      source_index: 0,
-      limit: 2,
-    }),
-  );
-  if (refused.ok) throw new Error("Expected an oversized alias-page refusal");
-  expect(projectAnalysisError(refused.error)).toMatchObject({
-    code: "resource_constraint",
-    retryable: false,
-    details: {
-      reported_limits: {
-        parent_evidence_id: source.evidenceId,
-        limit_bytes: 1024 * 1024,
-      },
-    },
+  const view = { kind: "native-inventory-aliases", source_index: 0, limit: 2 };
+  const page = project(source, view);
+  if (
+    page.kind !== "native-inventory-aliases" ||
+    page.coverage?.next_offset == null
+  )
+    throw new Error("Missing alias continuation");
+  expect(page.view).toMatchObject(view);
+  expect(page.coverage).toMatchObject({
+    examined: 1,
+    total: 2,
+    exhausted: false,
+    next_offset: 1,
   });
-  const page = project(source, {
-    kind: "native-inventory-aliases",
-    source_index: 0,
-    limit: 1,
+  expect(page.items.aliases).toEqual([
+    { alias_index: 0, name: "x".repeat(600_000) },
+  ]);
+  const next = project(source, { ...view, offset: page.coverage.next_offset });
+  expect(next).toMatchObject({
+    items: { aliases: [{ alias_index: 1, name: "y".repeat(600_000) }] },
+    coverage: { examined: 1, total: 2, exhausted: true, next_offset: null },
   });
-  expect(page.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  for (const result of [page, next])
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
   expect(() =>
     project(source, { kind: "native-inventory-aliases", source_index: 1 }),
   ).toThrow(
@@ -294,6 +295,48 @@ it.each([{ aliases: ["only"] }, { aliases: ["duplicate", "duplicate"] }])(
     });
   },
 );
+
+it("keeps an exactly fitting alias in one page", () => {
+  const read = (name: string) =>
+    project(
+      parent(freezeJsonSnapshot([{ ...rows()[0], matched_aliases: [name] }])),
+      { kind: "native-inventory-aliases", source_index: 0 },
+    );
+  const unit = Buffer.byteLength(JSON.stringify(read("x")));
+  const result = read("x".repeat(ANALYSIS_VIEW_PAGE_BYTES - unit + 1));
+  expect(Buffer.byteLength(JSON.stringify(result))).toBe(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(result.coverage).toMatchObject({
+    examined: 1,
+    exhausted: true,
+    next_offset: null,
+  });
+});
+
+it("does not refuse an exactly fitting first alias when another name follows", () => {
+  const read = (name: string, limit: number) =>
+    project(
+      parent(
+        freezeJsonSnapshot([{ ...rows()[0], matched_aliases: [name, "next"] }]),
+      ),
+      { kind: "native-inventory-aliases", source_index: 0, limit },
+    );
+  const unit = Buffer.byteLength(JSON.stringify(read("x", 1)));
+  const name = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES - unit + 1);
+  const result = read(name, 2);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBe(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(result.coverage).toMatchObject({
+    examined: 1,
+    exhausted: false,
+    next_offset: 1,
+  });
+  expect(result).toMatchObject({
+    items: { aliases: [{ alias_index: 0, name }] },
+  });
+});
 
 it("keeps parent Evidence available when one alias exceeds the page allowance", () => {
   const source = parent(

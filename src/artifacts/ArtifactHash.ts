@@ -1,3 +1,4 @@
+import type { ArtifactIntegrityClaim } from "../domain/artifactIntegrity.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type { FileHandle } from "node:fs/promises";
 import type { Stats } from "node:fs";
@@ -33,7 +34,7 @@ const classifyEmptyStream = (): ArtifactClassificationEvidence => {
 export const hashReadable = async (
   stream: Readable,
   signal?: AbortSignal,
-  integrityAlgorithm?: "sha256" | "md5",
+  integrityAlgorithm?: ArtifactIntegrityClaim["algorithm"],
   asarHeaderAdmission?: AsarHeaderAdmission,
   observeChunk?: (chunk: Buffer) => void,
 ): Promise<HashResult> => {
@@ -51,7 +52,7 @@ export const hashReadable = async (
 export const hashReadableToCompletion = async (
   stream: Readable,
   signal?: AbortSignal,
-  integrityAlgorithm?: "sha256" | "md5",
+  integrityAlgorithm?: ArtifactIntegrityClaim["algorithm"],
   asarHeaderAdmission?: AsarHeaderAdmission,
   observeChunk?: (chunk: Buffer) => void,
 ): Promise<HashResult> => {

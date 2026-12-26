@@ -1,5 +1,4 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 
@@ -22,7 +21,7 @@ import { parseGhidraFunctionInput } from "../../../src/ghidra/GhidraFunctionValu
 import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { recordsWorkflowSession } from "../../fixtures/workflowSession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
 const partialCallees = {
@@ -92,18 +91,14 @@ const connect = async (
       withAdmittedAnalysis: withAdmittedAnalysis({ kind: "fixed", analysis }),
     },
   );
-  const client = new Client(
-    { name: "fn-detail-client", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "fn-detail-client",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return { client, records, execute };
 };
 

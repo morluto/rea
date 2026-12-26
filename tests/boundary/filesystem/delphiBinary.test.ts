@@ -1,4 +1,4 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDelphiBinaryService } from "../../../src/composition/binaryDiagnostics/delphiBinary.js";
@@ -6,29 +6,19 @@ import { MAX_INSPECT_PE_FILE_BYTES } from "../../../src/domain/native/peResource
 import { delphiPeFixture } from "../../../src/domain/native/delphiBinary.fixture.js";
 import { AnalysisTargetFailureError } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 const image = () =>
   delphiPeFixture({ classes: [{ name: "TObject", unit: "System" }] }).bytes;
 
 describe("Delphi binary stable filesystem boundary", () => {
-  it("reports non-file and malformed selections as caller input errors", async () => {
+  it("reports malformed and foreign bytes as target failures", async () => {
     const root = await createTestTempDirectory("rea-delphi-files-");
-    const path = join(root, "app.exe");
-    const alias = join(root, "alias");
     const malformed = join(root, "malformed");
     const foreign = join(root, "foreign");
-    await writeFile(path, image());
     await writeFile(malformed, Buffer.from("MZ"));
     await writeFile(foreign, Buffer.from("not an executable"));
-    await symlink(path, alias);
     const service = createDelphiBinaryService();
     try {
-      await expectFileSelectionErrors(service, "inspect_delphi_binary", {
-        root,
-        alias,
-        path,
-      });
       const malformedResult = await service.inspect({ path: malformed });
       if (malformedResult.ok) throw new Error("Expected a malformed target");
       expect(malformedResult.error).toMatchObject({

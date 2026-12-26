@@ -265,6 +265,11 @@ explicit path or endpoint and do not need it.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
+  - Solidity source lines for bytecode PCs. `map_solidity_source`.
+    [source mapping guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md#map-bytecode-pcs-to-source).
+  - Solidity calldata, return, revert or log decoding with a local ABI.
+    `decode_solidity_abi_payload`.
+    [ABI payload guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-abi-payloads.md).
   - Go binaries. `inspect_go_binary`.
     [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
   - Rust binaries. `inspect_rust_binary`.
@@ -273,7 +278,7 @@ explicit path or endpoint and do not need it.
     [UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md).
   - CUDA or HIP code objects. `inspect_gpu_code_objects`.
     [GPU code objects](https://github.com/morluto/rea/blob/main/docs/gpu-code-objects.md).
-  - GGUF or Safetensors. `inspect_model_artifact`.
+  - GGUF, Safetensors or Safetensors shard indexes. `inspect_model_artifact`.
     [model file guide](https://github.com/morluto/rea/blob/main/docs/model-artifacts.md).
   - Unity IL2CPP metadata. `inspect_il2cpp_metadata`.
     [IL2CPP metadata guide](https://github.com/morluto/rea/blob/main/docs/il2cpp-metadata.md).
@@ -281,8 +286,6 @@ explicit path or endpoint and do not need it.
     [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
   - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
     [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
-  - Delphi or C++Builder binaries. `inspect_delphi_binary`.
-    [Delphi guide](https://github.com/morluto/rea/blob/main/docs/guides/native/delphi-binaries.md).
   - Windows shortcuts. `inspect_windows_shortcut`.
     [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
   - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
@@ -290,12 +293,16 @@ explicit path or endpoint and do not need it.
     [hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md).
   - ELF declarations. `inspect_elf_notes`, `inspect_elf_debug_link`, `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`.
     [notes](https://github.com/morluto/rea/blob/main/docs/elf-notes.md), [debug files](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-debug-link.md), [dependencies](https://github.com/morluto/rea/blob/main/docs/elf-dependencies.md), [unwind ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/elf-unwind-ranges.md).
+  - Delphi or C++Builder binaries. `inspect_delphi_binary`.
+    [Delphi guide](https://github.com/morluto/rea/blob/main/docs/guides/native/delphi-binaries.md).
   - DWARF compile units. `inspect_dwarf_units`.
     [DWARF guide](https://github.com/morluto/rea/blob/main/docs/guides/native/dwarf-units.md).
   - Native initializers. `inspect_native_initializers`.
     [initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md).
   - Apple crash reports. `inspect_apple_ips`.
     [Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
+  - Apple provisioning profiles and signed entitlements. `inspect_provisioning_profile`.
+    [provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
   - Linux kernel modules and build configuration. `inspect_kernel_module`, `inspect_kernel_build_config`.
     [kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md), [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md).
   - Debian packages. `inspect_deb_package`.

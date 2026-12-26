@@ -32,25 +32,37 @@ import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
 describe("analysis error projection: Hopper provider failures", () => {
-  it("reports a timed-out active Hopper request and actionable retry guidance", () => {
-    const projected = projectAnalysisError(
-      new HopperTimeoutError(30_000, "trace_feature", 42, "busy"),
-    );
-
-    expect(projected).toMatchObject({
+  it("requires readback before repeating a timed-out active Hopper request", () => {
+    const error = new HopperTimeoutError(30_000, "trace_feature", 42, "busy");
+    const continuing = projectAnalysisError(error);
+    const invocation = projectAnalysisError(error, "invocation");
+    const expected = {
       code: "provider_timeout",
       category: "timeout",
-      retryable: true,
+      retryable: false,
+      retry_class: "unknown_outcome",
       details: {
         stage: "analysis",
         operation: "trace_feature",
         request_id: 42,
         provider_state: "busy",
         retry_action: "wait",
+        outcome: "unknown",
         timeout_ms: 30_000,
       },
-    });
-    expect(projected.message).toContain("binary_session.analysis_activity");
+    };
+    expect(continuing).toMatchObject(expected);
+    expect(invocation).toMatchObject(expected);
+    expect(continuing.message).toContain("binary_session.analysis_activity");
+    expect(continuing.remediation.action).toContain(
+      "then read the current state before repeating",
+    );
+    expect(invocation.message).toContain("remained busy");
+    expect(invocation.remediation.action).toContain(
+      "Read the current state before repeating",
+    );
+    expect(invocation.remediation.action).not.toContain("binary_session");
+    expect(analysisErrorProjectionSchema.parse(invocation)).toEqual(invocation);
   });
 
   it("identifies the REA session that already owns a Hopper target", () => {
@@ -531,6 +543,11 @@ describe("analysis error projection: caller lifetime", () => {
       },
     );
     const continuing = projectAnalysisError(error);
+    expect(continuing).toMatchObject({
+      retryable: true,
+      retry_class: "same_call",
+      details: { stage: "startup", retry_action: "retry" },
+    });
     expect(continuing.details?.limit).toMatchObject({
       setting: "hopper.startup_timeout_ms",
       effective_value: 30_000,
@@ -574,11 +591,6 @@ describe("analysis error projection: Hopper caller lifetime", () => {
       new HopperProcessError(null, { operation: "search_strings" }),
       "binary_session.provider_operation_health",
       "could not determine",
-    ],
-    [
-      new HopperTimeoutError(30_000, "search_strings", 42, "busy"),
-      "binary_session.analysis_activity",
-      "remained busy",
     ],
     [
       new HopperTimeoutError(30_000, "search_strings", 42, "not_started"),
@@ -698,7 +710,11 @@ describe("Hopper error catalogue", () => {
   });
 
   it.each([
-    ["", new HopperTimeoutError(30_000, "search_strings", 1, "busy")],
+    ["", new HopperTimeoutError(30_000, "search_strings", 1, "not_started")],
+    [
+      "request sent to Hopper",
+      new HopperTimeoutError(30_000, "search_strings", 1, "busy"),
+    ],
     ["", new HopperCancelledError()],
     [
       "request sent to Hopper",

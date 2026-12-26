@@ -252,6 +252,57 @@ describe("analyzeProcedureHardwareInstructions ARM, AArch64, and RISC-V", () => 
 });
 
 describe("analyzeProcedureHardwareInstructions Xtensa, MIPS, x86, address spaces, and controls", () => {
+  it("classifies MIPS instructions that Ghidra marks as branch delay slots", () => {
+    const result = analyzeProcedureHardwareInstructions({
+      procedure: procId("reset", "0x80001000"),
+      architecture: "mips",
+      instructions: [
+        "0x80001000: jal 0x80001040",
+        "0x80001004: _mtc0 t0, Status",
+        "0x80001008: beq a0, zero, 0x80001014",
+        "0x8000100c: _di",
+        "0x80001010: mfc0 t1, Cause",
+        "0x80001014: bne a0, zero, 0x80001020",
+        "0x80001018: _tlbwi",
+        "0x8000101c: ehb",
+        "0x80001020: beq a1, zero, 0x80001028",
+        "0x80001024: _cache 0x1, 0x0(a0)",
+        "0x80001028: jr ra",
+        "0x8000102c: _ei",
+      ],
+    });
+    expect(
+      result.channels.map((channel) => [
+        channel.instruction_index,
+        channel.mnemonic,
+        channel.direction,
+        channel.target,
+      ]),
+    ).toEqual([
+      [1, "mtc0", "write", "CP0:STATUS"],
+      [3, "di", "read_modify_write", "CP0:Status.IE"],
+      [4, "mfc0", "read", "CP0:CAUSE"],
+      [6, "tlbwi", "control", null],
+      [7, "ehb", "control", null],
+      [9, "cache", "control", null],
+      [11, "ei", "read_modify_write", "CP0:Status.IE"],
+    ]);
+    expect(result.channels[0]).toMatchObject({
+      instruction_address: "0x80001004",
+      raw_instruction: "0x80001004: _mtc0 t0, Status",
+      category: "coprocessor",
+    });
+  });
+
+  it("keeps the delay-slot prefix rule to MIPS", () => {
+    const { channels } = analyzeProcedureHardwareInstructions({
+      procedure: procId("arm64_sleep", "0x1000"),
+      architecture: "arm64",
+      instructions: ["0x1000: _wfi", "0x1004: wfi"],
+    });
+    expect(channels.map((channel) => channel.instruction_index)).toEqual([1]);
+  });
+
   it("classifies Xtensa special registers, MIPS CP0, and x86 encodable imm8 vs DX-selected port I/O", () => {
     const xtensa = analyzeProcedureHardwareInstructions({
       procedure: procId("xt_ints_off", "0x40080100"),

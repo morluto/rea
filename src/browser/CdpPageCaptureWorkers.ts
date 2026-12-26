@@ -2,7 +2,8 @@ import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { CdpCaptureEvents } from "./CdpCaptureEvents.js";
 import { allowedSanitizedUrl } from "./CdpCaptureValues.js";
 import type { CaptureContext } from "./CdpPageCapture.js";
-import { observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { admitWorkerTarget, observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { err, ok } from "../domain/result.js";
 import { exclusionReasonForUrl } from "./CdpCaptureEventHelpers.js";
 import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
@@ -51,16 +52,22 @@ export const captureWorkers = async (
   for (const entry of targets) {
     const target = observedWorkerTarget(entry, context.target.id, frameIds);
     if (target === undefined) continue;
-    if (typeof target === "string") {
-      if (target === "invalid_protocol_value") malformedEntries += 1;
-      else completeness.exclude("workers", target);
+    if (target === "invalid_protocol_value") {
+      malformedEntries += 1;
       continue;
     }
-    const url = allowedSanitizedUrl(target.url, allowedOrigins);
-    if (url === undefined) {
-      completeness.exclude("workers", exclusionReasonForUrl(target.url));
+    const allowedUrl = allowedSanitizedUrl(target.url, allowedOrigins);
+    const admitted = admitWorkerTarget(
+      target,
+      allowedUrl === undefined
+        ? err(exclusionReasonForUrl(target.url))
+        : ok(allowedUrl),
+    );
+    if (!admitted.ok) {
+      completeness.exclude("workers", admitted.error);
       continue;
     }
+    const url = admitted.value;
     items.push({
       target_id: target.targetId,
       type: target.type,

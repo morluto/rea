@@ -49,14 +49,15 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
   dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
+  delphiMap: { cases: ["tests/acceptance/delphiMapCliMcp.test.ts"] },
+  nativeToolchain: {
+    cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
+  },
   delphiBinary: {
     cases: [
       "tests/acceptance/delphiBinaryCli.test.ts",
       "tests/boundary/mcp/delphiBinaryMcp.test.ts",
     ],
-  },
-  nativeToolchain: {
-    cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
@@ -80,6 +81,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   erlangBeam: { cases: ["tests/acceptance/erlangBeamCli.test.ts"] },
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
+  soliditySourceMap: {
+    cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
+  },
+  solidityAbiPayload: {
+    cases: ["tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts"],
+  },
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
@@ -179,6 +186,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  provisioningProfile: {
+    cases: ["tests/acceptance/provisioningProfileCli.test.ts"],
+  },
   pythonWheel: { cases: ["tests/acceptance/pythonWheelCli.test.ts"] },
   baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
   protobufDescriptors: {
@@ -212,6 +222,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   webSourceLocation: {
     cases: ["tests/acceptance/webSourceLocationCli.test.ts"],
   },
+  windowsMinidump: { cases: ["tests/acceptance/windowsMinidumpCli.test.ts"] },
   windowsShortcut: { cases: ["tests/acceptance/windowsShortcutCli.test.ts"] },
   yaraMatches: {
     cases: [

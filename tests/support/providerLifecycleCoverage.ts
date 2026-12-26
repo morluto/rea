@@ -70,6 +70,12 @@ const inProcess = (
 const typedFailures = (path: string) =>
   covered(test(path, "returns typed resource and cancellation failures"));
 
+const SHARED_INSPECTION_CANCEL_TEST = test(
+  "src/application/ArtifactInspectionExecution.test.ts",
+  "retains completed Evidence when the caller cancels as the provider completes: %s",
+);
+const SHARED_INSPECTION_CANCEL = covered(SHARED_INSPECTION_CANCEL_TEST);
+
 const VINEFLOWER = "tests/boundary/jvm/VineflowerProvider.boundary.test.ts";
 
 const HISTORICAL_DECODER =
@@ -379,7 +385,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/binaryDiagnostics/FileStringsService.test.ts",
-        "honors cancellation %s and closes any admitted descriptor",
+        "forwards the caller's cancellation to the inspection",
       ),
     ),
   ),
@@ -556,12 +562,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "delivers a Go CLI summary with its unchanged complete source bundle",
       ),
     ),
-    covered(
-      test(
-        "src/application/go/GoBinaryService.test.ts",
-        "honors cancellation before reading and after a completed observation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "gpu-code-objects": inProcess(
     covered(
@@ -629,7 +630,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
-          "retries a failed lease release after document, process, and runtime cleanup are confirmed",
+          "keeps only the lease after the process stops when startup cleanup first fails at the %s",
         ),
       ),
     },
@@ -947,7 +948,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "src/native/WindowsProcessSampling.test.ts",
-          "refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability",
+          "refuses an older Windows addon that offers only %j",
         ),
       ),
       handshake: notApplicable(
@@ -1231,12 +1232,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads ELF and PE hardening through the CLI and MCP",
       ),
     ),
-    covered(
-      test(
-        "tests/boundary/filesystem/binaryHardening.test.ts",
-        "returns typed resource and cancellation failures and leaves bytes unchanged",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-cdp-browser": {
     ownership: "connection",
@@ -1333,7 +1329,22 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "inspects a fixture .deb without installing it or running maintainer scripts",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/debPackage.test.ts"),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-delphi-map": inProcess(
+    covered(
+      test(
+        "tests/acceptance/delphiMapCliMcp.test.ts",
+        "reconciles exact MAP publics through CLI and MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/debugMap/DelphiMapParser.test.ts",
+        "cooperates with cancellation while scanning MAP records",
+      ),
+      SHARED_INSPECTION_CANCEL_TEST,
+    ),
   ),
   "rea-devicetree": inProcess(
     covered(
@@ -1342,12 +1353,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "inspects a relative DTB and preserves the source",
       ),
     ),
-    covered(
-      test(
-        "src/application/binaryDiagnostics/DevicetreeService.test.ts",
-        "retains a completed observation when the caller cancels as the provider completes",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-dotnet-static": inProcess(
     covered(
@@ -1384,7 +1390,16 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "preserves explicit DWARF defaults in Evidence across CLI and MCP",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-native-toolchain": inProcess(
+    covered(
+      test(
+        "tests/acceptance/nativeToolchainCli.test.ts",
+        "identifies a toolchain through CLI and MCP with the same Evidence",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-delphi-binary": inProcess(
     covered(
@@ -1398,15 +1413,6 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     typedFailures("tests/boundary/filesystem/delphiBinary.test.ts"),
-  ),
-  "rea-native-toolchain": inProcess(
-    covered(
-      test(
-        "tests/acceptance/nativeToolchainCli.test.ts",
-        "identifies a toolchain through CLI and MCP with the same Evidence",
-      ),
-    ),
-    typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),
   ),
   "rea-elf-debug-link": inProcess(
     covered(
@@ -1433,7 +1439,12 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports needed libraries, RUNPATH tokens, and versioned imports through the public CLI",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/elfDependencies.test.ts"),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/ElfDependenciesService.test.ts",
+        "retains a completed observation if the caller cancels while the provider completes",
+      ),
+    ),
   ),
   "rea-elf-notes": inProcess(
     covered(
@@ -1442,7 +1453,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "resolves section note names from a compressed string table through CLI and MCP",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/elfNotes.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-elf-unwind-ranges": inProcess(
     covered(
@@ -1451,7 +1462,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "accepts a header whose search table is omitted, as GNU ld writes it",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/elfUnwindRanges.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-erlang-beam": inProcess(
     covered(
@@ -1460,7 +1471,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports BEAM tables and code for a path relative to the CLI working directory",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/erlangBeam.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-esp-nvs": inProcess(
     covered(
@@ -1469,12 +1480,25 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "decodes an NVS slice inside a flash dump with CLI and advertised MCP parity",
       ),
     ),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-solidity-source-map": inProcess(
     covered(
       test(
-        "src/application/binaryDiagnostics/EspNvsService.test.ts",
-        "honors cancellation before reading and retains completed Evidence on late cancellation",
+        "tests/boundary/mcp/soliditySourceMapMcpCli.test.ts",
+        "maps the same PCs through CLI and stdio MCP",
       ),
     ),
+    typedFailures("src/evm/SoliditySourceMapProvider.test.ts"),
+  ),
+  "rea-solidity-abi-payload": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts",
+        "decodes the same ABI payload through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/SolidityAbiPayloadProvider.test.ts"),
   ),
   "rea-solidity-metadata": inProcess(
     covered(
@@ -1523,10 +1547,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "src/firmware/vectorTable/FirmwareVectorTableProvider.test.ts",
         "returns typed resource, integrity, and cancellation failures",
       ),
-      test(
-        "src/application/binaryDiagnostics/FirmwareVectorTableService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
+      SHARED_INSPECTION_CANCEL_TEST,
     ),
   ),
   "rea-harmony-application": inProcess(
@@ -1637,7 +1658,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports license, duplicate aliases, and version CRCs through the public CLI",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/kernelModule.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-labview-rsrc": inProcess(
     covered(
@@ -1660,12 +1681,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_maven_gradle_metadata and reports a real POM",
       ),
     ),
-    covered(
-      test(
-        "src/application/java/MavenGradleMetadataService.test.ts",
-        "retains completed Evidence and selected parameters on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-native-exports": inProcess(
     covered(
@@ -1702,7 +1718,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports PKCS#7 signer identity and BER lengths through both adapters",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peCertificates.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-imports": inProcess(
     covered(
@@ -1711,7 +1727,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "retains partial Evidence for an import name beyond the read allowance",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peImports.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-load-config": inProcess(
     covered(
@@ -1720,7 +1736,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "retains completed PE acquisition through %s",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peLoadConfig.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-overlay": inProcess(
     covered(
@@ -1729,7 +1745,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "retains completed PE acquisition through %s",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peOverlay.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-resources": inProcess(
     covered(
@@ -1738,7 +1754,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "admits the largest measured stock Windows resource table by default",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/peResources.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-pe-unwind-ranges": inProcess(
     covered(
@@ -1747,7 +1763,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads x64 exception-directory ranges identically over CLI and MCP",
       ),
     ),
-    typedFailures("src/native/pe/PeUnwindRangesProvider.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-macho-function-starts": inProcess(
     covered(
@@ -1756,7 +1772,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reads Mach-O function starts identically over CLI and packaged MCP",
       ),
     ),
-    typedFailures("src/native/apple/MachoFunctionStartsProvider.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-playwright-browser-scenario": {
     ownership: "process",
@@ -1851,10 +1867,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "summarizes a package over the agent result budget and keeps complete Evidence retained",
       ),
     ),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-provisioning-profile": inProcess(
     covered(
       test(
-        "src/application/nuget/NugetNupkgService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
+        "tests/acceptance/provisioningProfileCli.test.ts",
+        "matches app bundle comparisons and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/ProvisioningProfileProvider.test.ts",
+        "returns a cancellation instead of a partial report",
       ),
     ),
   ),
@@ -1865,12 +1890,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_python_wheel and verifies members against RECORD",
       ),
     ),
-    covered(
-      test(
-        "src/application/python/PythonWheelService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-vsix-package": inProcess(
     covered(
@@ -1879,12 +1899,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_vsix_package and reads package identity (%j)",
       ),
     ),
-    covered(
-      test(
-        "src/application/vsix/VsixPackageService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-uniffi-library": inProcess(
     covered(
@@ -1893,12 +1908,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "compares UniFFI interfaces across CLI and MCP at the export limit",
       ),
     ),
-    covered(
-      test(
-        "src/application/binaryDiagnostics/UniffiLibraryService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-protobuf-descriptors": inProcess(
     covered(
@@ -1907,12 +1917,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises recover_protobuf_descriptors and returns the same Evidence through CLI and MCP",
       ),
     ),
-    covered(
-      test(
-        "src/application/managed/ProtobufDescriptorsService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-managed-feature-inventory": inProcess(
     covered(
@@ -1921,12 +1926,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "compares managed feature Evidence across CLI and MCP before and after row limit refusals",
       ),
     ),
-    covered(
-      test(
-        "src/application/managed/ManagedFeatureInventoryService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-baml": inProcess(
     covered(
@@ -1935,12 +1935,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_baml and matches CLI and MCP element limits on the same tree",
       ),
     ),
-    covered(
-      test(
-        "src/application/managed/BamlService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-oci-image-layout": inProcess(
     covered(
@@ -1949,12 +1944,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "advertises inspect_oci_image_layout and matches CLI limits and recovery",
       ),
     ),
-    covered(
-      test(
-        "src/application/oci/OciImageLayoutService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-python-pyc": inProcess(
     covered(
@@ -1967,12 +1957,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "rejects a truncated TYPE_INT64 payload",
       ),
     ),
-    covered(
-      test(
-        "src/application/python/PythonPycService.test.ts",
-        "retains completed pyc Evidence and the opaque caller reason on late cancellation",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-release-exposure": inProcess(
     covered(
@@ -2134,6 +2119,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "rea-windows-minidump": inProcess(
+    covered(
+      test(
+        "tests/acceptance/windowsMinidumpCli.test.ts",
+        "agrees on recorded minidump evidence across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/boundary/filesystem/windowsMinidump.test.ts",
+        "classifies cancellation after the file read and retains the observed identity",
+      ),
+    ),
+  ),
   "rea-windows-shortcut": inProcess(
     covered(
       test(
@@ -2141,7 +2140,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "reports Shell Link facts through CLI and stdio MCP",
       ),
     ),
-    typedFailures("tests/boundary/filesystem/windowsShortcut.test.ts"),
+    SHARED_INSPECTION_CANCEL,
   ),
   "rea-firmware-architecture-candidates": inProcess(
     covered(
@@ -2151,10 +2150,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     covered(
-      test(
-        "src/application/binaryDiagnostics/FirmwareArchitectureCandidatesService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
-      ),
+      SHARED_INSPECTION_CANCEL_TEST,
       test(
         "tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts",
         "returns typed resource and cancellation failures",
@@ -2167,7 +2163,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           REVERSE_LAUNCH_ERRORS,
-          "preserves provider-launch ENOENT for a real execute_rizin_command target and records launch failure",
+          "records a real missing %s executable as a provider launch failure",
         ),
       ),
       handshake: ONE_SHOT,
@@ -2192,7 +2188,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           REVERSE_EDGE_CASES,
-          "releases a retained provider owner after cleanup succeeds",
+          "retains an objdump command's unverified process owner until a later inspection stops it",
         ),
       ),
     },
@@ -2249,12 +2245,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         "recovers the same complete Rust image after input and report budget changes",
       ),
     ),
-    covered(
-      test(
-        "src/application/rust/RustBinaryService.test.ts",
-        "retains completed Rust Evidence on late cancellation and keeps output failure precedence",
-      ),
-    ),
+    SHARED_INSPECTION_CANCEL,
   ),
   "sigrok-recording": {
     ownership: "process",

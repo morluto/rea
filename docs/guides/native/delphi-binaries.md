@@ -172,3 +172,7 @@ fails rather than being reported without forms.
 Not read: extended RTTI, published properties, virtual and dynamic method
 tables, text DFM resources, and Free Pascal VMTs, which have no
 self-pointer.
+
+To look up symbols or source lines in a saved MAP file, use
+[`inspect_delphi_map`](delphi-map.md). To find string literals in the code, use
+[Ghidra](../../providers/ghidra-provider.md#delphi-string-literals).

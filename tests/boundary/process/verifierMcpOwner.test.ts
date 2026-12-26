@@ -3,12 +3,19 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, type Transport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   createVerifierMcpOwner,
   VerifierStdioTransport,
+  withLoggedVerifierMcpClient,
 } from "../../../scripts/lib/verifier-mcp-owner.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+
+const verifierMcpFailure = fileURLToPath(
+  new URL("../../fixtures/verifier-mcp-failure.mjs", import.meta.url),
+);
 
 it.each(["initialize", "discovery"])(
   "closes the real MCP child when %s fails before ownership transfers",
@@ -21,11 +28,7 @@ it.each(["initialize", "discovery"])(
     );
     const transport = new VerifierStdioTransport({
       command: process.execPath,
-      args: [
-        fileURLToPath(
-          new URL("../../fixtures/verifier-mcp-failure.mjs", import.meta.url),
-        ),
-      ],
+      args: [verifierMcpFailure],
       env: {
         PATH: process.env.PATH ?? "",
         REA_TEST_EXIT_MARKER: marker,
@@ -33,15 +36,39 @@ it.each(["initialize", "discovery"])(
       },
       stderr: "pipe",
     });
-    const owner = createVerifierMcpOwner();
-    try {
-      await expect(owner.open(client, transport)).rejects.toThrow(
-        `intentional ${mode} failure`,
-      );
-      expect(await readFile(marker, "utf8")).toBe("exited");
-    } finally {
-      await owner.close();
-    }
+    const owner = closedAfterTest(createVerifierMcpOwner());
+    await expect(owner.open(client, transport)).rejects.toThrow(
+      `intentional ${mode} failure`,
+    );
+    expect(await readFile(marker, "utf8")).toBe("exited");
+  },
+);
+
+it.each(["initialize", "discovery"])(
+  "owns and closes the logged verifier when %s fails",
+  async (mode) => {
+    const workspace = await createTestTempDirectory("rea-logged-mcp-owner-");
+    const exitMarker = join(workspace, "exit.txt");
+    const ownershipMarker = join(workspace, "ownership.txt");
+    await expect(
+      withLoggedVerifierMcpClient(
+        {
+          entrypoint: verifierMcpFailure,
+          cwd: process.cwd(),
+          env: {
+            REA_TEST_EXIT_MARKER: exitMarker,
+            REA_TEST_FAILURE_MODE: mode,
+            REA_TEST_OWNERSHIP_MARKER: ownershipMarker,
+          },
+          name: "logged-verifier-owner-test",
+        },
+        async (client: Client) => {
+          await client.listTools();
+        },
+      ),
+    ).rejects.toThrow(`intentional ${mode} failure`);
+    expect(await readFile(ownershipMarker, "utf8")).toBe("owned");
+    expect(await readFile(exitMarker, "utf8")).toBe("exited");
   },
 );
 

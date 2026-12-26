@@ -1,6 +1,6 @@
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   withEvidenceCallerInputPath,
   type Evidence,
@@ -87,6 +87,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_delphi_map"),
+    callerPathHelp(
+      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
+      "Local UTF-8 MAP file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/delphiMap.js")
+        ).createDelphiMapService(),
+      "rea-delphi-map",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("identify_native_toolchain"),
     {
       description:
@@ -105,6 +121,27 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/nativeToolchain.js")
         ).createNativeToolchainService(),
       "rea-native-toolchain",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_delphi_binary"),
+    {
+      description:
+        "Identify a Delphi or C++Builder executable and read its classes, RTTI and forms",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local PE executable or DLL" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/delphiBinary.js")
+        ).createDelphiBinaryService(),
+      "rea-delphi-binary",
     ),
   );
   registerContractCommand(
@@ -233,6 +270,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/appleIps.js")
         ).createAppleIpsService(),
       "rea-apple-ips",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_provisioning_profile"),
+    callerPathHelp(
+      "Decode an Apple provisioning profile and compare it with the app's signed entitlements",
+      "Local .mobileprovision or .provisionprofile file, app bundle directory, or IPA",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/provisioningProfile.js")
+        ).createProvisioningProfileService(),
+      "rea-provisioning-profile",
     ),
   );
   registerContractCommand(
@@ -408,6 +461,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_windows_minidump"),
+    callerPathHelp(
+      "Inspect streams, threads and modules in a recorded Windows minidump",
+      "Local Windows minidump (.dmp) file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/windowsMinidump.js")
+        ).createWindowsMinidumpService(),
+      "rea-windows-minidump",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_windows_shortcut"),
     callerPathHelp(
       "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
@@ -451,27 +520,6 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/peResources.js")
         ).createPeResourcesService(),
       "rea-pe-resources",
-    ),
-  );
-  registerContractCommand(
-    cli,
-    logger,
-    contract("inspect_delphi_binary"),
-    {
-      description:
-        "Identify a Delphi or C++Builder executable and read its classes, RTTI and forms",
-      ...singleCallerPath,
-      evidenceDelivery: true,
-      fields: {
-        path: { description: "Local PE executable or DLL" },
-      },
-    },
-    deliverWithService(
-      async () =>
-        (
-          await import("../composition/binaryDiagnostics/delphiBinary.js")
-        ).createDelphiBinaryService(),
-      "rea-delphi-binary",
     ),
   );
   registerContractCommand(
@@ -562,8 +610,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -595,8 +648,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -691,6 +749,11 @@ export const registerBinaryDiagnosticsCommands = (
           name: "max-scan-bytes",
           description:
             "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+        max_pointer_comparisons: {
+          name: "max-pointer-comparisons",
+          description:
+            "Work allowed for checking Cortex-M load addresses (default 268435456)",
         },
       },
     },

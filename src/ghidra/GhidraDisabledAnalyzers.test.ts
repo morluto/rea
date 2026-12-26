@@ -68,27 +68,33 @@ describe("REA_GHIDRA_DISABLED_ANALYZERS", () => {
     ["33 analyzer names", [...namesAtLimit, "Extra Analyzer"].join(",")],
   ])("rejects %s", (_label, setting) => {
     expect(parseSetting(setting)).toMatchObject({
-      ok: false,
-      error: {
-        settings: [
-          expect.objectContaining({ setting: "REA_GHIDRA_DISABLED_ANALYZERS" }),
-        ],
+      ok: true,
+      value: {
+        ghidraConfigurationFailure: {
+          settings: [
+            expect.objectContaining({
+              setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+            }),
+          ],
+        },
       },
     });
   });
 
   it("reports allowed characters including parentheses in validation errors", () => {
     expect(parseSetting("Analyzer&calc")).toMatchObject({
-      ok: false,
-      error: {
-        settings: [
-          expect.objectContaining({
-            setting: "REA_GHIDRA_DISABLED_ANALYZERS",
-            constraint: expect.stringContaining(
-              "must be Ghidra analyzer names starting with a letter or digit and containing only letters, digits, spaces, periods, underscores, hyphens, and parentheses",
-            ),
-          }),
-        ],
+      ok: true,
+      value: {
+        ghidraConfigurationFailure: {
+          settings: [
+            expect.objectContaining({
+              setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+              constraint: expect.stringContaining(
+                "must be Ghidra analyzer names starting with a letter or digit and containing only letters, digits, spaces, periods, underscores, hyphens, and parentheses",
+              ),
+            }),
+          ],
+        },
       },
     });
   });

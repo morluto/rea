@@ -18,9 +18,6 @@ import { inspectAppleIpsInputSchema } from "../../../src/domain/native/appleIps.
 import { inspectWindowsShortcutInputSchema } from "../../../src/domain/native/windowsShortcut.js";
 import { inspectApkSignatureInputSchema } from "../../../src/domain/apkSignature/apkSignatureQuery.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
-import { inspectDelphiBinaryInputSchema } from "../../../src/domain/native/delphiBinary.js";
-import { delphiPeFixture } from "../../../src/domain/native/delphiBinary.fixture.js";
-import { DelphiBinaryProvider } from "../../../src/native/delphi/DelphiBinaryProvider.js";
 import { PeCertificatesProvider } from "../../../src/native/pe/PeCertificatesProvider.js";
 import { PeImportsProvider } from "../../../src/native/pe/PeImportsProvider.js";
 import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
@@ -29,6 +26,9 @@ import { kernelModuleFixture } from "../../../src/native/elf/KernelModule.fixtur
 import { KernelModuleProvider } from "../../../src/native/elf/KernelModuleProvider.js";
 import { elfDependencyFixture } from "../../../src/native/elf/ElfDependencies.fixture.js";
 import { ElfDependenciesProvider } from "../../../src/native/elf/ElfDependenciesProvider.js";
+import { inspectDelphiBinaryInputSchema } from "../../../src/domain/native/delphiBinary.js";
+import { delphiPeFixture } from "../../../src/domain/native/delphiBinary.fixture.js";
+import { DelphiBinaryProvider } from "../../../src/native/delphi/DelphiBinaryProvider.js";
 import { NativeExportsProvider } from "../../../src/native/exports/NativeExportsProvider.js";
 import { AppleIpsProvider } from "../../../src/native/apple/AppleIpsProvider.js";
 import { WindowsShortcutProvider } from "../../../src/native/windows/WindowsShortcutProvider.js";
@@ -70,21 +70,6 @@ const cases = [
     make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
   },
   {
-    name: "Delphi binary",
-    fixture: () =>
-      delphiPeFixture({ classes: [{ name: "TObject", unit: "System" }] }).bytes,
-    report: {
-      verdict: expect.objectContaining({ status: "identified" }),
-      vmt: expect.objectContaining({
-        classes: [expect.objectContaining({ name: "TObject" })],
-      }),
-    },
-    make: inspectionFactory(
-      DelphiBinaryProvider,
-      inspectDelphiBinaryInputSchema,
-    ),
-  },
-  {
     name: "ELF notes",
     fixture: elfNoteFixture,
     report: {
@@ -123,6 +108,21 @@ const cases = [
     make: inspectionFactory(
       ElfDependenciesProvider,
       inspectElfDependenciesInputSchema,
+    ),
+  },
+  {
+    name: "Delphi binary",
+    fixture: () =>
+      delphiPeFixture({ classes: [{ name: "TObject", unit: "System" }] }).bytes,
+    report: {
+      verdict: expect.objectContaining({ status: "identified" }),
+      vmt: expect.objectContaining({
+        classes: [expect.objectContaining({ name: "TObject" })],
+      }),
+    },
+    make: inspectionFactory(
+      DelphiBinaryProvider,
+      inspectDelphiBinaryInputSchema,
     ),
   },
   {

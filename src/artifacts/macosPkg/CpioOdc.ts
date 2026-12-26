@@ -378,15 +378,15 @@ export const parseCpioOdcPrefix = (
         ),
       );
     }
+    if (nul !== nameBytes.length - 1)
+      return finish(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          `cpio odc ${name === TRAILER ? "trailer" : "member"} name is not exactly NUL-terminated`,
+          { field: "name", offset: nameOffset },
+        ),
+      );
     if (name === TRAILER) {
-      if (nul !== nameBytes.length - 1)
-        return finish(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            "cpio odc trailer name is not exactly NUL-terminated",
-            { field: "name", offset: nameOffset },
-          ),
-        );
       if (filesize.value !== 0)
         return finish(
           malformedInput(

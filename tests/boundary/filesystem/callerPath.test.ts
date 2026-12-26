@@ -42,6 +42,28 @@ it("resolves absolute POSIX paths independently of an unavailable cwd", () => {
   }
 });
 
+it("resolves qualified Windows paths independently of an unavailable cwd", () => {
+  const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
+    throw new Error("working directory was removed");
+  });
+  try {
+    expect(
+      absoluteCallerPath("C:\\tools\\adb.exe", { platform: "win32" }),
+    ).toBe("C:\\tools\\adb.exe");
+    expect(
+      absoluteCallerPath("\\\\server\\share\\adb.exe", { platform: "win32" }),
+    ).toBe("\\\\server\\share\\adb.exe");
+    expect(
+      absoluteCallerPath("\\tools\\adb.exe", {
+        cwd: "D:\\work",
+        platform: "win32",
+      }),
+    ).toBe("D:\\tools\\adb.exe");
+  } finally {
+    cwd.mockRestore();
+  }
+});
+
 it("keeps POSIX parent components for the filesystem to resolve", () => {
   const posix = { cwd: "/work", platform: "linux" } as const;
   expect(absoluteCallerPath("link/../sample", posix)).toBe(

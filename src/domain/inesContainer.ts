@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { BinaryReader } from "./binaryContainer.js";
 import type { ParseFailure } from "./parseFailure.js";
+import type { TruncatedExtent } from "./targetFailure.js";
 import { err, ok, type Result } from "./result.js";
 
 type FailureSite = { readonly offset?: number; readonly field?: string };
+type TruncatedFailureSite = FailureSite & {
+  readonly extent?: TruncatedExtent;
+};
 
 const malformed = (detail: string, at: FailureSite = {}) =>
   err<ParseFailure>({
@@ -12,7 +16,7 @@ const malformed = (detail: string, at: FailureSite = {}) =>
     detail,
     ...at,
   });
-const truncated = (detail: string, at: FailureSite = {}) =>
+const truncated = (detail: string, at: TruncatedFailureSite = {}) =>
   err<ParseFailure>({
     kind: "truncated",
     format: "ines",
@@ -181,11 +185,16 @@ const classicDeclaration = (
       offset: 7,
       field: "flags 7",
     });
-  if (reader.range(12, 4, "reserved header bytes").some((byte) => byte !== 0))
+  const reservedStart = 12;
+  const reserved = reader.range(reservedStart, 4, "reserved header bytes");
+  const reservedOffset = reserved.findIndex((byte) => byte !== 0);
+  if (reservedOffset !== -1) {
+    const offset = reservedStart + reservedOffset;
     return malformed(
-      "ambiguous iNES mapper: reserved header bytes 12..15 are nonzero",
-      { offset: 12, field: "bytes 12..15" },
+      `ambiguous iNES mapper: reserved header byte ${String(offset)} is nonzero`,
+      { offset, field: "bytes 12..15" },
     );
+  }
   if (prgUnits === 0)
     return malformed("iNES requires at least one PRG-ROM unit", {
       offset: 4,
@@ -312,6 +321,10 @@ export const parseInesLayout = (
     return truncated("truncated iNES header: expected 16 bytes", {
       offset: 0,
       field: "header",
+      extent: {
+        availableBytes: Math.min(fileSize, prefix.length),
+        requiredBytes: 16,
+      },
     });
   const declared =
     format === "ines" ? classicDeclaration(reader) : nes2Declaration(reader);
@@ -325,7 +338,18 @@ export const parseInesLayout = (
   if (declaredEnd > BigInt(fileSize))
     return truncated(
       `truncated ${label} payload: header declares ${declaredEnd} bytes; file has ${fileSize}`,
-      { field: "payload" },
+      {
+        offset: 0,
+        field: "payload",
+        ...(declaredEnd <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? {
+              extent: {
+                availableBytes: fileSize,
+                requiredBytes: Number(declaredEnd),
+              },
+            }
+          : {}),
+      },
     );
   const regions: InesRegion[] = [];
   let offset = 0;

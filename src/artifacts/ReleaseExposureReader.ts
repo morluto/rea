@@ -141,7 +141,7 @@ import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   hasScheme,
   htmlUrlText,
-  percentDecodeBytes,
+  decodeInlineDataUrl,
   stripQueryAndFragment,
 } from "../domain/artifactPathSyntax.js";
 import { inspectSourceMapSourceContent } from "../domain/sourceMapFormat.js";
@@ -1773,42 +1773,31 @@ const examineInlineMaps = (
       state.skippedMaps += 1;
       continue;
     }
-    try {
-      const dataUrl = new URL(url);
-      dataUrl.hash = "";
-      const serialized = dataUrl.href;
-      const comma = serialized.indexOf(",");
-      if (comma < 0) {
+    if (!complete) {
+      const raw = url.split("#", 1)[0] ?? "";
+      if (raw.slice(raw.indexOf(",") + 1).includes("\ufffd")) {
         state.skippedMaps += 1;
         continue;
       }
-      if (!complete) {
-        const raw = url.split("#", 1)[0] ?? "";
-        if (raw.slice(raw.indexOf(",") + 1).includes("\ufffd")) {
-          state.skippedMaps += 1;
-          continue;
-        }
-      }
-      const metadata = serialized.slice(0, comma);
-      const body = percentDecodeBytes(serialized.slice(comma + 1));
-      // Data URLs use forgiving base64: ASCII whitespace and omitted padding
-      // are valid, but other characters must not be silently dropped.
-      const decoded = /;base64$/iu.test(metadata)
-        ? Buffer.from(atob(body.toString("latin1")), "latin1")
-        : body;
-      if (decoded.length > MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES) {
-        state.skippedMaps += 1;
-        continue;
-      }
-      state.mapsRead += 1;
-      readSourceMap(
-        state,
-        { kind: "javascript-source-map", location: member.location },
-        decoded,
-      );
-    } catch {
-      state.unparsedMaps += 1;
     }
+    const inline = decodeInlineDataUrl(
+      url,
+      MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES,
+    );
+    if (inline.kind === "invalid") {
+      state.unparsedMaps += 1;
+      continue;
+    }
+    if (inline.kind !== "decoded") {
+      state.skippedMaps += 1;
+      continue;
+    }
+    state.mapsRead += 1;
+    readSourceMap(
+      state,
+      { kind: "javascript-source-map", location: member.location },
+      inline.bytes,
+    );
   }
 };
 

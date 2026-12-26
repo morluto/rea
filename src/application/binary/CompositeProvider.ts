@@ -255,6 +255,12 @@ export class CompositeProvider implements AnalysisProvider {
             )
           : clientFor(provider).execute(operation, parameters, options);
       },
+      sessionResets: () =>
+        [...clients.values()]
+          .flatMap((client) => client.sessionResets?.() ?? [])
+          .sort((left, right) =>
+            compareUnicodeCodePoints(left.provider_id, right.provider_id),
+          ),
       runtimeLineageSnapshots: () =>
         [...clients.values()]
           .flatMap((client) => client.runtimeLineageSnapshots?.() ?? [])
@@ -267,6 +273,10 @@ export class CompositeProvider implements AnalysisProvider {
           .sort((left, right) =>
             compareUnicodeCodePoints(left.provider.id, right.provider.id),
           ),
+      pendingCommandStops: () =>
+        [...clients.values()].flatMap(
+          (client) => client.pendingCommandStops?.() ?? [],
+        ),
       reuseReadiness: () => {
         if (closed) return "blocked";
         const states = [...clients.values()].map(

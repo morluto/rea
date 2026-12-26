@@ -24,7 +24,9 @@ The root occurrence's `format_metadata` (`kind: "romfs"`) records:
 - `volume_name` and `volume_name_hex`: the NUL-terminated volume name padded to
   a 16-byte boundary. Valid UTF-8 names populate `volume_name` (`volume_name_hex: null`);
   non-UTF-8 byte sequences set `volume_name: null` and preserve the raw bytes in
-  `volume_name_hex`.
+  `volume_name_hex`. If the alignment padding after a volume or entry name
+  contains nonzero bytes, the inventory reports one such file offset and marks
+  coverage `unknown` even when both checksums are valid.
 - `full_size`, `file_size`, and `trailing_bytes`: the declared 32-bit big-endian
   filesystem size from the superblock, the observed carrier file size, and any
   bytes following `full_size`. Zero padding ending at the next 1024-byte
@@ -124,6 +126,14 @@ REA lists the file with a range limitation and reports `unknown` coverage.
 Extraction fails even though the carrier contains bytes through offset 159.
 Recover an image whose declared filesystem contains the entire file.
 Adding more padding cannot repair the entry.
+
+Inside `full_size`, every byte from `first_header_offset` through the available
+filesystem end must belong to a visited header, a visited regular file or
+symlink payload, or zero 16-byte alignment padding following an unaligned file
+or symlink payload. Unaccounted gaps between entries or after the last visited
+entry, nonzero alignment padding bytes, and overlapping visited header or
+payload ranges add a limitation and leave coverage `unknown`. Disjoint
+out-of-order entries with no gaps or overlaps still allow `complete` coverage.
 
 ## Bounded work
 

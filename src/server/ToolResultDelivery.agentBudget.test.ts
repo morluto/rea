@@ -8,6 +8,7 @@ import { createToolResultDelivery } from "./toolResult.js";
 import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
 import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 
+import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
@@ -38,8 +39,7 @@ import {
 } from "./toolResultEncoding.js";
 import {
   readRetainedEvidenceResource,
-  retainedEvidenceLink,
-  retainedEvidenceReadFits,
+  retainedEvidenceLinkCooperatively,
   retainedEvidenceUri,
 } from "./retainedEvidenceResource.js";
 
@@ -68,6 +68,61 @@ const largeEntropyEvidence = async (): Promise<Evidence> => {
   return inspected.value;
 };
 
+it.each([
+  [6, "export_evidence_bundle"],
+  [7, "inspect_analysis_view"],
+] as const)(
+  "replaces oversized native result continuations at input limit %i",
+  async (inputLimit, operation) => {
+    const evidence = await largeEntropyEvidence();
+    const ledger = new EvidenceLedger();
+    const cursor = (limit: number) => ({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: evidence.evidence_id,
+        },
+        view: { kind: "evidence-json", offset: 0, limit },
+        retain_page: false,
+      },
+    });
+    const native = vi.fn(() => ({
+      continuation: cursor(512),
+      fallback_continuation: cursor(256),
+    }));
+    const delivery = new ToolResultDelivery(
+      8_192,
+      native,
+    ).withMaximumInputElements(inputLimit);
+    const reply = await delivery.toEvidenceToolResult(
+      evidence,
+      contract,
+      ledger.record(evidence),
+    );
+    const { error } = parseMcpToolError(reply);
+    expect(native).toHaveBeenCalledOnce();
+    expect(error.details).toHaveProperty(
+      "reported_limits.next_operation",
+      operation,
+    );
+    expect(error.details).not.toHaveProperty(
+      "reported_limits.fallback_continuation",
+    );
+    if (operation === "export_evidence_bundle") {
+      expect(error.details).not.toHaveProperty("reported_limits.continuation");
+    } else {
+      expect(error.details).toHaveProperty(
+        "reported_limits.continuation.arguments.view",
+        {
+          kind: "evidence-json",
+          offset: 0,
+        },
+      );
+    }
+  },
+);
+
 const deliver = (
   delivery: ToolResultDelivery,
   evidence: Evidence,
@@ -76,7 +131,7 @@ const deliver = (
   const request = new McpToolRequest(1, contract.name);
   request.deliverySelection = { detail: undefined, pageable: true };
   return runMcpToolRequest(request, () =>
-    delivery.toEvidenceToolResult(
+    delivery.toSummarizableEvidenceToolResult(
       evidence,
       contract,
       ledger.record(evidence),
@@ -98,7 +153,7 @@ const frameBytes = (result: unknown): number => {
   return measured.bytes;
 };
 
-it("only appends a retained example when the entire MCP frame fits", () => {
+it("only appends a retained example when the entire MCP frame fits", async () => {
   const ledger = new EvidenceLedger();
   const summary = summarizeRetainedAnalysis(analysisViewJavaScriptEvidence(), {
     recordEvidence: (value) => ledger.record(value),
@@ -112,19 +167,19 @@ it("only appends a retained example when the entire MCP frame fits", () => {
       toolContract("analyze_javascript_application"),
       recorded,
     );
-  const full = render(65536);
+  const full = await render(65536);
   expect(full.content).toHaveLength(2);
   const bytes = frameBytes(full);
-  expect(render(bytes)).toEqual(full);
+  expect(await render(bytes)).toEqual(full);
   const plain = { ...full, content: full.content.slice(0, 1) };
-  expect(render(bytes - 1)).toEqual(plain);
-  expect(render(frameBytes(plain))).toEqual(plain);
-  expect(render(frameBytes(plain) - 1).isError).toBe(true);
+  expect(await render(bytes - 1)).toEqual(plain);
+  expect(await render(frameBytes(plain))).toEqual(plain);
+  expect((await render(frameBytes(plain) - 1)).isError).toBe(true);
 });
 
 it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
-  const unlimited = deliver(
+  const unlimited = await deliver(
     createToolResultDelivery(1024 * 1024 * 1024),
     evidence,
     new EvidenceLedger(),
@@ -137,7 +192,7 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
     content: unlimited.content.slice(0, -1),
   });
 
-  const short = deliver(
+  const short = await deliver(
     createToolResultDelivery(total - 1 + 1024),
     evidence,
     new EvidenceLedger(),
@@ -162,7 +217,7 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
   });
 
   const roomy = createToolResultDelivery(total + 1024);
-  const sent = deliver(roomy, evidence, new EvidenceLedger());
+  const sent = await deliver(roomy, evidence, new EvidenceLedger());
   expect(sent.isError).not.toBe(true);
   expect(frameBytes(sent)).toBeLessThanOrEqual(roomy.resultBudgetBytes);
 });
@@ -172,7 +227,7 @@ it("reads the budget seed from the environment the server captured, not the proc
   const previous = process.env[AGENT_RESULT_BUDGET_ENVIRONMENT];
   process.env[AGENT_RESULT_BUDGET_ENVIRONMENT] = String(10 * 1024 * 1024);
   try {
-    const defaulted = deliver(
+    const defaulted = await deliver(
       createToolResultDelivery(64 * 1024 * 1024),
       evidence,
       new EvidenceLedger(),
@@ -181,7 +236,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       budget_bytes: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
       budget_source: "default",
     });
-    const seeded = deliver(
+    const seeded = await deliver(
       createToolResultDelivery(64 * 1024 * 1024, {
         [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(VALID_SEED_BYTES),
       }),
@@ -195,7 +250,7 @@ it("reads the budget seed from the environment the server captured, not the proc
       budget_bytes: VALID_SEED_BYTES,
       budget_source: "setting",
     });
-    const invalid = deliver(
+    const invalid = await deliver(
       createToolResultDelivery(64 * 1024 * 1024, {
         [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
           MAXIMUM_AGENT_RESULT_BUDGET_BYTES + 1,
@@ -247,7 +302,9 @@ it("retains an inline over-budget partial observation with the request's writer,
   };
 
   const ledger = new EvidenceLedger();
-  const budgeted = errorOf(deliverFailure((value) => ledger.record(value)));
+  const budgeted = errorOf(
+    await deliverFailure((value) => ledger.record(value)),
+  );
   expect(budgeted.details.partial_observation).toMatchObject({
     operation: "inspect_analysis_view",
     normalized_result: { parent_evidence_id: evidence.evidence_id },
@@ -260,7 +317,7 @@ it("retains an inline over-budget partial observation with the request's writer,
 
   const partialBytes = Buffer.byteLength(JSON.stringify(evidence));
   const roomy = errorOf(
-    deliverFailure(
+    await deliverFailure(
       (value) => new EvidenceLedger().record(value),
       String(partialBytes + 4096),
     ),
@@ -270,7 +327,7 @@ it("retains an inline over-budget partial observation with the request's writer,
     JSON.parse(JSON.stringify(evidence)),
   );
 
-  const inline = errorOf(deliverFailure(undefined));
+  const inline = errorOf(await deliverFailure(undefined));
   expect(inline.details.partial_observation).toEqual(
     JSON.parse(JSON.stringify(evidence)),
   );
@@ -282,7 +339,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const ledger = new EvidenceLedger();
   const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
   const completeBytes = Buffer.byteLength(JSON.stringify(evidence));
-  const linked = deliver(
+  const linked = await deliver(
     createToolResultDelivery(64 * 1024 * 1024),
     evidence,
     ledger,
@@ -311,19 +368,12 @@ it("links the complete record only when one read can fit the frame, and refuses 
 
   const escaped = createToolResultDelivery(completeBytes + 1024 + 2048);
   expect(escaped.resultBudgetBytes).toBeGreaterThanOrEqual(completeBytes);
-  expect(retainedEvidenceReadFits(evidence, escaped.resultBudgetBytes)).toBe(
-    false,
-  );
-  const escapedResult = deliver(escaped, evidence, new EvidenceLedger());
+  const escapedResult = await deliver(escaped, evidence, new EvidenceLedger());
   expect(escapedResult.isError).not.toBe(true);
   expect(escapedResult.content.map(({ type }) => type)).toEqual(["text"]);
-  expect(retainedEvidenceReadFits(evidence, 64 * 1024 * 1024)).toBe(true);
-  expect(
-    retainedEvidenceReadFits(evidence, 64 * 1024 * 1024, completeBytes),
-  ).toBe(false);
 
   const narrow = createToolResultDelivery(completeBytes);
-  const unlinked = deliver(narrow, evidence, new EvidenceLedger());
+  const unlinked = await deliver(narrow, evidence, new EvidenceLedger());
   expect(unlinked.isError).not.toBe(true);
   expect(unlinked.content.map(({ type }) => type)).toEqual(["text"]);
   await expect(
@@ -354,22 +404,59 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
 });
 
-it("charges plain and escaped fragments at the exact retained read limits", () => {
+it("charges escaped fragments identically for retained links and reads", async () => {
   const evidence = createEvidence(
     unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: contract.name,
       parameters: {},
-      result: { text: "é😀".repeat(8192) + '"\\\n' },
+      result: {
+        text: "é😀".repeat(8192),
+        escaped: '"\\\n\t\u0000'.repeat(2048),
+      },
     },
+    { immutable: true },
   );
   const encoded = JSON.stringify(JSON.stringify(evidence));
   const bytes = 1024 + Buffer.byteLength(encoded) - 2;
   const units = 1024 + encoded.length - 2;
-  expect(retainedEvidenceReadFits(evidence, bytes, units)).toBe(true);
-  expect(retainedEvidenceReadFits(evidence, bytes - 1, units)).toBe(false);
-  expect(retainedEvidenceReadFits(evidence, bytes, units - 1)).toBe(false);
+  const size = Buffer.byteLength(JSON.stringify(evidence));
+  await expect(
+    retainedEvidenceLinkCooperatively(evidence, size, bytes),
+  ).resolves.toMatchObject({
+    size,
+    uri: retainedEvidenceUri(evidence.evidence_id),
+  });
+  await expect(
+    retainedEvidenceLinkCooperatively(evidence, size, bytes - 1),
+  ).resolves.toBeUndefined();
+  const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
+  const read = (budgetBytes: number, stringLimit: number, record = evidence) =>
+    readRetainedEvidenceResource(
+      uri,
+      evidence.evidence_id,
+      { lookup: () => record, budgetBytes, stringLimit },
+      new AbortController().signal,
+    );
+  await expect(read(bytes, units)).resolves.toMatchObject({
+    contents: [{ text: JSON.stringify(evidence) }],
+  });
+  await expect(read(bytes - 1, units)).rejects.toMatchObject({
+    data: { constraint: "receive-buffer" },
+  });
+  await expect(read(bytes, units - 1)).rejects.toMatchObject({
+    data: { constraint: "string-length" },
+  });
+  const limitations = [...evidence.limitations];
+  const mutable = { ...evidence, limitations };
+  await expect(read(bytes, units, mutable)).resolves.toMatchObject({
+    contents: [{ text: JSON.stringify(evidence) }],
+  });
+  limitations.push("more");
+  await expect(read(bytes, units + 100, mutable)).rejects.toMatchObject({
+    data: { constraint: "receive-buffer" },
+  });
 });
 
 it("names the bound a refused retained read crossed: REA's string limit before the byte budget", async () => {
@@ -445,7 +532,7 @@ it("summarizes a failure with an oversized observation and still links its parti
     pageable: true,
     record: (value) => ledger.record(value),
   };
-  const result = runMcpToolRequest(request, () =>
+  const result = await runMcpToolRequest(request, () =>
     delivery.toErrorToolResult(
       new AnalysisResourceConstraintError(
         contract.name,
@@ -488,7 +575,7 @@ it("bounds delivery when the complete record fits the ledger but its summary doe
     maximumRepresentationBytes:
       measuring.statistics().retainedRepresentationBytes,
   });
-  const result = deliver(
+  const result = await deliver(
     createToolResultDelivery(64 * 1024 * 1024),
     evidence,
     ledger,
@@ -560,7 +647,9 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
     request.deliverySelection = { detail: undefined, pageable: true };
     const ledger = new EvidenceLedger();
     return runMcpToolRequest(request, () =>
-      createToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+      createToolResultDelivery(
+        64 * 1024 * 1024,
+      ).toSummarizableEvidenceToolResult(
         evidence,
         budgeted,
         ledger.record(evidence),
@@ -590,7 +679,7 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
     ),
   } as unknown as typeof contract;
   expectComplete(
-    deliverWith(completeOnly, (summary) =>
+    await deliverWith(completeOnly, (summary) =>
       new EvidenceLedger().record(summary),
     ),
   );
@@ -598,13 +687,11 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
 
 it("tells the caller not to repeat a retained call that had effects", async () => {
   const evidence = await largeEntropyEvidence();
-  const remediation = (budgeted: typeof contract): string => {
+  const remediation = async (budgeted: typeof contract): Promise<string> => {
     const ledger = new EvidenceLedger();
-    const result = createToolResultDelivery(64 * 1024).toEvidenceToolResult(
-      evidence,
-      budgeted,
-      ledger.record(evidence),
-    );
+    const result = await createToolResultDelivery(
+      64 * 1024,
+    ).toEvidenceToolResult(evidence, budgeted, ledger.record(evidence));
     expect(result.isError).toBe(true);
     return (
       result.structuredContent as {
@@ -616,13 +703,15 @@ it("tells the caller not to repeat a retained call that had effects", async () =
     ...contract,
     effects: { ...contract.effects, idempotent: false },
   } as typeof contract;
-  expect(remediation(effectful)).toContain("Do not repeat the completed call");
-  expect(remediation(contract)).not.toContain(
+  expect(await remediation(effectful)).toContain(
+    "Do not repeat the completed call",
+  );
+  expect(await remediation(contract)).not.toContain(
     "Do not repeat the completed call",
   );
 });
 
-it("does not try to retain a refused-evidence capacity failure that is over the budget", () => {
+it("does not try to retain a refused-evidence capacity failure that is over the budget", async () => {
   const evidence = createEvidence(
     unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
@@ -645,8 +734,8 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
       return ledger.record(value);
     },
   };
-  const result = runMcpToolRequest(request, () =>
-    createToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+  const result = await runMcpToolRequest(request, () =>
+    createToolResultDelivery(64 * 1024 * 1024).toSummarizableEvidenceToolResult(
       evidence,
       contract,
       refused,
@@ -680,7 +769,7 @@ it("does not try to retain a refused-evidence capacity failure that is over the 
   expect(ledger.statistics().evidenceRecords).toBe(0);
 });
 
-it("does not try to retain a cancelled call's failure whose over-budget partial the ledger refused", () => {
+it("does not try to retain a cancelled call's failure whose over-budget partial the ledger refused", async () => {
   const partial = createEvidence(
     unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
@@ -701,7 +790,7 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
       return ledger.record(value);
     },
   };
-  const result = runMcpToolRequest(request, () =>
+  const result = await runMcpToolRequest(request, () =>
     createToolResultDelivery(64 * 1024 * 1024).toPartialErrorToolResult(
       cancelledBy(
         contract.name,
@@ -734,25 +823,42 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
   expect(ledger.statistics().evidenceRecords).toBe(0);
 });
 
-it("scans a retained link when its escaped size may exceed either limit", async () => {
+it("reuses a completed link measurement only for the same immutable record", async () => {
   const evidence = await largeEntropyEvidence();
   const size = Buffer.byteLength(JSON.stringify(evidence), "utf8");
   const budget = 2 * size + 1024;
   const serialize = vi.spyOn(jsonSerialization, "jsonParts");
   try {
-    const link = retainedEvidenceLink(evidence, size, budget);
+    const link = await retainedEvidenceLinkCooperatively(
+      evidence,
+      size,
+      budget,
+    );
     expect(link).toMatchObject({
       size,
       uri: retainedEvidenceUri(evidence.evidence_id),
     });
     expect(serialize).not.toHaveBeenCalled();
-    const tighterLink = retainedEvidenceLink(evidence, size, budget - 1);
+    const tighterLink = await retainedEvidenceLinkCooperatively(
+      evidence,
+      size,
+      budget - 1,
+    );
     expect(tighterLink).toEqual(link);
     expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
     serialize.mockClear();
+    await expect(
+      retainedEvidenceLinkCooperatively(evidence, size, budget - 1),
+    ).resolves.toEqual(link);
+    expect(serialize).not.toHaveBeenCalled();
     const reportedSize = Math.floor(MCP_RESULT_STRING_LIMIT / 2) + 1;
-    retainedEvidenceLink(evidence, reportedSize, 2 * reportedSize + 1024);
-    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    const other = structuredClone(evidence);
+    await retainedEvidenceLinkCooperatively(
+      other,
+      reportedSize,
+      2 * reportedSize + 1024,
+    );
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(other);
     const read = await readRetainedEvidenceResource(
       new URL(link!.uri),
       evidence.evidence_id,
@@ -765,7 +871,7 @@ it("scans a retained link when its escaped size may exceed either limit", async 
   }
 });
 
-it("keeps an intact short remediation action when bounding an over-budget MCP failure message", () => {
+it("keeps an intact short remediation action when bounding an over-budget MCP failure message", async () => {
   const ledger = new EvidenceLedger();
   const request = new McpToolRequest(1, contract.name);
   request.deliverySelection = {
@@ -774,7 +880,7 @@ it("keeps an intact short remediation action when bounding an over-budget MCP fa
     record: (value) => ledger.record(value),
   };
   const remediation = "Reduce the requested range and retry.";
-  const result = runMcpToolRequest(request, () =>
+  const result = await runMcpToolRequest(request, () =>
     createToolResultDelivery(64 * 1024 * 1024, {
       [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
         MINIMUM_AGENT_RESULT_BUDGET_BYTES,

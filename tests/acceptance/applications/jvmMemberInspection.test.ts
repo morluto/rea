@@ -12,11 +12,13 @@ import {
   javaClassFileWithReferences,
   javaClassFileWithCode,
 } from "../../fixtures/javaClassFile.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { callOk } from "../../support/mcp/toolResult.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest(
   "reads JVM declarations and original byte ranges through both adapters",
@@ -25,7 +27,7 @@ cliTest(
     const path = join(root, "Hello.class");
     const bytes = javaClassFileWithDeclarations();
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     for (const [table, offset, total, facts] of [
@@ -127,7 +129,7 @@ cliTest(
     const path = join(root, "Hello.class");
     const bytes = javaClassFileWithInterfaces();
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const inspect = async (options: Record<string, unknown>) => {
       const result = await callOk(call, "inspect_jvm_members", {
@@ -200,7 +202,7 @@ cliTest(
     const path = join(root, "Hello.class");
     const bytes = javaClassFileWithInterfaces();
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const inspect = async (selection: Record<string, unknown>) => {
       const response = await callOk(call, "inspect_jvm_members", {
@@ -285,7 +287,7 @@ cliTest(
       exhausted: true,
       next_offset: null,
     });
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const empty = await callOk(call, "inspect_jvm_members", {
       table: "methods",
@@ -306,7 +308,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-jvm-overloads-");
     const path = join(root, "Hello.class");
     await writeFile(path, javaClassFileWithOverloads());
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const query = { table: "methods", name: "read", limit: 1 };
     const read = (raw: unknown) =>
@@ -366,7 +368,7 @@ cliTest(
     const path = join(dir, "Hello.class");
     const bytes = javaClassFileWithCode();
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const inspect = async (params: Record<string, unknown>) => {
       const response = await callOk(call, "inspect_jvm_members", {
@@ -483,7 +485,7 @@ cliTest(
     const path = join(dir, "Hello.class");
     const bytes = javaClassFileWithReferences();
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const inspect = async (options: Record<string, unknown>) => {
       const result = await callOk(call, "inspect_jvm_members", {

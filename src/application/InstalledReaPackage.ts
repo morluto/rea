@@ -1,10 +1,22 @@
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { valid, validRange } from "semver";
 import { z } from "zod";
 
+import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
-import { npxCache, packageRunnerSegments } from "./PackageRunnerCachePath.js";
+import {
+  bunxCachePackageReference,
+  npxCache,
+  packageRunnerSegments,
+} from "./PackageRunnerCachePath.js";
 
 const MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 
@@ -60,31 +72,217 @@ export const installedReaPackageEvidence = (
   return evidence.every((value) => value === "absent") ? "absent" : "unknown";
 };
 
-const NPX_LAUNCHER_LAYOUTS: readonly (readonly string[])[] = [
-  [".bin", PRODUCT_IDENTITY.cliBinary],
-  [PRODUCT_IDENTITY.packageName, "scripts", "rea.mjs"],
-];
+const REA_PACKAGE_SCRIPT = [
+  PRODUCT_IDENTITY.packageName,
+  "scripts",
+  "rea.mjs",
+] as const;
+const REA_BIN_ALIAS = [".bin", PRODUCT_IDENTITY.cliBinary] as const;
 
-export const removedNpxReaScript = (
-  path: string,
-  platform: NodeJS.Platform,
-): boolean => {
-  const segments = packageRunnerSegments(path, platform);
-  const matches = NPX_LAUNCHER_LAYOUTS.some((layout) => {
+const NPX_LAUNCHER_LAYOUTS = [
+  REA_BIN_ALIAS,
+  [".bin", PRODUCT_IDENTITY.packageName],
+  REA_PACKAGE_SCRIPT,
+] as const;
+
+const BUNX_POSIX_LAUNCHER_LAYOUTS = [
+  REA_PACKAGE_SCRIPT,
+  REA_BIN_ALIAS,
+] as const;
+
+const launcherModules = (
+  segments: readonly string[],
+  layouts: readonly (readonly string[])[],
+): number | undefined => {
+  for (const layout of layouts) {
     const modules = segments.length - layout.length - 1;
-    return (
+    if (
       segments[modules] === "node_modules" &&
       layout.every(
         (segment, index) => segments[modules + 1 + index] === segment,
-      ) &&
-      npxCache(segments, modules)
-    );
-  });
-  if (!matches) return false;
+      )
+    )
+      return modules;
+  }
+  return undefined;
+};
+
+const npxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = launcherModules(segments, NPX_LAUNCHER_LAYOUTS);
+  return modules !== undefined && npxCache(segments, modules);
+};
+
+const BUNX_PACKAGE_TAG = /^[a-z][a-z0-9._-]*$/iu;
+
+const bunxReaScript = (path: string, platform: NodeJS.Platform): boolean => {
+  const segments = packageRunnerSegments(path, platform);
+  const modules = launcherModules(
+    segments,
+    platform === "win32" ? [REA_PACKAGE_SCRIPT] : BUNX_POSIX_LAUNCHER_LAYOUTS,
+  );
+  if (modules === undefined) return false;
+  const reference = bunxCachePackageReference(segments, modules);
+  const prefix = `${PRODUCT_IDENTITY.packageName}@`;
+  if (!reference?.startsWith(prefix)) return false;
+  const selector = reference.slice(prefix.length);
+  return (
+    selector.length > 0 &&
+    (BUNX_PACKAGE_TAG.test(selector) || validRange(selector) !== null)
+  );
+};
+
+const absent = (path: string): boolean => {
   try {
     lstatSync(path);
     return false;
   } catch (cause) {
     return isEnoentError(cause);
   }
+};
+
+const nixBin =
+  /^(\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32}-(rea-nodejs|rea-agents)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))\/bin\/(node|rea|rea-agents)$/u;
+
+const nixBinPath = (path: string) => {
+  const match = nixBin.exec(path);
+  if (!match || valid(match[3]) !== match[3]) return undefined;
+  return { root: match[1]!, name: match[2], bin: match[4] };
+};
+
+const nixProfile =
+  /^(?:\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32})-(?:home-manager-path|profile|user-environment|system-path)$/u;
+
+const verifiedNixScript = (path: string, interpreter: string) => {
+  const script = resolvedScript(path);
+  const suffix =
+    "/lib/node_modules/" + PRODUCT_IDENTITY.packageName + "/scripts/rea.mjs";
+  if (!script?.endsWith(suffix)) return undefined;
+  const root = script.slice(0, -suffix.length);
+  const launcher = nixBinPath(join(root, "bin", PRODUCT_IDENTITY.cliBinary));
+  if (
+    launcher?.name !== PRODUCT_IDENTITY.packageName ||
+    !isExecutableFileSync(script) ||
+    scriptPackageEvidence(script) !== "verified"
+  )
+    return undefined;
+  try {
+    if (
+      statSync(script).size > 64 * 1024 ||
+      !readFileSync(script, "utf8").startsWith("#!" + interpreter + "\n")
+    )
+      return undefined;
+    return { script, root };
+  } catch {
+    return undefined;
+  }
+};
+
+const nixLauncher = (
+  path: string,
+  script: string,
+  root: string,
+): { kind: "profile" | "result"; path: string } | undefined => {
+  const bin = dirname(path);
+  if (
+    basename(bin) !== "bin" ||
+    (basename(path) !== PRODUCT_IDENTITY.cliBinary &&
+      basename(path) !== PRODUCT_IDENTITY.packageName)
+  )
+    return undefined;
+  const directory = dirname(bin);
+  const target = resolvedScript(directory);
+  if (!target) return undefined;
+  const profile = nixProfile.test(target);
+  if (!profile && !/^result(?:-[0-9]+)?$/u.test(basename(directory)))
+    return undefined;
+  if (profile) return { kind: "profile", path };
+  const installed = join(root, "bin", basename(path));
+  if (target === root && resolvedScript(installed) === script)
+    return { kind: "result", path: installed };
+  return undefined;
+};
+
+const linkTarget = (path: string): string | undefined => {
+  try {
+    const name = basename(path);
+    if (!name || name === "." || name === "..") return undefined;
+    const physicalParent = realpathSync(dirname(path));
+    const link = resolve(physicalParent, name);
+    if (
+      !link.startsWith(
+        physicalParent.endsWith(sep) ? physicalParent : physicalParent + sep,
+      )
+    )
+      return undefined;
+    const target = readlinkSync(link);
+    return resolve(physicalParent, target);
+  } catch {
+    return undefined;
+  }
+};
+
+export const nixRegistrationLauncher = (
+  path: string | undefined,
+  interpreter: string,
+  platform: NodeJS.Platform,
+): { kind: "profile" | "result"; path: string } | undefined => {
+  if (
+    platform !== "linux" ||
+    !path ||
+    !isAbsolute(path) ||
+    path.startsWith("/nix/store/")
+  )
+    return undefined;
+  const runtime = nixBinPath(interpreter);
+  if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")
+    return undefined;
+  const selected = verifiedNixScript(path, interpreter);
+  if (!selected) return undefined;
+  let current = path;
+  const seen = new Set<string>();
+  for (let hops = 0; hops < 8; hops++) {
+    if (seen.has(current) || current.startsWith("/nix/store/"))
+      return undefined;
+    const launcher = nixLauncher(current, selected.script, selected.root);
+    if (launcher !== undefined) return launcher;
+    seen.add(current);
+    const bin = linkTarget(dirname(current));
+    if (bin !== undefined) {
+      const throughBin = join(bin, basename(current));
+      if (selected.script === resolvedScript(throughBin)) {
+        current = throughBin;
+        continue;
+      }
+    }
+    const target = linkTarget(current);
+    if (target === undefined || resolvedScript(target) !== selected.script)
+      return undefined;
+    current = target;
+  }
+  return undefined;
+};
+
+export type RemovedReaInstallation = "npx" | "bunx" | "nix";
+
+export const removedReaInstallation = (
+  interpreter: string,
+  script: string,
+  platform: NodeJS.Platform,
+): RemovedReaInstallation | undefined => {
+  if (npxReaScript(script, platform) && absent(script)) return "npx";
+  if (bunxReaScript(script, platform) && absent(script)) return "bunx";
+  if (platform !== "linux") return undefined;
+  const runtime = nixBinPath(interpreter);
+  if (runtime?.name !== "rea-nodejs" || runtime.bin !== "node")
+    return undefined;
+  const launcher = nixBinPath(script);
+  if (
+    launcher?.name === PRODUCT_IDENTITY.packageName &&
+    (launcher.bin === PRODUCT_IDENTITY.cliBinary ||
+      launcher.bin === PRODUCT_IDENTITY.packageName) &&
+    absent(launcher.root)
+  )
+    return "nix";
+  return undefined;
 };

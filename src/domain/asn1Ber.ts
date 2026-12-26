@@ -8,6 +8,7 @@ export interface Asn1BerNode {
   readonly tagNumber: number;
   readonly constructed: boolean;
   readonly lengthForm: "definite" | "indefinite";
+  readonly nonMinimalLength: boolean;
   readonly start: number;
   readonly contentStart: number;
   readonly contentEnd: number;
@@ -200,6 +201,17 @@ export const readAsn1BerHeader = (
   return { ...base, headerLength: cursor - offset, length };
 };
 
+const minimalWidth = (length: number): number =>
+  length < 0x100 ? 1 : length < 0x10000 ? 2 : length < 0x1000000 ? 3 : 4;
+
+export const hasNonMinimalAsn1Length = (header: Asn1BerHeader): boolean => {
+  if (header.length === null) return false;
+  const octets = header.headerLength - header.identifierLength;
+  return (
+    octets !== (header.length < 0x80 ? 1 : 1 + minimalWidth(header.length))
+  );
+};
+
 export class Asn1BerReader {
   readonly #budget: Budget;
 
@@ -275,6 +287,7 @@ export class Asn1BerReader {
       tagNumber,
       constructed,
       lengthForm: indefinite ? "indefinite" : "definite",
+      nonMinimalLength: hasNonMinimalAsn1Length(header),
       start: offset,
       contentStart,
       contentEnd,

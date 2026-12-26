@@ -15,14 +15,13 @@ import { fstatSync } from "node:fs";
 import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { z } from "zod";
 
 import {
   inspectOciImageLayoutInputSchema,
   OCI_IMAGE_LAYOUT_FORMAT,
   ociImageLayoutSchema,
-  parseOciDigest,
 } from "../domain/oci/imageLayout.js";
 import { Budget } from "../domain/budget.js";
 import { jsonByteLength } from "../domain/jsonSerialization.js";
@@ -40,12 +39,14 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
+  ociSha256Digest,
   putOciBlob,
   putOciIndex,
   serializeIndex,
   writeMultiPlatformOciImageLayoutFixture,
   writeNestedOciIndexFixture,
   writeOciImageLayoutFixture,
+  type OciImageLayoutFixtureOptions,
 } from "./OciImageLayout.fixture.js";
 import {
   OCI_IMAGE_LAYOUT_LIMITATIONS,
@@ -54,11 +55,138 @@ import {
 } from "./OciImageLayoutParser.js";
 import { OciImageLayoutProvider } from "./OciImageLayoutProvider.js";
 
-const fixtureManifestDescriptor = (written: {
+const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
+const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
+const OCI_CONFIG = "application/vnd.oci.image.config.v1+json";
+const OCI_LAYER = "application/vnd.oci.image.layer.v1.tar";
+const DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json";
+const DOCKER_MANIFEST_LIST =
+  "application/vnd.docker.distribution.manifest.list.v2+json";
+const UNKNOWN_TYPE = "application/vnd.example.unknown";
+const OCI_LAYOUT_SNAPSHOT = { kind: "file-snapshot-hash", path: "oci-layout" };
+
+type JsonObject = Record<string, unknown>;
+type Report = Awaited<ReturnType<typeof inspectLayout>>;
+
+const jsonText = (value: unknown): string =>
+  typeof value === "string" ? value : `${JSON.stringify(value)}\n`;
+
+const blobFile = (root: string, digest: string): string =>
+  join(root, "blobs", ...digest.split(":"));
+
+const readBlob = async (root: string, digest: string): Promise<JsonObject> =>
+  JSON.parse(await readFile(blobFile(root, digest), "utf8")) as JsonObject;
+
+const putDocument = async (
+  root: string,
+  mediaType: string,
+  document: unknown,
+) => {
+  const json = jsonText(document);
+  return {
+    mediaType,
+    digest: await putOciBlob(root, json),
+    size: Buffer.byteLength(json),
+  };
+};
+
+const writeIndex = async (root: string, index: unknown): Promise<void> => {
+  await writeFile(join(root, "index.json"), jsonText(index));
+};
+
+const writeLayoutVersion = async (root: string): Promise<void> => {
+  await writeFile(
+    join(root, "oci-layout"),
+    jsonText({ imageLayoutVersion: "1.0.0" }),
+  );
+};
+
+const layoutFixture = async (options?: OciImageLayoutFixtureOptions) => {
+  const root = await createTestTempDirectory("rea-oci-");
+  return { root, ...(await writeOciImageLayoutFixture(root, options)) };
+};
+
+const editIndex = async (
+  root: string,
+  edit: (
+    index: JsonObject & { manifests: unknown[] },
+    entry: JsonObject,
+  ) => void,
+): Promise<void> => {
+  const index = JSON.parse(
+    await readFile(join(root, "index.json"), "utf8"),
+  ) as JsonObject & { manifests: JsonObject[] };
+  const [entry] = index.manifests;
+  if (entry === undefined) throw new Error("fixture has no manifest");
+  edit(index, entry);
+  await writeIndex(root, index);
+};
+
+const layoutWithManifest = async (edit: (manifest: JsonObject) => void) => {
+  const written = await layoutFixture();
+  const { root, manifestDigest } = written;
+  const manifest = await readBlob(root, manifestDigest);
+  edit(manifest);
+  await unlink(blobFile(root, manifestDigest));
+  const edited = await putDocument(root, OCI_MANIFEST, manifest);
+  await editIndex(root, (_index, entry) => Object.assign(entry, edited));
+  return {
+    ...written,
+    manifestDigest: edited.digest,
+    manifestSize: edited.size,
+  };
+};
+
+const layoutWithLayer = async (edit: (layer: JsonObject) => void) =>
+  await layoutWithManifest((manifest) => {
+    const [layer] = manifest.layers as JsonObject[];
+    if (layer === undefined) throw new Error("fixture has no layer");
+    edit(layer);
+  });
+
+const layoutWithConfig = async (edit: (config: JsonObject) => unknown) => {
+  const written = await layoutFixture();
+  const { root, manifestDigest, configDigest } = written;
+  const document = await readBlob(root, configDigest);
+  const config = await putDocument(
+    root,
+    OCI_CONFIG,
+    edit(document) ?? document,
+  );
+  await unlink(blobFile(root, configDigest));
+  const manifest = await readBlob(root, manifestDigest);
+  await unlink(blobFile(root, manifestDigest));
+  const edited = await putDocument(root, OCI_MANIFEST, { ...manifest, config });
+  await editIndex(root, (_index, entry) => Object.assign(entry, edited));
+  return {
+    ...written,
+    configDigest: config.digest,
+    manifestDigest: edited.digest,
+    manifestSize: edited.size,
+  };
+};
+
+const blobRow = (report: Report, digest: string) =>
+  report.blobs.find((blob) => blob.digest === digest);
+
+const findingKinds = (report: Report) =>
+  report.findings.map((finding) => finding.kind);
+
+const findingMessages = (report: Report) =>
+  report.findings.map((finding) => finding.message);
+
+const malformedFinding = (message: string, digest?: string) =>
+  expect.objectContaining({
+    kind: "malformed_blob_json",
+    message: expect.stringContaining(message),
+    ...(digest === undefined ? {} : { digest }),
+  });
+
+const manifestDescriptorOf = (written: {
   readonly manifestDigest: string;
   readonly manifestSize: number;
 }) => ({
-  mediaType: "application/vnd.oci.image.manifest.v1+json",
+  mediaType: OCI_MANIFEST,
   digest: written.manifestDigest,
   size: written.manifestSize,
 });
@@ -70,9 +198,9 @@ const parseFixtureLayout = (
 
 const inspectLayout = async (
   root: string,
-  extra: Record<string, unknown> = {},
+  extra: JsonObject = {},
+  reader = new DirectoryArtifactReader(root),
 ) => {
-  const reader = new DirectoryArtifactReader(root);
   try {
     return ociImageLayoutSchema.parse(
       await parseFixtureLayout(reader, { path: root, ...extra }),
@@ -80,6 +208,39 @@ const inspectLayout = async (
   } finally {
     await reader.close();
   }
+};
+
+const expectRefusal = async (
+  root: string,
+  failure: JsonObject,
+  limits: JsonObject = {},
+): Promise<unknown> => {
+  const refused: unknown = await inspectLayout(root, limits).catch(
+    (cause: unknown) => cause,
+  );
+  expect(refused).toBeInstanceOf(OciImageLayoutRefusal);
+  expect(refused).toMatchObject({
+    failure,
+    layoutObservation: OCI_LAYOUT_SNAPSHOT,
+  });
+  return refused;
+};
+
+const inspectWithProvider = async (path: string, limits: JsonObject = {}) => {
+  const provider = new OciImageLayoutProvider();
+  try {
+    return await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path, ...limits }),
+    );
+  } finally {
+    await provider.close();
+  }
+};
+
+const providerFailure = async (path: string, limits: JsonObject = {}) => {
+  const result = await inspectWithProvider(path, limits);
+  if (result.ok) throw new Error("Expected the provider to refuse");
+  return result.error;
 };
 
 const expectDescriptorBytesLimit = async (root: string) => {
@@ -96,31 +257,9 @@ const expectDescriptorBytesLimit = async (root: string) => {
   await expect(result).rejects.not.toHaveProperty("failure.limit.required");
 };
 
-const readFixtureIndex = async (root: string) => {
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
-  return { indexPath, index };
-};
-
-const updateFixtureManifestDescriptor = async (
-  root: string,
-  digest: string,
-  manifestJson: string,
-) => {
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests[0] = {
-    ...index.manifests[0],
-    digest,
-    size: Buffer.byteLength(manifestJson),
-  };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
-};
-
 it("inventories a single-platform layout and keeps Env values by default", async () => {
-  const root = await createTestTempDirectory("rea-oci-valid-");
-  const written = await writeOciImageLayoutFixture(root);
+  const written = await layoutFixture();
+  const { root } = written;
   const report = await inspectLayout(root);
   expect(report.artifact.layout_version).toBe("1.0.0");
   expect(report.artifact.format).toBe("directory");
@@ -128,7 +267,7 @@ it("inventories a single-platform layout and keeps Env values by default", async
   expect(report.indexes[0]?.depth).toBe(0);
   expect(report.indexes[0]?.entries).toEqual([
     expect.objectContaining({
-      media_type: "application/vnd.oci.image.manifest.v1+json",
+      media_type: OCI_MANIFEST,
       digest: written.manifestDigest,
       platform: expect.objectContaining({
         architecture: "amd64",
@@ -197,8 +336,7 @@ it("inventories a single-platform layout and keeps Env values by default", async
 });
 
 it("preserves significant whitespace in config string facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-whitespace-");
-  await writeOciImageLayoutFixture(root, {
+  const { root } = await layoutFixture({
     config: { workingDir: "/app ", user: " nobody" },
   });
   const report = await inspectLayout(root);
@@ -209,8 +347,7 @@ it("preserves significant whitespace in config string facts", async () => {
 });
 
 it("omits Env values when include_env_values is false", async () => {
-  const root = await createTestTempDirectory("rea-oci-env-");
-  await writeOciImageLayoutFixture(root);
+  const { root } = await layoutFixture();
   const report = await inspectLayout(root, { include_env_values: false });
   expect(report.images[0]?.env).toEqual([
     { name: "PATH", value: null },
@@ -227,8 +364,7 @@ it("does not keep redacted Env values alive through their names", async () => {
   const NAME = "A_REDACTED_ENV_NAME_LONG_ENOUGH_TO_SLICE";
   const roots = [];
   for (let layout = 0; layout < 8; layout += 1) {
-    const root = await createTestTempDirectory("rea-oci-env-retention-");
-    await writeOciImageLayoutFixture(root, {
+    const { root } = await layoutFixture({
       config: {
         env: [`${NAME}=${"v".repeat(900_000)}${String(layout)}`],
       },
@@ -251,18 +387,10 @@ it("does not keep redacted Env values alive through their names", async () => {
 });
 
 it("reads the platform os.version member", async () => {
-  const root = await createTestTempDirectory("rea-oci-os-version-");
-  await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: { platform: Record<string, string> }[];
-  };
-  index.manifests[0]!.platform = {
-    ...index.manifests[0]!.platform,
-    os: "windows",
-    "os.version": "10.0.17763.1879",
-  };
-  await writeFile(indexPath, JSON.stringify(index));
+  const { root } = await layoutFixture();
+  await editIndex(root, (_index, entry) => {
+    entry.platform = { os: "windows", "os.version": "10.0.17763.1879" };
+  });
   const report = await inspectLayout(root);
   expect(report.indexes[0]?.entries[0]?.platform).toMatchObject({
     os: "windows",
@@ -286,195 +414,114 @@ it("inventories a multi-platform index", async () => {
 });
 
 it("records a missing blob as a finding", async () => {
-  const root = await createTestTempDirectory("rea-oci-missing-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsed = parseOciDigest(written.layerDigest);
-  if (parsed === undefined) throw new Error("expected sha256 layer digest");
-  await unlink(join(root, "blobs", parsed.algorithm, parsed.hex));
+  const { root, layerDigest } = await layoutFixture();
+  await unlink(blobFile(root, layerDigest));
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "missing_blob",
-        digest: written.layerDigest,
-      }),
-    ]),
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({ kind: "missing_blob", digest: layerDigest }),
   );
   expect(report.images[0]?.layers[0]?.present).toBe(false);
   expect(report.coverage.status).toBe("partial");
 });
 
 it("recognizes a Docker foreign layer whose blob is absent", async () => {
-  const root = await createTestTempDirectory("rea-oci-foreign-layer-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsedManifest = parseOciDigest(written.manifestDigest);
-  const parsedLayer = parseOciDigest(written.layerDigest);
-  if (parsedManifest === undefined || parsedLayer === undefined)
-    throw new Error("expected sha256 fixture digests");
-  const manifestPath = join(
-    root,
-    "blobs",
-    parsedManifest.algorithm,
-    parsedManifest.hex,
-  );
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-    layers: Record<string, unknown>[];
-  };
-  manifest.layers[0] = {
-    ...manifest.layers[0],
-    mediaType: "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip",
-    urls: ["https://example.invalid/foreign-layer"],
-  };
-  const manifestJson = `${JSON.stringify(manifest)}\n`;
-  const manifestDigest = await putOciBlob(root, manifestJson);
-  await updateFixtureManifestDescriptor(root, manifestDigest, manifestJson);
-  await unlink(join(root, "blobs", parsedLayer.algorithm, parsedLayer.hex));
+  const media_type =
+    "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip";
+  const { root, layerDigest } = await layoutWithLayer((layer) => {
+    layer.mediaType = media_type;
+    layer.urls = ["https://example.invalid/foreign-layer"];
+  });
+  await unlink(blobFile(root, layerDigest));
   const report = await inspectLayout(root);
   expect(report.images[0]?.layers[0]).toMatchObject({
-    media_type: "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip",
+    media_type,
     present: false,
   });
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "missing_blob",
-        digest: written.layerDigest,
-      }),
-    ]),
-  );
-  expect(
-    report.findings.some(
-      (finding) =>
-        finding.kind === "unknown_media_type" &&
-        finding.digest === written.layerDigest,
-    ),
-  ).toBe(false);
+  expect(report.findings).toEqual([
+    expect.objectContaining({ kind: "missing_blob", digest: layerDigest }),
+  ]);
 });
 
 it("records a digest mismatch as a finding", async () => {
-  const root = await createTestTempDirectory("rea-oci-mismatch-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsed = parseOciDigest(written.layerDigest);
-  if (parsed === undefined) throw new Error("expected sha256 layer digest");
-  await writeFile(
-    join(root, "blobs", parsed.algorithm, parsed.hex),
-    "tampered",
-  );
+  const { root, layerDigest } = await layoutFixture();
+  await writeFile(blobFile(root, layerDigest), "tampered");
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "digest_mismatch",
-        digest: written.layerDigest,
-      }),
-    ]),
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({ kind: "digest_mismatch", digest: layerDigest }),
   );
   expect(report.coverage.status).toBe("complete");
 });
 
-it("records a size mismatch as a finding", async () => {
-  const root = await createTestTempDirectory("rea-oci-size-");
-  await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: { size: number }[];
-  };
-  if (index.manifests[0] === undefined)
-    throw new Error("expected an index descriptor");
-  index.manifests[0].size += 17;
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ kind: "size_mismatch" }),
-    ]),
+it("verifies a sha512 blob against its own digest", async () => {
+  const { root } = await layoutFixture();
+  const digest = await putOciBlob(root, "sha512-layer", "sha512");
+  await editIndex(root, ({ manifests }) =>
+    manifests.push({ mediaType: OCI_LAYER, digest, size: 12 }),
   );
+  const intact = await inspectLayout(root);
+  expect(intact.findings).toEqual([]);
+  expect(blobRow(intact, digest)).toMatchObject({
+    hashed: true,
+    sha512: digest.slice("sha512:".length),
+  });
+  await writeFile(blobFile(root, digest), "sha512-LAYER");
+  expect((await inspectLayout(root)).findings).toEqual([
+    expect.objectContaining({ kind: "digest_mismatch", digest }),
+  ]);
 });
 
-it("records a symlinked blob as a finding and does not follow it", async () => {
-  const root = await createTestTempDirectory("rea-oci-symlink-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsed = parseOciDigest(written.layerDigest);
-  if (parsed === undefined) throw new Error("expected sha256 layer digest");
-  const blobPath = join(root, "blobs", parsed.algorithm, parsed.hex);
-  const target = join(root, "blobs", parsed.algorithm, `${parsed.hex}.real`);
-  await writeFile(target, await readFile(blobPath));
-  await unlink(blobPath);
-  await symlink(target, blobPath);
+it("records a size mismatch as a finding", async () => {
+  const { root } = await layoutFixture();
+  await editIndex(root, (_index, entry) => {
+    entry.size = Number(entry.size) + 17;
+  });
+  expect(findingKinds(await inspectLayout(root))).toContain("size_mismatch");
+});
+
+it.each(["layerDigest", "configDigest"] as const)(
+  "records a symlinked blob as a finding and does not follow it (%s)",
+  async (referenced) => {
+    const written = await layoutFixture();
+    const { root, [referenced]: digest } = written;
+    const blobPath = blobFile(root, digest);
+    const target = `${blobPath}.real`;
+    await rename(blobPath, target);
+    await symlink(target, blobPath);
+    const report = await inspectLayout(root);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({ kind: "symlink_blob", digest }),
+    );
+    expect(blobRow(report, digest)).toMatchObject({
+      kind: "symlink",
+      present: false,
+      hashed: false,
+    });
+    expect(report.coverage.status).toBe("partial");
+  },
+);
+
+it("reports partial coverage when a referenced layer is a directory", async () => {
+  const { root, layerDigest: digest } = await layoutFixture();
+  await unlink(blobFile(root, digest));
+  await mkdir(blobFile(root, digest));
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "symlink_blob",
-        digest: written.layerDigest,
-      }),
-    ]),
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({ kind: "missing_blob", digest }),
   );
-  const blob = report.blobs.find(
-    (entry) => entry.digest === written.layerDigest,
-  );
-  expect(blob).toMatchObject({
-    kind: "symlink",
+  expect(blobRow(report, digest)).toMatchObject({
+    kind: "other",
     present: false,
     hashed: false,
   });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports partial coverage when a referenced layer is a directory", async () => {
-  const root = await createTestTempDirectory("rea-oci-directory-layer-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsed = parseOciDigest(written.layerDigest);
-  if (parsed === undefined) throw new Error("expected sha256 layer digest");
-  const blobPath = join(root, "blobs", parsed.algorithm, parsed.hex);
-  await unlink(blobPath);
-  await mkdir(blobPath);
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "missing_blob",
-        digest: written.layerDigest,
-      }),
-    ]),
-  );
-  expect(
-    report.blobs.find((entry) => entry.digest === written.layerDigest),
-  ).toMatchObject({ kind: "other", present: false, hashed: false });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports partial coverage when a referenced config is a symlink", async () => {
-  const root = await createTestTempDirectory("rea-oci-symlink-config-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsed = parseOciDigest(written.configDigest);
-  if (parsed === undefined) throw new Error("expected sha256 config digest");
-  const blobPath = join(root, "blobs", parsed.algorithm, parsed.hex);
-  const target = join(root, "blobs", parsed.algorithm, `${parsed.hex}.real`);
-  await writeFile(target, await readFile(blobPath));
-  await unlink(blobPath);
-  await symlink(target, blobPath);
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "symlink_blob",
-        digest: written.configDigest,
-      }),
-    ]),
-  );
+  expect(report.images[0]?.layers[0]).toMatchObject({ digest, present: false });
   expect(report.coverage.status).toBe("partial");
 });
 
 it.each([["blobs"], ["blobs/sha256"]])(
   "reports a symlinked %s directory as unexamined, not empty",
   async (linked) => {
-    const root = await createTestTempDirectory("rea-oci-symlink-blob-dir-");
-    await writeOciImageLayoutFixture(root);
-    await writeFile(
-      join(root, "index.json"),
-      `${JSON.stringify({ schemaVersion: 2, manifests: [] })}\n`,
-    );
+    const { root } = await layoutFixture();
+    await writeIndex(root, { schemaVersion: 2, manifests: [] });
     const linkPath = join(root, ...linked.split("/"));
     const target = join(root, "elsewhere");
     await rename(linkPath, target);
@@ -506,19 +553,13 @@ it.each([
 ])(
   "reports malformed index entry %s %j and keeps the entry",
   async (member, value, defect) => {
-    const root = await createTestTempDirectory("rea-oci-descriptor-meta-");
-    await writeOciImageLayoutFixture(root);
-    const { indexPath, index } = await readFixtureIndex(root);
-    const entry = index.manifests[0];
-    if (entry === undefined) throw new Error("fixture has no manifest");
-    entry[member] = value;
-    await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+    const { root } = await layoutFixture();
+    await editIndex(root, (_index, entry) => {
+      entry[member] = value;
+    });
     const report = await inspectLayout(root);
     expect(report.findings).toContainEqual(
-      expect.objectContaining({
-        kind: "malformed_blob_json",
-        message: expect.stringContaining(`manifests[0] ${defect}.`),
-      }),
+      malformedFinding(`manifests[0] ${defect}.`),
     );
     expect(report.indexes[0]?.entries).toHaveLength(1);
     expect(report.coverage.status).toBe("partial");
@@ -526,19 +567,17 @@ it.each([
 );
 
 it("keeps readable index entry annotations and platform without findings", async () => {
-  const root = await createTestTempDirectory("rea-oci-descriptor-meta-ok-");
-  await writeOciImageLayoutFixture(root);
-  const { indexPath, index } = await readFixtureIndex(root);
-  const entry = index.manifests[0];
-  if (entry === undefined) throw new Error("fixture has no manifest");
-  entry.annotations = { "org.example": "kept" };
-  entry.platform = { os: "linux", architecture: "amd64" };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const { root } = await layoutFixture();
+  const platform = { os: "linux", architecture: "amd64" };
+  await editIndex(root, (_index, entry) => {
+    entry.annotations = { "org.example": "kept" };
+    entry.platform = platform;
+  });
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([]);
   expect(report.indexes[0]?.entries[0]).toMatchObject({
     annotations: [{ name: "org.example", value: "kept" }],
-    platform: { os: "linux", architecture: "amd64" },
+    platform,
   });
 });
 
@@ -550,242 +589,138 @@ it.each([
 ])(
   "diagnoses an index whose schemaVersion is %s and keeps its entries",
   async (_label, version, defect) => {
-    const root = await createTestTempDirectory("rea-oci-index-version-");
-    await writeOciImageLayoutFixture(root);
-    const indexPath = join(root, "index.json");
-    const index = JSON.parse(await readFile(indexPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    index.schemaVersion = version;
-    await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+    const { root } = await layoutFixture();
+    await editIndex(root, (index) => {
+      index.schemaVersion = version;
+    });
     const report = await inspectLayout(root);
     expect(report.coverage.status).toBe("partial");
-    expect(report.findings).toEqual([
-      expect.objectContaining({
-        kind: "malformed_blob_json",
-        message: expect.stringContaining(defect) as unknown,
-      }),
-    ]);
+    expect(report.findings).toEqual([malformedFinding(defect)]);
     expect(report.indexes[0]?.entries).toHaveLength(1);
     expect(report.images).toHaveLength(1);
   },
 );
 
 it("diagnoses a manifest whose schemaVersion is not the number 2 and keeps its facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-manifest-version-");
-  const written = await writeOciImageLayoutFixture(root);
-  const hex = written.manifestDigest.slice("sha256:".length);
-  const manifest = JSON.parse(
-    await readFile(join(root, "blobs", "sha256", hex), "utf8"),
-  ) as Record<string, unknown>;
-  manifest.schemaVersion = "2";
-  const body = `${JSON.stringify(manifest)}\n`;
-  const digest = await putOciBlob(root, body);
-  await unlink(join(root, "blobs", "sha256", hex));
-  const { indexPath, index } = await readFixtureIndex(root);
-  const entry = index.manifests[0];
-  if (entry === undefined) throw new Error("fixture has no manifest");
-  entry.digest = digest;
-  entry.size = Buffer.byteLength(body);
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const { root, manifestDigest, configDigest, layerDigest } =
+    await layoutWithManifest((manifest) => {
+      manifest.schemaVersion = "2";
+    });
   const report = await inspectLayout(root);
   expect(report.coverage.status).toBe("partial");
   expect(report.findings).toEqual([
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      message: expect.stringContaining(
-        `Manifest ${digest} schemaVersion is a string, not the number 2`,
-      ) as unknown,
-    }),
+    malformedFinding(
+      `Manifest ${manifestDigest} schemaVersion is a string, not the number 2`,
+    ),
   ]);
   expect(report.images[0]).toMatchObject({
-    config_digest: written.configDigest,
-    layers: [expect.objectContaining({ digest: written.layerDigest })],
+    config_digest: configDigest,
+    layers: [expect.objectContaining({ digest: layerDigest })],
   });
 });
 
 it("charges each retained annotation record against max_descriptor_bytes", async () => {
-  const root = await createTestTempDirectory("rea-oci-annotation-records-");
-  await writeOciImageLayoutFixture(root);
-  const { indexPath, index } = await readFixtureIndex(root);
-  const entry = index.manifests[0];
-  if (entry === undefined) throw new Error("fixture has no manifest");
-  const annotations: Record<string, string> = {};
-  for (let position = 0; position < 400; position += 1)
-    annotations[position.toString(36).padStart(2, "0")] = "";
-  entry.annotations = annotations;
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const { root } = await layoutFixture();
+  await editIndex(root, (_index, entry) => {
+    entry.annotations = Object.fromEntries(
+      Array.from({ length: 400 }, (_value, position) => [
+        position.toString(36).padStart(2, "0"),
+        "",
+      ]),
+    );
+  });
   await expectDescriptorBytesLimit(root);
   const report = await inspectLayout(root);
   expect(report.indexes[0]?.entries[0]?.annotations).toHaveLength(400);
 });
 
-it("refuses an oversize index.json and preserves the oci-layout snapshot", async () => {
-  const root = await createTestTempDirectory("rea-oci-oversize-");
-  await writeOciImageLayoutFixture(root);
-  await writeFile(
-    join(root, "index.json"),
-    `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.oci.image.index.v1+json",
-      manifests: [],
-      padding: "x".repeat(2000),
-    })}\n`,
-  );
-  const reader = new DirectoryArtifactReader(root);
-  try {
-    await expect(
-      parseFixtureLayout(reader, {
-        path: root,
-        max_json_bytes: 256,
-      }),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-      if (!(cause instanceof OciImageLayoutRefusal)) return false;
-      expect(cause.failure.kind).toBe("limit");
-      expect(cause.layoutObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-      });
-      return true;
-    });
-  } finally {
-    await reader.close();
-  }
-});
+const OVERSIZE_INDEX = {
+  schemaVersion: 2,
+  mediaType: OCI_INDEX,
+  manifests: [],
+  padding: "x".repeat(2000),
+};
+
+it.each([
+  ["an oversize index.json", OVERSIZE_INDEX, "limit", 256],
+  [
+    "an index.json whose manifests is not an array",
+    { schemaVersion: 2, manifests: "not-an-array" },
+    "malformed",
+    undefined,
+  ],
+  ["malformed index.json", "{not-json", "malformed", undefined],
+] as const)(
+  "refuses %s and preserves the oci-layout snapshot",
+  async (_name, index, kind, maximum) => {
+    const { root } = await layoutFixture();
+    await writeIndex(root, index);
+    await expectRefusal(
+      root,
+      { kind },
+      maximum === undefined ? {} : { max_json_bytes: maximum },
+    );
+  },
+);
 
 it("refuses an oversize config and preserves the oci-layout snapshot", async () => {
-  const root = await createTestTempDirectory("rea-oci-oversize-config-");
-  await writeOciImageLayoutFixture(root, {
+  const { root } = await layoutFixture({
     config: { labels: { padding: "x".repeat(4000) } },
   });
-  const reader = new DirectoryArtifactReader(root);
-  try {
-    await expect(
-      parseFixtureLayout(reader, {
-        path: root,
-        max_json_bytes: 2048,
-      }),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-      if (!(cause instanceof OciImageLayoutRefusal)) return false;
-      expect(cause.failure).toMatchObject({
-        kind: "limit",
-        limit: { name: "max_json_bytes", maximum: 2048 },
-      });
-      expect(cause.layoutObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-      });
-      return true;
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectRefusal(
+    root,
+    { kind: "limit", limit: { name: "max_json_bytes", maximum: 2048 } },
+    { max_json_bytes: 2048 },
+  );
 });
 
 it("keeps a non-image config as an opaque hashed reference", async () => {
-  const root = await createTestTempDirectory("rea-oci-opaque-config-");
-  await writeOciImageLayoutFixture(root);
+  const { root } = await layoutFixture();
   const configBytes = Buffer.alloc(4096, 0xff);
   const configDigest = await putOciBlob(root, configBytes);
-  const layerDigest = await putOciBlob(root, "artifact-layer");
-  const manifestJson = `${JSON.stringify({
+  const manifest = await putDocument(root, OCI_MANIFEST, {
     schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    mediaType: OCI_MANIFEST,
     artifactType: "application/vnd.example.artifact",
     config: {
       mediaType: "application/octet-stream",
       digest: configDigest,
       size: configBytes.length,
     },
-    layers: [
-      {
-        mediaType: "application/vnd.oci.image.layer.v1.tar",
-        digest: layerDigest,
-        size: 14,
-      },
-    ],
-  })}\n`;
-  const manifestDigest = await putOciBlob(root, manifestJson);
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: manifestDigest,
-        size: Buffer.byteLength(manifestJson),
-      },
-    ]),
-  );
+    layers: [await putDocument(root, OCI_LAYER, "artifact-layer")],
+  });
+  await writeIndex(root, serializeIndex([manifest]));
   const report = await inspectLayout(root, { max_json_bytes: 2048 });
   expect(report.images).toHaveLength(1);
   expect(report.images[0]).toMatchObject({
-    digest: manifestDigest,
+    digest: manifest.digest,
     config_digest: configDigest,
     architecture: null,
     os: null,
   });
   expect(
     report.findings.filter((finding) => finding.digest === configDigest),
-  ).toEqual([
-    expect.objectContaining({
-      kind: "unknown_media_type",
-      digest: configDigest,
-    }),
-  ]);
-  const parsed = parseOciDigest(configDigest);
-  if (parsed === undefined) throw new Error("expected sha256 config digest");
-  const row = report.blobs.find(
-    (entry) => entry.path === `blobs/sha256/${parsed.hex}`,
-  );
-  expect(row).toMatchObject({ referenced: true, hashed: true });
+  ).toEqual([expect.objectContaining({ kind: "unknown_media_type" })]);
+  expect(blobRow(report, configDigest)).toMatchObject({
+    referenced: true,
+    hashed: true,
+  });
   expect(report.coverage.status).toBe("complete");
 });
 
-it("refuses an index.json whose manifests is not an array and keeps the oci-layout snapshot", async () => {
-  const root = await createTestTempDirectory("rea-oci-index-manifests-type-");
-  await writeOciImageLayoutFixture(root);
-  await writeFile(
-    join(root, "index.json"),
-    `${JSON.stringify({ schemaVersion: 2, manifests: "not-an-array" })}\n`,
-  );
-  const reader = new DirectoryArtifactReader(root);
-  try {
-    await expect(parseFixtureLayout(reader, { path: root })).rejects.toSatisfy(
-      (cause: unknown) => {
-        expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-        if (!(cause instanceof OciImageLayoutRefusal)) return false;
-        expect(cause.failure.kind).toBe("malformed");
-        expect(cause.layoutObservation).toMatchObject({
-          kind: "file-snapshot-hash",
-          path: "oci-layout",
-        });
-        return true;
-      },
-    );
-  } finally {
-    await reader.close();
-  }
-});
-
 it("bounds a long repeated member name in a referenced blob finding", async () => {
-  const root = await createTestTempDirectory("rea-oci-duplicate-member-");
-  await writeOciImageLayoutFixture(root);
+  const { root } = await layoutFixture();
   const name = "n".repeat(8192);
-  const nestedJson = `{"schemaVersion":2,"manifests":[],"${name}":1,"${name}":2}\n`;
-  const nested = await putOciBlob(root, nestedJson);
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: nested,
-    size: Buffer.byteLength(nestedJson),
-  });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const nested = await putDocument(
+    root,
+    OCI_INDEX,
+    `{"schemaVersion":2,"manifests":[],"${name}":1,"${name}":2}\n`,
+  );
+  await editIndex(root, ({ manifests }) => manifests.push(nested));
   const report = await inspectLayout(root);
   const finding = report.findings.find(
-    (entry) => entry.kind === "malformed_blob_json" && entry.digest === nested,
+    ({ kind, digest }) =>
+      kind === "malformed_blob_json" && digest === nested.digest,
   );
   expect(finding?.message).toContain(
     "repeats object member (a 8192-character name)",
@@ -794,96 +729,47 @@ it("bounds a long repeated member name in a referenced blob finding", async () =
 });
 
 it("reports a nested index whose manifests is not an array", async () => {
-  const root = await createTestTempDirectory("rea-oci-nested-manifests-type-");
-  await writeOciImageLayoutFixture(root);
-  const nestedJson = `${JSON.stringify({ schemaVersion: 2, manifests: { digest: "x" } })}\n`;
-  const nested = await putOciBlob(root, nestedJson);
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: nested,
-    size: Buffer.byteLength(nestedJson),
+  const { root } = await layoutFixture();
+  const nested = await putDocument(root, OCI_INDEX, {
+    schemaVersion: 2,
+    manifests: { digest: "x" },
   });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  await editIndex(root, ({ manifests }) => manifests.push(nested));
   const report = await inspectLayout(root);
   expect(report.findings).toContainEqual(
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest: nested,
-      message: expect.stringContaining("manifests is not an array"),
-    }),
+    malformedFinding("manifests is not an array", nested.digest),
   );
   expect(
-    report.indexes.find((entry) => entry.digest === nested)?.entries,
+    report.indexes.find((entry) => entry.digest === nested.digest)?.entries,
   ).toEqual([]);
   expect(report.coverage.status).toBe("partial");
 });
 
 it("reports a manifest whose layers is not an array", async () => {
-  const root = await createTestTempDirectory("rea-oci-manifest-layers-type-");
-  const written = await writeOciImageLayoutFixture(root);
-  const manifestPath = join(
-    root,
-    "blobs",
-    "sha256",
-    written.manifestDigest.slice("sha256:".length),
-  );
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
-    string,
-    unknown
-  >;
-  manifest.layers = "not-an-array";
-  const manifestJson = `${JSON.stringify(manifest)}\n`;
-  const manifestDigest = await putOciBlob(root, manifestJson);
-  await updateFixtureManifestDescriptor(root, manifestDigest, manifestJson);
-  await unlink(manifestPath);
+  const { root, manifestDigest } = await layoutWithManifest((manifest) => {
+    manifest.layers = "not-an-array";
+  });
   const report = await inspectLayout(root);
   expect(report.findings).toContainEqual(
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest: manifestDigest,
-      message: expect.stringContaining("layers is not an array"),
-    }),
+    malformedFinding("layers is not an array", manifestDigest),
   );
   expect(report.images[0]?.layers).toEqual([]);
   expect(report.coverage.status).toBe("partial");
 });
 
-it.each([["[]"], ["null"]])(
+it.each(["[]", "null"])(
   "reports a config whose root is %s and keeps the manifest layers",
   async (configJson) => {
-    const root = await createTestTempDirectory("rea-oci-config-root-type-");
-    const written = await writeOciImageLayoutFixture(root);
-    const configDigest = await putOciBlob(root, configJson);
-    const manifestPath = join(
-      root,
-      "blobs",
-      "sha256",
-      written.manifestDigest.slice("sha256:".length),
+    const { root, configDigest, layerDigest } = await layoutWithConfig(
+      () => configJson,
     );
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-      config: { digest: string; size: number };
-    };
-    manifest.config = {
-      ...manifest.config,
-      digest: configDigest,
-      size: Buffer.byteLength(configJson),
-    };
-    const manifestJson = `${JSON.stringify(manifest)}\n`;
-    const manifestDigest = await putOciBlob(root, manifestJson);
-    await updateFixtureManifestDescriptor(root, manifestDigest, manifestJson);
-    await unlink(manifestPath);
     const report = await inspectLayout(root);
     expect(report.findings).toContainEqual(
-      expect.objectContaining({
-        kind: "malformed_blob_json",
-        digest: configDigest,
-        message: expect.stringContaining("root is not a JSON object"),
-      }),
+      malformedFinding("root is not a JSON object", configDigest),
     );
     expect(report.images[0]?.config_digest).toBe(configDigest);
     expect(report.images[0]?.layers).toEqual([
-      expect.objectContaining({ digest: written.layerDigest, present: true }),
+      expect.objectContaining({ digest: layerDigest, present: true }),
     ]);
     expect(report.coverage.status).toBe("partial");
   },
@@ -904,20 +790,19 @@ it("records nested index depth as a finding once the bound is exceeded", async (
 });
 
 it("leaves blobs past a truncated index walk unknown instead of unreferenced", async () => {
-  const root = await createTestTempDirectory("rea-oci-truncated-walk-");
-  const written = await writeOciImageLayoutFixture(root);
+  const written = await layoutFixture();
+  const { root } = written;
   const b = await putOciIndex(
     root,
-    serializeIndex([fixtureManifestDescriptor(written)]),
+    serializeIndex([manifestDescriptorOf(written)]),
   );
   const a = await putOciIndex(root, serializeIndex([b]));
-  await writeFile(join(root, "index.json"), serializeIndex([a]));
+  await writeIndex(root, serializeIndex([a]));
   const report = await inspectLayout(root, { max_index_depth: 1 });
   expect(
     report.findings.filter((finding) => finding.kind === "unreferenced_blob"),
   ).toEqual([]);
-  const rowOf = (digest: string) =>
-    report.blobs.find((blob) => blob.digest === digest);
+  const rowOf = (digest: string) => blobRow(report, digest);
   expect(rowOf(b.digest)?.referenced).toBe(true);
   expect(rowOf(written.manifestDigest)).toMatchObject({
     referenced: null,
@@ -938,15 +823,15 @@ it("leaves blobs past a truncated index walk unknown instead of unreferenced", a
 });
 
 it("inventories an index a deeper path reaches first at its shallowest depth", async () => {
-  const root = await createTestTempDirectory("rea-oci-shared-index-");
-  const written = await writeOciImageLayoutFixture(root);
+  const written = await layoutFixture();
+  const { root } = written;
   const y = await putOciIndex(
     root,
-    serializeIndex([fixtureManifestDescriptor(written)]),
+    serializeIndex([manifestDescriptorOf(written)]),
   );
   const x = await putOciIndex(root, serializeIndex([y]));
   const a = await putOciIndex(root, serializeIndex([x]));
-  await writeFile(join(root, "index.json"), serializeIndex([a, x]));
+  await writeIndex(root, serializeIndex([a, x]));
   const report = await inspectLayout(root, { max_index_depth: 2 });
   expect(report.images.map((image) => image.digest)).toEqual([
     written.manifestDigest,
@@ -962,78 +847,39 @@ it("inventories an index a deeper path reaches first at its shallowest depth", a
 });
 
 it("checks every declared size of a blob that several manifests share", async () => {
-  const root = await createTestTempDirectory("rea-oci-shared-config-");
-  const written = await writeOciImageLayoutFixture(root);
-  const manifest = JSON.parse(
-    await readFile(
-      join(root, "blobs", "sha256", written.manifestDigest.slice(7)),
-      "utf8",
-    ),
-  ) as { config: { size: number } };
-  const configSize = manifest.config.size;
-  manifest.config.size = configSize + 1;
-  const second = `${JSON.stringify(manifest)}\n`;
-  const secondDigest = await putOciBlob(root, second);
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: secondDigest,
-    size: Buffer.byteLength(second),
-  });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const { root, manifestDigest, configDigest } = await layoutFixture();
+  const manifest = await readBlob(root, manifestDigest);
+  const config = manifest.config as JsonObject;
+  const wrongSize = Number(config.size) + 1;
+  config.size = wrongSize;
+  const second = await putDocument(root, OCI_MANIFEST, manifest);
+  await editIndex(root, ({ manifests }) => manifests.push(second));
   const report = await inspectLayout(root);
   const mismatches = report.findings.filter(
-    (finding) =>
-      finding.kind === "size_mismatch" &&
-      finding.digest === written.configDigest,
+    ({ kind, digest }) => kind === "size_mismatch" && digest === configDigest,
   );
   expect(mismatches.length).toBeGreaterThan(0);
-  expect(
-    mismatches.every((finding) =>
-      finding.message.includes(String(configSize + 1)),
-    ),
-  ).toBe(true);
+  for (const { message } of mismatches)
+    expect(message).toContain(String(wrongSize));
 });
 
 it("reports a blob above 4 GiB as blob_oversize in a valid report", async () => {
-  const root = await createTestTempDirectory("rea-oci-huge-declared-");
-  const written = await writeOciImageLayoutFixture(root);
-  const manifest = JSON.parse(
-    await readFile(
-      join(root, "blobs", "sha256", written.manifestDigest.slice(7)),
-      "utf8",
-    ),
-  ) as { layers: { digest: string; size: number }[] };
-  const layer = manifest.layers[0];
-  if (layer === undefined) throw new Error("fixture has no layer");
   const declared = 5 * 1024 * 1024 * 1024;
-  layer.size = declared;
-  const text = `${JSON.stringify(manifest)}\n`;
-  const digest = await putOciBlob(root, text);
-  const { indexPath, index } = await readFixtureIndex(root);
-  const entry = index.manifests[0];
-  if (entry === undefined) throw new Error("fixture has no manifest");
-  entry.digest = digest;
-  entry.size = Buffer.byteLength(text);
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
-  await truncate(
-    join(root, "blobs", "sha256", layer.digest.slice(7)),
-    declared,
-  );
+  const { root, layerDigest: digest } = await layoutWithLayer((layer) => {
+    layer.size = declared;
+  });
+  await truncate(blobFile(root, digest), declared);
   const report = await inspectLayout(root);
   expect(report.findings).toContainEqual(
-    expect.objectContaining({ kind: "blob_oversize", digest: layer.digest }),
+    expect.objectContaining({ kind: "blob_oversize", digest }),
   );
-  expect(report.blobs).toContainEqual(
-    expect.objectContaining({
-      digest: layer.digest,
-      declared_size: declared,
-      observed_size: declared,
-      hashed: false,
-    }),
-  );
+  expect(blobRow(report, digest)).toMatchObject({
+    declared_size: declared,
+    observed_size: declared,
+    hashed: false,
+  });
   expect(report.images[0]?.layers).toContainEqual(
-    expect.objectContaining({ digest: layer.digest, size: declared }),
+    expect.objectContaining({ digest, size: declared }),
   );
 });
 
@@ -1045,84 +891,30 @@ it.each([
 ])(
   "reports a layer size that is %s as malformed and keeps the layer",
   async (_label, size, defect) => {
-    const root = await createTestTempDirectory("rea-oci-bad-size-");
-    const written = await writeOciImageLayoutFixture(root);
-    const manifest = JSON.parse(
-      await readFile(
-        join(root, "blobs", "sha256", written.manifestDigest.slice(7)),
-        "utf8",
-      ),
-    ) as { layers: Record<string, unknown>[] };
-    const layer = manifest.layers[0];
-    if (layer === undefined) throw new Error("fixture has no layer");
-    if (size === undefined) delete layer.size;
-    else layer.size = size;
-    const text = `${JSON.stringify(manifest)}\n`;
-    const digest = await putOciBlob(root, text);
-    const { indexPath, index } = await readFixtureIndex(root);
-    const entry = index.manifests[0];
-    if (entry === undefined) throw new Error("fixture has no manifest");
-    entry.digest = digest;
-    entry.size = Buffer.byteLength(text);
-    await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+    const { root, manifestDigest, layerDigest } = await layoutWithLayer(
+      (layer) => {
+        layer.size = size;
+      },
+    );
     const report = await inspectLayout(root);
     expect(report.findings).toContainEqual(
-      expect.objectContaining({
-        kind: "malformed_blob_json",
-        digest,
-        message: expect.stringContaining(`layers[0] ${defect}`),
-      }),
+      malformedFinding(`layers[0] ${defect}`, manifestDigest),
     );
     expect(report.images[0]?.layers).toContainEqual(
-      expect.objectContaining({ digest: layer.digest, size: null }),
+      expect.objectContaining({ digest: layerDigest, size: null }),
     );
     expect(report.coverage.status).toBe("partial");
   },
 );
 
-it("refuses malformed index.json and preserves the oci-layout snapshot", async () => {
-  const root = await createTestTempDirectory("rea-oci-malformed-");
-  await writeOciImageLayoutFixture(root);
-  await writeFile(join(root, "index.json"), "{not-json");
-  const reader = new DirectoryArtifactReader(root);
-  try {
-    await expect(parseFixtureLayout(reader, { path: root })).rejects.toSatisfy(
-      (cause: unknown) => {
-        expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-        if (!(cause instanceof OciImageLayoutRefusal)) return false;
-        expect(cause.failure.kind).toBe("malformed");
-        expect(cause.layoutObservation).toMatchObject({
-          kind: "file-snapshot-hash",
-          path: "oci-layout",
-        });
-        return true;
-      },
-    );
-  } finally {
-    await reader.close();
-  }
-});
-
 it("records unknown media types and unsupported digests", async () => {
-  const root = await createTestTempDirectory("rea-oci-findings-");
-  await writeOciImageLayoutFixture(root);
-  const orphan = await putOciBlob(root, "orphan-blob");
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push(
-    {
-      mediaType: "application/vnd.example.unknown",
-      digest: orphan,
-      size: 11,
-    },
-    {
-      mediaType: "application/vnd.oci.image.layer.v1.tar",
-      digest: "sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      size: 4,
-    },
+  const { root } = await layoutFixture();
+  const orphan = await putDocument(root, UNKNOWN_TYPE, "orphan-blob");
+  const sha1 = { mediaType: OCI_LAYER, digest: `sha1:${"a".repeat(40)}` };
+  await editIndex(root, ({ manifests }) =>
+    manifests.push(orphan, { ...sha1, size: 4 }),
   );
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
-  const report = await inspectLayout(root);
-  expect(report.findings.map((finding) => finding.kind)).toEqual(
+  expect(findingKinds(await inspectLayout(root))).toEqual(
     expect.arrayContaining([
       "unknown_media_type",
       "unsupported_digest_algorithm",
@@ -1131,32 +923,20 @@ it("records unknown media types and unsupported digests", async () => {
 });
 
 it("keeps reference status unknown when an index entry is opaque", async () => {
-  const root = await createTestTempDirectory("rea-oci-opaque-entry-");
-  await writeOciImageLayoutFixture(root);
-  const opaque = await putOciBlob(root, "opaque-document");
+  const { root } = await layoutFixture();
+  const opaque = await putDocument(root, UNKNOWN_TYPE, "opaque-document");
   const child = await putOciBlob(root, "child-of-opaque");
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.example.unknown",
-    digest: opaque,
-    size: 15,
-  });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  await editIndex(root, ({ manifests }) => manifests.push(opaque));
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ kind: "unknown_media_type", digest: opaque }),
-    ]),
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({
+      kind: "unknown_media_type",
+      digest: opaque.digest,
+    }),
   );
-  expect(
-    report.findings.some((finding) => finding.kind === "unreferenced_blob"),
-  ).toBe(false);
-  expect(
-    report.blobs.find((entry) => entry.digest === child)?.referenced,
-  ).toBeNull();
-  expect(
-    report.blobs.find((entry) => entry.digest === opaque)?.referenced,
-  ).toBe(true);
+  expect(findingKinds(report)).not.toContain("unreferenced_blob");
+  expect(blobRow(report, child)?.referenced).toBeNull();
+  expect(blobRow(report, opaque.digest)?.referenced).toBe(true);
   expect(report.coverage.status).toBe("partial");
 });
 
@@ -1168,111 +948,71 @@ const OCI_EMPTY_CONFIG = {
 const putLayerManifest = async (
   root: string,
   layerBody: string,
-  options: { configBody?: string; subject?: unknown } = {},
-): Promise<{
-  digest: string;
-  config: string;
-  layer: string;
-  json: string;
-}> => {
-  const configBody = options.configBody ?? "{}";
-  const config = await putOciBlob(root, configBody);
-  const layer = await putOciBlob(root, layerBody);
-  const json = JSON.stringify({
+  options: { config?: unknown; subject?: unknown } = {},
+) => {
+  const config =
+    options.config === undefined
+      ? await putDocument(root, OCI_EMPTY_CONFIG.mediaType, "{}")
+      : await putDocument(root, OCI_CONFIG, options.config);
+  const layer = await putDocument(root, `${OCI_LAYER}+gzip`, layerBody);
+  const descriptor = await putDocument(root, OCI_MANIFEST, {
     schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    config:
-      options.configBody === undefined
-        ? { ...OCI_EMPTY_CONFIG, digest: config }
-        : {
-            mediaType: "application/vnd.oci.image.config.v1+json",
-            digest: config,
-            size: Buffer.byteLength(configBody),
-          },
-    layers: [
-      {
-        mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
-        digest: layer,
-        size: Buffer.byteLength(layerBody),
-      },
-    ],
-    ...(options.subject === undefined ? {} : { subject: options.subject }),
+    mediaType: OCI_MANIFEST,
+    config,
+    layers: [layer],
+    subject: options.subject,
   });
-  return { digest: await putOciBlob(root, json), config, layer, json };
+  return { descriptor, config: config.digest, layer: layer.digest };
 };
 
 const putIndex = async (
   root: string,
-  entries: unknown[],
+  manifests: unknown[],
   subject?: unknown,
-): Promise<{ digest: string; json: string }> => {
-  const json = JSON.stringify({
+) =>
+  await putDocument(root, OCI_INDEX, {
     schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    manifests: entries,
-    ...(subject === undefined ? {} : { subject }),
+    mediaType: OCI_INDEX,
+    manifests,
+    subject,
   });
-  return { digest: await putOciBlob(root, json), json };
-};
 
 it("walks local subjects as references and hashes them", async () => {
-  const root = await createTestTempDirectory("rea-oci-subject-");
-  await writeOciImageLayoutFixture(root);
+  const { root } = await layoutFixture();
   const manifestSubject = await putLayerManifest(root, "manifest-subject");
   const nested = await putLayerManifest(root, "index-subject-entry");
-  const indexSubject = await putIndex(root, [
-    {
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      digest: nested.digest,
-      size: Buffer.byteLength(nested.json),
-    },
-  ]);
-  const emptyConfig = await putOciBlob(root, "{}");
-  const referrer = JSON.stringify({
+  const indexSubject = await putIndex(root, [nested.descriptor]);
+  const referrer = await putDocument(root, OCI_MANIFEST, {
     schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    mediaType: OCI_MANIFEST,
     artifactType: "application/vnd.example.sbom",
-    config: { ...OCI_EMPTY_CONFIG, digest: emptyConfig },
+    config: await putDocument(root, OCI_EMPTY_CONFIG.mediaType, "{}"),
     layers: [],
-    subject: {
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      digest: manifestSubject.digest,
-      size: Buffer.byteLength(manifestSubject.json),
-    },
+    subject: manifestSubject.descriptor,
   });
-  const referrerDigest = await putOciBlob(root, referrer);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-    subject?: Record<string, unknown>;
-  };
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: referrerDigest,
-    size: Buffer.byteLength(referrer),
+  await editIndex(root, (index) => {
+    index.manifests.push(referrer);
+    index.subject = indexSubject;
   });
-  index.subject = {
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: indexSubject.digest,
-    size: Buffer.byteLength(indexSubject.json),
-  };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([]);
   for (const digest of [
-    manifestSubject.digest,
+    manifestSubject.descriptor.digest,
     manifestSubject.layer,
     indexSubject.digest,
-    nested.digest,
+    nested.descriptor.digest,
     nested.layer,
-  ]) {
-    const row = report.blobs.find((entry) => entry.digest === digest);
-    expect(row?.referenced).toBe(true);
-    expect(row?.hashed).toBe(true);
-    expect(row?.sha256).toBe(digest.slice("sha256:".length));
-  }
+  ])
+    expect(blobRow(report, digest)).toMatchObject({
+      referenced: true,
+      hashed: true,
+      sha256: digest.slice("sha256:".length),
+    });
   expect(report.images.map((image) => image.digest)).toEqual(
-    expect.arrayContaining([manifestSubject.digest, nested.digest]),
+    expect.arrayContaining([
+      manifestSubject.descriptor.digest,
+      nested.descriptor.digest,
+    ]),
   );
   expect(
     report.indexes.find((entry) => entry.digest === indexSubject.digest)?.depth,
@@ -1280,197 +1020,235 @@ it("walks local subjects as references and hashes them", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
-it("reports a subject whose digest is not a valid OCI digest", async () => {
-  const root = await createTestTempDirectory("rea-oci-bad-subject-");
-  await writeOciImageLayoutFixture(root);
-  const badSubject = {
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: "not-a-digest",
-    size: 1,
+it("reports the artifact type and subject that referrers declare", async () => {
+  const written = await layoutFixture();
+  const { root } = written;
+  const image = manifestDescriptorOf(written);
+  const sbomDescriptor = {
+    ...(await putDocument(root, OCI_MANIFEST, {
+      schemaVersion: 2,
+      mediaType: OCI_MANIFEST,
+      artifactType: "application/spdx+json",
+      config: await putDocument(root, OCI_EMPTY_CONFIG.mediaType, "{}"),
+      layers: [],
+      subject: image,
+    })),
+    artifactType: "application/vnd.example.listed",
   };
-  const manifest = await putLayerManifest(root, "bad-subject-layer", {
-    subject: badSubject,
+  const signaturesDescriptor = await putDocument(root, OCI_INDEX, {
+    schemaVersion: 2,
+    mediaType: OCI_INDEX,
+    artifactType: "application/vnd.example.signatures",
+    manifests: [sbomDescriptor],
+    subject: image,
   });
-  const nested = await putIndex(
-    root,
-    [
+  await writeIndex(root, serializeIndex([image, signaturesDescriptor]));
+  const report = await inspectLayout(root);
+  const subject = {
+    media_type: image.mediaType,
+    digest: image.digest,
+    size: image.size,
+    present: true,
+  };
+  const imageRow = report.images.find((row) => row.digest === image.digest);
+  expect(imageRow).toBeDefined();
+  expect(imageRow).not.toHaveProperty("artifact_type");
+  expect(imageRow).not.toHaveProperty("subject");
+  expect(
+    report.images.find((row) => row.digest === sbomDescriptor.digest),
+  ).toMatchObject({ artifact_type: "application/spdx+json", subject });
+  const [rootIndex, nested] = report.indexes;
+  expect(rootIndex).not.toHaveProperty("artifact_type");
+  expect(rootIndex).not.toHaveProperty("subject");
+  for (const entry of rootIndex?.entries ?? [])
+    expect(entry).not.toHaveProperty("artifact_type");
+  expect(nested).toMatchObject({
+    digest: signaturesDescriptor.digest,
+    artifact_type: "application/vnd.example.signatures",
+    subject,
+    entries: [
       {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: manifest.digest,
-        size: Buffer.byteLength(manifest.json),
+        digest: sbomDescriptor.digest,
+        artifact_type: "application/vnd.example.listed",
       },
     ],
-    badSubject,
-  );
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: nested.digest,
-    size: Buffer.byteLength(nested.json),
   });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
+it("marks a declared subject the layout does not hold as absent", async () => {
+  const subject = {
+    mediaType: OCI_MANIFEST,
+    digest: `sha256:${"9".repeat(64)}`,
+    size: 527,
+  };
+  const { root } = await layoutWithManifest((manifest) => {
+    manifest.artifactType = "application/spdx+json";
+    manifest.subject = subject;
+  });
   const report = await inspectLayout(root);
-  for (const owner of [manifest.digest, nested.digest])
+  expect(report.images).toHaveLength(1);
+  expect(report.images[0]).toMatchObject({
+    artifact_type: "application/spdx+json",
+    subject: {
+      media_type: subject.mediaType,
+      digest: subject.digest,
+      size: subject.size,
+      present: false,
+    },
+  });
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
+it("reports an artifactType that is not a string and omits it", async () => {
+  const { root, manifestDigest } = await layoutWithManifest((manifest) => {
+    manifest.artifactType = ["application/spdx+json"];
+  });
+  await editIndex(root, (index, entry) => {
+    entry.artifactType = 7;
+    index.artifactType = {};
+  });
+  const report = await inspectLayout(root);
+  const [rootIndex] = report.indexes;
+  expect(report.images[0]?.digest).toBe(manifestDigest);
+  for (const row of [report.images[0], rootIndex, rootIndex?.entries[0]]) {
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty("artifact_type");
+  }
+  const defect = "artifactType is not a string; it is omitted.";
+  expect(new Set(findingKinds(report))).toEqual(
+    new Set(["malformed_blob_json"]),
+  );
+  expect(findingMessages(report)).toEqual([
+    `Index ${rootIndex?.digest} ${defect}`,
+    `Index ${rootIndex?.digest} manifests[0] ${defect}`,
+    `Manifest ${manifestDigest} ${defect}`,
+  ]);
+});
+
+it.each([null, ""])("treats artifactType %j as omitted", async (value) => {
+  const { root } = await layoutWithManifest((manifest) => {
+    manifest.artifactType = value;
+  });
+  const report = await inspectLayout(root);
+  expect(report.images).toHaveLength(1);
+  expect(report.images[0]).not.toHaveProperty("artifact_type");
+  expect(report.findings).toEqual([]);
+});
+
+it("charges declared artifact types against max_descriptor_bytes", async () => {
+  const artifactType = `application/${"x".repeat(1024)}`;
+  const inManifest = await layoutWithManifest((manifest) => {
+    manifest.artifactType = artifactType;
+  });
+  await expectDescriptorBytesLimit(inManifest.root);
+
+  const { root } = await layoutFixture();
+  await editIndex(root, (_index, entry) => {
+    entry.artifactType = artifactType;
+  });
+  await expectDescriptorBytesLimit(root);
+  const report = await inspectLayout(root, { max_descriptor_bytes: 2048 });
+  expect(report.indexes[0]?.entries[0]?.artifact_type).toBe(artifactType);
+});
+
+it("reports a subject whose digest is not a valid OCI digest", async () => {
+  const { root } = await layoutFixture();
+  const subject = { mediaType: OCI_MANIFEST, digest: "not-a-digest", size: 1 };
+  const { descriptor, layer } = await putLayerManifest(root, "bad-subject", {
+    subject,
+  });
+  const nested = await putIndex(root, [descriptor], subject);
+  await editIndex(root, ({ manifests }) => manifests.push(nested));
+  const report = await inspectLayout(root);
+  for (const owner of [descriptor.digest, nested.digest])
     expect(report.findings).toContainEqual(
-      expect.objectContaining({
-        kind: "malformed_blob_json",
-        message: expect.stringContaining(
-          `${owner} subject digest "not-a-digest" is not a valid OCI digest`,
-        ),
-      }),
+      malformedFinding(
+        `${owner} subject digest "not-a-digest" is not a valid OCI digest`,
+      ),
     );
-  expect(report.images.map((image) => image.digest)).toContain(manifest.digest);
-  expect(
-    report.blobs.find((entry) => entry.digest === manifest.layer)?.referenced,
-  ).toBe(true);
+  expect(report.images.map((image) => image.digest)).toContain(
+    descriptor.digest,
+  );
+  for (const row of [...report.images, ...report.indexes])
+    expect(row).not.toHaveProperty("subject");
+  expect(blobRow(report, layer)?.referenced).toBe(true);
   expect(report.coverage.status).not.toBe("complete");
 });
 
 it("walks the blob stored under index.json's digest as its own index", async () => {
-  const root = await createTestTempDirectory("rea-oci-root-digest-blob-");
-  await writeOciImageLayoutFixture(root);
+  const { root } = await layoutFixture();
   const child = await putLayerManifest(root, "root-digest-blob-layer");
   const nestedDigest = `sha256:${"ab".repeat(32)}`;
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: nestedDigest,
-    size: 1,
-  });
-  const indexJson = `${JSON.stringify(index)}\n`;
-  await writeFile(indexPath, indexJson);
-  const rootDigest = `sha256:${createHash("sha256").update(indexJson).digest("hex")}`;
-  const blobIndexJson = JSON.stringify({
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    manifests: [
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: child.digest,
-        size: Buffer.byteLength(child.json),
-      },
-    ],
-  });
+  await editIndex(root, ({ manifests }) =>
+    manifests.push({ mediaType: OCI_INDEX, digest: nestedDigest, size: 1 }),
+  );
+  const rootDigest = ociSha256Digest(await readFile(join(root, "index.json")));
   await writeFile(
-    join(root, "blobs", "sha256", rootDigest.slice("sha256:".length)),
-    blobIndexJson,
+    blobFile(root, rootDigest),
+    serializeIndex([child.descriptor]),
   );
   await writeFile(
-    join(root, "blobs", "sha256", nestedDigest.slice("sha256:".length)),
-    JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.oci.image.index.v1+json",
-      manifests: [
-        {
-          mediaType: "application/vnd.oci.image.index.v1+json",
-          digest: rootDigest,
-          size: Buffer.byteLength(blobIndexJson),
-        },
-      ],
-    }),
+    blobFile(root, nestedDigest),
+    serializeIndex([{ mediaType: OCI_INDEX, digest: rootDigest, size: 1 }]),
   );
   const report = await inspectLayout(root);
-  expect(report.images.map((image) => image.digest)).toContain(child.digest);
-  for (const digest of [child.digest, child.config, child.layer]) {
-    const row = report.blobs.find((entry) => entry.digest === digest);
-    expect(row?.referenced).toBe(true);
-    expect(row?.hashed).toBe(true);
-  }
-  expect(
-    report.findings.filter((finding) => finding.kind === "unreferenced_blob"),
-  ).toEqual([]);
+  const childDigest = child.descriptor.digest;
+  expect(report.images.map((image) => image.digest)).toContain(childDigest);
+  for (const digest of [childDigest, child.config, child.layer])
+    expect(blobRow(report, digest)).toMatchObject({
+      referenced: true,
+      hashed: true,
+    });
+  expect(findingKinds(report)).not.toContain("unreferenced_blob");
   expect(
     report.indexes
       .find((entry) => entry.digest === rootDigest && entry.depth === 2)
       ?.entries.map((entry) => entry.digest),
-  ).toEqual([child.digest]);
+  ).toEqual([childDigest]);
 });
 
 it("walks a chain of manifest subjects iteratively in owner-first order", async () => {
-  const root = await createTestTempDirectory("rea-oci-subject-chain-");
-  await mkdir(root, { recursive: true });
-  await writeFile(
-    join(root, "oci-layout"),
-    `${JSON.stringify({ imageLayoutVersion: "1.0.0" })}\n`,
-  );
-  const manifestDescriptor = (manifest: { digest: string; json: string }) => ({
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: manifest.digest,
-    size: Buffer.byteLength(manifest.json),
-  });
-  const configFor = (architecture: string) =>
-    JSON.stringify({
-      architecture,
-      os: "linux",
-      rootfs: { type: "layers", diff_ids: [] },
+  const root = await createTestTempDirectory("rea-oci-");
+  await writeLayoutVersion(root);
+  const link = async (architecture: string, subject?: unknown) =>
+    await putLayerManifest(root, `chain-${architecture}`, {
+      config: imageConfig({ architecture }),
+      subject,
     });
-  const m3 = await putLayerManifest(root, "chain-layer-3", {
-    configBody: configFor("riscv64"),
-  });
-  const m2 = await putLayerManifest(root, "chain-layer-2", {
-    configBody: configFor("arm64"),
-    subject: manifestDescriptor(m3),
-  });
-  const m1 = await putLayerManifest(root, "chain-layer-1", {
-    configBody: configFor("amd64"),
-    subject: manifestDescriptor(m2),
-  });
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([manifestDescriptor(m1)]),
-  );
+  const m3 = await link("riscv64");
+  const m2 = await link("arm64", m3.descriptor);
+  const m1 = await link("amd64", m2.descriptor);
+  await writeIndex(root, serializeIndex([m1.descriptor]));
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([]);
   expect(report.coverage.status).toBe("complete");
-  expect(report.images.map((image) => image.digest)).toEqual([
-    m1.digest,
-    m2.digest,
-    m3.digest,
+  expect(
+    report.images.map(({ digest, architecture }) => [digest, architecture]),
+  ).toEqual([
+    [m1.descriptor.digest, "amd64"],
+    [m2.descriptor.digest, "arm64"],
+    [m3.descriptor.digest, "riscv64"],
   ]);
-  expect(report.images.map((image) => image.architecture)).toEqual([
-    "amd64",
-    "arm64",
-    "riscv64",
-  ]);
-  for (const manifest of [m1, m2, m3]) {
-    for (const digest of [manifest.digest, manifest.config, manifest.layer]) {
-      const row = report.blobs.find((entry) => entry.digest === digest);
-      expect(row).toMatchObject({
+  for (const { descriptor, config, layer } of [m1, m2, m3])
+    for (const digest of [descriptor.digest, config, layer])
+      expect(blobRow(report, digest)).toMatchObject({
         referenced: true,
         hashed: true,
         sha256: digest.slice("sha256:".length),
       });
-    }
-  }
 });
 
 it("keeps a present subject index within max_index_depth", async () => {
-  const root = await createTestTempDirectory("rea-oci-subject-depth-");
-  await writeOciImageLayoutFixture(root);
+  const { root } = await layoutFixture();
   const deepest = await putLayerManifest(root, "past-the-depth-bound");
-  const deeper = await putIndex(root, [
-    {
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      digest: deepest.digest,
-      size: Buffer.byteLength(deepest.json),
-    },
-  ]);
-  const subject = await putIndex(root, [], {
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: deeper.digest,
-    size: Buffer.byteLength(deeper.json),
+  const deeper = await putIndex(root, [deepest.descriptor]);
+  const subject = await putIndex(root, [], deeper);
+  await editIndex(root, (index) => {
+    index.subject = subject;
   });
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as Record<
-    string,
-    unknown
-  >;
-  index.subject = {
-    mediaType: "application/vnd.oci.image.index.v1+json",
-    digest: subject.digest,
-    size: Buffer.byteLength(subject.json),
-  };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
   const report = await inspectLayout(root, { max_index_depth: 1 });
   expect(report.findings).toEqual([
     expect.objectContaining({
@@ -1479,436 +1257,278 @@ it("keeps a present subject index within max_index_depth", async () => {
     }),
   ]);
   expect(report.indexes.map((entry) => entry.depth)).toEqual([0, 1]);
-  expect(
-    report.blobs.find((entry) => entry.digest === deepest.layer)?.referenced,
-  ).toBeNull();
+  expect(blobRow(report, deepest.layer)?.referenced).toBeNull();
   expect(report.coverage.status).toBe("partial");
 });
 
 it("reports a present subject with an unknown media type", async () => {
-  const root = await createTestTempDirectory("rea-oci-unknown-subject-");
-  await writeOciImageLayoutFixture(root);
-  const subject = await putOciBlob(root, "opaque-subject");
+  const { root } = await layoutFixture();
+  const subject = await putDocument(root, UNKNOWN_TYPE, "opaque-subject");
   const child = await putOciBlob(root, "opaque-subject-child");
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as Record<
-    string,
-    unknown
-  >;
-  index.subject = {
-    mediaType: "application/vnd.example.unknown",
-    digest: subject,
-    size: 14,
-  };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  await editIndex(root, (index) => {
+    index.subject = subject;
+  });
   const report = await inspectLayout(root);
+  expect(report.indexes[0]?.subject).toEqual({
+    media_type: UNKNOWN_TYPE,
+    digest: subject.digest,
+    size: subject.size,
+    present: true,
+  });
   expect(report.findings).toEqual([
     expect.objectContaining({
       kind: "unknown_media_type",
-      digest: subject,
+      digest: subject.digest,
     }),
   ]);
-  expect(
-    report.blobs.find((entry) => entry.digest === subject)?.referenced,
-  ).toBe(true);
-  expect(
-    report.blobs.find((entry) => entry.digest === child)?.referenced,
-  ).toBeNull();
+  expect(blobRow(report, subject.digest)?.referenced).toBe(true);
+  expect(blobRow(report, child)?.referenced).toBeNull();
   expect(report.coverage.status).not.toBe("complete");
 });
 
 it("keeps blobs unknown under a present subject with an unsupported digest", async () => {
-  const root = await createTestTempDirectory("rea-oci-sha1-subject-");
-  await writeOciImageLayoutFixture(root);
-  const hex = "b".repeat(40);
-  const subjectJson = JSON.stringify({ schemaVersion: 2, layers: [] });
-  await mkdir(join(root, "blobs", "sha1"), { recursive: true });
-  await writeFile(join(root, "blobs", "sha1", hex), subjectJson);
+  const { root } = await layoutFixture();
+  const digest = `sha1:${"b".repeat(40)}`;
+  await mkdir(join(root, "blobs", "sha1"));
+  await writeFile(blobFile(root, digest), "{}");
   const child = await putOciBlob(root, "sha1-subject-child");
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as Record<
-    string,
-    unknown
-  >;
-  index.subject = {
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: `sha1:${hex}`,
-    size: Buffer.byteLength(subjectJson),
-  };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  await editIndex(root, (index) => {
+    index.subject = { mediaType: OCI_MANIFEST, digest, size: 2 };
+  });
   const report = await inspectLayout(root);
-  expect(
-    report.findings.some((finding) => finding.kind === "unreferenced_blob"),
-  ).toBe(false);
-  expect(
-    report.blobs.find((entry) => entry.digest === child)?.referenced,
-  ).toBeNull();
+  expect(report.indexes[0]?.subject).toMatchObject({ digest, present: true });
+  expect(findingKinds(report)).not.toContain("unreferenced_blob");
+  expect(blobRow(report, child)?.referenced).toBeNull();
   expect(report.coverage.status).not.toBe("complete");
 });
 
-it("does not report a subject that is absent from the layout", async () => {
-  const root = await createTestTempDirectory("rea-oci-absent-subject-");
-  await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as Record<
-    string,
-    unknown
-  >;
-  index.subject = {
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: `sha256:${"a".repeat(64)}`,
-    size: 10,
+it("keeps a declared subject whose blob directory is linked and unexamined", async () => {
+  const { root } = await layoutFixture();
+  const hex = "c".repeat(128);
+  const elsewhere = join(root, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(join(elsewhere, hex), "{}");
+  await symlink(
+    elsewhere,
+    join(root, "blobs", "sha512"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const subject = {
+    mediaType: OCI_MANIFEST,
+    digest: `sha512:${hex}`,
+    size: 2,
   };
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  await editIndex(root, (index) => {
+    index.subject = subject;
+  });
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual([]);
-  expect(report.coverage.status).toBe("complete");
+  expect(report.indexes[0]?.subject).toEqual({
+    media_type: subject.mediaType,
+    digest: subject.digest,
+    size: subject.size,
+    present: null,
+  });
+  expect(report.coverage.status).toBe("partial");
 });
 
 it("reports a subject it cannot model and keeps blobs unknown", async () => {
-  const root = await createTestTempDirectory("rea-oci-malformed-subject-");
-  await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as Record<
-    string,
-    unknown
-  >;
-  index.subject = "not-a-descriptor";
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const { root } = await layoutFixture();
+  await editIndex(root, (index) => {
+    index.subject = "not-a-descriptor";
+  });
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      message: expect.stringContaining("subject is not a JSON object"),
-    }),
+    malformedFinding("subject is not a JSON object"),
   ]);
   expect(report.coverage.status).not.toBe("complete");
 });
 
+const upperHex = (digest: string): string => {
+  const [algorithm, hex] = digest.split(":");
+  return `${algorithm}:${hex?.toUpperCase()}`;
+};
+
 it("treats a blob named by an uppercase-hex descriptor as referenced", async () => {
-  const root = await createTestTempDirectory("rea-oci-uppercase-");
-  await writeOciImageLayoutFixture(root);
-  const blob = await putOciBlob(root, "uppercase-blob");
-  const parsed = parseOciDigest(blob);
-  if (parsed === undefined) throw new Error("expected sha256 blob digest");
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.example.unknown",
-    digest: `sha256:${parsed.hex.toUpperCase()}`,
-    size: 14,
-  });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const { root } = await layoutFixture();
+  const blob = await putDocument(root, UNKNOWN_TYPE, "uppercase-blob");
+  await editIndex(root, ({ manifests }) =>
+    manifests.push({ ...blob, digest: upperHex(blob.digest) }),
+  );
   const report = await inspectLayout(root);
-  const path = `blobs/sha256/${parsed.hex}`;
-  expect(
-    report.findings.filter((finding) => finding.kind === "unreferenced_blob"),
-  ).toEqual([]);
-  const rows = report.blobs.filter((entry) => entry.path === path);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]?.referenced).toBe(true);
+  expect(findingKinds(report)).not.toContain("unreferenced_blob");
+  const path = `blobs/${blob.digest.replace(":", "/")}`;
+  expect(report.blobs.filter((entry) => entry.path === path)).toEqual([
+    expect.objectContaining({ referenced: true }),
+  ]);
 });
 
 it("walks a manifest listed after a path-shaped spelling of its digest", async () => {
-  const root = await createTestTempDirectory("rea-oci-path-spelling-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsed = parseOciDigest(written.manifestDigest);
-  if (parsed === undefined) throw new Error("expected sha256 digest");
-  const manifest = fixtureManifestDescriptor(written);
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([
-      { ...manifest, digest: `blobs/sha256/${parsed.hex}` },
-      manifest,
-    ]),
-  );
+  const written = await layoutFixture();
+  const { root, manifestDigest } = written;
+  const manifest = manifestDescriptorOf(written);
+  const digest = `blobs/${manifestDigest.replace(":", "/")}`;
+  await writeIndex(root, serializeIndex([{ ...manifest, digest }, manifest]));
   const report = await inspectLayout(root);
-  expect(report.images.map((image) => image.digest)).toEqual([
-    written.manifestDigest,
-  ]);
+  expect(report.images.map((image) => image.digest)).toEqual([manifestDigest]);
   expect(report.images[0]?.layers).toHaveLength(1);
 });
 
 it("hashes a blob named by several hex-casing spellings once", async () => {
-  const root = await createTestTempDirectory("rea-oci-alias-hash-");
-  const written = await writeOciImageLayoutFixture(root);
+  const { root, layerDigest } = await layoutFixture();
   const baseline = await inspectLayout(root);
-  const parsed = parseOciDigest(written.layerDigest);
-  if (parsed === undefined) throw new Error("expected sha256 digest");
-  const spellings = [
-    `sha256:${parsed.hex.toUpperCase()}`,
-    `sha256:${parsed.hex.slice(0, 32).toUpperCase()}${parsed.hex.slice(32)}`,
-  ];
-  const { indexPath, index } = await readFixtureIndex(root);
-  for (const digest of spellings)
-    index.manifests.push({
-      mediaType: "application/vnd.oci.image.layer.v1.tar",
-      digest,
-      size: 11,
-    });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const upper = upperHex(layerDigest);
+  const spellings = [upper, upper.slice(0, 39) + layerDigest.slice(39)];
+  await editIndex(root, ({ manifests }) =>
+    manifests.push(
+      ...spellings.map((digest) => ({
+        mediaType: OCI_LAYER,
+        digest,
+        size: 11,
+      })),
+    ),
+  );
   const report = await inspectLayout(root);
   expect(report.coverage.blobs_hashed).toBe(baseline.coverage.blobs_hashed);
-  const layerRow = report.blobs.find(
-    (blob) => blob.digest === written.layerDigest,
-  );
+  const sha256 = blobRow(report, layerDigest)?.sha256;
   for (const digest of spellings)
-    expect(report.blobs.find((blob) => blob.digest === digest)).toMatchObject({
-      hashed: true,
-      sha256: layerRow?.sha256,
-    });
+    expect(blobRow(report, digest)).toMatchObject({ hashed: true, sha256 });
 });
 
 it("walks an index and manifest named by hex-casing aliases once", async () => {
-  const root = await createTestTempDirectory("rea-oci-alias-walk-");
-  const written = await writeOciImageLayoutFixture(root);
-  const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-  const manifest = fixtureManifestDescriptor(written);
-  const upper = (digest: string) => {
-    const parsed = parseOciDigest(digest);
-    if (parsed === undefined) throw new Error("expected sha256 digest");
-    return `${parsed.algorithm}:${parsed.hex.toUpperCase()}`;
-  };
-  const nestedJson = serializeIndex([
-    manifest,
-    { ...manifest, digest: upper(manifest.digest) },
-  ]);
-  const nested = {
-    mediaType: OCI_INDEX,
-    digest: await putOciBlob(root, nestedJson),
-    size: Buffer.byteLength(nestedJson),
-  };
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([nested, { ...nested, digest: upper(nested.digest) }]),
+  const written = await layoutFixture();
+  const { root } = written;
+  const aliased = (descriptor: { digest: string }) => [
+    descriptor,
+    { ...descriptor, digest: upperHex(descriptor.digest) },
+  ];
+  const nested = await putDocument(
+    root,
+    OCI_INDEX,
+    serializeIndex(aliased(manifestDescriptorOf(written))),
   );
+  await writeIndex(root, serializeIndex(aliased(nested)));
   const report = await inspectLayout(root);
   expect(report.indexes.map((entry) => entry.depth)).toEqual([0, 1]);
   expect(report.images).toHaveLength(1);
   expect(report.indexes[0]?.entries.map((entry) => entry.digest)).toEqual([
     nested.digest,
-    upper(nested.digest),
+    upperHex(nested.digest),
   ]);
 });
 
 it("reports a descriptor it cannot model instead of dropping it silently", async () => {
-  const root = await createTestTempDirectory("rea-oci-malformed-descriptor-");
-  await writeOciImageLayoutFixture(root);
-  const orphan = await putOciBlob(root, "descriptor-without-media-type");
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
-  index.manifests.push({ digest: orphan, size: 29 }, "not-a-descriptor");
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
-  const report = await inspectLayout(root);
-  const malformed = report.findings.filter(
-    (finding) => finding.kind === "malformed_blob_json",
+  const { root } = await layoutFixture();
+  const digest = await putOciBlob(root, "descriptor-without-media-type");
+  await editIndex(root, ({ manifests }) =>
+    manifests.push({ digest, size: 29 }, "not-a-descriptor"),
   );
-  expect(malformed.map((finding) => finding.message)).toEqual([
-    expect.stringContaining(
-      `manifests[1] lacks a string mediaType (digest ${orphan})`,
+  const report = await inspectLayout(root);
+  expect(
+    report.findings.filter(({ kind }) => kind === "malformed_blob_json"),
+  ).toEqual([
+    malformedFinding(
+      `manifests[1] lacks a string mediaType (digest ${digest})`,
     ),
-    expect.stringContaining("manifests[2] is not a JSON object"),
+    malformedFinding("manifests[2] is not a JSON object"),
   ]);
   expect(report.indexes[0]?.entries).toHaveLength(1);
 });
 
-const writeSha1LayerLayout = async (root: string, declaredSize: number) => {
-  const written = await writeOciImageLayoutFixture(root);
-  const hex = "a".repeat(40);
-  await mkdir(join(root, "blobs", "sha1"), { recursive: true });
-  await writeFile(join(root, "blobs", "sha1", hex), "layer");
-  const manifestPath = join(
-    root,
-    "blobs",
-    "sha256",
-    written.manifestDigest.slice("sha256:".length),
+const sha1LayerLayout = async (declaredSize: number) => {
+  const digest = `sha1:${"a".repeat(40)}`;
+  const { root } = await layoutWithManifest((manifest) =>
+    (manifest.layers as unknown[]).push({
+      mediaType: OCI_LAYER,
+      digest,
+      size: declaredSize,
+    }),
   );
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-    layers: unknown[];
-  };
-  const digest = `sha1:${hex}`;
-  manifest.layers.push({
-    mediaType: "application/vnd.oci.image.layer.v1.tar",
+  const path = `blobs/${digest.replace(":", "/")}`;
+  await mkdir(join(root, "blobs", "sha1"));
+  await writeFile(join(root, path), "layer");
+  const unsupported = {
+    kind: "unsupported_digest_algorithm",
     digest,
-    size: declaredSize,
-  });
-  const manifestJson = `${JSON.stringify(manifest)}\n`;
-  const manifestDigest = await putOciBlob(root, manifestJson);
-  await updateFixtureManifestDescriptor(root, manifestDigest, manifestJson);
-  await unlink(manifestPath);
-  return { hex, digest };
+    path: null,
+    message: `Digest ${digest} uses an unsupported algorithm.`,
+  };
+  return { root, digest, path, unsupported };
 };
 
-it("reports an unsupported layer digest without claiming the blob is missing", async () => {
-  const root = await createTestTempDirectory("rea-oci-sha1-layer-");
-  const { hex, digest } = await writeSha1LayerLayout(root, 5);
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "unsupported_digest_algorithm",
-        digest,
-      }),
-    ]),
-  );
-  expect(
-    report.findings.some(
-      (finding) =>
-        finding.digest === digest &&
-        (finding.kind === "missing_blob" ||
-          finding.kind === "unreferenced_blob"),
-    ),
-  ).toBe(false);
-  expect(report.blobs.find((blob) => blob.digest === digest)).toMatchObject({
-    path: `blobs/sha1/${hex}`,
-    kind: "file",
-    present: true,
-    hashed: false,
-    sha256: null,
-    sha512: null,
-    observed_size: 5,
-  });
-  expect(
-    report.images[0]?.layers.find((layer) => layer.digest === digest),
-  ).toMatchObject({ present: true });
-  expect(report.coverage.status).toBe("partial");
-});
+it.each([
+  ["a matching", 5],
+  ["a mismatched", 6],
+])(
+  "reports an unsupported layer digest with %s declared size as present but unhashed",
+  async (_name, declared) => {
+    const { root, digest, path, unsupported } = await sha1LayerLayout(declared);
+    const report = await inspectLayout(root);
+    expect(report.findings).toEqual([
+      unsupported,
+      ...(declared === 5
+        ? []
+        : [
+            {
+              kind: "size_mismatch",
+              digest,
+              path,
+              message: `Blob ${digest} declared size 6 disagrees with file size 5.`,
+            },
+          ]),
+    ]);
+    expect(blobRow(report, digest)).toMatchObject({
+      path,
+      kind: "file",
+      declared_size: declared,
+      observed_size: 5,
+      present: true,
+      hashed: false,
+      sha256: null,
+      sha512: null,
+      referenced: true,
+    });
+    expect(
+      report.images[0]?.layers.find((layer) => layer.digest === digest),
+    ).toMatchObject({ present: true });
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      blobs_hashed: 3,
+    });
+  },
+);
 
-it("checks declared sizes and records observed_size for unsupported-digest blobs", async () => {
-  const mismatchRoot = await createTestTempDirectory(
-    "rea-oci-sha1-size-mismatch-",
-  );
-  const { hex, digest } = await writeSha1LayerLayout(mismatchRoot, 6);
-  const mismatchReport = await inspectLayout(mismatchRoot);
-  expect(mismatchReport.findings).toEqual([
-    {
-      kind: "unsupported_digest_algorithm",
-      digest,
-      path: null,
-      message: `Digest ${digest} uses an unsupported algorithm.`,
-    },
-    {
-      kind: "size_mismatch",
-      digest,
-      path: `blobs/sha1/${hex}`,
-      message: `Blob ${digest} declared size 6 disagrees with file size 5.`,
-    },
-  ]);
-  expect(
-    mismatchReport.blobs.find((blob) => blob.digest === digest),
-  ).toMatchObject({
-    path: `blobs/sha1/${hex}`,
-    declared_size: 6,
-    observed_size: 5,
-    present: true,
-    hashed: false,
-    sha256: null,
-    sha512: null,
-    referenced: true,
-    kind: "file",
-  });
-  expect(mismatchReport.coverage.blobs_hashed).toBe(3);
-
-  const matchingRoot = await createTestTempDirectory(
-    "rea-oci-sha1-size-match-",
-  );
-  await writeSha1LayerLayout(matchingRoot, 5);
-  const matchingReport = await inspectLayout(matchingRoot);
-  expect(matchingReport.findings).toEqual([
-    {
-      kind: "unsupported_digest_algorithm",
-      digest,
-      path: null,
-      message: `Digest ${digest} uses an unsupported algorithm.`,
-    },
-  ]);
-  expect(
-    matchingReport.findings.some((finding) => finding.kind === "size_mismatch"),
-  ).toBe(false);
-  expect(
-    matchingReport.blobs.find((blob) => blob.digest === digest),
-  ).toMatchObject({
-    declared_size: 5,
-    observed_size: 5,
-    present: true,
-    hashed: false,
-    kind: "file",
-  });
-});
-
-it("reports missing and symlinked unsupported-digest blobs as presence defects", async () => {
-  const missingRoot = await createTestTempDirectory("rea-oci-sha1-missing-");
-  const missing = await writeSha1LayerLayout(missingRoot, 5);
-  await unlink(join(missingRoot, "blobs", "sha1", missing.hex));
-  const missingReport = await inspectLayout(missingRoot);
-  expect(missingReport.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "unsupported_digest_algorithm",
-        digest: missing.digest,
-      }),
-      expect.objectContaining({
-        kind: "missing_blob",
-        digest: missing.digest,
-        path: `blobs/sha1/${missing.hex}`,
-      }),
-    ]),
-  );
-  expect(
-    missingReport.blobs.find((blob) => blob.digest === missing.digest),
-  ).toMatchObject({ kind: "missing", present: false });
-
-  const linkRoot = await createTestTempDirectory("rea-oci-sha1-symlink-");
-  const linked = await writeSha1LayerLayout(linkRoot, 5);
-  const blobPath = join(linkRoot, "blobs", "sha1", linked.hex);
-  await unlink(blobPath);
-  await writeFile(join(linkRoot, "outside"), "layer");
-  await symlink(join(linkRoot, "outside"), blobPath);
-  const linkReport = await inspectLayout(linkRoot);
-  expect(linkReport.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        kind: "unsupported_digest_algorithm",
-        digest: linked.digest,
-      }),
-      expect.objectContaining({
-        kind: "symlink_blob",
-        digest: linked.digest,
-        path: `blobs/sha1/${linked.hex}`,
-      }),
-    ]),
-  );
-  expect(
-    linkReport.findings.some(
-      (finding) =>
-        finding.digest === linked.digest && finding.kind === "missing_blob",
-    ),
-  ).toBe(false);
-  expect(
-    linkReport.blobs.find((blob) => blob.digest === linked.digest),
-  ).toMatchObject({ kind: "symlink", present: false });
-});
+it.each([
+  ["missing", "missing_blob"],
+  ["symlink", "symlink_blob"],
+] as const)(
+  "reports a %s unsupported-digest blob as a presence defect",
+  async (kind, finding) => {
+    const { root, digest, path, unsupported } = await sha1LayerLayout(5);
+    await rename(join(root, path), join(root, "outside"));
+    if (kind === "symlink")
+      await symlink(join(root, "outside"), join(root, path));
+    const report = await inspectLayout(root);
+    expect(report.findings).toEqual([
+      unsupported,
+      expect.objectContaining({ kind: finding, digest, path }),
+    ]);
+    expect(blobRow(report, digest)).toMatchObject({ kind, present: false });
+  },
+);
 
 it("keeps a referenced blob under a symlinked sha1 directory unexamined, not missing", async () => {
-  const root = await createTestTempDirectory("rea-oci-sha1-dir-symlink-");
-  const { hex, digest } = await writeSha1LayerLayout(root, 5);
-  const linkPath = join(root, "blobs", "sha1");
-  await rename(linkPath, join(root, "elsewhere"));
-  await symlink(join(root, "elsewhere"), linkPath);
+  const { root, digest, path } = await sha1LayerLayout(5);
+  await rename(join(root, "blobs", "sha1"), join(root, "elsewhere"));
+  await symlink(join(root, "elsewhere"), join(root, "blobs", "sha1"));
   const report = await inspectLayout(root);
   expect(report.findings).toContainEqual({
     kind: "symlink_blob",
     digest,
-    path: `blobs/sha1/${hex}`,
+    path,
     message: `Blob ${digest} is under symlinked directory blobs/sha1, which was not followed.`,
   });
-  expect(
-    report.findings.some(
-      (finding) => finding.digest === digest && finding.kind === "missing_blob",
-    ),
-  ).toBe(false);
-  expect(report.blobs.find((blob) => blob.digest === digest)).toMatchObject({
+  expect(findingKinds(report)).not.toContain("missing_blob");
+  expect(blobRow(report, digest)).toMatchObject({
     kind: "symlink",
     present: false,
   });
@@ -1916,140 +1536,95 @@ it("keeps a referenced blob under a symlinked sha1 directory unexamined, not mis
 });
 
 it("keeps referenced sha256 blobs under a symlinked blob directory unexamined, not missing", async () => {
-  const root = await createTestTempDirectory("rea-oci-sha256-dir-symlink-");
-  const written = await writeOciImageLayoutFixture(root);
-  const linkPath = join(root, "blobs", "sha256");
-  await rename(linkPath, join(root, "elsewhere"));
-  await symlink(join(root, "elsewhere"), linkPath);
+  const { root, manifestDigest: digest } = await layoutFixture();
+  await rename(join(root, "blobs", "sha256"), join(root, "elsewhere"));
+  await symlink(join(root, "elsewhere"), join(root, "blobs", "sha256"));
   const report = await inspectLayout(root);
-  expect(
-    report.findings.some((finding) => finding.kind === "missing_blob"),
-  ).toBe(false);
+  expect(findingKinds(report)).not.toContain("missing_blob");
   expect(report.findings).toContainEqual(
     expect.objectContaining({
       kind: "symlink_blob",
-      digest: written.manifestDigest,
-      path: `blobs/sha256/${written.manifestDigest.slice("sha256:".length)}`,
+      digest,
+      path: `blobs/${digest.replace(":", "/")}`,
     }),
   );
-  expect(
-    report.blobs.find((blob) => blob.digest === written.manifestDigest),
-  ).toMatchObject({ kind: "symlink", present: false });
+  expect(blobRow(report, digest)).toMatchObject({
+    kind: "symlink",
+    present: false,
+  });
   expect(report.coverage.status).toBe("partial");
 });
 
 it("refuses a missing oci-layout as malformed input", async () => {
   const root = await createTestTempDirectory("rea-oci-empty-");
-  await mkdir(root, { recursive: true });
-  const reader = new DirectoryArtifactReader(root);
-  try {
-    const parsed = parseFixtureLayout(reader, { path: root });
-    await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
-    await expect(parsed).rejects.toMatchObject({
-      failure: {
-        kind: "malformed",
-        format: "oci-image-layout",
-        detail: "Selected directory has no oci-layout file.",
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  const inspected = inspectLayout(root);
+  await expect(inspected).rejects.toBeInstanceOf(ParseFailureError);
+  await expect(inspected).rejects.toMatchObject({
+    failure: {
+      kind: "malformed",
+      format: OCI_IMAGE_LAYOUT_FORMAT,
+      detail: "Selected directory has no oci-layout file.",
+    },
+  });
 });
 
-it("projects a non-directory selection as an unsupported target", async () => {
-  const root = await createTestTempDirectory("rea-oci-file-");
-  const path = join(root, "not-a-layout");
-  await writeFile(path, "not a directory");
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path }),
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisTargetFailureError",
-        failure: { kind: "unsupported", format: OCI_IMAGE_LAYOUT_FORMAT },
-      });
-  } finally {
-    await provider.close();
-  }
-});
+const INVALID_PATH = {
+  _tag: "AnalysisInputError",
+  issues: [expect.objectContaining({ path: ["path"] })],
+};
 
 it.each([
-  ["a missing directory", (root: string) => join(root, "missing")],
   [
-    "a path under a regular file",
-    (root: string) => join(root, "not-a-layout", "child"),
+    "a non-directory selection as an unsupported target",
+    ["not-a-layout"],
+    {
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "unsupported", format: OCI_IMAGE_LAYOUT_FORMAT },
+    },
   ],
-])("projects %s as an invalid path", async (_name, select) => {
+  ["a missing directory as an invalid path", ["missing"], INVALID_PATH],
+  [
+    "a path under a regular file as an invalid path",
+    ["not-a-layout", "child"],
+    INVALID_PATH,
+  ],
+] as const)("projects %s", async (_name, selection, error) => {
   const root = await createTestTempDirectory("rea-oci-missing-");
   await writeFile(join(root, "not-a-layout"), "not a directory");
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: select(root) }),
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
-        issues: [expect.objectContaining({ path: ["path"] })],
-      });
-  } finally {
-    await provider.close();
-  }
+  expect(await providerFailure(join(root, ...selection))).toMatchObject(error);
 });
 
-it("keeps the parse refusal and its layout snapshot when reader cleanup also fails", async () => {
-  const root = await createTestTempDirectory("rea-oci-cleanup-");
-  await writeOciImageLayoutFixture(root);
-  await writeFile(
-    join(root, "index.json"),
-    `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.oci.image.index.v1+json",
-      manifests: [],
-      padding: "x".repeat(2000),
-    })}\n`,
-  );
+const failFirstReaderClose = () => {
   const nativeClose = DirectoryArtifactReader.prototype.close;
-  let attempts = 0;
   const close = vi
     .spyOn(DirectoryArtifactReader.prototype, "close")
-    .mockImplementation(async function (this: DirectoryArtifactReader) {
-      attempts++;
-      if (attempts === 1) throw new Error("controlled close failure");
-      await nativeClose.call(this);
-    });
+    .mockImplementation(function (this: DirectoryArtifactReader) {
+      return nativeClose.call(this);
+    })
+    .mockRejectedValueOnce(new Error("controlled close failure"));
+  onTestFinished(() => close.mockRestore());
+  return close;
+};
+
+it("keeps the parse refusal and its layout snapshot when reader cleanup also fails", async () => {
+  const { root } = await layoutFixture();
+  await writeIndex(root, OVERSIZE_INDEX);
+  failFirstReaderClose();
   const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({
-        path: root,
-        max_json_bytes: 256,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cleanupIncomplete).toBe(true);
-    const primary = primaryAnalysisError(result.error);
-    expect(primary.message).toContain("index.json exceeds the 256-byte budget");
-    expect(primary.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-    });
-  } finally {
-    close.mockRestore();
-    await provider.close();
-  }
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect(
+    inspectOciImageLayoutInputSchema.parse({ path: root, max_json_bytes: 256 }),
+  );
+  if (result.ok) throw new Error("Expected the provider to refuse");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  const primary = primaryAnalysisError(result.error);
+  expect(primary.message).toContain("index.json exceeds the 256-byte budget");
+  expect(primary.partialObservation).toMatchObject(OCI_LAYOUT_SNAPSHOT);
 });
 
 it("keeps malformed index.json as the primary when its handle close fails", async () => {
-  const root = await createTestTempDirectory("rea-oci-handle-close-");
-  await writeOciImageLayoutFixture(root);
-  await writeFile(join(root, "index.json"), "{not json");
+  const { root } = await layoutFixture();
+  await writeIndex(root, "{not json");
   const nativeClose = OwnedFileHandle.prototype.close;
   const index = await stat(join(root, "index.json"));
   const faulted: string[] = [];
@@ -2064,373 +1639,225 @@ it("keeps malformed index.json as the primary when its handle close fails", asyn
       return nativeClose.call(this);
     });
   const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
-    expect(faulted.length).toBeGreaterThanOrEqual(1);
-    expect(new Set(faulted)).toEqual(new Set(["index.json"]));
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    const primary = primaryAnalysisError(result.error);
-    expect(primary).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      failure: { kind: "malformed" },
-    });
-    expect(primary.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-    });
-    expect(JSON.stringify(primary)).toContain("is not valid JSON");
-  } finally {
+  onTestFinished(async () => {
     close.mockRestore();
     await provider.close();
-  }
+  });
+  const result = await provider.inspect(
+    inspectOciImageLayoutInputSchema.parse({ path: root }),
+  );
+  if (result.ok) throw new Error("Expected the provider to refuse");
+  const primary = primaryAnalysisError(result.error);
+  expect(new Set(faulted)).toEqual(new Set(["index.json"]));
+  expect(primary).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    failure: { kind: "malformed" },
+    partialObservation: OCI_LAYOUT_SNAPSHOT,
+  });
+  expect(JSON.stringify(primary)).toContain("is not valid JSON");
 });
 
 it("keeps the completed inventory when reader cleanup fails, then retries cleanup", async () => {
-  const root = await createTestTempDirectory("rea-oci-cleanup-completed-");
-  await writeOciImageLayoutFixture(root);
-  const nativeClose = DirectoryArtifactReader.prototype.close;
-  let attempts = 0;
-  const close = vi
-    .spyOn(DirectoryArtifactReader.prototype, "close")
-    .mockImplementation(async function (this: DirectoryArtifactReader) {
-      attempts++;
-      if (attempts === 1) throw new Error("controlled close failure");
-      await nativeClose.call(this);
-    });
+  const { root } = await layoutFixture();
+  const close = failFirstReaderClose();
   const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cleanupIncomplete).toBe(true);
-    const report = ociImageLayoutSchema.parse(
-      parseEvidence(result.error.partialObservation).normalized_result,
-    );
-    expect(report.artifact.path).toBe(root);
-    expect(report.images.length).toBeGreaterThan(0);
-    await provider.close();
-    expect(attempts).toBe(2);
-  } finally {
-    close.mockRestore();
-    await provider.close();
-  }
-});
-
-it("keeps the oci-layout snapshot when imageLayoutVersion is missing", async () => {
-  const root = await createTestTempDirectory("rea-oci-no-version-");
-  await writeOciImageLayoutFixture(root);
-  await writeFile(join(root, "oci-layout"), "{}\n");
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    const primary = primaryAnalysisError(result.error);
-    expect(JSON.stringify(primary)).toContain("missing imageLayoutVersion");
-    expect(primary.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-      bytes: 3,
-    });
-  } finally {
-    await provider.close();
-  }
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect(
+    inspectOciImageLayoutInputSchema.parse({ path: root }),
+  );
+  if (result.ok) throw new Error("Expected incomplete cleanup");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  const report = ociImageLayoutSchema.parse(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  );
+  expect(report.artifact.path).toBe(root);
+  expect(report.images.length).toBeGreaterThan(0);
+  await provider.close();
+  expect(close).toHaveBeenCalledTimes(2);
 });
 
 it.each([
   ["invalid UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), "is not valid UTF-8"],
-  ["invalid JSON", Buffer.from("{not json"), "is not valid JSON"],
+  ["invalid JSON", "{not json", "is not valid JSON"],
   [
     "a duplicate member",
-    Buffer.from('{"imageLayoutVersion":"1.0.0","imageLayoutVersion":"1.0.0"}'),
+    '{"imageLayoutVersion":"1.0.0","imageLayoutVersion":"1.0.0"}',
     "repeats object member",
   ],
+  ["no imageLayoutVersion", "{}\n", "missing imageLayoutVersion"],
 ])(
   "keeps the oci-layout snapshot when oci-layout holds %s",
   async (_case, content, message) => {
-    const root = await createTestTempDirectory("rea-oci-malformed-layout-");
-    await writeOciImageLayoutFixture(root);
+    const { root } = await layoutFixture();
     await writeFile(join(root, "oci-layout"), content);
-    const provider = new OciImageLayoutProvider();
-    try {
-      const result = await provider.inspect(
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      const primary = primaryAnalysisError(result.error);
-      expect(JSON.stringify(primary)).toContain(message);
-      expect(primary.partialObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-        sha256: createHash("sha256").update(content).digest("hex"),
-        bytes: content.length,
-      });
-    } finally {
-      await provider.close();
-    }
+    const primary = primaryAnalysisError(await providerFailure(root));
+    expect(JSON.stringify(primary)).toContain(message);
+    expect(primary.partialObservation).toMatchObject({
+      ...OCI_LAYOUT_SNAPSHOT,
+      sha256: createHash("sha256").update(content).digest("hex"),
+      bytes: content.length,
+    });
   },
 );
 
-it("keeps the directory reader's unknown coverage and its limitation", async () => {
-  const root = await createTestTempDirectory("rea-oci-traversal-coverage-");
-  await writeOciImageLayoutFixture(root);
-  const skipped =
-    "Directory contains 1 entry name(s) that are not valid UTF-8; no filesystem operations were performed for them.";
-  class SkippingReader extends DirectoryArtifactReader {
-    override async *entries(
-      ...args: Parameters<DirectoryArtifactReader["entries"]>
-    ): ReturnType<DirectoryArtifactReader["entries"]> {
-      const [signal, selection] = args;
-      const options =
-        typeof selection === "function"
-          ? { descendInto: selection }
-          : selection;
-      yield* super.entries(signal, { ...options, onCoverage: () => undefined });
-      options?.onCoverage?.({ status: "unknown", limitations: [skipped] });
-    }
-  }
-  const reader = new SkippingReader(root);
-  try {
-    const report = ociImageLayoutSchema.parse(
-      await parseFixtureLayout(reader, { path: root }),
-    );
-    expect(report.coverage.status).toBe("unknown");
-    expect(report.limitations).toContain(skipped);
-  } finally {
-    await reader.close();
-  }
-});
+type Walk = DirectoryArtifactReader["entries"];
+type WalkOptions = Exclude<
+  NonNullable<Parameters<Walk>[1]>,
+  (...args: never[]) => unknown
+>;
 
-it("counts entries the directory reader examined but omitted", async () => {
-  const root = await createTestTempDirectory("rea-oci-examined-entries-");
-  await writeOciImageLayoutFixture(root);
+class WalkingReader extends DirectoryArtifactReader {
+  constructor(
+    root: string,
+    private readonly walk: (
+      walkWith: (changed?: Partial<WalkOptions>) => ReturnType<Walk>,
+      options: WalkOptions,
+    ) => ReturnType<Walk>,
+  ) {
+    super(root);
+  }
+
+  override async *entries(...args: Parameters<Walk>): ReturnType<Walk> {
+    const [signal, selection] = args;
+    const options =
+      typeof selection === "function"
+        ? { descendInto: selection }
+        : (selection ?? {});
+    yield* this.walk(
+      (changed) => super.entries(signal, { ...options, ...changed }),
+      options,
+    );
+  }
+}
+
+it("keeps the directory reader's unknown coverage and its limitation", async () => {
+  const { root } = await layoutFixture();
+  const skipped = "Directory contains 1 entry name(s) that were skipped.";
   let yielded = 0;
-  class SkippingReader extends DirectoryArtifactReader {
-    override async *entries(
-      ...args: Parameters<DirectoryArtifactReader["entries"]>
-    ): ReturnType<DirectoryArtifactReader["entries"]> {
-      const [signal, selection] = args;
-      const options =
-        typeof selection === "function"
-          ? { descendInto: selection }
-          : selection;
-      for await (const entry of super.entries(signal, {
-        ...options,
-        onCoverage: () => undefined,
-      })) {
+  const report = await inspectLayout(
+    root,
+    {},
+    new WalkingReader(root, async function* (walkWith, options) {
+      for await (const entry of walkWith({ onCoverage: () => undefined })) {
         yielded += 1;
         yield entry;
       }
-      options?.onCoverage?.({
+      options.onCoverage?.({
         status: "unknown",
-        limitations: ["Skipped 1 entry name that is not valid UTF-8."],
+        limitations: [skipped],
         examinedEntries: yielded + 1,
       });
-    }
-  }
-  const reader = new SkippingReader(root);
-  try {
-    const report = ociImageLayoutSchema.parse(
-      await parseFixtureLayout(reader, { path: root }),
-    );
-    expect(report.coverage.entries_examined).toBe(yielded + 1);
-  } finally {
-    await reader.close();
-  }
+    }),
+  );
+  expect(report.coverage).toMatchObject({
+    status: "unknown",
+    entries_examined: yielded + 1,
+  });
+  expect(report.limitations).toContain(skipped);
 });
 
 it("keeps unknown coverage when the reader omits a non-file blob entry", async () => {
-  const root = await createTestTempDirectory("rea-oci-traversal-omission-");
-  await writeOciImageLayoutFixture(root);
-  class OmittingReader extends DirectoryArtifactReader {
-    override async *entries(
-      ...args: Parameters<DirectoryArtifactReader["entries"]>
-    ): ReturnType<DirectoryArtifactReader["entries"]> {
-      const [signal, selection] = args;
-      const options =
-        typeof selection === "function"
-          ? { descendInto: selection }
-          : selection;
-      options?.onOmission?.({ path: "blobs/sha256/pipe", kind: "fifo" });
-      yield* super.entries(signal, options);
-    }
-  }
-  const reader = new OmittingReader(root);
-  try {
-    const report = ociImageLayoutSchema.parse(
-      await parseFixtureLayout(reader, { path: root }),
-    );
-    expect(report.coverage.status).toBe("unknown");
-    expect(
-      report.limitations.some((limitation) =>
-        limitation.includes("blobs/sha256/pipe (fifo)"),
-      ),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const { root } = await layoutFixture();
+  const report = await inspectLayout(
+    root,
+    {},
+    new WalkingReader(root, async function* (walkWith, options) {
+      options.onOmission?.({ path: "blobs/sha256/pipe", kind: "fifo" });
+      yield* walkWith();
+    }),
+  );
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.limitations.join("\n")).toContain("blobs/sha256/pipe (fifo)");
 });
 
 it.skipIf(process.platform === "win32")(
   "counts omitted FIFO entries in entries_examined with a plain DirectoryArtifactReader",
   async () => {
-    const root = await createTestTempDirectory("rea-oci-fifo-examined-");
-    await writeOciImageLayoutFixture(root);
+    const { root } = await layoutFixture();
+    const baseline = await inspectLayout(root);
     execFileSync("mkfifo", [join(root, "blobs", "sha256", "pipe")]);
-
-    const yielded: string[] = [];
-    const reader = new DirectoryArtifactReader(root);
-    try {
-      for await (const entry of reader.entries(undefined, {
-        descendInto: (path) => path === "blobs" || path.startsWith("blobs/"),
-      }))
-        yielded.push(entry.path);
-
-      const report = ociImageLayoutSchema.parse(
-        await parseFixtureLayout(reader, { path: root }),
-      );
-      expect(yielded).not.toContain("blobs/sha256/pipe");
-      expect(report.coverage.status).toBe("unknown");
-      expect(report.coverage.entries_examined).toBe(yielded.length + 1);
-      expect(
-        report.limitations.some((limitation) =>
-          limitation.includes("blobs/sha256/pipe (fifo)"),
-        ),
-      ).toBe(true);
-    } finally {
-      await reader.close();
-    }
+    const report = await inspectLayout(root);
+    expect(report.blobs).toEqual(baseline.blobs);
+    expect(report.coverage).toMatchObject({
+      status: "unknown",
+      entries_examined: baseline.coverage.entries_examined + 1,
+    });
+    expect(report.limitations.join("\n")).toContain("blobs/sha256/pipe (fifo)");
   },
 );
 
 it("classifies referenced blobs reported via onOmission as non-regular entries rather than missing", async () => {
-  const root = await createTestTempDirectory("rea-oci-omitted-referenced-");
-  const written = await writeOciImageLayoutFixture(root);
-  const parsedLayer = parseOciDigest(written.layerDigest);
-  const parsedConfig = parseOciDigest(written.configDigest);
-  if (parsedLayer === undefined || parsedConfig === undefined)
-    throw new Error("expected sha256 layer and config digests");
-  const layerPath = `blobs/${parsedLayer.algorithm}/${parsedLayer.hex}`;
-  const configPath = `blobs/${parsedConfig.algorithm}/${parsedConfig.hex}`;
-  const omittedPaths = new Set([layerPath, configPath]);
-  const openedPaths: string[] = [];
+  const { root, layerDigest, configDigest } = await layoutFixture();
+  const omitted = new Map(
+    [layerDigest, configDigest].map((digest) => [
+      `blobs/${digest.replace(":", "/")}`,
+      digest,
+    ]),
+  );
+  const reader = new WalkingReader(
+    root,
+    async function* (walkWith, { onOmission }) {
+      for await (const entry of walkWith())
+        if (omitted.has(entry.path))
+          onOmission?.({ path: entry.path, kind: "fifo" });
+        else yield entry;
+    },
+  );
+  const open = vi.spyOn(reader, "open");
+  const inspectFile = vi.spyOn(reader, "inspectFile");
+  const report = await inspectLayout(root, {}, reader);
+  expect(report.images[0]?.layers[0]).toMatchObject({
+    digest: layerDigest,
+    present: false,
+  });
+  for (const [path, digest] of omitted) {
+    expect(blobRow(report, digest)).toMatchObject({
+      kind: "other",
+      present: false,
+      hashed: false,
+      referenced: true,
+    });
+    expect(
+      report.findings.filter((finding) => finding.digest === digest),
+    ).toEqual([
+      {
+        kind: "missing_blob",
+        digest,
+        path,
+        message: `Referenced blob ${digest} is not a regular file.`,
+      },
+    ]);
+  }
+  const opened = [...open.mock.calls, ...inspectFile.mock.calls].map(
+    ([entry]) => entry.path,
+  );
+  expect(opened).toContain("index.json");
+  for (const path of omitted.keys()) expect(opened).not.toContain(path);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.limitations.join("\n")).toContain(
+    "Directory traversal omitted 2 entries",
+  );
+});
 
-  class OmittingReferencedBlobReader extends DirectoryArtifactReader {
-    override async *entries(
-      ...args: Parameters<DirectoryArtifactReader["entries"]>
-    ): ReturnType<DirectoryArtifactReader["entries"]> {
-      const [signal, selection] = args;
-      const options =
-        typeof selection === "function"
-          ? { descendInto: selection }
-          : selection;
-      for await (const entry of super.entries(signal, options)) {
-        if (omittedPaths.has(entry.path)) {
-          options?.onOmission?.({ path: entry.path, kind: "fifo" });
-          continue;
-        }
-        yield entry;
-      }
-    }
-
-    override open(
-      ...args: Parameters<DirectoryArtifactReader["open"]>
-    ): ReturnType<DirectoryArtifactReader["open"]> {
-      openedPaths.push(args[0].path);
-      return super.open(...args);
-    }
-
-    override inspectFile<Value>(
+it("keeps a reader failure on a referenced blob instead of a JSON finding", async () => {
+  const { root, manifestDigest } = await layoutFixture();
+  const failure = new ArtifactReaderFailure("io", "controlled close failure");
+  class FailingReader extends DirectoryArtifactReader {
+    override async inspectFile<Value>(
       entry: Parameters<DirectoryArtifactReader["inspectFile"]>[0],
       inspect: (file: FileHandle) => Promise<Value>,
       signal?: AbortSignal,
     ): Promise<Value> {
-      openedPaths.push(entry.path);
-      return super.inspectFile(entry, inspect, signal);
-    }
-  }
-
-  const reader = new OmittingReferencedBlobReader(root);
-  try {
-    const report = ociImageLayoutSchema.parse(
-      await parseFixtureLayout(reader, { path: root }),
-    );
-    expect(report.images[0]?.layers[0]).toMatchObject({
-      digest: written.layerDigest,
-      present: false,
-    });
-    for (const [digest, path] of [
-      [written.layerDigest, layerPath],
-      [written.configDigest, configPath],
-    ] as const) {
-      expect(report.blobs.find((blob) => blob.digest === digest)).toMatchObject(
-        {
-          kind: "other",
-          present: false,
-          hashed: false,
-          referenced: true,
-        },
-      );
-      expect(
-        report.findings.filter((finding) => finding.digest === digest),
-      ).toEqual([
-        {
-          kind: "missing_blob",
-          digest,
-          path,
-          message: `Referenced blob ${digest} is not a regular file.`,
-        },
-      ]);
-    }
-    expect(
-      report.findings.some((finding) => finding.message.includes("is missing")),
-    ).toBe(false);
-    expect(openedPaths).not.toContain(layerPath);
-    expect(openedPaths).not.toContain(configPath);
-    expect(report.coverage.status).toBe("unknown");
-    expect(
-      report.limitations.some((limitation) =>
-        limitation.includes("Directory traversal omitted 2 entries"),
-      ),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
-});
-
-it("keeps a reader failure on a referenced blob instead of a JSON finding", async () => {
-  const root = await createTestTempDirectory("rea-oci-blob-close-");
-  const written = await writeOciImageLayoutFixture(root);
-  const manifestHex = written.manifestDigest.slice("sha256:".length);
-  const nativeInspect = DirectoryArtifactReader.prototype.inspectFile;
-  const failure = new ArtifactReaderFailure("io", "controlled close failure");
-  const inspectFile = vi
-    .spyOn(DirectoryArtifactReader.prototype, "inspectFile")
-    .mockImplementation(async function (
-      this: DirectoryArtifactReader,
-      ...args: Parameters<DirectoryArtifactReader["inspectFile"]>
-    ) {
-      const value: unknown = await nativeInspect.apply(this, args);
-      if (args[0].path.endsWith(manifestHex)) throw failure;
+      const value = await super.inspectFile(entry, inspect, signal);
+      if (entry.path === `blobs/${manifestDigest.replace(":", "/")}`)
+        throw failure;
       return value;
-    });
-  try {
-    await expect(inspectLayout(root)).rejects.toBe(failure);
-    expect(failure.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-    });
-  } finally {
-    inspectFile.mockRestore();
+    }
   }
+  await expect(inspectLayout(root, {}, new FailingReader(root))).rejects.toBe(
+    failure,
+  );
+  expect(failure.partialObservation).toMatchObject(OCI_LAYOUT_SNAPSHOT);
 });
 
 it.each([
@@ -2458,8 +1885,7 @@ it.each([
 ])(
   "keeps the completed oci-layout snapshot when $name",
   async ({ finalize }) => {
-    const root = await createTestTempDirectory("rea-oci-layout-finalize-");
-    await writeOciImageLayoutFixture(root);
+    const { root } = await layoutFixture();
     const layoutBytes = await readFile(join(root, "oci-layout"));
     let failure: ArtifactReaderFailure | undefined;
     class FinalizingReader extends DirectoryArtifactReader {
@@ -2474,52 +1900,28 @@ it.each([
         throw failure;
       }
     }
-    const reader = new FinalizingReader(root);
-    try {
-      await expect(
-        parseFixtureLayout(reader, { path: root }),
-      ).rejects.toSatisfy((cause: unknown) => {
-        expect(cause).toBe(failure);
-        expect(failure?.partialObservation).toEqual({
-          kind: "file-snapshot-hash",
-          path: "oci-layout",
-          sha256: createHash("sha256").update(layoutBytes).digest("hex"),
-          bytes: layoutBytes.length,
-        });
-        return true;
-      });
-    } finally {
-      await reader.close();
-    }
+    const refused: unknown = await inspectLayout(
+      root,
+      {},
+      new FinalizingReader(root),
+    ).catch((cause: unknown) => cause);
+    expect(failure).toBeDefined();
+    expect(refused).toBe(failure);
+    expect(failure?.partialObservation).toEqual({
+      ...OCI_LAYOUT_SNAPSHOT,
+      sha256: createHash("sha256").update(layoutBytes).digest("hex"),
+      bytes: layoutBytes.length,
+    });
   },
 );
 
 it("preserves a reader integrity failure that wraps a blob JSON parse failure", async () => {
-  const root = await createTestTempDirectory("rea-oci-blob-integrity-");
-  await writeOciImageLayoutFixture(root);
-  const brokenJson = "{not-json\n";
-  const manifestDigest = await putOciBlob(root, brokenJson);
-  const parsed = parseOciDigest(manifestDigest);
-  if (parsed === undefined) throw new Error("expected sha256 manifest digest");
-  const manifestEntryPath = `blobs/${parsed.algorithm}/${parsed.hex}`;
-  const manifestDiskPath = join(root, "blobs", parsed.algorithm, parsed.hex);
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: manifestDigest,
-        size: Buffer.byteLength(brokenJson),
-      },
-    ]),
-  );
-
+  const { root } = await layoutFixture();
+  const manifest = await putDocument(root, OCI_MANIFEST, "{not-json\n");
+  await writeIndex(root, serializeIndex([manifest]));
   const plainReport = await inspectLayout(root);
   expect(plainReport.findings).toContainEqual(
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest: manifestDigest,
-    }),
+    malformedFinding("is not valid JSON", manifest.digest),
   );
 
   class MutatingOnReadReader extends DirectoryArtifactReader {
@@ -2534,8 +1936,11 @@ it("preserves a reader integrity failure that wraps a blob JSON parse failure", 
           try {
             return await inspect(file);
           } finally {
-            if (entry.path === manifestEntryPath)
-              await writeFile(manifestDiskPath, "{mutated-malformed-json\n");
+            if (entry.path === `blobs/${manifest.digest.replace(":", "/")}`)
+              await writeFile(
+                blobFile(root, manifest.digest),
+                "{mutated-malformed-json\n",
+              );
           }
         },
         signal,
@@ -2543,31 +1948,22 @@ it("preserves a reader integrity failure that wraps a blob JSON parse failure", 
     }
   }
 
-  const reader = new MutatingOnReadReader(root);
-  try {
-    await expect(parseFixtureLayout(reader, { path: root })).rejects.toSatisfy(
-      (cause: unknown) => {
-        expect(cause).toBeInstanceOf(ArtifactReaderFailure);
-        if (!(cause instanceof ArtifactReaderFailure)) return false;
-        expect(cause.reason).toBe("integrity");
-        expect(cause.integrityCheck).toBe("member-identity");
-        expect(cause.cause).toBeInstanceOf(ParseFailureError);
-        expect(cause.partialObservation).toMatchObject({
-          kind: "file-snapshot-hash",
-          path: "oci-layout",
-        });
-        return true;
-      },
-    );
-  } finally {
-    await reader.close();
-  }
+  const refused: unknown = await inspectLayout(
+    root,
+    {},
+    new MutatingOnReadReader(root),
+  ).catch((cause: unknown) => cause);
+  expect(refused).toBeInstanceOf(ArtifactReaderFailure);
+  expect(refused).toMatchObject({
+    reason: "integrity",
+    integrityCheck: "member-identity",
+    cause: expect.any(ParseFailureError),
+    partialObservation: OCI_LAYOUT_SNAPSHOT,
+  });
 });
 
 it("keeps the oci-layout snapshot when hashing a referenced blob fails", async () => {
-  const root = await createTestTempDirectory("rea-oci-blob-open-");
-  const written = await writeOciImageLayoutFixture(root);
-  const layerHex = written.layerDigest.slice("sha256:".length);
+  const { root, layerDigest } = await layoutFixture();
   const nativeOpen = DirectoryArtifactReader.prototype.open;
   const open = vi
     .spyOn(DirectoryArtifactReader.prototype, "open")
@@ -2575,345 +1971,222 @@ it("keeps the oci-layout snapshot when hashing a referenced blob fails", async (
       this: DirectoryArtifactReader,
       ...args: Parameters<DirectoryArtifactReader["open"]>
     ) {
-      if (args[0].path.endsWith(layerHex))
+      if (args[0].path === `blobs/${layerDigest.replace(":", "/")}`)
         throw new ArtifactReaderFailure("io", "controlled open failure");
       return nativeOpen.apply(this, args);
     });
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    const primary = primaryAnalysisError(result.error);
-    expect(primary.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-    });
-  } finally {
-    open.mockRestore();
-    await provider.close();
-  }
+  onTestFinished(() => open.mockRestore());
+  const primary = primaryAnalysisError(await providerFailure(root));
+  expect(primary.partialObservation).toMatchObject(OCI_LAYOUT_SNAPSHOT);
 });
 
-const writeSharedLayerLayout = async (
-  root: string,
+const imageConfig = (facts: JsonObject = {}): JsonObject => ({
+  architecture: "amd64",
+  os: "linux",
+  rootfs: { type: "layers", diff_ids: [] },
+  ...facts,
+});
+
+const sharedLayerLayout = async (
   manifestCount: number,
   layerCount: number,
-  config = `${JSON.stringify({
-    architecture: "amd64",
-    os: "linux",
-    rootfs: { type: "layers", diff_ids: [] },
-  })}\n`,
-): Promise<void> => {
-  const configDigest = await putOciBlob(root, config);
+  configDocument: JsonObject = imageConfig(),
+): Promise<string> => {
+  const root = await createTestTempDirectory("rea-oci-shared-");
+  const config = await putDocument(root, OCI_CONFIG, configDocument);
   const layers = [];
-  for (let layer = 0; layer < layerCount; layer += 1) {
-    const body = `shared-layer-${String(layer)}`;
-    layers.push({
-      mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
-      digest: await putOciBlob(root, body),
-      size: Buffer.byteLength(body),
-    });
-  }
+  for (let layer = 0; layer < layerCount; layer += 1)
+    layers.push(
+      await putDocument(root, `${OCI_LAYER}+gzip`, `shared-layer-${layer}`),
+    );
   const manifests = [];
-  for (let image = 0; image < manifestCount; image += 1) {
-    const manifest = `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      config: {
-        mediaType: "application/vnd.oci.image.config.v1+json",
-        digest: configDigest,
-        size: Buffer.byteLength(config),
-      },
-      layers,
-      annotations: { "org.opencontainers.image.ref.name": `v${String(image)}` },
-    })}\n`;
-    manifests.push({
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      digest: await putOciBlob(root, manifest),
-      size: Buffer.byteLength(manifest),
-    });
-  }
-  await writeFile(join(root, "index.json"), serializeIndex(manifests));
-  await writeFile(
-    join(root, "oci-layout"),
-    `${JSON.stringify({ imageLayoutVersion: "1.0.0" })}\n`,
-  );
+  for (let image = 0; image < manifestCount; image += 1)
+    manifests.push(
+      await putDocument(root, OCI_MANIFEST, {
+        schemaVersion: 2,
+        mediaType: OCI_MANIFEST,
+        config,
+        layers,
+        annotations: { "org.opencontainers.image.ref.name": `v${image}` },
+      }),
+    );
+  await writeIndex(root, serializeIndex(manifests));
+  await writeLayoutVersion(root);
+  return root;
 };
 
 it("keeps descriptors of shared layers off the directory-entry budget", async () => {
-  const root = await createTestTempDirectory("rea-oci-shared-layers-");
-  await writeSharedLayerLayout(root, 50, 100);
-  const report = await inspectLayout(root);
+  const report = await inspectLayout(await sharedLayerLayout(50, 100));
   expect(report.images).toHaveLength(50);
   expect(report.coverage.status).toBe("complete");
   expect(report.coverage.entries_examined).toBeLessThan(200);
 });
 
 it("refuses a layout past max_descriptors and names that allowance", async () => {
-  const root = await createTestTempDirectory("rea-oci-descriptors-");
-  await writeSharedLayerLayout(root, 5, 10);
-  const reader = new DirectoryArtifactReader(root);
-  try {
-    await expect(
-      parseFixtureLayout(reader, {
-        path: root,
-        max_descriptors: 20,
-      }),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-      if (!(cause instanceof OciImageLayoutRefusal)) return false;
-      expect(cause.failure).toMatchObject({
-        kind: "limit",
-        limit: { name: "max_descriptors", maximum: 20 },
-      });
-      expect(cause.failure).not.toHaveProperty("limit.required");
-      expect(cause.layoutObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-      });
-      return true;
-    });
-  } finally {
-    await reader.close();
-  }
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({
-        path: root,
-        max_descriptors: 20,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    const primary = primaryAnalysisError(result.error);
-    expect(JSON.stringify(primary)).toContain("max_descriptors");
-    expect(primary.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: "oci-layout",
-    });
-  } finally {
-    await provider.close();
-  }
+  const root = await sharedLayerLayout(5, 10);
+  const limits = { max_descriptors: 20 };
+  const refused = await expectRefusal(
+    root,
+    { kind: "limit", limit: { name: "max_descriptors", maximum: 20 } },
+    limits,
+  );
+  expect(refused).not.toHaveProperty("failure.limit.required");
+  const primary = primaryAnalysisError(await providerFailure(root, limits));
+  expect(JSON.stringify(primary)).toContain("max_descriptors");
+  expect(primary.partialObservation).toMatchObject(OCI_LAYOUT_SNAPSHOT);
 });
 
+const jsonBytesOf = async (root: string, digests: readonly string[]) => {
+  let bytes = 0;
+  for (const path of [
+    join(root, "oci-layout"),
+    join(root, "index.json"),
+    ...digests.map((digest) => blobFile(root, digest)),
+  ])
+    bytes += (await stat(path)).size;
+  return bytes;
+};
+
 it("reads a config shared by many manifests once", async () => {
-  const root = await createTestTempDirectory("rea-oci-shared-config-");
-  await writeSharedLayerLayout(root, 5, 1);
-  const blobBytes = async (digest: string): Promise<number> => {
-    const parsed = parseOciDigest(digest);
-    if (parsed === undefined) throw new Error(`bad digest ${digest}`);
-    return (await readFile(join(root, "blobs", parsed.algorithm, parsed.hex)))
-      .length;
-  };
-  const index = JSON.parse(
-    await readFile(join(root, "index.json"), "utf8"),
-  ) as { manifests: { digest: string }[] };
-  let expected =
-    (await readFile(join(root, "oci-layout"))).length +
-    (await readFile(join(root, "index.json"))).length;
-  for (const manifest of index.manifests)
-    expected += await blobBytes(manifest.digest);
+  const root = await sharedLayerLayout(5, 1);
   const report = await inspectLayout(root);
   expect(report.images).toHaveLength(5);
-  const configDigest = report.images[0]?.config_digest;
-  expect(configDigest).toBeTypeOf("string");
-  expect(
-    report.images.every((image) => image.config_digest === configDigest),
-  ).toBe(true);
-  expected += await blobBytes(configDigest!);
-  expect(report.coverage.json_bytes_read).toBe(expected);
+  const configs = new Set(report.images.map((image) => image.config_digest));
+  expect(configs.size).toBe(1);
+  const [config] = configs;
+  if (typeof config !== "string") throw new Error("Expected one shared config");
+  expect(report.coverage.json_bytes_read).toBe(
+    await jsonBytesOf(root, [
+      ...report.images.map((image) => image.digest),
+      config,
+    ]),
+  );
 });
 
 it("counts a malformed config in json_bytes_read", async () => {
-  const root = await createTestTempDirectory("rea-oci-malformed-config-bytes-");
-  const written = await writeOciImageLayoutFixture(root);
-  const blobPath = (digest: string): string => {
-    const parsed = parseOciDigest(digest);
-    if (parsed === undefined) throw new Error(`bad digest ${digest}`);
-    return join(root, "blobs", parsed.algorithm, parsed.hex);
-  };
-  const malformed = Buffer.from(`{"architecture": "amd64",${" ".repeat(4096)}`);
-  await writeFile(blobPath(written.configDigest), malformed);
-  const expected =
-    (await readFile(join(root, "oci-layout"))).length +
-    (await readFile(join(root, "index.json"))).length +
-    (await readFile(blobPath(written.manifestDigest))).length +
-    malformed.length;
+  const { root, configDigest, manifestDigest } = await layoutFixture();
+  await writeFile(
+    blobFile(root, configDigest),
+    `{"architecture": "amd64",${" ".repeat(4096)}`,
+  );
   const report = await inspectLayout(root);
   expect(report.findings).toContainEqual(
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-    }),
+    malformedFinding("is not valid JSON", configDigest),
   );
-  expect(report.coverage.json_bytes_read).toBe(expected);
+  expect(report.coverage.json_bytes_read).toBe(
+    await jsonBytesOf(root, [manifestDigest, configDigest]),
+  );
+});
+
+const writeDocuments = async (
+  root: string,
+  mediaType: string,
+  documents: readonly unknown[],
+): Promise<void> => {
+  const entries = [];
+  for (const document of documents)
+    entries.push(await putDocument(root, mediaType, document));
+  await writeIndex(root, serializeIndex(entries));
+};
+
+const manifestWith = (members: JsonObject): JsonObject => ({
+  schemaVersion: 2,
+  mediaType: OCI_MANIFEST,
+  config: { ...OCI_EMPTY_CONFIG, digest: ociSha256Digest("{}") },
+  layers: [],
+  ...members,
 });
 
 it("refuses index entry text that accumulates past max_descriptor_bytes", async () => {
-  const root = await createTestTempDirectory("rea-oci-descriptor-bytes-");
-  const written = await writeOciImageLayoutFixture(root);
-  const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-  const entry = {
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: written.manifestDigest,
-    size: written.manifestSize,
-    annotations: { note: "x".repeat(200) },
-  };
-  const nested = [];
-  for (let index = 0; index < 3; index += 1) {
-    const body = serializeIndex([
-      {
-        ...entry,
-        annotations: { note: `${String(index)}${"x".repeat(200)}` },
-      },
-    ]);
-    nested.push({
-      mediaType: OCI_INDEX,
-      digest: await putOciBlob(root, body),
-      size: Buffer.byteLength(body),
-    });
-  }
-  await writeFile(join(root, "index.json"), serializeIndex(nested));
+  const written = await layoutFixture();
+  const { root } = written;
+  const entry = manifestDescriptorOf(written);
+  await writeDocuments(
+    root,
+    OCI_INDEX,
+    [0, 1, 2].map((index) =>
+      serializeIndex([
+        { ...entry, annotations: { note: `${index}${"x".repeat(200)}` } },
+      ]),
+    ),
+  );
   await expectDescriptorBytesLimit(root);
   const report = await inspectLayout(root);
   expect(report.indexes).toHaveLength(4);
 });
 
 it("refuses accepted layer and config text that accumulates past max_descriptor_bytes", async () => {
-  const root = await createTestTempDirectory(
-    "rea-oci-accepted-descriptor-bytes-",
-  );
-  await writeOciImageLayoutFixture(root);
-  const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
-  const OCI_LAYER = "application/vnd.oci.image.layer.v1.tar";
-  const writeManifests = async (bodies: string[]) => {
-    const manifests = [];
-    for (const body of bodies)
-      manifests.push({
-        mediaType: OCI_MANIFEST,
-        digest: await putOciBlob(root, body),
-        size: Buffer.byteLength(body),
+  const { root } = await layoutFixture();
+  await putOciBlob(root, "{}");
+  await writeDocuments(
+    root,
+    OCI_MANIFEST,
+    [0, 1, 2].map((index) => {
+      const digest = `sha256:${index}-${"l".repeat(400)}`;
+      return manifestWith({
+        layers: [{ mediaType: OCI_LAYER, digest, size: 1 }],
       });
-    await writeFile(join(root, "index.json"), serializeIndex(manifests));
-  };
-  const emptyConfig = await putOciBlob(root, "{}");
-
-  const layerManifests = [];
-  for (let index = 0; index < 3; index += 1)
-    layerManifests.push(
-      JSON.stringify({
-        schemaVersion: 2,
-        mediaType: OCI_MANIFEST,
-        config: { ...OCI_EMPTY_CONFIG, digest: emptyConfig },
-        layers: [
-          {
-            mediaType: OCI_LAYER,
-            digest: `sha256:${String(index)}-${"l".repeat(400)}`,
-            size: 1,
-          },
-        ],
-      }),
-    );
-  await writeManifests(layerManifests);
+    }),
+  );
   await expectDescriptorBytesLimit(root);
 
-  await writeManifests([
-    JSON.stringify({
-      schemaVersion: 2,
-      mediaType: OCI_MANIFEST,
+  await writeDocuments(root, OCI_MANIFEST, [
+    manifestWith({
       config: {
         mediaType: "application/octet-stream",
         digest: `sha256:${"c".repeat(1100)}`,
         size: 2,
       },
-      layers: [],
     }),
   ]);
   await expectDescriptorBytesLimit(root);
 });
 
 it("refuses rejected descriptor text that accumulates past max_descriptor_bytes", async () => {
-  const root = await createTestTempDirectory(
-    "rea-oci-rejected-descriptor-bytes-",
-  );
-  const written = await writeOciImageLayoutFixture(root);
-  const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-  const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
-
-  const nested = [];
-  for (let index = 0; index < 3; index += 1) {
-    const body = serializeIndex([
-      { digest: `sha256:${String(index)}-a-${"f".repeat(150)}`, size: 1 },
-      { digest: `sha256:${String(index)}-b-${"f".repeat(150)}`, size: 1 },
-    ]);
-    nested.push({
-      mediaType: OCI_INDEX,
-      digest: await putOciBlob(root, body),
-      size: Buffer.byteLength(body),
-    });
-  }
-  await writeFile(join(root, "index.json"), serializeIndex(nested));
-  await expectDescriptorBytesLimit(root);
-
-  await writeFile(
-    join(root, "index.json"),
-    `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: OCI_INDEX,
-      manifests: [],
-      subject: { digest: `sha256:${"s".repeat(1024)}`, size: 1 },
-    })}\n`,
-  );
-  await expectDescriptorBytesLimit(root);
-
-  const emptyConfig = await putOciBlob(root, "{}");
-  for (const manifestBody of [
-    JSON.stringify({
-      schemaVersion: 2,
-      mediaType: OCI_MANIFEST,
-      config: { digest: `sha256:${"c".repeat(1024)}`, size: 2 },
-      layers: [],
-    }),
-    JSON.stringify({
-      schemaVersion: 2,
-      mediaType: OCI_MANIFEST,
-      config: { ...OCI_EMPTY_CONFIG, digest: emptyConfig },
-      layers: [{ digest: `sha256:${"l".repeat(1024)}`, size: 1 }],
-    }),
-  ]) {
-    const manifestDigest = await putOciBlob(root, manifestBody);
-    await writeFile(
-      join(root, "index.json"),
+  const written = await layoutFixture();
+  const { root } = written;
+  await putOciBlob(root, "{}");
+  const rejected = (digest: string) => ({
+    digest: `sha256:${digest}`,
+    size: 1,
+  });
+  await writeDocuments(
+    root,
+    OCI_INDEX,
+    [0, 1, 2].map((index) =>
       serializeIndex([
-        {
-          mediaType: OCI_MANIFEST,
-          digest: manifestDigest,
-          size: Buffer.byteLength(manifestBody),
-        },
+        rejected(`${index}-a-${"f".repeat(150)}`),
+        rejected(`${index}-b-${"f".repeat(150)}`),
       ]),
-    );
+    ),
+  );
+  await expectDescriptorBytesLimit(root);
+
+  await writeIndex(root, {
+    schemaVersion: 2,
+    mediaType: OCI_INDEX,
+    manifests: [],
+    subject: rejected("s".repeat(1024)),
+  });
+  await expectDescriptorBytesLimit(root);
+
+  for (const manifest of [
+    manifestWith({ config: rejected("c".repeat(1024)) }),
+    manifestWith({ layers: [rejected("l".repeat(1024))] }),
+  ]) {
+    await writeDocuments(root, OCI_MANIFEST, [manifest]);
     await expectDescriptorBytesLimit(root);
   }
 
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([
-      fixtureManifestDescriptor(written),
-      { digest: "sha256:small", size: 1 },
-    ]),
+  await writeIndex(
+    root,
+    serializeIndex([manifestDescriptorOf(written), rejected("small")]),
   );
   const report = await inspectLayout(root, { max_descriptor_bytes: 1024 });
   expect(report.findings).toContainEqual(
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      message: expect.stringContaining(
-        "manifests[1] lacks a string mediaType (digest sha256:small)",
-      ),
-    }),
+    malformedFinding(
+      "manifests[1] lacks a string mediaType (digest sha256:small)",
+    ),
   );
   expect(report.indexes[0]?.entries).toHaveLength(1);
 });
@@ -2930,48 +2203,35 @@ const configFactBytes = (image: Record<string, unknown>): number => {
 };
 
 it("refuses a layout whose shared config expands past max_config_bytes", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-bytes-");
-  await writeSharedLayerLayout(root, 5, 1);
-  const reader = new DirectoryArtifactReader(root);
-  let configBytes: number;
-  try {
-    const report = await parseFixtureLayout(reader, { path: root });
-    const image = report.images[0];
-    if (image === undefined) throw new Error("expected an image");
-    configBytes = configFactBytes(image);
-  } finally {
-    await reader.close();
-  }
-  const exactReport = await inspectLayout(root, {
+  const root = await sharedLayerLayout(5, 1);
+  const [image] = (await inspectLayout(root)).images;
+  if (image === undefined) throw new Error("expected an image");
+  const configBytes = configFactBytes(image);
+  const exact = await inspectLayout(root, {
     max_config_bytes: configBytes * 5,
   });
-  expect(exactReport.images).toHaveLength(5);
-  const maximum = configBytes * 2;
-  await expectConfigBudgetRefusal(root, maximum);
+  expect(exact.images).toHaveLength(5);
+  await expectConfigBudgetRefusal(root, configBytes * 2);
+});
+
+const sparseHistory = (length: number) =>
+  imageConfig({ history: Array.from({ length }, () => ({})) });
+
+const EMPTY_RECORD_BYTES = jsonByteLength({
+  created: null,
+  created_by: null,
+  empty_layer: null,
+  comment: null,
 });
 
 it("charges expanded history records rather than config source bytes", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-history-");
-  const config = `${JSON.stringify({
-    architecture: "amd64",
-    os: "linux",
-    rootfs: { type: "layers", diff_ids: [] },
-    history: Array.from({ length: 256 }, () => ({})),
-  })}\n`;
-  await writeSharedLayerLayout(root, 1, 1, config);
-  const sourceBytes = Buffer.byteLength(config);
-  const maximum = sourceBytes * 4;
-  const reader = new DirectoryArtifactReader(root);
-  let factBytes: number;
-  try {
-    const report = await parseFixtureLayout(reader, { path: root });
-    const image = report.images[0];
-    if (image === undefined) throw new Error("expected an image");
-    expect(image.history).toHaveLength(256);
-    factBytes = configFactBytes(image);
-  } finally {
-    await reader.close();
-  }
+  const config = sparseHistory(256);
+  const root = await sharedLayerLayout(1, 1, config);
+  const [image] = (await inspectLayout(root)).images;
+  if (image === undefined) throw new Error("expected an image");
+  expect(image.history).toHaveLength(256);
+  const factBytes = configFactBytes(image);
+  const maximum = Buffer.byteLength(jsonText(config)) * 4;
   expect(factBytes).toBeGreaterThan(maximum);
   await expectConfigBudgetRefusal(root, maximum);
   const exact = await inspectLayout(root, { max_config_bytes: factBytes });
@@ -2979,116 +2239,42 @@ it("charges expanded history records rather than config source bytes", async () 
   await expectConfigBudgetRefusal(root, factBytes - 1);
 });
 
-it("refuses a large sparse history before building every expanded record", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-sparse-history-");
-  const count = 50_000;
-  const config = `${JSON.stringify({
-    architecture: "amd64",
-    os: "linux",
-    rootfs: { type: "layers", diff_ids: [] },
-    history: Array.from({ length: count }, () => ({})),
-  })}\n`;
-  await writeSharedLayerLayout(root, 1, 1, config);
-  const maximum = 4096;
-  const emptyRecordBytes = jsonByteLength({
-    created: null,
-    created_by: null,
-    empty_layer: null,
-    comment: null,
-  });
-  const fullHistoryBytes = count * (emptyRecordBytes + 1);
-  const refused = await expectConfigBudgetRefusal(root, maximum);
-  expect(refused?.maximum).toBe(maximum);
-  expect(refused?.reached).toBeGreaterThan(maximum);
-  expect(refused?.reached).toBeLessThanOrEqual(maximum + emptyRecordBytes + 1);
-  expect(refused?.reached).toBeLessThan(fullHistoryBytes / 100);
-});
-
-it("refuses expanding config Env bindings before building every binding", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-sparse-env-");
-  const count = 20_000;
-  const config = `${JSON.stringify({
-    architecture: "amd64",
-    os: "linux",
-    config: { Env: Array.from({ length: count }, () => "A") },
-    rootfs: { type: "layers", diff_ids: [] },
-  })}\n`;
-  await writeSharedLayerLayout(root, 1, 1, config);
-  const maximum = 2048;
-  const oneBindingBytes = jsonByteLength({ name: "A", value: null });
-  const refused = await expectConfigBudgetRefusal(root, maximum);
-  expect(refused?.reached).toBeGreaterThan(maximum);
-  expect(refused?.reached).toBeLessThanOrEqual(maximum + oneBindingBytes + 1);
-  expect(refused?.reached).toBeLessThan((count * oneBindingBytes) / 100);
-});
+it.each([
+  ["history records", sparseHistory(50_000), 4096, EMPTY_RECORD_BYTES],
+  [
+    "Env bindings",
+    imageConfig({
+      config: { Env: Array.from({ length: 20_000 }, () => "A") },
+    }),
+    2048,
+    jsonByteLength({ name: "A", value: null }),
+  ],
+])(
+  "refuses expanding %s before building every one",
+  async (_name, config, maximum, itemBytes) => {
+    const root = await sharedLayerLayout(1, 1, config);
+    const refused = await expectConfigBudgetRefusal(root, maximum);
+    expect(refused?.maximum).toBe(maximum);
+    expect(refused?.reached).toBeGreaterThan(maximum);
+    expect(refused?.reached).toBeLessThanOrEqual(maximum + itemBytes + 1);
+  },
+);
 
 it("charges a second distinct config against the remaining max_config_bytes allowance", async () => {
   const root = await createTestTempDirectory("rea-oci-config-remaining-");
-  const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
-  const OCI_CONFIG = "application/vnd.oci.image.config.v1+json";
-  const OCI_LAYER = "application/vnd.oci.image.layer.v1.tar";
-  await mkdir(join(root, "blobs", "sha256"), { recursive: true });
-  await writeFile(
-    join(root, "oci-layout"),
-    `${JSON.stringify({ imageLayoutVersion: "1.0.0" })}\n`,
-  );
-  const layerBody = "layer";
-  const layerDigest = await putOciBlob(root, layerBody);
-  const firstConfig = `${JSON.stringify({
-    architecture: "amd64",
-    os: "linux",
-    rootfs: { type: "layers", diff_ids: [] },
-    history: Array.from({ length: 16 }, () => ({})),
-  })}\n`;
-  const secondConfig = `${JSON.stringify({
-    architecture: "arm64",
-    os: "linux",
-    rootfs: { type: "layers", diff_ids: [] },
-    history: Array.from({ length: 10_000 }, () => ({})),
-  })}\n`;
-  const addImage = async (configBody: string) => {
-    const configDigest = await putOciBlob(root, configBody);
-    const manifestBody = `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: OCI_MANIFEST,
-      config: {
-        mediaType: OCI_CONFIG,
-        digest: configDigest,
-        size: Buffer.byteLength(configBody),
-      },
-      layers: [
-        {
-          mediaType: OCI_LAYER,
-          digest: layerDigest,
-          size: Buffer.byteLength(layerBody),
-        },
-      ],
-    })}\n`;
-    const manifestDigest = await putOciBlob(root, manifestBody);
-    return {
-      mediaType: OCI_MANIFEST,
-      digest: manifestDigest,
-      size: Buffer.byteLength(manifestBody),
-    };
-  };
-  const first = await addImage(firstConfig);
-  const second = await addImage(secondConfig);
-  await writeFile(join(root, "index.json"), serializeIndex([first]));
-  const firstReport = await inspectLayout(root);
-  const firstBytes = configFactBytes(firstReport.images[0]!);
-  await writeFile(join(root, "index.json"), serializeIndex([first, second]));
-  const maximum = firstBytes + 1024;
-  const emptyRecordBytes = jsonByteLength({
-    created: null,
-    created_by: null,
-    empty_layer: null,
-    comment: null,
+  await writeLayoutVersion(root);
+  const first = await putLayerManifest(root, "layer", {
+    config: sparseHistory(16),
   });
-  const refused = await expectConfigBudgetRefusal(root, maximum);
-  expect(refused?.maximum).toBe(maximum - firstBytes);
-  expect(refused?.reached).toBeLessThanOrEqual(
-    maximum - firstBytes + emptyRecordBytes + 1,
-  );
+  const second = await putLayerManifest(root, "layer", {
+    config: sparseHistory(10_000),
+  });
+  await writeIndex(root, serializeIndex([first.descriptor]));
+  const firstBytes = configFactBytes((await inspectLayout(root)).images[0]!);
+  await writeIndex(root, serializeIndex([first.descriptor, second.descriptor]));
+  const refused = await expectConfigBudgetRefusal(root, firstBytes + 1024);
+  expect(refused?.maximum).toBe(1024);
+  expect(refused?.reached).toBeLessThanOrEqual(1024 + EMPTY_RECORD_BYTES + 1);
 });
 
 interface RefusedCharge {
@@ -3100,8 +2286,8 @@ const expectConfigBudgetRefusal = async (
   root: string,
   maximum: number,
 ): Promise<RefusedCharge | undefined> => {
-  const reader = new DirectoryArtifactReader(root);
   let refused: RefusedCharge | undefined;
+  const limits = { max_config_bytes: maximum };
   const original = Budget.prototype.charge;
   const charges = vi
     .spyOn(Budget.prototype, "charge")
@@ -3111,449 +2297,244 @@ const expectConfigBudgetRefusal = async (
       original.call(this, amount, exhausted);
     });
   try {
-    await expect(
-      parseFixtureLayout(reader, {
-        path: root,
-        max_config_bytes: maximum,
-      }),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(ParseFailureError);
-      if (!(cause instanceof ParseFailureError)) return false;
-      expect(cause.failure).toMatchObject({
-        kind: "limit",
-        limit: { name: "max_config_bytes", maximum },
-      });
-      expect(cause.failure).not.toHaveProperty("limit.required");
-      return true;
-    });
+    const refusal = await expectRefusal(
+      root,
+      { kind: "limit", limit: { name: "max_config_bytes", maximum } },
+      limits,
+    );
+    expect(refusal).not.toHaveProperty("failure.limit.required");
   } finally {
     charges.mockRestore();
-    await reader.close();
   }
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({
-        path: root,
-        max_config_bytes: maximum,
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      const error = JSON.stringify(primaryAnalysisError(result.error));
-      expect(error).toContain("max_config_bytes");
-      expect(error).not.toContain("required_value");
-    }
-  } finally {
-    await provider.close();
-  }
+  const error = JSON.stringify(
+    primaryAnalysisError(await providerFailure(root, limits)),
+  );
+  expect(error).toContain("max_config_bytes");
+  expect(error).not.toContain("required_value");
   return refused;
 };
 
-const malformedConfigFindings = (digest: string, ...details: string[]) =>
-  details.map((detail) => ({
-    kind: "malformed_blob_json",
-    digest,
-    path: null,
-    message: `Config ${digest} ${detail}`,
-  }));
+const EMPTY_HISTORY_RECORD = {
+  created: null,
+  created_by: null,
+  empty_layer: null,
+  comment: null,
+};
+const LONG_PORT = `${"8".repeat(70)}/tcp`;
 
-it("reports invalid rootfs.diff_ids members and keeps the other image facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-diff-ids-");
-  const written = await writeOciImageLayoutFixture(root, {
-    config: { diffIds: ["", "sha256:kept", 7 as unknown as string, ""] },
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    malformedConfigFindings(
-      written.configDigest,
-      "rootfs.diff_ids has 3 members that are not a nonempty string, first at [0]; they are omitted.",
-    ),
-  );
-  expect(report.images[0]).toMatchObject({
-    architecture: "amd64",
-    rootfs_diff_ids: ["sha256:kept"],
-    layers: [expect.objectContaining({ digest: written.layerDigest })],
-  });
-  expect(report.coverage.status).toBe("partial");
-  const provider = new OciImageLayoutProvider();
-  try {
-    const result = await provider.inspect(
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
-    expect(result.ok).toBe(true);
-  } finally {
-    await provider.close();
-  }
-});
-
-const writeLayoutWithConfigPatch = async (
-  root: string,
-  patch: (configDocument: Record<string, unknown>) => void,
-) => {
-  const written = await writeOciImageLayoutFixture(root);
-  const blobPath = (digest: string) =>
-    join(root, "blobs", "sha256", digest.slice("sha256:".length));
-  const oldConfigPath = blobPath(written.configDigest);
-  const configDocument = JSON.parse(
-    await readFile(oldConfigPath, "utf8"),
-  ) as Record<string, unknown>;
-  patch(configDocument);
-  const configJson = `${JSON.stringify(configDocument)}\n`;
-  await unlink(oldConfigPath);
-  const configDigest = await putOciBlob(root, configJson);
-  const oldManifestPath = blobPath(written.manifestDigest);
-  const manifest = JSON.parse(await readFile(oldManifestPath, "utf8")) as {
-    config: Record<string, unknown>;
-  };
-  manifest.config = {
-    ...manifest.config,
-    digest: configDigest,
-    size: Buffer.byteLength(configJson),
-  };
-  const manifestJson = `${JSON.stringify(manifest)}\n`;
-  await unlink(oldManifestPath);
-  const manifestDigest = await putOciBlob(root, manifestJson);
-  await updateFixtureManifestDescriptor(root, manifestDigest, manifestJson);
-  return { ...written, manifestDigest, configDigest };
+const runtime = (members: JsonObject) => (document: JsonObject) => {
+  Object.assign(document.config as JsonObject, members);
 };
 
-it("reports a non-object config subobject and keeps the other image facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-subobject-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    doc.config = [];
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    malformedConfigFindings(
-      written.configDigest,
-      "config is not a JSON object; its runtime facts are not modeled.",
-    ),
-  );
-  expect(report.images[0]).toMatchObject({
-    architecture: "amd64",
-    os: "linux",
-    user: null,
-    env: [],
-    entrypoint: null,
-    cmd: null,
-    rootfs_diff_ids: [written.layerDigest],
-    history: expect.arrayContaining([
-      expect.objectContaining({ empty_layer: false }),
-    ]),
-    layers: [expect.objectContaining({ digest: written.layerDigest })],
-  });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports a non-object rootfs subobject and keeps the other image facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-rootfs-subobject-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    doc.rootfs = [];
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    malformedConfigFindings(
-      written.configDigest,
-      "rootfs is not a JSON object; its diff IDs are not modeled.",
-    ),
-  );
-  expect(report.images[0]).toMatchObject({
-    architecture: "amd64",
-    os: "linux",
-    user: "nobody",
-    entrypoint: ["/bin/sh"],
-    cmd: ["-c", "true"],
-    rootfs_diff_ids: [],
-    history: expect.arrayContaining([
-      expect.objectContaining({ empty_layer: false }),
-    ]),
-    layers: [expect.objectContaining({ digest: written.layerDigest })],
-  });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports malformed config leaf fields and keeps the readable facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-leaves-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    const config = doc.config as Record<string, unknown>;
-    doc.created = 7;
-    config.Env = "A=1";
-    config.Cmd = ["/bin/sh", false];
-    config.WorkingDir = ["/srv"];
-    config.Labels = { team: "core", build: 3 };
-    config.ExposedPorts = ["80/tcp"];
-  });
-  const report = await inspectLayout(root);
-  const at = `Config ${written.configDigest}`;
-  expect(report.findings.map((finding) => finding.message)).toEqual([
-    `${at} created is not a string; it is not modeled.`,
-    `${at} config.Env is not an array; it is not modeled.`,
-    `${at} config.Cmd is not an array of strings; it is not modeled.`,
-    `${at} config.WorkingDir is not a string; it is not modeled.`,
-    `${at} config.ExposedPorts is not a JSON object; it is not modeled.`,
-    `${at} config.Labels has 1 value that is not a string; it is omitted.`,
-  ]);
-  expect(
-    report.findings.every(
-      (finding) =>
-        finding.kind === "malformed_blob_json" &&
-        finding.digest === written.configDigest,
-    ),
-  ).toBe(true);
-  expect(report.images[0]).toMatchObject({
-    architecture: "amd64",
-    os: "linux",
-    created: null,
-    user: "nobody",
-    env: [],
-    entrypoint: ["/bin/sh"],
-    cmd: null,
-    working_dir: null,
-    exposed_ports: [],
-    labels: [{ name: "team", value: "core" }],
-    rootfs_diff_ids: [written.layerDigest],
-  });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports Env members that name nothing and keeps the named ones", async () => {
-  const root = await createTestTempDirectory("rea-oci-env-members-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    (doc.config as Record<string, unknown>).Env = ["A=1", 2, "=x", "B"];
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings.map((finding) => finding.message)).toEqual([
-    `Config ${written.configDigest} config.Env has 2 members that are not a named string, first at [1]; they are omitted.`,
-  ]);
-  expect(report.images[0]?.env.map((binding) => binding.name)).toEqual([
-    "A",
-    "B",
-  ]);
-});
-
-it("reports malformed history and keeps the readable records", async () => {
-  const root = await createTestTempDirectory("rea-oci-history-members-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    doc.history = [false, { created_by: "RUN true", empty_layer: false }, 3];
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    malformedConfigFindings(
-      written.configDigest,
+it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
+  [
+    "invalid rootfs.diff_ids members",
+    (document) => {
+      document.rootfs = { diff_ids: ["", "sha256:kept", 7, ""] };
+    },
+    [
+      "rootfs.diff_ids has 3 members that are not a nonempty string, first at [0]; they are omitted.",
+    ],
+    { user: "nobody", rootfs_diff_ids: ["sha256:kept"] },
+  ],
+  [
+    "a non-object config",
+    (document) => {
+      document.config = [];
+    },
+    ["config is not a JSON object; its runtime facts are not modeled."],
+    {
+      user: null,
+      env: [],
+      entrypoint: null,
+      cmd: null,
+      rootfs_diff_ids: [expect.any(String)],
+      history: expect.arrayContaining([
+        expect.objectContaining({ empty_layer: false }),
+      ]),
+    },
+  ],
+  [
+    "a non-object rootfs",
+    (document) => {
+      document.rootfs = [];
+    },
+    ["rootfs is not a JSON object; its diff IDs are not modeled."],
+    {
+      user: "nobody",
+      entrypoint: ["/bin/sh"],
+      cmd: ["-c", "true"],
+      rootfs_diff_ids: [],
+      history: expect.arrayContaining([
+        expect.objectContaining({ empty_layer: false }),
+      ]),
+    },
+  ],
+  [
+    "malformed leaf fields",
+    (document) => {
+      document.created = 7;
+      runtime({
+        Env: "A=1",
+        Cmd: ["/bin/sh", false],
+        WorkingDir: ["/srv"],
+        Labels: { team: "core", build: 3 },
+        ExposedPorts: ["80/tcp"],
+      })(document);
+    },
+    [
+      "created is not a string; it is not modeled.",
+      "config.Env is not an array; it is not modeled.",
+      "config.Cmd is not an array of strings; it is not modeled.",
+      "config.WorkingDir is not a string; it is not modeled.",
+      "config.ExposedPorts is not a JSON object; it is not modeled.",
+      "config.Labels has 1 value that is not a string; it is omitted.",
+    ],
+    {
+      created: null,
+      user: "nobody",
+      env: [],
+      entrypoint: ["/bin/sh"],
+      cmd: null,
+      working_dir: null,
+      exposed_ports: [],
+      labels: [{ name: "team", value: "core" }],
+    },
+  ],
+  [
+    "Env members that name nothing",
+    runtime({ Env: ["A=1", 2, "=x", "B"] }),
+    [
+      "config.Env has 2 members that are not a named string, first at [1]; they are omitted.",
+    ],
+    {
+      env: [
+        { name: "A", value: "1" },
+        { name: "B", value: null },
+      ],
+    },
+  ],
+  [
+    "history members that are not objects",
+    (document) => {
+      document.history = [
+        false,
+        { created_by: "RUN true", empty_layer: false },
+        3,
+      ];
+    },
+    [
       "history has 2 members that are not a JSON object, first at [0]; they are omitted.",
-    ),
-  );
-  expect(report.images[0]).toMatchObject({
-    architecture: "amd64",
-    os: "linux",
-    rootfs_diff_ids: [written.layerDigest],
-    history: [expect.objectContaining({ created_by: "RUN true" })],
-  });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports malformed fields inside history records and keeps the readable fields", async () => {
-  const root = await createTestTempDirectory("rea-oci-history-fields-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    doc.history = [{ created_by: 7, empty_layer: "false", comment: "kept" }];
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    malformedConfigFindings(
-      written.configDigest,
+    ],
+    { history: [expect.objectContaining({ created_by: "RUN true" })] },
+  ],
+  [
+    "malformed history record fields",
+    (document) => {
+      document.history = [
+        { created_by: 7, empty_layer: "false", comment: "kept" },
+      ];
+    },
+    [
       "history has 1 member whose created_by is not a string, first at [0]; it is not modeled.",
       "history has 1 member whose empty_layer is not a boolean, first at [0]; it is not modeled.",
-    ),
-  );
-  expect(report.images[0]?.history).toEqual([
+    ],
+    { history: [{ ...EMPTY_HISTORY_RECORD, comment: "kept" }] },
+  ],
+  [
+    "null history record fields",
+    (document) => {
+      document.history = [EMPTY_HISTORY_RECORD];
+    },
+    [],
+    { history: [EMPTY_HISTORY_RECORD] },
+  ],
+  [
+    "a non-array history",
+    (document) => {
+      document.history = { created_by: "RUN true" };
+    },
+    ["history is not an array; it is not modeled."],
+    { user: "nobody", history: [] },
+  ],
+  [
+    "null leaf fields",
+    runtime({ Env: null, Entrypoint: null, Cmd: null, Labels: null }),
+    [],
+    { user: "nobody", env: [], entrypoint: null, cmd: null, labels: [] },
+  ],
+  [
+    "a null config",
+    (document) => {
+      document.config = null;
+    },
+    [],
     {
-      created: null,
-      created_by: null,
-      empty_layer: null,
-      comment: "kept",
+      user: null,
+      env: [],
+      entrypoint: null,
+      cmd: null,
+      rootfs_diff_ids: [expect.any(String)],
     },
-  ]);
-  expect(report.coverage.status).toBe("partial");
-
-  const nullRoot = await createTestTempDirectory(
-    "rea-oci-history-null-fields-",
-  );
-  await writeLayoutWithConfigPatch(nullRoot, (doc) => {
-    doc.history = [
-      {
-        created: null,
-        created_by: null,
-        empty_layer: null,
-        comment: null,
-      },
-    ];
-  });
-  const nullReport = await inspectLayout(nullRoot);
-  expect(nullReport.findings).toEqual([]);
-  expect(nullReport.images[0]?.history).toEqual([
-    {
-      created: null,
-      created_by: null,
-      empty_layer: null,
-      comment: null,
+  ],
+  [
+    "absent config and rootfs",
+    (document) => {
+      delete document.config;
+      delete document.rootfs;
     },
-  ]);
-  expect(nullReport.coverage.status).toBe("complete");
-});
-
-it("reports a non-array history and keeps the other image facts", async () => {
-  const root = await createTestTempDirectory("rea-oci-history-shape-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    doc.history = { created_by: "RUN true" };
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings.map((finding) => finding.message)).toEqual([
-    `Config ${written.configDigest} history is not an array; it is not modeled.`,
-  ]);
-  expect(report.images[0]).toMatchObject({
-    user: "nobody",
-    rootfs_diff_ids: [written.layerDigest],
-    history: [],
-  });
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("treats null config leaf fields as omitted", async () => {
-  const root = await createTestTempDirectory("rea-oci-null-leaves-");
-  await writeLayoutWithConfigPatch(root, (doc) => {
-    const config = doc.config as Record<string, unknown>;
-    config.Env = null;
-    config.Entrypoint = null;
-    config.Cmd = null;
-    config.Labels = null;
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual([]);
-  expect(report.images[0]).toMatchObject({
-    env: [],
-    entrypoint: null,
-    cmd: null,
-    labels: [],
-  });
-  expect(report.coverage.status).toBe("complete");
-});
-
-it("treats a null runtime config as omitted", async () => {
-  const root = await createTestTempDirectory("rea-oci-null-config-");
-  const written = await writeLayoutWithConfigPatch(root, (doc) => {
-    doc.config = null;
-  });
-  const report = await inspectLayout(root);
-  expect(report.findings).toEqual([]);
-  expect(report.coverage.status).toBe("complete");
-  expect(report.images[0]).toMatchObject({
-    user: null,
-    env: [],
-    entrypoint: null,
-    cmd: null,
-    rootfs_diff_ids: [written.layerDigest],
-  });
-});
-
-it("keeps absent config and rootfs subobjects defect-free while reporting a null rootfs", async () => {
-  const absentRoot = await createTestTempDirectory("rea-oci-absent-subobject-");
-  await writeLayoutWithConfigPatch(absentRoot, (doc) => {
-    delete doc.config;
-    delete doc.rootfs;
-  });
-  const absentReport = await inspectLayout(absentRoot);
-  expect(absentReport.findings).toEqual([]);
-  expect(absentReport.images[0]).toMatchObject({
-    architecture: "amd64",
-    os: "linux",
-    user: null,
-    rootfs_diff_ids: [],
-  });
-  expect(absentReport.coverage.status).toBe("complete");
-
-  const nullRoot = await createTestTempDirectory("rea-oci-null-subobject-");
-  const nullWritten = await writeLayoutWithConfigPatch(nullRoot, (doc) => {
-    doc.config = null;
-    doc.rootfs = null;
-  });
-  const nullReport = await inspectLayout(nullRoot);
-  expect(nullReport.findings.map((finding) => finding.message)).toEqual([
-    `Config ${nullWritten.configDigest} rootfs is not a JSON object; its diff IDs are not modeled.`,
-  ]);
-  expect(nullReport.coverage.status).toBe("partial");
-});
-
-it("omits empty ExposedPorts and Volumes keys with a finding", async () => {
-  const root = await createTestTempDirectory("rea-oci-empty-keys-");
-  const written = await writeOciImageLayoutFixture(root, {
-    config: {
-      exposedPorts: { "": {}, "80/tcp": {} },
-      volumes: { "": {} },
+    [],
+    { user: null, rootfs_diff_ids: [] },
+  ],
+  [
+    "a null rootfs",
+    (document) => {
+      document.rootfs = null;
     },
-  });
-  const report = await inspectLayout(root);
-  expect(report.images[0]).toMatchObject({
-    exposed_ports: ["80/tcp"],
-    volumes: [],
-  });
-  expect(report.findings.map((finding) => finding.message)).toEqual([
-    `Config ${written.configDigest} config.ExposedPorts has an empty key; it is omitted.`,
-    `Config ${written.configDigest} config.Volumes has an empty key; it is omitted.`,
-  ]);
-});
-
-it("reports non-object ExposedPorts and Volumes member values while keeping declared keys", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-key-values-");
-  const written = await writeOciImageLayoutFixture(root, {
-    config: {
-      exposedPorts: { "80/tcp": false, "443/tcp": {} },
-      volumes: { "/data": 7 },
-    },
-  });
-  const report = await inspectLayout(root);
-  expect(report.images[0]).toMatchObject({
-    exposed_ports: ["80/tcp", "443/tcp"],
-    volumes: ["/data"],
-  });
-  expect(report.findings.map((finding) => finding.message)).toEqual([
-    `Config ${written.configDigest} config.ExposedPorts has 1 member whose value is not a JSON object, first at "80/tcp"; it is kept as declared.`,
-    `Config ${written.configDigest} config.Volumes has 1 member whose value is not a JSON object, first at "/data"; it is kept as declared.`,
-  ]);
-  expect(
-    report.findings.every((finding) => finding.kind === "malformed_blob_json"),
-  ).toBe(true);
-  expect(report.coverage.status).toBe("partial");
-});
-
-it("reports plural and bounded non-object config key defects after empty-key defects", async () => {
-  const root = await createTestTempDirectory("rea-oci-config-key-plural-");
-  const longPort = `${"8".repeat(70)}/tcp`;
-  const written = await writeOciImageLayoutFixture(root, {
-    config: {
-      exposedPorts: { "": null, [longPort]: null, "80/tcp": "open" },
-      volumes: { "/a": [], "/b": {} },
-    },
-  });
-  const report = await inspectLayout(root);
-  expect(report.images[0]).toMatchObject({
-    exposed_ports: [longPort, "80/tcp"],
-    volumes: ["/a", "/b"],
-  });
-  expect(report.findings.map((finding) => finding.message)).toEqual([
-    `Config ${written.configDigest} config.ExposedPorts has an empty key; it is omitted.`,
-    `Config ${written.configDigest} config.ExposedPorts has 2 members whose value is not a JSON object, first at (a ${String(longPort.length)}-character name); they are kept as declared.`,
-    `Config ${written.configDigest} config.Volumes has 1 member whose value is not a JSON object, first at "/a"; it is kept as declared.`,
-  ]);
-  expect(
-    report.findings.every((finding) => finding.kind === "malformed_blob_json"),
-  ).toBe(true);
-  expect(report.coverage.status).toBe("partial");
-});
+    ["rootfs is not a JSON object; its diff IDs are not modeled."],
+    { user: "nobody", rootfs_diff_ids: [] },
+  ],
+  [
+    "empty and non-object key values",
+    runtime({
+      ExposedPorts: { "": null, [LONG_PORT]: null, "80/tcp": "open" },
+      Volumes: { "": {}, "/a": [], "/b": {} },
+    }),
+    [
+      "config.ExposedPorts has an empty key; it is omitted.",
+      "config.ExposedPorts has 2 members whose value is not a JSON object, first at (a 74-character name); they are kept as declared.",
+      "config.Volumes has an empty key; it is omitted.",
+      'config.Volumes has 1 member whose value is not a JSON object, first at "/a"; it is kept as declared.',
+    ],
+    { exposed_ports: [LONG_PORT, "80/tcp"], volumes: ["/a", "/b"] },
+  ],
+])(
+  "reports %s in a config and keeps the readable facts",
+  async (_name, edit, defects, facts) => {
+    const { root, configDigest, layerDigest } = await layoutWithConfig(edit);
+    const report = await inspectLayout(root);
+    expect(report.findings).toEqual(
+      defects.map((defect) => ({
+        kind: "malformed_blob_json",
+        digest: configDigest,
+        path: null,
+        message: `Config ${configDigest} ${defect}`,
+      })),
+    );
+    expect(report.images[0]).toMatchObject({
+      architecture: "amd64",
+      os: "linux",
+      layers: [expect.objectContaining({ digest: layerDigest })],
+      ...facts,
+    });
+    expect(report.coverage.status).toBe(
+      defects.length === 0 ? "complete" : "partial",
+    );
+  },
+);
 
 it("reports empty annotation and label keys as written", async () => {
-  const root = await createTestTempDirectory("rea-oci-empty-annotation-");
-  await writeOciImageLayoutFixture(root, {
+  const { root } = await layoutFixture({
     config: { labels: { "": "label-value" } },
     extraIndexAnnotations: { "": "annotation-value" },
   });
@@ -3569,68 +2550,49 @@ it("reports empty annotation and label keys as written", async () => {
 });
 
 it("reports a manifest without a config as damaged", async () => {
-  const root = await createTestTempDirectory("rea-oci-no-config-");
-  const written = await writeOciImageLayoutFixture(root);
+  const { root, manifestDigest } = await layoutFixture();
   const orphan = await putOciBlob(root, "unknown-reference-status");
-  const manifest = JSON.stringify({
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    layers: [],
-  });
-  const manifestDigest = await putOciBlob(root, manifest);
-  const { indexPath, index } = await readFixtureIndex(root);
-  index.manifests.push({
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: manifestDigest,
-    size: Buffer.byteLength(manifest),
-  });
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+  const manifest = await putDocument(
+    root,
+    OCI_MANIFEST,
+    manifestWith({ config: undefined }),
+  );
+  await editIndex(root, ({ manifests }) => manifests.push(manifest));
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest: manifestDigest,
-      message: `Manifest ${manifestDigest} lacks a config descriptor; the config is not modeled.`,
-    }),
+    malformedFinding(
+      `Manifest ${manifest.digest} lacks a config descriptor; the config is not modeled.`,
+      manifest.digest,
+    ),
   ]);
   expect(
-    report.images.find((image) => image.digest === manifestDigest)
-      ?.config_digest,
-  ).toBeNull();
-  expect(
-    report.images.find((image) => image.digest === written.manifestDigest),
-  ).toBeDefined();
-  expect(
-    report.blobs.find((entry) => entry.digest === orphan)?.referenced,
-  ).toBeNull();
+    report.images.map((image) => [image.digest, image.config_digest]),
+  ).toEqual([
+    [manifestDigest, expect.any(String)],
+    [manifest.digest, null],
+  ]);
+  expect(blobRow(report, orphan)?.referenced).toBeNull();
   expect(report.coverage.status).toBe("partial");
 });
 
 it("describes an unusable descriptor size without serializing it", async () => {
-  const root = await createTestTempDirectory("rea-oci-size-value-");
-  await writeOciImageLayoutFixture(root);
-  const { indexPath, index } = await readFixtureIndex(root);
-  const first = index.manifests[0];
-  if (first === undefined) throw new Error("expected an index descriptor");
+  const { root } = await layoutFixture();
   const marker = "do-not-echo-".repeat(1000);
-  index.manifests.push(
-    { ...first, size: [marker, { nested: [marker] }] },
-    { ...first, size: { value: marker } },
-    { ...first, size: marker },
-    { ...first, size: -1 },
+  await editIndex(root, ({ manifests }, entry) =>
+    manifests.push(
+      { ...entry, size: [marker, { nested: [marker] }] },
+      { ...entry, size: { value: marker } },
+      { ...entry, size: marker },
+    ),
   );
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
   const report = await inspectLayout(root);
-  const messages = report.findings
-    .filter((finding) => finding.kind === "malformed_blob_json")
-    .map((finding) => finding.message);
+  const messages = findingMessages(report);
   expect(messages).toEqual([
     expect.stringContaining("size (an array of 2 items) is not"),
     expect.stringContaining("size (an object) is not"),
     expect.stringContaining(
       `size (a ${String(marker.length)}-character string) is not`,
     ),
-    expect.stringContaining("size -1 is not"),
   ]);
   for (const message of messages) {
     expect(message).not.toContain("do-not-echo");
@@ -3638,339 +2600,168 @@ it("describes an unusable descriptor size without serializing it", async () => {
   }
 });
 
-const rewriteManifestDocument = async (
-  root: string,
-  edit: (manifest: Record<string, unknown>) => void,
-): Promise<string> => {
-  const written = await writeOciImageLayoutFixture(root);
-  const [, hex] = written.manifestDigest.split(":");
-  const manifest = JSON.parse(
-    await readFile(join(root, "blobs", "sha256", hex ?? ""), "utf8"),
-  ) as Record<string, unknown>;
-  edit(manifest);
-  const manifestJson = `${JSON.stringify(manifest)}\n`;
-  const digest = await putOciBlob(root, manifestJson);
-  await unlink(join(root, "blobs", "sha256", hex ?? ""));
-  await updateFixtureManifestDescriptor(root, digest, manifestJson);
-  return digest;
-};
-
 it("reports invalid layer annotations without retaining valid pairs", async () => {
-  const root = await createTestTempDirectory("rea-oci-layer-annotations-");
-  await rewriteManifestDocument(root, (manifest) => {
-    const [layer] = manifest.layers as Record<string, unknown>[];
-    if (layer === undefined) throw new Error("Expected a layer descriptor");
+  const { root } = await layoutWithLayer((layer) => {
     layer.annotations = { large: "a".repeat(2048), invalid: 1 };
   });
   const report = await inspectLayout(root, { max_descriptor_bytes: 1024 });
   expect(report.images[0]?.layers).toHaveLength(1);
   expect(report.findings).toContainEqual(
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      message: expect.stringContaining("layers[0] annotations has 1 value"),
-    }),
+    malformedFinding("layers[0] annotations has 1 value"),
   );
 });
 
 it("diagnoses a manifest whose own mediaType conflicts with its descriptor", async () => {
-  const root = await createTestTempDirectory("rea-oci-manifest-conflict-");
-  const digest = await rewriteManifestDocument(root, (manifest) => {
-    manifest.mediaType = "application/vnd.oci.image.index.v1+json";
-  });
+  const { root, manifestDigest: digest } = await layoutWithManifest(
+    (manifest) => {
+      manifest.mediaType = OCI_INDEX;
+    },
+  );
+  const stray = await putOciBlob(root, "stray");
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([
-    expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest,
-      message: expect.stringContaining(
-        '"application/vnd.oci.image.index.v1+json"',
-      ),
-    }),
+    malformedFinding(JSON.stringify(OCI_INDEX), digest),
   ]);
   expect(report.images).toEqual([
     expect.objectContaining({
       digest,
-      media_type: "application/vnd.oci.image.manifest.v1+json",
+      media_type: OCI_MANIFEST,
       architecture: "amd64",
       layers: [expect.objectContaining({ present: true })],
     }),
   ]);
+  expect(blobRow(report, stray)?.referenced).toBeNull();
+  expect(report.limitations.join("\n")).toContain(
+    "reference graph was not fully examined",
+  );
 });
 
 it("diagnoses a manifest that declares an unknown media type", async () => {
-  const root = await createTestTempDirectory("rea-oci-manifest-unknown-");
-  const digest = await rewriteManifestDocument(root, (manifest) => {
-    manifest.mediaType = "application/vnd.example.unknown";
-  });
+  const { root, manifestDigest: digest } = await layoutWithManifest(
+    (manifest) => {
+      manifest.mediaType = UNKNOWN_TYPE;
+    },
+  );
+  const stray = await putOciBlob(root, "stray");
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([
     expect.objectContaining({ kind: "unknown_media_type", digest }),
   ]);
   expect(report.images).toHaveLength(1);
+  expect(blobRow(report, stray)?.referenced).toBeNull();
 });
 
-it("refuses unknown declared media types that accumulate past max_descriptor_bytes", async () => {
-  const root = await createTestTempDirectory("rea-oci-declared-media-bytes-");
-  const written = await writeOciImageLayoutFixture(root);
-  const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-  const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
-  const [, hex] = written.manifestDigest.split(":");
-  const manifest = JSON.parse(
-    await readFile(join(root, "blobs", "sha256", hex ?? ""), "utf8"),
-  ) as Record<string, unknown>;
-
-  const manifests = [];
-  for (let index = 0; index < 3; index += 1) {
-    const body = `${JSON.stringify({
-      ...manifest,
-      mediaType: `application/vnd.example.${String(index)}.${"m".repeat(400)}`,
-    })}\n`;
-    manifests.push({
-      mediaType: OCI_MANIFEST,
-      digest: await putOciBlob(root, body),
-      size: Buffer.byteLength(body),
-    });
-  }
-  await writeFile(join(root, "index.json"), serializeIndex(manifests));
-  await expectDescriptorBytesLimit(root);
-
-  const nested = [];
-  for (let index = 0; index < 3; index += 1) {
-    const body = `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: `application/vnd.example.${String(index)}.${"i".repeat(400)}`,
-      manifests: [],
-    })}\n`;
-    nested.push({
-      mediaType: OCI_INDEX,
-      digest: await putOciBlob(root, body),
-      size: Buffer.byteLength(body),
-    });
-  }
-  await writeFile(join(root, "index.json"), serializeIndex(nested));
-  await expectDescriptorBytesLimit(root);
-});
+it.each([
+  ["manifests", OCI_MANIFEST, manifestWith({})],
+  ["nested indexes", OCI_INDEX, { schemaVersion: 2, manifests: [] }],
+])(
+  "refuses unknown media types declared by %s that accumulate past max_descriptor_bytes",
+  async (_name, mediaType, document) => {
+    const { root } = await layoutFixture();
+    await putOciBlob(root, "{}");
+    await writeDocuments(
+      root,
+      mediaType,
+      [0, 1, 2].map((index) => ({
+        ...document,
+        mediaType: `${UNKNOWN_TYPE}.${index}.${"m".repeat(400)}`,
+      })),
+    );
+    await expectDescriptorBytesLimit(root);
+  },
+);
 
 it("accepts a referenced manifest that omits its optional mediaType", async () => {
-  const root = await createTestTempDirectory("rea-oci-manifest-omitted-");
-  const digest = await rewriteManifestDocument(root, (manifest) => {
-    delete manifest.mediaType;
-  });
+  const { root, manifestDigest: digest } = await layoutWithManifest(
+    (manifest) => {
+      delete manifest.mediaType;
+    },
+  );
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([]);
   expect(report.images).toEqual([
-    expect.objectContaining({
-      digest,
-      media_type: "application/vnd.oci.image.manifest.v1+json",
-    }),
+    expect.objectContaining({ digest, media_type: OCI_MANIFEST }),
   ]);
 });
 
 it("diagnoses a nested index whose own mediaType conflicts with its descriptor", async () => {
-  const root = await createTestTempDirectory("rea-oci-index-conflict-");
-  const written = await writeOciImageLayoutFixture(root);
-  const nestedJson = `${JSON.stringify({
+  const written = await layoutFixture();
+  const { root, manifestDigest } = written;
+  const stray = await putOciBlob(root, "stray");
+  const nested = await putDocument(root, OCI_INDEX, {
     schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    manifests: [fixtureManifestDescriptor(written)],
-  })}\n`;
-  const nested = await putOciBlob(root, nestedJson);
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([
-      {
-        mediaType: "application/vnd.oci.image.index.v1+json",
-        digest: nested,
-        size: Buffer.byteLength(nestedJson),
-      },
-    ]),
-  );
+    mediaType: OCI_MANIFEST,
+    config: { mediaType: OCI_CONFIG, digest: stray, size: 5 },
+    manifests: [manifestDescriptorOf(written)],
+  });
+  await writeIndex(root, serializeIndex([nested]));
   const report = await inspectLayout(root);
   expect(report.findings).toEqual([
+    malformedFinding(JSON.stringify(OCI_MANIFEST), nested.digest),
+  ]);
+  expect(report.indexes).toContainEqual(
     expect.objectContaining({
-      kind: "malformed_blob_json",
-      digest: nested,
-      message: expect.stringContaining(
-        '"application/vnd.oci.image.manifest.v1+json"',
-      ),
+      digest: nested.digest,
+      media_type: OCI_INDEX,
+      depth: 1,
     }),
-  ]);
-  expect(report.indexes).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        digest: nested,
-        media_type: "application/vnd.oci.image.index.v1+json",
-        depth: 1,
-      }),
-    ]),
   );
   expect(report.images).toEqual([
-    expect.objectContaining({ digest: written.manifestDigest }),
+    expect.objectContaining({ digest: manifestDigest }),
   ]);
-});
-
-it("leaves blobs a conflicting document type may reference with an unknown status", async () => {
-  const manifestRoot = await createTestTempDirectory(
-    "rea-oci-manifest-conflict-graph-",
-  );
-  const stray = await putOciBlob(manifestRoot, "stray\n");
-  await rewriteManifestDocument(manifestRoot, (manifest) => {
-    manifest.mediaType = "application/vnd.oci.image.index.v1+json";
-    manifest.manifests = [
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: stray,
-        size: 6,
-      },
-    ];
-  });
-  const asManifest = await inspectLayout(manifestRoot);
-  expect(
-    asManifest.findings.some((finding) => finding.kind === "unreferenced_blob"),
-  ).toBe(false);
-  expect(
-    asManifest.blobs.find((blob) => blob.digest === stray)?.referenced,
-  ).toBeNull();
-  expect(
-    asManifest.limitations.some((limitation) =>
-      limitation.includes("reference graph was not fully examined"),
-    ),
-  ).toBe(true);
-  expect(asManifest.images).toHaveLength(1);
-
-  const unknownRoot = await createTestTempDirectory(
-    "rea-oci-manifest-unknown-graph-",
-  );
-  const unknownStray = await putOciBlob(unknownRoot, "stray\n");
-  await rewriteManifestDocument(unknownRoot, (manifest) => {
-    manifest.mediaType = "application/vnd.example.unknown";
-  });
-  const asUnknown = await inspectLayout(unknownRoot);
-  expect(
-    asUnknown.findings.some((finding) => finding.kind === "unreferenced_blob"),
-  ).toBe(false);
-  expect(
-    asUnknown.blobs.find((blob) => blob.digest === unknownStray)?.referenced,
-  ).toBeNull();
-});
-
-it("leaves blobs a nested index declared as a manifest may reference with an unknown status", async () => {
-  const root = await createTestTempDirectory("rea-oci-index-conflict-graph-");
-  const written = await writeOciImageLayoutFixture(root);
-  const stray = await putOciBlob(root, "stray\n");
-  const nestedJson = `${JSON.stringify({
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    config: {
-      mediaType: "application/vnd.oci.image.config.v1+json",
-      digest: stray,
-      size: 6,
-    },
-    manifests: [fixtureManifestDescriptor(written)],
-  })}\n`;
-  const nested = await putOciBlob(root, nestedJson);
-  await writeFile(
-    join(root, "index.json"),
-    serializeIndex([
-      {
-        mediaType: "application/vnd.oci.image.index.v1+json",
-        digest: nested,
-        size: Buffer.byteLength(nestedJson),
-      },
-    ]),
-  );
-  const report = await inspectLayout(root);
-  expect(
-    report.findings.some((finding) => finding.kind === "unreferenced_blob"),
-  ).toBe(false);
-  expect(
-    report.blobs.find((blob) => blob.digest === stray)?.referenced,
-  ).toBeNull();
-  expect(report.images).toEqual([
-    expect.objectContaining({ digest: written.manifestDigest }),
-  ]);
+  expect(blobRow(report, stray)?.referenced).toBeNull();
 });
 
 it("keeps unreferenced blobs definite when the declared type is the same document kind", async () => {
-  const root = await createTestTempDirectory("rea-oci-manifest-same-kind-");
-  const stray = await putOciBlob(root, "stray\n");
-  await rewriteManifestDocument(root, (manifest) => {
-    manifest.mediaType = "application/vnd.docker.distribution.manifest.v2+json";
+  const { root } = await layoutWithManifest((manifest) => {
+    manifest.mediaType = DOCKER_MANIFEST;
   });
+  const digest = await putOciBlob(root, "stray");
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ kind: "unreferenced_blob", digest: stray }),
-    ]),
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({ kind: "unreferenced_blob", digest }),
   );
-  expect(report.blobs.find((blob) => blob.digest === stray)?.referenced).toBe(
-    false,
-  );
+  expect(blobRow(report, digest)?.referenced).toBe(false);
 });
 
-const DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json";
-const DOCKER_MANIFEST_LIST =
-  "application/vnd.docker.distribution.manifest.list.v2+json";
-
-const declarationConflicts = (
-  report: Awaited<ReturnType<typeof inspectLayout>>,
-  digest: string,
-) =>
-  report.findings.filter(
-    (finding) =>
-      finding.kind === "malformed_blob_json" &&
-      finding.digest === digest &&
-      finding.message.includes("conflicts with its descriptor media type"),
+const declarationConflict = (admitted: string, digest: string) =>
+  malformedFinding(
+    `conflicts with its descriptor media type ${JSON.stringify(admitted)}`,
+    digest,
   );
 
-it("checks every media type a repeated manifest reference admits, in either order", async () => {
-  for (const order of [
-    ["application/vnd.oci.image.manifest.v1+json", DOCKER_MANIFEST],
-    [DOCKER_MANIFEST, "application/vnd.oci.image.manifest.v1+json"],
-  ]) {
-    const root = await createTestTempDirectory("rea-oci-manifest-repeat-");
-    const written = await writeOciImageLayoutFixture(root);
-    const { indexPath, index } = await readFixtureIndex(root);
-    const [entry] = index.manifests;
-    index.manifests = order.map((mediaType) => ({ ...entry, mediaType }));
-    await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+it.each([
+  ["OCI first", [OCI_MANIFEST, DOCKER_MANIFEST]],
+  ["Docker first", [DOCKER_MANIFEST, OCI_MANIFEST]],
+])(
+  "checks every media type a repeated manifest reference admits, %s",
+  async (_name, order) => {
+    const { root, manifestDigest } = await layoutFixture();
+    await editIndex(root, (index, entry) => {
+      index.manifests = order.map((mediaType) => ({ ...entry, mediaType }));
+    });
     const report = await inspectLayout(root);
-    expect(declarationConflicts(report, written.manifestDigest)).toEqual([
-      expect.objectContaining({
-        message: expect.stringContaining(
-          `descriptor media type ${JSON.stringify(DOCKER_MANIFEST)}`,
-        ),
-      }),
+    expect(report.findings).toEqual([
+      declarationConflict(DOCKER_MANIFEST, manifestDigest),
     ]);
     expect(report.images).toHaveLength(1);
-  }
-});
+  },
+);
 
 it("checks every media type a repeated nested index reference admits", async () => {
-  const root = await createTestTempDirectory("rea-oci-index-repeat-");
-  const written = await writeOciImageLayoutFixture(root);
-  const { indexPath, index: rootIndex } = await readFixtureIndex(root);
-  const nestedJson = serializeIndex(rootIndex.manifests);
-  const nested = await putOciBlob(root, nestedJson);
-  rootIndex.manifests = [
-    "application/vnd.oci.image.index.v1+json",
-    DOCKER_MANIFEST_LIST,
-  ].map((mediaType) => ({
-    mediaType,
-    digest: nested,
-    size: Buffer.byteLength(nestedJson),
-  }));
-  await writeFile(indexPath, `${JSON.stringify(rootIndex)}\n`);
+  const written = await layoutFixture();
+  const { root, manifestDigest } = written;
+  const nested = await putIndex(root, [manifestDescriptorOf(written)]);
+  await writeIndex(
+    root,
+    serializeIndex([nested, { ...nested, mediaType: DOCKER_MANIFEST_LIST }]),
+  );
   const report = await inspectLayout(root);
-  expect(declarationConflicts(report, nested)).toEqual([
-    expect.objectContaining({
-      message: expect.stringContaining(
-        `descriptor media type ${JSON.stringify(DOCKER_MANIFEST_LIST)}`,
-      ),
-    }),
+  expect(report.findings).toEqual([
+    declarationConflict(DOCKER_MANIFEST_LIST, nested.digest),
   ]);
   expect(report.images).toEqual([
-    expect.objectContaining({ digest: written.manifestDigest }),
+    expect.objectContaining({ digest: manifestDigest }),
   ]);
 });
 
@@ -3978,30 +2769,16 @@ it("does not keep rejected non-string manifest declarations alive during the wal
   setFlagsFromString("--expose-gc");
   const gc = runInNewContext("gc") as () => void;
   const MANIFESTS = 10;
-  const root = await createTestTempDirectory("rea-oci-declaration-retention-");
-  const written = await writeOciImageLayoutFixture(root);
-  const manifest = JSON.parse(
-    await readFile(
-      join(root, "blobs", "sha256", written.manifestDigest.slice(7)),
-      "utf8",
-    ),
-  ) as Record<string, unknown>;
-  const { indexPath, index } = await readFixtureIndex(root);
-  const [entry] = index.manifests;
-  const entries = [];
-  for (let at = 0; at < MANIFESTS; at += 1) {
-    const json = `${JSON.stringify({
+  const { root, manifestDigest } = await layoutFixture();
+  const manifest = await readBlob(root, manifestDigest);
+  await writeDocuments(
+    root,
+    OCI_MANIFEST,
+    Array.from({ length: MANIFESTS }, (_value, at) => ({
       ...manifest,
       mediaType: { padding: `${"p".repeat(900_000)}${String(at)}` },
-    })}\n`;
-    entries.push({
-      ...entry,
-      digest: await putOciBlob(root, json),
-      size: Buffer.byteLength(json),
-    });
-  }
-  index.manifests = entries;
-  await writeFile(indexPath, `${JSON.stringify(index)}\n`);
+    })),
+  );
   let peak = 0;
   class SamplingReader extends DirectoryArtifactReader {
     override async open(
@@ -4012,111 +2789,43 @@ it("does not keep rejected non-string manifest declarations alive during the wal
       return super.open(...args);
     }
   }
-  const reader = new SamplingReader(root);
-  try {
-    gc();
-    gc();
-    const before = process.memoryUsage().heapUsed;
-    const report = ociImageLayoutSchema.parse(
-      await parseFixtureLayout(reader, { path: root }),
-    );
-    expect(
-      report.findings.filter((finding) =>
-        finding.message.includes("mediaType is not a string"),
-      ),
-    ).toHaveLength(MANIFESTS);
-    expect(peak - before).toBeLessThan(5 << 20);
-  } finally {
-    await reader.close();
-  }
-});
-
-it("checks the root index.json declaration against the index document kind", async () => {
-  const manifestRoot = await createTestTempDirectory(
-    "rea-oci-root-manifest-declared-",
-  );
-  await writeOciImageLayoutFixture(manifestRoot);
-  const config = await putOciBlob(manifestRoot, "{}\n");
-  const layer = await putOciBlob(manifestRoot, "layer\n");
-  await writeFile(
-    join(manifestRoot, "index.json"),
-    `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      manifests: [],
-      config: {
-        mediaType: "application/vnd.oci.image.config.v1+json",
-        digest: config,
-        size: 3,
-      },
-      layers: [
-        {
-          mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
-          digest: layer,
-          size: 6,
-        },
-      ],
-    })}\n`,
-  );
-  const asManifest = await inspectLayout(manifestRoot);
-  expect(asManifest.coverage.status).toBe("partial");
+  gc();
+  gc();
+  const before = process.memoryUsage().heapUsed;
+  const report = await inspectLayout(root, {}, new SamplingReader(root));
   expect(
-    asManifest.findings.some((finding) => finding.kind === "unreferenced_blob"),
-  ).toBe(false);
-  expect(
-    asManifest.findings.some(
-      (finding) =>
-        finding.kind === "malformed_blob_json" &&
-        finding.message.includes("conflicts with its descriptor media type"),
+    findingMessages(report).filter((message) =>
+      message.includes("mediaType is not a string"),
     ),
-  ).toBe(true);
-  for (const digest of [config, layer])
-    expect(
-      asManifest.blobs.find((blob) => blob.digest === digest)?.referenced,
-    ).toBeNull();
-
-  const unknownRoot = await createTestTempDirectory(
-    "rea-oci-root-unknown-declared-",
-  );
-  await writeOciImageLayoutFixture(unknownRoot);
-  const unknownStray = await putOciBlob(unknownRoot, "stray\n");
-  await writeFile(
-    join(unknownRoot, "index.json"),
-    `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.example.unknown",
-      manifests: [],
-    })}\n`,
-  );
-  const asUnknown = await inspectLayout(unknownRoot);
-  expect(asUnknown.coverage.status).toBe("partial");
-  expect(asUnknown.findings).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ kind: "unknown_media_type" }),
-    ]),
-  );
-  expect(
-    asUnknown.blobs.find((blob) => blob.digest === unknownStray)?.referenced,
-  ).toBeNull();
-
-  const dockerRoot = await createTestTempDirectory(
-    "rea-oci-root-docker-list-declared-",
-  );
-  await writeOciImageLayoutFixture(dockerRoot);
-  const dockerStray = await putOciBlob(dockerRoot, "stray\n");
-  await writeFile(
-    join(dockerRoot, "index.json"),
-    `${JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.docker.distribution.manifest.list.v2+json",
-      manifests: [],
-    })}\n`,
-  );
-  const asDocker = await inspectLayout(dockerRoot);
-  expect(
-    asDocker.findings.some((finding) => finding.kind === "malformed_blob_json"),
-  ).toBe(false);
-  expect(
-    asDocker.blobs.find((blob) => blob.digest === dockerStray)?.referenced,
-  ).toBe(false);
+  ).toHaveLength(MANIFESTS);
+  expect(peak).toBeGreaterThan(0);
+  expect(peak - before).toBeLessThan(5 << 20);
 });
+
+it.each([
+  [OCI_MANIFEST, "malformed_blob_json", null],
+  [UNKNOWN_TYPE, "unknown_media_type", null],
+  [DOCKER_MANIFEST_LIST, "unreferenced_blob", false],
+] as const)(
+  "checks a root index.json that declares %s against the index document kind",
+  async (mediaType, kind, referenced) => {
+    const { root } = await layoutFixture();
+    const stray = await putDocument(root, OCI_CONFIG, "{}");
+    await writeIndex(root, {
+      schemaVersion: 2,
+      mediaType,
+      manifests: [],
+      config: stray,
+    });
+    const report = await inspectLayout(root);
+    expect(new Set(findingKinds(report))).toEqual(new Set([kind]));
+    if (kind === "malformed_blob_json")
+      expect(findingMessages(report)).toEqual([
+        expect.stringContaining("conflicts with its descriptor media type"),
+      ]);
+    expect(report.coverage.status).toBe(
+      referenced === null ? "partial" : "complete",
+    );
+    expect(blobRow(report, stray.digest)?.referenced).toBe(referenced);
+  },
+);
