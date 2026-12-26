@@ -193,7 +193,9 @@ separately. Logs exported with `wevtutil epl` keep zero-filled slots after the
 declared chunks; those slots are unused space and do not affect coverage. Any
 other disagreement, including a nonzero slot after the declared chunks, is
 partial coverage; readable chunks are still inventoried. Both endpoint identifiers are checked after a complete chunk walk,
-and each record must carry a matching trailing size. Child identifiers include
+and each record must carry a matching trailing size. A chunk without records can
+state 0 or the all-ones value that Windows writes; any other identifier there is
+a mismatch. Child identifiers include
 the source digest, so identical paths or positions do not conflate different logs.
 
 The chunk's last-record offset bounds the last record's start. The free-space

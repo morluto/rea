@@ -385,6 +385,30 @@ it.each([
   expect(anomalyCodes(bytes)).toEqual(["size_of_headers_inconsistent"]);
 });
 
+it.each([
+  ["PE signature and COFF header", 64, 24],
+  ["PE sections", 312, 40],
+] as const)(
+  "measures a one-byte cut in %s in both PE readers",
+  async (field, offset, requiredBytes) => {
+    const bytes = headerOnlyPe().subarray(0, offset + requiredBytes - 1);
+    bytes.writeUInt16LE(1, 64 + 6);
+    const failure = {
+      kind: "truncated",
+      format: "pe",
+      field,
+      offset,
+      extent: { availableBytes: requiredBytes - 1, requiredBytes },
+    };
+    expect(() => readPeImage(bytes)).toThrow(
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
+    );
+    await expect(
+      readPeImageFromReader(bufferByteSource(bytes, 64)),
+    ).rejects.toMatchObject({ failure });
+  },
+);
+
 it("refuses mapped section bytes past the file but admits them for header-only readers", () => {
   const bytes = headerOnlyPe();
   bytes.writeUInt16LE(1, 64 + 6);
@@ -394,7 +418,15 @@ it("refuses mapped section bytes past the file but admits them for header-only r
   bytes.writeUInt32LE(0x1000, section + 16);
   bytes.writeUInt32LE(bytes.length, section + 20);
   expect(() => readPeImage(bytes)).toThrow(
-    expect.objectContaining({ kind: "truncated" }),
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        format: "pe",
+        field: "PE section",
+        offset: bytes.length,
+        extent: { availableBytes: 0, requiredBytes: 4096 },
+      }),
+    }),
   );
   expect(readPeImage(bytes, "headers")).toMatchObject({
     mappings: [],

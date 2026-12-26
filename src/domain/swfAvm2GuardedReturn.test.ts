@@ -71,6 +71,12 @@ const expected = (tail = "return 2;") => ({
 it("keeps a protected return inside a condition", () => {
   expect(read()).toEqual(expected());
 });
+it("keeps the method scope restriction after a guarded return", () => {
+  expect(read({ suffix: [0xd0, 0x30, 0x47] })).toEqual({
+    status: "unsupported",
+    offset: 31,
+  });
+});
 it("keeps the original local for a later read on both paths", () => {
   expect(read({ suffix: [0xd3, 0x48] })).toEqual(expected("return local3;"));
 });
