@@ -148,9 +148,9 @@ it("returns a small extraction inline when detail is omitted", async () => {
   });
 });
 
-mcpTest(
-  "stops a retained extraction view when MCP cancels the scan",
-  async ({ mcp, onTestFinished }) => {
+mcpTest.for(["artifact-extraction", "summary"] as const)(
+  "stops a retained extraction %s view when MCP cancels the scan",
+  async (kind, { mcp, onTestFinished }) => {
     const root = await createTestTempDirectory("rea-extraction-cancel-");
     const archive = join(root, "entries.zip");
     const count = 520;
@@ -179,21 +179,23 @@ mcpTest(
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
     };
-    const view = {
+    const artifactPage = {
       kind: "artifact-extraction",
       collection: "artifacts",
       path_globs: ["res/raw/**"],
       fields: ["relative_path"],
       limit: 1,
     };
+    const view = kind === "summary" ? { kind } : artifactPage;
     const request = {
       name: "inspect_analysis_view",
       arguments: { source, view },
     };
     const recordIds = () =>
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
-    for (const phase of ["source admission", "filtering"] as const) {
-      if (phase === "filtering")
+    const warmPhase = kind === "summary" ? "summarizing" : "filtering";
+    for (const phase of ["source admission", warmPhase] as const) {
+      if (phase === warmPhase)
         await callOk(client, request.name, {
           source,
           view: {
@@ -234,7 +236,7 @@ mcpTest(
         evidenceInputResolver,
         "resolveEvidenceInput",
       );
-      if (phase === "source admission") {
+      if (phase !== "filtering") {
         resolution.mockImplementationOnce((...args) => {
           const result = resolveSource(...args);
           if (result.ok && result.value.evidence_id === parent.evidence_id)
@@ -264,10 +266,13 @@ mcpTest(
           expect.soft(rowValidation.mock.calls.length).toBeGreaterThan(0);
           expect.soft(rowValidation.mock.calls.length).toBeLessThan(count);
           expect.soft(visits).toBe(0);
-        } else {
+        } else if (phase === "filtering") {
           expect.soft(rowValidation).not.toHaveBeenCalled();
           expect.soft(visits).toBeGreaterThan(0);
           expect.soft(visits).toBeLessThan(count);
+        } else {
+          expect.soft(rowValidation).not.toHaveBeenCalled();
+          expect.soft(visits).toBe(0);
         }
         expect.soft(outcome, phase).toBe("cancelled");
         expect.soft(observed.replies, phase).toHaveLength(0);
@@ -284,18 +289,38 @@ mcpTest(
       }
     }
     await expect(client.ping()).resolves.toEqual({});
-    for (const offset of [0, 1]) {
-      const reply = await callOk(client, request.name, {
-        source,
-        view: { ...view, offset },
+    if (kind === "summary") {
+      const reply = await callOk(client, request.name, request.arguments);
+      expect(parseEvidence(reply.structuredContent)).toMatchObject({
+        evidence_links: [parent.evidence_id],
+        normalized_result: {
+          kind: "summary",
+          parent_evidence_id: parent.evidence_id,
+          summary: {
+            extraction_manifest: { selected_occurrences: count + 1 },
+            counts: {
+              artifacts: count + 1,
+              created: count + 1,
+              bytes_written: (count + 1) * "evidence\n".length,
+              integrity_contradictions: 0,
+            },
+          },
+        },
       });
-      expect(
-        parseEvidence(reply.structuredContent).normalized_result,
-      ).toMatchObject({
-        parent_evidence_id: parent.evidence_id,
-        items: [{ index: offset + 1, relative_path: paths[offset] }],
-        coverage: { total: count, next_offset: offset + 1 },
-      });
+    } else {
+      for (const offset of [0, 1]) {
+        const reply = await callOk(client, request.name, {
+          source,
+          view: { ...artifactPage, offset },
+        });
+        expect(
+          parseEvidence(reply.structuredContent).normalized_result,
+        ).toMatchObject({
+          parent_evidence_id: parent.evidence_id,
+          items: [{ index: offset + 1, relative_path: paths[offset] }],
+          coverage: { total: count, next_offset: offset + 1 },
+        });
+      }
     }
     const extraction = artifactExtractionResultSchema.parse(
       parent.normalized_result,
