@@ -198,6 +198,16 @@ const opusIndexedRouting = (
     limitations.push("OpusHead family 0 only supports mono or stereo.");
   if (mappingFamily === 1 && channelCount > 8)
     limitations.push("OpusHead family 1 supports at most eight channels.");
+  if (mappingFamily === 2 || mappingFamily === 3) {
+    const ambisonicChannels = Math.floor(Math.sqrt(channelCount)) ** 2;
+    if (
+      channelCount !== ambisonicChannels &&
+      channelCount !== ambisonicChannels + 2
+    )
+      limitations.push(
+        `OpusHead family ${String(mappingFamily)} declares ${String(channelCount)} output channels. RFC 8486 requires a square number of Ambisonic channels with an optional stereo pair.`,
+      );
+  }
   if (mappingFamily !== 1 && mappingFamily !== 2 && mappingFamily !== 255)
     return {};
   const mapStart = OPUS_HEAD_BYTES + 2;
@@ -897,6 +907,25 @@ const BINK2_EXTRA_WORD_REVISIONS = new Set("ijk");
 const BINK_MAX_AUDIO_TRACKS = 256;
 const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
 
+const bink2FrameLimitations = (
+  header: Pick<
+    Bink2Metadata,
+    "fps_numerator" | "fps_denominator" | "largest_frame_size"
+  >,
+  declaredEnd: number,
+): string[] => {
+  const limitations: string[] = [];
+  if (header.fps_numerator === 0 || header.fps_denominator === 0)
+    limitations.push(
+      `Bink 2 declares frame rate ${String(header.fps_numerator)}/${String(header.fps_denominator)}. Both terms must be nonzero.`,
+    );
+  if (header.largest_frame_size > declaredEnd)
+    limitations.push(
+      `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the declared file size of ${String(declaredEnd)} bytes.`,
+    );
+  return limitations;
+};
+
 export const bink2Layout = (
   header: Buffer,
   fileSize: number,
@@ -951,6 +980,7 @@ export const bink2Layout = (
     audio_track_count: audioTrackCount,
     declared_size_field: declaredSizeField,
   };
+  const frameLimitations = bink2FrameLimitations(metadataBase, declaredEnd);
   const tracksOffset =
     BINK2_FIXED_HEADER_BYTES +
     (revisionChar !== null && BINK2_EXTRA_WORD_REVISIONS.has(revisionChar)
@@ -974,6 +1004,7 @@ export const bink2Layout = (
       limitations: [
         unplaced ??
           `Bink 2 audio track tables end at offset ${String(tracksEnd)} but the file declares only ${String(declaredEnd)} bytes; the audio track tables, frame-offset table and frames were not listed.`,
+        ...frameLimitations,
         ...fitted.limitations.filter(
           (line) => !line.includes("follow the last declared"),
         ),
@@ -1016,14 +1047,18 @@ export const bink2Layout = (
     limitations: tableBeyondDeclaredEnd
       ? [
           `Bink 2 header tables end at offset ${String(framesOffset)} but the file declares only ${String(declaredEnd)} bytes; the frame-offset table and frames were not listed.`,
+          ...frameLimitations,
           ...fitted.limitations.filter(
             (line) =>
               !line.includes("follow the last declared") &&
               !line.includes("was not listed"),
           ),
         ]
-      : fitted.limitations,
-    regionsExamined: tableBeyondDeclaredEnd ? "unknown" : "complete",
+      : [...frameLimitations, ...fitted.limitations],
+    regionsExamined:
+      tableBeyondDeclaredEnd || frameLimitations.length > 0
+        ? "unknown"
+        : "complete",
   };
 };
 

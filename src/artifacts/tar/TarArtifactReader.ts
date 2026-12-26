@@ -258,7 +258,8 @@ export class TarArtifactReader implements ArtifactReader {
     const complete =
       walk.endState === "end-marker" &&
       walk.firstNonzeroPadding === undefined &&
-      walk.trailingNonZeroBytes === 0;
+      walk.trailingNonZeroBytes === 0 &&
+      walk.unreportedDumpLists === 0;
     this.#prepared = {
       entries,
       omissions: walk.omissions,
