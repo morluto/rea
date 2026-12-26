@@ -494,18 +494,20 @@ it("keeps root detail guidance so callers can choose bounded summaries", async (
   const served = detailGuidance(compactTools);
   expect(served).toEqual(expected);
   const recovery = "details.reported_limits.agent_budget.next";
-  for (const [name, kind] of [
-    ["inspect_python_wheel", "evidence-json"],
-    ["inspect_nuget_nupkg", "evidence-json"],
-    ["inspect_baml", "evidence-json"],
-    ["inventory_managed_features", "evidence-json"],
-    ["recover_protobuf_descriptors", "evidence-json"],
-    ["inspect_managed_artifact", "managed"],
+  const page = "Page with kind evidence-json.";
+  const view = "inspect_analysis_view kind evidence-json.";
+  for (const [name, instruction] of [
+    ["inspect_python_wheel", page],
+    ["inspect_nuget_nupkg", page],
+    ["inspect_baml", page],
+    ["inventory_managed_features", view],
+    ["recover_protobuf_descriptors", view],
+    ["inspect_managed_artifact", "inspect_analysis_view kind managed."],
   ] as const) {
     const description = compactTools.find(
       (tool) => tool.name === name,
     )?.description;
-    expect(description, name).toContain(kind);
+    expect(description, name).toContain(instruction);
     if (name === "inspect_managed_artifact") {
       expect(description).toContain("delivery.next");
       expect(description).toContain("delivery.rerun");
