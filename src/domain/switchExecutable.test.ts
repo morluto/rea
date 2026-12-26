@@ -194,23 +194,31 @@ it("returns no asset section when the trailer is not ASET", () => {
   });
 });
 
-it("refuses an NRO segment that overlaps the header", () => {
-  const bytes = buildNro();
-  bytes.writeUInt32LE(NRO_HEADER_SIZE - 0x10, 0x20);
-  bytes.writeUInt32LE(0x20, 0x24);
-  const parsed = parseNroHeader(bytes, bytes.length);
-  expect(parsed.ok).toBe(false);
-  if (!parsed.ok) {
-    expect(parsed.error).toBeInstanceOf(ParseFailureError);
-    expect(parsed.error.failure).toEqual({
-      kind: "malformed",
-      format: "nro",
-      detail: expect.stringContaining("overlaps the header"),
-      offset: 0x20,
-      field: "text_segment.file_offset",
-    });
-  }
-});
+it.each([
+  ["text", 0x20, NRO_HEADER_SIZE - 0x10, 0x20],
+  ["text", 0x20, 0, NRO_HEADER_SIZE - 1],
+  ["rodata", 0x28, 0, NRO_HEADER_SIZE],
+  ["data", 0x30, NRO_HEADER_SIZE - 1, 1],
+] as const)(
+  "refuses an NRO %s segment at field %i that overlaps the header from %i for %i bytes",
+  (name, offset, start, size) => {
+    const bytes = buildNro();
+    bytes.writeUInt32LE(start, offset);
+    bytes.writeUInt32LE(size, offset + 4);
+    const parsed = parseNroHeader(bytes, bytes.length);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.error).toBeInstanceOf(ParseFailureError);
+      expect(parsed.error.failure).toEqual({
+        kind: "malformed",
+        format: "nro",
+        detail: expect.stringContaining("overlaps the header"),
+        offset,
+        field: `${name}_segment.file_offset`,
+      });
+    }
+  },
+);
 
 it("refuses an NRO whose segment ends past the declared image size", () => {
   const bytes = buildNro();

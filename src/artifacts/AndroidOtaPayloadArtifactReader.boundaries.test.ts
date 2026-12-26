@@ -1,5 +1,6 @@
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { truncate } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
@@ -251,4 +252,47 @@ artifactPreparationRecoveryCases({
   image: () => fullAndroidOtaPayload(),
   createReader: (path, admitted) =>
     new AndroidOtaPayloadArtifactReader(path, admitted),
+});
+
+it("reports early partition stream termination as truncated with partition byte bounds", async () => {
+  const path = await fixture(
+    buildAndroidOtaPayload({
+      partitions: [
+        {
+          name: "boot",
+          operations: [{ type: 0, data: Buffer.alloc(4096, 0x61) }],
+        },
+      ],
+    }),
+  );
+  const reader = new AndroidOtaPayloadArtifactReader(path);
+  const originalFrom = Readable.from.bind(Readable);
+  const spy = vi
+    .spyOn(Readable, "from")
+    .mockImplementationOnce(() => originalFrom([Buffer.alloc(1024, 0x61)]));
+  try {
+    const [entry] = await collectEntries(reader);
+    const stream = await reader.open(entry!);
+    const failure = await buffer(stream).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining("decoded byte 1024 of 4096"),
+      parseFailure: {
+        kind: "truncated",
+        format: "android-ota-payload",
+        field: "partition-data",
+        extent: { availableBytes: 1024, requiredBytes: 4096 },
+      },
+    });
+    expect(
+      (failure as { readonly parseFailure: Record<string, unknown> })
+        .parseFailure,
+    ).not.toHaveProperty("offset");
+  } finally {
+    spy.mockRestore();
+    await reader.close();
+  }
 });

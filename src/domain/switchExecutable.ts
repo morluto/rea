@@ -262,7 +262,15 @@ export const parseNroHeader = (
     return nroFileRange(name, reader.u32(at), reader.u32(at + 4), fileSize);
   });
   for (const [index, segment] of segments.entries()) {
-    if (segment.fileOffset < NRO_HEADER_SIZE && segment.size > 0)
+    const includesHeader =
+      segment.name === "text" &&
+      segment.fileOffset === 0 &&
+      segment.size >= NRO_HEADER_SIZE;
+    if (
+      segment.size > 0 &&
+      segment.fileOffset < NRO_HEADER_SIZE &&
+      !includesHeader
+    )
       return fail({
         kind: "malformed",
         format: "nro",

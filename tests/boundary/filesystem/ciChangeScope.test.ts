@@ -2014,6 +2014,14 @@ it.each([
     },
   ],
   [
+    "scripts/lib/verify-package-core.mjs",
+    { package: true, recorded_crash: true },
+  ],
+  [
+    "scripts/lib/verify-package-listing.mjs",
+    { package: true, recorded_crash: false },
+  ],
+  [
     "src/process/RegularFileRead.ts",
     {
       code: true,

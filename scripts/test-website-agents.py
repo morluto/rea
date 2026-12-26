@@ -1348,6 +1348,37 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.li.a["href"], "https://rea.tools/faq/")
                 self.assertIn("REA", rendered.get_text())
 
+    def test_guide_index_includes_only_anchored_onboarding_disclosures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route, lang, label in [
+                ("get-started", "en", "Working folder"),
+                ("de/faq", "de", "Speichert REA meine App?"),
+                ("guides/a", "en", "Other guide"),
+            ]:
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text(
+                    f'<html lang="{lang}"><main><h1>Guide</h1>'
+                    '<section id="setup"><h2>Setup</h2>'
+                    f'<details id="a/b"><summary>{label}</summary><p>Body text</p></details>'
+                    '<details><summary>No anchor</summary></details>'
+                    '<details id=""><summary>Empty anchor</summary></details>'
+                    '<details id="empty"><summary> </summary></details>'
+                    '</section></main></html>',
+                    encoding="utf-8",
+                )
+            prepare_markdown(site)
+            guides = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual([guide["sections"] for guide in guides], [
+                [["Setup", "setup"], ["Working folder", "a%2Fb"]],
+                [["Setup", "setup"]],
+            ])
+            localized = json.loads((site / "de/guide-search.json").read_text())
+            self.assertEqual(localized[0]["sections"], [
+                ["Setup", "setup"], ["Speichert REA meine App?", "a%2Fb"],
+            ])
+
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
