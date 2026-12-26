@@ -65,6 +65,11 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./wasmCommands.js"),
     "registerWasmCommands",
   ),
+  wasmComponent: plain(
+    () => import("./wasmComponentCommands.js"),
+    (module, context) =>
+      module.registerWasmComponentCommands(context.cli, context.logger),
+  ),
   apkSignature: cliRegistrarWithEnvironment(
     () => import("./apkSignatureCommands.js"),
     "registerApkSignatureCommands",
@@ -353,6 +358,7 @@ const CLI_FAMILY_REGISTRATIONS: {
   native: ["reverseEngineering", "cutter", "utility", "binaryDiagnostics"],
   artifact: [
     "wasm",
+    "wasmComponent",
     "apkSignature",
     "capture",
     "signal",

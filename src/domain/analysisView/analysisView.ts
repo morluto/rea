@@ -58,6 +58,7 @@ import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import { projectPythonWheelView } from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
+import { projectWasmComponentView } from "./wasmComponentView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
@@ -335,6 +336,7 @@ const retainedViewProjectors: {
   ...eachOf(NATIVE_INVENTORY_OPERATIONS, projectNativeInventoryView),
   inspect_desktop_application: projectDesktopApplicationView,
   inspect_wasm_artifact: projectWasmArtifactView,
+  inspect_wasm_component: projectWasmComponentView,
   inspect_macho: projectMachoView,
   decode_interface_builder: projectInterfaceBuilderView,
   inspect_evm_interface: projectEvmInterfaceView,

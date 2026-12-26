@@ -259,6 +259,8 @@ explicit path or endpoint and do not need it.
 
   - WebAssembly with WABT. `inspect_wasm_artifact`.
     [WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md).
+  - WebAssembly component. `inspect_wasm_component`.
+    [WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md#webassembly-components).
   - APK signing declarations. `inspect_apk_signature`.
     [APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md).
   - EVM bytecode interface. `inspect_evm_interface`; raw, hex, or `solc-json`

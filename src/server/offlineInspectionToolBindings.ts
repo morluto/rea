@@ -59,6 +59,7 @@ import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabase
 import type { V8CodeCacheService } from "../application/v8CodeCache/V8CodeCacheService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { WasmArtifactService } from "../application/wasm/WasmArtifactService.js";
+import type { WasmComponentService } from "../application/wasm/WasmComponentService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
 import { ok } from "../domain/result.js";
@@ -348,6 +349,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
     inspect_wasm_artifact: applicationSummary(service),
   })) satisfies Bind<Pick<WasmArtifactService, "inspect">>,
+  wasmComponent: ((service) => ({
+    inspect_wasm_component: applicationSummary(service),
+  })) satisfies Bind<WasmComponentService>,
   apkSignature: ((service, retention) => ({
     inspect_apk_signature: {
       admission: "application",

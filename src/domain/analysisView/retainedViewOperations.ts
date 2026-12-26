@@ -69,6 +69,7 @@ const sharedResultParents = {
   inspect_artifact: AGENT_BUDGET,
   inventory_artifact: CONTRACT_DETAIL,
   inspect_wasm_artifact: AGENT_BUDGET,
+  inspect_wasm_component: AGENT_BUDGET,
   inspect_macho: AGENT_BUDGET,
   decode_interface_builder: AGENT_BUDGET,
   inspect_evm_interface: AGENT_BUDGET,

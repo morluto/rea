@@ -703,5 +703,22 @@
       "class": "representation",
       "reason": "JSON.parse needs the complete compiler output as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
+  },
+  "src/wasm/WasmComponentProvider.ts": {
+    "\"The decoded component entry allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "WebAssembly component input, decoded-entry and derived-relationship allowances are resource policies without a per-call control."
+    },
+    "\"The derived component relationship allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "WebAssembly component input, decoded-entry and derived-relationship allowances are resource policies without a per-call control."
+    },
+    "\"the component input allowance\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "WebAssembly component input, decoded-entry and derived-relationship allowances are resource policies without a per-call control."
+    }
   }
 }

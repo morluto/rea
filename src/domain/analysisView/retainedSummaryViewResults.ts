@@ -25,6 +25,7 @@ import { artifactComparisonSummaryViewResultSchema } from "./summarySchemas/arti
 import { bundleComparisonSummaryViewResultSchema } from "./summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { artifactInventorySummaryViewResultSchema } from "./summarySchemas/artifactInventorySummarySchema.js";
+import { wasmComponentSummaryViewResultSchema } from "./wasmComponentView.js";
 import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
 import { batchDecompileSummaryViewResultSchema } from "./summarySchemas/batchDecompileSummarySchema.js";
 import { binaryLayoutSummaryViewResultSchema } from "./summarySchemas/binaryLayoutSummarySchema.js";
@@ -143,6 +144,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_artifact: artifactInventorySummaryViewResultSchema,
   inventory_artifact: artifactInventorySummaryViewResultSchema,
   inspect_wasm_artifact: wasmArtifactSummaryViewResultSchema,
+  inspect_wasm_component: wasmComponentSummaryViewResultSchema,
   inspect_macho: machoSummaryViewResultSchema,
   decode_interface_builder: interfaceBuilderSummaryViewResultSchema,
   inspect_evm_interface: evmInterfaceSummaryViewResultSchema,

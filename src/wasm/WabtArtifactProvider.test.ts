@@ -56,11 +56,13 @@ function samePath(left: string, right: string): boolean {
 const fileCloseFailure = vi.hoisted(() => ({
   active: true,
   selectedPath: "",
+  passThroughOpens: 0,
   attempts: 0,
   failFirst: false,
   toolCloseFailures: new Set<string>(),
   failRead: undefined as (() => Error) | undefined,
   abortSnapshotWrite: undefined as AbortController | undefined,
+  abortSelectedOpen: undefined as AbortController | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -96,6 +98,15 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       if (!samePath(String(args[0]), fileCloseFailure.selectedPath))
         return handle;
+      if (fileCloseFailure.passThroughOpens > 0) {
+        fileCloseFailure.passThroughOpens -= 1;
+        return handle;
+      }
+      const abortOpen = fileCloseFailure.abortSelectedOpen;
+      if (abortOpen !== undefined) {
+        fileCloseFailure.abortSelectedOpen = undefined;
+        abortOpen.abort("cancelled during component probe open");
+      }
       const close = handle.close.bind(handle);
       const failure = fileCloseFailure.failRead;
       if (failure !== undefined) {
@@ -124,9 +135,11 @@ afterEach(() => {
   Object.assign(fileCloseFailure, {
     active: false,
     selectedPath: "",
+    passThroughOpens: 0,
     failFirst: false,
     failRead: undefined,
     abortSnapshotWrite: undefined,
+    abortSelectedOpen: undefined,
   });
   fileCloseFailure.toolCloseFailures.clear();
 });
@@ -984,49 +997,139 @@ it("retries a retained input descriptor before admitting the next WABT operation
   fileCloseFailure.selectedPath = path;
   fileCloseFailure.attempts = 0;
   fileCloseFailure.failFirst = true;
-  const first = await provider.inspect(onlyModule(path));
-  expect(first).toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      cleanupResources: [path],
-      cause: { message: "injected WABT input close failure" },
-      partialObservation: {
-        normalized_result: {
-          artifact: {
-            path,
-            sha256: sha256(Buffer.alloc(76, 1)),
-            bytes: 76,
+  try {
+    fileCloseFailure.passThroughOpens = 1;
+    const first = await provider.inspect(onlyModule(path));
+    expect(first).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        cleanupResources: [path],
+        cause: { message: "injected WABT input close failure" },
+        partialObservation: {
+          normalized_result: {
+            artifact: {
+              path,
+              sha256: sha256(Buffer.alloc(76, 1)),
+              bytes: 76,
+            },
+            candidates: [{ path }],
+            glue: [],
+            validation: "unknown",
+            tool_profile: { release: WABT_VERSION },
           },
-          candidates: [{ path }],
-          glue: [],
-          validation: "unknown",
-          tool_profile: { release: WABT_VERSION },
         },
       },
-    },
-  });
-  expect(fileCloseFailure.attempts).toBe(1);
+    });
+    expect(fileCloseFailure.attempts).toBe(1);
 
-  const retried = await provider.inspect(onlyModule(path));
-  expect(retried.ok).toBe(true);
-  expect(fileCloseFailure.attempts).toBeGreaterThan(1);
-  expect(first).toMatchObject({
-    error: { cleanupIncomplete: false, cleanupResources: [] },
-  });
+    const retried = await provider.inspect(onlyModule(path));
+    expect(retried.ok).toBe(true);
+    expect(fileCloseFailure.attempts).toBeGreaterThan(1);
+    expect(first).toMatchObject({
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
 
+    fileCloseFailure.failFirst = true;
+    fileCloseFailure.passThroughOpens = 1;
+    const closeRetry = await provider.inspect(onlyModule(path));
+    expect(closeRetry).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: true, cleanupResources: [path] },
+    });
+    const beforeClose = fileCloseFailure.attempts;
+    await provider.close();
+    expect(fileCloseFailure.attempts).toBeGreaterThan(beforeClose);
+    expect(closeRetry).toMatchObject({
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
+  } finally {
+    fileCloseFailure.selectedPath = "";
+    fileCloseFailure.passThroughOpens = 0;
+    fileCloseFailure.failFirst = false;
+    await provider.close();
+  }
+});
+
+it.each([false, true])(
+  "keeps cancellation during the component header probe with injected close failure=%s",
+  async (closeFails) => {
+    const root = await createTestTempDirectory("rea-wabt-probe-cancel-");
+    const path = join(await realpath(root), "selected.wasm");
+    await writeFile(path, Buffer.from([0, 0x61, 0x73, 0x6d, 0x0d, 0, 1, 0]));
+    const controller = new AbortController();
+    const provider = new WabtArtifactProvider({}, undefined, () => {
+      throw new Error("Must not allocate");
+    });
+    fileCloseFailure.selectedPath = path;
+    fileCloseFailure.attempts = 0;
+    fileCloseFailure.abortSelectedOpen = controller;
+    fileCloseFailure.failFirst = closeFails;
+    try {
+      const result = await provider.inspect(
+        { path, candidate_paths: [], glue_paths: [] },
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(fileCloseFailure.attempts).toBe(1);
+      if (closeFails) {
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "cleanup_incomplete",
+          details: { execution_failure: "cancelled" },
+        });
+        expect(result.error.cleanupResources).toEqual([path]);
+        await provider.close();
+        expect(fileCloseFailure.attempts).toBe(2);
+        expect(result.error.cleanupResources).toEqual([]);
+      } else {
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "cancelled",
+        });
+      }
+    } finally {
+      fileCloseFailure.selectedPath = "";
+      fileCloseFailure.abortSelectedOpen = undefined;
+      fileCloseFailure.failFirst = false;
+      await provider.close();
+    }
+  },
+);
+
+it("retains a component probe descriptor whose close failed until the provider closes", async () => {
+  const root = await createTestTempDirectory("rea-wabt-probe-cleanup-");
+  const path = join(root, "selected.wasm");
+  await writeFile(path, Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+  const provider = new WabtArtifactProvider({}, undefined, () => {
+    throw new Error("Must not allocate");
+  });
+  fileCloseFailure.selectedPath = path;
+  fileCloseFailure.attempts = 0;
   fileCloseFailure.failFirst = true;
-  const closeRetry = await provider.inspect(onlyModule(path));
-  expect(closeRetry).toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true, cleanupResources: [path] },
-  });
-  const beforeClose = fileCloseFailure.attempts;
-  await provider.close();
-  expect(fileCloseFailure.attempts).toBeGreaterThan(beforeClose);
-  expect(closeRetry).toMatchObject({
-    error: { cleanupIncomplete: false, cleanupResources: [] },
-  });
+  try {
+    const result = await provider.inspect({
+      path,
+      candidate_paths: [],
+      glue_paths: [],
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        cleanupResources: [path],
+        cause: { message: "injected WABT input close failure" },
+      },
+    });
+    expect(fileCloseFailure.attempts).toBe(1);
+    await provider.close();
+    expect(fileCloseFailure.attempts).toBe(2);
+    expect(result).toMatchObject({
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
+  } finally {
+    fileCloseFailure.selectedPath = "";
+    fileCloseFailure.failFirst = false;
+    await provider.close();
+  }
 });
 
 it("reports the first tool admission failure and tracks every sibling descriptor until release", async () => {
@@ -1735,5 +1838,63 @@ it("does not blame the input when a version probe exceeds the budget", () => {
   ).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
     reportedLimits: { max_output_bytes: WASM_RESOURCE_DEFAULTS.outputBytes },
+  });
+});
+
+it("routes a selected component before any WABT configuration or command", async () => {
+  const selectedRoot = await createTestTempDirectory("rea-wabt-component-");
+  const path = join(selectedRoot, "component.wasm");
+  await writeFile(path, Buffer.from([0, 0x61, 0x73, 0x6d, 0x0d, 0, 1, 0]));
+  for (const tool of ["wasm-validate", "wasm-objdump", "wasm2wat"])
+    await writeFile(
+      join(selectedRoot, tool + (process.platform === "win32" ? ".exe" : "")),
+      "source-owned executable seam",
+      { mode: 0o700 },
+    );
+  const commands: string[][] = [];
+  let runtimePath = "";
+  const provider = new WabtArtifactProvider(
+    { REA_WABT_BIN_DIRECTORY: selectedRoot },
+    async (input) => {
+      commands.push([...input.arguments]);
+      return await spawnOwnedProviderProcess({
+        ...input,
+        command: process.execPath,
+        arguments: ["-e", 'process.stdout.write("1.0.42\\n")'],
+        expectedCommand: null,
+      });
+    },
+    async () => {
+      const root = await PrivateRuntimeRoot.create({
+        prefix: "rea-wabt-component-test-",
+      });
+      runtimePath = root.path;
+      return root;
+    },
+  );
+  expect(
+    await provider.inspect({ path, glue_paths: [], candidate_paths: [] }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "unsupported" },
+      related: { operations: ["inspect_wasm_component"] },
+    },
+  });
+  expect(commands).toEqual([]);
+  expect(runtimePath).toBe("");
+
+  const unconfigured = new WabtArtifactProvider({}, undefined, () => {
+    throw new Error("Must not allocate");
+  });
+  expect(
+    await unconfigured.inspect({ path, glue_paths: [], candidate_paths: [] }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "unsupported" },
+    },
   });
 });
