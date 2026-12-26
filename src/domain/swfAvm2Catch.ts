@@ -236,6 +236,8 @@ const checkHandler = (
     throw new ScriptStop("malformed", region.target);
 };
 
+type CatchStep = "translate" | "skip" | "resume";
+
 const conditionalReturn = (
   input: AbcCursor,
   region: Region,
@@ -270,12 +272,10 @@ const conditionalReturn = (
   if (!discard && startAt !== resume) return;
   checkHandler(limits, region, caught, frame);
   let mark: number | undefined;
-  let done = false;
   return {
     frame,
-    consume(op: number, branches: Avm2Branches, locals: Avm2Locals) {
+    consume(op: number, branches: Avm2Branches, locals: Avm2Locals): CatchStep {
       const { source } = locals;
-      if (done) return false;
       if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
       if (
         source.offset <= start &&
@@ -286,10 +286,10 @@ const conditionalReturn = (
         mark = source.statements.length;
         if (source.offset < start) {
           input.offset = start;
-          return true;
+          return "skip";
         }
       }
-      if (source.offset < start) return false;
+      if (source.offset < start) return "translate";
       if (
         source.offset >= end ||
         mark !== source.statements.length ||
@@ -298,7 +298,7 @@ const conditionalReturn = (
         (op >= 0x0c && op <= 0x1a)
       )
         throw new ScriptStop("unsupported", source.offset);
-      if (op !== 0x48) return false;
+      if (op !== 0x48) return "translate";
       if (input.offset !== end)
         throw new ScriptStop("unsupported", source.offset);
       const value = source.pop().text;
@@ -309,8 +309,7 @@ const conditionalReturn = (
         `try ${block("return " + value + ";")} catch (${binding}:*) ${block(fallback)}`,
       );
       input.offset = resume;
-      done = true;
-      return true;
+      return "resume";
     },
   };
 };
@@ -335,11 +334,9 @@ const protectedStatements = (
   checkHandler(limits, region, caught, frame);
   let bound = false;
   let hasSetup = false;
-  let done = false;
   return {
     frame,
-    consume(op: number, branches: Avm2Branches, locals: Avm2Locals) {
-      if (done) return false;
+    consume(op: number, branches: Avm2Branches, locals: Avm2Locals): CatchStep {
       const { source } = locals;
       if (op === 0x1b) throw new ScriptStop("unsupported", source.offset);
       if (source.offset < region.start) {
@@ -358,22 +355,22 @@ const protectedStatements = (
           branches.active ||
           source.stack.length
         )
-          return false;
+          return "translate";
         const store = bytes[input.offset + 1];
         if (
           store !== 0x63 &&
           !(store !== undefined && store >= 0xd4 && store <= 0xd7)
         )
-          return false;
+          return "translate";
         const next = new AbcCursor(input.reader);
         next.offset = input.offset + 1;
-        if (register(next, true) !== caught) return false;
+        if (register(next, true) !== caught) return "translate";
         if (next.offset > region.start)
           throw new ScriptStop("unsupported", source.offset);
         locals.hideCatch(caught);
         bound = true;
         input.offset = next.offset;
-        return true;
+        return "skip";
       }
       if (
         !bound ||
@@ -385,8 +382,7 @@ const protectedStatements = (
         throw new ScriptStop("unsupported", source.offset);
       source.emit(render(locals, destination));
       input.offset = destination;
-      done = true;
-      return true;
+      return "resume";
     },
   };
 };

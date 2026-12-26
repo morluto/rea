@@ -23,7 +23,7 @@ import { createEvidence, type Evidence } from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import { findChangedBehavior } from "./changedBehavior.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 import { correlateStaticAndRuntime } from "./staticRuntimeCorrelation.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
