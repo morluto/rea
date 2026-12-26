@@ -758,6 +758,11 @@ rea compare left.json right.json --record-pairs '[{"left_evidence_id":"ev_<left-
 ```
 
 `rea compare` is the CLI form of the MCP `compare_bundles` tool.
+For a residual Unknown with `classification: "history_advanced"`, the change
+row names the bundle with additional revisions in `extended_side` (`left` or
+`right`). Its history starts with every revision in the other bundle.
+Reversing the inputs reverses the side. An extension alone does not establish
+that the question was resolved. Divergent and one-sided histories omit this field.
 
 `rea evidence-import` performs process-local bundle authentication and
 validation, reporting record and Unknown-revision counts. `unknowns_added`
