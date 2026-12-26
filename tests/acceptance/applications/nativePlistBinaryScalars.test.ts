@@ -31,8 +31,6 @@ const makeBinaryPlist = () => {
       negative: 1.5,
       positive: 0.25,
       wide: 9007199254740992,
-      // The writer shares this scalar with wide; patching its one source record
-      // tests exact integers inside an ordinary binary dictionary, not a UID.
       wideDictionary: { CF$UID: 9007199254740992 },
       wide128: Buffer.alloc(16),
       plusInfinity: Number.POSITIVE_INFINITY,

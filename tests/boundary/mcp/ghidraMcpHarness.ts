@@ -41,7 +41,6 @@ export const connectGhidraMcp = async (
     readonly attestDosTargetSnapshot?: ReturnType<GhidraProviderClientFactory>["attestDosTargetSnapshot"];
     readonly close?: ReturnType<GhidraProviderClientFactory>["close"];
     readonly delivery?: ToolResultDelivery;
-    /** "budgeted" leaves an omitted detail to the agent result budget. */
     readonly testDelivery?: TestDelivery;
     readonly environment?: Readonly<NodeJS.ProcessEnv>;
     readonly schemaValidator?: ReturnType<typeof createMcpSchemaValidation>;
@@ -297,7 +296,6 @@ const resultBuilders = new Map<GhidraOperation, GhidraResultBuilder>([
   ["analyze_function", () => ghidraFunctionDossier()],
 ]);
 
-/** The harness bridge reply for one operation, before any test override. */
 export const ghidraFixtureResult = (
   operation: GhidraOperation,
   input: Readonly<Record<string, JsonValue>>,

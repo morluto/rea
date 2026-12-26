@@ -1,7 +1,8 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
@@ -26,7 +27,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.each(["normal", "copied", "parameters", "forged", "source"] as const)(
   "preserves direct observation identity across the %s session boundary",
@@ -61,7 +62,7 @@ it.each(["normal", "copied", "parameters", "forged", "source"] as const)(
           ok({ profile: createAnalysisProfile(provider, {}) }),
       },
     );
-    const session = new BinarySession(router);
+    const session = closedAfterTest(new BinarySession(router));
     const opened = await session.open(path, {
       loadSelection: { format: "dos-com" },
     });
@@ -96,11 +97,13 @@ it.each(["normal", "copied", "parameters", "forged", "source"] as const)(
           },
         }),
       );
-    const server = new EvidenceMcpServer(
-      { name: "reuse-control", version: "1" },
-      { capabilities: {} },
-      session.recordEvidence.bind(session),
-      createToolResultDelivery(undefined),
+    const server = closedAfterTest(
+      new EvidenceMcpServer(
+        { name: "reuse-control", version: "1" },
+        { capabilities: {} },
+        session.recordEvidence.bind(session),
+        createToolResultDelivery(undefined),
+      ),
     );
     const contract = OFFICIAL_TOOL_CONTRACTS.find(
       ({ name }) => name === "xrefs",
@@ -130,38 +133,31 @@ it.each(["normal", "copied", "parameters", "forged", "source"] as const)(
         withAdmittedAnalysis: admitted,
       },
     );
-    const client = new Client(
-      { name: "reuse-control", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "reuse-control",
+        version: "1",
+      }),
     );
-    const [ct, st] = InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(st);
-      await client.connect(ct);
-      const response = await client.callTool({
-        name: "xrefs",
-        arguments: { address: "0x100", document: "fixture" },
-      });
-      expect(response.isError).not.toBe(true);
-      const result = response.structuredContent as {
-        normalized_result: string[];
-        parameters: { address: string };
-        evidence_id: string;
-        evidence_links: string[];
-      };
-      expect(result.normalized_result).toEqual([
-        mode === "copied" ? "0x200" : "0x100",
-      ]);
-      expect(result.parameters.address).toBe("0x100");
-      if (mode === "forged")
-        expect(result.evidence_id).not.toBe(forged.evidence_id);
-      if (mode === "source")
-        expect(result.evidence_links).toContain(source.evidence_id);
-    } finally {
-      await client.close();
-      await server.close();
-      await session.close();
-    }
+    const response = await client.callTool({
+      name: "xrefs",
+      arguments: { address: "0x100", document: "fixture" },
+    });
+    expect(response.isError).not.toBe(true);
+    const result = response.structuredContent as {
+      normalized_result: string[];
+      parameters: { address: string };
+      evidence_id: string;
+      evidence_links: string[];
+    };
+    expect(result.normalized_result).toEqual([
+      mode === "copied" ? "0x200" : "0x100",
+    ]);
+    expect(result.parameters.address).toBe("0x100");
+    if (mode === "forged")
+      expect(result.evidence_id).not.toBe(forged.evidence_id);
+    if (mode === "source")
+      expect(result.evidence_links).toContain(source.evidence_id);
   },
 );
 
@@ -183,46 +179,39 @@ it("preserves the selected path when reusing an identical observation for a diff
         ok({ profile: createAnalysisProfile(provider, {}) }),
     },
   );
-  const session = new BinarySession(router);
-  const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "reused-subject", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+  const session = closedAfterTest(new BinarySession(router));
+  const server = closedAfterTest(createServer({ kind: "session", session }));
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "reused-subject",
+      version: "1",
+    }),
   );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(st);
-    await client.connect(ct);
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const r = await client.callTool({ name, arguments: args });
-      expect(r.isError).not.toBe(true);
-      return r.structuredContent;
-    };
-    await call("open_binary", { path: first, format: "dos-com" });
-    const before = await call("procedure_callees", { procedure: "0x100" });
-    await call("open_binary", { path: second, format: "dos-com" });
-    const after = await call("procedure_callees", { procedure: "0x100" });
-    expect(before).toMatchObject({
-      subject: { name: "first.com", local_path: first },
-    });
-    expect(after).toMatchObject({
-      subject: { name: "second.com", local_path: second },
-    });
-    expect(parseEvidence(after).evidence_id).toEqual(
-      parseEvidence(before).evidence_id,
-    );
-    expect(
-      session.importEvidenceBundle(
-        createImmutableEvidenceBundle([
-          withEvidenceCallerInputPath(parseEvidence(after), "earlier-input"),
-        ]),
-      ).ok,
-    ).toBe(true);
-    const sameTarget = await call("procedure_callees", { procedure: "0x100" });
-    expect(sameTarget).not.toHaveProperty("caller_input_path");
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
-  }
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await client.callTool({ name, arguments: args });
+    expect(r.isError).not.toBe(true);
+    return r.structuredContent;
+  };
+  await call("open_binary", { path: first, format: "dos-com" });
+  const before = await call("procedure_callees", { procedure: "0x100" });
+  await call("open_binary", { path: second, format: "dos-com" });
+  const after = await call("procedure_callees", { procedure: "0x100" });
+  expect(before).toMatchObject({
+    subject: { name: "first.com", local_path: first },
+  });
+  expect(after).toMatchObject({
+    subject: { name: "second.com", local_path: second },
+  });
+  expect(parseEvidence(after).evidence_id).toEqual(
+    parseEvidence(before).evidence_id,
+  );
+  expect(
+    session.importEvidenceBundle(
+      createImmutableEvidenceBundle([
+        withEvidenceCallerInputPath(parseEvidence(after), "earlier-input"),
+      ]),
+    ).ok,
+  ).toBe(true);
+  const sameTarget = await call("procedure_callees", { procedure: "0x100" });
+  expect(sameTarget).not.toHaveProperty("caller_input_path");
 });

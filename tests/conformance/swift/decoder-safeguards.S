@@ -1,5 +1,3 @@
-/* Static-analysis fixture only. Never executed. Deliberate malformed ABI words
- * cannot be produced by a well-formed Swift source literal. */
 .text
 .p2align 2
 .globl _rea_swift_decoder_copied

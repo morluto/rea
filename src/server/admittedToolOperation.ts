@@ -8,12 +8,6 @@ import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 
-/**
- * Run one complete tool workflow inside session admission when supplied,
- * passing it the analysis admission grants (none without admission).
- * `operationName` is the MCP tool name; an admission failure is marked with
- * that tool's target-content provenance like any other of its results.
- */
 export const runAdmittedToolOperation = async (
   server: Pick<EvidenceMcpServer, "delivery">,
   admission: WithAdmittedAnalysis | undefined,

@@ -18,8 +18,6 @@ describe("JavaScript semantic analysis: rejection 1", () => {
   it.each(["left", "right"])(
     "retains semantic facts and values from a deeply %s-chained AST",
     (direction) => {
-      // Build an admitted AST directly: Babel's own recursion limit varies
-      // with parser optimization and must not determine this regression.
       const parsed = parseJavaScriptSource("const result = 1; result;");
       const declaration = parsed?.program.body[0];
       if (parsed === null || !t.isVariableDeclaration(declaration))

@@ -27,7 +27,7 @@ it("preserves the source when an inline result with unknown retention exceeds de
     sourceOnlyRouter(),
     new InvestigationRecords({ maximumRepresentationBytes: 0 }),
   );
-  const input = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
+  const input = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input;
   const full = await createApplicationMcpHarness({ session });
   const request = { name: "compare_application_versions", arguments: input };
   const completeResponse = await full.client.callTool(request);
@@ -40,8 +40,6 @@ it("preserves the source when an inline result with unknown retention exceeds de
     completed_observation: { kind: "inline-evidence", retention: "unknown" },
   });
 
-  // Measure the delivered envelope, including escaped error text and metadata.
-  // Contract example growth must not make the source itself exceed this budget.
   const { completed_observation: _completed, ...sourceDetails } =
     completeError.details!;
   const sourceResponse = {
@@ -102,7 +100,7 @@ it("preserves the source when an inline result with unknown retention exceeds de
 it("preserves both identities and distinct retention when neither payload fits the original ten-KiB reply", async () => {
   const maximumResponseBytes = 10 * 1024;
   const completed = compareApplicationVersionsEvidence(
-    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
   );
   if (!completed.ok) throw completed.error;
   const session = new BinarySession(
@@ -115,7 +113,7 @@ it("preserves both identities and distinct retention when neither payload fits t
   });
   const response = await client.callTool({
     name: "compare_application_versions",
-    arguments: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    arguments: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
   });
   const error = parseMcpToolError(response).error;
   expect(error.remediation.action).toContain(
@@ -132,7 +130,8 @@ it("preserves both identities and distinct retention when neither payload fits t
         retention: "unretained",
         constraint: "receive-buffer",
         evidence_id:
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
+            .evidence_id,
       },
       completed_observation_omitted: {
         reason: "mcp-response-limit",
@@ -152,7 +151,7 @@ it("preserves both identities and distinct retention when neither payload fits t
 
 it("does not infer ledger membership from an independently registered reader", async () => {
   const computed = compareApplicationVersionsEvidence(
-    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
   );
   if (!computed.ok) throw computed.error;
   const sizing = new InvestigationRecords();
@@ -165,7 +164,7 @@ it("does not infer ledger membership from an independently registered reader", a
   const { client } = await createApplicationMcpHarness({ session });
   const response = await client.callTool({
     name: "compare_application_versions",
-    arguments: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    arguments: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
   });
   expect(parseMcpToolError(response).error).toMatchObject({
     details: {
@@ -182,12 +181,12 @@ it("does not infer ledger membership from an independently registered reader", a
 it.each([
   {
     name: "compare_process_captures",
-    input: INVESTIGATION_EXAMPLES.compare_process_captures.input,
+    input: INVESTIGATION_EXAMPLES.compare_process_captures,
     kind: "unretained-evidence",
   },
   {
     name: "compare_application_versions",
-    input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
     kind: "inline-evidence",
   },
 ] as const)(

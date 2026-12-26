@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
@@ -64,7 +65,6 @@ const bounds = (
 const flagName = (name: string): string =>
   `--${name.replace(/[A-Z]/gu, (character) => `-${character.toLowerCase()}`)}`;
 
-/** Fields whose decimal admission this catalog must actually exercise. */
 const REQUIRED_NUMERIC_FIELDS = [
   "read-bytes options.length",
   "search-bytes options.limit",
@@ -88,7 +88,6 @@ const REQUIRED_NUMERIC_FIELDS = [
   "environment-serve options.port",
 ] as const;
 
-/** The first non-negative integer outside a numeric enum, if the schema has one. */
 const nonMember = (schema: unknown): number | undefined => {
   if (!isRecord(schema)) return undefined;
   for (const key of ["anyOf", "oneOf", "allOf"]) {
@@ -106,7 +105,6 @@ const nonMember = (schema: unknown): number | undefined => {
   return value;
 };
 
-/** A literal set must not advertise or parse a decimal token outside it. */
 const nonMemberFailures = (
   label: string,
   property: unknown,
@@ -127,7 +125,6 @@ const nonMemberFailures = (
   return failures;
 };
 
-/** Decimal argv tokens the parser admits as numbers, for fields advertised as strings. */
 const PROBE_TOKENS = ["0", "1"] as const;
 
 describe("decimal integer CLI admission", () => {
@@ -151,7 +148,6 @@ describe("decimal integer CLI admission", () => {
             continue;
           }
           const label = `${path} ${group}.${name}`;
-          // A repeated option parses each argv token as one array item.
           const repeated = isRecord(property) && property.type === "array";
           const item = repeated ? property.items : property;
           const isolated = z.object({ [name]: field });
@@ -173,7 +169,6 @@ describe("decimal integer CLI admission", () => {
               return false;
             }
           };
-          // String-advertised token grammars (for example --port) still count.
           const probed = PROBE_TOKENS.find(readsNumber);
           if (!numericBranches(item) && probed === undefined) continue;
           let validate: ((value: unknown) => boolean) | undefined;
@@ -238,7 +233,6 @@ describe("decimal integer CLI admission", () => {
                 `${label}: leading-zero decimal was rejected (${error instanceof Error ? error.message : String(error)})`,
               );
           }
-          // Argv supplies text, so the advertisement must admit the token itself.
           if (!validate(decimal))
             failures.push(
               `${label}: advertised schema rejects in-range token "${decimal}"`,
@@ -259,17 +253,11 @@ describe("decimal integer CLI admission", () => {
 
 describe("decimal integer CLI advertisement", () => {
   const schemaOf = async (command: string): Promise<unknown> => {
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve([command, "--schema", "--json"], {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (text) => {
-        stdout += text;
-      },
-    });
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      command,
+      "--schema",
+      "--json",
+    ]);
     expect(exitCode, command).toBe(0);
     return JSON.parse(stdout) as unknown;
   };

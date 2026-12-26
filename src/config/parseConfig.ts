@@ -8,7 +8,11 @@ import {
   launchAnalysisSetting,
 } from "./analysisSettings.js";
 import type { AnalysisSettingId } from "../domain/analysisSettings.js";
-import { parseEnvironment } from "./environment.js";
+import {
+  analysisSettingDefinition,
+  analysisSettingIds,
+} from "../domain/analysisSettingDefinitions.js";
+import { parseRuntimeEnvironment } from "./environment.js";
 import { providerStartupTimeoutSchema } from "./providerStartupTimeout.js";
 import {
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
@@ -46,39 +50,75 @@ const nativeAnalysisEnvironment = (
   return appEnvironment;
 };
 
-/** Native admission issues and an explicitly configured timeout's independent facts. */
 export interface NativeAnalysisConfigurationInspection {
   readonly issues: readonly ConfigurationSettingIssue[];
+  readonly rejectedSettings?: ReadonlySet<string>;
+  readonly unavailableProviders?: ReadonlySet<string>;
   readonly configuredHopperStartupTimeout?: Result<number, ConfigurationError>;
 }
 
-/** Inspect native admission without probing launchers or losing mixed-invalid diagnostics. */
 export const inspectNativeAnalysisConfiguration = (
   environment: Readonly<Record<string, string | undefined>>,
 ): NativeAnalysisConfigurationInspection => {
-  const parsed = parseEnvironment(nativeAnalysisEnvironment(environment));
-  const issues = [
-    ...(parsed.ok ? [] : parsed.error.settings),
-    ...inspectAnalysisSettingSeeds(nativeAnalysisEnvironment(environment)),
-    ...inspectGhidraCancelGrace(environment),
-    ...inspectGhidraCheckpointSaveWait(environment),
-  ];
+  const runtime = nativeAnalysisEnvironment(environment);
+  const parsed = parseRuntimeEnvironment(runtime);
+  const seeds = inspectAnalysisSettingSeeds(runtime);
+  const grace = inspectGhidraCancelGrace(runtime);
+  const saveWait = inspectGhidraCheckpointSaveWait(runtime);
+  const unavailableProviders = new Set(
+    parsed.ok ? Object.keys(parsed.value.providerFailures) : [],
+  );
+  if (
+    grace.length > 0 ||
+    (saveWait.length > 0 &&
+      parsed.ok &&
+      parsed.value.environment.REA_GHIDRA_CHECKPOINT_DIR !== undefined)
+  )
+    unavailableProviders.add("ghidra");
+  if (seeds.length > 0) {
+    for (const id of analysisSettingIds) {
+      const entry = analysisSettingDefinition(id);
+      if (
+        entry.appliesAt === "next_startup" &&
+        seeds.some((issue) => issue.setting === entry.environment)
+      )
+        unavailableProviders.add(entry.provider);
+    }
+  }
+  const inspection: NativeAnalysisConfigurationInspection = {
+    issues: [
+      ...(parsed.ok
+        ? Object.values(parsed.value.providerFailures).flatMap(
+            (failure) => failure.settings,
+          )
+        : parsed.error.settings),
+      ...seeds,
+      ...grace,
+      ...saveWait,
+    ],
+    ...(parsed.ok
+      ? {}
+      : {
+          rejectedSettings: new Set(
+            parsed.error.settings.map((issue) => issue.setting),
+          ),
+        }),
+    ...(unavailableProviders.size === 0 ? {} : { unavailableProviders }),
+  };
   const configuredTimeout = environment.REA_HOPPER_STARTUP_TIMEOUT_MS;
-  if (configuredTimeout === undefined) return { issues };
+  if (configuredTimeout === undefined) return inspection;
   const admitted = launchAnalysisSetting(
     "hopper.startup_timeout_ms",
     environment,
   );
   if (parsed.ok && admitted.ok && admitted.value.value !== null)
     return {
-      issues,
+      ...inspection,
       configuredHopperStartupTimeout: ok(admitted.value.value),
     };
-  // Another setting may reject the aggregate before this supplied timeout's
-  // facts are available. Its dedicated diagnostic still uses the same schema.
   const timeout = providerStartupTimeoutSchema.safeParse(configuredTimeout);
   return {
-    issues,
+    ...inspection,
     configuredHopperStartupTimeout: timeout.success
       ? ok(timeout.data)
       : err(
@@ -93,13 +133,14 @@ export const inspectNativeAnalysisConfiguration = (
   };
 };
 
-/** Parse provider configuration and runtime prerequisites at the composition root. */
 export const parseConfig = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<AppConfig, ConfigurationError> => {
-  const parsed = parseEnvironment(nativeAnalysisEnvironment(environment));
+  const parsed = parseRuntimeEnvironment(
+    nativeAnalysisEnvironment(environment),
+  );
   if (!parsed.ok) return parsed;
-  const env = parsed.value;
+  const { environment: env, providerFailures } = parsed.value;
   const invalidRuntimeSeeds: Partial<
     Record<AnalysisSettingId, ConfigurationError>
   > = {};
@@ -155,6 +196,12 @@ export const parseConfig = (
     ...(env.REA_IDA_MCP_CONFIG === undefined
       ? {}
       : { idaMcpConfigPath: env.REA_IDA_MCP_CONFIG }),
+    ...(providerFailures.ida === undefined
+      ? {}
+      : { idaConfigurationFailure: providerFailures.ida }),
+    ...(providerFailures.ghidra === undefined
+      ? {}
+      : { ghidraConfigurationFailure: providerFailures.ghidra }),
     ...(env.REA_GHIDRA_PROJECT_PATH === undefined
       ? {}
       : {
@@ -209,6 +256,9 @@ export const parseConfig = (
     ...(env.REA_GHIDRA_SEED_FILE === undefined
       ? {}
       : { ghidraSeedFile: env.REA_GHIDRA_SEED_FILE }),
+    ...(env.REA_GHIDRA_DIAGNOSTICS_DIR === undefined
+      ? {}
+      : { ghidraDiagnosticsDir: env.REA_GHIDRA_DIAGNOSTICS_DIR }),
     ...(env.REA_GHIDRA_DISABLED_ANALYZERS === undefined
       ? {}
       : { ghidraDisabledAnalyzers: env.REA_GHIDRA_DISABLED_ANALYZERS }),

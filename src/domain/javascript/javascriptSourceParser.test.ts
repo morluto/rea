@@ -149,7 +149,6 @@ const analyze = (source: string, path: string) => {
 };
 
 it("parses conditional arrow bodies in JavaScript sources with JavaScript grammar", () => {
-  // Bundlers emit this shape; TypeScript reads `):H=>` as a return type.
   const source = `const {ipcMain}=require("electron");
 const pick=n===0?H=>({start:H.startY}):H=>({start:H.startX});
 ipcMain.handle("layout:ready",()=>pick);`;

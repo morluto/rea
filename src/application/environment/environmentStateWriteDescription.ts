@@ -13,17 +13,14 @@ import {
 } from "./environmentTools.js";
 import type { EnvironmentToolSchema } from "./environmentToolSchemas.js";
 
-/** Captured member names, quoted and sampled as response fields are; the plan in the state Evidence holds every one. */
 const members = (names: readonly string[]): string =>
   describeList(names, names.length, quotedName, "state Evidence");
 
-/** A member a served write fixes, with the recorded value it takes when that is short. */
 const fixedMember = ({ member, sent }: WriteBody["fixed"][number]): string => {
   const shown = shownValue(sent);
   return `${quotedName(member)} ${shown === undefined ? "only as recorded" : `only as ${shown}`}`;
 };
 
-/** The body members a served write accepts, as a description clause. */
 const bodyClause = (
   body: WriteBody,
   effect: StateWritePlan["effect"],
@@ -49,13 +46,11 @@ const bodyClause = (
   return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
 };
 
-/** The query a served write takes, as a description clause. */
 const queryClause = (query: ReadonlyMap<string, string> | undefined): string =>
   query === undefined || query.size === 0
     ? ""
     : ` with the recorded query ${describeList(query, query.size, ([name, value]) => `${name}=${value}`, "state Evidence")}`;
 
-/** What a served write tool does to the state, for its description; undefined for a tool the state does not serve. */
 export const describeWrite = (
   plan: StateWritePlan | undefined,
   query?: ReadonlyMap<string, string>,
@@ -87,7 +82,6 @@ export const describeWrite = (
   }
 };
 
-/** The query a served write's recording pins, by parameter; undefined when it sent none. */
 export const writeQuery = (
   plan: StateWritePlan | undefined,
   source: Pick<EnvironmentSource, "exchanges">,
@@ -99,7 +93,6 @@ export const writeQuery = (
   return query === undefined || query.size === 0 ? undefined : query;
 };
 
-/** A fixed member's schema: its recorded value as `const` when short and not a boolean, which some clients reject as a literal. */
 const fixedSchema = (sent: JsonValue): EnvironmentToolSchema => {
   const shown = shownValue(sent);
   if (shown !== undefined && typeof sent !== "boolean" && sent !== "")
@@ -113,7 +106,6 @@ const fixedSchema = (sent: JsonValue): EnvironmentToolSchema => {
   };
 };
 
-/** The body a served write takes: a bulk write's ids, or the recorded object with the values it fixes, wrapped as recorded. */
 export const writeBody = (
   plan: StateWritePlan | undefined,
   recorded: EnvironmentToolProperty,

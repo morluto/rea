@@ -21,10 +21,8 @@ import { callOk } from "../../support/mcp/toolResult.js";
 
 const LIST = "Documents/list.xml";
 const SEED = `<list><cat key="1" name="Dairy"/><cat key="2" name="Bakery"/><item name="milk" cat="1" qty="1"/><item name="bread" cat="2" qty="2"/></list>`;
-/** The user bought more bread and added a dozen eggs, a dairy item. */
 const END = `<list><cat key="1" name="Dairy"/><cat key="2" name="Bakery"/><item name="milk" cat="1" qty="1"/><item name="bread" cat="2" qty="3"/><item name="eggs" cat="1" qty="12"/></list>`;
 
-/** The seed-and-end capture with the shopping list kept as XML, named in the window's title. */
 const listCapture = (): DesktopApplicationCapture => {
   const base = seedEndCapture();
   const path = `${HOME}/${LIST}`;
@@ -120,7 +118,6 @@ it("returns each changed file's values, with what a value names, and guards outs
     check("check-1", `${item("eggs")}/attributes/cat`, "1"),
     check("check-2", `${item("eggs")}/attributes/qty`, "12"),
     check("check-3", `${item("bread")}/attributes/qty`, "3"),
-    // An item was added, so the list's count is a check too.
     {
       id: "check-4",
       kind: "member_count",
@@ -130,7 +127,6 @@ it("returns each changed file's values, with what a value names, and guards outs
       equals: 3,
     },
   ]);
-  // The same fields on the nearest other items, which the user left alone.
   expect(draft?.guards).toEqual([
     check("guard-1", `${item("bread")}/attributes/cat`, "2"),
     check("guard-2", `${item("milk")}/attributes/cat`, "1"),

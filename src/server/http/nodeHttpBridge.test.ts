@@ -1,8 +1,8 @@
 import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, onTestFinished } from "vitest";
 
 import {
   toWebRequest,
@@ -23,16 +23,19 @@ afterEach(async () => {
   }
 });
 
-/** Serve a web handler through the bridge on an ephemeral loopback port. */
+const listen = async (server: Server) => {
+  servers.push(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return (server.address() as AddressInfo).port;
+};
+
 const serve = async (
   handle: (request: Request) => Response | Promise<Response>,
   options: WebResponseOptions = {},
 ): Promise<string> => {
   const server = createServer();
-  servers.push(server);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  const origin = `http://127.0.0.1:${await listen(server)}`;
   server.on("request", (request, response) => {
     void (async () => {
       try {
@@ -55,7 +58,6 @@ it("ends a HEAD reply after the headers and cancels a body the handler attached"
         new ReadableStream<Uint8Array>({
           pull: async () => {
             pulls += 1;
-            // Never produces a chunk, like an idle event stream.
             await new Promise(() => undefined);
           },
           cancel: () => {
@@ -74,6 +76,20 @@ it("ends a HEAD reply after the headers and cancels a body the handler attached"
   expect(pulls).toBeLessThanOrEqual(1);
 });
 
+const serveClone = async (cached: Response) => {
+  onTestFinished(async () => {
+    await cached.body?.cancel();
+  });
+  let delivery: Promise<void> | undefined;
+  const port = await listen(
+    createServer((_request, response) => {
+      delivery = writeWebResponse(cached.clone(), response);
+      void delivery.catch(() => undefined);
+    }),
+  );
+  return { port, delivered: () => expect(delivery).resolves.toBeUndefined() };
+};
+
 it("finishes a HEAD reply without waiting on a teed body whose sibling stays live", async () => {
   const cached = new Response(
     new ReadableStream<Uint8Array>({
@@ -81,61 +97,66 @@ it("finishes a HEAD reply without waiting on a teed body whose sibling stays liv
     }),
     { headers: { "content-type": "text/event-stream" } },
   );
-  let finished = false;
-  const server = createServer((_request, response) => {
-    void writeWebResponse(cached.clone(), response).then(() => {
-      finished = true;
-    });
-  });
-  servers.push(server);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
+  const { port, delivered } = await serveClone(cached);
   const response = await fetch(`http://127.0.0.1:${String(port)}/events`, {
     method: "HEAD",
   });
   expect(response.status).toBe(200);
-  await waitFor(() => {
-    expect(finished).toBe(true);
+  await delivered();
+});
+
+it("retains a real cancellation failure with the same reason as a failed write", async () => {
+  const failure = new Error("write and cancel failed");
+  let deliveryFailure: unknown;
+  let cleanup: Promise<void> | undefined;
+  const server = createServer((_request, response) => {
+    response.write = () => {
+      throw failure;
+    };
+    const source = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(encoder.encode("pending")),
+      cancel: () => Promise.reject(failure),
+    });
+    void writeWebResponse(new Response(source), response, {
+      onBodyCleanup: (pending) => {
+        cleanup = pending;
+      },
+    }).catch((cause: unknown) => {
+      deliveryFailure = cause;
+      response.destroy();
+    });
   });
+  const port = await listen(server);
+  await fetch(`http://127.0.0.1:${String(port)}/broken-output`)
+    .then((response) => response.arrayBuffer())
+    .catch(() => undefined);
+
+  expect(deliveryFailure).toBe(failure);
+  await expect(cleanup).rejects.toBe(failure);
 });
 
 it("cancels the body when an asynchronous route resolves after its client left", async () => {
   let cancelled = false;
-  let settled = false;
-  let received = false;
-  const server = createServer((_request, response) => {
-    received = true;
-    response.once("close", () => {
-      const idle = new Response(
-        new ReadableStream<Uint8Array>({
-          pull: () => new Promise(() => undefined),
-          cancel: () => {
-            cancelled = true;
-          },
-        }),
-      );
-      const settle = (): void => {
-        settled = true;
-      };
-      void writeWebResponse(idle, response).then(settle, settle);
-    });
-  });
-  servers.push(server);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
+  const server = createServer();
+  const port = await listen(server);
   const socket = connect(port, "127.0.0.1");
   await once(socket, "connect");
+  const received = once(server, "request");
   socket.write("GET /late HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-  await waitFor(() => {
-    expect(received).toBe(true);
-  });
+  const [, response] = (await received) as [unknown, ServerResponse];
+  const closed = once(response, "close");
   socket.destroy();
-  await waitFor(() => {
-    expect(settled).toBe(true);
-    expect(cancelled).toBe(true);
-  });
+  await closed;
+  const idle = new Response(
+    new ReadableStream<Uint8Array>({
+      pull: () => new Promise(() => undefined),
+      cancel: () => {
+        cancelled = true;
+      },
+    }),
+  );
+  await writeWebResponse(idle, response);
+  expect(cancelled).toBe(true);
 });
 
 it("returns when a client leaves a teed streaming body whose sibling stays live", async () => {
@@ -148,17 +169,7 @@ it("returns when a client leaves a teed streaming body whose sibling stays live"
     }),
     { headers: { "content-type": "text/event-stream" } },
   );
-  let settled = false;
-  const server = createServer((_request, response) => {
-    const settle = (): void => {
-      settled = true;
-    };
-    void writeWebResponse(cached.clone(), response).then(settle, settle);
-  });
-  servers.push(server);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
+  const { port, delivered } = await serveClone(cached);
   const leave = new AbortController();
   const response = await fetch(`http://127.0.0.1:${String(port)}/events`, {
     signal: leave.signal,
@@ -167,9 +178,7 @@ it("returns when a client leaves a teed streaming body whose sibling stays live"
   const first = await response.body.getReader().read();
   expect(decoder.decode(first.value)).toBe("data: first\n\n");
   leave.abort();
-  await waitFor(() => {
-    expect(settled).toBe(true);
-  });
+  await delivered();
 });
 
 it("forwards method, URL, headers and the request body as a web Request", async () => {

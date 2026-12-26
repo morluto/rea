@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -29,7 +30,7 @@ it("keeps source keys literal in Markdown headings through CLI result output", a
   const { output, text } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
-  registerCliCommand(cli, "facts", { run: () => value });
+  registerCliCommand(cli, "facts", { run: () => new CliOutcome(value) });
   let fallback = "";
   await cli.serve(args, {
     exit: (code) => expect(code).toBe(0),
@@ -107,3 +108,77 @@ workspaceCliTest(
     expect(markdown.stdout).not.toContain("[object Object]");
   },
 );
+
+it("distinguishes literal dotted keys from nested Markdown heading paths", async () => {
+  const value = {
+    "build.id": { value: "literal" },
+    build: { id: { value: "nested" }, "id.name": { value: "dotted leaf" } },
+    '"build.id"': { value: "quoted" },
+    "": { value: "empty" },
+    '""': { value: "two quotes" },
+  };
+  const markdown = renderCliDocument(value, "md", false);
+  const renderer = await createMarkdownRenderer(process.cwd(), {
+    linkify: false,
+  });
+  const headings = parseFragment(renderer.render(markdown))
+    .childNodes.filter((node) => "tagName" in node && node.tagName === "h2")
+    .map((node) => renderedText(node).replace(/ \u200b$/u, ""));
+  expect(headings).toEqual([
+    '"build.id"',
+    "build.id",
+    'build."id.name"',
+    String.raw`"\"build.id\""`,
+    '""',
+    String.raw`"\"\""`,
+  ]);
+  expect(JSON.parse(renderCliDocument(value, "json", false))).toEqual(value);
+});
+
+it("restores Markdown heading paths when leaving nested sections", () => {
+  const markdown = renderCliDocument(
+    {
+      inventory: {
+        files: { configuration: { owner: "operator" }, summary: { count: 1 } },
+        coverage: { status: "complete" },
+      },
+      provenance: { source: "local" },
+    },
+    "md",
+    false,
+  );
+  expect(markdown.match(/^## .+$/gmu)).toEqual([
+    "## inventory.files.configuration",
+    "## inventory.files.summary",
+    "## inventory.coverage",
+    "## provenance",
+  ]);
+});
+
+it("renders shared Markdown branches twice and rejects ancestor cycles", () => {
+  const shared = { nested: { answer: 42 } };
+  const text = renderCliDocument(
+    { first: shared, second: shared },
+    "md",
+    false,
+  );
+  expect(text.match(/^## .+$/gmu)).toEqual([
+    "## first.nested",
+    "## second.nested",
+  ]);
+  const cycle: Record<string, unknown> = {};
+  cycle.self = cycle;
+  expect(() => renderCliDocument(cycle, "md", false)).toThrow(TypeError);
+});
+
+it("renders deep Markdown sections and restores the parent path for siblings", () => {
+  const depth = 4000;
+  const leaf = { answer: 42 };
+  let branch: unknown = leaf;
+  for (let i = 0; i < depth; i++) branch = { next: branch };
+  const markdown = renderCliDocument({ branch, sibling: leaf }, "md", false);
+  const table = renderCliDocument(leaf, "md", false).trimEnd();
+  expect(markdown).toBe(
+    `## branch${".next".repeat(depth)}\n\n${table}\n\n## sibling\n\n${table}\n`,
+  );
+});

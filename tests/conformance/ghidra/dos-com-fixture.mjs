@@ -1,8 +1,5 @@
-/** Generate a public source-owned COM fixture; no external compiler or game input. */
 export const buildDosComFixture = () => {
   const bytes = Buffer.alloc(64, 0x90);
-  // Two MOV AH,imm8 / INT 21h instructions reach ComLoader's score of 12.
-  // The near call targets file offset 0x20; INT 20h terminates the entry.
   bytes.set(Buffer.from("b409cd21b409cd21e81500cd20", "hex"));
   bytes.set(Buffer.from("40c3", "hex"), 0x20);
   return {
@@ -18,7 +15,6 @@ export const buildDosComFixture = () => {
   };
 };
 
-/** A .com image ComLoader's recognition score rejects. */
 export const buildRejectedDosComFixture = () => {
   const bytes = Buffer.alloc(64, 0x90);
   bytes.set(Buffer.from("b83412e81a00cd20", "hex"));

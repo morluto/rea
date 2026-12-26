@@ -238,8 +238,6 @@ it.skipIf(process.platform !== "darwin")(
       .spyOn(ownedCommand, "runOwnedCommand")
       .mockImplementationOnce(async (_spawn, limits) => {
         stages.push("run");
-        // A cold helper build must not spend the command deadline, and
-        // stderr diagnostics must not shrink the stdout allowance.
         expect(limits).toMatchObject({
           timeoutMs: 60_000,
           diagnosticBytes: {

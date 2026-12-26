@@ -1,28 +1,9 @@
+import { isPrintableAsciiByte } from "../domain/printableAscii.js";
 import { Budget } from "../domain/budget.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { formatGuidLittleEndian, GUID_LENGTH } from "./UefiGuid.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
-/**
- * AMI NVRAM variable-store cartography for UEFI flash images.
- *
- * Vendor AMI images carry factory defaults (and other setup state) in a
- * proprietary variable store whose entries are chained by the ASCII magic
- * "NVAR". This module finds those chains inside a raw image and reports their
- * structure as observations; it never interprets the variable data and never
- * executes anything.
- *
- * The fixed prefix contains magic, size, a 24-bit Next displacement and an
- * 8-bit attribute field. Body framing follows the attributes. See the
- * AMI NVAR format definition in UEFITool (common/ksy/ami_nvar.ksy).
- *
- * The factory-default store is itself one such entry (name "StdDefaults") whose
- * data holds a nested NVAR chain of the individual setup variables. The scan
- * therefore recurses into entries whose data starts with a bounded NVAR record,
- * so the result is a flat list with `depth` and `parent_offset` describing the
- * nesting instead of hiding the children behind an opaque data range.
- */
 
-/** "NVAR" stored as a little-endian uint32. */
 const NVAR_MAGIC = 0x5241564e;
 const NVAR_HEADER_BYTES = 10;
 const NVAR_MIN_ENTRY_BYTES = NVAR_HEADER_BYTES + 1;
@@ -33,13 +14,8 @@ const NVAR_ATTRIBUTES = {
   localGuid: 0x04,
   asciiName: 0x02,
 } as const;
-/** ASCII search needle for locating candidate chains. */
 const NVAR_BYTES = Buffer.from("NVAR", "ascii");
 
-const isPrintableAscii = (byte: number): boolean =>
-  byte >= 0x20 && byte <= 0x7e;
-
-/** One parsed entry, before nesting metadata is attached. */
 interface ParsedNvramEntry {
   readonly offset: number;
   readonly name: string | null;
@@ -49,40 +25,28 @@ interface ParsedNvramEntry {
   readonly guid: string | null;
   readonly dataOffset: number;
   readonly dataLength: number;
-  /** Byte just past this entry; the next sibling entry starts here. */
   readonly endOffset: number;
 }
 
-/** One parsed AMI NVRAM variable entry with its nesting position. */
 export interface AmiNvramVariable extends ParsedNvramEntry {
-  /** 0 for a top-level entry, 1 for a variable inside a container, and so on. */
   readonly depth: number;
-  /** Offset of the enclosing container entry, or null at the top level. */
   readonly parentOffset: number | null;
 }
 
-/** One top-level AMI NVRAM chain and its flattened nested variables. */
 export interface AmiNvramStore {
-  /** Offset of the first top-level entry. */
   readonly offset: number;
-  /** Name of the first top-level entry (for example "StdDefaults"). */
   readonly name: string | null;
-  /** Flattened entries across all depths, ordered by offset. */
   readonly variables: readonly AmiNvramVariable[];
-  /** Count of trailing 0xFF padding bytes after the top-level chain, if any. */
   readonly trailingPadding: number | null;
 }
 
-/** Outcome of scanning an image for AMI NVRAM stores. */
 export interface AmiNvramScan {
   readonly stores: readonly AmiNvramStore[];
   readonly coverage: "complete" | "partial";
   readonly limitations: readonly string[];
-  /** True when the image was fully searched and no AMI NVAR store was found. */
   readonly absent: boolean;
 }
 
-/** Locate a nonempty, terminated name within the framed record body. */
 const readNvarName = (
   reader: BinaryReader,
   start: number,
@@ -101,7 +65,7 @@ const readNvarName = (
     }
     if (
       ascii
-        ? !isPrintableAscii(unit)
+        ? !isPrintableAsciiByte(unit)
         : unit < 0x20 || (unit >= 0xd800 && unit <= 0xdfff)
     )
       return null;
@@ -149,7 +113,6 @@ function readNvarRecord(
     : { kind: "active", entry };
 }
 
-/** A short matching signature at an established boundary is a truncated successor. */
 function readNvarSuccessor(
   reader: BinaryReader,
   offset: number,
@@ -225,7 +188,6 @@ interface NvarChainContext {
   readonly noteOmission: (detail: string) => void;
 }
 
-/** Walk a confirmed chain without using record bodies to advance its cursor. */
 function collectChain(
   context: NvarChainContext,
   frame: { offset: number; first: FramedNvarRecord; endOffset: number },
@@ -240,7 +202,6 @@ function collectChain(
       noteOmission(
         `NVAR record at 0x${cursor.toString(16)} has an incomplete or invalid extent.`,
       );
-      // Its extent is unknown, but raw discovery already examined this signature.
       return { endOffset: cursor, nextSearchOffset: cursor + 1 };
     }
     if (record.kind !== "active") {
@@ -265,7 +226,6 @@ function collectChain(
         `Possible nested NVAR record at 0x${entry.dataOffset.toString(16)} has an incomplete or invalid extent.`,
       );
     } else if (nested.kind !== "end") {
-      // Framing can establish a nested chain even if its first body is unusable.
       if (scope.depth < maxDepth) {
         collectChain(
           context,
@@ -287,7 +247,6 @@ function collectChain(
 
 const ERASED_PADDING_CHUNK = Buffer.alloc(65_536, 0xff);
 
-/** Check erased bytes in bounded blocks and stop at the first different byte. */
 function erasedPaddingEnd(
   image: Buffer,
   start: number,
@@ -308,7 +267,6 @@ function erasedPaddingEnd(
   return cursor;
 }
 
-/** Scan a raw image for chained AMI NVRAM variable stores. */
 export const scanAmiNvramStores = (
   image: Buffer,
   maxStores: number,
@@ -369,7 +327,6 @@ export const scanAmiNvramStores = (
         variables,
         trailingPadding: paddingEnd > endOffset ? paddingEnd - endOffset : null,
       });
-    // Leave the final discovery eligible to charge even a short signature.
     searchFrom = Math.max(
       nextSearchOffset,
       Math.min(paddingEnd, lastSearchStart),

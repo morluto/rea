@@ -14,9 +14,15 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
-import { link, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -53,7 +59,7 @@ import {
   createSessionMcpHarness,
   snapshotAndRecordUnknown,
 } from "./sessionMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const SNAPSHOT_PROFILE = createAnalysisProfile(
   createFixtureProviderIdentity(),
@@ -123,7 +129,6 @@ describe("MCP snapshot lifecycle ordering", () => {
     sessionObservation.release(ok(first));
     expect((await observation).isError).not.toBe(true);
     expect((await closing).isError).not.toBe(true);
-    // The later call waits behind the close and then finds no open target.
     expect(parseMcpToolError(await later)).toMatchObject({
       error: { code: "target_unavailable" },
     });
@@ -171,7 +176,6 @@ describe("MCP snapshot lifecycle ordering", () => {
       structured(await mcp.callTool({ name: "binary_session", arguments: {} }))
         .result,
     ).toMatchObject({ open: true });
-    // The reopened session saves the same bytes, so a marker shows the write.
     await writeFile(snapshotPath, "stale snapshot");
     const overwritten = await mcp.callTool({
       name: "close_binary",
@@ -209,7 +213,6 @@ describe("MCP output files never replace the open target", () => {
         owned,
       );
       await callOk(mcp, "open_binary", { path: first });
-      // Another name for the same file: only a device and inode comparison refuses it.
       const alias = join(root, "alias.hop");
       await link(first, alias);
       const original = await readFile(first);
@@ -247,7 +250,6 @@ describe("MCP output files never replace the open target", () => {
         ).result,
       ).toMatchObject({ open: true });
     } finally {
-      // Release the session before the temporary directory's own cleanup runs.
       await Promise.all(owned.map((resource) => resource.close()));
     }
   });
@@ -284,18 +286,14 @@ describe("public provider availability", () => {
       { kind: "session", session },
       { adbDeviceAnalysis, apktoolAnalysis, logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       {
         name: "provider-host-readiness",
         version: "1.0.0",
       },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const status = structured(
       await mcp.callTool({ name: "binary_session", arguments: {} }),
@@ -355,15 +353,12 @@ describe("owned-process prerequisite during status discovery", () => {
         { kind: "session", session },
         { adbDeviceAnalysis, apktoolAnalysis, logger: silentLogger },
       );
-      const mcp = new Client(
+      const mcp = await connectFixtureClient(
+        server,
         { name: "ps-prerequisite", version: "1.0.0" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
+        resources,
       );
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      resources.push(mcp, server, apktoolAnalysis);
-      await server.connect(serverTransport);
-      await mcp.connect(clientTransport);
+      resources.push(apktoolAnalysis);
 
       const reply = await mcp.callTool({
         name: "binary_session",
@@ -381,7 +376,6 @@ describe("owned-process prerequisite during status discovery", () => {
         available: false,
         reason: "provider_unavailable",
       });
-      // Discovery carries the prerequisite owner's repair, not its failure text.
       expect(apktool?.remediation).toBe(LINUX_PROCESS_OWNERSHIP_REMEDIATION);
       expect(
         availability.groups.find(({ names }) =>
@@ -441,15 +435,11 @@ describe("target-free MCP lifecycle", () => {
         logger: silentLogger,
       },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "status-readiness", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     onTestFinished(() =>
       readiness.release({
@@ -488,15 +478,11 @@ describe("target-free MCP lifecycle", () => {
       { kind: "session", session },
       { logger: silentLogger },
     );
-    const mcp = new Client(
+    const mcp = await connectFixtureClient(
+      server,
       { name: "replaced-target", version: "1.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(mcp, server);
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
 
     const first = structured(
       await mcp.callTool({
@@ -794,7 +780,6 @@ describe("MCP snapshot open ordering", () => {
     ).not.toBe(true);
     await callOk(mcp, "open_binary", { path: first });
 
-    // Dispatched without awaiting, like a client issuing one turn's calls.
     const opening = mcp.callTool({
       name: "open_binary",
       arguments: { path: second, snapshot_path: snapshotPath },
@@ -878,7 +863,7 @@ describe("json depth bounds over MCP", () => {
       resources,
       4_096,
     );
-    const input = INVESTIGATION_EXAMPLES.compare_process_captures.input;
+    const input = INVESTIGATION_EXAMPLES.compare_process_captures;
     const baseline = await mcp.callTool({
       name: "compare_process_captures",
       arguments: input,
@@ -900,8 +885,6 @@ describe("json depth bounds over MCP", () => {
     expect(result.isError, JSON.stringify(result.content)).toBe(true);
     expect(parseMcpToolError(result)).toMatchObject({
       error: {
-        // The Evidence owner authenticates borrowed source records after
-        // envelope admission and preserves the JSON bound before cloning.
         code: "evidence_integrity_mismatch",
         category: "integrity_mismatch",
         message: expect.stringContaining(
@@ -921,6 +904,115 @@ describe("json depth bounds over MCP", () => {
     expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
     expect(recovered.structuredContent).toEqual(baseline.structuredContent);
     expect(createClient).not.toHaveBeenCalled();
+  });
+});
+
+describe("MCP dsym_path companion lifecycle", () => {
+  it("validates dsym_path through open_binary, surfaces debug_companion in binary_session, and persists it to snapshots", async () => {
+    directory = await createTestTempDirectory("rea-mcp-dsym-session-");
+    const { mcp } = await createSessionMcpHarness(
+      directory,
+      provider,
+      resources,
+    );
+    const uuid = "11111111222233334444555555555555";
+    const thinMacho = (): Buffer => {
+      const bytes = Buffer.alloc(56);
+      bytes.writeUInt32LE(0xfeedfacf, 0);
+      bytes.writeUInt32LE(0x01000007, 4);
+      bytes.writeUInt32LE(3, 8);
+      bytes.writeUInt32LE(2, 12);
+      bytes.writeUInt32LE(1, 16);
+      bytes.writeUInt32LE(24, 20);
+      bytes.writeUInt32LE(0x1b, 32);
+      bytes.writeUInt32LE(24, 36);
+      Buffer.from(uuid, "hex").copy(bytes, 40);
+      return bytes;
+    };
+    const targetPath = join(directory, "pair");
+    await writeFile(targetPath, thinMacho());
+    const nonDsym = join(directory, "pair-nosuffix");
+    await mkdir(join(nonDsym, "Contents", "Resources", "DWARF"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(nonDsym, "Contents", "Resources", "DWARF", "pair"),
+      thinMacho(),
+    );
+    const rejected = await mcp.callTool({
+      name: "open_binary",
+      arguments: { path: targetPath, dsym_path: nonDsym },
+    });
+    expect(rejected.isError).toBe(true);
+    expect(parseMcpToolError(rejected)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        details: {
+          constraint: "debug_companion_rejected",
+          diagnostics: {
+            dsym_path: nonDsym,
+            rejection: "not_dsym_bundle",
+          },
+        },
+      },
+    });
+
+    const validBundle = join(directory, "selected.dSYM");
+    await mkdir(join(validBundle, "Contents", "Resources", "DWARF"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(validBundle, "Contents", "Resources", "DWARF", "pair"),
+      thinMacho(),
+    );
+    const trailingDsym = `${validBundle}/`;
+    const opened = await mcp.callTool({
+      name: "open_binary",
+      arguments: { path: targetPath, dsym_path: trailingDsym },
+    });
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    const parsedOpened = toolContract("open_binary").outputSchema.parse(
+      opened.structuredContent,
+    );
+    const expectedCompanion = {
+      source_path: trailingDsym,
+      uuid: "11111111-2222-3333-4444-555555555555",
+      member_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+    };
+    expect(parsedOpened.result).toMatchObject({
+      format: "mach-o",
+      debug_companion: expectedCompanion,
+    });
+
+    const sessionState = await mcp.callTool({
+      name: "binary_session",
+      arguments: {},
+    });
+    expect(sessionState.isError).not.toBe(true);
+    const parsedSession = toolContract("binary_session").outputSchema.parse(
+      sessionState.structuredContent,
+    );
+    expect(parsedSession.result).toMatchObject({
+      open: true,
+      format: "mach-o",
+      debug_companion: expectedCompanion,
+    });
+
+    const snapshotPath = join(directory, "companion-snapshot.json");
+    const closed = await mcp.callTool({
+      name: "close_binary",
+      arguments: { snapshot_path: snapshotPath },
+    });
+    expect(closed.isError, JSON.stringify(closed.content)).not.toBe(true);
+    toolContract("close_binary").outputSchema.parse(closed.structuredContent);
+    const persisted = parseAnalysisSnapshot(
+      JSON.parse(await readFile(snapshotPath, "utf8")),
+    );
+    expect(persisted.target).toMatchObject({
+      kind: "executable",
+      identity: { format: "mach-o" },
+      debug_companion: expectedCompanion,
+    });
   });
 });
 

@@ -1,7 +1,6 @@
 import { elf64PieInitializers } from "../../src/native/initializers/NativeInitializers.fixture.js";
 import { aps2Table } from "./elfAndroidPacked.js";
 
-/** Same known PIE slots as the ordinary fixture, with RELA packed as APS2. */
 export const aps2InitializerImage = (): Buffer => {
   const base = elf64PieInitializers();
   const packed = aps2Table([

@@ -82,7 +82,6 @@ const verify = (
   );
   if (kind === "integral-real") expect(value).toBe(9007199254740992);
   else if (kind === "hexadecimal-integer") {
-    // Apple's parser reads 0x2A as 42; the literal is classified, not unknown.
     expect(value).toBe(42);
     expect(precisionNote).toBe(false);
   } else if (kind === "unsafe-hexadecimal-integer") {

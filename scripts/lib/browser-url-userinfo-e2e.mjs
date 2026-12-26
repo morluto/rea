@@ -11,7 +11,6 @@ import { parseEvidence } from "../../dist/domain/evidence.js";
 import { artifactCliEvidence } from "./artifact-e2e.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
-/** Verify real V8 source labels, which retain spelling that navigation normalizes. */
 export async function verifyBrowserUrlUserInfo(endpoint, origin) {
   const rawUrl = `${origin.replace("://", "://user:pass@")}\\path@tail/../keep.js?x=1#frag`;
   const expectedUrl = `${origin}\\path@tail/../keep.js?x=1#frag`;

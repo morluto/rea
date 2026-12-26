@@ -4,31 +4,40 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { recordedCrashSchema } from "../../../dist/domain/native/recordedCrash.js";
 import { mcpTextValue } from "../../lib/mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
+import { closeVerifierResources } from "../../lib/verifier-cleanup.mjs";
+import { onceConfirmed } from "../../lib/verifier-fixture.mjs";
 
 const execute = promisify(execFile);
 
-/** Exercise the public installed CLI and SDK transport with the same selected environment. */
-export async function connectRecordedCrash({ entrypoint, environment }) {
+export async function connectRecordedCrash({
+  entrypoint,
+  environment,
+  fixture,
+}) {
   const client = completeEvidenceClient(
     new Client({ name: "recorded-crash-verifier", version: "1" }),
   );
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env: environment,
-    stderr: "pipe",
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
+  const closeClient = onceConfirmed(() => client.close());
+  const closeTransport = onceConfirmed(() => transport.close());
+  const close = () => closeVerifierResources([closeClient, closeTransport]);
+  fixture?.releaseAfter(close);
   try {
     await client.connect(transport);
   } catch (cause) {
-    // Keep the connect failure when closing the transport also fails.
     try {
-      await transport.close();
+      await close();
     } catch (closeCause) {
       throw new AggregateError(
         [cause, closeCause],
@@ -134,12 +143,6 @@ export async function connectRecordedCrash({ entrypoint, environment }) {
       assert.deepEqual(await readFile(path), original);
       return report;
     },
-    async close() {
-      try {
-        await client.close();
-      } finally {
-        await transport.close();
-      }
-    },
+    close,
   };
 }

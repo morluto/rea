@@ -4,13 +4,13 @@ import {
 } from "../../native/BinaryInteger.fixture.js";
 import { deflateRawSync } from "node:zlib";
 
-/** Source-owned Microsoft bundle-layout fixture; no target executable is run. */
 export const dotnetBundleFixture = (
   files: readonly {
     path: string;
     bytes: Buffer;
     compressed?: boolean;
     storedBytes?: Buffer;
+    paddingAfter?: Buffer;
     fileType?: number;
     declaredSize?: number;
     declaredOffset?: number;
@@ -48,7 +48,6 @@ export const dotnetBundleFixture = (
   host.writeUInt32LE(512, 408);
   host.writeUInt32LE(512, 412);
   host.writeUInt32LE(0x60000020, 428);
-  // Kept literal independently of the reader to pin Microsoft's apphost marker.
   Buffer.from(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae",
     "hex",
@@ -59,9 +58,10 @@ export const dotnetBundleFixture = (
       (file.compressed ? deflateRawSync(file.bytes) : file.bytes),
   );
   let offset = host.length;
-  const offsets = payloads.map((bytes) => {
+  const paddings = files.map((file) => file.paddingAfter ?? Buffer.alloc(0));
+  const offsets = payloads.map((bytes, index) => {
     const at = offset;
-    offset += bytes.length;
+    offset += bytes.length + paddings[index]!.length;
     return at;
   });
   const headerOffset = offset;
@@ -98,7 +98,11 @@ export const dotnetBundleFixture = (
     return { offset, size, compressedSize };
   });
   return {
-    bytes: Buffer.concat([host, ...payloads, ...chunks]),
+    bytes: Buffer.concat([
+      host,
+      ...payloads.flatMap((bytes, index) => [bytes, paddings[index]!]),
+      ...chunks,
+    ]),
     headerOffset,
     offsets,
     fields: { entryCount, configuration, entries },

@@ -29,19 +29,12 @@ export type OfflineArtifactDialectOptions = {
   readonly providerId: string;
   readonly path: string;
   readonly description: string;
-  /** The request field that selected the file; `path` when omitted. */
   readonly field?: RequestField;
-  /**
-   * Format- or provider-specific errors examined before the shared
-   * `ParseFailureError`, owned input, and selected-file projections.
-   */
   readonly recognise?: (
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
   ) => AnalysisError | undefined;
-  /** Projection for a selected file exceeding the caller's `file-size` budget. */
   readonly fileSize?: (cause: ArtifactReaderFailure) => AnalysisError;
-  /** A provider-specific projection for failures outside the shared file and parser cases. */
   readonly unclassified?: (
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
@@ -51,11 +44,6 @@ export type OfflineArtifactDialectOptions = {
   | { readonly operation: string; readonly fallbackMessage?: never }
 );
 
-/**
- * Shared `ProviderFailureDialect` for offline single-file artifact providers:
- * classifies provider-specific refusals, `ParseFailureError`, owned artifact
- * input errors, and selected-file errors through `classifyProviderFailure`.
- */
 export const offlineArtifactFailureDialect = (
   facts: ArtifactFilePrimaryFacts,
   options: OfflineArtifactDialectOptions,
@@ -104,7 +92,6 @@ export const offlineArtifactFailureDialect = (
   };
 };
 
-/** Report a selected file exceeding its caller-configured size allowance. */
 export const artifactFileSizeConstraint = (
   operation: string,
   format: string,
@@ -128,7 +115,6 @@ export const artifactFileSizeConstraint = (
     },
   );
 
-/** Bind an offline file-size refusal to a limit calculated only on failure. */
 export const artifactFileSizeConstraintFor =
   (
     operation: string,

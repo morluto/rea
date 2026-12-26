@@ -1,3 +1,7 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -10,7 +14,6 @@ import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const aotSchema = flutterResultSchemas.inspect_dart_aot;
 
-/** Snapshot identity and original coverage, without unrelated string inventories. */
 export const dartAotSummarySchema = aotSchema.extend({
   string_pool: aotSchema.shape.string_pool
     .omit({ package_uris: true, dart_uris: true, class_like_tokens: true })
@@ -23,7 +26,6 @@ export const dartAotSummarySchema = aotSchema.extend({
     }),
 });
 
-/** Pages of the producer-returned strings, preserving original order and scope. */
 export const dartAotViewRequestSchema = z.strictObject({
   kind: z.literal("dart-aot"),
   collection: z.enum(["package_uris", "dart_uris", "class_like_tokens"]),
@@ -38,7 +40,6 @@ export const dartAotViewContextSchema = z.strictObject({
   string_pool: dartAotSummarySchema.shape.string_pool,
 });
 
-/** Reuse authenticated AOT Evidence without opening the APK or rescanning its ELF. */
 export const projectDartAotView = createReportProjector(
   aotSchema,
   ["summary", "dart-aot"],
@@ -75,17 +76,29 @@ export const projectDartAotView = createReportProjector(
     if (view.kind === "summary")
       return completeSummaryView(shared, view, { ...report, string_pool });
     const collection = report.string_pool[view.collection];
-    const items = collection.slice(view.offset, view.offset + view.limit);
-    return ok({
+    const envelope = {
       kind: "dart-aot" as const,
       view,
       ...shared,
-      items,
       abi: report.abi,
       libapp: report.libapp,
       source_coverage: report.coverage,
       string_pool,
-      coverage: pageViewCoverage(view.offset, items.length, collection.length),
+    };
+    const { rows, total } = selectByteBoundedViewRowsWithSingleRowFallback(
+      collection,
+      view,
+      { matches: undefined, project: (value) => value },
+      itemsPageOwner(
+        parent.evidenceId,
+        `Dart AOT ${view.collection}`,
+        envelope,
+      ),
+    );
+    return ok({
+      ...envelope,
+      items: rows,
+      coverage: pageViewCoverage(view.offset, rows.length, total),
     });
   },
 );

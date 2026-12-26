@@ -22,11 +22,9 @@ import {
 } from "../../domain/recordedTransportUrl.js";
 import type { WebNetworkCaptureRecord } from "../../domain/webNetworkCapture.js";
 
-/** A note the build report carries; warnings never change what is built. */
 export type EnvironmentBuildWarning =
   EnvironmentBuildReport["warnings"][number];
 
-/** Whole name segments that name credentials; `author` is not `auth`. */
 const CREDENTIAL_SEGMENTS = new Set([
   "accesstoken",
   "apikey",
@@ -61,7 +59,6 @@ const CREDENTIAL_PAIRS = new Set([
   "ssh key",
 ]);
 
-/** A segment longer than every credential word matches none, so it is not kept. */
 const LONGEST_SEGMENT = Math.max(
   ...[
     ...CREDENTIAL_SEGMENTS,
@@ -73,17 +70,7 @@ const upper = (code: number): boolean => code >= 0x41 && code <= 0x5a;
 const lower = (code: number): boolean => code >= 0x61 && code <= 0x7a;
 const digit = (code: number): boolean => code >= 0x30 && code <= 0x39;
 
-/**
- * Whether a member, header or query name looks like it holds a credential: a
- * lowercase segment, split at separators and case changes (`apiKey`,
- * `APIToken`, `api_key`), is a credential word, or follows the segment it
- * pairs with. The name is read once in place, keeping at most two short
- * segments, so a name of any length allocates no copies or segment list.
- * Lowercasing follows `toLowerCase`: U+212A KELVIN SIGN reads as `k`, and
- * U+0130 as `i` followed by a combining dot that ends the segment.
- */
 export const credentialNamed = (name: string): boolean => {
-  /** The segment before this one, or null when there is none or it was too long. */
   let previous: string | null = null;
   let segment = "";
   let open = false;
@@ -112,7 +99,6 @@ export const credentialNamed = (name: string): boolean => {
   for (let index = 0; index < name.length; index++) {
     const code = name.charCodeAt(index);
     if (upper(code)) {
-      // `aB` and `1B` start a segment at `B`; so does `C` in `ABCd`.
       const before = name.charCodeAt(index - 1);
       if (
         (lower(before) ||
@@ -132,14 +118,10 @@ export const credentialNamed = (name: string): boolean => {
   return close();
 };
 
-/** Bodies larger than this are not scanned. */
 const SCAN_BODY_LIMIT_BYTES = 4 * 1024 * 1024;
-/** Values one scan reads in all, over every body and name/value list; each is charged before it is parsed or read. */
 const SCAN_VALUE_BUDGET = 524_288;
-/** Pointers the report lists; the count covers every match. */
 const REPORTED_POINTERS = 20;
 
-/** A held value: a non-empty string, or an array holding one. */
 const holdsValue = (value: unknown): boolean =>
   (typeof value === "string" && value !== "") ||
   (Array.isArray(value) &&
@@ -150,16 +132,13 @@ const member = (value: unknown, name: string): unknown =>
     ? Reflect.get(value, name)
     : undefined;
 
-/** A recorded body: text the scan parses as JSON or as form fields (in order, every occurrence kept, as headers and query strings are) once it fits the budget, or text too large or cut to scan. */
 type ScannedBody =
   | { readonly kind: "json" | "form"; readonly text: string }
   | { readonly kind: "skipped" };
 
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
-/** Space, tab, line feed and carriage return, the only whitespace JSON allows around a value. */
 const JSON_WHITESPACE = new Set([0x20, 0x09, 0x0a, 0x0d]);
 
-/** The parser a recorded media type names; otherwise JSON by its first character, or a form when it has `=` and no whitespace, which form encoding never leaves raw. */
 const bodyFormat = (
   text: string,
   mediaType: unknown,
@@ -173,16 +152,6 @@ const bodyFormat = (
   return text.includes("=") && !/\s/u.test(text) ? "form" : undefined;
 };
 
-/**
- * An upper bound on the values the text holds, counted no further than one
- * past `limit`. JSON text holds its first value only once it has a
- * non-whitespace character, and each later `[`, `{` and `,` starts at most one
- * more; one inside a string only loosens the bound. A form holds one field per
- * non-empty `&`-separated piece after an optional leading `?`, exactly as
- * `URLSearchParams` and the query reader split it. The count bounds the parse
- * before it allocates, and text that holds nothing, such as an empty query or
- * a bare `?`, charges nothing.
- */
 const valueBound = (
   text: string,
   format: "json" | "form",
@@ -210,7 +179,6 @@ const valueBound = (
   return values;
 };
 
-/** A recorded body the scan may parse, skipped when it is cut or over the text limit, or undefined when it is neither JSON nor a form. */
 const scannableBody = (
   text: unknown,
   mediaType: unknown,
@@ -223,7 +191,6 @@ const scannableBody = (
   return kind === undefined ? undefined : { kind, text };
 };
 
-/** Unproven body sources remain unscanned; binary bytes hold no JSON or form text. */
 const decodedBody = (
   body: RecordedResponseBodyRead,
   mediaType: unknown,
@@ -234,7 +201,6 @@ const decodedBody = (
       ? undefined
       : scannableBody(body.bodyText, mediaType, body.bodyCut === true);
 
-/** A count of matches and the first of their pointers. */
 interface ScanTally {
   count: number;
   readonly pointers: string[];
@@ -249,19 +215,10 @@ const tallied = (tally: ScanTally, pointer: string): void => {
   if (tally.pointers.length < REPORTED_POINTERS) tally.pointers.push(pointer);
 };
 
-/**
- * The tallies both capture readers fill: a named value counts when its name
- * looks like a credential and it holds a value. One value budget covers the
- * whole scan: every body and name/value list is charged to it before it is
- * parsed or read, so the scan's work stays bounded however many records are
- * selected, and what does not fit is tallied as skipped. The body walk keeps
- * its own stack, so nesting depth cannot overflow it.
- */
 const credentialTally = () => {
   const matches: ScanTally = { count: 0, pointers: [] };
   const skipped: ScanTally = { count: 0, pointers: [] };
   let remaining = SCAN_VALUE_BUDGET;
-  /** Whether `values` more fit the budget, charging them; otherwise the label is tallied as skipped. */
   const charge = (values: number, label: string): boolean => {
     if (values > remaining) {
       tallied(skipped, label);
@@ -273,7 +230,6 @@ const credentialTally = () => {
   const field = (pointer: string, name: string, value: unknown): void => {
     if (credentialNamed(name) && holdsValue(value)) tallied(matches, pointer);
   };
-  /** Name/value entries such as HAR headers, query strings and form params, read in place once their count fits the budget. */
   const entries = (
     items: unknown,
     label: string,
@@ -285,7 +241,6 @@ const credentialTally = () => {
       if (typeof name === "string") each(name, member(entry, "value"));
     }
   };
-  /** Form-encoded text such as a transaction URL's query, read field by field once its bound fits the budget. */
   const query = (
     text: string,
     label: string,
@@ -342,12 +297,6 @@ const credentialTally = () => {
   };
 };
 
-/**
- * Credential-named members that hold a value in recorded JSON and form
- * bodies, headers and query strings: a count and the first pointers, never
- * values, and the bodies, header lists and query strings it did not read,
- * by record and side.
- */
 export const scanCredentialNames = (
   records: readonly WebNetworkCaptureRecord[],
 ): CredentialScan => {
@@ -375,7 +324,6 @@ export const scanCredentialNames = (
     const postData = member(request, "postData");
     const text = member(postData, "text");
     const label = `record ${ordinal} request`;
-    // HAR 1.2 permits postData.text alongside postData.params; fall back to params when text is absent, empty, or not a JSON/form body.
     const scanned =
       typeof text === "string" && text.length > 0
         ? scannableBody(text, member(postData, "mimeType"))
@@ -397,12 +345,6 @@ export const scanCredentialNames = (
   return scan.result();
 };
 
-/**
- * The same scan over a browser scenario's retained events, by index in
- * `events.items`: every network-content event's headers and body, whether or
- * not a record represents its transaction, and each transaction URL's query
- * once.
- */
 export const scanScenarioCredentialNames = (
   events: readonly BrowserScenarioEvent[],
 ): CredentialScan => {
@@ -425,7 +367,6 @@ export const scanScenarioCredentialNames = (
           side,
         );
     } else if ("transaction_id" in event) {
-      // Every event of a transaction repeats its URL; a response attached mid-flight may be the only one.
       const key = `${event.transaction_id} ${event.url.url}`;
       if (urls.has(key)) continue;
       urls.add(key);
@@ -441,7 +382,6 @@ export const scanScenarioCredentialNames = (
   return scan.result();
 };
 
-/** The credential-name scan's warnings: what it found, and what it could not read. */
 export const credentialScanWarnings = (capture: {
   readonly records: readonly WebNetworkCaptureRecord[];
   readonly scenarioEvents: readonly BrowserScenarioEvent[] | null;
@@ -480,7 +420,6 @@ const scenarioSaves = z.object({
   ),
 });
 
-/** A browser scenario's saved values named like credentials but not marked secret, which the capture records unredacted. */
 export const savedCredentialWarnings = (
   parameters: unknown,
 ): EnvironmentBuildWarning[] => {
@@ -518,7 +457,6 @@ export const savedCredentialWarnings = (
       ];
 };
 
-/** Whether an origin's host is a loopback name or an IP literal, which says nothing about the application. */
 export const anonymousOrigin = (origin: string): boolean => {
   let host: string;
   try {
@@ -535,7 +473,6 @@ export const anonymousOrigin = (origin: string): boolean => {
   );
 };
 
-/** A kebab-case name from a capture file's name: `grafana.har` and `grafana.capture.json` become `grafana`. */
 export const nameFromCaptureFile = (path: string): string =>
   basename(path)
     .replace(/\.(?:har|json)$/iu, "")

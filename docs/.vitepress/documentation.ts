@@ -1,4 +1,3 @@
-// Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
 const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
@@ -34,6 +33,11 @@ export const documentationSections = [
       guideAtRoute(
         "Guided MCP prompts and completion",
         "/mcp-prompts",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
         "getting-started/",
       ),
     ],
@@ -86,6 +90,11 @@ export const documentationSections = [
       ),
       guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
       guideAtRoute(
+        "Delphi MAP symbols and source lines",
+        "/delphi-map",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Native toolchain identification",
         "/native-toolchain",
         "guides/native/",
@@ -137,6 +146,11 @@ export const documentationSections = [
         "/ntfs-metadata",
         "guides/native/",
       ),
+      guideAtRoute(
+        "Windows Prefetch files",
+        "/windows-prefetch",
+        "guides/native/",
+      ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
@@ -153,6 +167,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
+      guideAtRoute(
+        "Amiga Hunk executables",
+        "/amiga-hunk-executables",
+        "guides/native/",
+      ),
       guideAtRoute(
         "Match native functions across builds",
         "/native-function-matching",
@@ -301,6 +320,16 @@ export const documentationSections = [
         "guides/apple/",
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Apple provisioning profiles",
+        "/provisioning-profiles",
+        "guides/apple/",
+      ),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {
@@ -381,6 +410,9 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
+      guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
+      guideAtRoute("ext4 images", "/ext4-images", "guides/firmware/"),
+      guideAtRoute("EROFS images", "/erofs-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       guideAtRoute("ESP-IDF NVS partitions", "/esp-nvs", "guides/firmware/"),
@@ -417,6 +449,11 @@ export const documentationSections = [
         "/kubernetes-audit-logs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Linux auditd logs",
+        "/linux-auditd-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
@@ -432,131 +469,16 @@ export const documentationSections = [
   {
     text: "Packages and metadata",
     items: [
-      {
-        text: "Offline API contract inventory",
-        source: "api-contracts.md",
-        route: "/api-contracts",
-      },
-      {
-        text: "CycloneDX dependencies",
-        source: "guides/native/cyclonedx-view.md",
-        route: "/cyclonedx-view",
-      },
-      {
-        text: "Maven POM and Gradle module metadata",
-        source: "maven-gradle-metadata.md",
-        route: "/maven-gradle-metadata",
-      },
-      {
-        text: "Release exposure",
-        source: "release-exposure.md",
-        route: "/release-exposure",
-      },
-      {
-        text: "Model file declarations",
-        source: "model-artifacts.md",
-        route: "/model-artifacts",
-      },
-      {
-        text: "Python packaged applications",
-        source: "python-packaged-applications.md",
-        route: "/python-packaged-applications",
-      },
-      {
-        text: "Debian package inspection",
-        source: "deb-package.md",
-        route: "/deb-package",
-      },
-      {
-        text: "CPython pyc inspection",
-        source: "python-pyc.md",
-        route: "/python-pyc",
-      },
-      {
-        text: "Erlang BEAM files",
-        source: "erlang-beam.md",
-        route: "/erlang-beam",
-      },
-      {
-        text: "Godot PCK archives",
-        source: "godot-pck.md",
-        route: "/godot-pck",
-      },
-      {
-        text: "UnityFS AssetBundle archives",
-        source: "unityfs.md",
-        route: "/unityfs",
-      },
-      {
-        text: "iNES containers",
-        source: "ines-containers.md",
-        route: "/ines-containers",
-      },
-      {
-        text: "Nintendo DS ROMs",
-        source: "guides/firmware/nds-roms.md",
-        route: "/nds-roms",
-      },
-      {
-        text: "Sega Mega Drive ROMs",
-        source: "guides/firmware/mega-drive-roms.md",
-        route: "/mega-drive-roms",
-      },
-      {
-        text: "Nintendo 64 ROMs",
-        source: "guides/firmware/n64-roms.md",
-        route: "/n64-roms",
-      },
-      {
-        text: "WeChat mini-program wxapkg archives",
-        source: "wxapkg.md",
-        route: "/wxapkg",
-      },
-      {
-        text: "Android binary XML (AXML)",
-        source: "guides/android/axml.md",
-        route: "/axml",
-      },
-      {
-        text: "Android compiled resources (arsc)",
-        source: "guides/android/arsc.md",
-        route: "/arsc",
-      },
-      {
-        text: "macOS flat installer packages",
-        source: "macos-pkg.md",
-        route: "/macos-pkg",
-      },
-      {
-        text: "ISO 9660 disc images",
-        source: "guides/firmware/iso9660-images.md",
-        route: "/iso9660-images",
-      },
-      {
-        text: "tar and gzip-compressed tar archives",
-        source: "tar-archives.md",
-        route: "/tar-archives",
-      },
-      {
-        text: "Nintendo Switch NSO and NRO executables",
-        source: "guides/firmware/switch-executables.md",
-        route: "/switch-executables",
-      },
-      {
-        text: "GPU asset headers: DDS, GLB, KTX and KTX2",
-        source: "gpu-asset-headers.md",
-        route: "/gpu-asset-headers",
-      },
-      {
-        text: "Media and cache asset headers: Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline caches",
-        source: "media-asset-headers.md",
-        route: "/media-asset-headers",
-      },
       guideAtRoute("Offline API contract inventory", "/api-contracts"),
       guideAtRoute(
         "CycloneDX dependencies",
         "/cyclonedx-view",
         "guides/native/",
+      ),
+      guideAtRoute(
+        "Export Java source with Vineflower",
+        "/jvm-analysis",
+        "guides/artifacts/",
       ),
       guideAtRoute(
         "Maven POM and Gradle module metadata",
@@ -571,11 +493,26 @@ export const documentationSections = [
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
+      guideAtRoute(
+        "Minecraft region files",
+        "/anvil-regions",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
@@ -592,11 +529,22 @@ export const documentationSections = [
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
       guideAtRoute(
+        "Java runtime images (jimage)",
+        "/jimage-runtime-images",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "MetaTrader compiled programs (EX4 and EX5)",
         "/mql-programs",
         "guides/artifacts/",
       ),
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
+      guideAtRoute("Android binary XML (AXML)", "/axml", "guides/android/"),
+      guideAtRoute(
+        "Android compiled resources (arsc)",
+        "/arsc",
+        "guides/android/",
+      ),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
       guideAtRoute(
         "ISO 9660 disc images",
@@ -633,6 +581,16 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
+      guideAtRoute(
+        "Solidity ABI payload decoding",
+        "/solidity-abi-payloads",
+        "guides/evm/",
+      ),
     ],
   },
   {
@@ -654,10 +612,16 @@ export const documentationSections = [
         "guides/data/",
       ),
       guideAtRoute(
+        "Offline Cargo manifests",
+        "/cargo-manifests",
+        "guides/data/",
+      ),
+      guideAtRoute(
         "Offline Windows event logs",
         "/evtx-archives",
         "guides/data/",
       ),
+      guideAtRoute("Saved .NET traces", "/dotnet-traces", "guides/data/"),
     ],
   },
   {
@@ -679,6 +643,7 @@ export const documentationSections = [
         "/ghidra-provider",
         "providers/",
       ),
+      guideAtRoute("Caller-selected dSYM companions", "/dsym", "providers/"),
       guideAtRoute(
         "DOS MZ and COM analysis with Ghidra",
         "/ghidra-dos",
@@ -742,6 +707,7 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
+      guideAtRoute("How REA records evidence", "/rea-guide"),
     ],
   },
   {

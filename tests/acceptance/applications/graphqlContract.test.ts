@@ -124,12 +124,6 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
   expect(paged).toEqual(report.fields);
 };
 
-/**
- * The served schema accepts the input, and the handler refuses each invalid
- * variant. The served schema does not state these rules yet (#15311): the
- * format const and the view structure are known gaps in
- * servedSchemaParity.test.ts.
- */
 const checkServedInput = async (
   client: Awaited<ReturnType<typeof connectLocalToolsMcp>>["client"],
   input: { path: string; format: string; operations_path: string },
@@ -161,7 +155,6 @@ const checkServedInput = async (
     ).toMatchObject({ code: "invalid_request" });
 };
 
-/** One stdio MCP session for the file; each test passes its own schema path. */
 const graphqlMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
 });

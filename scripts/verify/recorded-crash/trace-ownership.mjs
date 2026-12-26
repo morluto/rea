@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 
 import { isOwnershipPsExecution } from "../../lib/ownership-ps-trace.mjs";
 
-/** Parse execution/thread facts once; only an observed Node ps caller owns inventory reads. */
 export const collectOwnershipTraceFacts = ({ traces, nodeExecutable }) => {
   const processGroups = new Map();
   const findGroup = (pid) => {
@@ -59,7 +58,6 @@ export const collectOwnershipTraceFacts = ({ traces, nodeExecutable }) => {
       event.childPid ?? /\) = (\d+)(?:<[^>]*>)?$/u.exec(event.text)?.[1];
     if (childPid === undefined) continue;
     const observedChild = Number(childPid);
-    // A child-side clone return of zero is not a parent-to-child edge.
     if (!Number.isSafeInteger(observedChild) || observedChild <= 0) continue;
     event.childPid = observedChild;
     if (/\bCLONE_THREAD\b/u.test(event.text))

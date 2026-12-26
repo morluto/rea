@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../../tests/fixtures/analysisView.js";
-import {
-  environmentStateServeFixture,
-  environmentStateServeInputs,
-} from "../../../tests/fixtures/environmentServe.js";
+import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
+import { environmentStateServeInputs } from "../../../tests/fixtures/environmentServe.js";
+import type { StateEntity } from "../../domain/analysisView/environmentStateRules.js";
 import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
 import {
   book,
@@ -29,20 +24,10 @@ const grafana = environmentStateServeInputs();
 
 const bk = (id: number, name: string) => book(id, name, bookClock(id));
 
-const servingOf = (
-  inputs: typeof grafana = grafana,
-): StateServing & { readonly store: EnvironmentStateStore } => ({
-  source: inputs.source,
-  store: new EnvironmentStateStore(inputs.state),
+const servingOf = (): StateServing => ({
+  source: grafana.source,
+  store: new EnvironmentStateStore(grafana.state),
 });
-
-/** Serve the state the view extracts from a synthetic timed capture. */
-const servingFrom = (rows: readonly TimedCaptureRow[]) =>
-  servingOf(
-    environmentStateServeInputs(
-      environmentStateServeFixture(timedCaptureEvidence(rows)),
-    ),
-  );
 
 const toolOf = (source: EnvironmentSource, name: string) => {
   const found = source.manifest.tools.find((tool) => tool.name === name);
@@ -76,19 +61,14 @@ const refusal = (
   return projectAnalysisError(result.error);
 };
 
-/** Replace the served state with the initial one changed by `edit`. */
 const load = (
-  serving: ReturnType<typeof servingOf>,
-  edit: (entities: Record<string, unknown>[]) => Record<string, unknown>[],
+  serving: StateServing,
+  edit: (entities: readonly StateEntity[]) => readonly unknown[],
   documents: unknown[] = [],
 ): void => {
-  const initial = structuredClone(serving.store.snapshot().rea_state);
+  const entities = edit(serving.store.snapshot().rea_state.entities);
   const replaced = serving.store.replace({
-    rea_state: {
-      version: 1,
-      entities: edit(initial.entities as unknown as Record<string, unknown>[]),
-      documents,
-    },
+    rea_state: { version: 1, entities, documents },
   });
   if (!replaced.ok) throw replaced.error;
 };
@@ -110,7 +90,6 @@ describe("item answers", () => {
         id: "2",
       },
     });
-    // The envelope comes from one record; another entity is still answered from the state.
     expect(answer(serving, "get_users_by_id", { id: "3" })).toMatchObject({
       body: { login: "viewer" },
       replay: { record_ordinal: 5, exact_match: false },
@@ -128,7 +107,7 @@ describe("item answers", () => {
         entity.type === "/api/users" && entity.id === "3"
           ? {
               ...entity,
-              fields: { ...(entity.fields as object), login: "renamed" },
+              fields: { ...entity.fields, login: "renamed" },
             }
           : entity,
       ),
@@ -139,7 +118,7 @@ describe("item answers", () => {
   });
 
   it("answers a state item whose route has a repeated path separator", () => {
-    const serving = servingFrom([
+    const serving = servedFrom([
       ["GET", "/api/books/1", { id: 1, title: "Single separator" }],
       ["GET", "/api//books/1", { id: 1, title: "Repeated separator" }],
     ]);
@@ -152,8 +131,6 @@ describe("item answers", () => {
       if (!result.ok) throw result.error;
       return result.value;
     };
-    // The repeated separator route is answered from the collection it was
-    // extracted under, instead of reporting its own entity as missing.
     expect(itemAnswer("/api//books/{numeric}")).toMatchObject({
       body: { title: "Repeated separator" },
       state: {
@@ -163,7 +140,6 @@ describe("item answers", () => {
         id: "1",
       },
     });
-    // The single separator route stays distinct.
     expect(itemAnswer("/api/books/{numeric}")).toMatchObject({
       body: { title: "Single separator" },
       state: { source: "state", collection: "/api/books", id: "1" },
@@ -183,11 +159,7 @@ describe("item answers", () => {
       (tool) => tool.method === "POST",
     );
     if (post === undefined) throw new Error("Fixture lacks a create tool");
-    // A generated create (an unrecorded body) builds from state and must not be
-    // refused for the empty literal segment in /api//books.
-    const result = serving.call(post.name, { body: { name: "New" } });
-    if (!result.ok) throw result.error;
-    expect(result.value).toMatchObject({
+    expect(serving.answer(post.name, { body: { name: "New" } })).toMatchObject({
       status: 201,
       state: { source: "state", view: "create", collection: "/api//books" },
     });
@@ -202,10 +174,7 @@ describe("item answers", () => {
     load(serving, (entities) =>
       entities.map((entity) => {
         if (entity.type !== "/api/users" || entity.id !== "2") return entity;
-        const { email: _email, ...fields } = entity.fields as Record<
-          string,
-          unknown
-        >;
+        const { email: _email, ...fields } = entity.fields;
         return { ...entity, fields };
       }),
     );
@@ -218,7 +187,7 @@ describe("item answers", () => {
   });
 
   it("matches path arguments as replay does, verbatim or percent-decoded, without re-splitting them", () => {
-    const files = servingFrom([
+    const files = servedFrom([
       ["GET", "/api/files/a%2Fb1", { id: "a/b1", name: "x" }],
       ["GET", "/api/files/c2", { id: "c2", name: "y" }],
       ["GET", "/api/files/d3", { id: "d3", name: "z" }],
@@ -228,7 +197,7 @@ describe("item answers", () => {
         body: { id: "a/b1", name: "x" },
         state: { source: "state", collection: "/api/files", id: "a/b1" },
       });
-    const orgs = servingFrom([
+    const orgs = servedFrom([
       ["GET", "/api/orgs/my%20org1/users/1", { id: 1, name: "x" }],
       ["GET", "/api/orgs/org2/users/2", { id: 2, name: "y" }],
       ["GET", "/api/orgs/org3/users/3", { id: 3, name: "z" }],
@@ -253,24 +222,17 @@ describe("item answers", () => {
 
 describe("list answers", () => {
   it("replays repeated query values instead of applying scalar state-query semantics", () => {
-    const serving = servingFrom([
+    const serving = servedFrom([
       ["GET", "/api/items?tag=a&tag=b", { selected: "b" }],
       ["GET", "/api/items?tag=a&tag=c", { selected: "c" }],
     ]);
-    const tool = serving.source.manifest.tools.find(
-      (candidate) => candidate.path_template === "/api/items",
-    );
-    if (tool === undefined) throw new Error("Missing items query tool");
-    const argument = tool.query_parameter_names.find((name) => name === "tag");
-    if (argument === undefined) throw new Error("Missing tag query argument");
-    const result = answerFromState(serving, tool, { [argument]: ["a", "c"] });
-    if (!result.ok) throw result.error;
-    expect(result.value.body).toEqual({ selected: "c" });
-    expect(result.value.replay).toMatchObject({
+    const result = answer(serving, "get_items", { tag: ["a", "c"] });
+    expect(result.body).toEqual({ selected: "c" });
+    expect(result.replay).toMatchObject({
       exact_match: true,
       recorded_query: "?tag=a&tag=c",
     });
-    expect(result.value.state).toEqual({
+    expect(result.state).toEqual({
       source: "recording",
       reason: "query-multiplicity",
     });
@@ -328,7 +290,7 @@ describe("list answers", () => {
   });
 
   it("renders only the lines its view checked, never a later or filtered recording", () => {
-    const teams = servingFrom([
+    const teams = servedFrom([
       ["GET", "/api/teams", [{ id: 1 }, { id: 2 }]],
       ["POST", "/api/teams", { id: 3 }],
       ["GET", "/api/teams?perpage=1", [{ id: 1 }]],
@@ -343,8 +305,7 @@ describe("list answers", () => {
       replay: { record_ordinal: 2 },
       state: { source: "recording", reason: "unrecorded-request" },
     });
-    // Replay's tie-break picks the first line here, but the arguments name the second exactly.
-    const items = servingFrom([
+    const items = servedFrom([
       ["GET", "/api/items?a=1&b=2", [{ id: 1 }]],
       ["GET", "/api/items?a=1", [{ id: 1 }, { id: 2 }]],
     ]);
@@ -363,7 +324,7 @@ describe("list answers", () => {
 
 describe("list answer coverage and bounds", () => {
   it("answers an unfiltered call from a paging-only line of the parent its path arguments name", () => {
-    const books = servingFrom([
+    const books = servedFrom([
       ["GET", "/api/orgs/1/books?limit=50", [{ id: 1 }, { id: 2 }]],
       ["GET", "/api/orgs/2/books?limit=50", [{ id: 3 }]],
       ["GET", "/api/orgs/3/books?limit=50", [{ id: 4 }]],
@@ -384,7 +345,7 @@ describe("list answer coverage and bounds", () => {
   });
 
   it("answers a recorded call that pages by two parameters as it recorded, whatever order they are supplied in", () => {
-    const books = servingFrom([
+    const books = servedFrom([
       ["GET", "/api/books", [{ id: 1 }, { id: 2 }, { id: 3 }]],
       ["GET", "/api/books?size=2&limit=1", [{ id: 1 }]],
     ]);
@@ -403,10 +364,7 @@ describe("list answer coverage and bounds", () => {
       entities.map((entity) => {
         if (entity.type !== "/api/folders" || entity.id !== "fg1jo91e57e2ob")
           return entity;
-        const { title: _title, ...fields } = entity.fields as Record<
-          string,
-          unknown
-        >;
+        const { title: _title, ...fields } = entity.fields;
         return { ...entity, fields };
       }),
     );
@@ -432,8 +390,56 @@ describe("list answer coverage and bounds", () => {
 });
 
 describe("state-backed request provenance", () => {
+  it.each([
+    ["?count=1", { count: "1" }],
+    ["?count=1&_start=0&_end=2", { count: "1", _start: "0", _end: "2" }],
+    ["?_start=0&_end=1&limit=2", { _start: "0", _end: "1", limit: "2" }],
+  ] as const)("serves edits within the observed width of %s", (query, args) => {
+    const first = { id: 1, title: "First" };
+    const second = { id: 2, title: "Second" };
+    const edited = { ...second, title: "New edition" };
+    const books = servedFrom([
+      ["GET", `/api/books${query}`, [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
+    ]);
+    load(books, (entities) =>
+      entities.map((entity) =>
+        entity.id === "2" ? { ...entity, fields: edited } : entity,
+      ),
+    );
+    expect(answer(books, "get_books", args)).toMatchObject({
+      body: [first, edited],
+      state: { source: "state", membership: "all", listed: 2 },
+    });
+  });
+
+  it("keeps a compatible limit when another alias contradicts the same recording", () => {
+    const first = { id: 1, title: "First" };
+    const second = { id: 2, title: "Second" };
+    const args = { count: "1", limit: "2" };
+    const books = servedFrom([
+      ["GET", "/api/books?count=1&limit=2", [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
+    ]);
+    load(books, (entities) => [
+      ...entities,
+      {
+        type: "/api/books",
+        collection: "/api/books",
+        id: "3",
+        fields: { id: 3, title: "Third" },
+      },
+    ]);
+    expect(answer(books, "get_books", args)).toMatchObject({
+      body: [first, second],
+      state: { source: "recording", reason: "page-exceeded" },
+    });
+  });
+
   it("keeps the item envelope while reporting indistinguishable query orders", () => {
-    const books = servingFrom([
+    const books = servedFrom([
       ["GET", "/api/books/1?locale=en&format=json", { id: 1, title: "Book" }],
       ["GET", "/api/books/1?format=json&locale=en", { id: 1, title: "Book" }],
     ]);
@@ -453,18 +459,18 @@ describe("state-backed request provenance", () => {
   it("preserves query order provenance even after an exact page outgrows its bound", () => {
     const first = "?size=2&limit=1";
     const second = "?limit=1&size=2";
-    const books = servingFrom([
+    const books = servedFrom([
       ["GET", `/api/books${first}`, [{ id: 1 }]],
       ["GET", `/api/books${second}`, [{ id: 1 }]],
       ["GET", "/api/books/1", { id: 1 }],
     ]);
     const args = { size: "2", limit: "1" };
-    expect.soft(answer(books, "get_books", args)).toMatchObject({
+    expect(answer(books, "get_books", args)).toMatchObject({
       body: [{ id: 1 }],
       replay: { record_ordinal: 0, exact_match: false },
       state: { source: "state", membership: "all" },
     });
-    expect.soft(answer(books, "get_books", args, second)).toMatchObject({
+    expect(answer(books, "get_books", args, second)).toMatchObject({
       body: [{ id: 1 }],
       replay: { record_ordinal: 1, exact_match: true },
       state: { source: "state", membership: "all" },
@@ -492,7 +498,7 @@ describe("state-backed request provenance", () => {
   });
 
   it("keeps the checked list envelope when a later query also matches without order", () => {
-    const books = servingFrom([
+    const books = servedFrom([
       ["GET", "/api/books?size=2&limit=1", [{ id: 1 }]],
       ["GET", "/api/books/1", { id: 1 }],
       ["POST", "/api/books", { id: 2 }, 201, { id: 2 }],
@@ -523,7 +529,7 @@ describe("recorded and document answers", () => {
   it("replays a read whose rendered document exceeds the body limit", () => {
     const values = Array.from({ length: 60_000 }, () => "1e3").join(",");
     const body = `{"values":[${values}]}`;
-    const serving = servingFrom([["GET", "/api/config", body]]);
+    const serving = servedFrom([["GET", "/api/config", body]]);
     expect(serving.store.state.documents).toEqual([]);
     expect(answer(serving, "get_config", {})).toMatchObject({
       replay: { record_ordinal: 0 },
@@ -532,7 +538,7 @@ describe("recorded and document answers", () => {
   });
 
   it("caps a state-backed document by its exact serialized UTF-8 body bytes", () => {
-    const serving = servingFrom([
+    const serving = servedFrom([
       ["GET", "/api/settings", { theme: "dark" }],
       ["PUT", "/api/settings", { theme: "light" }],
       ["GET", "/api/settings", { theme: "light" }],
@@ -542,8 +548,8 @@ describe("recorded and document answers", () => {
         { tool: "get_settings", path: "/api/settings", value },
       ]);
 
-    const exactLimit = "x".repeat(REPLAY_BODY_LIMIT_BYTES - 2);
-    expect(Buffer.byteLength(JSON.stringify(exactLimit), "utf8")).toBe(
+    const exactLimit = "é\n".repeat(REPLAY_BODY_LIMIT_BYTES / 4 - 1) + "ab";
+    expect(Buffer.byteLength(JSON.stringify(exactLimit))).toBe(
       REPLAY_BODY_LIMIT_BYTES,
     );
     loadDocument(exactLimit);
@@ -553,28 +559,20 @@ describe("recorded and document answers", () => {
       state: { source: "state", view: "document" },
     });
 
-    // The content is under the limit as text, but JSON escaping makes the
-    // actual reply body exceed it. The refusal reports that encoded extent.
-    const escaped = "\n".repeat(REPLAY_BODY_LIMIT_BYTES / 2 + 1);
-    const bodyBytes = Buffer.byteLength(JSON.stringify(escaped), "utf8");
-    expect(escaped.length).toBeLessThan(REPLAY_BODY_LIMIT_BYTES);
-    expect(bodyBytes).toBeGreaterThan(REPLAY_BODY_LIMIT_BYTES);
-    loadDocument(escaped);
-    const before = serving.store.snapshot();
-    const result = answerFromState(
-      serving,
-      toolOf(serving.source, "get_settings"),
-      {},
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok)
-      throw new Error("Expected the oversized state answer to be refused");
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    loadDocument(exactLimit + "x");
+    const before = structuredClone(serving.store.snapshot());
+    expect(refusal(serving, "get_settings", {})).toMatchObject({
       code: "resource_constraint",
       details: {
         reported_limits: {
           max_body_bytes: REPLAY_BODY_LIMIT_BYTES,
-          body_bytes: bodyBytes,
+          body_bytes: REPLAY_BODY_LIMIT_BYTES + 1,
+        },
+        refusal: {
+          kind: "fixed_ceiling",
+          limit: REPLAY_BODY_LIMIT_BYTES,
+          unit: "bytes",
+          narrowing: expect.stringContaining("data/add"),
         },
       },
     });
@@ -582,51 +580,36 @@ describe("recorded and document answers", () => {
   });
 
   it("answers a document's recorded line with the state's value for it", () => {
-    const serving = servingFrom([
-      ["GET", "/api/settings", { theme: "dark", density: "compact" }],
-      ["PUT", "/api/settings", { theme: "light", density: "compact" }],
-      ["GET", "/api/settings", { theme: "light", density: "compact" }],
+    const original = { theme: "dark", density: "compact" };
+    const changed = { ...original, theme: "light" };
+    const serving = servedFrom([
+      ["GET", "/api/settings", original],
+      ["PUT", "/api/settings", changed],
+      ["GET", "/api/settings", changed],
     ]);
+    const document = {
+      tool: "get_settings",
+      path: "/api/settings",
+      value: original,
+    };
+    const edited = { ...document, value: { theme: "blue" } };
     expect(answer(serving, "get_settings", {})).toMatchObject({
-      body: { theme: "dark", density: "compact" },
+      body: original,
       replay: { record_ordinal: 0, exact_match: true },
       state: { source: "state", view: "document", path: "/api/settings" },
     });
-    load(serving, (entities) => entities, [
-      { tool: "get_settings", path: "/api/settings", value: { theme: "blue" } },
-    ]);
-    expect(answer(serving, "get_settings", {}).body).toEqual({ theme: "blue" });
-    // Only the Evidence's own value cites its record; an edited one cites none and an invented citation is refused.
+    load(serving, (entities) => entities, [edited]);
+    expect(answer(serving, "get_settings", {}).body).toEqual(edited.value);
+    expect(serving.store.snapshot().rea_state.documents).toEqual([edited]);
+    load(serving, (entities) => entities, [document]);
     expect(serving.store.snapshot().rea_state.documents).toEqual([
-      { tool: "get_settings", path: "/api/settings", value: { theme: "blue" } },
-    ]);
-    load(serving, (entities) => entities, [
-      {
-        tool: "get_settings",
-        path: "/api/settings",
-        value: { theme: "dark", density: "compact" },
-      },
-    ]);
-    expect(serving.store.snapshot().rea_state.documents).toEqual([
-      {
-        tool: "get_settings",
-        path: "/api/settings",
-        value: { theme: "dark", density: "compact" },
-        record_ordinal: 0,
-      },
+      { ...document, record_ordinal: 0 },
     ]);
     const invented = serving.store.replace({
       rea_state: {
         version: 1,
         entities: [],
-        documents: [
-          {
-            tool: "get_settings",
-            path: "/api/settings",
-            value: { theme: "blue" },
-            record_ordinal: 2,
-          },
-        ],
+        documents: [{ ...edited, record_ordinal: 2 }],
       },
     });
     expect(invented.ok || invented.error.issues[0]?.path).toEqual([
@@ -641,3 +624,62 @@ describe("recorded and document answers", () => {
     });
   });
 });
+
+it("does not select a failed recording whose extra query keys were not requested", () => {
+  const serving = servedFrom([
+    [
+      "GET",
+      "/rest/v1/items?select=*&amount=eq.bad",
+      { message: "invalid numeric filter" },
+      400,
+    ],
+    ["GET", "/rest/v1/items?select=*", [{ id: "item-0001", amount: 1 }], 200],
+  ]);
+  expect(answer(serving, "get_rest_items", { select: "*" })).toMatchObject({
+    status: 200,
+    body: [{ id: "item-0001", amount: 1 }],
+    replay: { record_ordinal: 1 },
+  });
+});
+
+it.each([
+  {
+    path: "/rest/v1/items?select=*",
+    tool: "get_rest_items",
+    args: { select: "*" },
+    failedFirst: true,
+  },
+  {
+    path: "/rest/v1/items?select=*",
+    tool: "get_rest_items",
+    args: { select: "*" },
+    failedFirst: false,
+  },
+  { path: "/api/items", tool: "get_items", args: {}, failedFirst: true },
+  { path: "/api/items", tool: "get_items", args: {}, failedFirst: false },
+])(
+  "serves a successful checked list for $path when failedFirst=$failedFirst",
+  ({ path, tool, args, failedFirst }) => {
+    const successful: TimedCaptureRow = [
+      "GET",
+      path,
+      [{ id: "item-0001", name: "recovered" }],
+      200,
+    ];
+    const failed: TimedCaptureRow = [
+      "GET",
+      path,
+      { message: "temporarily unavailable" },
+      503,
+    ];
+    const serving = servedFrom(
+      failedFirst ? [failed, successful] : [successful, failed],
+    );
+    expect(answer(serving, tool, args)).toMatchObject({
+      status: 200,
+      body: [{ id: "item-0001", name: "recovered" }],
+      replay: { record_ordinal: failedFirst ? 1 : 0 },
+      state: { source: "state", view: "list" },
+    });
+  },
+);

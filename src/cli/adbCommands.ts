@@ -29,7 +29,6 @@ type AdbContract<Name extends AdbOperation> = Extract<
   { readonly name: Name }
 >;
 
-/** The CLI spelling of each ADB contract; argv order follows the device. */
 type AdbProjection<Name extends AdbOperation> = Omit<
   CliContractProjection<ContractField<AdbContract<Name>>>,
   "command"
@@ -38,10 +37,6 @@ type AdbProjection<Name extends AdbOperation> = Omit<
 const serialFirst = <const Rest extends readonly string[]>(...rest: Rest) =>
   ["serial", ...rest] as const;
 
-/**
- * Commands whose contract fields map onto argv without CLI-only options.
- * Path fields keep their established kebab-case keys.
- */
 const ADB_COMMANDS: {
   readonly [
     Name in Exclude<AdbOperation, "start_adb_activity">
@@ -171,7 +166,6 @@ const ADB_COMMANDS: {
   },
 };
 
-/** Expose the same explicit ADB requests through one-shot CLI commands. */
 export const registerAdbCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -183,7 +177,6 @@ export const registerAdbCommands = (
   const service = new AdbDeviceAnalysisService(provider);
   const run = bindProviderInspection(service, provider);
 
-  // Each entry's projection is checked against its own contract above.
   for (const [name, projection] of Object.entries(ADB_COMMANDS))
     registerContractCommand(
       cli,

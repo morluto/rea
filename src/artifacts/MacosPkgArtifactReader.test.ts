@@ -1,3 +1,5 @@
+import { getEventListeners, once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
@@ -5,6 +7,8 @@ import { Readable } from "node:stream";
 import { deflateSync, gzipSync, inflateSync } from "node:zlib";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import {
   collectEntries,
@@ -26,9 +30,13 @@ import {
   XML_ELEMENT_DEPTH_LIMIT,
 } from "../domain/xmlDocument.js";
 import { translateArtifactFailure } from "../resources/index.js";
-import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
+import {
+  ArtifactEntryContentUnavailable,
+  ArtifactReaderFailure,
+} from "../resources/ArtifactReader.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   createBoundedXarInflate,
   inflateXarMemberBytes,
@@ -61,6 +69,7 @@ import {
   buildProductArchive,
   buildSignedProductArchive,
   buildSpecialMemberPayloadPackage,
+  buildStapledTicketTrailer,
   buildTocPastEofPackage,
   truncatedPkgHeader,
   buildCpioOdc,
@@ -73,7 +82,8 @@ import {
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
   CPIO_ODC_HEADER_BYTES,
-  parseCpioOdc,
+  detectPayloadCompression,
+  inventoryCompressedArchive,
   parseCpioOdcPrefix,
 } from "./macosPkg/CpioOdc.js";
 
@@ -93,14 +103,11 @@ const entriesOf = async (
   expandedBytes?: number,
 ) => {
   const path = await writePkg(name, bytes);
-  const reader = new MacosPkgArtifactReader(path, undefined, expandedBytes);
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    return { reader, entries, coverage, path };
-  } catch (cause: unknown) {
-    await reader.close();
-    throw cause;
-  }
+  const reader = closedAfterTest(
+    new MacosPkgArtifactReader(path, undefined, expandedBytes),
+  );
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return { reader, entries, coverage, path };
 };
 
 it("refuses cpio members past the member allowance without claiming a total", () => {
@@ -117,7 +124,6 @@ it("refuses cpio members past the member allowance without claiming a total", ()
     kind: "limit",
     failure: { limit: { name: "macos_pkg_cpio_members", maximum: 2 } },
   });
-  // cpio declares no member count, so the stop says nothing about the total.
   expect(parsed.failure).not.toHaveProperty("failure.limit.required");
 });
 
@@ -126,10 +132,9 @@ it("round-trips odc cpio members including a symlink", () => {
     { name: "hello.txt", mode: 0o100644, data: Buffer.from("hi") },
     { name: "link", mode: 0o120777, data: Buffer.from("hello.txt") },
   ]);
-  const parsed = parseCpioOdc(archive);
-  expect(parsed.ok).toBe(true);
-  if (!parsed.ok) return;
-  expect(parsed.value).toMatchObject([
+  const parsed = parseCpioOdcPrefix(archive);
+  expect(parsed.failure).toBeNull();
+  expect(parsed.members).toMatchObject([
     {
       name: "hello.txt",
       kind: "file",
@@ -164,37 +169,38 @@ it("resolves single-body cpio hard-link aliases and retires completed groups", (
     "",
   ]);
 
-  const disagreeing = parseCpioOdc(
+  const disagreeing = parseCpioOdcPrefix(
     buildCpioOdc([
       { ...linked, links: 3, name: "first.txt", data: Buffer.from("first") },
       { ...linked, links: 3, name: "second.txt", data: Buffer.from("second") },
       { ...linked, links: 3, name: "unresolved.txt" },
     ]),
   );
-  if (!disagreeing.ok) throw disagreeing.error;
+  expect(disagreeing.failure).toBeNull();
   expect(
-    disagreeing.value.map((member) => member.contents?.toString()),
+    disagreeing.members.map((member) => member.contents?.toString()),
   ).toEqual(["first", "second", undefined]);
 });
+
+const cpioMemberContents = (members: Parameters<typeof buildCpioOdc>[0]) => {
+  const parsed = parseCpioOdcPrefix(buildCpioOdc(members));
+  expect(parsed.failure).toBeNull();
+  return new Map(
+    parsed.members.map((member) => [member.name, member.contents]),
+  );
+};
 
 it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
-  const contentsOf = (members: Parameters<typeof buildCpioOdc>[0]) => {
-    const parsed = parseCpioOdc(buildCpioOdc(members));
-    if (!parsed.ok) throw parsed.error;
-    return new Map(
-      parsed.value.map((member) => [member.name, member.contents]),
-    );
-  };
 
-  const combined = contentsOf(appleDoubleHardLinkMembers(metadata));
+  const combined = cpioMemberContents(appleDoubleHardLinkMembers(metadata));
   expect(combined.get("._ordinary")?.toString()).toBe("A");
   expect(combined.get("./base")?.toString()).toBe("C");
   expect(combined.get("._alias")?.length).toBe(0);
   expect(combined.get("._base")?.equals(metadata)).toBe(true);
 
-  const aliasFirst = contentsOf([
+  const aliasFirst = cpioMemberContents([
     { ...linked, name: "alias", data: Buffer.from("C") },
     { ...linked, name: "._alias" },
     { ...linked, name: "._base", data: metadata },
@@ -203,7 +209,7 @@ it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", ()
   expect(aliasFirst.get("base")?.toString()).toBe("C");
   expect(aliasFirst.get("._alias")?.length).toBe(0);
 
-  const empty = contentsOf([
+  const empty = cpioMemberContents([
     { ...linked, name: "empty.txt" },
     { ...linked, name: "._empty.txt", data: metadata },
     { ...linked, name: "empty-alias.txt" },
@@ -223,8 +229,6 @@ it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () 
     { ...linked, name: "original", data: Buffer.from("hello") },
     { ...linked, name: "._alias" },
   ]);
-  // Drop the trailer record: the alias record itself is complete, but its
-  // data sibling was never read.
   const parsed = parseCpioOdcPrefix(
     archive.subarray(0, archive.length - CPIO_ODC_HEADER_BYTES - 11),
   );
@@ -273,20 +277,14 @@ it("resolves a large hard-link group with many trailing AppleDouble sidecars", (
 it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
-  const parsed = parseCpioOdc(
-    buildCpioOdc([
-      { ...linked, name: "a1", data: Buffer.from("A") },
-      { ...linked, name: "a2" },
-      { ...linked, name: "._a1", data: metadata },
-      { ...linked, name: "b1", data: Buffer.from("B") },
-      { ...linked, name: "b2" },
-      { ...linked, name: "c1", data: Buffer.from("C") },
-    ]),
-  );
-  if (!parsed.ok) throw parsed.error;
-  const contents = new Map(
-    parsed.value.map((member) => [member.name, member.contents]),
-  );
+  const contents = cpioMemberContents([
+    { ...linked, name: "a1", data: Buffer.from("A") },
+    { ...linked, name: "a2" },
+    { ...linked, name: "._a1", data: metadata },
+    { ...linked, name: "b1", data: Buffer.from("B") },
+    { ...linked, name: "b2" },
+    { ...linked, name: "c1", data: Buffer.from("C") },
+  ]);
   expect(contents.get("a2")?.toString()).toBe("A");
   expect(contents.get("b2")?.toString()).toBe("B");
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
@@ -296,25 +294,199 @@ it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves
 it("preserves a completed group before an ambiguous empty ._ file on a reused inode", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
-  const parsed = parseCpioOdc(
-    buildCpioOdc([
-      { ...linked, name: "a1", data: Buffer.from("A") },
-      { ...linked, name: "a2" },
-      { ...linked, name: "._a1", data: metadata },
-      { ...linked, name: "._a2" },
-      { ...linked, name: "b1", data: Buffer.from("B") },
-    ]),
-  );
-  if (!parsed.ok) throw parsed.error;
-  const contents = new Map(
-    parsed.value.map((member) => [member.name, member.contents]),
-  );
+  const contents = cpioMemberContents([
+    { ...linked, name: "a1", data: Buffer.from("A") },
+    { ...linked, name: "a2" },
+    { ...linked, name: "._a1", data: metadata },
+    { ...linked, name: "._a2" },
+    { ...linked, name: "b1", data: Buffer.from("B") },
+  ]);
   expect(contents.get("a2")?.toString()).toBe("A");
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
-  // This empty name could also be a sidecar of a2, leaving b1 alone.
   expect(contents.get("._a2")).toBeNull();
   expect(contents.get("b1")?.toString()).toBe("B");
 });
+
+const gzipPayload = gzipCpio([
+  { name: "file", mode: 0o100644, data: Buffer.from("x") },
+]);
+
+it.each([
+  ["a gzip header cut after its magic", gzipPayload.subarray(0, 2)],
+  ["a gzip stream cut in its compressed data", gzipPayload.subarray(0, 20)],
+  ["a gzip stream cut in its trailer", gzipPayload.subarray(0, -1)],
+] as const)("reports %s as a truncated gzip payload", (_name, bytes) => {
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a corrupt gzip checksum malformed", () => {
+  const bytes = Buffer.from(gzipPayload);
+  const crcOffset = bytes.length - 8;
+  bytes.writeUInt32LE((bytes.readUInt32LE(crcOffset) ^ 1) >>> 0, crcOffset);
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed",
+      failure: { format: "macos-pkg", field: "gzip" },
+    },
+  });
+});
+
+it("keeps a gzip decode limit distinct from truncation", () => {
+  expect(inventoryCompressedArchive(gzipPayload, 16)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: {
+        format: "macos-pkg",
+        field: "gzip",
+        limit: { name: "macos_pkg_cpio_archive_bytes", maximum: 16 },
+      },
+    },
+  });
+});
+
+it("reports a Payload cut inside its odc magic as a truncated cpio header", async () => {
+  const { reader, coverage } = await entriesOf(
+    buildXar({
+      files: [{ path: "Payload", bytes: Buffer.from("07070", "latin1") }],
+    }),
+    "short-odc-payload.pkg",
+  );
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "cpio-malformed",
+      path: "Payload",
+      message: "cpio odc header is truncated",
+    }),
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
+});
+
+it("reports a Payload cut inside its gzip header as a gzip-inflate refusal", async () => {
+  const { reader, coverage } = await entriesOf(
+    buildXar({
+      files: [{ path: "Payload", bytes: Buffer.from([0x1f, 0x8b]) }],
+    }),
+    "short-gzip-payload.pkg",
+  );
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "gzip-inflate",
+      path: "Payload",
+      message: expect.stringContaining("truncated"),
+    }),
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
+});
+
+it("reports a Payload cut inside its gzip magic as a truncated gzip stream", async () => {
+  const bytes = Buffer.from([0x1f]);
+  expect(detectPayloadCompression(bytes)).toBe("gzip-cpio-odc");
+  expect(inventoryCompressedArchive(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        kind: "truncated",
+        format: "macos-pkg",
+        field: "gzip",
+        detail: "gzip payload is truncated before the gzip stream ends",
+      },
+    },
+  });
+  const { reader, coverage } = await entriesOf(
+    buildXar({ files: [{ path: "Payload", bytes }] }),
+    "cut-gzip-magic-payload.pkg",
+  );
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "gzip-inflate",
+      path: "Payload",
+      message: "gzip payload is truncated before the gzip stream ends",
+    }),
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
+});
+
+it("keeps a longer Payload that diverges inside the gzip magic unsupported", async () => {
+  const bytes = Buffer.concat([Buffer.from([0x1f, 0x00]), Buffer.alloc(32)]);
+  expect(detectPayloadCompression(bytes)).toBe("unsupported");
+  const { reader } = await entriesOf(
+    buildXar({ files: [{ path: "Payload", bytes }] }),
+    "diverged-gzip-magic-payload.pkg",
+  );
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "unsupported-compression",
+      path: "Payload",
+    }),
+  ]);
+});
+
+it("recognizes only the exact odc magic at the start of a raw payload", () => {
+  const bytes = buildCpioOdc([{ name: "file", mode: 0o100644 }]);
+  expect(detectPayloadCompression(bytes)).toBe("cpio-odc");
+  bytes[0] = 0xb0;
+  expect(detectPayloadCompression(bytes)).toBe("unsupported");
+  const parsed = parseCpioOdcPrefix(bytes);
+  expect(parsed.members).toEqual([]);
+  expect(parsed.failure?.failure).toMatchObject({
+    kind: "malformed",
+    field: "cpio",
+  });
+});
+
+it.each(["0", "07", "07070"] as const)(
+  "reports the cut odc magic %s as a truncated cpio header",
+  (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(detectPayloadCompression(bytes)).toBe("cpio-odc");
+    expect(inventoryCompressedArchive(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "macos-pkg",
+          field: "cpio",
+          detail: "cpio odc header is truncated",
+        },
+      },
+    });
+  },
+);
+
+it("keeps a short non-matching odc prefix unsupported", () => {
+  expect(detectPayloadCompression(Buffer.from("0707x", "latin1"))).toBe(
+    "unsupported",
+  );
+});
+
+it.each([
+  [0, "cpio"],
+  [18, "mode"],
+  [65, "filesize"],
+] as const)(
+  "keeps only the valid prefix before a high-bit byte at odc offset %i (%s)",
+  (offset, field) => {
+    const bytes = buildCpioOdc([
+      { name: "first.txt", mode: 0o100644, data: Buffer.from("first") },
+      { name: "second.txt", mode: 0o100644 },
+    ]);
+    const secondHeader = CPIO_ODC_HEADER_BYTES + "first.txt\0".length + 5;
+    const index = secondHeader + offset;
+    bytes[index] = bytes.readUInt8(index) | 0x80;
+    const parsed = parseCpioOdcPrefix(bytes);
+    expect(parsed.members.map((member) => member.name)).toEqual(["first.txt"]);
+    expect(parsed.failure?.failure).toMatchObject({ kind: "malformed", field });
+  },
+);
 
 it("refuses cpio files with malformed hard-link identity fields", () => {
   const archive = buildCpioOdc([
@@ -361,22 +533,48 @@ it("retains known files and reports ambiguous reused-inode aliases as unavailabl
       ],
     }),
   );
+  expect(coverage).toEqual(unknownCoverage());
+  for (const path of ["._ordinary", "base", "._alias"]) {
+    const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+    expect(entry.declaredSize).toBeNull();
+    await expect(reader.open(entry)).rejects.toBeInstanceOf(
+      ArtifactEntryContentUnavailable,
+    );
+  }
+  for (const [path, body] of [
+    ["ordinary", Buffer.from("A")],
+    ["alias", Buffer.from("C")],
+    ["._base", metadata],
+  ] as const) {
+    const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+    expect(await buffer(await reader.open(entry))).toEqual(body);
+  }
+});
+
+it("drops empty and dot folders inside cpio member names and their sidecars", async () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const { reader, entries } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Payload",
+          bytes: gzipCpio([
+            { ...linked, name: "./usr//bin/./tool", data: Buffer.from("T") },
+            { ...linked, name: "./usr/bin/alias" },
+            {
+              ...linked,
+              name: "./usr/bin/._tool",
+              data: appleDoubleResourceFork(),
+            },
+          ]),
+        },
+      ],
+    }),
+  );
   try {
-    expect(coverage).toEqual(unknownCoverage());
-    for (const path of ["._ordinary", "base", "._alias"]) {
+    for (const path of ["usr/bin/tool", "usr/bin/alias"]) {
       const entry = entries.find((item) => item.path === `Payload/${path}`)!;
-      expect(entry.declaredSize).toBeNull();
-      await expect(reader.open(entry)).rejects.toBeInstanceOf(
-        ArtifactEntryContentUnavailable,
-      );
-    }
-    for (const [path, body] of [
-      ["ordinary", Buffer.from("A")],
-      ["alias", Buffer.from("C")],
-      ["._base", metadata],
-    ] as const) {
-      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
-      expect(await buffer(await reader.open(entry))).toEqual(body);
+      expect((await buffer(await reader.open(entry))).toString()).toBe("T");
     }
   } finally {
     await reader.close();
@@ -386,7 +584,6 @@ it("retains known files and reports ambiguous reused-inode aliases as unavailabl
 it("withholds ambiguous contents for duplicate and orphan AppleDouble records", () => {
   const link = { mode: 0o100644, inode: 12, links: 2 };
   const meta = Buffer.from("0005160700020000" + "00".repeat(18), "hex");
-  // Duplicate sidecar paths cannot identify which occurrence belongs to a data file.
   const duplicate = parseCpioOdcPrefix(
     buildCpioOdc([
       { ...link, name: "a" },
@@ -444,189 +641,200 @@ it("reports an Apple bundle's release version separately from its build version"
       ],
     }),
   );
-  try {
-    const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
-    expect(metadata.packages[0]?.bundles).toEqual([
-      {
-        id: "org.example.app",
-        path: "./App.app",
-        cf_bundle_identifier: null,
-        cf_bundle_version: "7",
-        cf_bundle_short_version: "1.2.3",
-      },
-      {
-        id: "org.example.helper",
-        path: "./Helper.app",
-        cf_bundle_identifier: null,
-        cf_bundle_version: "14",
-      },
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+  expect(metadata.packages[0]?.bundles).toEqual([
+    {
+      id: "org.example.app",
+      path: "./App.app",
+      cf_bundle_identifier: null,
+      cf_bundle_version: "7",
+      cf_bundle_short_version: "1.2.3",
+    },
+    {
+      id: "org.example.helper",
+      path: "./Helper.app",
+      cf_bundle_identifier: null,
+      cf_bundle_version: "14",
+    },
+  ]);
 });
 
 it("inventories a product archive's Distribution, scripts and payload", async () => {
   const { reader, entries, coverage } = await entriesOf(buildProductArchive());
-  try {
-    expect(reader.formatMetadata()).toMatchObject({
-      kind: "macos-pkg",
-      archive_kind: "product",
-      xar: { magic: "xar!", version: 1, checksum_algorithm: "sha1" },
-      signature: { present: false, verification: "not_verified" },
-      distribution: {
-        title: "REA Fixture",
-        pkg_refs: [
-          expect.objectContaining({
-            id: "com.rea.fixture.component",
-            version: "1.0.0",
-            install_kbytes: 1,
-          }),
-        ],
-        choices: ["default", "component"],
-        allowed_os_versions: [{ min: "13.0", max: null }],
-        installation_check_script_bytes: expect.any(Number),
-        volume_check_script_bytes: expect.any(Number),
-      },
-      packages: [
+  expect(reader.formatMetadata()).toMatchObject({
+    kind: "macos-pkg",
+    archive_kind: "product",
+    xar: { magic: "xar!", version: 1, checksum_algorithm: "sha1" },
+    signature: { present: false, verification: "not_verified" },
+    distribution: {
+      title: "REA Fixture",
+      pkg_refs: [
         expect.objectContaining({
-          identifier: "com.rea.fixture.component",
+          id: "com.rea.fixture.component",
           version: "1.0.0",
-          install_location: "/",
-          auth: "root",
-          preinstall: "./preinstall",
-          postinstall: "./postinstall",
+          install_kbytes: 1,
         }),
       ],
-      scripts: {
-        present: true,
-        compression: "gzip-cpio-odc",
-        preinstall: true,
-        postinstall: true,
-      },
-      payload: { present: true, compression: "gzip-cpio-odc" },
-      bom: { present: true, path: "Component.pkg/Bom" },
+      choices: ["default", "component"],
+      allowed_os_versions: [{ min: "13.0", max: null }],
+      installation_check_script_bytes: expect.any(Number),
+      volume_check_script_bytes: expect.any(Number),
+    },
+    packages: [
+      expect.objectContaining({
+        identifier: "com.rea.fixture.component",
+        version: "1.0.0",
+        install_location: "/",
+        auth: "root",
+        preinstall: "./preinstall",
+        postinstall: "./postinstall",
+      }),
+    ],
+    scripts: {
+      present: true,
+      compression: "gzip-cpio-odc",
+      preinstall: true,
+      postinstall: true,
+    },
+    payload: { present: true, compression: "gzip-cpio-odc" },
+    bom: { present: true, path: "Component.pkg/Bom" },
+  });
+  expect(coverage).toEqual([expect.objectContaining({ status: "complete" })]);
+  const paths = entries.map((entry) => entry.path);
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      "Distribution",
+      "Component.pkg/PackageInfo",
+      "Component.pkg/Bom",
+      "Component.pkg/Scripts/preinstall",
+      "Component.pkg/Scripts/postinstall",
+      "Component.pkg/Payload/usr/local/rea/hello.txt",
+      "Component.pkg/Payload/usr/local/rea/link",
+    ]),
+  );
+  const hello = entries.find(
+    (entry) => entry.path === "Component.pkg/Payload/usr/local/rea/hello.txt",
+  );
+  expect(hello?.formatMetadata).toMatchObject({
+    kind: "macos-pkg-entry",
+    role: "payload-member",
+    uid: 0,
+    gid: 0,
+  });
+  const link = entries.find(
+    (entry) => entry.path === "Component.pkg/Payload/usr/local/rea/link",
+  );
+  expect(link).toMatchObject({
+    kind: "symlink",
+    formatMetadata: expect.objectContaining({ symlink_target: "hello.txt" }),
+  });
+  expect((await buffer(await reader.open(hello!))).toString("utf8")).toBe(
+    "hello from payload\n",
+  );
+  for (const role of ["Scripts", "Payload"]) {
+    const stored = entries.find(
+      (entry) => entry.sourcePath === `Component.pkg/${role}`,
+    );
+    expect(stored).toMatchObject({
+      path: `Component.pkg/${role}.cpio.gz`,
+      kind: "file",
+      byteOffset: expect.any(Number),
+      formatMetadata: expect.objectContaining({
+        role: "xar-file",
+        archived_checksum: expect.anything(),
+        extracted_checksum: expect.anything(),
+      }),
     });
-    expect(coverage).toEqual([expect.objectContaining({ status: "complete" })]);
-    const paths = entries.map((entry) => entry.path);
-    expect(paths).toEqual(
-      expect.arrayContaining([
-        "Distribution",
-        "Component.pkg/PackageInfo",
-        "Component.pkg/Bom",
-        "Component.pkg/Scripts/preinstall",
-        "Component.pkg/Scripts/postinstall",
-        "Component.pkg/Payload/usr/local/rea/hello.txt",
-        "Component.pkg/Payload/usr/local/rea/link",
-      ]),
-    );
-    const hello = entries.find(
-      (entry) => entry.path === "Component.pkg/Payload/usr/local/rea/hello.txt",
-    );
-    expect(hello?.formatMetadata).toMatchObject({
-      kind: "macos-pkg-entry",
-      role: "payload-member",
-      uid: 0,
-      gid: 0,
-    });
-    const link = entries.find(
-      (entry) => entry.path === "Component.pkg/Payload/usr/local/rea/link",
-    );
-    expect(link).toMatchObject({
-      kind: "symlink",
-      formatMetadata: expect.objectContaining({ symlink_target: "hello.txt" }),
-    });
-    expect((await buffer(await reader.open(hello!))).toString("utf8")).toBe(
-      "hello from payload\n",
-    );
-    for (const role of ["Scripts", "Payload"]) {
-      const stored = entries.find(
-        (entry) => entry.sourcePath === `Component.pkg/${role}`,
-      );
-      expect(stored).toMatchObject({
-        path: `Component.pkg/${role}.cpio.gz`,
-        kind: "file",
-        byteOffset: expect.any(Number),
-        formatMetadata: expect.objectContaining({
-          role: "xar-file",
-          archived_checksum: expect.anything(),
-          extracted_checksum: expect.anything(),
-        }),
-      });
-      const bytes = await buffer(await reader.open(stored!));
-      expect(bytes.subarray(0, 2).equals(Buffer.from([0x1f, 0x8b]))).toBe(true);
-    }
-  } finally {
-    await reader.close();
+    const bytes = await buffer(await reader.open(stored!));
+    expect(bytes.subarray(0, 2).equals(Buffer.from([0x1f, 0x8b]))).toBe(true);
   }
+});
+
+it("charges listed scripts and nested bundles to the package-wide record allowance", async () => {
+  const scripts = `<postinstall file="./a"/>`.repeat(2_000);
+  const nested = `<bundle path="./b"/>`.repeat(2_000);
+  const path = await createTestTempFile(
+    "rea-macos-pkg-records-",
+    "records.pkg",
+    buildXar({
+      files: [
+        { path: "A.pkg", type: "directory" },
+        {
+          path: "A.pkg/PackageInfo",
+          bytes: Buffer.from(
+            `<pkg-info identifier="a"><bundle path="./a">${nested}</bundle><scripts>${scripts}</scripts></pkg-info>`,
+          ),
+        },
+        { path: "B.pkg", type: "directory" },
+        {
+          path: "B.pkg/PackageInfo",
+          bytes: Buffer.from(
+            `<pkg-info identifier="b">${"<bundle/>".repeat(MACOS_PKG_MAX_METADATA_RECORDS - 4_002)}</pkg-info>`,
+          ),
+        },
+      ],
+    }),
+  );
+  const reader = closedAfterTest(new MacosPkgArtifactReader(path));
+  await collectEntries(reader);
+  const metadata = reader.formatMetadata();
+  expect(metadata?.packages.map(({ identifier }) => identifier)).toEqual(["a"]);
+  expect(metadata?.refusals).toMatchObject([
+    { code: "oversize", path: "B.pkg/PackageInfo" },
+  ]);
 });
 
 it("inventories a component-only package", async () => {
   const { reader, entries } = await entriesOf(buildComponentPackage());
-  try {
-    expect(reader.formatMetadata()).toMatchObject({
-      archive_kind: "component",
-      distribution: null,
-      packages: [
-        expect.objectContaining({ identifier: "com.rea.fixture.component" }),
-      ],
-    });
-    expect(entries.map((entry) => entry.path)).toEqual(
-      expect.arrayContaining([
-        "PackageInfo",
-        "Payload/usr/local/rea/hello.txt",
-      ]),
-    );
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()).toMatchObject({
+    archive_kind: "component",
+    distribution: null,
+    packages: [
+      expect.objectContaining({ identifier: "com.rea.fixture.component" }),
+    ],
+  });
+  expect(entries.map((entry) => entry.path)).toEqual(
+    expect.arrayContaining(["PackageInfo", "Payload/usr/local/rea/hello.txt"]),
+  );
 });
 
 it("reports a signed TOC without claiming the signature is valid", async () => {
   const { reader } = await entriesOf(buildSignedProductArchive());
-  try {
-    expect(reader.formatMetadata()?.signature).toMatchObject({
-      present: true,
-      toc_signature: true,
-      algorithm: "RSA",
-      certificate_count: 1,
-      certificates: [
-        { subject_cn: "REA Test Packager", issuer_cn: "REA Test Packager" },
-      ],
-      verification: "not_verified",
-    });
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.signature).toMatchObject({
+    present: true,
+    toc_signature: true,
+    algorithm: "RSA",
+    certificate_count: 1,
+    certificates: [
+      { subject_cn: "REA Test Packager", issuer_cn: "REA Test Packager" },
+    ],
+    verification: "not_verified",
+  });
 });
 
 it("refuses pbzx payload expansion while keeping PackageInfo and Scripts", async () => {
   const { reader, entries, coverage } = await entriesOf(
     buildPbzxPayloadPackage(),
   );
-  try {
-    expect(coverage).toEqual(unknownCoverage());
-    const metadata = reader.formatMetadata();
-    expect(metadata?.payload).toMatchObject({
-      present: true,
-      compression: "pbzx",
-      members: [],
-    });
-    expect(metadata?.refusals).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: "unsupported-compression" }),
-      ]),
-    );
-    expect(metadata?.scripts.preinstall).toBe(true);
-    expect(entries.map((entry) => entry.path)).toEqual(
-      expect.arrayContaining(["PackageInfo", "Scripts/preinstall", "Payload"]),
-    );
-    expect(entries.map((entry) => entry.path)).not.toContain(
-      "Payload/usr/local/rea/hello.txt",
-    );
-  } finally {
-    await reader.close();
-  }
+  expect(coverage).toEqual(unknownCoverage());
+  const metadata = reader.formatMetadata();
+  expect(metadata?.payload).toMatchObject({
+    present: true,
+    compression: "pbzx",
+    members: [],
+  });
+  expect(metadata?.refusals).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "unsupported-compression" }),
+    ]),
+  );
+  expect(metadata?.scripts.preinstall).toBe(true);
+  expect(entries.map((entry) => entry.path)).toEqual(
+    expect.arrayContaining(["PackageInfo", "Scripts/preinstall", "Payload"]),
+  );
+  expect(entries.map((entry) => entry.path)).not.toContain(
+    "Payload/usr/local/rea/hello.txt",
+  );
 });
 
 it("keeps a truncated xar header as a typed refusal", async () => {
@@ -634,27 +842,19 @@ it("keeps a truncated xar header as a typed refusal", async () => {
     truncatedPkgHeader(),
     "truncated.pkg",
   );
-  try {
-    expect(entries).toEqual([]);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({ code: "truncated-header" }),
-    ]);
-    expect(coverage).toEqual(unknownCoverage());
-  } finally {
-    await reader.close();
-  }
+  expect(entries).toEqual([]);
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({ code: "truncated-header" }),
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
 });
 
 it("keeps the header when the TOC length extends past EOF", async () => {
   const { reader } = await entriesOf(buildTocPastEofPackage(), "past-eof.pkg");
-  try {
-    expect(reader.formatMetadata()).toMatchObject({
-      xar: { header_size: 28, toc_compressed_length: 1024 },
-      refusals: [expect.objectContaining({ code: "toc-past-eof" })],
-    });
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()).toMatchObject({
+    xar: { header_size: 28, toc_compressed_length: 1024 },
+    refusals: [expect.objectContaining({ code: "toc-past-eof" })],
+  });
 });
 
 it("keeps the header when TOC inflate fails", async () => {
@@ -662,13 +862,9 @@ it("keeps the header when TOC inflate fails", async () => {
     buildBadInflatePackage(),
     "bad-inflate.pkg",
   );
-  try {
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({ code: "toc-inflate" }),
-    ]);
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({ code: "toc-inflate" }),
+  ]);
 });
 
 it("keeps other members when a heap range is out of bounds", async () => {
@@ -676,19 +872,13 @@ it("keeps other members when a heap range is out of bounds", async () => {
     buildHeapOutOfBoundsPackage(),
     "heap-oob.pkg",
   );
-  try {
-    expect(coverage).toEqual(unknownCoverage());
-    expect(reader.formatMetadata()?.refusals).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: "heap-out-of-bounds" }),
-      ]),
-    );
-    expect(
-      entries.find((entry) => entry.path === "PackageInfo"),
-    ).toBeUndefined();
-  } finally {
-    await reader.close();
-  }
+  expect(coverage).toEqual(unknownCoverage());
+  expect(reader.formatMetadata()?.refusals).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "heap-out-of-bounds" }),
+    ]),
+  );
+  expect(entries.find((entry) => entry.path === "PackageInfo")).toBeUndefined();
 });
 
 it("keeps PackageInfo when Payload cpio headers are garbage", async () => {
@@ -696,24 +886,19 @@ it("keeps PackageInfo when Payload cpio headers are garbage", async () => {
     buildBadCpioPackage(),
     "bad-cpio.pkg",
   );
-  try {
-    expect(coverage).toEqual(unknownCoverage());
-    expect(reader.formatMetadata()?.refusals).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: "cpio-malformed" }),
-      ]),
-    );
-    expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
-  } finally {
-    await reader.close();
-  }
+  expect(coverage).toEqual(unknownCoverage());
+  expect(reader.formatMetadata()?.refusals).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "cpio-malformed" }),
+    ]),
+  );
+  expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
 });
 
 it("keeps members read before a damaged cpio tail next to the refusal", async () => {
   const complete = buildCpioOdc([
     { name: "preinstall", mode: 0o100755, data: Buffer.from("#!/bin/sh\n") },
   ]);
-  // Drop the TRAILER!!! record so the archive ends after a complete member.
   const trailerless = complete.subarray(0, complete.indexOf("070707", 1));
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
@@ -724,35 +909,28 @@ it("keeps members read before a damaged cpio tail next to the refusal", async ()
     }),
     "damaged-tail.pkg",
   );
-  try {
-    const metadata = reader.formatMetadata();
-    expect(metadata?.scripts).toMatchObject({
-      present: true,
-      compression: "gzip-cpio-odc",
-      preinstall: true,
-      members: [expect.objectContaining({ name: "preinstall" })],
-    });
-    expect(metadata?.refusals).toEqual([
-      expect.objectContaining({
-        path: "Scripts",
-        message: expect.stringContaining("header is truncated"),
-      }),
-    ]);
-    expect(entries.map((entry) => entry.path)).toContain("Scripts/preinstall");
-    expect(coverage).toEqual(unknownCoverage());
-  } finally {
-    await reader.close();
-  }
+  const metadata = reader.formatMetadata();
+  expect(metadata?.scripts).toMatchObject({
+    present: true,
+    compression: "gzip-cpio-odc",
+    preinstall: true,
+    members: [expect.objectContaining({ name: "preinstall" })],
+  });
+  expect(metadata?.refusals).toEqual([
+    expect.objectContaining({
+      path: "Scripts",
+      message: expect.stringContaining("header is truncated"),
+    }),
+  ]);
+  expect(entries.map((entry) => entry.path)).toContain("Scripts/preinstall");
+  expect(coverage).toEqual(unknownCoverage());
 });
 
 it("rejects a cpio trailer that declares a member body", () => {
   const archive = buildCpioOdc([]);
   archive.write("00000000001", 65, "ascii");
-  expect(parseCpioOdc(archive)).toMatchObject({
-    ok: false,
-    error: {
-      message: expect.stringContaining("trailer declares a non-zero size"),
-    },
+  expect(parseCpioOdcPrefix(archive).failure).toMatchObject({
+    message: expect.stringContaining("trailer declares a non-zero size"),
   });
 });
 
@@ -781,21 +959,128 @@ it.each([
       }),
       "cpio-tail.pkg",
     );
+    expect(entries.map((entry) => entry.path)).toEqual(
+      expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+    );
+    expect(entries.some((entry) => entry.path === "Scripts/postinstall")).toBe(
+      false,
+    );
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        path: "Scripts",
+        code: "cpio-malformed",
+        message: expect.stringContaining(
+          `non-zero data at offset ${String(archive.length + padding.length)}`,
+        ),
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
+  },
+);
+
+it.each([
+  { gap: "zero padding", padding: Buffer.alloc(512) },
+  { gap: "no padding", padding: Buffer.alloc(0) },
+])(
+  "keeps package members and reports bytes after a gzip stream with $gap",
+  async ({ padding }) => {
+    const archive = gzipSync(
+      buildCpioOdc([
+        { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+      ]),
+    );
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: Buffer.concat([archive, padding]) },
+          {
+            path: "Scripts",
+            bytes: Buffer.concat([archive, padding, Buffer.from("tail")]),
+          },
+        ],
+      }),
+      "gzip-tail.pkg",
+    );
     try {
       expect(entries.map((entry) => entry.path)).toEqual(
         expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
       );
-      expect(
-        entries.some((entry) => entry.path === "Scripts/postinstall"),
-      ).toBe(false);
       expect(reader.formatMetadata()?.refusals).toEqual([
-        expect.objectContaining({
+        {
+          code: "gzip-inflate",
           path: "Scripts",
-          code: "cpio-malformed",
-          message: expect.stringContaining(
-            `non-zero data at offset ${String(archive.length + padding.length)}`,
-          ),
-        }),
+          message: `gzip payload has non-zero data at offset ${String(archive.length + padding.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reads a Payload split across concatenated gzip members", () => {
+  const archive = buildCpioOdc([
+    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+  ]);
+  const split = Buffer.concat([
+    gzipSync(archive.subarray(0, 90)),
+    gzipSync(archive.subarray(90)),
+  ]);
+  const parsed = inventoryCompressedArchive(split);
+  expect(parsed.ok && parsed.value).toMatchObject({
+    members: [{ name: "preinstall" }],
+    decodedBytes: archive.length,
+  });
+});
+
+it("names an empty gzip cpio archive by its contents", async () => {
+  const { reader, coverage, entries } = await entriesOf(
+    buildXar({
+      files: [{ path: "Scripts", bytes: gzipSync(buildCpioOdc([])) }],
+    }),
+    "gzip-empty.pkg",
+  );
+  try {
+    expect(entries.map((entry) => entry.path)).toEqual(["Scripts.cpio.gz"]);
+    expect(reader.formatMetadata()?.refusals).toEqual([]);
+    expect(coverage).toMatchObject([{ status: "complete" }]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each([
+  {
+    cut: "after a member",
+    at: (archive: Buffer) => archive.indexOf("070707", 1),
+    paths: ["Scripts.cpio.gz", "Scripts/preinstall"],
+  },
+  { cut: "inside the first member", at: () => 40, paths: ["Scripts"] },
+])(
+  "reports a damaged second gzip member with the cpio cut $cut",
+  async ({ at, paths }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const first = gzipSync(archive.subarray(0, at(archive)));
+    const second = gzipSync(archive.subarray(at(archive)));
+    second[1] = 0x8a;
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [{ path: "Scripts", bytes: Buffer.concat([first, second]) }],
+      }),
+      "gzip-second-member.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(paths);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({ code: "cpio-malformed", path: "Scripts" }),
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(first.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
       ]);
       expect(coverage).toEqual(unknownCoverage());
     } finally {
@@ -833,23 +1118,19 @@ it.each([
       }),
       "cpio-trailer-name.pkg",
     );
-    try {
-      expect(entries.map((entry) => entry.path)).toEqual(
-        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
-      );
-      expect(reader.formatMetadata()?.refusals).toEqual([
-        expect.objectContaining({
-          path: "Scripts",
-          code: "cpio-malformed",
-          message: expect.stringContaining(
-            "trailer name is not exactly NUL-terminated",
-          ),
-        }),
-      ]);
-      expect(coverage).toEqual(unknownCoverage());
-    } finally {
-      await reader.close();
-    }
+    expect(entries.map((entry) => entry.path)).toEqual(
+      expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+    );
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        path: "Scripts",
+        code: "cpio-malformed",
+        message: expect.stringContaining(
+          "trailer name is not exactly NUL-terminated",
+        ),
+      }),
+    ]);
+    expect(coverage).toEqual(unknownCoverage());
   },
 );
 
@@ -866,37 +1147,29 @@ it("records a cpio name refusal even when it matches the remaining budget", asyn
     "zero-namesize.pkg",
     4096,
   );
-  try {
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({
-        code: "oversize",
-        message: expect.stringContaining("namesize 0"),
-      }),
-    ]);
-    expect(coverage).toEqual(
-      unknownCoverage(
-        expect.not.arrayContaining([
-          expect.stringContaining("Did not expand Scripts/Payload"),
-        ]),
-      ),
-    );
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "oversize",
+      message: expect.stringContaining("namesize 0"),
+    }),
+  ]);
+  expect(coverage).toEqual(
+    unknownCoverage(
+      expect.not.arrayContaining([
+        expect.stringContaining("Did not expand Scripts/Payload"),
+      ]),
+    ),
+  );
 });
 
 it("refuses an oversize TOC file count as a capacity limit", async () => {
   const path = await writePkg("oversize.pkg", buildOversizeTocPackage());
-  const reader = new MacosPkgArtifactReader(path);
-  try {
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        /* Exhaust the iterator. */
-      }
-    }).rejects.toMatchObject({ reason: "limit", boundary: "capacity" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new MacosPkgArtifactReader(path));
+  await expect(async () => {
+    for await (const _entry of reader.entries()) {
+      /* Exhaust the iterator. */
+    }
+  }).rejects.toMatchObject({ reason: "limit", boundary: "capacity" });
 });
 
 it("refuses an oversize declared gzip member without inflating it", async () => {
@@ -905,19 +1178,15 @@ it("refuses an oversize declared gzip member without inflating it", async () => 
     buildOversizeDeclaredGzipPackage(),
     "oversize-gzip.pkg",
   );
-  try {
-    expect(reader.formatMetadata()?.packages).toEqual([]);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({
-        code: "oversize",
-        path: "PackageInfo",
-      }),
-    ]);
-    expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
-    expect(inflateXarMemberBytes).not.toHaveBeenCalled();
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.packages).toEqual([]);
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "oversize",
+      path: "PackageInfo",
+    }),
+  ]);
+  expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
+  expect(inflateXarMemberBytes).not.toHaveBeenCalled();
 });
 
 it("refuses an oversize archived gzip range without reading or inflating it", async () => {
@@ -926,15 +1195,11 @@ it("refuses an oversize archived gzip range without reading or inflating it", as
     buildOversizeArchivedGzipPackage(),
     "oversize-archived-gzip.pkg",
   );
-  try {
-    expect(reader.formatMetadata()?.packages).toEqual([]);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({ code: "oversize", path: "PackageInfo" }),
-    ]);
-    expect(inflateXarMemberBytes).not.toHaveBeenCalled();
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.packages).toEqual([]);
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({ code: "oversize", path: "PackageInfo" }),
+  ]);
+  expect(inflateXarMemberBytes).not.toHaveBeenCalled();
 });
 
 it("refuses an unsupported member encoding without reading its archived range", async () => {
@@ -943,20 +1208,16 @@ it("refuses an unsupported member encoding without reading its archived range", 
     buildOversizeArchivedUnsupportedPackage(),
     "oversize-archived-bzip2.pkg",
   );
-  try {
-    expect(reader.formatMetadata()?.packages).toEqual([]);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({ path: "PackageInfo" }),
-    ]);
-    expect(inflateXarMemberBytes).toHaveBeenCalledWith(
-      Buffer.alloc(0),
-      "application/x-bzip2",
-      expect.any(Number),
-      "PackageInfo",
-    );
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.packages).toEqual([]);
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({ path: "PackageInfo" }),
+  ]);
+  expect(inflateXarMemberBytes).toHaveBeenCalledWith(
+    Buffer.alloc(0),
+    "application/x-bzip2",
+    expect.any(Number),
+    "PackageInfo",
+  );
 });
 
 it("refuses a gzip member whose decoded size disagrees with the TOC", async () => {
@@ -964,21 +1225,17 @@ it("refuses a gzip member whose decoded size disagrees with the TOC", async () =
     buildExtractedSizeMismatchGzipPackage(),
     "size-mismatch.pkg",
   );
-  try {
-    expect(reader.formatMetadata()?.packages).toEqual([]);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({
-        code: "extracted-size-mismatch",
-        path: "PackageInfo",
-      }),
-    ]);
-    expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
-    await expect(
-      reader.open(entries.find((entry) => entry.path === "PackageInfo")!),
-    ).rejects.toMatchObject({ reason: "unavailable" });
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.packages).toEqual([]);
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "extracted-size-mismatch",
+      path: "PackageInfo",
+    }),
+  ]);
+  expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
+  await expect(
+    reader.open(entries.find((entry) => entry.path === "PackageInfo")!),
+  ).rejects.toMatchObject({ reason: "unavailable" });
 });
 
 it("keeps a size-mismatched member unavailable through shared inspection", async () => {
@@ -1001,7 +1258,8 @@ it("keeps a size-mismatched member unavailable through shared inspection", async
 });
 
 it("stops a streamed XAR inflate before it emits past its allowance", async () => {
-  const inflate = createBoundedXarInflate(16, "PackageInfo");
+  const compressed = deflateSync(Buffer.alloc(1024 * 1024));
+  const inflate = createBoundedXarInflate(16, "PackageInfo", compressed.length);
   let received = 0;
   inflate.on("data", (chunk: Buffer) => {
     received += chunk.length;
@@ -1010,26 +1268,33 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     inflate.on("end", resolve);
     inflate.on("error", reject);
   });
-  Readable.from([deflateSync(Buffer.alloc(1024 * 1024))]).pipe(inflate);
-  await expect(done).rejects.toMatchObject({ reason: "limit" });
+  Readable.from([compressed]).pipe(inflate);
+  await expect(done).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 16,
+      lower_bound: expect.any(Number),
+    },
+  });
+  await expect(done).rejects.not.toHaveProperty("readerLimit.required_value");
   expect(received).toBeLessThanOrEqual(16);
 });
 
 it("refuses open() of an oversize gzip member without inflating", async () => {
   vi.mocked(createBoundedXarInflate).mockClear();
   const path = await writePkg("open-oversize.pkg", buildGzipPackageInfo());
-  const reader = new MacosPkgArtifactReader(path, undefined, 16);
-  try {
-    const listed = await collectEntries(reader);
-    const pkgInfo = listed.find((entry) => entry.path === "PackageInfo");
-    expect(pkgInfo).toBeDefined();
-    await expect(reader.open(pkgInfo!)).rejects.toBeInstanceOf(
-      ArtifactEntryContentUnavailable,
-    );
-    expect(createBoundedXarInflate).not.toHaveBeenCalled();
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new MacosPkgArtifactReader(path, undefined, 16),
+  );
+  const listed = await collectEntries(reader);
+  const pkgInfo = listed.find((entry) => entry.path === "PackageInfo");
+  expect(pkgInfo).toBeDefined();
+  await expect(reader.open(pkgInfo!)).rejects.toBeInstanceOf(
+    ArtifactEntryContentUnavailable,
+  );
+  expect(createBoundedXarInflate).not.toHaveBeenCalled();
 });
 
 it.each(["scripts", "payload"] as const)(
@@ -1047,16 +1312,12 @@ it.each(["scripts", "payload"] as const)(
       bytes,
     }));
     const { reader } = await entriesOf(buildXar({ files }));
-    try {
-      const archive = reader.formatMetadata()?.[role];
-      expect(archive?.compression).toBe("gzip-cpio-odc");
-      const names = archive?.members.map(({ name }) => name);
-      expect(names).toEqual(["preinstall", "postinstall"]);
-      if (role === "scripts")
-        expect(archive).toMatchObject({ preinstall: true, postinstall: true });
-    } finally {
-      await reader.close();
-    }
+    const archive = reader.formatMetadata()?.[role];
+    expect(archive?.compression).toBe("gzip-cpio-odc");
+    const names = archive?.members.map(({ name }) => name);
+    expect(names).toEqual(["preinstall", "postinstall"]);
+    if (role === "scripts")
+      expect(archive).toMatchObject({ preinstall: true, postinstall: true });
   },
 );
 
@@ -1065,42 +1326,38 @@ it("expands Scripts and Payload for every product-archive component", async () =
     buildMultiComponentProductArchive(),
     "multi.pkg",
   );
-  try {
-    expect(reader.formatMetadata()).toMatchObject({
-      archive_kind: "product",
-      distribution: { title: "REA Multi" },
-      packages: [
-        expect.objectContaining({ identifier: "com.rea.fixture.a" }),
-        expect.objectContaining({ identifier: "com.rea.fixture.b" }),
-      ],
-      scripts: { present: true, preinstall: true, postinstall: true },
-      payload: { present: true, compression: "gzip-cpio-odc" },
-    });
-    expect(coverage).toEqual([expect.objectContaining({ status: "complete" })]);
-    const paths = entries.map((entry) => entry.path);
-    expect(paths).toEqual(
-      expect.arrayContaining([
-        "A.pkg/Scripts/preinstall",
-        "A.pkg/Payload/usr/local/rea/hello.txt",
-        "B.pkg/Scripts/preinstall",
-        "B.pkg/Payload/usr/local/rea/hello.txt",
-      ]),
-    );
-    const helloA = entries.find(
-      (entry) => entry.path === "A.pkg/Payload/usr/local/rea/hello.txt",
-    );
-    const helloB = entries.find(
-      (entry) => entry.path === "B.pkg/Payload/usr/local/rea/hello.txt",
-    );
-    expect((await buffer(await reader.open(helloA!))).toString("utf8")).toBe(
-      "hello from A\n",
-    );
-    expect((await buffer(await reader.open(helloB!))).toString("utf8")).toBe(
-      "hello from B\n",
-    );
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()).toMatchObject({
+    archive_kind: "product",
+    distribution: { title: "REA Multi" },
+    packages: [
+      expect.objectContaining({ identifier: "com.rea.fixture.a" }),
+      expect.objectContaining({ identifier: "com.rea.fixture.b" }),
+    ],
+    scripts: { present: true, preinstall: true, postinstall: true },
+    payload: { present: true, compression: "gzip-cpio-odc" },
+  });
+  expect(coverage).toEqual([expect.objectContaining({ status: "complete" })]);
+  const paths = entries.map((entry) => entry.path);
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      "A.pkg/Scripts/preinstall",
+      "A.pkg/Payload/usr/local/rea/hello.txt",
+      "B.pkg/Scripts/preinstall",
+      "B.pkg/Payload/usr/local/rea/hello.txt",
+    ]),
+  );
+  const helloA = entries.find(
+    (entry) => entry.path === "A.pkg/Payload/usr/local/rea/hello.txt",
+  );
+  const helloB = entries.find(
+    (entry) => entry.path === "B.pkg/Payload/usr/local/rea/hello.txt",
+  );
+  expect((await buffer(await reader.open(helloA!))).toString("utf8")).toBe(
+    "hello from A\n",
+  );
+  expect((await buffer(await reader.open(helloB!))).toString("utf8")).toBe(
+    "hello from B\n",
+  );
 });
 
 it("names skipped component archives when the expansion budget is exhausted", async () => {
@@ -1109,43 +1366,39 @@ it("names skipped component archives when the expansion budget is exhausted", as
     "multi-budget.pkg",
     1,
   );
-  try {
-    expect(coverage).toEqual(
-      unknownCoverage(
-        expect.arrayContaining([
-          expect.stringContaining("Did not expand Scripts/Payload for"),
-        ]),
-      ),
-    );
-    expect(coverage[0]).toMatchObject({
-      limitations: expect.arrayContaining([
-        expect.stringMatching(/A\.pkg\/Scripts.*B\.pkg\/Payload/s),
-      ]),
-    });
-    const paths = entries.map((entry) => entry.path);
-    expect(paths).toEqual(
+  expect(coverage).toEqual(
+    unknownCoverage(
       expect.arrayContaining([
-        "A.pkg/Scripts",
-        "A.pkg/Payload",
-        "B.pkg/Scripts",
-        "B.pkg/Payload",
+        expect.stringContaining("Did not expand Scripts/Payload for"),
       ]),
-    );
-    expect(paths).not.toContain("A.pkg/Payload/usr/local/rea/hello.txt");
-    expect(paths).not.toContain("B.pkg/Payload/usr/local/rea/hello.txt");
-    expect(reader.formatMetadata()?.scripts).toMatchObject({
-      present: true,
-      compression: "unread",
-      members: [],
-    });
-    expect(reader.formatMetadata()?.payload).toMatchObject({
-      present: true,
-      compression: "unread",
-      members: [],
-    });
-  } finally {
-    await reader.close();
-  }
+    ),
+  );
+  expect(coverage[0]).toMatchObject({
+    limitations: expect.arrayContaining([
+      expect.stringMatching(/A\.pkg\/Scripts.*B\.pkg\/Payload/s),
+    ]),
+  });
+  const paths = entries.map((entry) => entry.path);
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      "A.pkg/Scripts",
+      "A.pkg/Payload",
+      "B.pkg/Scripts",
+      "B.pkg/Payload",
+    ]),
+  );
+  expect(paths).not.toContain("A.pkg/Payload/usr/local/rea/hello.txt");
+  expect(paths).not.toContain("B.pkg/Payload/usr/local/rea/hello.txt");
+  expect(reader.formatMetadata()?.scripts).toMatchObject({
+    present: true,
+    compression: "unread",
+    members: [],
+  });
+  expect(reader.formatMetadata()?.payload).toMatchObject({
+    present: true,
+    compression: "unread",
+    members: [],
+  });
 });
 
 it("admits zlib XAR members in TOC order within one expansion allowance", async () => {
@@ -1161,45 +1414,39 @@ it("admits zlib XAR members in TOC order within one expansion allowance", async 
     "zlib-resources.pkg",
     3 * mib,
   );
-  try {
-    const first = entries.find((entry) => entry.path === "first.bin")!;
-    const second = entries.find((entry) => entry.path === "second.bin")!;
-    expect((await buffer(await reader.open(first))).equals(bytes)).toBe(true);
-    await expect(reader.open(second)).rejects.toBeInstanceOf(
-      ArtifactEntryContentUnavailable,
-    );
-    expect(coverage).toEqual(
-      unknownCoverage([
-        expect.stringMatching(/second\.bin.*artifact_limits\.expanded_bytes/u),
-      ]),
-    );
-  } finally {
-    await reader.close();
-  }
+  const first = entries.find((entry) => entry.path === "first.bin")!;
+  const second = entries.find((entry) => entry.path === "second.bin")!;
+  expect((await buffer(await reader.open(first))).equals(bytes)).toBe(true);
+  await expect(reader.open(second)).rejects.toBeInstanceOf(
+    ArtifactEntryContentUnavailable,
+  );
+  expect(coverage).toEqual(
+    unknownCoverage([
+      ABSENT_STAPLE_LIMITATION,
+      expect.stringMatching(/second\.bin.*artifact_limits\.expanded_bytes/u),
+    ]),
+  );
 });
 
 it("charges decoded payload bytes against the shared expansion budget", async () => {
   const decoded = 256 * 1024;
-  const { reader, entries, coverage } = await entriesOf(
+  const { entries, coverage } = await entriesOf(
     buildExpandingPayloadsProductArchive(decoded),
     "expanding-payloads.pkg",
     decoded + decoded / 2,
   );
-  try {
-    const paths = entries.map((entry) => entry.path);
-    expect(paths).toContain("A.pkg/Payload/big.bin");
-    expect(paths).not.toContain("B.pkg/Payload/big.bin");
-    expect(paths).toContain("B.pkg/Payload");
-    expect(coverage).toEqual(
-      unknownCoverage([
-        expect.stringMatching(
-          /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
-        ),
-      ]),
-    );
-  } finally {
-    await reader.close();
-  }
+  const paths = entries.map((entry) => entry.path);
+  expect(paths).toContain("A.pkg/Payload/big.bin");
+  expect(paths).not.toContain("B.pkg/Payload/big.bin");
+  expect(paths).toContain("B.pkg/Payload");
+  expect(coverage).toEqual(
+    unknownCoverage([
+      ABSENT_STAPLE_LIMITATION,
+      expect.stringMatching(
+        /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
+      ),
+    ]),
+  );
 });
 
 it("charges cpio hard-link aliases against the expansion budget", async () => {
@@ -1221,7 +1468,6 @@ it("charges cpio hard-link aliases against the expansion budget", async () => {
       },
     ],
   });
-  // The decoded cpio fits in 192 KiB, but decoded plus alias bytes do not.
   const skipped = await entriesOf(pkg, "alias-budget.pkg", 192 * 1024);
   try {
     const paths = skipped.entries.map((entry) => entry.path);
@@ -1297,81 +1543,53 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
       },
     ],
   });
-  // A charges decoded plus alias bytes (~256 KiB), leaving too little of
-  // the 320 KiB budget for B's decoded payload (~128 KiB).
-  const { reader, entries, coverage } = await entriesOf(
+  const { entries, coverage } = await entriesOf(
     pkg,
     "alias-components.pkg",
     320 * 1024,
   );
-  try {
-    const paths = entries.map((entry) => entry.path);
-    expect(paths).toContain("A.pkg/Payload/alias.bin");
-    expect(paths).toContain("B.pkg/Payload");
-    expect(paths).not.toContain("B.pkg/Payload/big.bin");
-    expect(coverage).toEqual(
-      unknownCoverage(
-        expect.arrayContaining([
-          expect.stringMatching(
-            /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
-          ),
-        ]),
-      ),
-    );
-  } finally {
-    await reader.close();
-  }
-});
-
-it("classifies a product archive as pkg and inventories it through the shared scan", async () => {
-  const bytes = buildProductArchive();
-  const path = await writePkg("scan.pkg", bytes);
-  const inventory = await scanCanonicalArtifactInventory(path);
-  expect(inventory.manifest.root_format).toBe("pkg");
-  expect(inventory.coverage.status).toBe("complete");
-  expect(
-    inventory.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({ kind: "macos-pkg", archive_kind: "product" });
-  expect(
-    inventory.occurrences.some(
-      (row) =>
-        row.logical_path === "Component.pkg/Payload/usr/local/rea/hello.txt",
+  const paths = entries.map((entry) => entry.path);
+  expect(paths).toContain("A.pkg/Payload/alias.bin");
+  expect(paths).toContain("B.pkg/Payload");
+  expect(paths).not.toContain("B.pkg/Payload/big.bin");
+  expect(coverage).toEqual(
+    unknownCoverage(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
+        ),
+      ]),
     ),
-  ).toBe(true);
+  );
 });
 
 it("keeps FIFO and device payload members as non-materializable declarations", async () => {
   const { reader, entries } = await entriesOf(
     buildSpecialMemberPayloadPackage(),
   );
-  try {
-    const pipe = entries.find((entry) => entry.path === "Payload/pipe");
-    const device = entries.find((entry) => entry.path === "Payload/null");
-    expect(pipe).toMatchObject({
-      kind: "metadata",
-      executable: false,
-      limitations: [expect.stringContaining("FIFO")],
-      formatMetadata: expect.objectContaining({ mode: 0o010644 }),
-    });
-    expect(device).toMatchObject({
-      kind: "metadata",
-      limitations: [expect.stringContaining("character device")],
-    });
-    expect(
-      entries.find((entry) => entry.path === "Payload/plain"),
-    ).toMatchObject({ kind: "file" });
-    expect(reader.formatMetadata()?.payload.members).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "pipe", kind: "other" }),
-      ]),
-    );
-    await expect(reader.open(pipe!)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
-  } finally {
-    await reader.close();
-  }
+  const pipe = entries.find((entry) => entry.path === "Payload/pipe");
+  const device = entries.find((entry) => entry.path === "Payload/null");
+  expect(pipe).toMatchObject({
+    kind: "metadata",
+    executable: false,
+    limitations: [expect.stringContaining("FIFO")],
+    formatMetadata: expect.objectContaining({ mode: 0o010644 }),
+  });
+  expect(device).toMatchObject({
+    kind: "metadata",
+    limitations: [expect.stringContaining("character device")],
+  });
+  expect(entries.find((entry) => entry.path === "Payload/plain")).toMatchObject(
+    { kind: "file" },
+  );
+  expect(reader.formatMetadata()?.payload.members).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "pipe", kind: "other" }),
+    ]),
+  );
+  await expect(reader.open(pipe!)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
 });
 
 it("keeps every TOC record that shares a path as its own occurrence", async () => {
@@ -1405,7 +1623,7 @@ it("reads XAR TOC execute bits from owner, group and other permissions", async (
     "plain.txt": "0644",
     "malformed.txt": "rwxr-x---",
   };
-  const { reader, entries } = await entriesOf(
+  const { entries } = await entriesOf(
     buildXar({
       files: Object.entries(modes).map(([path, mode]) => ({
         path,
@@ -1414,21 +1632,17 @@ it("reads XAR TOC execute bits from owner, group and other permissions", async (
       })),
     }),
   );
-  try {
-    const executable = Object.fromEntries(
-      entries.map((entry) => [entry.path, entry.executable]),
-    );
-    expect(executable).toEqual({
-      "owner-group.sh": true,
-      "owner.sh": true,
-      "group.sh": true,
-      "other.sh": true,
-      "plain.txt": false,
-      "malformed.txt": false,
-    });
-  } finally {
-    await reader.close();
-  }
+  const executable = Object.fromEntries(
+    entries.map((entry) => [entry.path, entry.executable]),
+  );
+  expect(executable).toEqual({
+    "owner-group.sh": true,
+    "owner.sh": true,
+    "group.sh": true,
+    "other.sh": true,
+    "plain.txt": false,
+    "malformed.txt": false,
+  });
 });
 
 it("keeps an out-of-range XAR TOC mode unknown instead of failing inventory", async () => {
@@ -1470,32 +1684,274 @@ it("keeps directory and link-only symlink TOC records without heap bodies", asyn
       ],
     }),
   );
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  expect(byPath.get("Resources")).toMatchObject({
+    kind: "directory",
+    byteOffset: null,
+  });
+  const link = byPath.get("Resources/current");
+  expect(link).toMatchObject({
+    kind: "symlink",
+    declaredSize: "readme.txt".length,
+    formatMetadata: expect.objectContaining({
+      role: "xar-file",
+      symlink_target: "readme.txt",
+    }),
+  });
+  expect((await buffer(await reader.open(link!))).toString("utf8")).toBe(
+    "readme.txt",
+  );
+  const empty = byPath.get("Resources/empty.txt");
+  expect(empty).toMatchObject({ kind: "file", declaredSize: 0 });
+  expect((await buffer(await reader.open(empty!))).length).toBe(0);
+  await expect(reader.open(byPath.get("Resources")!)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
+});
+
+const xarTocRecord = (
+  id: number,
+  name: string,
+  type: string,
+  data?: { offset: number; length: number; size: number },
+  extra = "",
+  typeLink?: string,
+): string =>
+  `<file id="${String(id)}"><name>${name}</name><type${
+    typeLink === undefined ? "" : ` link="${typeLink}"`
+  }>${type}</type>${extra}${
+    data === undefined
+      ? ""
+      : `<data><offset>${String(data.offset)}</offset><size>${String(data.size)}</size><length>${String(data.length)}</length><encoding style="application/octet-stream"/></data>`
+  }</file>`;
+
+it("reports a directory record's heap extent as unexposed instead of complete", async () => {
+  const limitation =
+    "XAR directory record HiddenDir declares heap data at heap offset 20 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "HiddenDir", "directory", {
+        offset: 20,
+        length: 4,
+        size: 4,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 24, length: 4, size: 4 }),
+      Buffer.from("hideaaaa"),
+    ),
+  );
   try {
     const byPath = new Map(entries.map((entry) => [entry.path, entry]));
-    expect(byPath.get("Resources")).toMatchObject({
+    expect(byPath.get("HiddenDir")).toMatchObject({
       kind: "directory",
-      byteOffset: null,
-    });
-    const link = byPath.get("Resources/current");
-    expect(link).toMatchObject({
-      kind: "symlink",
-      declaredSize: "readme.txt".length,
+      declaredSize: null,
+      compressedSize: 4,
+      limitations: [limitation],
       formatMetadata: expect.objectContaining({
-        role: "xar-file",
-        symlink_target: "readme.txt",
+        data_offset: 20,
+        archived_length: 4,
+        extracted_size: 4,
       }),
     });
-    expect((await buffer(await reader.open(link!))).toString("utf8")).toBe(
-      "readme.txt",
-    );
-    const empty = byPath.get("Resources/empty.txt");
-    expect(empty).toMatchObject({ kind: "file", declaredSize: 0 });
-    expect((await buffer(await reader.open(empty!))).length).toBe(0);
-    await expect(reader.open(byPath.get("Resources")!)).rejects.toMatchObject({
+    await expect(reader.open(byPath.get("HiddenDir")!)).rejects.toMatchObject({
       reason: "unavailable",
+    });
+    expect(
+      (await buffer(await reader.open(byPath.get("a.txt")!))).toString(),
+    ).toBe("aaaa");
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [ABSENT_STAPLE_LIMITATION, limitation],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+  const clean = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "HiddenDir", "directory") +
+        xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(clean.coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
+    expect(
+      clean.entries.find((entry) => entry.path === "HiddenDir")?.limitations,
+    ).toEqual([]);
+  } finally {
+    await clean.reader.close();
+  }
+});
+
+it("classifies fifo and symlink records with heap data by their declared type", async () => {
+  const fifoLimitation =
+    "XAR fifo record pipe declares heap data at heap offset 20 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const linkLimitation =
+    "XAR symlink record latest declares heap data at heap offset 24 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "pipe", "fifo", { offset: 20, length: 4, size: 4 }) +
+        xarTocRecord(
+          2,
+          "latest",
+          "symlink",
+          { offset: 24, length: 4, size: 4 },
+          '<link type="file">a.txt</link>',
+        ) +
+        xarTocRecord(3, "a.txt", "file", { offset: 28, length: 4, size: 4 }),
+      Buffer.from("fifolinkaaaa"),
+    ),
+  );
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  expect(byPath.get("pipe")).toMatchObject({
+    kind: "metadata",
+    declaredSize: null,
+    limitations: [
+      "XAR fifo record has no file contents and is not materialized.",
+      fifoLimitation,
+    ],
+  });
+  await expect(reader.open(byPath.get("pipe")!)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
+  const link = byPath.get("latest");
+  expect(link).toMatchObject({
+    kind: "symlink",
+    declaredSize: "a.txt".length,
+    linkTarget: { text: "a.txt" },
+    limitations: [linkLimitation],
+    formatMetadata: expect.objectContaining({ symlink_target: "a.txt" }),
+  });
+  expect((await buffer(await reader.open(link!))).toString("utf8")).toBe(
+    "a.txt",
+  );
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [ABSENT_STAPLE_LIMITATION, fifoLimitation, linkLimitation],
+    },
+  ]);
+});
+
+it("keeps a zero-length heap extent on a directory record complete", async () => {
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "EmptyDir", "directory", {
+        offset: 20,
+        length: 0,
+        size: 0,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
+    expect(entries.find((entry) => entry.path === "EmptyDir")).toMatchObject({
+      kind: "directory",
+      compressedSize: 0,
+      limitations: [],
     });
   } finally {
     await reader.close();
+  }
+  const claimed = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "EmptyDir", "directory", {
+        offset: 20,
+        length: 0,
+        size: 3,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(claimed.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          ABSENT_STAPLE_LIMITATION,
+          "XAR directory record EmptyDir declares heap data at heap offset 20 (archived length 0, extracted size 3, encoding application/octet-stream) that is not exposed as file contents.",
+        ],
+      },
+    ]);
+  } finally {
+    await claimed.reader.close();
+  }
+});
+
+it("exposes an original hard link's heap body and flags data on a reference", async () => {
+  const limitation =
+    "XAR hardlink record alias declares heap data at heap offset 24 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(
+        1,
+        "original.txt",
+        "hardlink",
+        { offset: 20, length: 4, size: 4 },
+        "",
+        "original",
+      ) +
+        xarTocRecord(
+          2,
+          "alias",
+          "hardlink",
+          { offset: 24, length: 4, size: 4 },
+          "",
+          "1",
+        ),
+      Buffer.from("aaaahide"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("original.txt")).toMatchObject({
+      kind: "file",
+      declaredSize: 4,
+      limitations: [],
+    });
+    expect(
+      (await buffer(await reader.open(byPath.get("original.txt")!))).toString(),
+    ).toBe("aaaa");
+    expect(byPath.get("alias")).toMatchObject({
+      kind: "metadata",
+      limitations: [
+        "XAR hardlink record has no file contents and is not materialized.",
+        limitation,
+      ],
+    });
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [ABSENT_STAPLE_LIMITATION, limitation],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+  const clean = await entriesOf(
+    assembleXar(
+      xarTocRecord(
+        1,
+        "original.txt",
+        "hardlink",
+        { offset: 20, length: 4, size: 4 },
+        "",
+        "original",
+      ) + xarTocRecord(2, "alias", "hardlink", undefined, "", "1"),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(clean.coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
+  } finally {
+    await clean.reader.close();
   }
 });
 
@@ -1503,7 +1959,6 @@ const expectPausedMemberCancellation = async (
   stream: Readable,
   controller: AbortController,
 ): Promise<void> => {
-  // Wait for buffered output without consuming the paused stream.
   await expect.poll(() => stream.readableLength).toBeGreaterThan(0);
   const closed = new Promise<unknown>((resolve) => {
     stream.once("close", () => resolve(stream.errored));
@@ -1520,15 +1975,11 @@ it("cancels a paused memory-backed payload member before it is read", async () =
     "paused-payload.pkg",
     decoded * 4,
   );
-  try {
-    const big = entries.find((entry) => entry.path === "A.pkg/Payload/big.bin");
-    expect(big).toBeDefined();
-    const controller = new AbortController();
-    const stream = await reader.open(big!, controller.signal);
-    await expectPausedMemberCancellation(stream, controller);
-  } finally {
-    await reader.close();
-  }
+  const big = entries.find((entry) => entry.path === "A.pkg/Payload/big.bin");
+  expect(big).toBeDefined();
+  const controller = new AbortController();
+  const stream = await reader.open(big!, controller.signal);
+  await expectPausedMemberCancellation(stream, controller);
 });
 
 it("cancels a paused zlib member after its archived range is read", async () => {
@@ -1542,15 +1993,11 @@ it("cancels a paused zlib member after its archived range is read", async () => 
     "paused-zlib.pkg",
     decoded.length * 2,
   );
-  try {
-    const member = entries.find((entry) => entry.path === "paused.bin");
-    expect(member).toBeDefined();
-    const controller = new AbortController();
-    const stream = await reader.open(member!, controller.signal);
-    await expectPausedMemberCancellation(stream, controller);
-  } finally {
-    await reader.close();
-  }
+  const member = entries.find((entry) => entry.path === "paused.bin");
+  expect(member).toBeDefined();
+  const controller = new AbortController();
+  const stream = await reader.open(member!, controller.signal);
+  await expectPausedMemberCancellation(stream, controller);
 });
 
 it("keeps a refusal from a cancelled preparation when another caller retries", async () => {
@@ -1574,7 +2021,7 @@ it("keeps a refusal from a cancelled preparation when another caller retries", a
       ],
     }),
   );
-  const reader = new MacosPkgArtifactReader(path);
+  const reader = closedAfterTest(new MacosPkgArtifactReader(path));
   const controller = new AbortController();
   const actual = vi.mocked(inflateXarMemberBytes).getMockImplementation()!;
   vi.mocked(inflateXarMemberBytes).mockImplementationOnce((...args) => {
@@ -1582,36 +2029,32 @@ it("keeps a refusal from a cancelled preparation when another caller retries", a
     controller.abort();
     return result;
   });
-  try {
-    const drain = async (signal?: AbortSignal) => {
-      const coverage: { status: string }[] = [];
-      const listed = [];
-      for await (const entry of reader.entries(signal, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        listed.push(entry);
-      return { coverage, listed };
-    };
-    const cancelled = drain(controller.signal);
-    const retried = drain();
-    await expect(cancelled).rejects.toMatchObject({ reason: "cancelled" });
-    const { coverage, listed } = await retried;
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({
-        code: "extracted-size-mismatch",
-        path: "A.pkg/PackageInfo",
-      }),
-    ]);
-    expect(coverage).toEqual(unknownCoverage());
-    expect(
-      listed.filter((entry) => entry.path === "A.pkg/PackageInfo"),
-    ).toHaveLength(1);
-    await expect(
-      reader.open(listed.find((entry) => entry.path === "A.pkg/PackageInfo")!),
-    ).rejects.toBeInstanceOf(ArtifactEntryContentUnavailable);
-  } finally {
-    await reader.close();
-  }
+  const drain = async (signal?: AbortSignal) => {
+    const coverage: { status: string }[] = [];
+    const listed = [];
+    for await (const entry of reader.entries(signal, {
+      onCoverage: (value) => coverage.push(value),
+    }))
+      listed.push(entry);
+    return { coverage, listed };
+  };
+  const cancelled = drain(controller.signal);
+  const retried = drain();
+  await expect(cancelled).rejects.toMatchObject({ reason: "cancelled" });
+  const { coverage, listed } = await retried;
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "extracted-size-mismatch",
+      path: "A.pkg/PackageInfo",
+    }),
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
+  expect(
+    listed.filter((entry) => entry.path === "A.pkg/PackageInfo"),
+  ).toHaveLength(1);
+  await expect(
+    reader.open(listed.find((entry) => entry.path === "A.pkg/PackageInfo")!),
+  ).rejects.toBeInstanceOf(ArtifactEntryContentUnavailable);
 });
 
 it("reports an oversize zlib XAR member as a limit rather than invalid gzip", () => {
@@ -1633,22 +2076,23 @@ it("reports an oversize zlib XAR member as a limit rather than invalid gzip", ()
   });
 });
 
-it("records an oversize refusal when a zlib PackageInfo inflates past its metadata cap despite a small declared size", async () => {
-  const overCap = Buffer.alloc(1024 * 1024 + 64, 0x20);
-  const { reader, entries } = await entriesOf(
-    buildXar({
-      files: [
-        {
-          path: "PackageInfo",
-          bytes: overCap,
-          encoding: "application/x-gzip",
-          extractedSize: 64,
-        },
-      ],
-    }),
-    "lying-declared-size.pkg",
-  );
-  try {
+it.each(["PackageInfo", "artifact_limits.expanded_bytes.pkg/PackageInfo"])(
+  "names the expansion setting when %s inflates beyond its declared size and metadata allowance",
+  async (path) => {
+    const overCap = Buffer.alloc(1024 * 1024 + 64, 0x20);
+    const { reader, entries } = await entriesOf(
+      buildXar({
+        files: [
+          {
+            path,
+            bytes: overCap,
+            encoding: "application/x-gzip",
+            extractedSize: 64,
+          },
+        ],
+      }),
+      "lying-declared-size.pkg",
+    );
     expect(reader.formatMetadata()?.packages).toEqual([]);
     expect(reader.formatMetadata()?.refusals).toEqual([
       expect.objectContaining({
@@ -1656,14 +2100,12 @@ it("records an oversize refusal when a zlib PackageInfo inflates past its metada
         message: expect.stringContaining(
           "raise artifact_limits.expanded_bytes to admit larger installer metadata",
         ),
-        path: "PackageInfo",
+        path,
       }),
     ]);
-    expect(entries.map((entry) => entry.path)).toContain("PackageInfo");
-  } finally {
-    await reader.close();
-  }
-});
+    expect(entries.map((entry) => entry.path)).toContain(path);
+  },
+);
 
 it("refuses a TOC whose repeated directory prefix exceeds the expanded path-byte allowance", async () => {
   const dir = "d".repeat(1024 * 1024);
@@ -1679,23 +2121,19 @@ it("refuses a TOC whose repeated directory prefix exceeds the expanded path-byte
       ],
     }),
   );
-  const reader = new MacosPkgArtifactReader(path);
-  try {
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        /* Exhaust the iterator. */
-      }
-    }).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "capacity",
-      parserLimit: {
-        name: "macos_pkg_toc_path_bytes",
-        maximum: MACOS_PKG_MAX_TOC_PATH_BYTES,
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new MacosPkgArtifactReader(path));
+  await expect(async () => {
+    for await (const _entry of reader.entries()) {
+      /* Exhaust the iterator. */
+    }
+  }).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    parserLimit: {
+      name: "macos_pkg_toc_path_bytes",
+      maximum: MACOS_PKG_MAX_TOC_PATH_BYTES,
+    },
+  });
 });
 
 it("reports a deep TOC as the XML element-depth allowance", async () => {
@@ -1794,43 +2232,39 @@ it("keeps intact PackageInfo, payload and signature when an unrelated TOC file r
     damaged,
     "damaged-toc-record.pkg",
   );
-  try {
-    const metadata = reader.formatMetadata();
-    expect(metadata?.signature).toMatchObject({
-      present: true,
-      toc_signature: true,
-      certificate_count: 1,
-    });
-    expect(metadata?.packages).toEqual([
-      expect.objectContaining({ identifier: "com.rea.fixture.component" }),
-    ]);
-    expect(metadata?.payload).toMatchObject({
-      present: true,
-      compression: "gzip-cpio-odc",
-    });
-    expect(metadata?.refusals).toEqual([
-      expect.objectContaining({
-        code: "toc-xml",
-        path: "damaged.bin",
-        message: expect.stringContaining("<size>"),
-      }),
-    ]);
-    expect(entries.map((entry) => entry.path)).toEqual(
-      expect.arrayContaining([
-        "Distribution",
-        "Component.pkg/PackageInfo",
-        "Component.pkg/Payload/usr/local/rea/hello.txt",
-      ]),
-    );
-    expect(entries.map((entry) => entry.path)).not.toContain("damaged.bin");
-    expect(coverage).toEqual(
-      unknownCoverage(
-        expect.arrayContaining([expect.stringContaining("<size>")]),
-      ),
-    );
-  } finally {
-    await reader.close();
-  }
+  const metadata = reader.formatMetadata();
+  expect(metadata?.signature).toMatchObject({
+    present: true,
+    toc_signature: true,
+    certificate_count: 1,
+  });
+  expect(metadata?.packages).toEqual([
+    expect.objectContaining({ identifier: "com.rea.fixture.component" }),
+  ]);
+  expect(metadata?.payload).toMatchObject({
+    present: true,
+    compression: "gzip-cpio-odc",
+  });
+  expect(metadata?.refusals).toEqual([
+    expect.objectContaining({
+      code: "toc-xml",
+      path: "damaged.bin",
+      message: expect.stringContaining("<size>"),
+    }),
+  ]);
+  expect(entries.map((entry) => entry.path)).toEqual(
+    expect.arrayContaining([
+      "Distribution",
+      "Component.pkg/PackageInfo",
+      "Component.pkg/Payload/usr/local/rea/hello.txt",
+    ]),
+  );
+  expect(entries.map((entry) => entry.path)).not.toContain("damaged.bin");
+  expect(coverage).toEqual(
+    unknownCoverage(
+      expect.arrayContaining([expect.stringContaining("<size>")]),
+    ),
+  );
 });
 
 it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes, and compares symlinks", async () => {
@@ -1923,29 +2357,25 @@ it("enforces a package-wide cpio member cap across multiple Payload archives", a
     }),
     "multi-archive-cpio-cap.pkg",
   );
-  try {
-    const expandedPayloadEntries = entries.filter(
-      (entry) =>
-        entry.formatMetadata?.kind === "macos-pkg-entry" &&
-        entry.formatMetadata.role === "payload-member",
-    );
-    expect(expandedPayloadEntries).toHaveLength(MACOS_PKG_MAX_CPIO_MEMBERS);
-    expect(reader.formatMetadata()?.payload.members).toHaveLength(
-      MACOS_PKG_MAX_CPIO_MEMBERS,
-    );
-    expect(reader.formatMetadata()?.refusals).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ code: "oversize", path: "B.pkg/Payload" }),
-        expect.objectContaining({ code: "oversize", path: "C.pkg/Payload" }),
-      ]),
-    );
-    const paths = entries.map((entry) => entry.path);
-    expect(paths).toContain("C.pkg/Payload");
-    expect(paths.some((path) => path.startsWith("C.pkg/Payload/"))).toBe(false);
-    expect(coverage).toEqual(unknownCoverage());
-  } finally {
-    await reader.close();
-  }
+  const expandedPayloadEntries = entries.filter(
+    (entry) =>
+      entry.formatMetadata?.kind === "macos-pkg-entry" &&
+      entry.formatMetadata.role === "payload-member",
+  );
+  expect(expandedPayloadEntries).toHaveLength(MACOS_PKG_MAX_CPIO_MEMBERS);
+  expect(reader.formatMetadata()?.payload.members).toHaveLength(
+    MACOS_PKG_MAX_CPIO_MEMBERS,
+  );
+  expect(reader.formatMetadata()?.refusals).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "oversize", path: "B.pkg/Payload" }),
+      expect.objectContaining({ code: "oversize", path: "C.pkg/Payload" }),
+    ]),
+  );
+  const paths = entries.map((entry) => entry.path);
+  expect(paths).toContain("C.pkg/Payload");
+  expect(paths.some((path) => path.startsWith("C.pkg/Payload/"))).toBe(false);
+  expect(coverage).toEqual(unknownCoverage());
 });
 
 it("refuses non-UTF-8 cpio member names strictly without lossy replacement collisions", async () => {
@@ -1956,14 +2386,12 @@ it("refuses non-UTF-8 cpio member names strictly without lossy replacement colli
     { name: "", nameBytes: nameFf, mode: 0o100644, data: Buffer.from("1") },
     { name: "", nameBytes: nameFe, mode: 0o100644, data: Buffer.from("2") },
   ]);
-  const direct = parseCpioOdc(rawCpio);
-  expect(direct.ok).toBe(false);
-  if (!direct.ok) {
-    expect(direct.error).toMatchObject({
-      kind: "malformed",
-      failure: { field: "name" },
-    });
-  }
+  const direct = parseCpioOdcPrefix(rawCpio);
+  expect(direct.failure).toMatchObject({
+    kind: "malformed",
+    failure: { field: "name" },
+  });
+  expect(direct.members.map((member) => member.name)).toEqual(["good.txt"]);
 
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
@@ -1974,30 +2402,26 @@ it("refuses non-UTF-8 cpio member names strictly without lossy replacement colli
     }),
     "non-utf8-cpio-name.pkg",
   );
-  try {
-    expect(entries.map((entry) => entry.path)).toContain("Payload/good.txt");
-    expect(
-      entries.some(
-        (entry) =>
-          entry.path.includes("\ufffd") ||
-          (entry.sourcePath?.includes("\ufffd") ?? false),
-      ),
-    ).toBe(false);
-    expect(
-      reader
-        .formatMetadata()
-        ?.payload.members.some((member) => member.name.includes("\ufffd")),
-    ).toBe(false);
-    expect(reader.formatMetadata()?.refusals).toEqual([
-      expect.objectContaining({
-        code: "cpio-malformed",
-        path: "Payload",
-      }),
-    ]);
-    expect(coverage).toEqual(unknownCoverage());
-  } finally {
-    await reader.close();
-  }
+  expect(entries.map((entry) => entry.path)).toContain("Payload/good.txt");
+  expect(
+    entries.some(
+      (entry) =>
+        entry.path.includes("\ufffd") ||
+        (entry.sourcePath?.includes("\ufffd") ?? false),
+    ),
+  ).toBe(false);
+  expect(
+    reader
+      .formatMetadata()
+      ?.payload.members.some((member) => member.name.includes("\ufffd")),
+  ).toBe(false);
+  expect(reader.formatMetadata()?.refusals).toEqual([
+    expect.objectContaining({
+      code: "cpio-malformed",
+      path: "Payload",
+    }),
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
 });
 
 it("selects only the root Distribution document even when Resources/Distribution precedes it", async () => {
@@ -2146,27 +2570,23 @@ it("bounds total installer metadata bytes when many PackageInfo TOC records alia
     buildAliasedPackageInfos(docBytes, aliasCount),
     "aliased-packageinfo-bytes.pkg",
   );
-  try {
-    const metadata = reader.formatMetadata();
-    const expectedAdmitted = Math.floor(
-      MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES / docBytes.length,
-    );
-    expect(metadata?.packages).toHaveLength(expectedAdmitted);
-    expect(metadata?.packages[0]).toMatchObject({
-      path: "P0.pkg/PackageInfo",
-      identifier: "com.rea.aliased",
-    });
-    expect(metadata?.refusals).toHaveLength(aliasCount - expectedAdmitted);
-    expect(
-      metadata?.refusals.every((refusal) => refusal.code === "oversize"),
-    ).toBe(true);
-    expect(vi.mocked(inflateXarMemberBytes)).toHaveBeenCalledTimes(
-      expectedAdmitted,
-    );
-    expect(coverage).toEqual(unknownCoverage());
-  } finally {
-    await reader.close();
-  }
+  const metadata = reader.formatMetadata();
+  const expectedAdmitted = Math.floor(
+    MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES / docBytes.length,
+  );
+  expect(metadata?.packages).toHaveLength(expectedAdmitted);
+  expect(metadata?.packages[0]).toMatchObject({
+    path: "P0.pkg/PackageInfo",
+    identifier: "com.rea.aliased",
+  });
+  expect(metadata?.refusals).toHaveLength(aliasCount - expectedAdmitted);
+  expect(
+    metadata?.refusals.every((refusal) => refusal.code === "oversize"),
+  ).toBe(true);
+  expect(vi.mocked(inflateXarMemberBytes)).toHaveBeenCalledTimes(
+    expectedAdmitted,
+  );
+  expect(coverage).toEqual(unknownCoverage());
 });
 
 it("bounds total retained bundle records across aliased PackageInfo entries and stops excessive <bundle/> documents", async () => {
@@ -2216,7 +2636,6 @@ it("bounds total retained bundle records across aliased PackageInfo entries and 
       metadata?.refusals.every((refusal) => refusal.code === "oversize"),
     ).toBe(true);
     expect(metadata?.refusals).toHaveLength(1000);
-    // Only the 4 reads fitting the 4 MiB package-wide metadata byte cap are decoded.
     expect(vi.mocked(inflateXarMemberBytes)).toHaveBeenCalledTimes(
       Math.floor(MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES / oneMibBundles.length),
     );
@@ -2233,8 +2652,6 @@ it("raises installer metadata byte, record, and XML-node allowances when artifac
   );
   const pkgBytes = buildAliasedPackageInfos(largeDoc, 8);
 
-  // Under the default budget (4 MiB / 4,096 records), metadata stops early
-  // and points callers to artifact_limits.expanded_bytes for recovery.
   const defaulted = await entriesOf(pkgBytes, "large-metadata-default.pkg");
   try {
     const metadata = defaulted.reader.formatMetadata();
@@ -2252,8 +2669,6 @@ it("raises installer metadata byte, record, and XML-node allowances when artifac
     await defaulted.reader.close();
   }
 
-  // Raising artifact_limits.expanded_bytes admits all 8 documents (> 4 MiB,
-  // 12,008 retained records > 4,096 default).
   const raised = await entriesOf(
     pkgBytes,
     "large-metadata-raised.pkg",
@@ -2270,8 +2685,6 @@ it("raises installer metadata byte, record, and XML-node allowances when artifac
     await raised.reader.close();
   }
 
-  // A single > 1 MiB PackageInfo is refused by default and admitted when
-  // artifact_limits.expanded_bytes is raised.
   const singleOver1Mib = Buffer.from(
     `<pkg-info identifier="com.rea.single-large" version="1.0.0">${" ".repeat(1200 * 1024)}</pkg-info>`,
     "utf8",
@@ -2325,27 +2738,22 @@ it("charges stored PackageInfo reads against the shared artifact_limits.expanded
       { path: "Payload", bytes: payloadBytes },
     ],
   });
-  // Budget fits PackageInfo (~64 KiB) but not PackageInfo + decoded Payload (~128 KiB).
   const { reader, entries, coverage } = await entriesOf(
     pkg,
     "shared-metadata-payload-budget.pkg",
     96 * 1024,
   );
-  try {
-    expect(reader.formatMetadata()?.packages).toEqual([
-      expect.objectContaining({ identifier: "com.rea.shared" }),
-    ]);
-    expect(entries.map((entry) => entry.path)).not.toContain("Payload/big.bin");
-    expect(coverage).toEqual(
-      unknownCoverage(
-        expect.arrayContaining([
-          expect.stringContaining("Did not expand Scripts/Payload for Payload"),
-        ]),
-      ),
-    );
-  } finally {
-    await reader.close();
-  }
+  expect(reader.formatMetadata()?.packages).toEqual([
+    expect.objectContaining({ identifier: "com.rea.shared" }),
+  ]);
+  expect(entries.map((entry) => entry.path)).not.toContain("Payload/big.bin");
+  expect(coverage).toEqual(
+    unknownCoverage(
+      expect.arrayContaining([
+        expect.stringContaining("Did not expand Scripts/Payload for Payload"),
+      ]),
+    ),
+  );
 });
 
 it("strips repeated leading ./ prefixes from cpio member names while preserving sourcePath and archive-root entries", async () => {
@@ -2411,7 +2819,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     ],
   });
 
-  // Default stops at 4,096 members and points callers to artifact_limits.expanded_bytes.
   const defaultedMembers = await entriesOf(
     manyMembersPkg,
     "cpio-members-default.pkg",
@@ -2431,7 +2838,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     await defaultedMembers.reader.close();
   }
 
-  // Raising artifact_limits.expanded_bytes to 96 MiB scales maxMembers to 6,144 and admits all 5,000 members.
   const raisedMembers = await entriesOf(
     manyMembersPkg,
     "cpio-members-raised.pkg",
@@ -2449,8 +2855,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     await raisedMembers.reader.close();
   }
 
-  // A > 64 MiB gzip-decoded Payload is refused under the 64 MiB default and
-  // admitted when artifact_limits.expanded_bytes is raised above its decoded size.
   const over64MibSize = 64 * 1024 * 1024 + 4096;
   const largePayloadGz = gzipCpio([
     { name: ".", mode: 0o040755 },
@@ -2488,21 +2892,15 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
   }
 });
 
-/** The trailers `stapler` appends: terminator, ticket, then a ticket trailer. */
-const stapled = (
-  ticket: Buffer,
-  { declaredLength = ticket.length, version = 1, terminatorVersion = 1 } = {},
-): Buffer => {
-  const trailer = (type: number, length: number): Buffer => {
-    const bytes = Buffer.alloc(16);
-    bytes.write("t8lr", 0, "latin1");
-    bytes.writeUInt16LE(type === 1 ? terminatorVersion : version, 4);
-    bytes.writeUInt16LE(type, 6);
-    bytes.writeUInt32LE(length, 8);
-    return bytes;
-  };
-  return Buffer.concat([trailer(1, 0), ticket, trailer(2, declaredLength)]);
-};
+const ABSENT_STAPLE_LIMITATION =
+  "No stapled notarization ticket was found; an absent staple does not prove the package was not notarized.";
+const STAPLED_TICKET_LIMITATION =
+  "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.";
+
+const sha256Hex = (bytes: Buffer): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+const stapled = buildStapledTicketTrailer;
 
 const storedFile = (offset: number, size: number, attributes = ""): string =>
   `<file id="1"><name>a.txt</name><type>file</type>${attributes}<data><offset>${String(offset)}</offset><size>${String(size)}</size><length>${String(size)}</length><encoding style="application/octet-stream"/></data></file>`;
@@ -2511,6 +2909,7 @@ const extendedAttribute = (offset: string, size: number): string =>
   `<ea id="0"><name>com.example.attribute</name><offset>${offset}</offset><size>${String(size)}</size><length>${String(size)}</length><encoding style="application/octet-stream"/></ea>`;
 
 const ticket = Buffer.from("TICKET");
+const ticketSha256 = sha256Hex(ticket);
 const component = buildComponentPackage();
 
 it.each([
@@ -2548,7 +2947,12 @@ it.each([
     name: "a stapled notarization ticket",
     bytes: Buffer.concat([component, stapled(ticket)]),
     gap: undefined,
-    stapledTicket: { offset: component.length + 16, length: ticket.length },
+    stapledTicket: {
+      offset: component.length + 16,
+      length: ticket.length,
+      sha256: ticketSha256,
+      magic: "unknown",
+    },
   },
   {
     name: "a ticket trailer whose length misses the terminator",
@@ -2581,6 +2985,8 @@ it.each([
     stapledTicket: {
       offset: component.length + 17,
       length: ticket.length,
+      sha256: ticketSha256,
+      magic: "unknown",
     },
   },
 ])(
@@ -2589,38 +2995,616 @@ it.each([
     const header = parseXarHeader(bytes);
     if (!header.ok) throw header.error;
     const { reader, coverage } = await entriesOf(bytes);
-    try {
-      const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
-      expect(metadata.stapled_ticket).toEqual(stapledTicket);
-      if (gap === undefined) {
-        expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
-        return;
-      }
-      const first =
-        "fileOffset" in gap
-          ? gap.fileOffset
-          : header.value.heapOffset + gap.heapOffset;
+    const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+    expect(metadata.stapled_ticket).toEqual(stapledTicket);
+    const stapleLimitation =
+      stapledTicket === null
+        ? ABSENT_STAPLE_LIMITATION
+        : STAPLED_TICKET_LIMITATION;
+    if (gap === undefined) {
       expect(coverage).toEqual([
-        {
-          status: "unknown",
-          limitations: [
-            `${String(gap.bytes)} byte(s) in 1 range(s) of the XAR heap, the first at file offset ${String(first)}, lie outside the TOC checksum, signatures, extended attributes and every stored file and were not exposed as entries.`,
-          ],
-        },
+        { status: "complete", limitations: [stapleLimitation] },
       ]);
-    } finally {
-      await reader.close();
+      return;
     }
+    const first =
+      "fileOffset" in gap
+        ? gap.fileOffset
+        : header.value.heapOffset + gap.heapOffset;
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          stapleLimitation,
+          `${String(gap.bytes)} byte(s) in 1 range(s) of the XAR heap, the first at file offset ${String(first)}, lie outside the TOC checksum, signatures, extended attributes and every stored file and were not exposed as entries.`,
+        ],
+      },
+    ]);
   },
 );
 
-it("reads package metadata recorded before stapled tickets were recognized", async () => {
-  const { reader } = await entriesOf(buildComponentPackage());
+it.each([
+  {
+    name: "small s8ch ticket",
+    payload: Buffer.from("s8ch-synthetic-ticket-payload"),
+    magic: "s8ch",
+  },
+  {
+    name: "multi-chunk s8ch ticket over 64 KiB",
+    payload: Buffer.concat([
+      Buffer.from("s8ch", "latin1"),
+      Buffer.alloc(131_072 + 123, 0x5a),
+    ]),
+    magic: "s8ch",
+  },
+  {
+    name: "short 2-byte ticket",
+    payload: Buffer.from("s8", "latin1"),
+    magic: "unknown",
+  },
+  {
+    name: "empty 0-byte ticket",
+    payload: Buffer.alloc(0),
+    magic: "unknown",
+  },
+] as const)(
+  "reports streamed SHA-256, magic, and offline caveat for $name",
+  async ({ payload, magic }) => {
+    const bytes = Buffer.concat([component, stapled(payload)]);
+    const { reader, coverage } = await entriesOf(bytes);
+    const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+    expect(metadata.stapled_ticket).toEqual({
+      offset: component.length + 16,
+      length: payload.length,
+      sha256: sha256Hex(payload),
+      magic,
+    });
+    expect(coverage).toEqual([
+      { status: "complete", limitations: [STAPLED_TICKET_LIMITATION] },
+    ]);
+  },
+);
+
+it("streams stapled ticket hashing in bounded 64 KiB chunks and honors AbortSignal", async () => {
+  const payload = Buffer.concat([
+    Buffer.from("s8ch", "latin1"),
+    Buffer.alloc(131_072 + 19, 0xa5),
+  ]);
+  const bytes = stapled(payload);
+  const readSizes: number[] = [];
+  const makeHandle = (
+    onRead: (length: number) => void,
+  ): Parameters<typeof xarHeapCoverage>[0]["handle"] =>
+    ({
+      read: async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number | null,
+      ) => {
+        onRead(length);
+        const start = position ?? 0;
+        const copied = bytes.copy(buffer, offset, start, start + length);
+        return { bytesRead: copied, buffer };
+      },
+    }) as Parameters<typeof xarHeapCoverage>[0]["handle"];
+  const coverage = await xarHeapCoverage({
+    handle: makeHandle((length) => readSizes.push(length)),
+    fileSize: bytes.length,
+    heapOffset: 0,
+    toc: { files: [], metadataRanges: [] },
+    signal: undefined,
+  });
+  expect(coverage.stapledTicket).toEqual({
+    offset: 16,
+    length: payload.length,
+    sha256: sha256Hex(payload),
+    magic: "s8ch",
+  });
+  expect(readSizes.length).toBeGreaterThanOrEqual(5);
+  expect(Math.max(...readSizes)).toBeLessThanOrEqual(64 * 1024);
+
+  const controller = new AbortController();
+  let calls = 0;
+  await expect(
+    xarHeapCoverage({
+      handle: makeHandle(() => {
+        calls += 1;
+        if (calls === 3) controller.abort(new Error("stop-ticket-hash"));
+      }),
+      fileSize: bytes.length,
+      heapOffset: 0,
+      toc: { files: [], metadataRanges: [] },
+      signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+  expect(calls).toBe(3);
+});
+
+it("reads package metadata recorded before stapled tickets or ticket digests were recognized", async () => {
+  const { reader } = await entriesOf(
+    Buffer.concat([component, stapled(Buffer.from("s8ch-ticket"))]),
+  );
+  const current = macosPkgMetadataSchema.parse(reader.formatMetadata());
+  const { stapled_ticket: _omitted, ...beforeTickets } = current;
+  expect(macosPkgMetadataSchema.parse(beforeTickets)).toEqual(beforeTickets);
+  const beforeDigests = {
+    ...current,
+    stapled_ticket: {
+      offset: current.stapled_ticket!.offset,
+      length: current.stapled_ticket!.length,
+    },
+  };
+  expect(macosPkgMetadataSchema.parse(beforeDigests)).toEqual(beforeDigests);
+});
+
+it("accounts for the XAR header and TOC extents before the heap", async () => {
+  const plain = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+  });
+  const header = parseXarHeader(plain);
+  if (!header.ok) throw header.error;
+  const { headerSize, tocCompressedLength, tocUncompressedLength } =
+    header.value;
+  const tocTrailing = Buffer.concat([
+    plain.subarray(0, headerSize + tocCompressedLength),
+    Buffer.alloc(64, 0x41),
+    plain.subarray(headerSize + tocCompressedLength),
+  ]);
+  tocTrailing.writeBigUInt64BE(BigInt(tocCompressedLength + 64), 8);
+  const trailingHeap = headerSize + tocCompressedLength + 64;
+  createHash("sha1")
+    .update(tocTrailing.subarray(headerSize, trailingHeap))
+    .digest()
+    .copy(tocTrailing, trailingHeap);
+  const uncompressedMismatch = Buffer.from(plain);
+  uncompressedMismatch.writeBigUInt64BE(
+    BigInt(tocUncompressedLength + 999),
+    16,
+  );
+  const headerExtra = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  headerExtra.fill(0x42, 28, 256);
+  const headerPadding = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  const headerExtraBadToc = Buffer.from(headerExtra);
+  headerExtraBadToc.fill(0x03, 256, 256 + tocCompressedLength);
+  const cases: readonly (readonly [Buffer, readonly string[], unknown])[] = [
+    [
+      tocTrailing,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `64 byte(s) inside the declared compressed TOC extent, the first at file offset ${String(headerSize + tocCompressedLength)}, follow the TOC zlib stream and were not exposed as entries.`,
+            ABSENT_STAPLE_LIMITATION,
+          ],
+        },
+      ],
+    ],
+    [
+      uncompressedMismatch,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `XAR toc_length_uncompressed declares ${String(tocUncompressedLength + 999)} bytes but the inflated TOC is ${String(tocUncompressedLength)} bytes.`,
+            ABSENT_STAPLE_LIMITATION,
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            ABSENT_STAPLE_LIMITATION,
+          ],
+        },
+      ],
+    ],
+    [
+      headerPadding,
+      ["hello.txt"],
+      [{ status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] }],
+    ],
+    [
+      plain,
+      ["hello.txt"],
+      [{ status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] }],
+    ],
+    [
+      headerExtraBadToc,
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            expect.stringContaining("XAR TOC zlib inflate failed"),
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra.subarray(0, 64),
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
+          ],
+        },
+      ],
+    ],
+  ];
+  for (const [bytes, paths, coverage] of cases) {
+    const result = await entriesOf(bytes);
+    try {
+      expect(result.entries.map((entry) => entry.path)).toEqual(paths);
+      expect(result.coverage).toEqual(coverage);
+    } finally {
+      await result.reader.close();
+    }
+  }
+});
+
+it("destroys a paused memory entry stream when another abort listener stops propagation", async () => {
+  const decoded = 1024 * 1024;
+  const { reader, entries } = await entriesOf(
+    buildExpandingPayloadsProductArchive(decoded),
+    "multi-abort.pkg",
+    decoded * 4,
+  );
+  const controller = new AbortController();
+  const waitController = new AbortController();
+  const reason = { stage: "pkg-paused-member" };
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const target = entries.find(
+    (entry) => entry.path === "A.pkg/Payload/big.bin",
+  );
+  expect(target).toBeDefined();
+  let stream: Awaited<ReturnType<MacosPkgArtifactReader["open"]>> | undefined;
   try {
-    const { stapled_ticket: _omitted, ...earlier } =
-      macosPkgMetadataSchema.parse(reader.formatMetadata());
-    expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
+    stream = await reader.open(target!, controller.signal);
+    const activeStream = stream;
+    while (activeStream.readableLength === 0) {
+      await once(activeStream, "readable");
+    }
+    const closed = new Promise<unknown>((resolve) => {
+      activeStream.once("close", () => resolve(activeStream.errored));
+    });
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      closed,
+      delay(1000, "timed-out", { signal: waitController.signal }),
+    ]);
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    const failure = outcome as ArtifactReaderFailure;
+    expect(failure.reason).toBe("cancelled");
+    expect(failure.cause).toBe(reason);
+    expect(activeStream.destroyed).toBe(true);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
   } finally {
+    waitController.abort();
+    stream?.destroy();
     await reader.close();
   }
 });
+
+it("refuses trailing bytes and concatenated streams in inflateXarMemberBytes while accepting exact zlib streams", () => {
+  const payload = Buffer.from("exact xar payload", "utf8");
+  const deflated = deflateSync(payload);
+  const exact = inflateXarMemberBytes(
+    deflated,
+    "application/x-gzip",
+    1024,
+    "PackageInfo",
+  );
+  expect(exact.ok).toBe(true);
+  if (exact.ok) expect(exact.value.equals(payload)).toBe(true);
+
+  const emptyDeflated = deflateSync(Buffer.alloc(0));
+  const emptyExact = inflateXarMemberBytes(
+    emptyDeflated,
+    "application/zlib",
+    1024,
+    "empty.bin",
+  );
+  expect(emptyExact.ok).toBe(true);
+  if (emptyExact.ok)
+    expect(emptyExact.value.equals(Buffer.alloc(0))).toBe(true);
+
+  for (const [label, input, expectedTrailing] of [
+    ["single zero byte", Buffer.concat([deflated, Buffer.from([0])]), 1],
+    [
+      "multi-byte garbage",
+      Buffer.concat([deflated, Buffer.from("TRAILING_GARBAGE")]),
+      16,
+    ],
+    [
+      "concatenated zlib stream",
+      Buffer.concat([deflated, deflated]),
+      deflated.length,
+    ],
+  ] as const) {
+    const result = inflateXarMemberBytes(
+      input,
+      "application/x-gzip",
+      1024,
+      "PackageInfo",
+    );
+    expect(result.ok, label).toBe(false);
+    if (!result.ok)
+      expect(result.error, label).toMatchObject({
+        kind: "malformed",
+        message: `PackageInfo zlib payload has ${String(expectedTrailing)} trailing byte(s) after the zlib stream`,
+        failure: { field: "gzip" },
+      });
+  }
+
+  const truncated = inflateXarMemberBytes(
+    deflated.subarray(0, deflated.length - 1),
+    "application/x-gzip",
+    1024,
+    "PackageInfo",
+  );
+  expect(truncated.ok).toBe(false);
+  if (!truncated.ok)
+    expect(truncated.error).toMatchObject({
+      kind: "malformed",
+      failure: { field: "gzip" },
+    });
+
+  const overLimitWithTrailing = inflateXarMemberBytes(
+    Buffer.concat([
+      deflateSync(Buffer.alloc(64 * 1024, 0x61)),
+      Buffer.from("X"),
+    ]),
+    "application/x-gzip",
+    1024,
+    "PackageInfo",
+  );
+  expect(overLimitWithTrailing.ok).toBe(false);
+  if (!overLimitWithTrailing.ok)
+    expect(overLimitWithTrailing.error).toMatchObject({
+      kind: "limit",
+      failure: {
+        field: "gzip",
+        limit: { name: "macos_pkg_extracted_size", maximum: 1024 },
+      },
+    });
+});
+
+it("rejects trailing bytes and concatenated streams in createBoundedXarInflate while accepting exact chunked streams", async () => {
+  const payload = Buffer.from("streamed xar payload", "utf8");
+  const deflated = deflateSync(payload);
+  const runStream = async (
+    chunks: readonly Buffer[],
+    maxOutputBytes = 1024,
+  ): Promise<Buffer> => {
+    const archivedBytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const inflate = createBoundedXarInflate(
+      maxOutputBytes,
+      "Distribution",
+      archivedBytes,
+    );
+    const done = buffer(inflate);
+    Readable.from(chunks).pipe(inflate);
+    return done;
+  };
+
+  expect((await runStream([deflated])).equals(payload)).toBe(true);
+  expect(
+    (
+      await runStream(
+        Array.from({ length: deflated.length }, (_, i) =>
+          deflated.subarray(i, i + 1),
+        ),
+      )
+    ).equals(payload),
+  ).toBe(true);
+
+  for (const [label, chunks, expectedTrailing] of [
+    [
+      "single zero byte in same chunk",
+      [Buffer.concat([deflated, Buffer.from([0])])],
+      1,
+    ],
+    ["trailing garbage in next chunk", [deflated, Buffer.from("EXTRA")], 5],
+    [
+      "byte-by-byte with trailing bytes",
+      Array.from({ length: deflated.length + 2 }, (_, i) =>
+        Buffer.concat([deflated, Buffer.from("XY")]).subarray(i, i + 1),
+      ),
+      2,
+    ],
+    [
+      "concatenated zlib streams in same chunk",
+      [Buffer.concat([deflated, deflated])],
+      deflated.length,
+    ],
+    [
+      "concatenated zlib streams across chunks",
+      [deflated, deflated],
+      deflated.length,
+    ],
+  ] as const) {
+    await expect(runStream(chunks), label).rejects.toMatchObject({
+      reason: "malformed",
+      message: `Distribution zlib payload has at least ${String(expectedTrailing)} trailing byte(s) after the zlib stream`,
+      parseFailure: { field: "gzip" },
+    });
+  }
+
+  await expect(
+    runStream([deflated.subarray(0, deflated.length - 1)]),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { field: "gzip" },
+  });
+
+  await expect(
+    runStream(
+      [
+        Buffer.concat([
+          deflateSync(Buffer.alloc(1024 * 1024)),
+          Buffer.from("X"),
+        ]),
+      ],
+      16,
+    ),
+  ).rejects.toMatchObject({ reason: "limit" });
+});
+
+it("refuses zlib XAR members with trailing bytes and reports unknown coverage in MacosPkgArtifactReader", async () => {
+  const distribution = Buffer.from(
+    '<installer-gui-script minSpecVersion="1"><title>Trailing Test</title></installer-gui-script>',
+    "utf8",
+  );
+  const hello = Buffer.from("hello from compressed member\n", "utf8");
+  const validPkg = buildXar({
+    files: [
+      {
+        path: "Distribution",
+        bytes: distribution,
+        encoding: "application/x-gzip",
+      },
+      {
+        path: "hello.txt",
+        bytes: hello,
+        encoding: "application/x-gzip",
+      },
+    ],
+  });
+  const valid = await entriesOf(validPkg, "valid-zlib.pkg");
+  try {
+    expect(valid.coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
+    expect(valid.reader.formatMetadata()?.distribution?.title).toBe(
+      "Trailing Test",
+    );
+    expect(valid.reader.formatMetadata()?.refusals).toEqual([]);
+    const helloEntry = valid.entries.find((e) => e.path === "hello.txt");
+    expect(helloEntry).toBeDefined();
+    expect(
+      (await buffer(await valid.reader.open(helloEntry!))).equals(hello),
+    ).toBe(true);
+  } finally {
+    await valid.reader.close();
+  }
+
+  const trailingPkg = buildXar({
+    files: [
+      {
+        path: "Distribution",
+        bytes: distribution,
+        encoding: "application/x-gzip",
+        archivedPadding: 8,
+      },
+      {
+        path: "hello.txt",
+        bytes: hello,
+        encoding: "application/x-gzip",
+        archivedPadding: 4,
+      },
+    ],
+  });
+  const trailing = await entriesOf(trailingPkg, "member-trailing-zlib.pkg");
+  try {
+    const metadata = trailing.reader.formatMetadata();
+    expect(metadata?.distribution).toBeNull();
+    expect(metadata?.refusals).toEqual([
+      {
+        code: "gzip-inflate",
+        path: "Distribution",
+        message:
+          "Distribution zlib payload has 8 trailing byte(s) after the zlib stream",
+      },
+    ]);
+    expect(trailing.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          ABSENT_STAPLE_LIMITATION,
+          "Distribution zlib payload has 8 trailing byte(s) after the zlib stream",
+        ],
+      },
+    ]);
+    const distEntry = trailing.entries.find((e) => e.path === "Distribution");
+    expect(distEntry).toBeDefined();
+    await expect(trailing.reader.open(distEntry!)).rejects.toBeInstanceOf(
+      ArtifactEntryContentUnavailable,
+    );
+    const helloEntry = trailing.entries.find((e) => e.path === "hello.txt");
+    expect(helloEntry).toBeDefined();
+    const helloStream = await trailing.reader.open(helloEntry!);
+    await expect(buffer(helloStream)).rejects.toMatchObject({
+      reason: "malformed",
+      message:
+        "hello.txt zlib payload has at least 4 trailing byte(s) after the zlib stream",
+      parseFailure: { field: "gzip" },
+    });
+  } finally {
+    await trailing.reader.close();
+  }
+});
+
+it.each(["stored", "gzip"])(
+  "stops before a malformed %s odc pathname",
+  async (encoding) => {
+    for (const name of ["x\0y", "xyz"]) {
+      const archive = buildCpioOdc(
+        ["good", name, "later"].map((name) => ({ name, mode: 0o100644 })),
+      );
+      if (name === "xyz") archive[archive.indexOf("xyz") + 3] = 0x21;
+      const { reader, coverage, entries } = await entriesOf(
+        buildXar({
+          files: [
+            {
+              path: "Payload",
+              bytes: encoding === "gzip" ? gzipSync(archive) : archive,
+            },
+          ],
+        }),
+        "bad-name.pkg",
+      );
+      try {
+        expect(
+          entries
+            .map((entry) => entry.path)
+            .filter((path) => path.startsWith("Payload/")),
+        ).toEqual(["Payload/good"]);
+        expect(reader.formatMetadata()?.refusals).toEqual([
+          expect.objectContaining({
+            path: "Payload",
+            code: "cpio-malformed",
+            message: expect.stringContaining(
+              "member name is not exactly NUL-terminated",
+            ),
+          }),
+        ]);
+        expect(coverage).toEqual(unknownCoverage());
+      } finally {
+        await reader.close();
+      }
+    }
+  },
+);

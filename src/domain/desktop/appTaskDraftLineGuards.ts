@@ -8,32 +8,25 @@ import {
 } from "./appTaskDraftNoise.js";
 import { textOpensXml, type FileNote } from "./appTaskDraftFileNotes.js";
 
-/** Lines a text file's guard names, and how far from the added line it looks for them when it has no like sibling. */
 const MAX_GUARD_LINES = 2;
 const NEIGHBOURHOOD = 6;
-/** A guard line longer than this is not copied into the task. */
 const MAX_GUARD_TEXT = 2000;
 
-/** A list item's marker, as Zim's `[ ]` checkbox, a `*` bullet or `1.`; undefined for a line that is no list item. */
 const markerOf = (line: string): string | undefined =>
   /^\s*(?<marker>\[[ xX*>]?\]|[-*+•]|\d+[.)])\s/u.exec(line)?.groups?.marker;
 
-/** Whether a line is a command, as LyX's `\begin_layout Section` or `\end_layout`. */
 const isCommand = (line: string) => /^\s*\\[\p{L}_]+\b/u.test(line);
 
-/** Whether a line is only markup: a command, tags with no text between them, as KmPlot's `<fonts>` or `</node>`, or a key alone, as a RedNotebook day's `24:`. */
 const isMarkup = (line: string) =>
   isCommand(line) ||
   !/[\p{L}\d]/u.test(
     line.replaceAll(/<[^>]*>/gu, "").replace(/^\s*[^\s:]+:\s*$/u, ""),
   );
 
-/** The keyword a line of a line-keyed format opens with, as a gettext catalogue's `msgstr "…"`, or its `key:` or `key =`. */
 const keywordOf = (line: string): string | undefined =>
   /^\s*(?<keyword>[A-Za-z_][\w.-]*)(?:\s*[:=]|\s+")/u.exec(line)?.groups
     ?.keyword;
 
-/** What kind of line a line is, for its like siblings: a list item's marker, the command opening it, as `\begin_layout Section` opens a LyX heading, or its keyword (`keywordOf`), as Poedit's other `msgstr` lines. */
 const kindOf = (lines: readonly string[], index: number) => {
   const line = lines[index] ?? "";
   const marker = markerOf(line);
@@ -48,18 +41,6 @@ const kindOf = (lines: readonly string[], index: number) => {
         : `keyword\u0000${keyword}`;
 };
 
-/**
- * A `lines_present` guard of a text file's unchanged lines beside the first
- * line an edit added, for an author to add by choice: the nearest lines of
- * its kind (`kindOf`), as the other `[ ]` action items around a new one,
- * the other headings a LyX command opens or a gettext catalogue's other
- * `msgstr` lines, never its own record's `msgid`, kept in file order; or,
- * when it has no such sibling, the nearest lines with words in them. Each
- * is text
- * the seed and the end both hold once: never a line of markup alone, as
- * LyX's `\end_layout`, a tag or a key with no text, nor one that repeats.
- * None when nothing was added.
- */
 export const lineGuards = (
   file: string,
   before: readonly string[],
@@ -69,40 +50,39 @@ export const lineGuards = (
   const at = after.findIndex((line) => !seed.has(line));
   if (at < 0) return [];
   const kind = kindOf(after, at);
-  const kept = after
-    .map((line, index) => ({ line, index }))
-    .filter(
-      ({ line, index }) =>
-        index !== at &&
-        seed.get(line) === 1 &&
-        end.get(line) === 1 &&
-        line.length <= MAX_GUARD_TEXT &&
-        /[\p{L}\d]/u.test(line) &&
-        !isMarkup(line),
-    )
-    .toSorted(
-      (left, right) =>
-        Math.abs(left.index - at) - Math.abs(right.index - at) ||
-        left.index - right.index,
-    );
-  const siblings = kept.filter(
-    ({ index }) => kind !== undefined && kindOf(after, index) === kind,
-  );
-  const near = kept.filter(
-    ({ index }) => Math.abs(index - at) <= NEIGHBOURHOOD,
-  );
+  const siblings: number[] = [];
+  const near: number[] = [];
+  const preferred = kind === undefined ? near : siblings;
+  const radius =
+    kind === undefined ? NEIGHBOURHOOD : Math.max(at, after.length - 1 - at);
+  search: for (let distance = 1; distance <= radius; distance += 1) {
+    for (const index of [at - distance, at + distance]) {
+      const line = after[index];
+      if (
+        line === undefined ||
+        seed.get(line) !== 1 ||
+        end.get(line) !== 1 ||
+        line.length > MAX_GUARD_TEXT ||
+        !/[\p{L}\d]/u.test(line) ||
+        isMarkup(line)
+      )
+        continue;
+      if (kind !== undefined && kindOf(after, index) === kind)
+        siblings.push(index);
+      else if (distance <= NEIGHBOURHOOD && near.length < MAX_GUARD_LINES)
+        near.push(index);
+      // generation-cap: suggested line guards
+      if (preferred.length === MAX_GUARD_LINES) break search;
+    }
+  }
   const lines = (siblings.length > 0 ? siblings : near)
-    // generation-cap: suggested line guards
-    .slice(0, MAX_GUARD_LINES)
-    .toSorted((left, right) => left.index - right.index)
-    .map(({ line }) => line);
+    .toSorted((left, right) => left - right)
+    .map((index) => after[index]!);
   return lines.length === 0 ? [] : [{ kind: "lines_present", file, lines }];
 };
 
-/** A run of letters, digits, `_` and `-`, a token a line may hold. */
 const TOKEN = /[\p{L}\d_-]+/gu;
 
-/** Where a line's first identifiable generated time or id starts; -1 when it holds none. */
 const volatileAt = (
   line: string,
   xmlQuotes: ReadonlySet<number>,
@@ -151,15 +131,6 @@ const volatileAt = (
   return -1;
 };
 
-/**
- * Checks of the lines a text file gained: a `lines_present` of those whole,
- * and, for a line holding a value the app generates, as a Freeplane map's
- * `ID="ID_329023692" CREATED="1793955250671"`, which a later save of the same
- * edit would not repeat, a `line_count` of the lines holding its text up to
- * that value, as `<node TEXT="Water filter" ID="`, at the end's number,
- * where that number changed and both views hold the whole file (`counted`);
- * a note on a line no such text names.
- */
 export const addedLineChecks = (
   file: string,
   lines: {

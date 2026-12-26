@@ -23,7 +23,6 @@ import {
 import { requirePeExtent } from "../../domain/pe/peImageHeaders.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** The same bounded XML signature probe artifact inventory runs. */
 const hasXmlPlistSignature = (bytes: Buffer): boolean => {
   const probe = createXmlPlistSignatureProbe();
   probe.write(bytes.subarray(0, MAX_XML_PLIST_PROBE_BYTES));
@@ -41,7 +40,6 @@ const recognizeLeadingFormat = (bytes: Buffer): PeOverlayLeadingFormat => {
   return format === "iso9660" ? "unrecognized" : (format ?? "unrecognized");
 };
 
-/** Project the shared PE owner's declared section facts onto overlay inputs. */
 function* overlaySections(
   sections: readonly PeImageSection[],
 ): Generator<PeOverlaySectionInput, void, undefined> {
@@ -90,18 +88,10 @@ const describeRange = (
   };
 };
 
-/**
- * Report where one PE image ends on disk and which bytes follow it.
- * Layout and extent checks belong to computePeOverlay; this parser only
- * guards the byte slices it measures. Hashes and entropy cover
- * non-certificate ranges only.
- */
 export const parsePeOverlay = (
   bytes: Buffer,
   artifact: PeOverlay["artifact"],
 ): PeOverlay => {
-  // Header admission only: section raw ranges are checked by computePeOverlay,
-  // which names the section whose bytes leave the artifact.
   const image = readPeImage(bytes, "headers");
   const facts: PeOverlayHeaderFacts = {
     sizeOfHeaders: image.pe_size_of_headers,

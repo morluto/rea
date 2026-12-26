@@ -22,13 +22,11 @@ const INSTALLED: DesktopPackage = {
 
 const BYTES = "!<arch>\ndebian-binary\n";
 
-/** `dpkg-query -W` on a host where libgl1-mesa-glx is gone and libgl1 provides nothing extra. */
 const INSTALLED_PACKAGES = {
   stdout: "libc6\tinstalled\t\nlibgl1\tinstalled\t\ndpkg\tinstalled\t\n",
   exitCode: 0,
 } as const;
 
-/** A package file on disk and a runner that answers dpkg-deb with `reply` and dpkg-query with `packages`, recording each call. */
 const inspect = async (
   reply: QueryOutcome,
   installed: DesktopPackage = INSTALLED,
@@ -309,7 +307,6 @@ describe("inspectPackageFile while the file changes", () => {
       path,
       INSTALLED,
       async () => {
-        // Another package takes the file's place after dpkg-deb has read it.
         await writeFile(join(folder, "other.deb"), `${BYTES}other\n`);
         await rename(join(folder, "other.deb"), path);
         return { stdout: DPKG_DEB_OUTPUT, exitCode: 0 };

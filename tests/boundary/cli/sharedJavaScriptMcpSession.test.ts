@@ -51,7 +51,6 @@ test("uses the file session when the case does not own a server", async () => {
 
 let fileSession: SharedMcpCall | undefined;
 
-/** Record the first selected case and compare later cases when they also run. */
 const useFileSession = async (cli: TestCli): Promise<SharedMcpCall> => {
   const open = cli.sharedMcpCall;
   if (open === undefined)

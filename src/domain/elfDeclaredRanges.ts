@@ -8,14 +8,24 @@ import {
   PT_INTERP,
 } from "./elfProgramHeader.js";
 import { readElfRawTableDeclarations } from "./elfRawTableDeclarations.js";
-import { readElfFixedHeader, type ElfFixedHeader } from "./elfFixedHeader.js";
+import type { BinaryFormatFailure } from "./binaryContainer.js";
+import {
+  admitElfFixedHeaderFacts,
+  readElfHeaderFacts,
+  type ElfFixedHeader,
+} from "./elfFixedHeader.js";
 import { err, ok, type Result } from "./result.js";
 
 const SHN_LORESERVE = 0xff00;
 
+export type ElfDeclarationFailure = string | BinaryFormatFailure;
+
+export const elfDeclarationFailureMessage = (
+  failure: ElfDeclarationFailure,
+): string => (typeof failure === "string" ? failure : failure.message);
+
 export type ElfSectionRangePolicy = "strict" | "observe";
 
-/** Optional/trailing section-table or section-payload truncation observed in `"observe"` mode. */
 export type ElfSectionTruncation =
   | {
       readonly kind: "truncated_section_table";
@@ -39,7 +49,6 @@ export interface ElfDeclaredRangeFacts {
   readonly sectionTruncation?: ElfSectionTruncation;
 }
 
-/** Positional source requests; the caller owns the descriptor and cancellation. */
 export interface ElfDeclarationRead {
   readonly offset: number;
   readonly size: number;
@@ -57,7 +66,6 @@ export interface ElfTableDeclarations {
   readonly sections: ElfDeclaredTable & { readonly namesIndex: number };
 }
 
-/** Zero-sized/inactive declarations own no file bytes. Arithmetic stays exact. */
 const rangeFailure = (
   label: string,
   offset: bigint,
@@ -74,7 +82,12 @@ interface RawTableDeclaration {
   readonly width: number;
 }
 
-const tableStructureFailure = (
+export const elfEntryHasFileRange = (
+  kind: "program" | "section",
+  type: number,
+): boolean => type !== 0 && (kind !== "section" || type !== 8);
+
+export const elfTableStructureFailure = (
   kind: "program" | "section",
   table: RawTableDeclaration,
   header: ElfFixedHeader,
@@ -86,7 +99,6 @@ const tableStructureFailure = (
       : elfSectionHeaderWidth(header.elfClass);
   const label = `${kind} header table`;
   if (table.width < minimumWidth) return `invalid ELF ${label} entry width`;
-  // e_ehsize can extend past the class minimum. Bytes below it are the header.
   if (table.offset < BigInt(header.headerSize))
     return `ELF ${label} overlaps the fixed header`;
   return undefined;
@@ -112,7 +124,7 @@ const tableFailure = (
   header: ElfFixedHeader,
   fileSize: number,
 ): string | undefined =>
-  tableStructureFailure(kind, table, header) ??
+  elfTableStructureFailure(kind, table, header) ??
   tableRangeFailure(kind, table, fileSize);
 
 interface TableCounts {
@@ -158,7 +170,6 @@ const extendedCounts = (
   return ok(counts);
 };
 
-/** Admit the fixed section table declarations before inspecting any rows. */
 export const validateElfSectionTableFields = (tables: {
   readonly programs: { readonly count: number };
   readonly sections: {
@@ -190,10 +201,12 @@ export function* readElfTableDeclarationsWithPolicy(
   sectionRanges: ElfSectionRangePolicy,
 ): Generator<
   ElfDeclarationRead,
-  Result<ElfTableDeclarationsObservation, string>,
+  Result<ElfTableDeclarationsObservation, ElfDeclarationFailure>,
   Buffer
 > {
-  const fixed = readElfFixedHeader(bytes, fileSize);
+  const facts = readElfHeaderFacts(bytes, fileSize);
+  if (!facts.ok) return facts;
+  const fixed = admitElfFixedHeaderFacts(facts.value, fileSize);
   if (!fixed.ok) return fixed;
   const header = fixed.value;
   const raw = readElfRawTableDeclarations(bytes, header);
@@ -238,7 +251,7 @@ export function* readElfTableDeclarationsWithPolicy(
     fileSize,
   );
   if (programFailure !== undefined) return err(programFailure);
-  const sectionStructureFailure = tableStructureFailure(
+  const sectionStructureFailure = elfTableStructureFailure(
     "section",
     { offset: sectionOffset, count: sectionCount, width: sectionWidth },
     header,
@@ -271,8 +284,6 @@ export function* readElfTableDeclarationsWithPolicy(
       reason: sectionRangeError,
     };
   }
-  // A validated table (or the captured prefix of one) fits the host-sized file,
-  // so its examined record count is exact.
   return ok({
     declarations: {
       header,
@@ -292,11 +303,32 @@ export function* readElfTableDeclarationsWithPolicy(
   });
 }
 
-/** Canonical table declarations, including extended counts in inactive section zero. */
+/** Work batches for an admitted table; the byte size is not an admission limit. */
+export function* elfHeaderTableBatches(
+  table: ElfDeclaredTable,
+): Generator<
+  ElfDeclarationRead & { readonly index: number; readonly count: number }
+> {
+  const perRead = Math.max(1, Math.floor((64 * 1024) / table.width));
+  for (let index = 0; index < table.count; index += perRead) {
+    const count = Math.min(perRead, table.count - index);
+    yield {
+      index,
+      count,
+      offset: Number(table.offset) + index * table.width,
+      size: count * table.width,
+    };
+  }
+}
+
 export function* readElfTableDeclarations(
   bytes: Buffer,
   fileSize: number,
-): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
+): Generator<
+  ElfDeclarationRead,
+  Result<ElfTableDeclarations, ElfDeclarationFailure>,
+  Buffer
+> {
   const result = yield* readElfTableDeclarationsWithPolicy(
     bytes,
     fileSize,
@@ -305,7 +337,6 @@ export function* readElfTableDeclarations(
   return result.ok ? ok(result.value.declarations) : result;
 }
 
-/** Examine only header records; referenced payloads are range-checked, never copied. */
 function* inspectTableRanges(
   kind: "program" | "section",
   table: ElfDeclaredTable,
@@ -319,14 +350,8 @@ function* inspectTableRanges(
 > {
   if (table.count === 0) return ok({ hasInterpreter: false });
   let hasInterpreter = false;
-  const perRead = Math.max(1, Math.floor((64 * 1024) / table.width));
-  for (let index = 0; index < table.count; index += perRead) {
-    const count = Math.min(perRead, table.count - index);
-    const size = count * table.width;
-    const bytes = yield {
-      offset: Number(table.offset) + index * table.width,
-      size,
-    };
+  for (const { index, count, offset, size } of elfHeaderTableBatches(table)) {
+    const bytes = yield { offset, size };
     if (bytes.length !== size) return err(`truncated ELF ${kind} header table`);
     for (let item = 0; item < count; item++) {
       const at = item * table.width;
@@ -344,8 +369,7 @@ function* inspectTableRanges(
             );
       if (!parsed.ok) return err(parsed.error.message);
       const facts = parsed.value;
-      if (facts.type === 0 || (kind === "section" && facts.type === 8))
-        continue;
+      if (!elfEntryHasFileRange(kind, facts.type)) continue;
       const offset = facts.offset;
       const length = "fileSize" in facts ? facts.fileSize : facts.size;
       const failure = rangeFailure(
@@ -369,8 +393,7 @@ function* inspectTableRanges(
           });
         return err(failure);
       }
-      if (kind === "program" && facts.type === PT_INTERP) {
-        // The declared range must fit at least one pathname byte and its NUL.
+      if (kind === "program" && facts.type === PT_INTERP && length !== 0n) {
         if (length < 2n) return err("invalid ELF PT_INTERP file size");
         hasInterpreter = true;
       }
@@ -379,12 +402,6 @@ function* inspectTableRanges(
   return ok({ hasInterpreter });
 }
 
-/**
- * Physical extent admission, independent of section names, CPU lanes and decoder budgets.
- * Under `sectionRanges: "strict"` (default), any out-of-file section table or payload fails
- * closed. Under `sectionRanges: "observe"`, fatal framing and program-header checks still fail
- * closed while trailing section-table/payload truncation is surfaced as `sectionTruncation`.
- */
 export function* validateElfDeclaredRanges(
   prefix: Buffer,
   fileSize: number,
@@ -400,7 +417,7 @@ export function* validateElfDeclaredRanges(
     fileSize,
     sectionRanges,
   );
-  if (!resolved.ok) return resolved;
+  if (!resolved.ok) return err(elfDeclarationFailureMessage(resolved.error));
   const { header, programs, sections } = resolved.value.declarations;
   const programFacts = yield* inspectTableRanges(
     "program",
@@ -409,9 +426,6 @@ export function* validateElfDeclaredRanges(
     fileSize,
   );
   if (!programFacts.ok) return programFacts;
-  // Inspect every complete captured section header even when the table is
-  // truncated so an out-of-file section payload still overrides table-only
-  // truncation and prevents admission.
   const sectionFacts = yield* inspectTableRanges(
     "section",
     sections,

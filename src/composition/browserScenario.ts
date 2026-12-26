@@ -2,7 +2,6 @@ import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapture
 import { PlaywrightBrowserScenarioProvider } from "../browser/PlaywrightBrowserScenarioProvider.js";
 import { PlaywrightScenarioSession } from "../browser/PlaywrightScenarioSession.js";
 
-/** Construct a fresh provider without opening a target or acquiring an engine. */
 export const createBrowserScenarioProvider = (
   environment: Readonly<Record<string, string | undefined>>,
 ): BrowserScenarioCapturePort =>

@@ -27,7 +27,6 @@ if (process.env.REA_VERIFY_GO_COMMAND !== undefined && !isAbsolute(compiler))
 let compilerVersion = null;
 const run = createVerifierRun();
 const root = await VerifierFixture.open({ prefix: "rea-go-verifier-" });
-// Keep Go's directory enumeration below the private root's Windows ownership lease.
 const sourceRoot = join(root.path, "source");
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const environment = Object.fromEntries(
@@ -50,7 +49,6 @@ const goEnvironment = {
   GOCACHE: join(root.path, "cache"),
   GOMODCACHE: join(root.path, "modules"),
   GOTMPDIR: join(root.path, "tmp"),
-  // Go's own verifier seam isolates telemetry; no global configuration is changed.
   TEST_TELEMETRY_DIR: join(root.path, "telemetry"),
 };
 let client;
@@ -139,7 +137,7 @@ try {
       const sectionless = join(root.path, "linux-amd64-sectionless");
       const bytes = Buffer.from(await readFile(path));
       bytes.fill(0, 40, 48); // ELF64 e_shoff.
-      bytes.fill(0, 58, 64); // e_shentsize, e_shnum and e_shstrndx.
+      bytes.fill(0, 58, 64);
       await writeFile(sectionless, bytes);
       const sectionlessInfo = await verify(
         sectionless,
@@ -171,8 +169,6 @@ try {
       pieBytes.fill(0, 58, 64);
       const pieSectionless = `${pie}-sectionless`;
       await writeFile(pieSectionless, pieBytes);
-      // Keep the producer image as the independent oracle. Removing section
-      // headers must preserve every metadata field and original source span.
       const retainedInfo = await verify(
         pieSectionless,
         target,
@@ -563,7 +559,6 @@ function normalizeModule(module) {
 }
 
 function normalizeObservedModule(module) {
-  // debug/buildinfo JSON represents both absent and explicitly empty sums as "".
   const identity = (value) => ({
     ...value,
     sum: value.sum === "" ? null : value.sum,

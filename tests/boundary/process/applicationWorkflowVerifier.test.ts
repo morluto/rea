@@ -48,7 +48,7 @@ describe("local application workflow verifier", () => {
     });
   });
 
-  it("reports an added parser return field", async () => {
+  it("traces the parser module and reports its added return field", async () => {
     const root = await createTestTempDirectory("rea-shape-verifier-");
     const left = join(root, "left");
     const right = join(root, "right");
@@ -83,6 +83,11 @@ describe("local application workflow verifier", () => {
       { cwd: process.cwd(), maxBuffer: 16 * 1_024 * 1_024 },
     );
     const result = JSON.parse(stdout);
+    expect(result.trace.seed).toMatchObject({
+      kind: "module",
+      value: "parser.mjs",
+    });
+    expect(result.trace.summary.matched_seeds).toBeGreaterThan(0);
     expect(result.export_shape_comparison).toMatchObject({
       summary: { added: 1, removed: 0, changed: 0, unknown: 3 },
       changes: expect.arrayContaining([

@@ -13,7 +13,6 @@ const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
 );
 if (contract === undefined)
   throw new Error("Missing inspect_pe_imports contract");
-// Complete delivery is the harness default for these calls.
 const completeImportsEvidence = contract.outputSchema.safeExtend({
   normalized_result: peImportsSchema,
 });
@@ -66,7 +65,6 @@ cliTest.for(cases)(
         }),
       );
     }
-    // Independently decoded with pefile 2024.8.26 on these same fixture bytes.
     expect(report.imphash.md5).toBe(
       gap === "none" && kind === "standard"
         ? "7a7803027531302026dedc7b5f6025f2"

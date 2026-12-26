@@ -37,7 +37,6 @@ it.each(["physical", "cleanup", "waiter-cancelled"] as const)(
     expect(prepare.mock.calls).toEqual([[first.signal]]);
     expect(assertOpen).not.toHaveBeenCalled();
 
-    // A later call can try again after the failed shared preparation settles.
     await expect(owner.run(undefined)).resolves.toBeUndefined();
     expect(prepare.mock.calls).toEqual([[first.signal], [undefined]]);
   },

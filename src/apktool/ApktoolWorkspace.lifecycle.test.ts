@@ -481,7 +481,6 @@ it.each(["EACCES", "EPERM", "EIO", "ENOENT"] as const)(
         .snapshotInput(input, "decode_android_resources")
         .catch((cause: unknown) => cause);
       if (code === "EIO") expect(result).toBe(failure);
-      // A missing selected APK is the shared selected-file refusal.
       else if (code === "ENOENT")
         expect(result).toMatchObject({
           _tag: "AnalysisInputError",

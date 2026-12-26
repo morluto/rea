@@ -32,7 +32,6 @@ const linuxGetconf = (name: "PAGE_SIZE" | "ARG_MAX"): number => {
   return value;
 };
 
-/** Linux `execve` stores one native pointer per argv and environment string. */
 const linuxPointerBytes = (): number =>
   process.arch === "arm" ||
   process.arch === "ia32" ||
@@ -139,7 +138,6 @@ processTest.skipIf(process.platform !== "linux")(
     );
     if (pageSize === 4096)
       expect(LINUX_4K_SINGLE_ARGUMENT_BYTES).toBe(singleStringBytes);
-    // The filename is copied before argv, so the executable path is counted twice.
     const fixedStringBytes =
       execStringBytes(process.execPath) +
       execStringBytes(process.execPath) +

@@ -95,7 +95,6 @@ const handoffsRequestSchema = z.strictObject({
   collection: z.literal("native_handoffs"),
 });
 
-/** Page one collection of a completed feature trace in its retained order. */
 export const featureTraceViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -109,7 +108,6 @@ export const featureTraceViewRequestSchema = z.discriminatedUnion(
 
 type FeatureTraceViewRequest = z.output<typeof featureTraceViewRequestSchema>;
 
-/** Compact node identity and support; full observations are opt-in. */
 const featureTraceNodeRowSchema = applicationNodeSchema
   .pick({ node_id: true, kind: true, identity: true })
   .extend({
@@ -121,11 +119,6 @@ const featureTraceNodeRowSchema = applicationNodeSchema
     observations: applicationNodeSchema.shape.observations.exactOptional(),
   });
 
-/**
- * Each collection's request bound to its own rows, so a reply cannot pair one
- * collection with another's rows. Rows are the producer's exact records or the
- * compact node projection.
- */
 export const featureTraceViewCollections = {
   paths: { request: pathsRequestSchema, rows: z.array(trace.paths.element) },
   nodes: {
@@ -143,7 +136,6 @@ export const featureTraceViewCollections = {
   },
 } as const;
 
-/** Trace identity and coverage repeated with every view so selected rows stay traceable. */
 export const featureTraceViewContextSchema = z.strictObject({
   trace_id: trace.trace_id,
   source_evidence_id: trace.source_evidence_id,
@@ -158,7 +150,6 @@ export const featureTraceViewContextSchema = z.strictObject({
   evidence_links: trace.evidence_links,
 });
 
-/** Summary context adds the producer's already paged no-match discovery. */
 export const featureTraceSummarySchema = featureTraceViewContextSchema.extend({
   semantic_discovery: trace.semantic_discovery,
   limitation_count: z.int().nonnegative(),
@@ -203,7 +194,6 @@ const nodeRow = (
   ...(includeObservations ? { observations: node.observations } : {}),
 });
 
-/** One page per collection, built in its own branch so view and rows stay correlated. */
 const tracePage = <Shared extends { readonly parent_evidence_id: string }>(
   result: ApplicationFeatureTraceResult,
   view: FeatureTraceViewRequest,
@@ -269,7 +259,6 @@ const tracePage = <Shared extends { readonly parent_evidence_id: string }>(
   );
 };
 
-/** Select retained trace facts without re-running traversal or changing its coverage. */
 export const projectFeatureTraceView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

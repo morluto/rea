@@ -429,7 +429,6 @@ it.each([
   if (problem === "owner-link-mismatch") owner.link = 0;
   if (problem === "wrong-meaning")
     relocation.symbol_reference_meaning = "zero-symbol-value";
-  // Elf32_Sym is 16 bytes and Elf64_Sym 24; the minimum follows the ELF class.
   if (problem.includes("elf32")) {
     if (problem.startsWith("elf32"))
       value.architecture = {

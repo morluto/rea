@@ -8,7 +8,6 @@ const clarificationSchema = z.strictObject({
   question: z.string().refine((value) => value.trim().length > 0),
 });
 
-/** The missing-target prompt and its whole-answer grammar share one owner. */
 export const MISSING_TARGET_SCENARIO = {
   id: "missing-target",
   expectedFirstTool: null,
@@ -31,7 +30,6 @@ type NativeSessionOutcome =
   | "opened-and-closed"
   | "failed";
 
-/** Expected refusal is distinct from acquisition, which always requires close. */
 const nativeSessionOutcome = ({
   reaCalls,
 }: CodexAgentMetrics): NativeSessionOutcome => {
@@ -53,7 +51,6 @@ const nativeSessionOutcome = ({
     : "failed";
 };
 
-/** Routing/cleanup trial; it does not establish real-engine analysis correctness. */
 export const nativeProviderScenario = (target: string) => ({
   id: "native",
   expectedFirstTool: "open_binary",

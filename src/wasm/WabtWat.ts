@@ -9,11 +9,9 @@ import { err, ok, type Result } from "../domain/result.js";
 interface WabtNameMetadataFailure {
   readonly _tag: "WabtNameMetadataFailure";
   readonly reason: string;
-  /** Names WABT already observed before rejecting the remaining metadata. */
   readonly partial: readonly string[];
 }
 
-/** Read only module-name metadata from WABT's preserved name-section payload. */
 const moduleNames = (
   bytes: Uint8Array,
 ): Result<readonly string[], WabtNameMetadataFailure> => {
@@ -45,7 +43,6 @@ const moduleNames = (
         names.push(
           decodeStrictUtf8(bytes.subarray(offset, nameEnd), "preserve"),
         );
-        // WABT calls OnModuleName before rejecting trailing subsection bytes.
         if (nameEnd !== end)
           throw new WabtAdmissionError("unfinished_module_name");
       }
@@ -62,7 +59,6 @@ const moduleNames = (
   return ok(names);
 };
 
-/** Extract exact top-level WABT WAT forms; no raw WASM decoding or import/export name unescaping. */
 export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
   if (!/^\(module(?:\s|\))/u.test(text))
     throw new WabtAdmissionError("unsupported_module_prefix");
@@ -78,7 +74,6 @@ export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
   let closed = false;
   const boundaries = /[()";]/gu;
   for (let index = 0; index < text.length; index++) {
-    // Instructions and whitespace inside a form cannot change its framing.
     if (depth > 0) {
       boundaries.lastIndex = index;
       const boundary = boundaries.exec(text);
@@ -116,7 +111,6 @@ export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
           if (prefix === null)
             throw new WabtAdmissionError("unsupported_custom_name");
           const nameString = watString(form, prefix[0].length);
-          // A WASM name is length-delimited UTF-8; leading U+FEFF is name data.
           const name = decodeStrictUtf8(nameString.bytes, "preserve");
           customSectionNames.push(name);
           if (name === "name") {
@@ -128,8 +122,6 @@ export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
               nameString.end + payloadPrefix[0].length,
             );
             const names = moduleNames(payload.bytes);
-            // Framing needs every observed display, even when optional
-            // metadata coverage is incomplete in this or an earlier section.
             debugModuleNames.push(
               ...(names.ok ? names.value : names.error.partial),
             );

@@ -1,3 +1,9 @@
+import {
+  artifactIntegrityClaimSchema,
+  type ArtifactIntegrityClaim,
+} from "../domain/artifactIntegrity.js";
+import { addAbortListener } from "node:events";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
@@ -14,6 +20,7 @@ import {
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
+  hasTruncatedXarMagicPrefix,
   XAR_VERSION,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
@@ -28,6 +35,7 @@ import {
 } from "../domain/xmlDocument.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import {
@@ -41,7 +49,7 @@ import {
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -68,13 +76,17 @@ import {
 } from "./macosPkg/XarInflate.js";
 import {
   parseDistributionXml,
+  packageInfoRecordCount,
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarTocChecksumFailure } from "./macosPkg/XarTocChecksum.js";
 import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
   parseXarTocXml,
+  xarRecordCarriesData,
+  type XarChecksumRecord,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -107,6 +119,14 @@ const xarEntryMetadata = (
   gid: null,
   symlink_target: file.link,
 });
+
+const xarIntegrityClaim = (
+  checksum: XarChecksumRecord | null,
+): ArtifactIntegrityClaim | null =>
+  artifactIntegrityClaimSchema.safeParse({
+    algorithm: checksum?.algorithm,
+    digest: checksum?.value,
+  }).data ?? null;
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -183,7 +203,6 @@ const specialMemberType = (mode: number): string => {
   }
 };
 
-/** Any owner, group or other execute bit in the parsed XAR TOC mode counts. */
 const xarModeIsExecutable = (mode: number | null): boolean =>
   mode !== null && (mode & 0o111) !== 0;
 
@@ -192,13 +211,11 @@ const basename = (path: string): string => {
   return slash === -1 ? path : path.slice(slash + 1);
 };
 
-/** Strip all leading `./` segments; returns null for archive-root entries (`.`, `./`, `./.`, `././`, ...). */
 const cpioRelativePath = (name: string): string | null => {
-  const stripped = withoutCurrentDirectoryPrefix(name);
+  const stripped = withoutRedundantSegments(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 
-/** True when a decode stopped at the remaining shared expansion budget. */
 const stoppedBySharedBudget = (
   error: MacosPkgParseError,
   remainingBudget: number,
@@ -228,6 +245,7 @@ const refusalFromParse = (
   else if (error.kind === "unsupported")
     code =
       field === "encoding" ? "unsupported-encoding" : "unsupported-compression";
+  else if (field === "gzip") code = "gzip-inflate";
   else if (error.kind === "truncated") {
     if (field === "header") code = "truncated-header";
     else if (field === "toc" || field === "toc_length_compressed")
@@ -235,11 +253,18 @@ const refusalFromParse = (
     else if (cpioField) code = "cpio-malformed";
     else code = "heap-out-of-bounds";
   } else if (field === "extracted-size") code = "extracted-size-mismatch";
-  else if (field === "gzip") code = "gzip-inflate";
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
-  return { code, message: error.message, path };
+  const refusal = { code, message: error.message, path };
+  const { failure } = error;
+  if (failure.kind !== "truncated" || failure.extent === undefined)
+    return refusal;
+  return {
+    ...refusal,
+    ...(failure.offset === undefined ? {} : { offset: failure.offset }),
+    extent: failure.extent,
+  };
 };
 
 const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
@@ -254,12 +279,10 @@ const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
       })
     : artifactFormatFailure(error.failure, { cause: error });
 
-/** Inventory a macOS flat installer package (XAR `.pkg`) without executing it. */
 export class MacosPkgArtifactReader implements ArtifactReader {
   readonly format = "pkg" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #entries = new Map<string, StoredEntry>();
-  /** Content failures discovered while preparing individual entries. */
   readonly #refusedContent = new Map<string, string>();
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
@@ -388,7 +411,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           signal,
           cancellationFailure,
         });
-        decode = createBoundedXarInflate(budget, stored.path);
+        decode = createBoundedXarInflate(
+          budget,
+          stored.path,
+          stored.origin.archivedLength,
+        );
       } else
         throw new ArtifactEntryContentUnavailable(
           `XAR member encoding ${stored.origin.encoding} is unsupported`,
@@ -444,16 +471,21 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   }
 
   async #prepare(signal?: AbortSignal): Promise<void> {
-    // A retried preparation rebuilds inventory and refusals from scratch.
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
-    this.#expansionBudgetBytes =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+    this.#expansionBudgetBytes = artifactExpansionBudgetBytes(
+      initial.size,
+      this.#expandedBytes,
+    );
     const metadata = emptyMetadata();
+    const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {
       this.#metadata = metadata;
-      this.#coverage = { status: "unknown", limitations: [message] };
+      this.#coverage = {
+        status: "unknown",
+        limitations: [...extentLimitations, message],
+      };
     };
     const prefix = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
@@ -463,21 +495,16 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       initial.size,
       signal,
     );
-    if (!hasXarMagic(prefix))
+    if (
+      !hasXarMagic(prefix) &&
+      !hasTruncatedXarMagicPrefix(prefix, initial.size)
+    )
       throw malformedArtifact(
         MACOS_PKG_FORMAT,
         "Installer package magic is not xar!",
         { field: "magic" },
       );
-    metadata.xar.magic = XAR_MAGIC_TEXT;
-    if (prefix.length < XAR_HEADER_MIN_BYTES) {
-      metadata.refusals.push({
-        code: "truncated-header",
-        message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
-        path: null,
-      });
-      return finishUnknown(metadata.refusals[0]!.message);
-    }
+    metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));
@@ -502,6 +529,22 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR header version ${String(header.version)} is not ${String(XAR_VERSION)}; remaining fields were still read`,
         path: null,
       });
+    const headerEnd = Math.min(header.headerSize, initial.size);
+    if (headerEnd > XAR_HEADER_MIN_BYTES) {
+      const extra = await readArtifactFileBytes(
+        MACOS_PKG_FORMAT,
+        handle,
+        XAR_HEADER_MIN_BYTES,
+        headerEnd - XAR_HEADER_MIN_BYTES,
+        initial.size,
+        signal,
+      );
+      const nonzero = extra.findIndex((byte) => byte !== 0);
+      if (nonzero !== -1)
+        extentLimitations.push(
+          `${String(extra.length)} XAR header byte(s) past the ${String(XAR_HEADER_MIN_BYTES)}-byte header contain nonzero data, the first at file offset ${String(XAR_HEADER_MIN_BYTES + nonzero)}, and were not interpreted or exposed as entries.`,
+        );
+    }
     if (header.heapOffset > initial.size) {
       metadata.refusals.push({
         code: "toc-past-eof",
@@ -519,10 +562,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     let tocXml: Buffer;
+    let consumedBytes: number;
     try {
-      tocXml = inflateSync(compressedToc, {
-        maxOutputLength: MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
-      });
+      ({ buffer: tocXml, consumedBytes } = nodeCodecResult(
+        inflateSync(compressedToc, {
+          info: true,
+          maxOutputLength: MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
+        }),
+      ));
     } catch (cause: unknown) {
       if (isZlibOutputLimitError(cause))
         throw readerFailure(
@@ -545,6 +592,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       });
       return finishUnknown(metadata.refusals.at(-1)!.message);
     }
+    if (consumedBytes < compressedToc.length)
+      extentLimitations.push(
+        `${String(compressedToc.length - consumedBytes)} byte(s) inside the declared compressed TOC extent, the first at file offset ${String(header.headerSize + consumedBytes)}, follow the TOC zlib stream and were not exposed as entries.`,
+      );
+    if (tocXml.length !== header.tocUncompressedLength)
+      extentLimitations.push(
+        `XAR toc_length_uncompressed declares ${String(header.tocUncompressedLength)} bytes but the inflated TOC is ${String(tocXml.length)} bytes.`,
+      );
     const toc = parseXarTocXml(tocXml);
     if (!toc.ok) {
       if (toc.error.kind === "limit") throw readerFailure(toc.error);
@@ -570,7 +625,17 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       })),
       verification: "not_verified",
     };
-    const limitations: string[] = [];
+    const limitations: string[] = [...extentLimitations];
+    const unexposedExtents: string[] = [];
+    const checksumFailure = await xarTocChecksumFailure({
+      handle,
+      fileSize: initial.size,
+      heapOffset: header.heapOffset,
+      compressedToc,
+      checksum: toc.value.checksum,
+      signal,
+    });
+    if (checksumFailure !== undefined) unexposedExtents.push(checksumFailure);
     if (metadata.signature.present)
       limitations.push(
         "XAR table of contents signature is reported and not verified.",
@@ -596,9 +661,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         limitations.push(rangeError.message);
         continue;
       }
-      if (file.type === "directory" || file.data === null)
-        this.#addXarDeclaration(file, index);
-      else {
+      if (!xarRecordCarriesData(file) || file.data === null) {
+        const unexposed = this.#addXarDeclaration(file, index);
+        if (unexposed !== undefined) unexposedExtents.push(unexposed);
+      } else {
         const adapterKey = this.#addXarFile(file, index, header.heapOffset);
         if (
           adapterKey !== undefined &&
@@ -638,7 +704,12 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     });
     metadata.stapled_ticket = heap.stapledTicket;
-    limitations.push(...heap.limitations);
+    limitations.push(
+      heap.stapledTicket === null
+        ? "No stapled notarization ticket was found; an absent staple does not prove the package was not notarized."
+        : "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
+    );
+    limitations.push(...unexposedExtents, ...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(
       handle,
       metadata,
@@ -646,11 +717,9 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip, heap bytes no
-    // TOC range declares, or any refusal that left content unread (heap range,
-    // encoding, decode, cpio, pbzx) keeps coverage unknown. A version notice
-    // still reads every field.
     const unexamined =
+      extentLimitations.length > 0 ||
+      unexposedExtents.length > 0 ||
       heap.limitations.length > 0 ||
       this.#refusedContent.size > 0 ||
       skipped.length > 0 ||
@@ -675,30 +744,22 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): string | undefined {
     const data = file.data;
     if (data === null) return undefined;
-    // Key by TOC occurrence: a later record at the same path is a distinct
-    // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const executable = xarModeIsExecutable(file.mode);
-    const kind = file.type === "symlink" ? "symlink" : "file";
-    const linkTarget =
-      kind === "symlink" && file.link !== null
-        ? observedSymlinkTarget(Buffer.from(file.link, "utf8"))
-        : undefined;
     this.#entries.set(adapterKey, {
       path: file.path,
       sourcePath: file.path,
-      kind,
+      kind: "file",
       declaredSize: data.size,
       compressedSize: data.length,
       executable,
       encrypted: false,
       byteOffset: heapStart + data.offset,
       byteLength: data.length,
-      declaredIntegrity: null,
+      declaredIntegrity: xarIntegrityClaim(data.extractedChecksum),
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,
-      ...(linkTarget === undefined ? {} : { linkTarget }),
       formatMetadata: xarEntryMetadata(file, data),
       origin: {
         kind: "xar",
@@ -710,19 +771,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     return adapterKey;
   }
 
-  /**
-   * Keep a TOC record with no heap body (a directory, a `<link>`-only symlink,
-   * an empty file or a special node) as its own occurrence. Nothing is read
-   * from the heap; a symlink opens as its declared target text.
-   */
-  #addXarDeclaration(file: XarTocFile, tocIndex: number): void {
+  #addXarDeclaration(file: XarTocFile, tocIndex: number): string | undefined {
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const kind =
       file.type === "directory"
         ? "directory"
         : file.type === "symlink"
           ? "symlink"
-          : file.type === "file"
+          : xarRecordCarriesData(file)
             ? "file"
             : "metadata";
     const bytes =
@@ -734,28 +790,36 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         ? observedSymlinkTarget(bytes)
         : undefined;
     const sized = kind === "file" || kind === "symlink";
+    const data = file.data;
+    const unexposed =
+      data !== null && kind !== "file" && (data.length > 0 || data.size > 0)
+        ? `XAR ${file.type} record ${file.path} declares heap data at heap offset ${String(data.offset)} (archived length ${String(data.length)}, extracted size ${String(data.size)}, encoding ${data.encoding}) that is not exposed as file contents.`
+        : undefined;
     this.#entries.set(adapterKey, {
       path: file.path,
       sourcePath: file.path,
       kind,
       declaredSize: sized ? bytes.length : null,
-      compressedSize: null,
+      compressedSize: data?.length ?? null,
       executable: kind !== "metadata" && xarModeIsExecutable(file.mode),
       encrypted: false,
       byteOffset: null,
       declaredIntegrity: null,
       unpacked: false,
-      limitations:
-        kind === "metadata"
+      limitations: [
+        ...(kind === "metadata"
           ? [
               `XAR ${file.type} record has no file contents and is not materialized.`,
             ]
-          : [],
+          : []),
+        ...(unexposed === undefined ? [] : [unexposed]),
+      ],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: xarEntryMetadata(file, null),
+      formatMetadata: xarEntryMetadata(file, data),
       origin: { kind: "memory", bytes },
     });
+    return unexposed;
   }
 
   async #decodeInstallerDocuments(
@@ -764,7 +828,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     chargedXarBytes: number,
     signal?: AbortSignal,
   ): Promise<readonly string[]> {
-    // Only records with a heap body can carry installer documents.
     const xarEntries = [...this.#entries.values()].filter(
       (entry) =>
         entry.formatMetadata.role === "xar-file" && entry.origin.kind === "xar",
@@ -850,9 +913,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         signal,
       );
       if (bytes === undefined) return undefined;
-      // Charge every metadata read — including TOC entries aliasing the same
-      // stored heap range — against both the metadata allowance and the shared
-      // artifact_limits.expanded_bytes budget.
       metadataBudget.remainingBytes = Math.max(
         0,
         metadataBudget.remainingBytes - bytes.length,
@@ -907,7 +967,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       }
       metadataBudget.remainingRecords = Math.max(
         0,
-        metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
+        metadataBudget.remainingRecords - packageInfoRecordCount(parsed.value),
       );
       metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
@@ -946,7 +1006,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           continue;
         }
         const declared = archive.declaredSize ?? 0;
-        // Reuse this archive's XAR charge when budgeting its cpio decode.
         const prepaid = xarExpansionCharge(archive);
         const remaining = this.#expansionBudgetBytes - used + prepaid;
         if (declared > remaining) {
@@ -970,8 +1029,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         used += Math.max(declared, charged) - prepaid;
       }
     };
-    // Presence comes from the TOC. An archive that is listed but not read
-    // (budget skip or read refusal) stays present with "unread" contents.
     if (scripts.length > 0)
       metadata.scripts = {
         present: true,
@@ -1017,8 +1074,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     const compression = detectPayloadCompression(bytes);
     const remainingMembers =
       cpioPolicy.maxMembers - expansionState.retainedMembers;
-    // Decoded cpio bytes and retained member counts are capped by what remains
-    // of the package-wide expansion allowances before allocating entries.
     const parsed = inventoryCompressedArchive(
       bytes,
       archiveByteLimit,
@@ -1036,19 +1091,17 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       this.#mergeArchiveMetadata(metadata, role, compression, []);
       return 0;
     }
-    // An alias shares a retained buffer, but reading or materializing it
-    // consumes its full content size from the package-wide budget.
     const chargedBytes = parsed.value.decodedBytes + parsed.value.aliasBytes;
     if (chargedBytes > remainingBudget) return "over-budget";
-    // A damaged tail keeps the members read before it and records why the
-    // rest of the archive could not be read.
-    if (parsed.value.partialFailure !== null)
-      metadata.refusals.push(
-        refusalFromParse(parsed.value.partialFailure, entry.path),
-      );
+    const { members, partialFailures } = parsed.value;
+    metadata.refusals.push(
+      ...partialFailures.map((failure) =>
+        refusalFromParse(failure, entry.path),
+      ),
+    );
     const entryPathBytes = Buffer.byteLength(entry.path, "utf8");
     const admittedMembers: CpioMember[] = [];
-    for (const member of parsed.value.members) {
+    for (const member of members) {
       const stripped = cpioRelativePath(member.name);
       if (stripped === null) {
         admittedMembers.push(member);
@@ -1071,7 +1124,8 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       admittedMembers.push(member);
     }
     expansionState.retainedMembers += admittedMembers.length;
-    this.#keepStoredArchive(entry, parsed.value.compression);
+    if (members.length > 0 || partialFailures.length === 0)
+      this.#keepStoredArchive(entry, parsed.value.compression);
     this.#mergeArchiveMetadata(
       metadata,
       role,
@@ -1083,8 +1137,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       if (stripped === null) continue;
       const logical = `${entry.path}/${stripped}`;
       const adapterKey = `${entry.adapterKey}:${role}:${String(index)}:${logical}`;
-      // FIFOs, devices and sockets have no file contents; they stay as
-      // non-materializable declarations instead of becoming empty files.
       const special = member.kind === "other";
       const kind =
         member.kind === "directory"
@@ -1144,11 +1196,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     return chargedBytes;
   }
 
-  /**
-   * Keep an expanded Scripts/Payload archive as evidence (heap location, sizes,
-   * TOC checksums). Its members claim `<path>/...`, so the stored occurrence
-   * moves to a sibling logical path; `sourcePath` keeps the XAR name.
-   */
   #keepStoredArchive(
     entry: StoredEntry,
     compression: PayloadCompression,
@@ -1204,8 +1251,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       return undefined;
     const recordRefusal = (refusal: MacosPkgRefusal): void => {
       metadata.refusals.push(
-        refusal.code === "oversize" &&
-          !refusal.message.includes("artifact_limits.expanded_bytes")
+        refusal.code === "oversize"
           ? {
               ...refusal,
               message: `${refusal.message}; raise artifact_limits.expanded_bytes to admit larger ${larger}`,
@@ -1254,7 +1300,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     if (!decoded.ok) {
       const refusal = refusalFromParse(decoded.error, entry.path);
       recordRefusal(refusal);
-      // A metadata allowance refusal leaves open() to its own expansion budget.
       if (decoded.error.kind !== "limit")
         this.#refusedContent.set(entry.adapterKey, refusal.message);
       return undefined;
@@ -1282,21 +1327,24 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       entry.origin.kind === "memory"
         ? entry.origin.bytes.length
         : entry.declaredSize;
-    const mismatch = (): ArtifactReaderFailure =>
-      malformedArtifact(
-        MACOS_PKG_FORMAT,
-        `${entry.path} extracted size ${String(expected)} does not match the ${String(bytes)}-byte decoded member`,
-        { field: "extracted-size" },
+    const mismatch = (declared: number, coverage: "complete" | "partial") =>
+      artifactFormatFailure(
+        extractedSizeMismatchError(
+          entry.path,
+          declared,
+          coverage === "complete" ? bytes : { lowerBound: bytes },
+        ).failure,
       );
     const check = async (): Promise<void> => {
-      if (expected !== null && bytes !== expected) throw mismatch();
+      if (expected !== null && bytes !== expected)
+        throw mismatch(expected, "complete");
       await this.#source.read(signal);
     };
     const output = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         bytes += chunk.length;
         if (expected !== null && bytes > expected) {
-          callback(mismatch());
+          callback(mismatch(expected, "partial"));
           return;
         }
         callback(null, chunk);
@@ -1322,9 +1370,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         if (!validating && !output.destroyed)
           output.destroy(cancellationFailure(signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal.removeEventListener("abort", onAbort));
-      if (signal.aborted) onAbort();
+      if (isAborted(signal)) onAbort();
+      else {
+        const subscription = addAbortListener(signal, onAbort);
+        output.once("close", () => subscription[Symbol.dispose]());
+      }
     }
     return output;
   }

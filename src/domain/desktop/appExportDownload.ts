@@ -13,11 +13,6 @@ const refusal = (
   remediation: string,
 ): InstallRefusal => ({ field, reason, remediation });
 
-/**
- * The download the app was installed from, as a build computer installed it:
- * refused unless the capture launched that download's desktop entry, whose
- * program lies in the folder it unpacks to, on the download's architecture.
- */
 export const downloadExportInstall = (
   application: Pick<
     DesktopApplicationInventory,

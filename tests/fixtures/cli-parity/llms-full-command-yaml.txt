@@ -66,11 +66,9 @@ globals:
   type: object
   properties:
     timings:
-      default: false
       description: Write measured command timing to stderr.
+      default: false
       type: boolean
-  required:
-    - timings
   additionalProperties: false
 <end>
 --- stderr

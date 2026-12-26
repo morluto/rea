@@ -6,12 +6,12 @@ import { expect, it } from "vitest";
 import { ElfDebugLinkService } from "./ElfDebugLinkService.js";
 import { ELF_DEBUG_LINK_PROVIDER } from "../../domain/investigationProviders.js";
 import {
+  DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
   DEFAULT_INSPECT_ELF_DEBUG_LINK_ENTRIES,
   deriveDebugFileLookupPaths,
   ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
   ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
-  MAX_ELF_DEBUG_CANDIDATE_BYTES,
   ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
   ELF_DEBUG_LINK_LIMITATIONS,
   type ElfDebugLink,
@@ -77,19 +77,18 @@ it("rejects an empty candidate and extra arguments before reading", async () => 
       return Promise.resolve(ok(report));
     },
   });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  const emptyCandidate = await service.inspect({
-    path: report.artifact.path,
-    candidate_path: "",
-  });
-  expect(extra.ok).toBe(false);
-  expect(emptyCandidate.ok).toBe(false);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  if (!emptyCandidate.ok)
-    expect(emptyCandidate.error).toBeInstanceOf(AnalysisInputError);
+  for (const options of [
+    { extra: true },
+    { candidate_path: "" },
+    { max_candidate_bytes: 1024 },
+  ]) {
+    const result = await service.inspect({
+      path: report.artifact.path,
+      ...options,
+    });
+    if (result.ok) throw new Error("Invalid input accepted");
+    expect(result.error).toBeInstanceOf(AnalysisInputError);
+  }
   expect(calls).toBe(0);
 });
 
@@ -108,81 +107,82 @@ it.each([
   });
 });
 
-it("rejects a report whose type name, lookup paths, or verification disagree", async () => {
-  const linked: ElfDebugLink = {
-    ...report,
-    debuglink: {
-      status: "present",
-      location: { offset: 64, bytes: 16 },
-      filename: {
-        text: "prog.debug",
-        encoding: "latin1",
-        trust: "observed-untrusted",
-      },
-      crc32_hex: "12345678",
-      reason: null,
+const linked: ElfDebugLink = {
+  ...report,
+  debuglink: {
+    status: "present",
+    location: { offset: 64, bytes: 16 },
+    filename: {
+      text: "prog.debug",
+      encoding: "latin1",
+      trust: "observed-untrusted",
     },
-    build_id: {
-      status: "observed",
-      hex: "abcd",
-      ids: ["abcd"],
-      sources: [],
-      reason: null,
-    },
-    lookup_paths: deriveDebugFileLookupPaths({
-      binaryPath: report.artifact.path,
-      debuglinkName: "prog.debug",
-      buildIdHex: "abcd",
-      altBuildIdHex: null,
-    }),
-    coverage: { status: "complete", examined_sections: 1 },
-  };
-  const candidate = {
-    path: "/artifacts/prog.debug",
-    sha256: digest,
-    bytes: 32,
-    format: "elf64",
-    byte_order: "little",
-    debug_info: "present",
-    symtab: "present",
-  } as const;
-  const verification = {
-    status: "matches",
+    crc32_hex: "12345678",
     reason: null,
-    crc32: {
-      status: "match",
-      expected_hex: "12345678",
-      observed_hex: "12345678",
-      reason: null,
-    },
-    build_id: {
-      status: "match",
-      binary_hex: "abcd",
-      candidate_hex: "abcd",
-      reason: null,
-    },
-  } as const;
-  const interruptedCandidate = {
-    ...candidate,
-    format: null,
-    byte_order: null,
-    debug_info: "unknown",
-    symtab: "unknown",
-  } as const;
-  const interrupted: ElfDebugLink = {
-    ...linked,
-    candidate: interruptedCandidate,
-    limitation_codes: [
-      ...linked.limitation_codes,
-      "candidate_comparison_incomplete",
-    ],
-    limitations: [
-      ...linked.limitations,
-      ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
-    ],
-  };
-  const imageInput = { path: report.artifact.path };
-  const selectedInput = { ...imageInput, candidate_path: candidate.path };
+  },
+  build_id: {
+    status: "observed",
+    hex: "abcd",
+    ids: ["abcd"],
+    sources: [],
+    reason: null,
+  },
+  lookup_paths: deriveDebugFileLookupPaths({
+    binaryPath: report.artifact.path,
+    debuglinkName: "prog.debug",
+    buildIdHex: "abcd",
+    altBuildIdHex: null,
+  }),
+  coverage: { status: "complete", examined_sections: 1 },
+};
+const candidate = {
+  path: "/artifacts/prog.debug",
+  sha256: digest,
+  bytes: 32,
+  format: "elf64",
+  byte_order: "little",
+  debug_info: "present",
+  symtab: "present",
+} as const;
+const verification = {
+  status: "matches",
+  reason: null,
+  crc32: {
+    status: "match",
+    expected_hex: "12345678",
+    observed_hex: "12345678",
+    reason: null,
+  },
+  build_id: {
+    status: "match",
+    binary_hex: "abcd",
+    candidate_hex: "abcd",
+    reason: null,
+  },
+} as const;
+const interruptedCandidate = {
+  ...candidate,
+  format: null,
+  byte_order: null,
+  debug_info: "unknown",
+  symtab: "unknown",
+} as const;
+const interrupted: ElfDebugLink = {
+  ...linked,
+  candidate: interruptedCandidate,
+  limitation_codes: [
+    ...linked.limitation_codes,
+    "candidate_comparison_incomplete",
+  ],
+  limitations: [
+    ...linked.limitations,
+    ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
+  ],
+};
+const imageInput = { path: report.artifact.path };
+const selectedInput = { ...imageInput, candidate_path: candidate.path };
+
+it("rejects a report whose type name, lookup paths, or verification disagree", async () => {
   const cases = [
     { value: { ...report, type_name: "executable" }, input: imageInput },
     {
@@ -220,7 +220,11 @@ it("rejects a report whose type name, lookup paths, or verification disagree", a
     if (result.ok) throw new Error("Unexpected debug-link report admission");
     expect(result.error).toBeInstanceOf(AnalysisOutputError);
   }
-  for (const invalid of [
+});
+
+it("projects only a consistent interrupted candidate comparison into Evidence", async () => {
+  for (const partial of [
+    interrupted,
     {
       ...interrupted,
       candidate: { ...interruptedCandidate, path: "/artifacts/foreign.debug" },
@@ -229,7 +233,7 @@ it("rejects a report whose type name, lookup paths, or verification disagree", a
       ...interrupted,
       candidate: {
         ...interruptedCandidate,
-        bytes: MAX_ELF_DEBUG_CANDIDATE_BYTES + 1,
+        bytes: DEFAULT_ELF_DEBUG_CANDIDATE_BYTES + 1,
       },
     },
     {
@@ -245,14 +249,19 @@ it("rejects a report whose type name, lookup paths, or verification disagree", a
     },
   ]) {
     const error = new AnalysisCancelledError("inspect_elf_debug_link", {
-      partialObservation: invalid,
+      partialObservation: partial,
     });
     const result = await new ElfDebugLinkService({
       identity,
       inspect: () => Promise.resolve(err(error)),
     }).inspect(selectedInput);
     if (result.ok) throw new Error("Expected candidate cancellation");
-    expect(result.error.partialObservation).toBe(invalid);
+    expect(result.error).toBe(error);
+    if (partial === interrupted)
+      expect(
+        parseEvidence(result.error.partialObservation).normalized_result,
+      ).toEqual(interrupted);
+    else expect(result.error.partialObservation).toBe(partial);
   }
 });
 
@@ -291,7 +300,6 @@ it("rejects an unreadable-candidate verdict without its limitation", async () =>
     throw new Error("Expected missing unreadable-candidate limitation to fail");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
 
-  // Typed limitation_codes drive validation rather than prose matching.
   const reworded = await serviceFor({
     ...report,
     limitations: ["Custom standing caveat prose."],
@@ -397,4 +405,74 @@ it("keeps caller Evidence after retained cleanup releases and reveals the primar
   expect(after).toEqual(before);
   expect(after.parameters).toEqual(parameters);
   expect(after.normalized_result).toEqual(partial);
+});
+
+it("enforces max_candidate_bytes bounds and accepts candidates above 4 GiB when raised", async () => {
+  const largeBytes = DEFAULT_ELF_DEBUG_CANDIDATE_BYTES + 1;
+  const largeCandidate: ElfDebugLink = {
+    ...report,
+    candidate: {
+      path: "/artifacts/prog.debug",
+      sha256: "b".repeat(64),
+      bytes: largeBytes,
+      format: "elf64",
+      byte_order: "little",
+      debug_info: "unknown",
+      symtab: "unknown",
+    },
+    verification: {
+      status: "cannot_verify",
+      reason: "no_comparable_identity",
+      crc32: {
+        status: "unavailable",
+        expected_hex: null,
+        observed_hex: null,
+        reason: "debuglink_crc_absent",
+      },
+      build_id: {
+        status: "unavailable",
+        binary_hex: null,
+        candidate_hex: null,
+        reason: "binary_build_id_absent",
+      },
+    },
+    limitation_codes: [
+      ...report.limitation_codes,
+      "candidate_prefix_only",
+      "cannot_verify",
+    ],
+    limitations: [...report.limitations, "streamed"],
+  };
+  const selected = {
+    path: report.artifact.path,
+    candidate_path: "/artifacts/prog.debug",
+  };
+  const service = serviceFor(largeCandidate);
+  const rejected = await service.inspect(selected);
+  if (rejected.ok)
+    throw new Error("Unexpected large candidate at default budget");
+  expect(rejected.error).toBeInstanceOf(AnalysisOutputError);
+  const raised = { ...selected, max_candidate_bytes: largeBytes };
+  const accepted = await service.inspect(raised);
+  if (!accepted.ok) throw accepted.error;
+  expect(accepted.value.parameters).toEqual(raised);
+
+  const small = serviceFor({
+    ...largeCandidate,
+    candidate: { ...largeCandidate.candidate!, bytes: 32 },
+    limitation_codes: ["standing_caveats", "cannot_verify"],
+    limitations: [
+      ...report.limitations,
+      ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
+    ],
+  });
+  const lower = await small.inspect({ ...selected, max_candidate_bytes: 16 });
+  if (lower.ok) throw new Error("Unexpected candidate above explicit limit");
+  expect(lower.error).toBeInstanceOf(AnalysisOutputError);
+  const exact = await small.inspect({ ...selected, max_candidate_bytes: 32 });
+  if (!exact.ok) throw exact.error;
+  expect(exact.value.parameters).toEqual({
+    ...selected,
+    max_candidate_bytes: 32,
+  });
 });

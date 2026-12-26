@@ -20,7 +20,6 @@ import {
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
 import { err, ok } from "../../domain/result.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
 import { readBinaryContainerFromReader } from "../../domain/native/readBinaryContainer.js";
@@ -33,13 +32,9 @@ const HEADER_PREFIX_BYTES = 4096;
 const LIMITATIONS = [
   "Markers are matched in printable ASCII runs of the image bytes, including symbol and import/export name tables; symbol tables are not decoded and UTF-16 text is not searched.",
   "A marker shows that its text is stored in the image, not that the code using it runs. A language linked in as a library can contribute markers.",
-  "Only Nim, Zig, Haskell (GHC), OCaml and D markers are listed. Go and Rust have inspect_go_binary and inspect_rust_binary; DWARF producer and language attributes are read by inspect_dwarf_units.",
+  "Only Nim, Zig, Haskell (GHC), OCaml, D and Fortran (gfortran, Intel, LLVM Flang) markers are listed. Go and Rust have inspect_go_binary and inspect_rust_binary; DWARF producer and language attributes are read by inspect_dwarf_units.",
 ] as const;
 
-/**
- * Satisfies the application's NativeToolchainPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class NativeToolchainProvider {
   readonly identity = NATIVE_TOOLCHAIN_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -152,9 +147,7 @@ const nativeToolchainFailure = (
       recognise: (failure) => {
         if (failure instanceof ZstandardFrameAllowanceError)
           return projectZstandardFrameAllowance(OPERATION, failure);
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
-        return undefined;
+        return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
         parseLimitConstraint(

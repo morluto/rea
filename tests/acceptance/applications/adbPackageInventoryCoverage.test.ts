@@ -18,7 +18,6 @@ interface AdbSelectorCase {
   readonly valid: string;
   readonly invalid: string;
   readonly constraint: Readonly<Record<string, unknown>>;
-  /** Positional arguments between the serial and the checked field. */
   readonly between?: Readonly<Record<string, string>>;
   readonly options?: readonly string[];
 }
@@ -152,7 +151,7 @@ process.exit(91);
         ).toMatchObject(expected);
         if (count === 11) expect(evidence.limitations).toContain(truncation);
         else
-          expect(evidence.limitations).not.toContain(
+          expect(evidence.limitations).not.toContainEqual(
             expect.stringContaining("unparsed_lines"),
           );
 

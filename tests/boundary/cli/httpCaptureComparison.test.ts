@@ -68,8 +68,6 @@ cliTest(
           encoded_data_length: 100,
         },
       ]);
-      // Passive attachment cannot establish the complete same-URL request
-      // inventory. Closed imported captures can, and retain the positive oracle.
       const closed = structuredClone(pending);
       closed.completeness.attach_limited_sections =
         closed.completeness.attach_limited_sections.filter(

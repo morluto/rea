@@ -9,9 +9,7 @@ import type { ElfNoteTypeName, FdoNote } from "../../domain/native/elfNotes.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** Independent ceilings for distinct descriptor reads and projected JSON copies. */
 const FDO_ALLOWANCE = 65_536;
-// Reserve the enclosing path from Evidence to the descriptor's JSON root.
 const FDO_MAX_DEPTH =
   MAX_JSON_DEPTH -
   ["normalized_result", "entries", 0, "fdo", "metadata"].length;
@@ -76,7 +74,6 @@ const decodeDescriptor = (type: FdoType, descriptor: Buffer): FdoDecode => {
   };
 };
 
-/** Decode a recognized FDO descriptor while retaining the raw note on refusal. */
 export const decodeFdoNote = (
   type: ElfNoteTypeName,
   range: string,
@@ -86,8 +83,6 @@ export const decodeFdoNote = (
   if (type !== "fdo_packaging_metadata" && type !== "fdo_dlopen_metadata")
     return null;
 
-  // The same physical range can be encountered independently in two tables.
-  // Include its type because the layouts require different JSON roots.
   const key = `${type}:${range}`;
   let decoded = budget.descriptors.get(key);
   if (decoded === undefined) {
@@ -100,7 +95,6 @@ export const decodeFdoNote = (
     budget.descriptors.set(key, decoded);
   }
 
-  // A shared decoded object is copied or serialized for every emitted entry.
   if (decoded.projectedBytes > FDO_ALLOWANCE - budget.retained)
     return invalid(
       "FDO metadata exceeds the report's 64 KiB projected JSON allowance.",

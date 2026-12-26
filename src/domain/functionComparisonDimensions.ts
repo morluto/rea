@@ -70,10 +70,10 @@ export const compareDimensions = (
     compareCfg(left, right, context),
   ].map((result) => {
     const limitations = [
-      ...facetLimitations(left, result.dimension).map(
+      ...functionFacetLimitations(left, result.dimension).map(
         (reason) => `Left: ${reason}`,
       ),
-      ...facetLimitations(right, result.dimension).map(
+      ...functionFacetLimitations(right, result.dimension).map(
         (reason) => `Right: ${reason}`,
       ),
     ];
@@ -94,8 +94,7 @@ export const compareDimensions = (
   });
 };
 
-/** An empty undeclared facet is not evidence of observed absence. */
-const facetLimitations = (
+export const functionFacetLimitations = (
   snapshot: FunctionSnapshot,
   dimension: DimensionName,
 ): string[] => {
@@ -168,7 +167,12 @@ const compareText = (
   const identical = left === right;
   const changes = identical
     ? []
-    : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
+    : diffLines(left, right, {
+        maxEditLength: 10_000,
+        ...(left.includes("\n") || right.includes("\n")
+          ? { timeout: 100 }
+          : {}),
+      });
   if (changes === undefined)
     return unresolvedText(
       "Bounded line diff exceeded its time or edit-distance limit.",
@@ -247,7 +251,6 @@ const compareStringsAndNames = (
         names_and_literals: rightNames,
       },
       ...context,
-      // Names that cannot be placed in the function leave the side's count unknown.
       leftCount:
         leftNames === null ? null : leftStrings.length + leftNames.length,
       rightCount:
@@ -282,7 +285,6 @@ const compareStringsAndNames = (
     return unresolved([missingLocations]);
   if (!sameComparisonValues(leftNamesAndLiterals, rightNamesAndLiterals))
     return result("changed", stringFacts.limitations);
-  // A retained literal differs only when the opposite dossier establishes its absence.
   if (swiftLiteralSitesConflict(left, right)) {
     const leftAll = nameAndSwiftProjection(left);
     const rightAll = nameAndSwiftProjection(right);
@@ -341,7 +343,6 @@ const compareReferencedStrings = (
       continue;
     }
     if (leftRows === undefined || rightRows === undefined) {
-      // Only an unlocated row on the missing side could occupy this offset.
       const missingSideHasUnlocated =
         leftRows === undefined ? leftUnlocated : rightUnlocated;
       if (missingSideHasUnlocated)

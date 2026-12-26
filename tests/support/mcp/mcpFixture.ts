@@ -11,24 +11,48 @@ import {
   type TestDelivery,
 } from "../completeEvidenceByDefault.js";
 
-/** Client identity used during an in-memory MCP negotiation. */
 export interface McpClientIdentity {
   readonly name: string;
   readonly version: string;
 }
 
-/** Create a schema-validating client while leaving connection and teardown to the test. */
 export const createSchemaClient = (name: string) =>
   new Client(
     { name, version: "1" },
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
 
-/** Connect an SDK client while leaving teardown with the caller, including a partial handshake. */
+export const linkFixtureClient = async (
+  server: McpServer,
+  identity: McpClientIdentity,
+): Promise<Client> => {
+  const client = new Client(identity, {
+    jsonSchemaValidator: createMcpSchemaValidation(),
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+  } catch (cause: unknown) {
+    const closed = await Promise.allSettled([client.close(), server.close()]);
+    const failures = closed.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as unknown] : [],
+    );
+    if (failures.length === 0) throw cause;
+    throw new AggregateError(
+      [cause, ...failures],
+      "In-memory MCP connection and its cleanup failed",
+      { cause },
+    );
+  }
+  return client;
+};
+
 export const connectFixtureClient = async (
   server: McpServer,
   identity: McpClientIdentity,
-  resources: Array<{ close(): Promise<void> }>,
+  resources: Array<{ close(): Promise<unknown> }>,
 ): Promise<Client> => {
   const client = new Client(identity, {
     jsonSchemaValidator: createMcpSchemaValidation(),
@@ -41,9 +65,7 @@ export const connectFixtureClient = async (
   return client;
 };
 
-/** Registry for production MCP servers and SDK clients owned by one test. */
 export interface TestMcp {
-  /** Transfer server ownership on admission; a closed registry leaves it with the caller. */
   connect(
     server: McpServer,
     identity?: McpClientIdentity,
@@ -67,7 +89,6 @@ interface McpConnectionOwner {
   serverClosed: boolean;
 }
 
-/** Each SDK object stays owned until its own close resolves successfully. */
 const closeConnection = async (
   connection: McpConnectionOwner,
 ): Promise<unknown[]> => {
@@ -90,7 +111,6 @@ const closeConnection = async (
 
 const registryClosed = (): Error => new Error("Test MCP registry is closed");
 
-/** Own accepted acquisitions, SDK resources, and failed cleanup through shutdown. */
 export const createTestMcp = (): TestMcp => {
   const connections = new Set<McpConnectionOwner>();
   const pending = new Set<Promise<Client>>();
@@ -115,9 +135,6 @@ export const createTestMcp = (): TestMcp => {
       delivery = "completeEvidenceByDefault",
     ) => {
       if (closed) return Promise.reject(registryClosed());
-      // Compile shared schema references once per connection instead of
-      // expanding them into each SDK response validator. Caller validators
-      // retain their own policy and lifetime.
       let validation: ReturnType<typeof createMcpSchemaValidation> | undefined;
       if (jsonSchemaValidator === undefined) {
         validation = createMcpSchemaValidation();
@@ -149,8 +166,6 @@ export const createTestMcp = (): TestMcp => {
           if (closed) throw connection.handshake.signal.reason;
           return client;
         } catch (cause) {
-          // Shutdown joins this acquisition, then owns its cleanup. Otherwise
-          // failed startup releases immediately without losing failed owners.
           if (!closed) {
             const failures = await release(connection);
             if (failures.length > 0)
@@ -193,7 +208,6 @@ export const createTestMcp = (): TestMcp => {
   };
 };
 
-/** Vitest API extended with production-server/in-memory-client MCP wiring. */
 export const mcpTest = base.extend<{ mcp: TestMcp }>({
   // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
   mcp: async ({}, use) => {

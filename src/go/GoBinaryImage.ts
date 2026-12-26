@@ -27,18 +27,21 @@ import {
   type GoBuildInfoSearchRange,
 } from "./GoBuildInfoSearch.js";
 import { recoverGoStringLiteralsFromReader } from "./GoStringLiterals.js";
-import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
+import { readAdmittedRange } from "../resources/index.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../domain/byteSource.js";
 
 const SEARCH_CHUNK_BYTES = 64 * 1024;
 const MAGIC = Buffer.from("ff20476f206275696c64696e663a", "hex");
+const BUILD_INFO_HEADER_BYTES = 32;
 const MODULE_START = Buffer.from("3077af0c9274080241e1c107e6d618e6", "hex");
 const MODULE_END = Buffer.from("f932433186182072008242104116d8f2", "hex");
 
-/** Producer facts use the domain contract's source-value representation. */
 export type GoBuildInfo = NonNullable<GoBinary["build_info"]>;
 export type GoStringLocation = GoBuildInfo["version_location"];
 
-/** Native image identity and optional Go build information; absence is not a language verdict. */
 export interface GoBinaryImage {
   readonly format: "elf" | "pe" | "macho";
   readonly architecture: string;
@@ -47,7 +50,6 @@ export interface GoBinaryImage {
   readonly build_info: GoBuildInfo | null;
   readonly string_literals?: GoStringLiterals;
   readonly macho_chained_fixups?: boolean;
-  /** Native section-name coverage, retained for discovery limitations. */
   readonly section_names_limitation?: string;
 }
 
@@ -55,11 +57,9 @@ export interface ReadGoBinaryImageOptions {
   readonly includeStringLiterals?: boolean;
   readonly checkActive?: (() => void) | undefined;
   readonly budgets?: Partial<GoAnalysisBudgets>;
-  /** `max_structure_bytes` for the container's header tables. */
   readonly structureBytes?: number | undefined;
 }
 
-/** Stream Go build-info and optional string-literal inspection over a bounded FileHandle. */
 export const readGoBinaryImageFromHandle = async (
   source: ByteSource,
   options: ReadGoBinaryImageOptions | undefined,
@@ -163,10 +163,10 @@ function* scanGoBuildInfo(
         "Go build-info bytes disagree with their virtual mapping",
       );
   };
-  verifyMapping(32);
+  verifyMapping(BUILD_INFO_HEADER_BYTES);
   const headerBytes = yield {
     offset: header,
-    length: 32,
+    length: BUILD_INFO_HEADER_BYTES,
     label: "Go build-info header",
   };
   const little = byte_order === "little";
@@ -190,8 +190,8 @@ function* scanGoBuildInfo(
   if (encoding === "inline") {
     const sourceEnd = inlineDataEnd(header, search, container);
     const versionExtent = yield* readInlineExtentSteps(
-      header + 32,
-      sourceEnd - header - 32,
+      header + BUILD_INFO_HEADER_BYTES,
+      sourceEnd - header - BUILD_INFO_HEADER_BYTES,
       budgets.max_build_info_bytes,
     );
     const moduleExtent = yield* readInlineExtentSteps(
@@ -290,9 +290,6 @@ const projectGoBuildInfo = (
   };
 };
 
-/** Inline strings follow the header in its mapped Go data, even when the named
- * ELF or Mach-O discovery section ends immediately after the header.
- */
 const inlineDataEnd = (
   header: number,
   search: GoBuildInfoSearchRange,
@@ -367,14 +364,10 @@ const readExactSlice = async (
       `${label} range is outside the file`,
       { format, offset, field: label },
     );
-  const loaded = await readByteSourceSlice(source, offset, size);
-  if (loaded.length < size)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      { format, offset, field: label },
-    );
-  return loaded.subarray(0, size);
+  return (
+    byteSourcePrefixRange(source, offset, size) ??
+    readAdmittedRange(label, source, offset, size)
+  );
 };
 
 function* findHeaderSteps(
@@ -400,10 +393,18 @@ function* findHeaderSteps(
       const candidate = chunkStart + match;
       const address = search.address + BigInt(candidate - search.offset);
       if (address % 16n === 0n) {
-        if (end - candidate < 32)
+        if (end - candidate < BUILD_INFO_HEADER_BYTES)
           throw new BinaryFormatFailure(
-            "malformed",
+            "truncated",
             "Go build-info header is truncated",
+            {
+              offset: candidate,
+              field: "header",
+              extent: {
+                availableBytes: end - candidate,
+                requiredBytes: BUILD_INFO_HEADER_BYTES,
+              },
+            },
           );
         return candidate;
       }
@@ -494,7 +495,6 @@ function* readPointerStringSteps(
       "Go build-info pointer string length exceeds the file extent",
     );
   const size = Number(length);
-  // Zero-length Go strings may carry a zero data pointer.
   const offset =
     size === 0 && valueAddress === 0n
       ? header

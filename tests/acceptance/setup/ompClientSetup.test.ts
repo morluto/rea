@@ -5,7 +5,6 @@ import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// Match native profile rules, including reserved names on POSIX.
 for (const [variable, profile] of [
   ["OMP_PROFILE", "Bad Name"],
   ["OMP_PROFILE", "../escape"],

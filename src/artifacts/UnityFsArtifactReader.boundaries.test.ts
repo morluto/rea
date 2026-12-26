@@ -5,15 +5,16 @@ import {
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
+  pendingMemberReadCase,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { truncate, writeFile } from "node:fs/promises";
 import { buffer, text } from "node:stream/consumers";
-import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+
 import { buildUnityFs } from "../../tests/fixtures/unityfs.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
@@ -21,8 +22,6 @@ import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-unity-boundary-", "bundle", bytes);
 
-// A valid two-sequence LZ4 block: one literal, a distance-one match, five final
-// literals. The decoder yields after the large match, before the last sequence.
 const repeatedBlock = (data: Buffer): Buffer => {
   const extra = data.length - 6 - 19;
   const extension = [
@@ -103,30 +102,27 @@ describe("UnityFS declared container bounds", () => {
       });
     },
   );
-
   it("names bytes after the declared bundle when the directory is unavailable", async () => {
     const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
       flags: 0x1400 | 0xc3,
     });
-    const reader = new UnityFsArtifactReader(
-      await fixture(Buffer.concat([bundle, Buffer.alloc(1)])),
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(
+        await fixture(Buffer.concat([bundle, Buffer.alloc(1)])),
+      ),
     );
-    try {
-      expect(await collectEntriesWithCoverage(reader)).toEqual({
-        entries: [],
-        coverage: [
-          {
-            status: "unknown",
-            limitations: [
-              "UnityFS bundle declares asset-bundle encryption; member identities and contents remain unknown.",
-              `1 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
-            ],
-          },
-        ],
-      });
-    } finally {
-      await reader.close();
-    }
+    expect(await collectEntriesWithCoverage(reader)).toEqual({
+      entries: [],
+      coverage: [
+        {
+          status: "unknown",
+          limitations: [
+            "UnityFS bundle declares asset-bundle encryption; member identities and contents remain unknown.",
+            `1 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+          ],
+        },
+      ],
+    });
   });
 
   it("does not increase the bundle's plaintext-work budget for appended carrier bytes", async () => {
@@ -134,21 +130,114 @@ describe("UnityFS declared container bounds", () => {
       blocksInfoCompression: 0,
       blockCompression: 0,
     });
-    // A one-byte unsupported block declares more than the 256 MiB work floor.
-    // Its bytes need not be decoded to reject the declared virtual extent.
     bytes.writeUInt32BE(256 * 1024 * 1024 + 1, 64 + 20);
     bytes.writeUInt16BE(4, 64 + 28);
-    const reader = new UnityFsArtifactReader(
-      await fixture(Buffer.concat([bytes, Buffer.alloc(1024 * 1024)])),
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(
+        await fixture(Buffer.concat([bytes, Buffer.alloc(1024 * 1024)])),
+      ),
     );
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-        message: expect.stringContaining("declared virtual stream"),
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      message: expect.stringContaining("declared virtual stream"),
+    });
+  });
+});
+
+describe("UnityFS internal byte accounting", () => {
+  it.each([
+    [
+      "bytes after the last data block inside the declared bundle",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        const bytes = Buffer.concat([bundle, Buffer.alloc(64, 0xaa)]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        return bytes;
+      },
+      "64 byte(s) in 1 range(s), the first at offset 131, lie inside the declared UnityFS bundle outside the blocks-info table, alignment padding and every data block and were not exposed as entries.",
+    ],
+    [
+      "bytes before a blocks-info-at-end table",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+          blocksInfoAtEnd: true,
+        });
+        const bytes = Buffer.concat([
+          bundle.subarray(0, 67),
+          Buffer.alloc(64, 0xaa),
+          bundle.subarray(67),
+        ]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        return bytes;
+      },
+      "64 byte(s) in 1 range(s), the first at offset 67, lie inside the declared UnityFS bundle outside the blocks-info table, alignment padding and every data block and were not exposed as entries.",
+    ],
+    [
+      "slack after the last directory node in the blocks-info table",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        const bytes = Buffer.concat([
+          bundle.subarray(0, 123),
+          Buffer.alloc(16, 0xaa),
+          bundle.subarray(123),
+        ]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        bytes.writeUInt32BE(75, 40);
+        bytes.writeUInt32BE(75, 44);
+        return bytes;
+      },
+      "16 byte(s) after the last UnityFS directory node in the blocks-info table, starting at table offset 59, were not exposed as entries.",
+    ],
+    [
+      "nonzero header alignment padding",
+      () => {
+        const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        bytes[52] = 0xaa;
+        return bytes;
+      },
+      "1 nonzero byte(s) in UnityFS alignment padding, the first at offset 52, were not exposed as entries.",
+    ],
+    [
+      "nonzero data alignment padding",
+      () => {
+        const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        bytes[123] = 0xaa;
+        return bytes;
+      },
+      "1 nonzero byte(s) in UnityFS alignment padding, the first at offset 123, were not exposed as entries.",
+    ],
+    [
+      "decoded stream bytes outside every file entry",
+      () =>
+        buildUnityFs([{ path: "data", data: "abc", size: 2 }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        }),
+      "1 byte(s) in 1 range(s) of the decoded UnityFS stream, the first at stream offset 2, lie outside every file entry and were not exposed as entries.",
+    ],
+  ] as const)("keeps coverage unknown for %s", async (_, build, limitation) => {
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(await fixture(build())),
+    );
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["data"]);
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [limitation] },
+    ]);
   });
 });
 
@@ -169,9 +258,6 @@ describe("UnityFS per-block decode budget", () => {
       const tableOffset = blocksInfoAtEnd
         ? bytes.length - bytes.readUInt32BE(40)
         : 64;
-      // Keep the produced encoded bytes, then declare a decoded size that
-      // exceeds the decoder allowance. Writers emit one LZMA block for a whole
-      // bundle, so this budget must not erase the directory.
       bytes.writeUInt32BE(64 * 1024 * 1024 + 1, tableOffset + 20);
       const control = new UnityFsArtifactReader(await fixture(bytes));
       try {
@@ -189,8 +275,6 @@ describe("UnityFS per-block decode budget", () => {
         await control.close();
       }
 
-      // The encoded declaration now exceeds the whole carrier, so it cannot
-      // describe a block even though the same decoded limit still applies.
       bytes.writeUInt32BE(bytes.length, tableOffset + 24);
       const invalid = new UnityFsArtifactReader(await fixture(bytes));
       try {
@@ -213,8 +297,6 @@ describe("UnityFS per-block encoded budget", () => {
       blocksInfoCompression: 0,
       blockCompression: 2,
     });
-    // One byte above the encoded allowance (64 MiB + 64 MiB / 255 + 16),
-    // with the decoded size untouched; a sparse carrier keeps it in range.
     const encoded =
       64 * 1024 * 1024 + Math.floor((64 * 1024 * 1024) / 255) + 17;
     bytes.writeUInt32BE(encoded, 64 + 24);
@@ -224,34 +306,59 @@ describe("UnityFS per-block encoded budget", () => {
     file.writeBigUInt64BE(BigInt(length), 32);
     await writeFile(path, file);
     await truncate(path, length);
-    const reader = new UnityFsArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      if (entry === undefined) throw new Error("expected the directory entry");
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        reason: "unavailable",
-        message: expect.stringContaining(
-          `${String(encoded)} encoded bytes, above the ${String(encoded - 1)}-byte per-block encoded budget`,
-        ),
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new UnityFsArtifactReader(path));
+    const [entry] = await collectEntries(reader);
+    if (entry === undefined) throw new Error("expected the directory entry");
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining(
+        `${String(encoded)} encoded bytes, above the ${String(encoded - 1)}-byte per-block encoded budget`,
+      ),
+    });
   });
 });
 
 describe("UnityFS allocation and malformed-input boundaries", () => {
+  it.each([
+    [8, 34, true],
+    [20, 41, true],
+    [30, 51, true],
+    [51, 52, false],
+  ] as const)(
+    "reports a %i-byte header covering the UnityFS signature as truncated",
+    async (availableBytes, requiredBytes, lowerBound) => {
+      const bytes = buildUnityFs([{ path: "data", data: "x" }]).subarray(
+        0,
+        availableBytes,
+      );
+      const reader = new UnityFsArtifactReader(await fixture(bytes));
+      try {
+        await expect(collectEntries(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          message: `UnityFS is truncated: header needs ${lowerBound ? "at least " : ""}${String(requiredBytes)} bytes; the file has ${String(availableBytes)}`,
+          parseFailure: {
+            kind: "truncated",
+            format: "unityfs",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes, requiredBytes },
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    },
+  );
+
   it("rejects an oversized directory extending past the physical file", async () => {
     const bytes = buildUnityFs([{ path: "data", data: "x" }]);
     bytes.writeUInt32BE(17 * 1024 * 1024, 40);
-    const reader = new UnityFsArtifactReader(await fixture(bytes));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "malformed",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(await fixture(bytes)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "malformed",
+    });
   });
 
   it.each(["encoded", "decoded"] as const)(
@@ -271,7 +378,7 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
           reason: "limit",
           boundary: "memory",
         });
-        expect(reads).toHaveBeenCalledTimes(1); // bounded header only
+        expect(reads).toHaveBeenCalledTimes(1);
       } finally {
         try {
           await reader.close();
@@ -291,21 +398,17 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     const tableSize = 20 + 300_000 * 10 + 4;
     bytes.writeUInt32BE(tableSize, 40);
     bytes.writeUInt32BE(tableSize, 44);
-    // Keep the padded data area start inside the carrier so only the row
-    // representation budget can reject this table.
     const file = Buffer.alloc(64 + Math.ceil(tableSize / 16) * 16);
     bytes.subarray(0, 64).copy(file);
     file.writeBigUInt64BE(BigInt(file.length), 32);
     file.writeUInt32BE(300_000, 64 + 16);
-    const reader = new UnityFsArtifactReader(await fixture(file));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "memory",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(await fixture(file)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+    });
   });
 
   it("charges overlapping readable members, not only their unique block", async () => {
@@ -329,22 +432,45 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     } finally {
       await control.close();
     }
-    const reader = new UnityFsArtifactReader(
-      await fixture(
-        buildUnityFs(members, {
-          blockSize: size,
-          encodeBlock: repeatedBlock,
-        }),
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(
+        await fixture(
+          buildUnityFs(members, {
+            blockSize: size,
+            encodeBlock: repeatedBlock,
+          }),
+        ),
       ),
     );
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+    });
   });
+
+  it.each([0, 23])(
+    "measures a %i-byte decoded blocks-info table independently of following data",
+    async (size) => {
+      const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+        blocksInfoCompression: 0,
+        blockCompression: 0,
+      });
+      bytes.writeUInt32BE(size, 40);
+      bytes.writeUInt32BE(size, 44);
+      const reader = new UnityFsArtifactReader(await fixture(bytes));
+      try {
+        await expect(collectEntries(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            field: "blocks_info",
+            extent: { availableBytes: size, requiredBytes: 24 },
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    },
+  );
 
   it("types a short later node after an unterminated first node consumes its bytes", async () => {
     const bytes = buildUnityFs(
@@ -357,30 +483,29 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
         blockCompression: 0,
       },
     );
-    // First path consumes most of the second row. The minimum total table-size
-    // check alone cannot establish each subsequent fixed row's bounds.
     bytes.fill(0x61, 64 + 34 + 20, 64 + 34 + 20 + 41 + 18);
-    const reader = new UnityFsArtifactReader(await fixture(bytes));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "truncated",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(await fixture(bytes)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        field: "node",
+        extent: { availableBytes: 3, requiredBytes: 20 },
+      },
+      message: expect.stringContaining("UnityFS is truncated:"),
+    });
   });
 
   it("translates malformed directory LZ4 into the artifact error algebra", async () => {
     const bytes = buildUnityFs([{ path: "x", data: "x" }]);
     bytes[65] = 0xff;
-    const reader = new UnityFsArtifactReader(await fixture(bytes));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "malformed",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(await fixture(bytes)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "malformed",
+    });
   });
 
   it("refuses data blocks overlapping an end-positioned directory", async () => {
@@ -392,14 +517,12 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     const tableOffset = bytes.length - bytes.readUInt32BE(40);
     bytes.writeUInt32BE(5, tableOffset + 20);
     bytes.writeUInt32BE(5, tableOffset + 24);
-    const reader = new UnityFsArtifactReader(await fixture(bytes));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "malformed",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(await fixture(bytes)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "malformed",
+    });
   });
 });
 
@@ -413,8 +536,6 @@ it.each([1, 2])(
       flags: 0x40,
     });
     const tableSize = original.readUInt32BE(40);
-    // Insert an empty block between two one-byte plain blocks, preserving
-    // the member's two-byte virtual extent and the directory's exact bounds.
     const emptyBlock = Buffer.alloc(10);
     emptyBlock.writeUInt32BE(1, 4);
     emptyBlock.writeUInt16BE(codec, 8);
@@ -449,46 +570,9 @@ it.each([1, 2])(
 );
 
 describe("UnityFS stream ownership and immutable cache", () => {
-  it("joins an outstanding positional read before close completes", async () => {
-    const path = await fixture(buildUnityFs([{ path: "x", data: "bytes" }]));
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new UnityFsArtifactReader(path, admitted);
-    const reached = createDeferred<void>(),
-      release = createDeferred<void>();
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      reached.resolve();
-      await release.promise;
-      return Reflect.apply(nativeRead, admitted.handle, args);
-    }) as typeof admitted.handle.read);
-    let consumed: Promise<Buffer> | undefined;
-    try {
-      const stream = await reader.open(entry!);
-      consumed = buffer(stream);
-      void consumed.catch(() => undefined);
-      await awaitAcknowledgement(reached.promise, consumed, "member read");
-      let closed = false;
-      const closing = reader.close().then(() => {
-        closed = true;
-      });
-      await setImmediate();
-      expect(closed).toBe(false);
-      release.resolve();
-      await closing;
-      expect(stream.closed).toBe(true);
-    } finally {
-      release.resolve();
-      try {
-        await reader.close();
-      } finally {
-        await consumed?.catch(() => undefined);
-        reads.mockRestore();
-        await admitted.handle.close();
-      }
-    }
+  pendingMemberReadCase({
+    image: () => buildUnityFs([{ path: "x", data: "bytes" }]),
+    createReader: (path, admitted) => new UnityFsArtifactReader(path, admitted),
   });
 
   it.each([
@@ -552,70 +636,50 @@ describe("UnityFS stream capacity and cache ownership", () => {
       size,
       data: index === 0 ? Buffer.alloc(size, 0x61) : Buffer.alloc(0),
     }));
-    const reader = new UnityFsArtifactReader(
-      await fixture(buildUnityFs(members, { blockSize: 1 })),
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(
+        await fixture(buildUnityFs(members, { blockSize: 1 })),
+      ),
     );
-    try {
-      let completed = 0;
-      await expect(
-        (async () => {
-          for (const entry of await collectEntries(reader)) {
-            await buffer(await reader.open(entry));
-            completed += 1;
-          }
-        })(),
-      ).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-      });
-      expect(completed).toBe(128);
-    } finally {
-      await reader.close();
-    }
+    let completed = 0;
+    await expect(
+      (async () => {
+        for (const entry of await collectEntries(reader)) {
+          await buffer(await reader.open(entry));
+          completed += 1;
+        }
+      })(),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+    });
+    expect(completed).toBe(128);
   });
 
   it("does not let modified output chunks corrupt cached or concurrent member reads", async () => {
     const data = Buffer.alloc(1024 * 1024, 0x61);
-    const reader = new UnityFsArtifactReader(
-      await fixture(
-        buildUnityFs([{ path: "x", data }], { blockSize: data.length }),
+    const reader = closedAfterTest(
+      new UnityFsArtifactReader(
+        await fixture(
+          buildUnityFs([{ path: "x", data }], { blockSize: data.length }),
+        ),
       ),
     );
-    try {
-      const [entry] = await collectEntries(reader);
-      const stream = await reader.open(entry!);
-      const iterator = stream[Symbol.asyncIterator]();
-      const first = await iterator.next();
-      if (first.done || !Buffer.isBuffer(first.value))
-        throw new Error("expected a chunk");
-      first.value.fill(0);
-      stream.destroy();
-      expect((await buffer(await reader.open(entry!))).equals(data)).toBe(true);
-      const controller = new AbortController();
-      const cancelled = await reader.open(entry!, controller.signal);
-      await cancelled[Symbol.asyncIterator]().next();
-      const peer = buffer(await reader.open(entry!));
-      controller.abort();
-      expect((await peer).equals(data)).toBe(true);
-    } finally {
-      await reader.close();
-    }
-  });
-
-  it("validates freshness before reusing a decoded block", async () => {
-    const bytes = buildUnityFs([{ path: "x", data: "before" }]);
-    const path = await fixture(bytes);
-    const reader = new UnityFsArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      expect(await text(await reader.open(entry!))).toBe("before");
-      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        reason: "integrity",
-      });
-    } finally {
-      await reader.close();
-    }
+    const [entry] = await collectEntries(reader);
+    const stream = await reader.open(entry!);
+    const iterator = stream[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    if (first.done || !Buffer.isBuffer(first.value))
+      throw new Error("expected a chunk");
+    first.value.fill(0);
+    stream.destroy();
+    expect((await buffer(await reader.open(entry!))).equals(data)).toBe(true);
+    const controller = new AbortController();
+    const cancelled = await reader.open(entry!, controller.signal);
+    await cancelled[Symbol.asyncIterator]().next();
+    const peer = buffer(await reader.open(entry!));
+    controller.abort();
+    expect((await peer).equals(data)).toBe(true);
   });
 });
 

@@ -14,7 +14,8 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   malformedArtifact,
-  truncatedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -41,11 +42,6 @@ type McubootEntry = PositionalArtifactEntry & {
   readonly formatMetadata: McubootEntryMetadata;
 };
 
-/**
- * Inventory and extract MCUboot v1/v2 (`0x96f3b83d`) firmware images offline.
- * Plaintext image digests are verified over `header + payload + protected_tlv`;
- * encrypted payloads are marked `encrypted: true` and never opened as plain code.
- */
 export class McubootArtifactReader extends PositionalArtifactReader<McubootMetadata> {
   override readonly format = "mcuboot" as const;
   protected override readonly malformedEntryLabel = "MCUboot image";
@@ -81,9 +77,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const payloadEnd = header.headerSize + header.imageSize;
     const protectedEnd = payloadEnd + header.protectedTlvSize;
     if (initial.size < protectedEnd)
-      throw truncatedArtifact(
-        "mcuboot",
-        `MCUboot image is truncated: header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
+      throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+        `header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
         {
           availableBytes: initial.size,
           requiredBytes: protectedEnd,
@@ -101,17 +96,23 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       );
       if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
       if (parsed.value.totalBytes !== header.protectedTlvSize)
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       protectedArea = parsed.value;
     }
 
     let unprotectedArea: ParsedMcubootTlvArea | undefined;
     let imageEnd = protectedEnd;
-    if (initial.size >= protectedEnd + MCUBOOT_TLV_INFO_BYTES) {
-      const infoPeek = await readBytes(protectedEnd, MCUBOOT_TLV_INFO_BYTES);
+    const unprotectedBytes = initial.size - protectedEnd;
+    if (unprotectedBytes > 0) {
+      const infoPeek = await readBytes(
+        protectedEnd,
+        Math.min(unprotectedBytes, MCUBOOT_TLV_INFO_BYTES),
+      );
       const magic = (infoPeek[0] ?? 0) | ((infoPeek[1] ?? 0) << 8);
       if (magic === MCUBOOT_TLV_MAGIC) {
         const info = parseMcubootTlvInfo(
@@ -121,9 +122,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         );
         if (!info.ok) throw artifactParseFailure(info.error, signal);
         if (initial.size < protectedEnd + info.value.totalBytes)
-          throw truncatedArtifact(
-            "mcuboot",
-            `MCUboot image is truncated: unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
+          throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+            `unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
             {
               availableBytes: initial.size,
               requiredBytes: protectedEnd + info.value.totalBytes,
@@ -138,13 +138,27 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
-      } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
-        throw malformedArtifact(
+      } else if (
+        unprotectedBytes >= MCUBOOT_TLV_INFO_BYTES &&
+        magic === MCUBOOT_PROTECTED_TLV_MAGIC
+      ) {
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       }
     }
+
+    const headerPadding = await readBytes(
+      MCUBOOT_HEADER_MIN_BYTES,
+      header.headerSize - MCUBOOT_HEADER_MIN_BYTES,
+    );
+    const paddingFill = headerPadding[0] === 0 ? 0 : 0xff;
+    const unfilledPadding = headerPadding.findIndex(
+      (byte) => byte !== paddingFill,
+    );
 
     const encryptionTlvs = [
       ...new Set([
@@ -169,21 +183,19 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     );
 
     const trailingBytes = initial.size - imageEnd;
-    let trailingErasedOnly = true;
-    if (trailingBytes > 0) {
-      let checked = 0;
-      while (checked < trailingBytes) {
-        this.assertOpen(signal);
-        const chunk = await readBytes(
-          imageEnd + checked,
-          Math.min(READ_CHUNK_BYTES, trailingBytes - checked),
-        );
-        if (chunk.some((byte) => byte !== 0xff)) {
-          trailingErasedOnly = false;
-          break;
-        }
-        checked += chunk.length;
+    let firstNonErased: number | undefined;
+    for (let offset = imageEnd; offset < initial.size;) {
+      this.assertOpen(signal);
+      const chunk = await readBytes(
+        offset,
+        Math.min(READ_CHUNK_BYTES, initial.size - offset),
+      );
+      const index = chunk.findIndex((byte) => byte !== 0xff);
+      if (index !== -1) {
+        firstNonErased = offset + index;
+        break;
       }
+      offset += chunk.length;
     }
 
     const limitations = [...digestResults.limitations];
@@ -195,11 +207,15 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       limitations.push(
         "MCUboot header sets a compression flag; payload.bin holds the stored compressed bytes without decompression.",
       );
+    if (unfilledPadding !== -1)
+      limitations.push(
+        `The ${String(headerPadding.length)} byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(MCUBOOT_HEADER_MIN_BYTES + unfilledPadding)}. These bytes are not exposed as entries.`,
+      );
     if (trailingBytes > 0)
       limitations.push(
-        trailingErasedOnly
+        firstNonErased === undefined
           ? `${String(trailingBytes)} byte(s) of 0xff flash padding/trailer follow the MCUboot image starting at offset ${String(imageEnd)} and are not exposed as entries.`
-          : `${String(trailingBytes)} non-erased byte(s) follow the MCUboot image starting at offset ${String(imageEnd)} (such as an MCUboot swap trailer or appended data) and are not exposed as entries.`,
+          : `The MCUboot image has ${String(trailingBytes)} trailing byte(s) starting at offset ${String(imageEnd)}, with the first non-erased byte at file offset ${String(firstNonErased)}. These bytes may contain a swap trailer or appended data and are not exposed as entries.`,
       );
 
     const entries: McubootEntry[] = [
@@ -273,7 +289,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         null,
       unprotected_tlv_size: unprotectedArea?.totalBytes ?? null,
       trailing_bytes: trailingBytes,
-      trailing_erased_only: trailingErasedOnly,
+      trailing_erased_only: firstNonErased === undefined,
       digests: digestResults.digests,
       signatures,
       dependencies,
@@ -284,12 +300,14 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const hasInvalidDigest = digestResults.digests.some(
       (digest) => digest.status === "invalid",
     );
-    const nonErasedTrailing = trailingBytes > 0 && !trailingErasedOnly;
     return {
       entries,
       coverage: {
         status:
-          hasInvalidDigest || nonErasedTrailing || encrypted
+          hasInvalidDigest ||
+          firstNonErased !== undefined ||
+          unfilledPadding !== -1 ||
+          encrypted
             ? "unknown"
             : "complete",
         limitations,
@@ -331,7 +349,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       if (!hashers.has(item.algorithm))
         hashers.set(item.algorithm, createHash(item.algorithm));
 
-    // MCUboot hashes [0 .. ih_hdr_size + ih_img_size) followed by protected TLVs.
     const prefixEnd = header.headerSize + header.imageSize;
     let offset = 0;
     while (offset < prefixEnd) {

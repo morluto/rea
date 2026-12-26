@@ -4,12 +4,10 @@ import { bamlDocumentSchema } from "../managed/baml.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 
 const count = z.int().nonnegative();
 
-/** Document identity and counts; elements, bindings and references stay in the complete parent. */
 export const bamlDocumentSummarySchema = bamlDocumentSchema
   .pick({
     artifact: true,
@@ -28,11 +26,11 @@ export const bamlDocumentSummarySchema = bamlDocumentSchema
     keyed_element_count: count,
     connection_count: count,
     binding_count: count,
+    event_handler_count: count.exactOptional(),
     resource_reference_count: count,
     limitation_count: count,
   });
 
-/** Summarize a retained BAML document without reading the file again. */
 export const projectBamlDocumentView = createSummaryReportProjector(
   bamlDocumentSchema,
   "BAML document Evidence supports the summary view.",
@@ -55,6 +53,9 @@ export const projectBamlDocumentView = createSummaryReportProjector(
       keyed_element_count: countPresent("key"),
       connection_count: countPresent("connection_id"),
       binding_count: report.bindings.length,
+      ...(report.event_handlers === undefined
+        ? {}
+        : { event_handler_count: report.event_handlers.length }),
       resource_reference_count: report.resource_references.length,
       limitation_count: report.limitations.length,
     };

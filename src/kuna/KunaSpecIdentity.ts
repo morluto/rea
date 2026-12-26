@@ -77,12 +77,6 @@ export type KunaSpecUnknownReason = (typeof KUNA_SPEC_UNKNOWN_REASONS)[number];
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
-/**
- * One selected specification tree. `reuse_fence` exists only when the bytes
- * could not be identified. A resolved profile mints that fence once; later
- * inspections and launches of the same path and reason reuse it, so the
- * export key matches the committed profile. A new resolution mints again.
- */
 export const kunaExternalSpecRecordSchema = z.discriminatedUnion("status", [
   z.strictObject({
     variable: z.enum(KUNA_SPEC_VARIABLES),
@@ -103,46 +97,23 @@ export type KunaExternalSpecRecord = z.infer<
   typeof kunaExternalSpecRecordSchema
 >;
 
-/**
- * Stop before a partial digest. These bounds keep installation from walking
- * an unbounded tree; crossing one yields `limit`, which is not reusable.
- */
 const MAX_SPEC_TREE_ENTRIES = 100_000;
 const MAX_SPEC_TREE_BYTES = 2 * 1024 ** 3;
 const MAX_SPEC_TREE_DEPTH = 32;
 
-/** A closeable owner the caller's resource scope can retry. */
 export interface KunaSpecCloseOwner {
   close(): Promise<void>;
   readonly cleanupResources?: readonly string[];
 }
 
-/**
- * The clock for one specification read. `deadline` is the configured budget
- * the error reports. `budget` is the shared clock, so a spawn can charge the
- * scan and the child to one deadline. There is no unbounded read.
- */
 export interface KunaSpecIdentityOptions {
   readonly operation: string;
   readonly deadline: KunaDeadline;
   readonly budget: Deadline;
   readonly platform: NodeJS.Platform;
-  /** Caller cancellation. The budget abort is separate and reports a timeout. */
   readonly signal?: AbortSignal;
-  /**
-   * Entry allowance for one tree. Production uses the module bound. A smaller
-   * value still returns the limit identity and does not hash a prefix.
-   */
   readonly maxEntries?: number;
-  /**
-   * Unknown records already committed for this session. An unknown tree with
-   * the same variable, path and reason reuses that record's fence.
-   */
   readonly committed?: readonly KunaExternalSpecRecord[];
-  /**
-   * Register this exact lease with the caller's scope and return it. The
-   * failure carries the same lease, so releasing the scope clears it.
-   */
   readonly retainFailedClose: (
     owner: KunaSpecCloseOwner,
     resource: string,
@@ -176,7 +147,6 @@ const unknownSpec = (
   reuse_fence: committedFence(spec, reason, committed),
 });
 
-/** Parse a committed profile's specification records, or undefined when absent. */
 export const committedKunaExternalSpecs = (
   value: JsonValue | undefined,
 ): readonly KunaExternalSpecRecord[] | undefined => {
@@ -191,27 +161,15 @@ const withoutReuseFence = (record: KunaExternalSpecRecord): JsonValue => {
   return identity;
 };
 
-/** Identity comparable across inspections. The reuse fence is not content. */
 export const comparableKunaExternalSpecs = (
   specs: readonly KunaExternalSpecRecord[],
 ): JsonValue => specs.map(withoutReuseFence);
 
-/**
- * Profile and cache material. Omitted when nothing was selected, so an
- * installation without external specifications keeps its previous profile
- * digest and export key. An unknown tree keeps the profile's `reuse_fence`,
- * so a later inspection of the same tree does not mint a second identity.
- */
 export const kunaExternalSpecParameter = (
   specs: readonly KunaExternalSpecRecord[],
 ): JsonValue | undefined =>
   specs.length === 0 ? undefined : (specs as unknown as JsonValue);
 
-/**
- * True when a committed profile describes the same specification paths and
- * content digests as this inspection. The reuse fence is the profile's
- * stable identity for an unknown tree, so it is not a content difference.
- */
 export const sameKunaExternalSpecs = (
   committed: JsonValue | undefined,
   observed: readonly KunaExternalSpecRecord[],
@@ -292,11 +250,6 @@ const childPath = (directory: string, name: string): string =>
 const copyEntryName = (raw: string | Buffer): Buffer =>
   Buffer.isBuffer(raw) ? Buffer.from(raw) : Buffer.from(raw);
 
-/**
- * Read at most `remainingEntries` names. One extra read distinguishes a
- * directory that ends on the allowance from one that exceeds it, without
- * retaining the overflow name.
- */
 const listDirectory = async (
   directory: string,
   options: KunaSpecIdentityOptions,
@@ -330,7 +283,6 @@ const listDirectory = async (
   try {
     await owner.close();
   } catch (cause: unknown) {
-    // One lease: the scope retains it, and the failure is bound to it.
     const closeOwner: KunaSpecCloseOwner = {
       close: () => owner.close(),
       cleanupResources: [directory],
@@ -342,10 +294,6 @@ const listDirectory = async (
       cleanupLeases: [lease],
     };
     const message = `Could not close specification directory ${directory}: ${errorMessage(cause)}`;
-    // An interrupted listing stays an interruption; the close failure is its
-    // cleanup, as on the regular-file path. A close-time abort is an
-    // interruption only when the listing finished without a failure, so a
-    // later cancellation does not hide a physical read error.
     const interruption =
       regularFileCancellation(failure) ??
       (failure === undefined && options.signal?.aborted === true
@@ -374,7 +322,6 @@ const readLinkTarget = async (
 
 interface DirectorySnapshot {
   readonly path: string;
-  /** Names returned by the walk's listing, copied so a later re-list can compare them. */
   readonly names: readonly Buffer[];
 }
 
@@ -555,10 +502,6 @@ const sameDirectoryNames = (
   return listed.every((name, index) => name === again[index]);
 };
 
-/**
- * Re-list every directory the walk accepted. A name added or removed after
- * that listing is a different tree, so the digest is not an identity.
- */
 const directoryChangedDuringWalk = async (
   state: WalkState,
   options: KunaSpecIdentityOptions,
@@ -642,7 +585,6 @@ const identifySpecTree = async (
   };
 };
 
-/** The cancellation recorded by an interrupted spec read, file or directory. */
 const scanInterruption = (
   cause: unknown,
 ): { readonly reason: unknown } | undefined =>
@@ -650,10 +592,6 @@ const scanInterruption = (
     ? cause.cancellation
     : regularFileCancellation(cause);
 
-/**
- * An interrupted spec read whose file or directory close then failed: the
- * cleanup it still owes and the lease that retries it.
- */
 const interruptedCleanup = (
   cause: unknown,
 ):
@@ -687,7 +625,6 @@ const interruptedCleanup = (
   return undefined;
 };
 
-/** Bind the retained leases to the error that reports their cleanup. */
 const withCleanup = <E extends AnalysisError>(
   error: E,
   leases: readonly AnalysisCleanupLease[],
@@ -718,10 +655,6 @@ const readKunaExternalSpecs = async (
   return identified;
 };
 
-/**
- * Content identity of each selected specification tree, in variable order.
- * The walk stops when `budget` expires and reports that configured deadline.
- */
 export const identifyKunaExternalSpecs = async (
   specs: readonly KunaSelectedSpec[],
   options: KunaSpecIdentityOptions,
@@ -740,14 +673,10 @@ export const identifyKunaExternalSpecs = async (
       : AbortSignal.any([options.signal, controller.signal]);
   try {
     const records = await readKunaExternalSpecs(specs, { ...options, signal });
-    // The last read or close may finish after the deadline; that is not a
-    // result inside the configured budget.
     assertRegularFileActive(signal);
     if (options.budget.expired()) throw specTreeTimeout(options);
     return records;
   } catch (cause: unknown) {
-    // What stopped the read is the recorded interruption, not whichever
-    // signal is aborted by the time cleanup has settled.
     const stopped = scanInterruption(cause);
     if (stopped === undefined) throw cause;
     const interrupted = interruptedCleanup(cause);
@@ -761,8 +690,6 @@ export const identifyKunaExternalSpecs = async (
             specTreeTimeout(options, interrupted.cleanup),
             interrupted.leases,
           );
-    // A file close failure reports its cancellation downstream; a directory's
-    // envelope keeps the caller's cancellation here.
     if (!(cause instanceof ArtifactReaderFailure) || interrupted === undefined)
       throw cause;
     throw withCleanup(

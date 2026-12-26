@@ -12,7 +12,8 @@ import {
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { admitWorkerTarget, observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { err, ok } from "../domain/result.js";
 import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
 export const electronFrameSections = [
@@ -23,7 +24,6 @@ export const electronFrameSections = [
   "resources",
 ] as const;
 
-/** Inventory local worker targets without attaching to them. */
 export const captureElectronWorkers = async (input: {
   readonly connection: CdpConnection;
   readonly signal?: AbortSignal;
@@ -44,7 +44,6 @@ export const captureElectronWorkers = async (input: {
     electronFrameSections,
   );
   if (!result.ok) {
-    // A malformed target list is unreadable, not empty.
     if (result.error._tag === "CdpMalformedReply")
       input.completeness.exclude("workers", "invalid_protocol_value", null);
     else input.completeness.unavailable("workers");
@@ -56,21 +55,31 @@ export const captureElectronWorkers = async (input: {
     throwIfElectronInspectionCancelled(input.signal);
     const target = observedWorkerTarget(entry, input.target.id, input.frameIds);
     if (target === undefined) continue;
-    if (typeof target === "string") {
+    if (target === "invalid_protocol_value") {
       input.completeness.exclude("workers", target);
       continue;
     }
-    const path = await authorizedElectronFile(
-      target.url,
-      input.signal,
-      "inspect_electron_page",
-      input.asarHeaderAdmission,
-      input.files,
+    const authorizedPath =
+      target.ownership === "foreign"
+        ? undefined
+        : await authorizedElectronFile(
+            target.url,
+            input.signal,
+            "inspect_electron_page",
+            input.asarHeaderAdmission,
+            input.files,
+          );
+    const admitted = admitWorkerTarget(
+      target,
+      authorizedPath === undefined
+        ? err("out_of_target_scope")
+        : ok(authorizedPath),
     );
-    if (path === undefined) {
-      input.completeness.exclude("workers", "out_of_target_scope");
+    if (!admitted.ok) {
+      input.completeness.exclude("workers", admitted.error);
       continue;
     }
+    const path = admitted.value;
     workers.push({
       target_id: target.targetId,
       type: target.type,

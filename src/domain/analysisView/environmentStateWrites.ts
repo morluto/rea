@@ -7,16 +7,12 @@ import {
   type OffsetDateTimeInstant,
 } from "../offsetDateTime.js";
 
-/** The latest end a record can have and still round up to a whole second a date can hold. */
 const LATEST_END_MS = 8_640_000_000_000_000 - 1000;
 
-/** The instant a served clock starts from: the end of the last timed record a date can hold, to the next whole second. */
 const clockStart = (
   records: WriteSimulationInput["records"],
 ): string | null => {
-  // The clock is global: any unknown completion may extend beyond every known end.
   if (records.some((record) => record.timing.endMs === undefined)) return null;
-  // A record timed past the range of a date carries no usable time, so the clock starts from the others.
   let latest: OffsetDateTimeInstant | undefined;
   for (const record of records) {
     if (
@@ -36,10 +32,6 @@ const clockStart = (
       ).toISOString();
 };
 
-/**
- * The write plans a capture's own timeline confirms against an extracted state, the served clock's
- * start, and the final views with their initial entities' applicable view-specific values.
- */
 export const extractWrites = (
   state: Pick<ExtractedState, "views" | "types" | "entities" | "documents">,
   input: Omit<
@@ -83,7 +75,6 @@ export const extractWrites = (
     types: state.types.filter((type) =>
       backedTypes.has(type.collection_template),
     ),
-    // Simulation can retire a view after initial extraction admitted its overrides.
     entities: state.entities
       .filter((entity) => backedTypes.has(entity.type))
       .map((entity) => ({

@@ -9,7 +9,6 @@ import {
   type createCatalogIdentity,
 } from "../contracts/catalog/catalogIdentity.js";
 import { toolFamilyId } from "../contracts/toolFamilies.js";
-import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
@@ -23,7 +22,6 @@ import {
   type McpToolsListPageBudget,
 } from "../config/mcpToolsListPageBudget.js";
 
-/** Canonical composition retains the constructor's existing identity defaults. */
 export class EvidenceMcpServer extends EvidenceMcpServerCore {
   constructor(
     info: Implementation,
@@ -51,21 +49,9 @@ export class EvidenceMcpServer extends EvidenceMcpServerCore {
           outputSchemaProfile,
           advertisedToolFamilies,
         ),
-      advertisedToolFamilies,
+      { families: advertisedToolFamilies, familyForTool: toolFamilyId },
       undefined,
       toolsListPageBudget,
-    );
-  }
-
-  /**
-   * Out-of-scope tools stay registered but disabled: `tools/list` omits them
-   * and calls fail with the SDK's disabled-tool error, so status reports
-   * cannot direct agents to calls that always fail.
-   */
-  override advertisesTool(name: string): boolean {
-    return isToolFamilyAdvertised(
-      this.advertisedToolFamilies,
-      toolFamilyId(name),
     );
   }
 }

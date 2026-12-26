@@ -4,7 +4,6 @@ import { bookClock, numberedUuid } from "./environmentStateWrites.js";
 
 type Entity = { [field: string]: JsonValue };
 
-/** The instant `seconds` after the first exchange with nanosecond digits, trailing zeros trimmed as Go spells them. */
 export const goClock = (seconds: number, nanos: string): string =>
   bookClock(seconds).replace("Z", `.${nanos}`.replace(/\.?0+$/u, "") + "Z");
 
@@ -27,7 +26,6 @@ const SECOND_TAG = tag(
   "2026-10-01T10:00:00.223456789Z",
   "2026-10-01T10:00:00.223456791Z",
 );
-/** The first created tag's clocks show nine digits; the second's update clock ends in a zero Go drops. */
 const HEAVY_TAG = tag(
   3,
   "Heavy",
@@ -41,7 +39,6 @@ const BORROWED_TAG = tag(
   goClock(5, "388122180"),
 );
 
-/** Two tag creates whose clocks Go spells with trailing fraction zeros trimmed, confirmed by later reads. */
 export const TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG]],
   ["GET", `/api/tags/${numberedUuid(1)}`, FIRST_TAG],
@@ -53,13 +50,11 @@ export const TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG, HEAVY_TAG, BORROWED_TAG]],
 ];
 
-/** A held tag whose update clock keeps a trailing zero, so the application spells that clock at a fixed width. */
 const FIXED_SECOND_TAG = {
   ...SECOND_TAG,
   updatedAt: "2026-10-01T10:00:00.223456790Z",
 };
 
-/** The tag creates beside a held tag that shows the update clock at a fixed width, which the later create's trimmed clock contradicts. */
 export const HELD_FIXED_TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, FIXED_SECOND_TAG]],
   ["GET", `/api/tags/${numberedUuid(1)}`, FIRST_TAG],
@@ -68,7 +63,6 @@ export const HELD_FIXED_TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, FIXED_SECOND_TAG, HEAVY_TAG, BORROWED_TAG]],
 ];
 
-/** A later tag create whose update clock Go trims while its creation clock keeps a trailing zero. */
 const FIXED_CREATED_TAG = tag(
   4,
   "Borrowed",
@@ -76,7 +70,6 @@ const FIXED_CREATED_TAG = tag(
   goClock(5, "388122180"),
 );
 
-/** Tag creates whose later call trims one clock and shows its sibling at a fixed width. */
 export const FIXED_SIBLING_TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG]],
   ["GET", `/api/tags/${numberedUuid(1)}`, FIRST_TAG],
@@ -88,11 +81,9 @@ export const FIXED_SIBLING_TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG, HEAVY_TAG, FIXED_CREATED_TAG]],
 ];
 
-/** A clock's UTC date and time digits, as the Wayback Machine names a snapshot. */
 const archiveDigits = (clock: string): string =>
   clock.replace(/\D/gu, "").slice(0, 14);
 
-/** A bookmark whose snapshot address names its creation time and its URL. */
 export const bookmark = (
   id: number,
   url: string,
@@ -132,7 +123,6 @@ const FOURTH_BOOKMARK = bookmark(
   bookClock(5),
 );
 
-/** Two bookmark creates whose snapshot addresses the application composes, confirmed by later reads. */
 export const BOOKMARK_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/bookmarks", [FIRST_BOOKMARK, SECOND_BOOKMARK]],
   ["GET", "/api/bookmarks/1", FIRST_BOOKMARK],
@@ -166,7 +156,6 @@ const slugOf = (title: string): string =>
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-|-$/gu, "");
 
-/** A folder named by the uid its creator chose, with an address from that uid and its title, and a time-based numeric id. */
 const folder = (
   uid: string,
   title: string,
@@ -200,7 +189,6 @@ const BRAVO = folder(
   1656166745726976,
   bookClock(4),
 );
-/** The first created folder after the recorded rename at exchange 6. */
 const RENAMED_ALPHA = folder(
   numberedUuid(102),
   "Renamed Alpha Lantern",
@@ -209,7 +197,6 @@ const RENAMED_ALPHA = folder(
   bookClock(6),
 );
 
-/** Two folder creates and a rename, whose addresses follow uid and title, confirmed by later reads. */
 export const FOLDER_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/folders", [SEED_FOLDER]],
   ["GET", `/api/folders/${numberedUuid(101)}`, SEED_FOLDER],
@@ -240,7 +227,6 @@ export const FOLDER_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/folders", [SEED_FOLDER, RENAMED_ALPHA, BRAVO]],
 ];
 
-/** Two folder renames, the first leaving its address as it was unless `rebuilt`, which another tool then rebuilds. */
 export const restoredAddressRows = (rebuilt: boolean): TimedCaptureRow[] => {
   const held = "2026-10-01T09:00:00Z";
   const alpha = folder(
@@ -312,7 +298,6 @@ const RENAMED_SECOND_TAG = {
   updatedAt: goClock(5, "612345680"),
 };
 
-/** Two tag renames whose update clocks Go spells with nine and then eight fraction digits. */
 export const TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG]],
   ["GET", `/api/tags/${numberedUuid(1)}`, FIRST_TAG],
@@ -335,7 +320,6 @@ export const TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   ["GET", `/api/tags/${numberedUuid(2)}`, RENAMED_SECOND_TAG],
 ];
 
-/** A book shelved as the application shelves it, on `general` when the call names no shelf. */
 const shelved = (
   id: number,
   name: string,
@@ -353,7 +337,6 @@ const SHELVED_SEEDS = [
   shelved(2, "Second Book", "general", "2026-10-01T10:00:00Z"),
 ];
 
-/** Two book creates, one naming a shelf and one leaving it out, in the order given, each read back. */
 export const shelvedRows = (
   first: { readonly name: string; readonly shelf?: string },
   second: { readonly name: string; readonly shelf?: string },
@@ -383,7 +366,6 @@ export const shelvedRows = (
   ];
 };
 
-/** The shelved creates, then one that leaves the shelf out yet stores another shelf than the default, shown only in its answer. */
 export const misshelvedRows = (): TimedCaptureRow[] => {
   const rows = shelvedRows(
     { name: "Third Book" },
@@ -398,7 +380,6 @@ const SHELVES = [
   { id: 2, name: "Map Room", floor: "upper" },
 ];
 
-/** A book as its item read shows it: its shelf whole, which its list read shows by id and name only. */
 const filed = (
   id: number,
   name: string,
@@ -420,7 +401,6 @@ const FILED_SEED = filed(1, "Tide Tables", 1, "2026-10-01T09:00:00Z");
 const ATLAS = filed(2, "Coastal Atlas", 2, bookClock(5));
 const CHARTS = filed(3, "Harbour Charts", 1, bookClock(8));
 
-/** Two book creates naming a shelf by `shelf_id`, whose answers and item reads show the shelf whole and whose list shows it by id and name. */
 export const FILED_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/shelves", SHELVES],
   ["GET", "/api/shelves/1", SHELVES[0]!],
@@ -435,7 +415,6 @@ export const FILED_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/books", [listed(FILED_SEED), listed(ATLAS), listed(CHARTS)]],
 ];
 
-/** Two creates whose last answer can contradict the named shelf, followed only by a list omitting that field. */
 export const referencedCreateRows = (shelf: JsonValue): TimedCaptureRow[] => {
   const last = { ...CHARTS, shelf };
   const summary = ({ id, name }: Entity): Entity => ({ id: id!, name: name! });
@@ -451,7 +430,6 @@ export const referencedCreateRows = (shelf: JsonValue): TimedCaptureRow[] => {
   ];
 };
 
-/** A book moved to another shelf by `shelf_id`, then renamed by a call that sends the shelf it already has. */
 export const REFILED_ROWS: readonly TimedCaptureRow[] = (() => {
   const moved = filed(1, "Tide Tables", 2, "2026-10-01T09:00:00Z");
   const renamed = { ...moved, name: "Tide Tables, Revised" };
@@ -472,7 +450,6 @@ export const REFILED_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Two book creates, one naming a shelf by `shelf_id` and one leaving it out, in the order given, each read back and listed. */
 export const optionallyFiledRows = (shelfFirst: boolean): TimedCaptureRow[] => {
   const unfiled = (id: number, at: string): Entity => ({
     id,
@@ -510,7 +487,6 @@ const tagged = (
   created_at: at,
 });
 
-/** Two book creates sending tags out of order, which the application stores sorted. */
 export const TAGGED_ROWS: readonly TimedCaptureRow[] = [
   [
     "GET",
@@ -544,7 +520,6 @@ export const TAGGED_ROWS: readonly TimedCaptureRow[] = [
   ],
 ];
 
-/** The same renames with an archive the gate does not model before the second, which leaves that tag unknown. */
 export const UNKNOWN_TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   ...TAG_UPDATE_ROWS.slice(0, 5),
   ["POST", `/api/tags/${numberedUuid(2)}/archive`, { archived: true }, 200, {}],
@@ -556,7 +531,6 @@ const synced = (entity: Entity, syncedAt: string): Entity => ({
   syncedAt,
 });
 
-/** The same renames stamping a second clock, which the later call still shows with nine digits. */
 export const TWO_CLOCK_TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   [
     "GET",
@@ -602,11 +576,9 @@ export const TWO_CLOCK_TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   ],
 ];
 
-/** A clock `seconds` after the first exchange with the fraction digits as given. */
 const clockAt = (seconds: number, fraction: string): string =>
   bookClock(seconds).replace("Z", `.${fraction}Z`);
 
-/** The same renames whose later call trims the update clock and shows the synced clock's trailing zero. */
 export const MIXED_WIDTH_TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   ...TWO_CLOCK_TAG_UPDATE_ROWS.slice(0, 5),
   [
@@ -630,7 +602,6 @@ const SPARE_TAG = tag(
   goClock(7, "412345683"),
 );
 
-/** The same creates and a third whose creation clock shows nine digits without a trailing zero. */
 export const LATER_FIXED_SIBLING_TAG_ROWS: readonly TimedCaptureRow[] = [
   ...FIXED_SIBLING_TAG_ROWS.slice(0, 7),
   ["POST", "/api/tags", SPARE_TAG, 201, { name: "Spare" }],
@@ -642,7 +613,6 @@ export const LATER_FIXED_SIBLING_TAG_ROWS: readonly TimedCaptureRow[] = [
   ],
 ];
 
-/** A held tag whose creation clock keeps a trailing zero while its update clock shows eight digits. */
 const FIXED_HELD_TAG = tag(
   1,
   "Fragile",
@@ -650,7 +620,6 @@ const FIXED_HELD_TAG = tag(
   "2026-10-01T09:00:00.12345679Z",
 );
 
-/** One tag create among held tags that show the update clock trimmed and the creation clock at a fixed width. */
 export const FIXED_HELD_TAG_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIXED_HELD_TAG, SECOND_TAG]],
   ["GET", `/api/tags/${numberedUuid(1)}`, FIXED_HELD_TAG],
@@ -676,7 +645,6 @@ const GLASSWARE_TAG = {
   updatedAt: clockAt(7, "12345678"),
 };
 
-/** Three tag renames whose update clocks show nine digits, nine ending in a zero, then eight. */
 export const MIDDLE_FIXED_TAG_UPDATE_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/tags", [FIRST_TAG, SECOND_TAG]],
   ["GET", `/api/tags/${numberedUuid(1)}`, FIRST_TAG],

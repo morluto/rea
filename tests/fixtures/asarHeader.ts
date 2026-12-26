@@ -1,6 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-/** Serialize a header-only ASAR, including Chromium pickle alignment. */
 export const asarHeaderBytes = (
   json: string,
   options: { readonly padding?: Uint8Array } = {},
@@ -19,7 +18,6 @@ export const asarHeaderBytes = (
   return bytes;
 };
 
-/** Nested metadata without a recursive fixture builder or real directories. */
 export const nestedAsarHeader = (
   depth: number,
   name: string,
@@ -34,7 +32,6 @@ export const nestedAsarHeader = (
   return asarHeaderBytes(json);
 };
 
-/** Reserialize only the header of an official archive, preserving member bytes. */
 export const prependAsarJsonWhitespace = async (
   archive: string,
   prefix: string,

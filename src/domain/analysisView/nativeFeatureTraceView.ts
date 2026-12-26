@@ -7,8 +7,17 @@ import {
   literalFeatureTraceSchema,
 } from "../native/literalFeatureTrace.js";
 import { ok } from "../result.js";
-import { selectViewRows } from "./selectViewRows.js";
-import { createReportProjector } from "./analysisViewParent.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import {
+  createReportProjector,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   indexedValueRowSchema,
   type SummaryAnalysisView,
@@ -78,7 +87,6 @@ export const nativeFeatureTraceSummarySchema = z.strictObject({
   truncated: z.boolean(),
 });
 
-/** Page retained trace rows without collapsing independently resolvable unknowns. */
 export const projectNativeFeatureTraceView = createReportProjector(
   literalFeatureTraceSchema,
   ["summary", "native-feature-trace"],
@@ -122,16 +130,30 @@ export const projectNativeFeatureTraceView = createReportProjector(
       matches?: (value: Value) => boolean,
     ) => {
       const collection: Request["collection"] = request.collection;
-      const { rows, total } = selectViewRows(
-        values,
-        request,
-        matches,
-        (value, source_index) => ({ source_index, value }),
-      );
-      return ok({
+      const envelope = {
         ...shared,
         kind: "native-feature-trace" as const,
         view: { ...request, collection },
+      };
+      const { rows, total } = selectByteBoundedViewRowsWithSingleRowFallback(
+        values,
+        request,
+        {
+          matches,
+          project: (value, source_index) => ({ source_index, value }),
+        },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `native feature trace ${collection}`,
+          envelope: {
+            ...envelope,
+            items: { collection, rows: [] },
+            coverage: PLACEHOLDER_COVERAGE,
+          } as unknown as JsonValue,
+        },
+      );
+      return ok({
+        ...envelope,
         items: { collection, rows },
         coverage: pageViewCoverage(request.offset, rows.length, total),
       });
@@ -162,3 +184,25 @@ export const projectNativeFeatureTraceView = createReportProjector(
     }
   },
 );
+
+export const firstNativeFeatureTraceView = (parent: AnalysisViewParent) => {
+  const matches = {
+    kind: "native-feature-trace",
+    collection: "matches",
+  } as const;
+  const summary: SummaryAnalysisView = { kind: "summary" };
+  for (const view of [matches, summary]) {
+    const admitted =
+      view.kind === "summary"
+        ? view
+        : nativeFeatureTraceRequests.matches.parse(view);
+    const page = projectNativeFeatureTraceView(parent, admitted);
+    if (
+      page.ok &&
+      viewPageBytesWithDigest(page.value as unknown as JsonValue) <=
+        ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return view;
+  }
+  return undefined;
+};

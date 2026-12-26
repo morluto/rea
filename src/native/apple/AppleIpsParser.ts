@@ -176,7 +176,6 @@ const threadStateOf = (
   for (const [key, entry] of Object.entries(members)) {
     if (key === "x" || key === "flavor") continue;
     if (key === "rosetta") {
-      // A translated process records Rosetta's registers as a nested state.
       const rosetta = read.object(entry, `${path}.rosetta`);
       for (const [name, nested] of Object.entries(rosetta?.members ?? {})) {
         const register = registerValue(
@@ -231,11 +230,6 @@ const imagesOf = (
     };
   });
 
-/**
- * Frame 0 is the thread's sampled program counter; later frames are unwound
- * return addresses. Keep each row's own recorded address, including inline
- * rows: the inline flag does not establish a replacement address or row index.
- */
 const frameRole = (
   frameIndex: number,
   threadIndex: number,
@@ -310,7 +304,6 @@ const threadsOf = (
     };
   });
 
-/** Split the UTF-8 text into the first-line metadata object and the crash body. */
 const crashText = (bytes: Buffer): { metadata: string; body: string } => {
   let text: string;
   try {
@@ -390,7 +383,6 @@ const coverageOf = (
   };
 };
 
-/** Read one Apple .ips crash report without executing a target. */
 export const parseAppleIps = (
   bytes: Buffer,
   artifact: Artifact,

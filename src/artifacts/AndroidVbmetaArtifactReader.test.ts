@@ -5,6 +5,8 @@ import type { Readable } from "node:stream";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { DEFAULT_ANDROID_VBMETA_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { ANDROID_VBMETA_LIMITATIONS } from "../domain/firmware/androidVbmeta.js";
@@ -16,6 +18,7 @@ import {
   androidVbmetaDescriptorCountOverflow,
   androidVbmetaMalformedLaterDescriptor,
   androidVbmetaRefusals,
+  buildAndroidVbmeta,
   sampleAndroidVbmeta,
 } from "../domain/firmware/androidVbmeta.fixture.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
@@ -61,7 +64,7 @@ it("classifies AVB0 by content and leaves an AVBf footer alone", () => {
 });
 
 it("reports unknown coverage and retains tentative facts for an unsupported major version", async () => {
-  const bytes = sampleAndroidVbmeta();
+  const bytes = sampleAndroidVbmeta().subarray(0, -4);
   bytes.writeUInt32BE(2, 4);
   const path = await writeCarrier("vbmeta.img", bytes);
   const snapshot = await scanCanonicalArtifactInventory(path);
@@ -80,7 +83,7 @@ it("reports unknown coverage and retains tentative facts for an unsupported majo
 });
 
 it("reports unknown coverage for a chain partition with rollback index location 0", async () => {
-  const bytes = sampleAndroidVbmeta();
+  const bytes = sampleAndroidVbmeta().subarray(0, -4);
   const chainLocation = bytes.indexOf(
     Buffer.from([0, 0, 0, 2, 0, 0, 0, SAMPLE_CHAIN_PARTITION.length]),
   );
@@ -111,7 +114,10 @@ it("inventories stored ranges and matches the chain key digest", async () => {
   const path = await writeCarrier("vbmeta.img", bytes);
   const snapshot = await scanCanonicalArtifactInventory(path);
   expect(snapshot.manifest.root_format).toBe("android-vbmeta");
-  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    `4 byte(s) starting at offset ${String(bytes.length - 4)}`,
+  );
   expect(snapshot.limitations).toContain(ANDROID_VBMETA_LIMITATIONS.unverified);
   expect(
     snapshot.occurrences.find((row) => row.logical_path === ".")
@@ -190,6 +196,265 @@ it("inventories stored ranges and matches the chain key digest", async () => {
   expect(carrier.equals(bytes)).toBe(true);
 });
 
+it.each([
+  { name: "no tail", trailing: Buffer.alloc(0), status: "complete" },
+  { name: "NUL padding", trailing: Buffer.alloc(3840), status: "complete" },
+  {
+    name: "nonzero data after a full padding chunk",
+    trailing: Buffer.concat([Buffer.alloc(64 * 1024), Buffer.from([1])]),
+    status: "unknown",
+  },
+])(
+  "accounts for $name without losing stored facts",
+  async ({ trailing, status }) => {
+    const bytes = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      trailing,
+    });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("padding.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    const metadata = snapshot.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(metadata).toMatchObject({
+      kind: "android-vbmeta",
+      image_size: bytes.length - trailing.length,
+      trailing_bytes: trailing.length,
+      descriptor_failure: null,
+      public_key_sha256: sha256Hex(SAMPLE_PUBLIC_KEY),
+    });
+    const key = snapshot.occurrences.find(
+      (row) => row.logical_path === "public_key",
+    );
+    expect(key).toMatchObject({
+      source_location: { length: SAMPLE_PUBLIC_KEY.length },
+    });
+    expect(
+      snapshot.nodes.find((node) => node.artifact_id === key?.artifact_id)
+        ?.sha256,
+    ).toBe(sha256Hex(SAMPLE_PUBLIC_KEY));
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        `1 byte(s) starting at offset ${String(bytes.length - 1)}`,
+      );
+  },
+);
+
+it.each([
+  { name: "nonzero auxiliary gap", fill: 0x5a, status: "unknown" },
+  { name: "verified NUL auxiliary gap", fill: 0, status: "complete" },
+])(
+  "accounts for a $name without losing stored facts",
+  async ({ fill, status }) => {
+    const gap = 4096;
+    const auxiliarySize =
+      Math.ceil(
+        (SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length + gap) /
+          64,
+      ) * 64;
+    const built = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      publicKeyMetadata: SAMPLE_PUBLIC_KEY_METADATA,
+      header: {
+        auxiliaryDataBlockSize: auxiliarySize,
+        descriptorsOffset:
+          SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length + gap,
+        descriptorsSize: 0,
+      },
+    });
+    const bytes = Buffer.alloc(256 + auxiliarySize, fill);
+    built.copy(bytes, 0);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("auxiliary-gap.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "public_key"),
+    ).toMatchObject({
+      source_location: { length: SAMPLE_PUBLIC_KEY.length },
+    });
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        `${String(auxiliarySize - SAMPLE_PUBLIC_KEY.length - SAMPLE_PUBLIC_KEY_METADATA.length)} byte(s) in 1 range(s), the first at file offset ${String(256 + SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length)}, inside the vbmeta auxiliary block`,
+      );
+    else
+      expect(snapshot.limitations).toEqual([
+        "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+        ANDROID_VBMETA_LIMITATIONS.untrusted,
+        ANDROID_VBMETA_LIMITATIONS.unverified,
+      ]);
+  },
+);
+
+it("reports unknown coverage for overlapping auxiliary ranges", async () => {
+  const bytes = buildAndroidVbmeta({
+    publicKey: SAMPLE_PUBLIC_KEY,
+    publicKeyMetadata: SAMPLE_PUBLIC_KEY_METADATA,
+    header: { publicKeyMetadataOffset: 0 },
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("auxiliary-overlap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    "1 declared vbmeta auxiliary range(s), the first at file offset 256, overlap bytes already claimed by another declared auxiliary range.",
+  );
+  expect(snapshot.occurrences.map((row) => row.logical_path)).toContain(
+    "public_key",
+  );
+});
+
+it.each([
+  {
+    name: "nonzero authentication gap and tail",
+    fill: 0x5a,
+    status: "unknown",
+  },
+  {
+    name: "verified NUL authentication gap and tail",
+    fill: 0,
+    status: "complete",
+  },
+])(
+  "accounts for a $name without losing stored facts",
+  async ({ fill, status }) => {
+    const auth = Buffer.alloc(128, fill);
+    auth.fill(0x11, 0, 32);
+    auth.fill(0x22, 48, 64);
+    const built = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      header: {
+        authenticationDataBlockSize: 128,
+        hashOffset: 0,
+        hashSize: 32,
+        signatureOffset: 48,
+        signatureSize: 16,
+      },
+    });
+    const bytes = Buffer.concat([
+      built.subarray(0, 256),
+      auth,
+      built.subarray(256),
+    ]);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("authentication-gap.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    expect(
+      snapshot.occurrences.find(
+        (row) => row.logical_path === "authentication_block",
+      ),
+    ).toMatchObject({ source_location: { length: 128 } });
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        "80 byte(s) in 2 range(s), the first at file offset 288, inside the vbmeta authentication block",
+      );
+    else
+      expect(snapshot.limitations).toEqual([
+        "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+        ANDROID_VBMETA_LIMITATIONS.untrusted,
+        ANDROID_VBMETA_LIMITATIONS.unverified,
+      ]);
+  },
+);
+
+it("reports unknown coverage for overlapping authentication ranges", async () => {
+  const bytes = buildAndroidVbmeta({
+    hash: Buffer.alloc(32, 0x11),
+    signature: Buffer.alloc(32, 0x22),
+    header: {
+      authenticationDataBlockSize: 64,
+      hashOffset: 0,
+      hashSize: 32,
+      signatureOffset: 16,
+      signatureSize: 32,
+    },
+  });
+  bytes.fill(0xab, 256, 256 + 48);
+  bytes.fill(0, 256 + 48, 256 + 64);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("authentication-overlap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual([
+    "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+    "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+  ]);
+});
+
+it("reports complete coverage for a zero-padded authentication block with a zero-size signature", async () => {
+  const bytes = buildAndroidVbmeta({
+    hash: Buffer.alloc(32, 0x11),
+    header: { signatureOffset: 16, signatureSize: 0 },
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("authentication-zero-sig.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.limitations).toEqual([
+    "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+  ]);
+});
+
+it.each([0, 1])(
+  "bounds optional padding reads at the selected allowance plus %i",
+  async (extra) => {
+    const allowance = 64 * 1024 + 1;
+    const trailing = Buffer.alloc(allowance + extra);
+    const bytes = buildAndroidVbmeta({ trailing });
+    const imageSize = bytes.length - trailing.length;
+    const path = await writeCarrier("bounded-padding.img", bytes);
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = new AndroidVbmetaArtifactReader(path, admitted, {
+      ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
+      auxiliary_block_bytes: allowance,
+    });
+    const nativeRead = admitted.handle.read.bind(admitted.handle);
+    const tailReads: { offset: number; length: number }[] = [];
+    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      if (typeof args[3] === "number" && args[3] >= imageSize)
+        tailReads.push({ offset: args[3], length: Number(args[2]) });
+      return Reflect.apply(nativeRead, admitted.handle, args);
+    }) as typeof admitted.handle.read);
+    let coverage:
+      | { status: string; limitations: readonly string[] }
+      | undefined;
+    try {
+      for await (const _entry of reader.entries(undefined, {
+        onCoverage: (value) => {
+          coverage = value;
+        },
+      }))
+        throw new Error("Empty vbmeta must not publish entries");
+      expect(coverage?.status).toBe(extra === 0 ? "complete" : "unknown");
+      expect(tailReads.reduce((sum, read) => sum + read.length, 0)).toBe(
+        allowance,
+      );
+      expect(tailReads.every((read) => read.length <= 64 * 1024)).toBe(true);
+      if (extra === 0)
+        expect(coverage?.limitations).toEqual(
+          Object.values(ANDROID_VBMETA_LIMITATIONS),
+        );
+      if (extra > 0)
+        expect(coverage?.limitations.join(" ")).toContain(
+          `1 byte(s) starting at offset ${String(imageSize + allowance)}`,
+        );
+    } finally {
+      reads.mockRestore();
+      await reader.close();
+      await admitted.handle.close();
+    }
+  },
+);
+
 it("refuses descriptors past the selected count and admits them once raised", async () => {
   const path = await writeCarrier(
     "many-descriptors.img",
@@ -212,19 +477,17 @@ it("refuses descriptors past the selected count and admits them once raised", as
   } finally {
     await refused.close();
   }
-  const admitted = new AndroidVbmetaArtifactReader(path, undefined, {
-    ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
-    descriptor_count: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
-  });
-  try {
-    await listEntries(admitted);
-    expect(admitted.formatMetadata()?.descriptor_failure).toBeNull();
-    expect(admitted.formatMetadata()?.descriptors).toHaveLength(
-      ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
-    );
-  } finally {
-    await admitted.close();
-  }
+  const admitted = closedAfterTest(
+    new AndroidVbmetaArtifactReader(path, undefined, {
+      ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
+      descriptor_count: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
+    }),
+  );
+  await listEntries(admitted);
+  expect(admitted.formatMetadata()?.descriptor_failure).toBeNull();
+  expect(admitted.formatMetadata()?.descriptors).toHaveLength(
+    ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
+  );
 });
 
 it("keeps parser refusal kinds on the reader", async () => {
@@ -270,45 +533,35 @@ it("keeps decoded descriptors before a malformed one and names it", async () => 
     kind: "malformed",
     field: "hash algorithm",
   });
-  const reader = new AndroidVbmetaArtifactReader(path);
-  try {
-    for await (const entry of reader.entries()) {
-      expect(entry.path).toMatch(
-        /^descriptor-[01]-(?:property|hashtree)\.bin$/u,
-      );
-      expect(entry.formatMetadata).toMatchObject({
-        kind: "android-vbmeta-descriptor",
-      });
-      expect(await collect(await reader.open(entry))).toEqual(
-        (await readFile(path)).subarray(
-          entry.byteOffset!,
-          entry.byteOffset! + entry.declaredSize!,
-        ),
-      );
-    }
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new AndroidVbmetaArtifactReader(path));
+  for await (const entry of reader.entries()) {
+    expect(entry.path).toMatch(/^descriptor-[01]-(?:property|hashtree)\.bin$/u);
+    expect(entry.formatMetadata).toMatchObject({
+      kind: "android-vbmeta-descriptor",
+    });
+    expect(await collect(await reader.open(entry))).toEqual(
+      (await readFile(path)).subarray(
+        entry.byteOffset!,
+        entry.byteOffset! + entry.declaredSize!,
+      ),
+    );
   }
 });
 
 it("rejects descriptor reads after the prepared carrier changes", async () => {
   const bytes = sampleAndroidVbmeta();
   const path = await writeCarrier("changed.img", bytes);
-  const reader = new AndroidVbmetaArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const descriptor = entries.find(
-      (entry) => entry.formatMetadata?.kind === "android-vbmeta-descriptor",
-    );
-    expect(descriptor).toBeDefined();
-    await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-    await expect(reader.open(descriptor!)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new AndroidVbmetaArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const descriptor = entries.find(
+    (entry) => entry.formatMetadata?.kind === "android-vbmeta-descriptor",
+  );
+  expect(descriptor).toBeDefined();
+  await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
+  await expect(reader.open(descriptor!)).rejects.toMatchObject({
+    reason: "integrity",
+  });
 });
 
 it("publishes no descriptors after cancellation during header admission and can retry", async () => {
@@ -360,7 +613,7 @@ artifactReaderLifecycleCases({
 });
 
 it("keeps the header and stored ranges when the first descriptor stops the walk", async () => {
-  const bytes = sampleAndroidVbmeta();
+  const bytes = sampleAndroidVbmeta().subarray(0, -4);
   const first =
     256 + Number(bytes.readBigUInt64BE(12)) + Number(bytes.readBigUInt64BE(96));
   bytes.writeBigUInt64BE(1n << 63n, first + 16);

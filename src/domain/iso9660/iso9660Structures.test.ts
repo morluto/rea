@@ -1,12 +1,13 @@
 import { expect, it } from "vitest";
 
-import { buildIso9660Image } from "./iso9660.fixture.js";
+import { bothEndian32, buildIso9660Image } from "./iso9660.fixture.js";
 import {
   decodeIso9660RecordDate,
   decodeIso9660VolumeDate,
 } from "./iso9660Dates.js";
 import { parseIso9660VolumeDescriptors } from "./iso9660VolumeDescriptors.js";
 import {
+  admitIso9660Extent,
   extentOf,
   ISO9660_DESCRIPTOR_OFFSET,
   iso9660DirectoryRecordAt,
@@ -14,19 +15,17 @@ import {
   parseIso9660DirectoryExtent,
   type Iso9660DirectoryStep,
 } from "./iso9660Structures.js";
-import { groupIso9660Members, iso9660PathSegment } from "./iso9660Members.js";
+import { imagePathSegment } from "../imagePathSegment.js";
+import { groupIso9660Members } from "./iso9660Members.js";
 
-/** A one-sector directory extent at `block`, as its admitting record describes it. */
 const directoryLink = (block: number) => ({
   extentLocation: block,
   dataLength: ISO9660_SECTOR_BYTES,
   extendedAttributeLength: 0,
 });
 
-/** The only volume of a one-volume set. */
 const ONE_VOLUME = { size: 1, sequence: 1 };
 
-/** The root's `.` and `..` both describe the root extent. */
 const rootLinks = (layout: {
   readonly directoryBlocks: ReadonlyMap<string, number>;
 }) => {
@@ -48,7 +47,6 @@ const rootDirectorySteps = (
   );
 };
 
-/** The records among a directory extent's steps. */
 const recordsOf = (steps: Iterable<Iso9660DirectoryStep>) =>
   Array.from(steps).flatMap((step) =>
     step.kind === "record" ? [step.record] : [],
@@ -84,6 +82,35 @@ it("accepts a volume partition descriptor and rejects reserved types", () => {
     });
   }
 });
+
+it.each([
+  { joliet: false, label: "primary", index: 0 },
+  { joliet: true, label: "Joliet supplementary", index: 1 },
+])(
+  "reports the reserved bytes of the $label volume descriptor",
+  ({ joliet, label, index }) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const base = layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES;
+    const clean = descriptors(bytes);
+    if (!clean.ok) throw clean.error;
+    bytes.fill(0x55, base + 883, base + 1395);
+    expect(descriptors(bytes)).toEqual(clean);
+
+    bytes[base + 882] = 1;
+    bytes[base + 1395] = 2;
+    bytes[base + ISO9660_SECTOR_BYTES - 1] = 3;
+    const changed = descriptors(bytes);
+    if (!changed.ok) throw changed.error;
+    expect(changed.value).toEqual({
+      ...clean.value,
+      treeCoverage: "unknown",
+      limitations: [
+        `3 nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(base + 882)}, were not interpreted.`,
+        ...clean.value.limitations,
+      ],
+    });
+  },
+);
 
 it("accepts identical primary recordings and rejects a conflicting root", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
@@ -135,7 +162,6 @@ it("decodes the primary descriptor, Joliet level and El Torito record", () => {
     treeCoverage: "unknown",
   });
   expect(parsed.value.jolietRoot).not.toBeNull();
-  // The Joliet tree is walked; the primary tree may list other files.
   expect(parsed.value.limitations).toEqual([
     `The primary directory tree (root extent at block ${String(parsed.value.primaryRoot.extentLocation)}) was not walked; files listed only there are not reported.`,
   ]);
@@ -150,6 +176,26 @@ it("rejects an unsupported El Torito boot record version", () => {
     error: { failure: { kind: "unsupported", offset, field: "version" } },
   });
 });
+
+it.each([0, 1])(
+  "rejects an El Torito catalog %i sectors past the volume boundary even with trailing data",
+  (past) => {
+    const { bytes, layout } = buildIso9660Image({ elTorito: true });
+    const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+    const offset = layout.primaryDescriptor + ISO9660_SECTOR_BYTES + 71;
+    bytes.writeUInt32LE(volumeBlocks + past, offset);
+    const image = Buffer.concat([
+      bytes,
+      Buffer.alloc(2 * ISO9660_SECTOR_BYTES),
+    ]);
+    expect(descriptors(image)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", offset, field: "boot_catalog_sector" },
+      },
+    });
+  },
+);
 
 it("validates repeated El Torito boot records", () => {
   const { bytes, layout } = buildIso9660Image({ elTorito: true, joliet: true });
@@ -175,6 +221,20 @@ it("validates repeated El Torito boot records", () => {
   expect(descriptors(bytes)).toMatchObject({
     ok: false,
     error: { failure: { offset: second + 71, field: "boot_catalog_sector" } },
+  });
+
+  const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+  bytes.writeUInt32LE(volumeBlocks, first + 71);
+  bytes.writeUInt32LE(volumeBlocks, second + 71);
+  expect(descriptors(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "malformed",
+        offset: first + 71,
+        field: "boot_catalog_sector",
+      },
+    },
   });
 });
 
@@ -242,7 +302,6 @@ it("reports image-wide tree coverage as unknown whenever another tree is not wal
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const supplementary = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
   const sector = descriptorSectors(bytes, layout.primaryDescriptor);
-  // A second Joliet descriptor names a tree that is not walked.
   const repeated = parseIso9660VolumeDescriptors(
     Buffer.concat([sector(0), sector(1), sector(1), sector(2)]),
     bytes.length,
@@ -255,7 +314,6 @@ it("reports image-wide tree coverage as unknown whenever another tree is not wal
   expect(repeated.value.limitations).toContain(
     `The directory tree of the additional Joliet descriptor at byte ${String(supplementary + ISO9660_SECTOR_BYTES)} was not walked; files listed only there are not reported.`,
   );
-  // A supplementary descriptor without Joliet escapes still has its own tree.
   bytes.fill(0x20, supplementary + 88, supplementary + 120);
   const plain = descriptors(bytes);
   expect(plain).toMatchObject({
@@ -266,6 +324,38 @@ it("reports image-wide tree coverage as unknown whenever another tree is not wal
   expect(plain.value.limitations).toEqual([
     `The directory tree of the non-Joliet supplementary descriptor at byte ${String(supplementary)} was not walked; files listed only there are not reported.`,
   ]);
+});
+
+it("reports unknown coverage when the image size differs from the declared volume space", () => {
+  const { bytes, layout } = buildIso9660Image();
+  expect(descriptors(bytes)).toMatchObject({
+    ok: true,
+    value: { treeCoverage: "complete", limitations: [] },
+  });
+  for (const tail of [100, ISO9660_SECTOR_BYTES]) {
+    const appended = Buffer.concat([bytes, Buffer.alloc(tail, 0x41)]);
+    expect(descriptors(appended)).toMatchObject({
+      ok: true,
+      value: {
+        treeCoverage: "unknown",
+        limitations: [
+          `${String(tail)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(bytes.length)}, were not exposed as entries.`,
+        ],
+      },
+    });
+  }
+  const declared = Buffer.from(bytes);
+  const blocks = bytes.length / ISO9660_SECTOR_BYTES + 2;
+  bothEndian32(declared, layout.primaryDescriptor + 80, blocks);
+  expect(descriptors(declared)).toMatchObject({
+    ok: true,
+    value: {
+      treeCoverage: "unknown",
+      limitations: [
+        `The primary volume descriptor declares ${String(blocks)} blocks; the image holds ${String(bytes.length)} bytes.`,
+      ],
+    },
+  });
 });
 
 it("fails both-endian disagreement, block size and a missing terminator with their kinds", () => {
@@ -339,7 +429,6 @@ it("decodes both date forms and leaves unrecorded dates null", () => {
   expect(decodeIso9660VolumeDate(volume, 0)).toBe(
     "1999-12-31T23:59:59.99+00:00",
   );
-  // Days are checked against the month and leap year.
   expect(
     decodeIso9660RecordDate(Uint8Array.from([124, 2, 30, 0, 0, 0, 0]), 0),
   ).toBeNull();
@@ -366,6 +455,37 @@ it("decodes both date forms and leaves unrecorded dates null", () => {
   ).toBeNull();
 });
 
+it("distinguishes directory dates by signed quarter-hour offset and retains unknown dates", () => {
+  const dates = [
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [124, 2, 29, 3, 4, 5, 4],
+  ];
+  const files = dates.map((_, index) => ({
+    path: `DATE${String(index)}.TXT`,
+    bytes: Buffer.from("date"),
+  }));
+  const { bytes, layout } = buildIso9660Image({ files });
+  files.forEach(({ path }, index) => {
+    bytes.set(dates[index]!, layout.primaryRecords.get(path)! + 18);
+  });
+  expect(
+    recordsOf(rootDirectorySteps(bytes, layout))
+      .slice(2)
+      .map(({ recordingDate }) => recordingDate),
+  ).toEqual([
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05-01:00",
+    null,
+    null,
+    "2024-02-29T03:04:05+01:00",
+  ]);
+});
+
 it("groups multi-extent records and strips version suffixes", () => {
   const { bytes, layout } = buildIso9660Image({
     files: [
@@ -383,7 +503,6 @@ it("groups multi-extent records and strips version suffixes", () => {
       { path: "README.", bytes: Buffer.from("r") },
     ],
   });
-  // Use the gap before the second split section for its protection attributes.
   const first = layout.primaryRecords.get("split.bin")!;
   const second = first + bytes[first]!;
   const attributeBlock = bytes.readUInt32LE(second + 2) - 1;
@@ -393,7 +512,6 @@ it("groups multi-extent records and strips version suffixes", () => {
   bytes[second + 25] = 0x10;
   const steps = Array.from(rootDirectorySteps(bytes, layout));
   const grouped = Array.from(groupIso9660Members(steps, false));
-  // One value per step, so a long chain never completes inside one next().
   expect(grouped).toHaveLength(steps.length);
   const members = grouped.filter((member) => member !== undefined);
   expect(
@@ -423,7 +541,6 @@ it("groups multi-extent records and strips version suffixes", () => {
       shape: "contiguous",
     },
   ]);
-  // Dropping the final record leaves a multi-extent file unterminated.
   expect(() =>
     Array.from(groupIso9660Members(steps.slice(0, 3), false)),
   ).toThrow("multi-extent");
@@ -450,14 +567,12 @@ it("requires a directory extent to open with its . and .. records", () => {
   for (const damaged of [
     Buffer.alloc(0),
     Buffer.alloc(ISO9660_SECTOR_BYTES),
-    // Only the self record survives.
     Buffer.concat([
       bytes.subarray(root, root + 34),
       Buffer.alloc(ISO9660_SECTOR_BYTES - 34),
     ]),
   ])
     expect(() => parse(damaged)).toThrow(/lacks its (self|parent)/u);
-  // A file record where the self record belongs is not a listing.
   const shifted = Buffer.from(
     bytes.subarray(root, root + ISO9660_SECTOR_BYTES),
   );
@@ -498,6 +613,13 @@ it("rejects conflicting self declarations and nonzero sector padding", () => {
   const member = layout.primaryRecords.get("a.txt")! - start;
   extent[member] = 0;
   check(member + 2, "directory_padding");
+
+  bytes.copy(extent, 0, start, start + extent.length);
+  const last = extent.length - 1;
+  extent[last] = 1;
+  check(last, "directory_padding");
+  extent[last - 71] = 1;
+  check(last - 71, "directory_padding");
 });
 
 it("includes the gap between an attribute unit and the first interleaved data unit", () => {
@@ -544,10 +666,8 @@ it("requires . and .. to reference the directory and its parent", () => {
   expect(listing(rootBlock, rootBlock)()).toHaveLength(3);
   expect(listing(subBlock, rootBlock)()).toHaveLength(3);
   for (const [block, parent, record, location] of [
-    // The root's . points past the image; its .. must also be the root.
     [rootBlock, rootBlock, 0, 0x7fff_ffff],
     [rootBlock, rootBlock, 34, subBlock],
-    // A subdirectory's .. names itself instead of its parent.
     [subBlock, rootBlock, 34, subBlock],
     [subBlock, rootBlock, 0, rootBlock],
   ] as const)
@@ -568,8 +688,6 @@ it("checks a .. that names its own directory against that directory's lengths", 
   });
   const subBlock = layout.directoryBlocks.get("sub")!;
   const start = subBlock * ISO9660_SECTOR_BYTES;
-  // The parent's lengths differ from the directory's, so only a check against
-  // the directory itself accepts the self-describing .. record.
   const parent = {
     extentLocation: layout.directoryBlocks.get("")!,
     dataLength: 2 * ISO9660_SECTOR_BYTES,
@@ -667,7 +785,7 @@ it("renames unsafe identifiers deterministically and keeps names unique", () => 
   const used = new Set<string>();
   expect(
     ["a", "..", "a", "x/y", "", "nul\0", "a-2", "é"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "a", renamed: false },
@@ -681,8 +799,21 @@ it("renames unsafe identifiers deterministically and keeps names unique", () => 
   ]);
 });
 
+it("keeps identifiers whose percent escapes are ordinary name characters", () => {
+  const used = new Set<string>();
+  expect(
+    ["report%2F2024.txt", "v1%2e0.txt", "a%5Cb", "a\\b"].map((name, index) =>
+      imagePathSegment(name, index, used),
+    ),
+  ).toEqual([
+    { segment: "report%2F2024.txt", renamed: false },
+    { segment: "v1%2e0.txt", renamed: false },
+    { segment: "a%5Cb", renamed: false },
+    { segment: "entry-3", renamed: true },
+  ]);
+});
+
 it("requires the padding byte an even-length identifier needs to fit its record", () => {
-  // A 37-byte record holds a 4-byte identifier but not its padding byte.
   const record = Buffer.alloc(37);
   record[0] = 37;
   record.writeUInt16LE(1, 28);
@@ -698,7 +829,6 @@ it("requires the padding byte an even-length identifier needs to fit its record"
       }),
     }),
   );
-  // An odd-length identifier has no padding byte.
   record[0] = 36;
   record[32] = 3;
   expect(
@@ -708,11 +838,6 @@ it("requires the padding byte an even-length identifier needs to fit its record"
   ).toBe(true);
 });
 
-/**
- * The descriptor's root field is 34 bytes, and the volume set identifier
- * starts on the next byte. A declared length of 34 or more still names that
- * field. Below 34 the fixed fields do not fit.
- */
 it("reads a root record from the descriptor's fixed 34-byte field", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const parsed = descriptors(bytes);
@@ -737,8 +862,6 @@ it("reads a root record from the descriptor's fixed 34-byte field", () => {
     if (!result.ok) return;
     expect(rootFacts(result.value.primaryRoot)).toEqual(rootFacts(primaryRoot));
   }
-  // A Joliet root may store its NUL identifier as UCS-2: length 2, bytes 00 00.
-  // The second byte is the first byte after the 34-byte field.
   const joliet = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
   const jolietCopy = Buffer.from(bytes);
   jolietCopy[joliet + 156] = 36;
@@ -752,8 +875,6 @@ it("reads a root record from the descriptor's fixed 34-byte field", () => {
   expect(admittedJolietRoot).not.toBeNull();
   if (admittedJolietRoot === null) return;
   expect(rootFacts(admittedJolietRoot)).toEqual(rootFacts(jolietRoot));
-  // The primary root's identifier is the single byte 0x00. Two identifier
-  // bytes do not fit the field, so the same 00 00 form is rejected there.
   const primary = layout.primaryDescriptor;
   const primaryCopy = Buffer.from(bytes);
   primaryCopy[primary + 156] = 36;
@@ -783,3 +904,93 @@ it("reads a root record from the descriptor's fixed 34-byte field", () => {
     },
   });
 });
+
+it.each([0, 12, 2048, 2132])(
+  "locates a short descriptor after %i descriptor bytes",
+  (seen) => {
+    const { bytes } = buildIso9660Image();
+    const length = 32768 + seen;
+    const result = parseIso9660VolumeDescriptors(
+      bytes.subarray(32768, length),
+      length,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          field: "volume_descriptor",
+          offset: seen < 2048 ? length : 34816,
+          extent: { availableBytes: seen % 2048, requiredBytes: 2048 },
+        },
+      },
+    });
+  },
+);
+
+it.each([
+  {
+    name: "an extent starting past the image end",
+    extent: extentOf({
+      offset: 100,
+      extentLocation: 10,
+      extendedAttributeLength: 0,
+      dataLength: 512,
+      fileUnitSize: 0,
+      interleaveGapSize: 0,
+    }),
+    fileSize: 8 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 12 * ISO9660_SECTOR_BYTES,
+    offset: 102,
+    field: "extent_location",
+    requiredBytes: 10 * ISO9660_SECTOR_BYTES + 512,
+  },
+  {
+    name: "an extent ending past the image end",
+    extent: extentOf({
+      offset: 100,
+      extentLocation: 4,
+      extendedAttributeLength: 0,
+      dataLength: 3 * ISO9660_SECTOR_BYTES,
+      fileUnitSize: 0,
+      interleaveGapSize: 0,
+    }),
+    fileSize: 5 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 10 * ISO9660_SECTOR_BYTES,
+    offset: 110,
+    field: "data_length",
+    requiredBytes: 7 * ISO9660_SECTOR_BYTES,
+  },
+  {
+    name: "an interleaved extent whose gaps push the physical end past the image end",
+    extent: extentOf({
+      offset: 200,
+      extentLocation: 4,
+      extendedAttributeLength: 0,
+      dataLength: 2 * ISO9660_SECTOR_BYTES,
+      fileUnitSize: 1,
+      interleaveGapSize: 2,
+    }),
+    fileSize: 6 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 10 * ISO9660_SECTOR_BYTES,
+    offset: 210,
+    field: "data_length",
+    requiredBytes: 8 * ISO9660_SECTOR_BYTES,
+  },
+])(
+  "reports exact byte bounds for $name",
+  ({ extent, fileSize, volumeBytes, offset, field, requiredBytes }) => {
+    expect(admitIso9660Extent(extent, fileSize, volumeBytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format: "iso9660",
+          offset,
+          field,
+          extent: { availableBytes: fileSize, requiredBytes },
+        },
+      },
+    });
+  },
+);

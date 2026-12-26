@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseConfig } from "../config/parseConfig.js";
@@ -22,9 +24,6 @@ import type { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
 import { ok } from "../domain/result.js";
 
-// Fake installation inspection tests admission/profile contracts, not Ghidra.
-// The installation directory must exist on the host, so the admission tests
-// point at a real temporary directory.
 let installDir = "";
 let disposeInstallDir: (() => Promise<void>) | undefined;
 beforeAll(async () => {
@@ -91,6 +90,85 @@ describe("bounded Ghidra ARM admission", () => {
     });
   });
 
+  it.each<[string, Partial<ArmElfMetadata>]>([
+    ["hard-float ET_DYN with PT_INTERP", { type: 3, hasInterpreter: true }],
+    [
+      "soft-float ARMv5TE ET_EXEC",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
+    ],
+    [
+      "EABI4 ET_EXEC",
+      { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
+    ],
+    [
+      "soft-float ARMv5TEJ ET_DYN with PT_INTERP",
+      {
+        type: 3,
+        hasInterpreter: true,
+        flags: 0x05000200,
+        cpuArch: 5,
+        cpuArchProfile: null,
+      },
+    ],
+    ["soft-float ARMv7-A ET_EXEC", { flags: 0x05000200 }],
+    [
+      "soft-float ARMv7-A ET_DYN with hardware divide and virtualization",
+      {
+        type: 3,
+        hasInterpreter: true,
+        flags: 0x05000200,
+        extensions: [
+          { tag: 44, value: 2 },
+          { tag: 68, value: 3 },
+        ],
+      },
+    ],
+  ])(
+    "uses the header-selected Ghidra importer for %s",
+    async (_name, metadata) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target(metadata);
+      expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
+      const resolved = await ghidra.resolveAnalysisProfile(value);
+      if (!resolved.ok) throw resolved.error;
+      const parameters = resolved.value.profile?.parameters;
+      expect(parameters).toMatchObject({
+        arm_support_lane: "elf32-le-header-selected",
+        arm_elf: {
+          type: metadata.type ?? 2,
+          flags: metadata.flags ?? 0x05000400,
+        },
+        language_id: "auto-from-header",
+        compiler_spec_id: "auto-default",
+      });
+      expect(parameters).not.toHaveProperty("language_selection");
+      expect(ghidraArmLanguageOverride(value)).toBeUndefined();
+    },
+  );
+
+  it.each<[string, Partial<ArmElfMetadata>]>([
+    ["EABI4 ET_EXEC", { flags: 0x04000000 }],
+    [
+      "soft-float ARMv5TE ET_EXEC",
+      { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
+    ],
+  ])(
+    "refuses unsupported extensions in compatibility imports for %s",
+    async (_name, metadata) => {
+      const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
+      const value = target({
+        ...metadata,
+        extensions: [{ tag: 44, value: 2 }],
+      });
+      expect(ghidra.inspectTargetSupport(value)).toMatchObject({
+        status: "unsupported",
+        reason: expect.stringContaining("Tag_DIV_use=2"),
+      });
+      const resolved = await ghidra.resolveAnalysisProfile(value);
+      expect(resolved.ok).toBe(false);
+    },
+  );
+
   it("admits declarations that leave the divide and virtualization extensions off", () => {
     const ghidra = new GhidraProvider(config(), silentLogger, {}, host);
     const value = target({
@@ -103,6 +181,19 @@ describe("bounded Ghidra ARM admission", () => {
     expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
   });
 
+  it("keeps the v7 pin for ARMv7-A images that declare hardware divide and virtualization", () => {
+    expect(
+      ghidraArmLanguageOverride(
+        target({
+          extensions: [
+            { tag: 44, value: 2 },
+            { tag: 68, value: 3 },
+          ],
+        }),
+      ),
+    ).toEqual({ languageId: "ARM:LE:32:v7", compilerSpecId: "default" });
+  });
+
   it("records an unspecified float convention as such", () => {
     const parameters = ghidraArmProfileParameters(
       target({ flags: 0x05000000 }),
@@ -113,9 +204,16 @@ describe("bounded Ghidra ARM admission", () => {
   it.each([
     [{ elfClass: 64 }, "ELF32"],
     [{ byteOrder: "big" }, "little-endian"],
-    [{ type: 3 }, "ET_EXEC"],
+    [{ type: 3 }, "PT_INTERP"],
+    [{ type: 3, hasInterpreter: false }, "PT_INTERP"],
+    [{ type: 3, hasInterpreter: true, flags: 0x04000000 }, "EABI5"],
     [{ type: 0xffa0 }, "ET_EXEC"],
-    [{ flags: 0x04000400 }, "EABI5"],
+    [{ flags: 0x03000400 }, "EABI5"],
+    [{ flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: null }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArchProfile: "R" }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: 5 }, "FLOAT_SOFT"],
+    [{ type: 3, flags: 0x05000200 }, "PT_INTERP"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
     [{ flags: 0x05000000 }, "requires EF_ARM_ABI_FLOAT_HARD"],
@@ -142,8 +240,20 @@ describe("bounded Ghidra ARM admission", () => {
       },
       "exceeds the 65536-byte inspection bound",
     ],
-    [{ extensions: [{ tag: 44, value: 2 }] }, "Tag_DIV_use=2"],
-    [{ extensions: [{ tag: 68, value: 3 }] }, "Tag_Virtualization_use=3"],
+    [
+      {
+        flags: 0x05000200,
+        cpuArch: 5,
+        cpuArchProfile: null,
+        extensions: [{ tag: 68, value: 3 }],
+      },
+      "Tag_Virtualization_use=3",
+    ],
+    [{ extensions: [{ tag: 68, value: 4 }] }, "Tag_Virtualization_use=4"],
+    [
+      { flags: 0x05000200, extensions: [{ tag: 68, value: 127 }] },
+      "Tag_Virtualization_use=127",
+    ],
     [{ extensions: [{ tag: 66, value: 1 }] }, "Tag_T2EE_use=1"],
   ] satisfies [Partial<ArmElfMetadata>, string][])(
     "refuses an unverified ARM interpretation %j",
@@ -215,33 +325,30 @@ describe("Ghidra ARM client import wiring", () => {
       ).resolveAnalysisProfile(target());
       if (!resolved.ok || resolved.value.profile === null)
         throw new Error("Expected ARM profile");
-      const client = ghidra.createClient(target(), resolved.value.profile);
-      try {
-        const health = await client.execute("health", {});
-        if (mode === "conflicting override") {
-          expect(health.ok).toBe(false);
-          expect(observed).toHaveLength(0);
-          return;
-        }
-        if (!health.ok) throw health.error;
-        const language =
-          mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
-        const [options] = observed;
-        if (options === undefined) throw new Error("Expected client options");
-        expect(options.expectedLanguageId).toBe(language);
-        expect(options.expectedCompilerSpecId).toBe("default");
-        expect(
-          (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
-        ).toEqual({ languageId: language, compilerSpecId: "default" });
-        expect(
-          health.value.limitations.some((value) => value.includes("lane pins")),
-        ).toBe(mode === "pinned");
-        expect(health.value.limitations).toEqual(
-          expect.arrayContaining([expect.stringContaining("float ABI")]),
-        );
-      } finally {
-        await client.close();
+      const client = closedAfterTest(
+        ghidra.createClient(target(), resolved.value.profile),
+      );
+      const health = await client.execute("health", {});
+      if (mode === "conflicting override") {
+        expect(health.ok).toBe(false);
+        expect(observed).toHaveLength(0);
+        return;
       }
+      if (!health.ok) throw health.error;
+      const language = mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
+      const [options] = observed;
+      if (options === undefined) throw new Error("Expected client options");
+      expect(options.expectedLanguageId).toBe(language);
+      expect(options.expectedCompilerSpecId).toBe("default");
+      expect(
+        (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
+      ).toEqual({ languageId: language, compilerSpecId: "default" });
+      expect(
+        health.value.limitations.some((value) => value.includes("lane pins")),
+      ).toBe(mode === "pinned");
+      expect(health.value.limitations).toEqual(
+        expect.arrayContaining([expect.stringContaining("float ABI")]),
+      );
     },
   );
 });

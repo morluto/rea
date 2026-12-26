@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 
@@ -45,10 +46,7 @@ it("pipelines the next fetch against decode but admits in request order", async 
   let active = 0;
   let maxActive = 0;
   const started: number[] = [];
-  let releaseFirst!: () => void;
-  const firstGate = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
+  const firstGate = phaseGate();
   const requests = [0, 1, 2, 3, 4, 5].map((index) => ({
     ...request,
     scriptKey: `scr_${String(index + 1).repeat(64)}`,
@@ -61,24 +59,20 @@ it("pipelines the next fetch against decode but admits in request order", async 
       started.push(index);
       active += 1;
       maxActive = Math.max(maxActive, active);
-      // Later requests finish first; admission must still be in request order.
-      if (index === 0) await firstGate;
-      else
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.max(0, 2 - index) * 5),
-        );
+      if (index === 0) await firstGate.hold();
       active -= 1;
       return new Response(mapText(`map${index}`), { status: 200 });
     },
   });
-  // No speculative fetch starts while map0 is still being fetched.
-  await expect.poll(() => started.length).toBe(1);
-  expect(started).toEqual([0]);
-  releaseFirst();
+  try {
+    await firstGate.reached(pending, "first source map fetch");
+    expect(started).toEqual([0]);
+  } finally {
+    firstGate.release();
+    await Promise.allSettled([pending]);
+  }
   const result = await pending;
   if (!result.ok) throw result.error;
-  // Host fetches stay sequential (one chain at a time, in request order);
-  // the overlap is the next fetch against the current decode.
   expect(maxActive).toBe(1);
   expect(started).toEqual([0, 1, 2, 3, 4, 5]);
   expect(result.value.items.map((item) => item.status)).toEqual([
@@ -223,8 +217,6 @@ it("keeps an included map when an unadmitted sibling cleanup fails", async () =>
   const physical = new Error("sibling response cancellation failed");
   const requests = lookaheadRequests;
   const siblingUrl = requests[1]!.fetchUrl;
-  // Large enough to include this map and to start the next fetch, and too
-  // small to admit that fetch once the included text is charged.
   const fatMap = JSON.stringify({
     version: 3,
     sources: ["map0.js"],
@@ -515,6 +507,9 @@ it("cancels a response body that arrives after its fetch host aborts synchronous
 
 it("retains cleanup when a response arrives after fetch cancellation", async () => {
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = new Error("caller cancelled during fetch");
   const fetching = phaseGate<void, Response>();
   const [body, sibling] = new ReadableStream<Uint8Array>({
@@ -794,7 +789,16 @@ it.each([
         source_map_limits: { fetch_bytes: 1 },
       },
       controller.signal,
-      { fetch: async () => new Response(body) },
+      {
+        fetch: async (_url, options) => {
+          options?.signal?.addEventListener(
+            "abort",
+            (event) => event.stopImmediatePropagation(),
+            { once: true },
+          );
+          return new Response(body);
+        },
+      },
     );
     try {
       await reading;
@@ -1382,3 +1386,182 @@ it.each([
     });
   },
 );
+
+it("cancels a stalled source-map request when the fetch host stops abort propagation", async () => {
+  const controller = new AbortController();
+  const fetching = phaseGate<void, Response>();
+  const reason = new Error("stop before headers");
+  let cancellationReason: unknown;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      cancel(cause) {
+        cancellationReason = cause;
+      },
+    }),
+  );
+  const pending = fetchWebSourceMaps(
+    [request],
+    approvedInput,
+    controller.signal,
+    {
+      fetch: (_url, options) => {
+        options?.signal?.addEventListener(
+          "abort",
+          (event) => event.stopImmediatePropagation(),
+          { once: true },
+        );
+        return fetching.hold();
+      },
+    },
+  );
+  try {
+    await fetching.reached(pending, "waiting for source-map headers");
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation before headers");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    fetching.release(response);
+    await expect.poll(() => cancellationReason).toBe(reason);
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+  } finally {
+    fetching.release(response);
+    await pending;
+  }
+});
+
+it("decodes inline data: source maps locally without fetching", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    file: "c.js",
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+    sourcesContent: ["// original src/c.ts"],
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const percent = `data:application/json,${encodeURIComponent(mapText)}`;
+  let fetches = 0;
+  const result = await fetchWebSourceMaps(
+    [
+      {
+        ...request,
+        declaredUrl: inline,
+        fetchUrl: inline,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"2".repeat(64)}`,
+        declaredUrl: percent,
+        fetchUrl: percent,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"3".repeat(64)}`,
+        declaredUrl: "data:application/json;base64,%%%",
+        fetchUrl: "data:application/json;base64,%%%",
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+    ],
+    approvedInput,
+    undefined,
+    {
+      fetch: async () => {
+        fetches += 1;
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!result.ok) throw result.error;
+  expect(fetches).toBe(0);
+  expect(result.value).toMatchObject({ requested: 3, processed: 3 });
+  for (const item of result.value.items.slice(0, 2))
+    expect(item).toMatchObject({
+      status: "included",
+      declared_url: "data:",
+      effective_url: null,
+      original_sources: [{ source: "https://app.example.test/js/src/c.ts" }],
+      mappings: [
+        {
+          generated_line: 1,
+          generated_column: 0,
+          source: "https://app.example.test/js/src/c.ts",
+          original_line: 1,
+          original_column: 0,
+        },
+      ],
+    });
+  expect(result.value.items[2]).toMatchObject({
+    status: "fetch_failed",
+    declared_url: "data:",
+    effective_url: null,
+  });
+});
+
+it("keeps inline deadline and byte-limit failures local to their maps", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const inlineRequest = {
+    ...request,
+    declaredUrl: inline,
+    fetchUrl: inline,
+    scriptUrl: "https://app.example.test/js/c.js",
+  };
+  const limited = await fetchWebSourceMaps(
+    [inlineRequest],
+    { ...approvedInput, source_map_limits: { fetch_bytes: 1 } },
+    undefined,
+    {
+      fetch: async () => {
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!limited.ok) throw limited.error;
+  expect(limited.value.items[0]).toMatchObject({
+    status: "fetch_failed",
+    effective_url: null,
+    limitation: expect.stringContaining("exceeded its retained budget"),
+  });
+
+  const startedAt = performance.now();
+  let calls = 0;
+  const now = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (++calls > 4 ? startedAt + 10_000 : startedAt));
+  try {
+    const expired = await fetchWebSourceMaps(
+      [inlineRequest],
+      { ...approvedInput, source_map_fetch_timeout_ms: 100 },
+      undefined,
+      {
+        fetch: async () => {
+          throw new Error("inline maps must not be fetched");
+        },
+      },
+    );
+    if (!expired.ok) throw expired.error;
+    expect(expired.value.items[0]).toMatchObject({
+      status: "fetch_failed",
+      declared_url: "data:",
+      effective_url: null,
+      response_identity: {
+        sha256: createHash("sha256").update(mapText).digest("hex"),
+        bytes: Buffer.byteLength(mapText),
+        representation: "inline-data-url-bytes",
+      },
+      limitation: expect.stringContaining(
+        "100 ms source_map_fetch_timeout_ms deadline",
+      ),
+    });
+  } finally {
+    now.mockRestore();
+  }
+});

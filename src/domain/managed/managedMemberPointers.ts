@@ -16,7 +16,6 @@ const lookups = new WeakMap<
   Map<MemberTable, ListRowLookup | ManagedReaderFailure>
 >();
 
-/** TypeDef list coordinates refer to the nonempty pointer table when present. */
 export const memberListTable = (
   layout: ManagedMetadataLayout,
   table: MemberTable,
@@ -27,7 +26,6 @@ export const memberListTable = (
     : layout.table(table);
 };
 
-/** List columns must accommodate either physical definition or pointer rows. */
 export const memberListIndexSize = (
   layout: ManagedMetadataLayout,
   table: MemberTable,
@@ -36,7 +34,6 @@ export const memberListIndexSize = (
     ? 4
     : 2;
 
-/** Normalize a TypeDef list coordinate once for parsing and owner lookup. */
 export const validatedMemberListStart = (
   start: number,
   table: MetadataTableLayout | undefined,
@@ -47,7 +44,6 @@ export const validatedMemberListStart = (
     : null;
 };
 
-/** Resolve physical definition rows to list positions without changing token identity. */
 export const memberListRowLookup = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -61,8 +57,6 @@ export const memberListRowLookup = (
   if (cached !== undefined) return cached;
 
   const definitionCount = layout.table(table)?.rowCount ?? 0;
-  // The layout already admitted the source table extent. Reserve retained index
-  // storage and its fixed bookkeeping before allocating either container.
   managedDecodeBudget(layout).reserve(
     (definitionCount + 1) * Uint32Array.BYTES_PER_ELEMENT + 256,
     pointers.offset,
@@ -74,8 +68,6 @@ export const memberListRowLookup = (
   const positions = new Uint32Array(definitionCount + 1);
   try {
     const width = layout.tableIndexSize(table);
-    // The pointer table's index width is a property of the layout, not of the row, so one
-    // reader covers the whole scan and each row keeps the width the table declares.
     const reader = new BinaryReader(bytes, true, "managed-metadata-pointers");
     for (let row = 1; row <= pointers.rowCount; row += 1) {
       const offset: number = pointers.offset + (row - 1) * pointers.rowSize;

@@ -115,6 +115,8 @@ npx rea-agents setup
 
 REA 支持原生二进制文件、JavaScript 和 Electron 应用、网站、.NET 程序集、Android 应用、固件，以及录制下来的运行时和网络活动。见[支持的目标与运行要求](../reference/supported-targets.md)和[指南](https://rea.tools/zh-CN/guides/)。
 
+智能体还可以在程序运行时查看它的内部，例如读取它的内存：可以用 Frida，在 Linux 上也可以用 GDB 或 Rizin。
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 进行原生反编译时，请选择支持你的目标格式和操作系统的分析提供方。见[选择深度分析提供方](../reference/supported-targets.md#choosing-a-deep-analysis-provider)。已经在用 Ghidra 或 IDA？请看[让 AI 编程助手使用 Ghidra 或 IDA](https://rea.tools/zh-CN/guides/ghidra-ida-ai-agent/)。

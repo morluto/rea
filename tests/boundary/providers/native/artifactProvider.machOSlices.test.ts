@@ -42,13 +42,37 @@ describe("artifact Mach-O slices", () => {
     };
     const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
-    const enumerate = async (): Promise<void> => {
-      for await (const _entry of reader.entries()) {
-        // Enumeration must reject out-of-bounds lipo metadata before yielding.
-      }
-    };
-    await expect(enumerate()).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "integrity" });
   });
+
+  it.each(["fail", "record-and-continue"] as const)(
+    "rejects a later out-of-bounds lipo range before yielding any slice under %s",
+    async (policy) => {
+      const root = await createTestTempDirectory("rea-slices-late-range-");
+      const binary = join(root, "fat");
+      await writeFile(binary, new Uint8Array(64));
+      const reader = new MachOSliceArtifactReader(
+        binary,
+        {},
+        lipoRunner(
+          "architecture x86_64\n cputype 16777223\n cpusubtype 3\n offset 0\n size 32\n align 2^2 (4)\n" +
+            "architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 32\n size 33\n align 2^2 (4)\n",
+        ),
+        undefined,
+        policy,
+      );
+      onTestFinished(() => reader.close());
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "layout-consistency",
+        message: expect.stringContaining("arm64"),
+      });
+    },
+  );
 
   it("uses lipo metadata to read universal slice ranges", async () => {
     const root = await createTestTempDirectory("rea-slices-");
@@ -186,7 +210,6 @@ describe("artifact Mach-O slice coverage", () => {
   });
 
   it("stays unknown when a slice starts past the padding its alignment needs", async () => {
-    // The arm64 slice could start at 8192; a page of unexplained bytes precedes it.
     const moved = Buffer.alloc(12288 + arm.length);
     moved.set(image.subarray(0, 8192));
     moved.set(arm, 12288);
@@ -232,11 +255,9 @@ describe("artifact Mach-O slice integrity", () => {
         lipoRunner(`${details.join("\n")}\n`),
       );
       onTestFinished(() => reader.close());
-      await expect(async () => {
-        for await (const _entry of reader.entries()) {
-          // The structural comparison runs before the reader yields a slice.
-        }
-      }).rejects.toMatchObject({ reason: "integrity" });
+      await expect(
+        reader.entries()[Symbol.asyncIterator]().next(),
+      ).rejects.toMatchObject({ reason: "integrity" });
     },
   );
 
@@ -255,11 +276,9 @@ describe("artifact Mach-O slice integrity", () => {
       ),
     );
     onTestFinished(() => reader.close());
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        // Malformed structural facts must fail before any slice is yielded.
-      }
-    }).rejects.toMatchObject({
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "layout-consistency",
     });
@@ -281,7 +300,6 @@ describe("artifact Mach-O slice integrity", () => {
     const reader = new MachOSliceArtifactReader(
       binary,
       {},
-      // The arm64 row names a byte offset the FAT table does not.
       lipoRunner(
         `architecture x86_64\n cputype 16777223\n cpusubtype 3\n offset 4096\n size ${String(x86.length)}\n align 2^12 (4096)\narchitecture arm64\n cputype 16777228\n cpusubtype 0\n offset 8193\n size ${String(arm.length)}\n align 2^12 (4096)\n`,
       ),
@@ -315,7 +333,7 @@ describe("artifact Mach-O slice integrity", () => {
     ]);
     expect(coverage).toEqual([
       {
-        status: "complete",
+        status: "unknown",
         limitations: [
           expect.stringMatching(
             /^Integrity limitation: lipo slice metadata disagrees with the Mach-O FAT table \(.*arm64.*offset=8193.*\)\. Slices were enumerated from REA's FAT table parse/u,
@@ -365,7 +383,6 @@ describe("artifact Mach-O slices under record-and-continue", () => {
     const first = machoImage({ cpu: armv7, wide: false });
     const second = machoImage({ cpu: armv7s, wide: false });
     const third = machoImage({ cpu: armv7s, wide: false });
-    // Both lipo rows name offsets the FAT table does not, so no row matches.
     const { entries } = await recordedEntries(
       fatImage([
         { cpu: armv7, bytes: first },
@@ -384,8 +401,6 @@ describe("artifact Mach-O slices under record-and-continue", () => {
   it("keeps lipo's retained field evidence when the FAT table supplies the ranges", async () => {
     const x86 = machoImage({ cpu: CPU.x86_64 });
     const arm = machoImage({ cpu: CPU.arm64 });
-    // The x86_64 row matches the FAT table but its alignment is unreadable;
-    // the arm64 row disagrees and also has an unreadable alignment.
     const { entries, coverage } = await recordedEntries(
       fatImage([
         { cpu: CPU.x86_64, bytes: x86 },
@@ -406,7 +421,7 @@ describe("artifact Mach-O slices under record-and-continue", () => {
     );
     expect(coverage).toEqual([
       {
-        status: "complete",
+        status: "unknown",
         limitations: [
           expect.stringMatching(/^Integrity limitation: lipo slice metadata/u),
           "lipo align for arm64 could not be interpreted; source line:  align 2^y",
@@ -436,7 +451,6 @@ describe("artifact Mach-O slices under record-and-continue", () => {
   it.each([0, 23])(
     "keeps the FAT table when a PowerPC slice needs lipo (trailer %i)",
     async (trailerSize) => {
-      // FAT32 header and one row, followed immediately by a big-endian MH_OBJECT.
       const words = [
         0xcafebabe, 1, 18, 0, 28, 28, 2, 0xfeedface, 18, 0, 1, 0, 0, 0,
       ];
@@ -481,7 +495,6 @@ describe("artifact Mach-O slices under record-and-continue", () => {
   });
 
   it("reports unknown coverage when lipo's counts disagree and no FAT parse is available", async () => {
-    // A big-endian 32-bit Mach-O header: REA's structural reader declines it.
     const powerpc = new Uint8Array(4096);
     const view = new DataView(powerpc.buffer);
     view.setUint32(0, 0xfeedface, false);
@@ -524,11 +537,8 @@ const lipoRunner = (stdout: string): NativeCommandRunner => ({
     ),
 });
 
-// Newer lipo names arm64e ABI variants `arm64e.<variant>`; the FAT table names
-// the same slice `arm64e`, and its physical identity must still match.
 describe("artifact Mach-O arm64e variant slices", () => {
   const ARM64E_V1 = { type: 0x0100000c, subtype: 0x81000002 } as const;
-  // CPU_SUBTYPE_ARM64E_X1 (12) with the pointer-auth ABI bit, as in macOS 27 /bin/ls.
   const ARM64E_X1 = { type: 0x0100000c, subtype: 0x8000000c } as const;
   const numericX1 = "(cputype (16777228) cpusubtype (12))";
   const userspaceX1 =
@@ -644,7 +654,6 @@ describe("artifact Mach-O arm64e variant slices", () => {
   );
 });
 
-// macOS 26 lipo leaves capabilities blank, even for a LIB64 x86_64 slice.
 describe("artifact Mach-O LIB64 slices", () => {
   const LIB64 = { type: 0x01000007, subtype: 0x80000003 } as const;
   const lib64Slices = async (x86Subtype: string) => {

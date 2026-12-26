@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
 
+import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
+import {
+  attributeChecks,
+  withSiblingCache,
+  type AddedContext,
+} from "./appTaskDraftAdded.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
-import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  passing,
+  statePath,
+  xml,
+  xmlDraft,
+} from "./appTaskDraft.fixture.js";
+import { withPointerCache } from "./viewPointer.js";
 
 const FILE = "Documents/doc.xml";
 
@@ -171,7 +184,6 @@ it.each([2_000, 2_001])(
 );
 
 describe("draftTaskFiles for elements no attribute names", () => {
-  /** A score whose title frame holds untitled texts, as MuseScore 3 saves one, each with its style or none. */
   const score = (title: string, composer: string, styled = true) => {
     const text = (style: string, value: string) =>
       `<Text>${styled ? `<style>${style}</style>` : ""}<text>${value}</text></Text>`;
@@ -219,7 +231,6 @@ describe("draftTaskFiles for elements no attribute names", () => {
     expect(passing(FILE, xml(after), file.suggested)).toEqual([true, true]);
   });
 
-  /** An address book of records with no attributes, as Osmo keeps its contacts. */
   const contacts = (...records: string[]) =>
     `<osmo_contacts><contacts_records>${records
       .map(
@@ -243,7 +254,6 @@ describe("draftTaskFiles for elements no attribute names", () => {
 
     const list = "/root/children/[name=contacts_records]";
     const record = `${list}/children/[name=record][>first_name=Delphine]`;
-    // Not "None" or "0", every record's, nor the first name that names it.
     expect(file.suggested).toEqual([
       ...[
         ["last_name", "Moreau"],
@@ -479,12 +489,10 @@ describe("draftTaskFiles for truncated and linked records", () => {
     const file = xmlDraft(before, after);
 
     expect(xml(after)).toMatchObject({ truncated: true });
-    // The record is reported as only position reaching it, not dropped.
     expect(file.notes.map(({ code }) => code)).toEqual([
       "cut_view",
       "by_position",
     ]);
-    // Each suggestion decides at both ends: failing at the seed, passing at the end.
     expect(outcomes(before, file.suggested)).toEqual(
       file.suggested.map(() => [false, false]),
     );
@@ -790,7 +798,6 @@ describe("draftTaskFiles for a formatted list", () => {
 });
 
 describe("draftTaskFiles for a paragraph made of runs", () => {
-  /** A Writer document's body: a paragraph, and any added after it. */
   const body = (added: string) =>
     `<office:document-content xmlns:office="urn:office" xmlns:text="urn:text" xmlns:xlink="urn:xlink"><office:body><office:text><text:p>Plan for Monday</text:p>${added}</office:text></office:body></office:document-content>`;
   const meeting = (day: string) =>
@@ -802,7 +809,6 @@ describe("draftTaskFiles for a paragraph made of runs", () => {
 
     const file = xmlDraft(before, after);
 
-    // The text the paragraph sits in, whole: no word of it by itself.
     expect(file.suggested).toEqual([
       {
         kind: "text_equals",
@@ -812,7 +818,6 @@ describe("draftTaskFiles for a paragraph made of runs", () => {
         value: "Plan for MondayMeet Monday",
       },
     ]);
-    // The seed's text already holds Monday, so a paragraph naming another day must fail a check.
     expect(
       passing(FILE, xml(body(meeting("Tuesday"))), file.suggested),
     ).toContain(false);
@@ -896,7 +901,6 @@ describe("draftTaskFiles for an element added to a list", () => {
       check("category", "44"),
       check("flags", "0"),
       check("date", "739924"),
-      // A decimal the app writes as text is checked by its number.
       check("amount", -64.18, 0.001),
       {
         kind: "member_count",
@@ -930,7 +934,6 @@ describe("draftTaskFiles for an element added to a list", () => {
 });
 
 describe("draftTaskFiles for a transaction appended to a Grisbi file", () => {
-  /** Transactions as Grisbi writes them: attributes only, numbered by `Nb`, every `Id` the placeholder `(null)`. */
   const accounts = (
     ...rows: (readonly [string, string, string, string, string])[]
   ) =>
@@ -1043,7 +1046,6 @@ describe("draftTaskFiles for decimals", () => {
         pointer: `${logo}/attributes/y`,
         value: "10.5000001",
       },
-      // An integer stays the string it is.
       {
         kind: "value_equals",
         file: FILE,
@@ -1110,7 +1112,6 @@ describe("draftTaskFiles for decimals", () => {
 });
 
 describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
-  /** A book collection: field definitions, then entries by id, each stamped with the day it was made and changed, in parts. */
   const books = (...entries: string[]) =>
     `<tellico><collection title="My Books"><fields><field name="title" title="Title"/></fields>${entries.join("")}</collection></tellico>`;
   const stamp = (tag: string, day: string) =>
@@ -1142,7 +1143,6 @@ describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
 
     const file = xmlDraft(before, after);
 
-    // Field by field, so no cut hides one; the id and the dates the app stamps last.
     expect(file.values.map(({ pointer, note }) => [pointer, note])).toEqual([
       ...["title", "authors", "publisher", "pub_year", "id"].map((field) => [
         `${entry("3")}/children/[name=${field}]`,
@@ -1166,7 +1166,6 @@ describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
         equals: 3,
       },
     ]);
-    // The same edit saved on another day passes too.
     const later = books(
       book("1", LANTERN),
       book("2", SALT),
@@ -1223,7 +1222,6 @@ describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
       books(book("1", LANTERN), book("2", SALT, ["06", "07"])),
     );
 
-    // The field itself, not the record whose text would join its other fields.
     expect(edited.suggested).toEqual([
       {
         kind: "text_equals",
@@ -1246,4 +1244,75 @@ describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
       "view_state_only",
     ]);
   });
+});
+
+it("reads a sibling list once for many elements added to it", () => {
+  const rows = (prefix: string, count: number) =>
+    Array.from(
+      { length: count },
+      (_, index) =>
+        `<row id="${prefix}-${String(index)}" name="${prefix} ${String(index)}"><title>${prefix} ${String(index)}</title></row>`,
+    ).join("");
+  const before = `<doc>${rows("seed", 512)}</doc>`;
+  const after = `<doc>${rows("seed", 512)}${rows("new", 32)}</doc>`;
+  const final = xml(after) as { root: { children: JsonValue[] } };
+  let reads = 0;
+  final.root.children = new Proxy(final.root.children, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  const [draft] = draftOf({
+    [FILE]: statePath("document", "xml", xml(before), final),
+  });
+  expect(draft?.suggested.length).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(4.5 * (512 + 32) * 32);
+});
+
+it("reuses same-tag siblings when copied attributes are checked on added elements", () => {
+  const row = (id: string, text: string) =>
+    `<item id="${id}" type="note" kind="text"><title>${text}</title></item>`;
+  const noise = Array.from(
+    { length: 1000 },
+    (_, index) => `<noise a="1" b="2">Noise ${String(index)}</noise>`,
+  ).join("");
+  const seeds = Array.from({ length: 4 }, (_, index) =>
+    row(`seed-id-${String(index)}`, `Old ${String(index)}`),
+  ).join("");
+  const final = xml(
+    `<doc>${noise}${seeds}${Array.from({ length: 32 }, (_, index) =>
+      row(`new-id-${String(index)}`, `New ${String(index)}`),
+    ).join("")}</doc>`,
+  ) as { root: { children: JsonValue[] } };
+  const baseline = xml(`<doc>${noise}${seeds}</doc>`) as typeof final;
+  let reads = 0;
+  for (const view of [baseline, final])
+    view.root.children = new Proxy(view.root.children, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+  const context: AddedContext = {
+    file: FILE,
+    ends: { baseline, final },
+    named: () => true,
+    chars: 2000,
+    referenceRoots: () => [],
+  };
+  const suggested = withPointerCache(() =>
+    withSiblingCache(() =>
+      Array.from({ length: 10 }, (_, index) => {
+        const at = baseline.root.children.length + index;
+        return attributeChecks(
+          context,
+          `/root/children/${String(at)}`,
+          final.root.children[at] as Parameters<typeof attributeChecks>[2],
+        );
+      }),
+    ),
+  );
+  expect(suggested.every((checks) => checks.length === 0)).toBe(true);
+  expect(reads).toBeLessThanOrEqual(3 * final.root.children.length);
 });

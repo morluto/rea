@@ -50,7 +50,6 @@ it("checks admitted language, compiler, and image base independently", () => {
     compiler_spec_id: "default",
     image_base: "0x0",
   });
-  // Each variation keeps run, target and profile identity intact.
   for (const changed of [
     { language_id: "x86:LE:32:default" },
     { compiler_spec_id: "windows" },
@@ -144,6 +143,35 @@ describe("Ghidra MIPS soft-float storage report", () => {
   });
 });
 
+describe("Ghidra Xtensa call0 prototype report", () => {
+  const valid = {
+    policy: "call0-prototype-v1",
+    functions: 3,
+    definitions: 0,
+  };
+  it("accepts the exact committed policy outcome", () => {
+    const parsed = parseGhidraSessionInfo(
+      { ...session(), xtensa_calling_convention: valid },
+      expected,
+    );
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value.xtensa_calling_convention).toEqual(valid);
+  });
+  it.each([
+    ["another policy", { ...valid, policy: "o32-soft-float-prototype-v1" }],
+    ["a negative count", { ...valid, functions: -1 }],
+    ["a missing count", { policy: valid.policy, functions: 3 }],
+    ["an undeclared field", { ...valid, skipped: 0 }],
+  ])("rejects %s", (_label, report) => {
+    expect(
+      parseGhidraSessionInfo(
+        { ...session(), xtensa_calling_convention: report },
+        expected,
+      ).ok,
+    ).toBe(false);
+  });
+});
+
 describe("Ghidra RISC-V calling-convention report", () => {
   const valid = {
     policy: "ilp32-prototype-v1",
@@ -163,7 +191,6 @@ describe("Ghidra RISC-V calling-convention report", () => {
     ["the ilp32 outcome", valid],
     ["the ilp32f outcome", single],
     ["an ilp32f refusal", refused],
-    // Either policy refuses functions compiled from another language.
     ["an ilp32 refusal", { ...refused, policy: valid.policy }],
   ])("accepts %s exactly", (_label, report) => {
     const parsed = parseGhidraSessionInfo(

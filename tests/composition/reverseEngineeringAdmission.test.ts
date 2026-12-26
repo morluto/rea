@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { TestReverseEngineeringService } from "../support/reverseEngineeringService.js";
 import {
   ownedFailure,
@@ -53,18 +54,27 @@ it.each([
         ok: false,
         error: { _tag: "AnalysisCancelledError" },
       });
-      await expect(service.inspectWithObjdump(input)).resolves.toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisResourceConstraintError",
-          resource: "transport",
-          reportedLimits: {
-            max_concurrent_operations: 8,
-            active_operations: capacity,
-            max_active_capture_bytes: 134217728,
-          },
+      const refused = await service.inspectWithObjdump(input);
+      if (refused.ok) throw new Error("Expected capture capacity refusal");
+      expect(refused.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        resource: "transport",
+        retryable: true,
+        recovery: expect.objectContaining({ measuredExhaustion: true }),
+        reportedLimits: {
+          max_concurrent_operations: 8,
+          active_operations: capacity,
+          max_active_capture_bytes: 134217728,
         },
       });
+      const projected = projectAnalysisError(refused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: true,
+        details: { operation: "inspect_with_objdump", resource: "transport" },
+      });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
       release();
       const results = await Promise.all(active);
       expect(results.every((result) => result.ok)).toBe(true);
@@ -117,7 +127,6 @@ it("gives a call's place back at its deadline while a file stat it gave up on ha
     answer = resolve;
   });
   let stalling = true;
-  // As an unresponsive mount, the stat holds each file until the test answers it.
   const held: Promise<unknown>[] = [];
   const service = new TestReverseEngineeringService({
     run: async () => ({ stdout: "", stderr: "" }),
@@ -140,7 +149,6 @@ it("gives a call's place back at its deadline while a file stat it gave up on ha
         ok: false,
         error: { _tag: "AnalysisTimeoutError" },
       });
-    // The stalled stats still run, but none of the eight calls keeps its place.
     stalling = false;
     await expect(
       service.inspectWithObjdump({

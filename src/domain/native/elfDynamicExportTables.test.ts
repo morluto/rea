@@ -80,7 +80,6 @@ describe("ELF exports declared by PT_DYNAMIC", () => {
       hash: "sysv",
       machine: 0x9026,
     });
-    // DT_HASH is the fifth dynamic entry; only nbucket fits before the mapping ends.
     bytes.writeBigUInt64LE(0x107f8n, 0x400 + 4 * 16 + 8);
     bytes.writeBigUInt64LE(1n, 0x7f8);
     expect(() => parse(bytes)).toThrow(BinaryFormatFailure);
@@ -89,17 +88,16 @@ describe("ELF exports declared by PT_DYNAMIC", () => {
 
   it("uses PT_DYNAMIC when a section directory remains without SHT_DYNSYM", () => {
     const bytes = elfDynamicExportsImage();
-    // Two ELF64 section headers: SHT_NULL followed by the symbols' SHT_PROGBITS section.
     const table = 0x600;
     const section = table + 64;
-    bytes.writeBigUInt64LE(BigInt(table), 40); // e_shoff
-    bytes.writeUInt16LE(2, 60); // e_shnum
-    bytes.writeUInt32LE(1, section + 4); // sh_type
+    bytes.writeBigUInt64LE(BigInt(table), 40);
+    bytes.writeUInt16LE(2, 60);
+    bytes.writeUInt32LE(1, section + 4);
     bytes.writeBigUInt64LE(2n, section + 8); // SHF_ALLOC
-    bytes.writeBigUInt64LE(0x10700n, section + 16); // sh_addr
-    bytes.writeBigUInt64LE(0x700n, section + 24); // sh_offset
-    bytes.writeBigUInt64LE(0x14n, section + 32); // sh_size
-    bytes.writeBigUInt64LE(16n, section + 48); // sh_addralign
+    bytes.writeBigUInt64LE(0x10700n, section + 16);
+    bytes.writeBigUInt64LE(0x700n, section + 24);
+    bytes.writeBigUInt64LE(0x14n, section + 32);
+    bytes.writeBigUInt64LE(16n, section + 48);
 
     expect(parse(bytes)).toMatchObject({
       exports: [
@@ -144,7 +142,6 @@ describe("ELF exports declared by PT_DYNAMIC", () => {
 
   it("keeps readable exports with unknown versions when DT_VERSYM is unmapped", () => {
     const bytes = elfDynamicExportsImage({ versions: [0, 2, 3] });
-    // The sixth dynamic entry is DT_VERSYM for the SysV-only fixture.
     bytes.writeBigUInt64LE(0x20000n, 0x400 + 5 * 16 + 8);
     const result = parse(bytes);
     expect(result.exports).toMatchObject([
@@ -163,7 +160,6 @@ describe("ELF exports declared by PT_DYNAMIC", () => {
     "uses the $binding symbol binding when DT_VERSYM reports index zero",
     ({ binding, info, exported }) => {
       const bytes = elfDynamicExportsImage({ versions: [0, 0, 1] });
-      // st_info of the first non-null Elf64_Sym: change the binding, keep STT_FUNC.
       bytes[0x200 + 24 + 4] = info;
       const exports = [
         ...(exported

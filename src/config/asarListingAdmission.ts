@@ -1,5 +1,5 @@
 import { defaultedNumberSettingParser } from "./optionalSetting.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import {
   DEFAULT_ASAR_MAX_LISTING_BYTES,
   MAXIMUM_ASAR_MAX_LISTING_BYTES,
@@ -7,7 +7,6 @@ import {
 
 export const ASAR_LISTING_ADMISSION_SETTING = "REA_ASAR_MAX_LISTING_BYTES";
 
-/** Expanded path and entry retention, independently of packed header admission. */
 export interface AsarListingAdmission {
   readonly maximumBytes: number;
   readonly source: "default" | "setting" | "runtime";

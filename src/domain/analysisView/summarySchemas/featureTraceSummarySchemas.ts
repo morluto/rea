@@ -11,7 +11,6 @@ import {
   featureTraceViewContextSchema,
 } from "../featureTraceView.js";
 
-/** Compact retained feature-trace summary; pages carry the same trace context. */
 export const featureTraceSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   artifact: artifactSchema.nullable(),
@@ -34,8 +33,6 @@ const featureTracePage = <
     items: featureTraceViewCollections[collection].rows,
   });
 
-// As with Mach-O pages, the kind tag keeps dispatch while each collection is
-// advertised with exactly its own rows.
 export const featureTraceViewResultSchema = viewPageVariants(
   z.literal("feature-trace"),
   featureTracePage("paths"),

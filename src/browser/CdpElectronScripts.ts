@@ -36,7 +36,6 @@ interface ElectronScriptCaptureInput {
   readonly files?: ElectronFileScope;
 }
 
-/** Normalize local script metadata and optionally approved source. */
 export const captureElectronScripts = async (
   input: ElectronScriptCaptureInput,
 ): Promise<ElectronPageInspection["scripts"]> => {
@@ -47,8 +46,6 @@ export const captureElectronScripts = async (
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.request.command_timeout_ms,
   );
-  // The scripts parsed by now are the capture; later scriptParsed events
-  // keep appending to the live list while this loop awaits.
   const scripts = [...input.scripts];
   const sourceBudget =
     input.request.include_script_sources && scripts.length > 0
@@ -87,8 +84,6 @@ export const captureElectronScripts = async (
         is_module: script.isModule,
         language: script.language,
       };
-      // Digest text has fixed ASCII width; count the final metadata shape
-      // before canonical hashing or retaining the expanded public projection.
       const remaining =
         CDP_CAPTURE_SCRIPT_METADATA_LIMITS.retainedBytes - metadataBytes;
       const retainedBytes =

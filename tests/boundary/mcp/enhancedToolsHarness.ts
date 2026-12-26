@@ -35,7 +35,6 @@ export const connect = async (
   );
 };
 
-/** Close every client/server pair opened by `connect` in this module. */
 export const closeEnhancedToolResources = async (): Promise<void> => {
   await Promise.all(
     resources.splice(0).map(async (resource) => resource.close()),

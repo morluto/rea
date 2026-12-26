@@ -12,7 +12,8 @@ cliTest.for([0, 1, 2, 15, 16])(
   async (version, { cli }) => {
     const directory = await createTestTempDirectory("rea-opus-version-cli-");
     const source = join(directory, "audio.opus");
-    await writeFile(source, oggOpusFixture(version));
+    const bytes = oggOpusFixture(version);
+    await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
@@ -20,7 +21,11 @@ cliTest.for([0, 1, 2, 15, 16])(
       expect(inspected.exitCode).not.toBe(0);
       expect(inspected.json).toMatchObject({
         code: "unsupported_target",
-        details: { failure_kind: "malformed", format: "ogg-opus" },
+        details: {
+          failure_kind: "malformed",
+          format: "ogg-opus",
+          offset: bytes.indexOf("OpusHead") + 8,
+        },
       });
       return;
     }

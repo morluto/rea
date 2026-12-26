@@ -7,7 +7,6 @@ import {
 
 export const searchGuidanceLimitSchema = z.number().int().min(1).max(20);
 
-/** Pointers that locate scattered terms; one term per pointer is the worst case. */
 export const MAX_SUBSECTION_POINTERS = 8;
 
 export const searchGuidanceInputSchema = z.strictObject({

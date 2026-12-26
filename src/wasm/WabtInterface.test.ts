@@ -297,5 +297,9 @@ it("marks type index space unknown for commented rec forms and enforces tight in
   const budgeted = parseWabtWat(`(module ${manyFunctions})`, 512).interface;
   expect(budgeted.state).toBe("partial");
   expect(budgeted.entries.length).toBeLessThan(50);
-  expect(budgeted.issues.length).toBeGreaterThan(0);
+  expect(
+    budgeted.issues.some((issue) =>
+      issue.includes("Pass a larger max_interface_bytes"),
+    ),
+  ).toBe(true);
 });

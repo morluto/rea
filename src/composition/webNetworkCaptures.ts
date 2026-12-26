@@ -5,7 +5,6 @@ import { MitmproxyCaptureAdapter } from "../browser/history/MitmproxyCaptureAdap
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import { runtimeCaptureDecoderHeap } from "../config/runtimeAnalysisSettings.js";
 
-/** Compose offline format adapters without import-time reads, installation or process startup. */
 export const createWebNetworkCaptureService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   settings?: AnalysisSettingsReader,

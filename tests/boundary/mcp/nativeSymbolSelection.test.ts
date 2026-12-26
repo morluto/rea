@@ -26,11 +26,6 @@ const CALLERS = ["0x180001000", "0x180002000"];
 
 type Call = { operation: string; parameters: Record<string, JsonValue> };
 
-/**
- * Ghidra reports an import as an external function under its
- * library-qualified name, rejects a name as an `xrefs` address, and resolves
- * the imported leaf name as a procedure.
- */
 const ghidraShaped = (calls: Call[]): AnalysisOperationPort => ({
   execute: async (operation, parameters) => {
     calls.push({ operation, parameters: { ...parameters } });
@@ -77,10 +72,6 @@ const ghidraShaped = (calls: Call[]): AnalysisOperationPort => ({
   },
 });
 
-/**
- * Hopper reports the imported name without its library or symbol facts, and
- * answers incoming references only for an address outside every procedure.
- */
 const hopperShaped = (calls: Call[]): AnalysisOperationPort => ({
   execute: async (operation, parameters) => {
     calls.push({ operation, parameters: { ...parameters } });
@@ -101,7 +92,6 @@ const hopperShaped = (calls: Call[]): AnalysisOperationPort => ({
       case "procedure_callers":
         if (selector === "0x18009a000")
           return err(new AnalysisCancelledError("procedure_callers"));
-        // An address inside a procedure would select that whole procedure.
         return selector === "0x18007d2fc" || selector === "0x401004"
           ? observed(CALLERS)
           : hopperMiss(operation, String(selector));
@@ -208,20 +198,17 @@ describe("one name selector resolves the same way for every native operation", (
       address: "EXTERNAL:0x4d",
       xrefs: CALL_SITES,
     });
-    // The library qualifier compares without case, as PE loaders do.
     expect(
       await call(analysis, "find_xrefs_to_name", {
         name: "kernel32.dll::VirtualAlloc",
       }),
     ).toMatchObject({ status: "resolved", address: "EXTERNAL:0x4d" });
-    // MCP xrefs retries a refused name by its resolved address.
     expect(await call(analysis, "xrefs", { address: "VirtualAlloc" })).toEqual(
       CALL_SITES,
     );
     expect(
       await call(analysis, "procedure_callers", { procedure: "VirtualAlloc" }),
     ).toEqual(CALLERS);
-    // The shared owner resolves the name once; the provider answers by address.
     calls.length = 0;
     expect(
       await call(analysis, "procedure_callers", {

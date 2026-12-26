@@ -11,8 +11,6 @@ import {
   targetFormatsOfKind,
 } from "./targetFormats.js";
 
-// Keep the historical catalog order. Artifact targets, universal Mach-O and
-// Evidence-only values interrupt the resolved-target list at these positions.
 const nonArtifactTargetFormats = BINARY_TARGET_FORMATS.filter(
   (format) =>
     format !== "mach-o-universal" &&
@@ -39,7 +37,6 @@ export const evidenceSubjectFormatSchema = z.enum([
   ...nonArtifactTargetFormats.slice(trailingArchiveIndex),
 ]);
 
-/** Format-owned architecture declarations shared by Evidence and persisted executions. */
 const detectedEvidenceSubjectDeclaration = {
   format: evidenceSubjectFormatSchema.exclude(["raw-binary", "gamecube-dol"]),
   architecture: z
@@ -58,7 +55,6 @@ const gamecubeEvidenceSubjectDeclaration = {
   architecture: z.literal("powerpc"),
 };
 
-/** Add the complete format-owned declaration to a persistence envelope. */
 export const withEvidenceSubjectDeclaration = <
   Shape extends z.ZodRawShape,
   Config extends z.core.$ZodObjectConfig,

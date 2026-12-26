@@ -1,4 +1,8 @@
-import { setupNextStep } from "./SetupNextStep.js";
+import {
+  toolPackFamilies,
+  type McpToolPackId,
+} from "../contracts/mcpToolPacks.js";
+import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -51,12 +55,12 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 
-/** Completed setup facts retained if a later step is cancelled. */
 interface SetupProgress {
   plannedActions: readonly SetupAction[];
   appliedActions: string[];
   clients: Record<string, ClientConfigurationResult>;
   clientStates: readonly SetupClientState[];
+  analysisTools?: SetupAnalysisTools;
   desktopFailure?: string | undefined;
   hopperOutcome?: SetupHopperInstallResult | undefined;
   skill?: SkillInstallResult | undefined;
@@ -93,7 +97,6 @@ const setupProgressFacts = (progress: SetupProgress) => {
   });
 };
 
-/** Discover, approve, and apply setup actions idempotently. */
 export const runSetup = async (
   options: SetupOptions,
   host: SetupHost = systemSetupHost(),
@@ -161,7 +164,6 @@ export const runSetup = async (
           pending.skill.remediation,
       };
   }
-  // Cancellation observed only during the final doctor or cleanup is not success.
   if (options.signal?.aborted === true) {
     const cancelled = cancelledBy("setup", options.signal, {
       diagnostics: { setup_result: jsonValueSchema.parse(result) },
@@ -170,13 +172,15 @@ export const runSetup = async (
       throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
     throw cancelled;
   }
-  // The next step follows the final status, after skill settlement and
-  // cleanup can still turn a ready setup into one that needs attention.
   if (cleanup === undefined)
     return result.status === "ready"
       ? {
           ...result,
-          nextStep: setupNextStep(result.clients, result.doctor, host.platform),
+          nextStep: setupNextStep(
+            result.clients,
+            result.doctor,
+            progress.analysisTools,
+          ),
         }
       : result;
   const cleanupReason = setupCleanupReason(cleanup);
@@ -197,6 +201,36 @@ export const runSetup = async (
       ? `${result.remediation} ${cleanupReason}`
       : cleanupReason,
   };
+};
+
+const selectToolPack = async (
+  options: SetupOptions,
+  selectedClientIds: readonly string[],
+  clientStates: readonly SetupClientState[],
+  environment: SetupProviderEnvironment,
+): Promise<McpToolPackId | "keep" | "cancel"> => {
+  const { toolPack, chooseToolPack } = options;
+  if (toolPack !== undefined && toolPack !== "choose") return toolPack;
+  if (
+    chooseToolPack === undefined ||
+    selectedClientIds.length === 0 ||
+    options.toolFamilies !== undefined
+  )
+    return "keep";
+  if (toolPack === "choose") return chooseToolPack(options.signal);
+  if (
+    environment.REA_MCP_TOOL_FAMILIES !== undefined ||
+    environment.REA_MCP_TOOL_CATALOG_PROFILE !== undefined
+  )
+    return "keep";
+  const clineOnly = selectedClientIds.every((id) =>
+    clientStates.some(
+      ({ client }) =>
+        client.name === id &&
+        client.registrationProfile.connection.kind === "cline",
+    ),
+  );
+  return clineOnly ? chooseToolPack(options.signal) : "keep";
 };
 
 const runSetupWorkflow = async (
@@ -237,14 +271,6 @@ const runSetupWorkflow = async (
       options.proposeHopper ?? (confirm !== undefined && !options.structured),
     initialDoctor: initialState.doctor,
   });
-  // Catalog loading and family scope are registration settings, not detected
-  // provider facts; merge them after discovery so they cannot suppress the
-  // Hopper installation offer on an otherwise unconfigured machine.
-  if (options.toolFamilies !== undefined)
-    providerEnvironment = {
-      ...providerEnvironment,
-      REA_MCP_TOOL_FAMILIES: options.toolFamilies,
-    };
   if (options.toolCatalogProfile !== undefined)
     providerEnvironment = {
       ...providerEnvironment,
@@ -252,8 +278,6 @@ const runSetupWorkflow = async (
     };
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
-  // Only an explicit request selects an installation this host cannot run;
-  // refuse it before planning so no installer for another host is shown.
   const hopperRefusal = hopperInstallRefusal(discovery);
   if (hopperRefusal !== undefined) return fail(hopperRefusal);
   const clientSelectionAllowed =
@@ -278,16 +302,12 @@ const runSetupWorkflow = async (
     options.skillClientIds ??
     options.readinessScope?.skillClients ??
     selectedClientIds;
-  let skillNeedsInstall = await host.skillNeedsInstall(selectedSkillClientIds);
   let skillSelected =
     options.installSkill === true ||
     (options.installSkill !== false &&
       (selectedClientIds.length > 0 || selectedSkillClientIds.length > 0));
-  let installSkill = skillSelected && skillNeedsInstall;
   let planDiscovery = discovery;
   if (interactiveSelection) {
-    // The skill choice is intent; its final destination is determined after
-    // selecting clients. An empty client selection names the shared CLI copy.
     const selectionSkillClientIds: readonly string[] = [];
     const offerSkillAction = options.installSkill !== false;
     const selectionActions = await planSetupActions({
@@ -297,7 +317,7 @@ const runSetupWorkflow = async (
       command: host.registrationCommand,
       clientIds: [],
       skillClientIds: selectionSkillClientIds,
-      installSkill: offerSkillAction,
+      skillMode: offerSkillAction ? "offer" : "skip",
     });
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
@@ -328,7 +348,6 @@ const runSetupWorkflow = async (
     selectedClientIds = [...selectedActionIds]
       .filter((id) => id.startsWith("configure_client:"))
       .map((id) => id.slice("configure_client:".length));
-    skillNeedsInstall = await host.skillNeedsInstall(selectedClientIds);
     const proposedInstallAction = selectionActions.plannedActions.some(
       ({ id }) => id === "install_hopper",
     );
@@ -338,9 +357,6 @@ const runSetupWorkflow = async (
         options.installHopper ||
         (proposedInstallAction && selectedActionIds.has("install_hopper")),
     };
-    // The offered skill action can carry a client-specific ID (for example
-    // `install_skill:claude_code`); without a selected client it means the
-    // shared CLI skill.
     const skillActionSelected = selectionActions.plannedActions.some(
       ({ id, kind }) => kind === "install_skill" && selectedActionIds.has(id),
     );
@@ -348,9 +364,24 @@ const runSetupWorkflow = async (
       options.installSkill === true ||
       (skillActionSelected && selectedClientIds.length === 0) ||
       (options.installSkill !== false && selectedClientIds.length > 0);
-    installSkill = skillSelected && skillNeedsInstall;
     selectedSkillClientIds = selectedClientIds;
   }
+  const pack = await selectToolPack(
+    options,
+    selectedClientIds,
+    clientStates,
+    providerEnvironment,
+  );
+  assertSetupActive(options.signal);
+  if (pack === "cancel")
+    return setupCancelled([], clients, clientStates, discovery.initialDoctor);
+  const families =
+    pack === "keep" ? options.toolFamilies : toolPackFamilies(pack);
+  if (families !== undefined)
+    providerEnvironment = {
+      ...providerEnvironment,
+      REA_MCP_TOOL_FAMILIES: families,
+    };
   const desktop = await planDesktopBuild(
     host.desktopBuild,
     options,
@@ -364,7 +395,7 @@ const runSetupWorkflow = async (
     command: host.registrationCommand,
     clientIds: selectedClientIds,
     skillClientIds: selectedSkillClientIds,
-    installSkill,
+    skillMode: skillSelected ? "check" : "skip",
     clientEnvironments: desktop.clientEnvironments,
   });
   plannedActions = [...desktop.actions, ...planned.plannedActions];
@@ -372,7 +403,6 @@ const runSetupWorkflow = async (
   if (planned.blocker !== undefined) return fail(planned.blocker);
   const planSelection = {
     installHopper: planDiscovery.installHopper,
-    installSkill,
     skillSelected,
     selectedSkillClientIds,
     selectedClients: planned.selectedClients,
@@ -448,7 +478,6 @@ const runSetupWorkflow = async (
         : {}),
     };
 
-  // Approval may pause while a skill manager changes a selected directory.
   if (planSelection.skillSelected) {
     const admission = await host.validateSkillDirectories(
       selectedSkillClientIds,
@@ -482,8 +511,6 @@ const runSetupWorkflow = async (
         progress.hopperOutcome = result;
       },
     });
-    // Hopper is optional: a failed install still applies the client
-    // registrations and skill approved with it (#5113).
     if ("failure" in install) hopperFailure = install.failure;
     else
       ({
@@ -523,12 +550,12 @@ const runSetupWorkflow = async (
         };
   if (clientFailure !== undefined)
     return withHopperFailure(await fail(clientFailure));
-  if (planSelection.installSkill) {
+  if (planned.skillClientsToInstall.length > 0) {
     const skill = await installSkillAction(
       host,
       options,
       appliedActions,
-      selectedSkillClientIds,
+      planned.skillClientsToInstall,
     );
     progress.skill = skill;
     if (!skill.ok && skill.error.completed) pending.skill = skill.error;
@@ -537,7 +564,24 @@ const runSetupWorkflow = async (
       return withHopperFailure(await failSkill(skill.error));
     }
   }
-  const doctor = summarizeDoctor(await host.doctor(readinessScope));
+  const report = await host.doctor(readinessScope);
+  const doctor = summarizeDoctor(report);
+  const missingGhidra = report.providerInspections?.some(
+    ({ id, configured, checks }) =>
+      id === "ghidra" &&
+      configured === false &&
+      checks.some(
+        ({ classification }) => classification === "missing_analysis_engine",
+      ),
+  );
+  if (
+    missingGhidra &&
+    report.checks.some(({ name, ok }) => name === "host" && ok)
+  )
+    progress.analysisTools = {
+      platform: host.platform,
+      offerHopper: planDiscovery.hopperInstall.supported !== false,
+    };
   const remediation = combineRemediation(
     desktopFailure,
     hopperFailure?.remediation ??
@@ -546,7 +590,6 @@ const runSetupWorkflow = async (
         host.platform,
         appliedActions.includes("installed_hopper"),
         doctor.healthy,
-        // Offer installation only where the explicit gate accepts it.
         hopperPath === undefined &&
           planDiscovery.hopperInstall.supported !== false,
       ),
@@ -767,19 +810,7 @@ const summarizeDoctor = (report: DoctorReport): SetupDoctorSummary => ({
   healthy: report.healthy,
   environment_healthy: report.environment_healthy,
   scope: report.scope,
-  availableProviders: [
-    ...(report.hopperPath !== undefined &&
-    report.checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok)
-      ? ["hopper"]
-      : []),
-    ...(report.providerInspections ?? [])
-      .filter(
-        ({ available, checks }) => available && checks.every(({ ok }) => ok),
-      )
-      .map(({ id }) => id),
-  ],
+  availableProviders: report.availableProviders,
   ...(report.hopperPath === undefined ? {} : { hopperPath: report.hopperPath }),
   ...(report.providerInspections === undefined
     ? {}

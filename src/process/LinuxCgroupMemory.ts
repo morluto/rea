@@ -8,36 +8,20 @@ import {
   withOwnedFileHandle,
 } from "../filesystem/OwnedRegularFile.js";
 
-/** Memory facts for the cgroup v2 group that holds this process. */
 export interface LinuxCgroupMemoryState {
-  /** Group path from `/proc/self/cgroup`, relative to the cgroup2 hierarchy root. */
   readonly path: string;
-  /**
-   * Hierarchical `oom_kill` count from `memory.events`. The kernel charges an
-   * OOM kill to the victim's group and every ancestor, so a kill of any
-   * process in this group or a child group raises it, whichever limit was
-   * reached. Other processes can share this group.
-   */
   readonly oomKills: number;
-  /**
-   * This group's `memory.max`: bytes, `max` when the group sets no limit, or
-   * null when it could not be read. A limit on a parent group is not read.
-   */
   readonly memoryMax: number | "max" | null;
 }
 
-/** One cgroup2 mount from `/proc/self/mountinfo`. */
 interface LinuxCgroup2Mount {
-  /** Hierarchy path that the mount exposes at its mount point. */
   readonly root: string;
   readonly mountPoint: string;
 }
 
 const KERNEL_FILE_BYTES = 16 * 1024;
-/** Hosts with many container layers publish long mount tables. */
 const MOUNT_INFO_BYTES = 4 * 1024 * 1024;
 
-/** Decode only a selected path field, retaining literal U+FFFD as data. */
 const decodeKernelPath = (raw: string): string | undefined => {
   try {
     return decodeStrictUtf8(Buffer.from(raw, "latin1"), "preserve");
@@ -46,7 +30,6 @@ const decodeKernelPath = (raw: string): string | undefined => {
   }
 };
 
-/** Read the single cgroup v2 (`0::`) row of one `/proc/<pid>/cgroup` record. */
 const parseLinuxCgroupV2Path = (value: Buffer): string | undefined => {
   let path: string | undefined;
   for (const line of value.toString("latin1").split("\n")) {
@@ -58,7 +41,6 @@ const parseLinuxCgroupV2Path = (value: Buffer): string | undefined => {
   return path.split("/").includes("..") ? undefined : decodeKernelPath(path);
 };
 
-/** Read the single `oom_kill` counter of one cgroup v2 `memory.events` file. */
 const parseLinuxCgroupOomKills = (value: string): number | undefined => {
   let count: number | undefined;
   for (const line of value.split("\n")) {
@@ -70,7 +52,6 @@ const parseLinuxCgroupOomKills = (value: string): number | undefined => {
   return count !== undefined && Number.isSafeInteger(count) ? count : undefined;
 };
 
-/** Read one cgroup v2 `memory.max` file; `max` means no limit. */
 const parseLinuxCgroupMemoryMax = (
   value: string,
 ): number | "max" | undefined => {
@@ -81,13 +62,11 @@ const parseLinuxCgroupMemoryMax = (
   return Number.isSafeInteger(bytes) ? bytes : undefined;
 };
 
-/** Decode the octal escapes the kernel writes for space, tab, newline and backslash. */
 const mountInfoField = (value: string): string =>
   value.replace(/\\([0-7]{3})/gu, (_match, code: string) =>
     String.fromCharCode(Number.parseInt(code, 8)),
   );
 
-/** List the cgroup2 mounts of one `/proc/<pid>/mountinfo` record. */
 const parseLinuxCgroup2Mounts = (value: Buffer): readonly LinuxCgroup2Mount[] =>
   value
     .toString("latin1")
@@ -116,10 +95,6 @@ const parseLinuxCgroup2Mounts = (value: Buffer): readonly LinuxCgroup2Mount[] =>
           ];
     });
 
-/**
- * Locate a cgroup path below the mount whose root covers it most closely; a
- * mount that exposes only part of the hierarchy is joined from its own root.
- */
 const linuxCgroupDirectory = (
   mounts: readonly LinuxCgroup2Mount[],
   path: string,
@@ -148,10 +123,6 @@ const linuxCgroupDirectory = (
     : posix.resolve(selected.mount.mountPoint, `.${selected.rest}`);
 };
 
-/**
- * Observe this process's cgroup v2 memory group. Unavailable on other
- * platforms, under cgroup v1, or when the files are unreadable.
- */
 export const readLinuxCgroupMemoryState = async (
   options: {
     readonly platform?: NodeJS.Platform;
@@ -205,10 +176,6 @@ export const readLinuxCgroupMemoryState = async (
   };
 };
 
-/**
- * Read a kernel report to EOF within a fixed budget; procfs may return it in
- * several short reads. Absent on any failure or when the budget is exceeded.
- */
 const readKernelFile = async (
   path: string,
   maxBytes = KERNEL_FILE_BYTES,

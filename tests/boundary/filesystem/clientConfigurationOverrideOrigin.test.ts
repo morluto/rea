@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { readClientConfigurationFiles } from "../../../src/application/ClientConfigurationFiles.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { cursorJsonClient } from "../../fixtures/clientRegistrationProfile.js";
 
 it.each<{
   name: string;
@@ -64,12 +64,7 @@ it.each<{
         }),
       );
     const result = await readClientConfigurationFiles(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath,
-      },
+      cursorJsonClient(configPath),
       undefined,
       platform,
       overrides === undefined ? undefined : { writeOverrides: overrides },

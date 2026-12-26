@@ -12,8 +12,6 @@ it.each(["complete", "drop CLI", "drop MCP"])(
   "requires each native UI adapter's own action (%s)",
   async (mode) => {
     const directory = await createTestTempDirectory("rea-ui-action-oracle-");
-    // Authored AX recordings qualify adapter action assertions, not macOS
-    // permissions, native capture, Swift compilation or process ownership.
     await writeFile(
       join(directory, "recording.mjs"),
       `

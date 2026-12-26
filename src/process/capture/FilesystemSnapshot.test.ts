@@ -150,9 +150,6 @@ it.skipIf(process.platform === "win32")(
     await held.close();
     expect(await countOpenDescriptorsFor(path)).toBe(0);
     const hashing = hashFile(path, expected, 1_000, controller.signal);
-    // hashFile reaches `open` synchronously before its first suspension, so
-    // this abort is observed after the descriptor is acquired and is handled
-    // by the `finally` close path.
     const reason = Object.assign(new Error("cancelled while opening"), {
       code: "EACCES",
     });

@@ -12,6 +12,8 @@ struct PrivateDaclReadback {
   std::uint32_t aceCount = 0;
   bool protectedDacl = false;
   bool tokenUserEqualsSystem = false;
+
+  bool needsProtectedRepair() const { return hasAcl && !protectedDacl; }
 };
 
 struct PrivateDaclTrusteeOutcome {
@@ -32,6 +34,14 @@ inline std::string formatPrivateDaclTrusteeReadback(const char* constraint,
   return text;
 }
 
+template <class Read, class Protect>
+auto readCreatedPrivateDacl(Read read, Protect protect) {
+  auto initial = read();
+  if (!initial.readback.needsProtectedRepair()) return initial;
+  protect();
+  return read();
+}
+
 class PrivateDaclTrusteeVerifier {
  public:
   explicit PrivateDaclTrusteeVerifier(PrivateDaclReadback readback) noexcept
@@ -48,7 +58,8 @@ class PrivateDaclTrusteeVerifier {
               formatPrivateDaclTrusteeReadback(
                   "Private root DACL allows inheritance", readback_)};
     }
-    if (readback_.aceCount != 2) {
+    const bool coalescedSystem = readback_.tokenUserEqualsSystem && readback_.aceCount == 1;
+    if (readback_.aceCount != 2 && !coalescedSystem) {
       return {false, kPrivateDaclAccessDenied,
               formatPrivateDaclTrusteeReadback("Private DACL contains unexpected trustees",
                                                readback_)};
@@ -56,7 +67,6 @@ class PrivateDaclTrusteeVerifier {
     return {};
   }
 
-  // The process user can be SYSTEM, so one ACE can satisfy both trustee flags.
   PrivateDaclTrusteeOutcome observeAce(bool isUser, bool isSystem) {
     if (!isUser && !isSystem) {
       return {false, kPrivateDaclAccessDenied,
@@ -83,4 +93,4 @@ class PrivateDaclTrusteeVerifier {
   bool seenSystem_ = false;
 };
 
-}  // namespace rea
+}

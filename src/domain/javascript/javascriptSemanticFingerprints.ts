@@ -35,7 +35,6 @@ interface SemanticFingerprintCollectionInput {
   readonly parserPartial: boolean;
 }
 
-/** Build bounded rename- and formatting-resistant components per callable, yielding between callables. */
 export function* collectJavaScriptSemanticFingerprintsSteps(
   input: SemanticFingerprintCollectionInput,
 ): Generator<void, JavaScriptSemanticFunctionFingerprint[]> {
@@ -256,8 +255,6 @@ const controlFlowToken = (node: t.Node): string | null => {
 };
 
 const semanticLiteral = (node: t.Node): string | null => {
-  // Babel retains directive escapes in value; decoding them would erase the
-  // distinction between a strict-mode directive and an escaped lookalike.
   if (t.isDirectiveLiteral(node)) return `directive:${node.value}`;
   if (t.isStringLiteral(node)) return `string:${node.value}`;
   if (t.isNumericLiteral(node)) return `number:${String(node.value)}`;

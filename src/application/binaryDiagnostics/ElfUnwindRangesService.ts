@@ -17,6 +17,7 @@ import {
 } from "../../domain/native/elfUnwindRanges.js";
 import { elfArchitecture } from "../../domain/elfFixedHeader.js";
 import type { Result } from "../../domain/result.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
 import {
   executeArtifactInspection,
   reportAtPath,
@@ -27,12 +28,12 @@ const OPERATION = "inspect_elf_unwind_ranges";
 type Range = { readonly offset: number; readonly bytes: number };
 type Encoding = { readonly raw: number; readonly name: string };
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class ElfUnwindRangesService extends BinaryDiagnosticService<ElfUnwindRangesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
+    const selectedParameters = callerAnalysisParameters(rawInput);
     return executeArtifactInspection(
       {
         operation: OPERATION,
@@ -49,7 +50,7 @@ export class ElfUnwindRangesService extends BinaryDiagnosticService<ElfUnwindRan
             value,
             identity,
             OPERATION,
-            parameters,
+            selectedParameters(parameters),
             rangesOf(value).map(artifactRangeLocation),
             {
               format: "elf",
@@ -114,7 +115,6 @@ const headerOk = (report: ElfUnwindRanges, maxRanges: number): boolean => {
     header.fde_count_encoding,
     header.table_encoding,
   ];
-  // A declared fde_count may exceed the budget, but decoded rows never may.
   if (!encodings.every(encodingOk) || header.table_entries > maxRanges)
     return false;
   if (header.status === "absent" || header.status === "unknown") {
@@ -147,14 +147,12 @@ const headerOk = (report: ElfUnwindRanges, maxRanges: number): boolean => {
     encodings.some((encoding) => encoding === null)
   )
     return false;
-  // A header whose count encoding is DW_EH_PE_omit carries no search table.
   if (header.fde_count_encoding?.raw === 0xff)
     return (
       header.fde_count === null &&
       header.table_entries === 0 &&
       report.coverage.eh_frame_hdr_agreement === "unavailable"
     );
-  // A header may declare a count but omit its search table.
   if (header.table_encoding?.raw === 0xff)
     return (
       header.fde_count !== null &&
@@ -193,8 +191,6 @@ const debugOk = (report: ElfUnwindRanges): boolean => {
   );
 };
 
-// The page returns exactly the CIEs its ranges name, in ascending index order,
-// so CIE output is bounded by the page size rather than by max_ranges.
 const cieOk = (report: ElfUnwindRanges): boolean => {
   const named = new Set(report.ranges.map((range) => range.cie_index));
   if (report.cies.length !== named.size) return false;
@@ -219,10 +215,6 @@ const cieEncodingsOk = (cie: ElfUnwindRanges["cies"][number]): boolean =>
     (encodingOk(cie.personality.encoding) &&
       personalityIndirectOk(cie.personality)));
 
-/**
- * Only an indirect encoding yields an indirect personality, but a raw zero is
- * a null pointer the decoder never dereferences, so it stays direct.
- */
 const personalityIndirectOk = (
   personality: NonNullable<ElfUnwindRanges["cies"][number]["personality"]>,
 ): boolean => {
@@ -232,7 +224,6 @@ const personalityIndirectOk = (
     : !indirectEncoding || personality.address === "0x0";
 };
 
-/** `end` is `start + size` wrapped at the ELF address width, as libgcc computes it. */
 const addressSpan = (
   bits: 32 | 64,
   start: string,
@@ -276,7 +267,6 @@ const lsdaOk = (
   cie: ElfUnwindRanges["cies"][number],
   range: ElfUnwindRanges["ranges"][number],
 ): boolean => {
-  // A CIE with an LSDA encoding still admits a zero (null) LSDA per FDE.
   const encoding = cie.lsda_encoding;
   return range.lsda === null || (encoding !== null && encoding.raw !== 0xff);
 };

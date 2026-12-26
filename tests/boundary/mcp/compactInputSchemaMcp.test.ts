@@ -60,7 +60,6 @@ const compactServer = (): EvidenceMcpServer =>
     createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
   );
 
-/** Canonical input contracts, before the compact presentation. */
 const canonicalTools = (): readonly AdvertisedTool[] =>
   TOOL_CONTRACTS.map((contract) => ({
     name: contract.name,
@@ -89,8 +88,6 @@ it("advertises compact inputs and guidance with matching default catalog identit
 
   const identity = createCatalogDigests();
   expect(compact.catalogIdentity.digests).toEqual(identity);
-  // Schemas carry no examples; a reduced or pruned schema states one in the
-  // description instead, so examples are part of the catalog identity.
   for (const tool of compactTools)
     expect(tool.inputSchema, tool.name).not.toHaveProperty("examples");
   expect(
@@ -113,8 +110,6 @@ it("detects missing client-required items in nested array alternatives", () => {
   expect(arrayItemSchemaError(malformed, "injected")).toBe(
     "injected.properties.payload.items: tool parameters array type must have items",
   );
-  // `items: false` is valid JSON Schema, but the targeted Copilot
-  // normalizer rejects it because it requires a truthy items schema.
   expect(arrayItemSchemaError({ type: "array", items: false }, "closed")).toBe(
     "closed: tool parameters array type must have items",
   );
@@ -167,8 +162,6 @@ it("keeps SDK-converted and canonical schemas valid and accepting canonical exam
         arrayItemSchemaError(tool.inputSchema, tool.name),
         `${profile} profile: ${tool.name}`,
       ).toBeUndefined();
-      // Literal portability of the listed schemas is checked with every
-      // other dialect rule in advertisedDialect.test.ts.
       expect(
         ajv.validateSchema(tool.inputSchema),
         `${profile} profile, ${tool.name}: ${ajv.errorsText(ajv.errors)}`,
@@ -268,13 +261,10 @@ it("states dependency keywords as prose in the listed tool description", async (
   const sqlite = canonicalTools().find(
     ({ name }) => name === "inspect_sqlite_database",
   );
-  // The registered schema keeps the canonical keyword.
   expect(sqlite?.inputSchema).toHaveProperty(
     ["dependentRequired", "row_limit"],
     ["table"],
   );
-  // The listed tool description carries the sentences, which Codex keeps
-  // when it strips descriptions inside a schema above 5,000 bytes.
   const compactSqlite = compactTools.find(
     ({ name }) => name === "inspect_sqlite_database",
   );
@@ -294,9 +284,6 @@ it("retains parameter types and avoids client-side reference expansion", async (
   registerCatalog(server);
   const tools = await listToolsThroughTransport(server);
   for (const tool of tools) {
-    // Kimi Code 2.1.1 expands references and defaults description-only
-    // properties to string. Inline schemas with explicit shallow types
-    // avoid both conversions for the structurally oversized tools.
     expect(JSON.stringify(tool.inputSchema), tool.name).not.toContain(
       '"$ref":',
     );
@@ -368,8 +355,6 @@ describe("MCP compact input schema canonical enforcement", () => {
     };
     expect(validate(valid)).toBe(true);
     expect(processScenarioSchema.safeParse(valid).success).toBe(true);
-    // The portable dialect has no property-name rules, so the served
-    // description names the reserved key and the handler enforces it.
     expect(advertised.description).toContain("REA_PROCESS_RUN_ID is reserved");
     expect(processScenarioSchema.safeParse(reserved).success).toBe(false);
     expect(validate(reservedWithTrailingNewline)).toBe(true);
@@ -385,8 +370,6 @@ describe("MCP compact input schema canonical enforcement", () => {
   });
 
   it("compacts plain standard schemas that are not Zod instances", async () => {
-    // Mirrors the inspect_web_network_capture binding: a plain standard schema reusing
-    // the advertised projection while owning its own permissive validator.
     const server = compactServer();
     const contract = TOOL_CONTRACTS.find(
       ({ name }) => name === "inspect_web_network_capture",
@@ -508,7 +491,34 @@ it("keeps root detail guidance so callers can choose bounded summaries", async (
   expect(Object.keys(expected)).toEqual(
     expect.arrayContaining(["inspect_artifact", "inspect_macho"]),
   );
-  expect(detailGuidance(compactTools)).toEqual(expected);
+  const served = detailGuidance(compactTools);
+  expect(served).toEqual(expected);
+  const recovery = "details.reported_limits.agent_budget.next";
+  const page = "Page with kind evidence-json.";
+  const view = "inspect_analysis_view kind evidence-json.";
+  for (const [name, instruction] of [
+    ["inspect_python_wheel", page],
+    ["inspect_nuget_nupkg", page],
+    ["inspect_baml", page],
+    ["inventory_managed_features", view],
+    ["recover_protobuf_descriptors", view],
+    ["inspect_managed_artifact", "inspect_analysis_view kind managed."],
+  ] as const) {
+    const description = compactTools.find(
+      (tool) => tool.name === name,
+    )?.description;
+    expect(description, name).toContain(instruction);
+    if (name === "inspect_managed_artifact") {
+      expect(description).toContain("delivery.next");
+      expect(description).toContain("delivery.rerun");
+    }
+    expect(description, name).not.toContain(recovery);
+    expect(served[name], name).toContain(recovery);
+    expect(served[name], name).toContain("inspect_analysis_view");
+    expect(served[name], name).toContain(
+      "normalized_result.parent_evidence_id",
+    );
+  }
 });
 
 it.each([
@@ -563,23 +573,24 @@ it.each([
 
 it("serves every input schema within Codex's compaction threshold with setting IDs enumerated", async () => {
   const served = await servedToolCatalog();
-  // Codex compacts an MCP input schema above 5,000 serialized bytes and drops
-  // descriptions and nested structure first.
   for (const tool of served)
     expect(schemaBytes(tool.inputSchema), tool.name).toBeLessThanOrEqual(5_000);
-  // A reduced schema near the budget drops name-derived descriptions before
-  // its rules.
   const bundle = served.find(({ name }) => name === "analyze_web_bundle");
   expect(bundle?.inputSchema).toMatchObject({
     properties: {
       detail: { enum: ["complete", "summary"] },
       cdp_endpoint: { pattern: expect.any(String) },
       discovery_timeout_ms: { minimum: 1 },
+      target_id: { description: expect.stringContaining("CDP target") },
     },
   });
-  expect(
-    bundle?.inputSchema.properties?.include_console_text,
-  ).not.toHaveProperty("description");
+  expect(bundle?.description).toContain(
+    "`include_script_sources` must be true",
+  );
+  for (const key of ["include_console_text", "include_script_sources"])
+    expect(bundle?.inputSchema.properties?.[key]).not.toHaveProperty(
+      "description",
+    );
   const settings = served.find(
     ({ name }) => name === "update_analysis_settings",
   );
@@ -606,7 +617,6 @@ it("serves every input schema within Codex's compaction threshold with setting I
   expect(
     validate({ changes: [{ setting: "unknown.setting", action: "reset" }] }),
   ).toBe(false);
-  // The canonical parser keeps each setting's own bounds.
   const contract = toolContract("update_analysis_settings");
   expect(contract.inputSchema.safeParse(reset).success).toBe(true);
   expect(

@@ -22,7 +22,6 @@ import {
 } from "../resources/index.js";
 import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
-/** Provider-specific reporting for a bounded decode and its stable artifact reads. */
 export const uefiFailureDialect = (
   operation: UefiOperation,
   path: string,

@@ -17,16 +17,8 @@ export const analysisEvidenceDeliveryOptions = {
     ),
 };
 
-/**
- * The caller's `--detail`; undefined leaves delivery to the agent result
- * budget: complete Evidence when it fits, its summary otherwise.
- */
 export type CliDeliveryDetail = "complete" | "summary" | undefined;
 
-/**
- * Refuse a delivery that cannot keep complete source Evidence available: a
- * summary needs a bundle, and a selected page is cut from a retained summary.
- */
 export const cliEvidenceDeliveryInputError = (input: {
   readonly detail: CliDeliveryDetail;
   readonly evidenceOutput: string | undefined;

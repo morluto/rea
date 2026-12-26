@@ -1,5 +1,3 @@
-// Run from the repository root after `npm run build:cached` on macOS arm64,
-// with Hopper and the Xcode command-line tools installed. No target is executed.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -25,8 +23,6 @@ import {
 } from "./lib/complete-evidence.mjs";
 
 const verifierRun = createVerifierRun();
-// xcrun resolves the compiler before a workspace exists. A failed probe must
-// not allocate a root, so it uses the same short-lived owner as requireLaneToolchain.
 const probeOwnedCommand = async (command, arguments_) => {
   const snapshot = await runOwnedCommand(
     {
@@ -77,10 +73,7 @@ const clang = (await probeOwnedCommand("xcrun", ["--find", "clang"])).trim();
 const sdk = (
   await probeOwnedCommand("xcrun", ["--sdk", "macosx", "--show-sdk-path"])
 ).trim();
-// The command owner is created before the workspace. If allocation fails,
-// the owner is still closed and no root is left behind.
 const commands = await createVerifierCommands();
-// A plain root under /tmp, where this verifier has always built its fixtures.
 const workspace = await VerifierFixture.open({
   prefix: "rea-hopper-callers-verifier-",
   parent: "/tmp",

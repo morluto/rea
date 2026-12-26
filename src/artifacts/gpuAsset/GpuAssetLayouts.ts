@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../../domain/nonzeroByteCounts.js";
 import {
   fitRegions,
   malformed,
@@ -16,22 +17,17 @@ import type {
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
+import { truncatedInput } from "../../domain/parseFailure.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
 import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
 export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
 
-/** Largest GLB JSON chunk parsed for counts; the chunk stays a region either way. */
 export const GLB_JSON_PARSE_BYTES = 16 * 1024 * 1024;
-/** Largest number of mip levels a KTX header may declare (2^32 texels per side). */
 const MAX_LEVELS = 32;
-/** Images listed from a GLB JSON chunk. */
 const MAX_GLB_IMAGES = 4096;
-/**
- * Chunks walked in a GLB. The specification defines JSON, BIN and reserved
- * extension chunks; the allowance stops zero-length chunk floods.
- */
 const MAX_GLB_CHUNKS = 1024;
 
 const DXGI_NAMES = new Map<number, string>([
@@ -85,7 +81,12 @@ const storageUnits = (
   return formats.map((format) => [format, unit] as const);
 };
 
-// DXGI IDs and legacy FourCC codes with a known storage size.
+const numericLegacyFourCcs = (...formats: readonly number[]): string[] =>
+  formats.map((format) => String.fromCharCode(format, 0, 0, 0));
+const AMBIGUOUS_LEGACY_DDS_FOUR_CCS = new Set(
+  numericLegacyFourCcs(36, 110, 111, 112, 113, 114, 115),
+);
+
 const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(70, 72), ...dxgiRange(79, 81)], 4, 4, 8),
   ...storageUnits(["DXT1", "ATI1", "BC4U", "BC4S"], 4, 4, 8),
@@ -105,10 +106,12 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
   ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
   ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
-  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115], 1, 1, 2),
+  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
-  ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
+  ...storageUnits([68, 69, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
+  ...storageUnits(numericLegacyFourCcs(116), 1, 1, 16),
+  ...storageUnits(numericLegacyFourCcs(117), 1, 1, 2),
 ]);
 
 const ddsStorageUnit = (
@@ -122,11 +125,9 @@ const ddsStorageUnit = (
     : undefined;
 };
 
-/** Packed rows round up to whole storage units at every mip level. */
 const ddsRowBytes = (width: number, unit: DdsStorageUnit): number =>
   Math.ceil(width / unit.width) * unit.bytes;
 
-/** Bytes of all mips, faces and array layers, or null when not derived. */
 const ddsExpectedBytes = (
   width: number,
   height: number,
@@ -147,13 +148,15 @@ const ddsExpectedBytes = (
   return Number.isSafeInteger(total) ? total : null;
 };
 
-/** DDS header and DX10 extension; the payload is everything after them. */
 export const ddsLayout = (
   header: Buffer,
   fileSize: number,
 ): GpuAssetLayout<DdsMetadata> => {
   if (header.length < 128)
-    throw malformed("dds", "DDS_HEADER is shorter than 124 bytes", 4);
+    throw truncatedInput("dds", "DDS header is cut off", {
+      offset: 4,
+      extent: { availableBytes: header.length, requiredBytes: 128 },
+    });
   const fields = new BinaryReader(header, true, "dds");
   const u32 = (at: number) => fields.u32(at);
   if (u32(76) !== 32)
@@ -161,9 +164,14 @@ export const ddsLayout = (
   const pfFlags = u32(80);
   const fourCc =
     (pfFlags & DDPF_FOURCC) !== 0 ? header.toString("latin1", 84, 88) : null;
+  const ambiguousFourCc =
+    fourCc !== null && AMBIGUOUS_LEGACY_DDS_FOUR_CCS.has(fourCc);
   const hasDx10 = fourCc === "DX10";
   if (hasDx10 && header.length < 148)
-    throw malformed("dds", "DDS_HEADER_DXT10 is cut off", 128);
+    throw truncatedInput("dds", "DDS_HEADER_DXT10 is cut off", {
+      offset: 128,
+      extent: { availableBytes: header.length, requiredBytes: 148 },
+    });
   const dx10 = hasDx10
     ? {
         dxgi_format: u32(128),
@@ -193,9 +201,9 @@ export const ddsLayout = (
         ? 6
         : 1;
   const layers = faces * (dx10 === null ? 1 : Math.max(1, dx10.array_size));
-  const unit = ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
-  // Linear rows may be padded to a declared pitch. Derive a size only when
-  // the pitch, if declared, equals the unpadded row.
+  const unit = ambiguousFourCc
+    ? undefined
+    : ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
@@ -216,15 +224,17 @@ export const ddsLayout = (
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
     );
   }
-  // Every DDS surface holds at least one texel, so an empty payload is short
-  // even when the format's exact size is not derived.
   if (expected === null && payloadBytes === 0) {
     extent = "truncated";
     limitations.push(
       "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
     );
   }
-  if (expected === null)
+  if (ambiguousFourCc)
+    limitations.push(
+      `DDS numeric FourCC ${String(u32(84))} can name a D3DFORMAT or DXGI_FORMAT. The payload size was not derived.`,
+    );
+  if (expected === null && (!ambiguousFourCc || mips === undefined))
     limitations.push(
       mips === undefined
         ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
@@ -265,7 +275,7 @@ export const ddsLayout = (
             },
           ],
     limitations,
-    regionsExamined: "complete",
+    regionsExamined: ambiguousFourCc ? "unknown" : "complete",
   };
 };
 
@@ -304,8 +314,6 @@ const readGlbJsonChunk = async (
   if (length > GLB_JSON_PARSE_BYTES) return { status: "limit", json: {} };
   const bytes = await read(offset, length);
   try {
-    // glTF JSON is UTF-8; counts follow the last of duplicate members,
-    // as JavaScript glTF loaders do. Only a JSON object is a glTF root.
     const parsed = asRecord(
       parseLastWinsJson(decodeStrictUtf8(bytes, "strip-signature")),
     );
@@ -317,14 +325,16 @@ const readGlbJsonChunk = async (
   }
 };
 
-/** GLB chunks, glTF collection counts and images stored in the BIN chunk. */
 export const glbLayout = async (
   header: Buffer,
   fileSize: number,
   read: AssetRead,
 ): Promise<GpuAssetLayout<GlbMetadata>> => {
   if (header.length < 12)
-    throw malformed("glb", "GLB header is shorter than 12 bytes", 0);
+    throw truncatedInput("glb", "GLB header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 12 },
+    });
   const fields = new BinaryReader(header, true, "glb");
   const version = fields.u32(4);
   const declaredLength = fields.u32(8);
@@ -384,8 +394,6 @@ export const glbLayout = async (
     if (kind === "BIN") bin ??= record;
     at += 8 + length;
   }
-  // A chunk table that stops short of a physically present declared end
-  // leaves bytes no chunk claims, which the layout does not allow.
   if (
     regionsExamined === "complete" &&
     declaredLength <= fileSize &&
@@ -413,7 +421,6 @@ export const glbLayout = async (
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
   const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
-  // The BIN chunk can include alignment padding past the embedded buffer.
   const embeddedByteLimit =
     bufferLength === undefined
       ? undefined
@@ -428,8 +435,6 @@ export const glbLayout = async (
       unresolvedImages++;
       return;
     }
-    // A data URI carries the image in the JSON chunk; any other URI names
-    // a companion file outside the GLB, not one of its regions.
     if (imageRecord["bufferView"] === undefined) {
       if (typeof imageRecord["uri"] === "string") {
         if (!isDataUri(imageRecord["uri"])) externalImages++;
@@ -446,9 +451,6 @@ export const glbLayout = async (
     const bufferIndex = indexOf(view["buffer"]);
     const buffer =
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
-    // glTF 2.0 GLB: only buffers[0] without a uri is the BIN chunk. A buffer
-    // with a data URI is embedded in the JSON chunk; any other uri is
-    // external, so its images are not GLB regions either.
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
       if (!isDataUri(buffer["uri"])) externalImages++;
       return;
@@ -522,7 +524,6 @@ export const glbLayout = async (
   };
 };
 
-/** KTX 1.1: header, key/value data and one image-size-prefixed region per mip level. */
 const ktxLevel = (index: number, offset: number, length: number) => ({
   path: `levels/${String(index)}.bin`,
   role: "level" as const,
@@ -537,7 +538,10 @@ export const ktxLayout = async (
   read: AssetRead,
 ): Promise<GpuAssetLayout<KtxMetadata>> => {
   if (header.length < 64)
-    throw malformed("ktx", "KTX header is shorter than 64 bytes", 0);
+    throw truncatedInput("ktx", "KTX header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 64 },
+    });
   const marker = new BinaryReader(header, true, "ktx").u32(12);
   const endianness =
     marker === 0x04030201
@@ -555,7 +559,6 @@ export const ktxLayout = async (
   const levels = field(10);
   const keyValueBytes = field(11);
   const internalFormat = field(3);
-  // KTX 1.0 packs every OES paletted mip into one imageSize block.
   const storedLevels =
     internalFormat >= 0x8b90 && internalFormat <= 0x8b99
       ? 1
@@ -573,8 +576,7 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
-  // Each stored block is a uint32 imageSize, then its images. A non-array cube map
-  // declares one face's size and stores six faces, each padded to 4 bytes.
+  const paddingCounts = new NonzeroByteCounts();
   const cube = faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
@@ -584,13 +586,22 @@ export const ktxLayout = async (
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
     regions.push(ktxLevel(levelsRead, at + 4, stored));
-    at += 4 + stored + ((4 - (stored % 4)) % 4);
+    const paddingStart = at + 4 + stored;
+    at = paddingStart + ((4 - (stored % 4)) % 4);
+    if (at === paddingStart || paddingStart >= fileSize) continue;
+    const padding = await read(paddingStart, at - paddingStart);
+    paddingCounts.observe(padding, paddingStart);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
   const missingLevels = levelsRead < storedLevels;
   if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
+    );
+  const hasNonzeroPadding = paddingCounts.firstNonzero !== undefined;
+  if (hasNonzeroPadding)
+    fit.limitations.push(
+      `${String(paddingCounts.nonzeroBytes)} nonzero byte(s) in KTX mip padding, the first at offset ${String(paddingCounts.firstNonzero)}, were not exposed as entries.`,
     );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
@@ -614,26 +625,170 @@ export const ktxLayout = async (
     },
     regions: fit.regions,
     limitations: fit.limitations,
-    regionsExamined: "complete",
+    regionsExamined: hasNonzeroPadding ? "unknown" : "complete",
   };
 };
 
 const KTX2_SUPERCOMPRESSION = ["none", "BasisLZ", "Zstandard", "ZLIB"];
 
-/** KTX 2.0: header, index, level index and the regions they declare. */
+const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
+  [22, 4],
+  [36, 12],
+  [83, 4],
+  [90, 12],
+  [97, 8],
+  [100, 4],
+  [103, 8],
+  [106, 12],
+  [109, 16],
+  [112, 8],
+  [115, 16],
+  [118, 24],
+  [121, 32],
+  [129, 4],
+  [134, 8],
+  [138, 16],
+  [140, 8],
+  [146, 16],
+  [150, 8],
+  [152, 16],
+  [154, 8],
+  [184, 16],
+];
+
+const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
+  first: number,
+  last: number,
+  alignment: number,
+])[] = [
+  [1000054000, 1000054007, 8],
+  [1000066000, 1000066013, 16],
+  [1000156000, 1000156001, 4],
+  [1000156007, 1000156008, 4],
+  [1000156009, 1000156011, 8],
+  [1000156017, 1000156018, 4],
+  [1000156019, 1000156021, 8],
+  [1000156027, 1000156028, 8],
+  [1000288000, 1000288029, 16],
+  [1000340000, 1000340001, 4],
+  [1000460000, 1000460003, 4],
+  [1000464000, 1000464000, 4],
+  [1000470000, 1000470001, 4],
+  [1000609000, 1000609001, 4],
+  [1000609002, 1000609002, 8],
+  [1000609003, 1000609004, 4],
+  [1000609005, 1000609005, 8],
+  [1000609006, 1000609007, 4],
+  [1000609008, 1000609008, 8],
+  [1000609009, 1000609010, 4],
+  [1000609011, 1000609011, 8],
+];
+
+const ktx2LevelAlignment = async (
+  vkFormat: number,
+  dfd: { readonly offset: number; readonly length: number },
+  read: AssetRead,
+): Promise<number | undefined> => {
+  if (vkFormat !== 0)
+    return (
+      KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1] ??
+      KTX2_EXTENSION_LEVEL_ALIGNMENTS.find(
+        ([first, last]) => vkFormat >= first && vkFormat <= last,
+      )?.[2]
+    );
+  const sizeWordBytes = 4;
+  const basicHeaderBytes = 24;
+  const prefixBytes = sizeWordBytes + basicHeaderBytes;
+  if (dfd.length < prefixBytes) return undefined;
+  const block = await read(dfd.offset, prefixBytes);
+  if (block.length < prefixBytes) return undefined;
+  const fields = new BinaryReader(block, true, "ktx2");
+  const blockBytes = fields.u16(10);
+  const texelBlockBytes = fields.u8(20);
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 ||
+    fields.u16(8) !== 2 ||
+    blockBytes < basicHeaderBytes ||
+    blockBytes > dfd.length - sizeWordBytes ||
+    texelBlockBytes === 0
+  )
+    return undefined;
+  return texelBlockBytes % 4 === 0
+    ? texelBlockBytes
+    : texelBlockBytes * (texelBlockBytes % 2 === 0 ? 2 : 4);
+};
+
+const ktx2ExtentLimitations = async (
+  headerEnd: number,
+  gapEnd: number,
+  fileSize: number,
+  levelAlignment: number | undefined,
+  regions: readonly GpuAssetRegion[],
+  read: AssetRead,
+): Promise<readonly string[]> => {
+  let reach = headerEnd;
+  let overlaps = 0;
+  let firstOverlap: number | null = null;
+  const padding: { offset: number; size: number }[] = [];
+  for (const region of regions
+    .filter((region) => region.length > 0)
+    .sort((left, right) => left.offset - right.offset)) {
+    if (region.offset < reach) {
+      overlaps += 1;
+      firstOverlap ??= region.offset;
+    } else if (region.offset > reach) {
+      const alignment =
+        region.role === "supercompression-global-data"
+          ? 8
+          : region.role === "level"
+            ? levelAlignment
+            : undefined;
+      if (
+        alignment !== undefined &&
+        Math.ceil(reach / alignment) * alignment === region.offset
+      ) {
+        const bytes = await read(reach, region.offset - reach);
+        if (
+          bytes.length === region.offset - reach &&
+          bytes.every((byte) => byte === 0)
+        )
+          padding.push({ offset: reach, size: region.offset - reach });
+      }
+    }
+    reach = Math.max(reach, region.offset + region.length);
+  }
+  const gap = unaccountedBytes(headerEnd, gapEnd, [
+    ...regions
+      .filter((region) => region.offset <= fileSize)
+      .map((region) => ({ offset: region.offset, size: region.length })),
+    ...padding,
+  ]);
+  return [
+    ...(gap.firstOffset === null
+      ? []
+      : [
+          `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at offset ${String(gap.firstOffset)}, lie outside the header, level index and every declared region and were not exposed as entries.`,
+        ]),
+    ...(firstOverlap === null
+      ? []
+      : [
+          `${String(overlaps)} declared KTX2 region(s), the first at offset ${String(firstOverlap)}, overlap bytes already claimed by the header, level index or another declared region.`,
+        ]),
+  ];
+};
+
 export const ktx2Layout = async (
   header: Buffer,
   fileSize: number,
   read: AssetRead,
 ): Promise<GpuAssetLayout<Ktx2Metadata>> => {
   if (header.length < 80)
-    throw malformed(
-      "ktx2",
-      "KTX2 header and index are shorter than 80 bytes",
-      0,
-    );
+    throw truncatedInput("ktx2", "KTX2 header is cut off", {
+      offset: 0,
+      extent: { availableBytes: header.length, requiredBytes: 80 },
+    });
   const fields = new BinaryReader(header, true, "ktx2");
-  /** Read a 64-bit byte count with errors relative to the file. */
   const u64 = (
     reader: BinaryReader,
     base: number,
@@ -652,7 +807,13 @@ export const ktx2Layout = async (
   const indexOffset = 80;
   const index = await read(indexOffset, levels * 24);
   if (index.length < levels * 24)
-    throw malformed("ktx2", "KTX2 level index is cut off", indexOffset);
+    throw truncatedInput("ktx2", "KTX2 level index is cut off", {
+      offset: indexOffset,
+      extent: {
+        availableBytes: indexOffset + index.length,
+        requiredBytes: indexOffset + levels * 24,
+      },
+    });
   const indexFields = new BinaryReader(index, true, "ktx2");
   const levelRows = Array.from({ length: levels }, (_, level) => ({
     offset: u64(indexFields, indexOffset, level * 24, "level byteOffset"),
@@ -684,12 +845,25 @@ export const ktx2Layout = async (
     ),
     ...levelRows.map((row, level) => ktxLevel(level, row.offset, row.length)),
   ];
+  const headerEnd = indexOffset + levels * 24;
   const declaredEnd = Math.max(
-    80 + levels * 24,
-    ...regions.map((region) => region.offset + region.length),
+    headerEnd,
+    ...regions
+      .filter((region) => region.length > 0)
+      .map((region) => region.offset + region.length),
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
   const scheme = fields.u32(44);
+  const extentLimitations = await ktx2ExtentLimitations(
+    headerEnd,
+    fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
+    fileSize,
+    scheme === 0
+      ? await ktx2LevelAlignment(fields.u32(12), dfd, read)
+      : undefined,
+    regions,
+    read,
+  );
   return {
     metadata: {
       kind: "ktx2",
@@ -710,7 +884,7 @@ export const ktx2Layout = async (
       extent_check: fit.extent,
     },
     regions: fit.regions,
-    limitations: fit.limitations,
-    regionsExamined: "complete",
+    limitations: [...fit.limitations, ...extentLimitations],
+    regionsExamined: extentLimitations.length === 0 ? "complete" : "unknown",
   };
 };

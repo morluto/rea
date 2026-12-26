@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -90,30 +91,20 @@ it.each([false, true])(
       (target, tool, args, options) =>
         runDirectAnalysis(dependencies, target, tool, args, options),
     );
-    let stdout = "";
-    await cli.serve(
-      [
-        "procedure-references",
-        path,
-        "selected",
-        "--provider",
-        "fixture",
-        "--direction",
-        "incoming",
-        "--detail",
-        "summary",
-        "--evidence_output",
-        output,
-        "--json",
-      ],
-      {
-        env: {},
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => undefined,
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "procedure-references",
+      path,
+      "selected",
+      "--provider",
+      "fixture",
+      "--direction",
+      "incoming",
+      "--detail",
+      "summary",
+      "--evidence_output",
+      output,
+      "--json",
+    ]);
     const response = JSON.parse(stdout);
     if (missing) {
       expect(response).toMatchObject({

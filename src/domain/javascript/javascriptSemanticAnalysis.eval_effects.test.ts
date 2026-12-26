@@ -15,6 +15,8 @@ it.each([
   'function run(){class value {} eval("value=2");return value;}',
 
   'export function run() { let value=1; eval("value=2"); return value; }',
+  'function run() { let value=1; const eval=globalThis.eval; eval("value=2"); return value; }',
+  'function run() { let value=1; const {eval}=globalThis; eval("value=2"); return value; }',
   'export function run() { const value={n:1}; eval("value.n=2"); return value.n; }',
   'export function run() { const value={n:1}; const alias=value; eval("value.n=2"); return alias.n; }',
   'export function run() { let value=1; function change(){ eval("value=2"); } change(); return value; }',
@@ -49,6 +51,8 @@ it.each([
   'export function run() { let value=1; (0,eval)("value=2"); return value; }',
   'export function run() { let value=1; eval?.("value=2"); return value; }',
   'function run() { let value=1; function eval(x) {} eval("value=2"); return value; }',
+  'function run() { let value=1; const eval=()=>{}; eval("value=2"); return value; }',
+  'function run(eval) { let value=1; eval("value=2"); return value; }',
   'function other() { let value=3; eval("value=4"); } export function run() { let value=1; return value; }',
   'export function run() { let value=1; function other() { let value=3; eval("value=4"); } other(); return value; }',
   'export function run() { let value=1; const saved=value; eval("value=2"); return saved; }',

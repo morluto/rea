@@ -10,7 +10,6 @@ import type { Segment } from "../domain/apple/appleMachoSelection.js";
 const BASE = 0x100000000n;
 const field = (value: bigint, from: number): bigint => value << BigInt(from);
 
-/** Build `LC_DYLD_CHAINED_FIXUPS` data with one fixup segment and the given imports. */
 const chainedData = (format: 1 | 2 | 3): Buffer => {
   const symbols = Buffer.from("\0_OBJC_CLASS_$_NSObject\0_free\0");
   const importSize = format === 3 ? 16 : format === 2 ? 8 : 4;
@@ -48,7 +47,6 @@ const chainedData = (format: 1 | 2 | 3): Buffer => {
   };
   entry(0, { ordinal: 1, weak: false, nameOffset: 1, addend: 0 });
   entry(1, { ordinal: 2, weak: true, nameOffset: 24, addend: 7 });
-  // starts_in_image: two segments, only the second has fixups.
   const starts = Buffer.alloc(12 + 24);
   starts.writeUInt32LE(2, 0);
   starts.writeUInt32LE(0, 4);
@@ -106,7 +104,6 @@ const SEGMENTS: Segment[] = [
   { address: BASE + 0x4000n, size: 0x4000n, offset: 0x4000, executable: false },
 ];
 
-/** Place one opcode stream inside its file, independently of the bound metadata locations. */
 const legacyBind = (
   opcodes: Buffer,
   dylibs: FixupCommands["dylibs"],
@@ -484,9 +481,6 @@ const legacyRebaseFixups = (stream: Buffer) => {
 };
 
 it("charges a padded rebase operand that exhausts the work budget", () => {
-  // Work is bounded by twice the source bytes (0x20000). Each padded
-  // SET_SEGMENT_AND_OFFSET_ULEB stream charges ~51 KiB, so the third exhausts
-  // the budget and a later valid stream must not run on uncharged work.
   const data = Buffer.alloc(0x10000);
   const padding = 0xc800;
   const padded = Buffer.concat([
@@ -510,27 +504,24 @@ it("charges a padded rebase operand that exhausts the work budget", () => {
     BASE,
   );
   expect(fixups).toMatchObject({ examined: 4, decoded: 2 });
-  expect(fixups.issues).toHaveLength(2);
+  expect(fixups.issues).toMatchObject([
+    {
+      failure: {
+        kind: "malformed",
+        detail: expect.stringContaining("work budget"),
+      },
+    },
+    {
+      failure: { kind: "malformed", detail: expect.stringContaining("budget") },
+    },
+  ]);
 });
 
 it("rebases only selected pointer slots across address and count-and-skip steps", () => {
   const fixups = legacyRebaseFixups(
     Buffer.from([
-      0x11, // SET_TYPE(pointer)
-      0x20,
-      0x80,
-      0x02, // SET_SEGMENT(offset 0x100)
-      0x51, // DO once at 0x100
-      0x30,
-      0x10, // ADD_ADDR(0x10) to 0x118
-      0x80,
-      0x02,
-      0x08, // DO twice skipping 8, at 0x118 and 0x128
-      0x70,
-      0x08, // DO at 0x138 and advance to 0x148
-      0x41, // ADD_ADDR_IMM_SCALED(1) to 0x150
-      0x51,
-      0, // DO once at 0x150, DONE
+      0x11, 0x20, 0x80, 0x02, 0x51, 0x30, 0x10, 0x80, 0x02, 0x08, 0x70, 0x08,
+      0x41, 0x51, 0,
     ]),
   );
 
@@ -615,7 +606,6 @@ it("retains unaligned pointer locations accepted by dyld's rebase state checks",
   });
 });
 
-// ULEB encodings of 64-bit two's-complement backward steps.
 const MINUS_0X10 = [0xf0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
 const MINUS_0X18 = [0xe8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
 const MINUS_0X200 = [
@@ -684,14 +674,7 @@ it.each([
 
 it("bounds cumulative work across repeated full-range runs and retains the prefix", () => {
   const data = Buffer.alloc(0x10000);
-  const repeatedRun = Buffer.from([
-    0x11, // SET_TYPE(pointer)
-    0x20,
-    0, // SET_SEGMENT_AND_OFFSET(0, 0)
-    0x60,
-    0x80,
-    0x40, // DO_REBASE_ULEB_TIMES(8192)
-  ]);
+  const repeatedRun = Buffer.from([0x11, 0x20, 0, 0x60, 0x80, 0x40]);
   const stream = Buffer.concat([
     ...Array.from({ length: 17 }, () => repeatedRun),
     Buffer.from([0]),
@@ -987,8 +970,6 @@ describe("pointer fixup tables", () => {
     data.writeBigUInt64LE(second, 0x4010);
     const secondImport = data.readUInt32LE(8) + 4;
     const secondTerminator = data.indexOf(0, data.readUInt32LE(12) + 24);
-    // The first case has a name offset beyond the pool. In the second,
-    // the string starts inside the pool but its NUL is outside.
     for (const [record, size] of [
       [0xffff_ff00, 128],
       [data.readUInt32LE(secondImport), secondTerminator],
@@ -1183,8 +1164,6 @@ describe("parsed chained pointer membership", () => {
       expect(fixups.issues).toEqual([]);
       expect(reads.mock.calls.filter(([at]) => at === 0x4008)).toHaveLength(1);
       if (mode === "exhausted") {
-        // Five different physical views exceed ceil(32KiB / 8) bitmap bytes.
-        // The final view remains readable, with recomputation instead of rejection.
         expect(reads.mock.calls.filter(([at]) => at === 0x4028)).toHaveLength(
           2,
         );
@@ -1194,7 +1173,6 @@ describe("parsed chained pointer membership", () => {
   );
 });
 
-/** Small malformed carriers exercise expansion without allocating exploit-sized data. */
 const aliasedStarts = (format: number, count = 32, pages = 128) => {
   const data = Buffer.alloc(0x8000);
   const starts = 28;
@@ -1237,8 +1215,6 @@ describe("bounded chained page facts", () => {
     const { data, segments, pageStarts, commands } = aliasedStarts(99);
     const reads = vi.spyOn(data, "readUInt16LE");
     const fixups = parsePointerFixups(data, commands, segments, BASE);
-    // All 128 encoded starts are zero (not NONE); the former per-segment maps
-    // read 32 * 128 starts before any bitmap budget could apply.
     expect(
       reads.mock.calls.filter(([at]) => at !== undefined && at >= pageStarts),
     ).toHaveLength(0);
@@ -1333,8 +1309,6 @@ describe("chained metadata retention", () => {
     } finally {
       writes.mockRestore();
     }
-    // All facts have zero bitmap bytes. Entry count must independently bound
-    // 8 * 4 distinct physical start/format/pageEnd keys to the derived 24 slots.
     expect(retained).toHaveLength(Math.ceil(data.length / 0x1000) + 2 * count);
   });
 });
@@ -1722,7 +1696,6 @@ describe("legacy pointer fixup streams", () => {
   });
 
   it("wraps a negative DO_BIND_ADD_ADDR_ULEB step and keeps decoding", () => {
-    // The unsigned 64-bit encoding of -8 revisits the current pointer slot.
     const back = [0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
     const opcodes = Buffer.from([
       0x51,
@@ -1882,10 +1855,8 @@ describe("legacy bind operand decoding", () => {
     { addend: -8n, sleb: [0x78] },
     { addend: 128n, sleb: [0x80, 0x01] },
     { addend: -129n, sleb: [0xff, 0x7e] },
-    // Ten-byte operands at the signed 64-bit limits are still valid.
     { addend: -(2n ** 63n), sleb: [...Array<number>(9).fill(0x80), 0x7f] },
     { addend: 2n ** 63n - 1n, sleb: [...Array<number>(9).fill(0xff), 0x00] },
-    // Redundant sign extension still belongs to the operand, not the opcode stream.
     { addend: 0n, sleb: [...Array<number>(11).fill(0x80), 0x00] },
     { addend: -1n, sleb: [...Array<number>(11).fill(0xff), 0x7f] },
   ])(
@@ -1904,8 +1875,6 @@ describe("legacy bind operand decoding", () => {
   );
 
   it.each([
-    // Ten continuation bytes, then 0x90. dyld keeps reading 0x90 as part of
-    // the operand (bit 7 is set) and binds nothing; it must not become DO_BIND.
     {
       name: "opcode-like tail",
       operand: [...Array<number>(10).fill(0x80), 0x90, 0x00],
@@ -1943,8 +1912,84 @@ describe("legacy bind operand decoding", () => {
     const fixups = legacyBind(opcodes, [], "bind", opcodes.length - 1);
     expect(fixups).toMatchObject({ examined: 1, decoded: 0 });
     expect(fixups.failures).toEqual([
-      "bind bind opcodes: Truncated bind opcode operand",
+      "bind opcodes: Truncated bind opcode operand at file offset 0x7009 (1 byte available, at least 2 required)",
     ]);
+    expect(fixups.issues).toMatchObject([
+      {
+        code: "bind_stream_decode_failed",
+        message: fixups.failures[0],
+        failure: {
+          kind: "truncated",
+          format: "macho",
+          field: "bind opcode operand",
+          offset: 0x7009,
+          extent: { availableBytes: 1, requiredBytes: 2 },
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    { stream: "bind", bytes: [0x20], field: "bind opcode operand" },
+    { stream: "weak", bytes: [0x80, 0x80, 0x80], field: "bind opcode operand" },
+    { stream: "lazy", bytes: [0x40, 0x5f, 0x61], field: "bind symbol" },
+  ] as const)(
+    "keeps the $stream field inside the declared stream",
+    ({ stream, bytes, field }) => {
+      const fixups = legacyBind(
+        Buffer.from([...bytes, 0]),
+        [],
+        stream,
+        bytes.length,
+      );
+      expect(fixups.issues).toMatchObject([
+        {
+          code: "bind_stream_decode_failed",
+          message: expect.stringContaining("file offset 0x7001"),
+          failure: {
+            kind: "truncated",
+            format: "macho",
+            field,
+            offset: 0x7001,
+            extent: {
+              availableBytes: bytes.length - 1,
+              requiredBytes: bytes.length,
+            },
+          },
+        },
+      ]);
+      expect(fixups.failures).toEqual(
+        fixups.issues.map(({ message }) => message),
+      );
+    },
+  );
+
+  it("keeps the rebase operand relative to the file even when the stream starts later", () => {
+    const fixups = parsePointerFixups(
+      Buffer.from([0xff, 0x11, 0x30, 0x80, 0]),
+      {
+        chained: null,
+        binds: [],
+        rebases: [{ offset: 1, size: 3 }],
+        dylibs: [],
+      },
+      SEGMENTS,
+      BASE,
+    );
+    expect(fixups.issues).toMatchObject([
+      {
+        code: "rebase_stream_decode_failed",
+        message: expect.stringContaining("file offset 0x3"),
+        failure: {
+          kind: "truncated",
+          format: "macho",
+          field: "rebase opcode operand",
+          offset: 3,
+          extent: { availableBytes: 1, requiredBytes: 2 },
+        },
+      },
+    ]);
+    expect(fixups.unreadRebaseBytes).toBe(3);
   });
 
   const addressStream = (operand: readonly number[]) =>
@@ -1958,7 +2003,7 @@ describe("legacy bind operand decoding", () => {
       0x80,
       ...operand, // ADD_ADDR_ULEB
       0x90,
-      0x00, // DO_BIND, DONE
+      0x00,
     ]);
 
   it.each([
@@ -1989,7 +2034,7 @@ describe("legacy bind operand decoding", () => {
     const fixups = parseBinds(addressStream(operand));
     expect(fixups).toMatchObject({ examined: 1, decoded: 0 });
     expect(fixups.failures).toEqual([
-      "bind bind opcodes: Oversized bind opcode operand",
+      "bind opcodes: Oversized bind opcode operand",
     ]);
     expect(fixups.decode(BASE + 0x4008n, 0n).kind).not.toBe("bind");
   });

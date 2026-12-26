@@ -1,6 +1,5 @@
 import { isPaddedBase64 } from "./stringPatterns.js";
 
-/** Validate padded syntax without imposing canonical zero pad bits. */
 export const paddedBase64ByteLength = (value: string): number | undefined => {
   if (!isPaddedBase64(value)) return undefined;
   return Buffer.byteLength(value, "base64");

@@ -17,13 +17,11 @@ import type {
   RecordProcessCaptureEvent,
 } from "../../domain/process/processCapture.js";
 import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
-/** Mutable observation-order ledger whose writer is shared by capture producers. */
 export interface ProcessCaptureJournal {
   readonly entries: readonly ProcessCaptureEventJournalEntry[];
   readonly recordEvent: RecordProcessCaptureEvent;
 }
 
-/** Create one monotonic event journal for a process capture. */
 export const createProcessCaptureJournal = (): ProcessCaptureJournal => {
   const entries: ProcessCaptureEventJournalEntry[] = [];
   const recordEvent: RecordProcessCaptureEvent = (
@@ -49,7 +47,6 @@ interface ScenarioInteractionOptions {
   readonly recordEvent: RecordProcessCaptureEvent;
 }
 
-/** Schedule scenario interactions and record each observed dispatch atomically. */
 export const scheduleScenarioInteractions = (
   options: ScenarioInteractionOptions,
 ): void => {
@@ -80,7 +77,6 @@ export const scheduleScenarioInteractions = (
             );
           } else terminal.kill(event.signal);
         } catch (cause: unknown) {
-          // Terminal dispatch failures are recorded as failed outcomes.
           void cause;
           outcome = "failed";
         }

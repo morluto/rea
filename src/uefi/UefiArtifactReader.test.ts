@@ -23,7 +23,6 @@ import { UefiArtifactReader } from "./UefiArtifactReader.js";
 
 const DRIVER_GUID = "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2";
 
-/** Erased lead-in, one block-aligned volume, one payload FFS file. */
 const buildReaderImage = (): Buffer => {
   const payloadFile = buildFfsFile({
     guid: DRIVER_GUID,
@@ -110,6 +109,71 @@ describe("UefiArtifactReader", () => {
     expect(await buffer(await reader.open(file))).toEqual(
       image.subarray(0x1048, 0x1048 + 24 + 12),
     );
+  });
+
+  it("reports unknown coverage for non-erased bytes outside every firmware volume", async () => {
+    const file = buildFfsFile({
+      guid: DRIVER_GUID,
+      typeCode: 0x07,
+      payload: Buffer.from("driver bytes", "ascii"),
+    });
+    const volume = buildFv({ files: [file] }).buffer;
+    const leadIn = Buffer.alloc(0x1000, 0xff);
+    Buffer.from("SECRET-LEADIN-REGION", "ascii").copy(leadIn, 0x100);
+    const between = Buffer.alloc(0x1000, 0xff);
+    Buffer.from("SECRET-BETWEEN-REGION", "ascii").copy(between, 0x80);
+    const image = Buffer.concat([
+      leadIn,
+      volume,
+      between,
+      volume,
+      Buffer.from("SECRET-TRAILING-REGION", "ascii"),
+    ]);
+    const { entries, omissions, coverage } = await inventory(image);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "firmware-volume-0x1000",
+      `firmware-volume-0x1000/ffs-file-${DRIVER_GUID}.bin`,
+      "firmware-volume-0x3000",
+      `firmware-volume-0x3000/ffs-file-${DRIVER_GUID}.bin`,
+    ]);
+    expect(omissions).toEqual([
+      "unknown-region-0x0",
+      "unknown-region-0x2000",
+      "unknown-region-0x4000",
+    ]);
+    expect(coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        expect.stringMatching(
+          /outside every located firmware volume at 0x0: 4096 bytes/u,
+        ),
+        expect.stringMatching(
+          /outside every located firmware volume at 0x2000: 4096 bytes/u,
+        ),
+        expect.stringMatching(
+          /outside every located firmware volume at 0x4000: 22 bytes/u,
+        ),
+      ],
+    });
+  });
+
+  it("keeps complete coverage for erased bytes between and after volumes", async () => {
+    const file = buildFfsFile({
+      guid: DRIVER_GUID,
+      typeCode: 0x07,
+      payload: Buffer.from("driver bytes", "ascii"),
+    });
+    const volume = buildFv({ files: [file] }).buffer;
+    const image = Buffer.concat([
+      volume,
+      Buffer.alloc(0x1000, 0x00),
+      volume,
+      Buffer.alloc(0x800, 0xff),
+    ]);
+    const { entries, omissions, coverage } = await inventory(image);
+    expect(entries).toHaveLength(4);
+    expect(omissions).toEqual([]);
+    expect(coverage).toEqual({ status: "complete", limitations: [] });
   });
 
   it("retries an unconfirmed descriptor close while keeping reader admission closed", async () => {
@@ -211,10 +275,15 @@ it("bounds aggregate block-map retention and reports the unvisited volume", asyn
     Buffer.concat(Array.from({ length: 13 }, () => volume)),
   );
   expect(entries).toHaveLength(12);
-  expect(omissions).toEqual(["volume-scan-limit"]);
+  expect(omissions).toEqual(["volume-scan-limit", "unknown-region-0xc0000"]);
   expect(coverage).toEqual({
     status: "unknown",
-    limitations: [expect.stringMatching(/structural record limit/i)],
+    limitations: [
+      expect.stringMatching(/structural record limit/i),
+      expect.stringMatching(
+        /outside every located firmware volume at 0xc0000: 65536 bytes/u,
+      ),
+    ],
   });
 });
 
@@ -238,8 +307,6 @@ it("reports an unreadable extended FFS header after a valid file", async () => {
     typeCode: 0x07,
     payload: Buffer.alloc(3976),
   });
-  // The aligned file ends at 0xfe8. This following LARGE_FILE header has
-  // a complete compact prefix and no room for its eight-byte ExtendedSize.
   const tail = Buffer.alloc(24, 0);
   tail[19] = 0x01;
   const image = buildFv({ files: [file, tail] }).buffer;
@@ -430,7 +497,6 @@ it("charges unusable FFS headers against the same inventory budget as FV block m
   const invalid = Buffer.alloc(32, 0xff);
   invalid[19] = 1;
   invalid[23] = 0x1f;
-  // Leave five records after charging the volume candidates and their maps.
   const lastVolume = buildFv({
     blockMapEntries:
       UEFI_FIRMWARE_LIMITS.scanRecords -
@@ -459,7 +525,6 @@ it("charges unusable FFS headers against the same inventory budget as FV block m
 
 it("retains an aligned volume with a corrupted header checksum and surfaces fv-checksum-mismatch", async () => {
   const image = buildReaderImage();
-  // Corrupt the revision byte inside the volume header at 0x1000 so checksumValid is false.
   image[0x1000 + 55] = 3;
   const { entries, coverage } = await inventory(image);
   expect(entries.map((entry) => [entry.path, entry.kind])).toEqual([

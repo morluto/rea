@@ -28,10 +28,8 @@ const contextSchema = z.object({
   taskHashes: z.record(z.string(), taskHash),
 });
 
-/** Parse the producing check graph's receipt; incomplete provenance is unknown. */
 export const parseStaticTaskContext = (value) => contextSchema.parse(value);
 
-/** Retain only named task hashes and tool/source identity, never the environment. */
 export async function recordStaticTaskContext({
   root = process.cwd(),
   npmCli = process.env.npm_execpath,

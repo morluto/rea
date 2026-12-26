@@ -41,7 +41,6 @@ const exportedValues = (tree: ReturnType<typeof syntax>) => {
   return names;
 };
 
-/** Derive metadata symbols from their source owners. */
 const metadataSymbols = async () => {
   const pending = [resolve(root, "src/composition/capabilityDeclarations.ts")];
   const seen = new Set<string>();
@@ -68,7 +67,6 @@ const literal = (node: t.Node | null | undefined): string | undefined =>
       ? (node.quasis[0]?.value.cooked ?? undefined)
       : undefined;
 
-/** Interpret only the literal/fileURL/join patterns used by packaged verifiers. */
 const compiledReference = (
   node: t.Node | null | undefined,
 ): string | undefined => {
@@ -97,7 +95,6 @@ interface MetadataLink {
   readonly line: number;
 }
 
-/** Static linking only: no verifier main or provider implementation is executed. */
 const metadataLinks = (source: string, names: ReadonlySet<string>) => {
   const tree = syntax(source);
   const links: MetadataLink[] = [];

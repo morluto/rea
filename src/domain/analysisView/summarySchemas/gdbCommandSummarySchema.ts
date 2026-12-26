@@ -5,7 +5,6 @@ import {
   gdbCommandSummarySchema,
 } from "../commandObservationView.js";
 
-/** Opt-in command delivery keeps output once and retains the complete parent. */
 export const gdbCommandSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   ...commandSummaryContext,

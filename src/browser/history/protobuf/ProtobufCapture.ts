@@ -47,7 +47,6 @@ const object = (
 ): Readonly<Record<string, JsonValue>> | undefined =>
   isRecord(value) ? value : undefined;
 
-/** Exclude the original encoded representation as well as its decoding sidecar. */
 const excludeBody = (
   record: WebNetworkCaptureRecord,
   pointer: string,
@@ -111,7 +110,6 @@ const mediaType =
 const mimeParameter =
   /([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*")/y;
 
-/** Strict admission keeps malformed/duplicate parameters visible instead of repairing them. */
 const protobufMediaType = (
   value: string | undefined,
 ): ProtobufMimeAdmission => {
@@ -184,7 +182,6 @@ const protobufMediaType = (
 const declaredFraming = (profile: ProtobufMimeAdmission) =>
   profile.ok ? profile.value.framing : profile.error.declaredFraming;
 
-/** Format-aware owner of body metadata; callers never reinterpret producer JSON. */
 const bodyMetadata = (
   record: WebNetworkCaptureRecord,
   pointer: string,
@@ -256,7 +253,6 @@ const bodyMetadata = (
               : protobufMediaType(undefined);
           continue;
         }
-        // Other repeated declarations agree only when known and equal.
         headers.set(
           key,
           !headers.has(key)
@@ -270,22 +266,17 @@ const bodyMetadata = (
       } else headerNamesKnown = false;
     }
   }
-  // A visible declaration selects framing. Absence is established only when every header
-  // name is known; excluded or conflicting values leave framing applicability unknown.
   const header = headers.get("content-type");
   if (format === "har") {
     if (
       pointer !== `/${side}/${side === "request" ? "postData" : "content"}/text`
     )
       return undefined;
-    // HAR requires a string mimeType; any other value is an excluded declaration.
     const mimeType = object(
       message[side === "request" ? "postData" : "content"],
     )?.mimeType;
     const contentType = typeof mimeType === "string" ? mimeType : undefined;
     const profile = protobufMediaType(contentType);
-    // HAR MIME owns interpretation; all reported transport declarations can
-    // identify credential fields in the selected source bytes.
     const framing = declaredFraming(profile);
     if (framing !== undefined) declaredFramings.add(framing);
     return {
@@ -315,7 +306,6 @@ const bodyMetadata = (
       headerNamesKnown &&
       ["content-encoding", "transfer-encoding"].every(
         (name) =>
-          // HTTP OWS is SP/HTAB; require the entire identity token, including EOF.
           !headers.has(name) ||
           /^[ \t]*identity[ \t]*(?![\s\S])/i.test(headers.get(name) ?? ""),
       ),
@@ -429,7 +419,6 @@ export const prepareCaptureProtobuf = async (
         input.format,
         binaryByPointer,
       );
-      // Framing overrides interpret bodies; header and extension bytes remain their own facts.
       if (metadata === undefined) continue;
       if (field.state !== "retained") {
         incomplete ||= interpret;
@@ -452,8 +441,6 @@ export const prepareCaptureProtobuf = async (
           "Selected body's MIME metadata is excluded, conflicting or unavailable, so automatic protobuf framing applicability is unknown; its retained bytes were not interpreted. Select explicit framing to decode them.",
         );
       }
-      // A body filter scopes wire analysis. Every body that remains in the
-      // retained records still needs its source-declared transport checks.
       const framing = interpret
         ? (explicitFraming ??
           (metadata.contentTypeKnown ? automatic : undefined))
@@ -491,7 +478,6 @@ export const prepareCaptureProtobuf = async (
         incomplete ||= interpret;
         continue;
       }
-      // Analysis eligibility never bypasses the independent source exclusions.
       if (!metadata.httpCodingKnown && !credentialsChecked)
         throw new AnalysisCapabilityUnavailableError(
           input.format,
@@ -524,7 +510,6 @@ export const prepareCaptureProtobuf = async (
   return { records, incomplete };
 };
 
-/** Interpret the sanitized source once, inside the capture adapter's owned operation. */
 export const decodeCaptureProtobuf = async (
   capture: WebNetworkCapture,
   input: InspectWebNetworkCaptureInput,
@@ -585,7 +570,6 @@ export const decodeCaptureProtobuf = async (
         cause,
       );
       const snapshot = completedStableArtifactObservation(cause, path);
-      // The caller retains the sanitized capture as its partial observation.
       if (snapshot !== undefined)
         failure.retainDiagnostics({ descriptor_set_snapshot: snapshot });
       throw failure;

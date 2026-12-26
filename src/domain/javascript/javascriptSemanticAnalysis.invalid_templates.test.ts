@@ -23,13 +23,11 @@ const calls = (value: string) =>
   ].join("\n");
 
 it("keeps recovered templates without a cooked value dynamic", () => {
-  // `\\unicode` is an invalid escape: Babel recovers it with `cooked: null`.
   expect(effects(calls, "`\\unicode`")).toEqual({
     commands: [null],
     endpoints: [null],
     events: [null],
   });
-  // Valid templates keep their cooked value, including escapes.
   expect(effects(calls, "`ready\\n`")).toEqual({
     commands: ["ready\n"],
     endpoints: ["ready\n"],

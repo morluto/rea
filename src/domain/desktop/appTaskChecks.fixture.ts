@@ -2,7 +2,6 @@ import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { TaskFileView } from "./appTaskChecks.js";
 
-/** Views of every format data/get serves, including the ones a check cannot read. */
 export const CHECK_VIEWS: Readonly<Record<string, TaskFileView>> = {
   "Documents/todo.txt": {
     format: "text",
@@ -423,7 +422,6 @@ export const CHECK_VIEWS: Readonly<Record<string, TaskFileView>> = {
   },
 };
 
-/** An Osmo contact: fields as child elements, no attributes. */
 function contact(first: string, last: string): JsonValue {
   return element("contact", {}, [
     element("first_name", {}, [first]),
@@ -431,7 +429,6 @@ function contact(first: string, last: string): JsonValue {
   ]);
 }
 
-/** An element of REA's XML view. */
 function element(
   name: string,
   attributes: Record<string, string>,
@@ -458,7 +455,6 @@ const plate = "Documents/plate.FCStd";
 const objects = "/entries/[name=Document.xml]/view/root/children";
 const radius = `${objects}/[name=Object][@name=Hole]/children/[name=Property][@name=Radius]/children/[name=Float]/attributes/value`;
 
-/** Selectors over arrays a view may hold only part of stay undecided; positions stay decided on what it holds. */
 const PARTIAL_SELECTOR_CASES: readonly (readonly [
   DesktopTaskCheckInput,
   boolean,
@@ -505,7 +501,6 @@ const PARTIAL_SELECTOR_CASES: readonly (readonly [
   ],
 ];
 
-/** Selectors: one member matched, none, several, or a malformed one, through a zip view. */
 const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [
     valueCheck(
@@ -653,7 +648,6 @@ const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   ...PARTIAL_SELECTOR_CASES,
 ];
 
-/** Numbers within a tolerance, numeral strings read as numbers, anything else refused. */
 const TOLERANCE_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
   [
     [
@@ -726,7 +720,6 @@ const TOLERANCE_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
       },
       false,
     ],
-    // A cell's text by two attributes together, in either order, as drafts name cells.
     [
       {
         kind: "value_equals",
@@ -757,7 +750,6 @@ const TOLERANCE_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
       },
       false,
     ],
-    // The cell element, so a split run and an equivalent decimal are the same number.
     [
       {
         kind: "value_equals",
@@ -798,7 +790,6 @@ const TOLERANCE_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
       },
       false,
     ],
-    // A cut view dropped the text between 437. and 8. The joined numeral is not the file's number.
     [
       {
         kind: "value_equals",
@@ -809,7 +800,6 @@ const TOLERANCE_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
       },
       false,
     ],
-    // A JSON object shaped like an element is not a cell's text.
     [
       {
         kind: "value_equals",
@@ -825,11 +815,6 @@ const TOLERANCE_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
 const meeting = "Documents/meeting.xml";
 const paragraph = (id: string) => `/root/children/[name=p][@id=${id}]`;
 
-/**
- * Strings of an XML view that are no text of the document: a tag name, the
- * DOCTYPE's fields. Each holds the value checked, and each fails; an
- * attribute's value in an archive entry is text and passes.
- */
 const METADATA_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [valueCheck("text_equals", meeting, "/root/name", "doc"), false],
   [
@@ -861,7 +846,6 @@ const METADATA_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   ],
 ];
 
-/** An element's whole text, its runs and descendants included, compared or searched, exactly or with whitespace collapsed. */
 const TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [
     valueCheck(
@@ -994,7 +978,6 @@ const TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   ],
 ];
 
-/** Failures a cut view may have caused, which both evaluators fail alike and REA marks undecided. */
 const CUT_VIEW_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [{ kind: "lines_present", file: "Documents/long.txt", lines: ["z"] }, false],
   [{ kind: "row_present", file: db, table: "big", where: { id: 9 } }, false],
@@ -1027,7 +1010,6 @@ const CUT_VIEW_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
 
 const budget = "Documents/Budget.gnumeric";
 
-/** A gzip file's document checked as the document, and one past the limits or damaged read by no check. */
 const GZIP_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [
     {
@@ -1070,7 +1052,6 @@ const headline =
 const body =
   "/root/children/[name=DOCUMENT]/children/[name=PAGEOBJECT][@ANNAME=Body]";
 
-/** Text joined from one attribute's values on an element and its descendants, its text nodes left out. */
 const ATTRIBUTE_TEXT_CASES: readonly (readonly [
   DesktopTaskCheckInput,
   boolean,
@@ -1172,7 +1153,6 @@ const ATTRIBUTE_TEXT_CASES: readonly (readonly [
 const contacts = ".local/share/osmo/contacts_records.xml";
 const ledger = "Documents/ledger.json";
 
-/** Members named by a child element's text, its whitespace collapsed, alone or with other conditions. */
 const CHILD_TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
   [
     [
@@ -1315,11 +1295,6 @@ const CHILD_TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
 const books = "Documents/reading-list.trln";
 const glade = "Documents/feedback.glade";
 
-/**
- * Members named by a path inside them of up to three steps: in JSON the string
- * at those keys, compared whole; in XML a descendant element's text, its
- * whitespace collapsed, or with `NAME@ATTR` last its attribute.
- */
 const INSIDE_PATH_CASES: readonly (readonly [
   DesktopTaskCheckInput,
   boolean,
@@ -1650,7 +1625,6 @@ const INSIDE_PATH_CASES: readonly (readonly [
   ],
 ];
 
-/** Counts of an array's members, every one or those a selector matches, decided only on an array the view holds whole. */
 const MEMBER_COUNT_CASES: readonly (readonly [
   DesktopTaskCheckInput,
   boolean,
@@ -1819,7 +1793,6 @@ const MEMBER_COUNT_CASES: readonly (readonly [
   ],
 ];
 
-/** Every kind of check against those views, each with the outcome both evaluators must give. */
 export const CHECK_CASES: readonly (readonly [
   DesktopTaskCheckInput,
   boolean,

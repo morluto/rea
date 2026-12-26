@@ -8,7 +8,6 @@ const literalValue = (node) => {
   return undefined;
 };
 
-/** Static string specifier on one import or re-export node, when it has one. */
 export const importSpecifier = (node) => {
   switch (node.type) {
     case "ImportDeclaration":
@@ -26,7 +25,6 @@ export const importSpecifier = (node) => {
   }
 };
 
-/** Whether TypeScript erases this module edge under verbatimModuleSyntax. */
 const isTypeOnly = (node) => {
   switch (node.type) {
     case "TSImportType":
@@ -48,7 +46,6 @@ const isImportMetaUrl = (node) =>
   node.property.type === "Identifier" &&
   node.property.name === "url";
 
-/** `"<literal>"` or `new URL("<literal>", import.meta.url).href`. */
 const moduleUrlLiteral = (node) => {
   const literal = literalValue(node);
   if (literal !== undefined) return literal;
@@ -69,7 +66,7 @@ const readModuleSpecifiers = (source, includeVerifierSources) => {
   const imports = [];
   const verifierSources = [];
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
-  traverseFast(tree, (node) => {
+  const visit = (node) => {
     const specifier = importSpecifier(node);
     if (specifier !== undefined) {
       imports.push({
@@ -93,14 +90,17 @@ const readModuleSpecifiers = (source, includeVerifierSources) => {
         specifier: sourceSpecifier,
         line: node.loc?.start.line ?? 1,
       });
-  });
+  };
+  for (const statement of tree.program.body) {
+    const { start, end } = statement.declaration ?? statement;
+    if (/import|export|\\u/u.test(source.slice(start, end)))
+      traverseFast(statement, visit);
+  }
   return { imports, verifierSources };
 };
 
-/** Static import and re-export specifiers in source order. */
 export const readImportSpecifiers = (source) =>
   readModuleSpecifiers(source, false).imports;
 
-/** Static imports and literal verifier source loads in separate source-ordered lists. */
 export const readImportClosureSpecifiers = (source) =>
   readModuleSpecifiers(source, true);

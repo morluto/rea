@@ -17,12 +17,10 @@ import {
 } from "../fixtures/webSourceLocation.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
-// The owned launcher selects the Windows native path from HOST_PLATFORM.
 vi.mock("../../src/platform/HostPlatform.js", () => ({
   HOST_PLATFORM: Object.freeze({ platform: "win32", architecture: "x64" }),
 }));
 
-// Bun on Windows is the runtime whose codec launch requests a Job Object limit.
 vi.mock(
   "../../src/process/JavaScriptWorkerMemoryLimit.js",
   async (original) => {
@@ -41,10 +39,14 @@ vi.mock(
   },
 );
 
-/** An admitted artifact that predates the optional Job Object limit control. */
 const earlierArtifact = (
   spawns: string[],
 ): nativeLoader.WindowsNativeAuthority => ({
+  imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+  imageIdentity: {
+    volumeSerial: "0000000000000001",
+    fileId: "00000000000000000000000000000001",
+  },
   inspection: {
     abiVersion: 1,
     nodeApiVersion: 8,
@@ -140,7 +142,6 @@ it("reports a missing Windows native control as an unavailable capability", asyn
         operation: "trace_web_source_location",
       },
     });
-    // The refusal still precedes any native launch and releases the runtime.
     expect(spawns).toEqual([]);
     expect(rootClosed).toBe(true);
     await decoder.close();

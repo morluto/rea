@@ -124,12 +124,12 @@ it("retains an unconfirmed child for shutdown retry after the run deadline", asy
   }
 });
 
-it("returns normal completion without a timeout and preserves child errors", async () => {
+it("preserves launch failure when shutdown runs before the failed spawn closes", async () => {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     stderr: new PassThrough(),
-    pid: 789,
+    pid: 789 as number | undefined,
     exitCode: null as number | null,
     signalCode: null as NodeJS.Signals | null,
     kill: vi.fn(() => true),
@@ -151,17 +151,18 @@ it("returns normal completion without a timeout and preserves child errors", asy
   await processes.shutdown();
 
   const failure = new Error("spawn failed");
+  child.pid = undefined;
   child.exitCode = null;
   const failedRun = processes.run("fixture", []);
   child.emit("error", failure);
-  child.emit("close", null, null);
   await expect(failedRun).rejects.toBe(failure);
   await processes.shutdown();
+  expect(child.kill).not.toHaveBeenCalled();
+  child.emit("close", null, null);
 });
 
 const releaseDescendant = async (peer: Socket | undefined): Promise<void> => {
   if (peer === undefined) {
-    // The child has a finite self-expiry even if it never connects.
     await delay(9_500);
     return;
   }
@@ -280,10 +281,8 @@ it("terminates a stalled real child at its deadline while retaining captured out
 
 it(
   "stops a hung child before its running test's deadline and reports its output",
-  // The test deadline is the behavior under test: the child gets what remains.
   { timeout: 8_000 },
   async () => {
-    // processTest uses this registry, so one registry covers both entry points.
     const processes = createTestProcessRegistry();
     const started = performance.now();
     try {

@@ -7,10 +7,8 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** The descriptor path member as `callerInputs` names it. */
 const DESCRIPTOR_PATH = "protobuf.schema.descriptor_set_path";
 
-/** Expose offline historical capture inspection with the same selection contract as MCP. */
 export const registerWebNetworkCaptureCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -74,7 +72,6 @@ export const registerWebNetworkCaptureCommands = (
       const descriptor = callerInputs[DESCRIPTOR_PATH] as string | undefined;
       return deliverCliAnalysisEvidence({
         run: () => service.inspect(input, { signal }),
-        // Evidence keeps each caller path as the caller spelled it.
         callerInputPath: callerInputs.capture_path as string,
         ...(descriptor === undefined
           ? {}

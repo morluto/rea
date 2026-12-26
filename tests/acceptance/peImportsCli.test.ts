@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { afterAll, expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { peImportsSchema } from "../../src/domain/native/peImports.js";
 import {
@@ -14,12 +14,16 @@ import {
   peWithoutImportTableFixture,
 } from "../fixtures/binaryDiagnostics/peImports.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
+import { advertisedMcpToolSchemas } from "../fixtures/advertisedMcpTool.js";
+import { fileInspectionTest } from "../support/mcp/fileInspection.js";
+import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
 
-// Complete delivery is the harness default for these calls.
 const completeImportsEvidence = toolContract(
   "inspect_pe_imports",
 ).outputSchema.safeExtend({ normalized_result: peImportsSchema });
+
+const runCli = createSharedCliRunner(afterAll);
 
 for (const bits of [32, 64] as const) {
   cliTest(
@@ -36,15 +40,18 @@ for (const bits of [32, 64] as const) {
       expect(result.exitCode, result.stderr).toBe(0);
       const response = await call("inspect_pe_imports", { path });
       expect(response.isError).not.toBe(true);
-      for (const value of [result.json, response.structuredContent]) {
-        const report = completeImportsEvidence.parse(value).normalized_result;
-        expect(report.bits).toBe(bits);
-        expect(report.imports[0]?.functions.map((row) => row.name)).toEqual([
-          "GetProcAddress",
-          "ExitProcess",
-        ]);
-        expect(report.coverage.status).toBe("complete");
-      }
+      expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
+      const report = completeImportsEvidence.parse(
+        response.structuredContent,
+      ).normalized_result;
+      expect(report.bits).toBe(bits);
+      expect(report.format).toBe(bits === 64 ? "pe32-plus" : "pe32");
+      expect(report.imports[0]?.name).toBe("KERNEL32.dll");
+      expect(report.imports[0]?.functions.map((row) => row.name)).toEqual([
+        "GetProcAddress",
+        "ExitProcess",
+      ]);
+      expect(report.coverage.status).toBe("complete");
       expect((await readFile(path)).equals(bytes)).toBe(true);
     },
   );
@@ -100,8 +107,6 @@ cliTest(
       const machine = managed ? 0x8664 ^ 0x7b79 : 0x8664;
       bytes.writeUInt16LE(machine, 132);
       if (managed) {
-        // Declare a file-backed CLR header beyond the fixture's import data.
-        // This synthetic image tests import inspection, not .NET execution.
         const cliRva = 0x1700;
         const cliHeader = peImportFixtureOffset(cliRva);
         const cliDirectory = 152 + 112 + 14 * 8;
@@ -186,13 +191,55 @@ cliTest(
 );
 
 cliTest(
-  "preserves directory declarations and partial rows at RVA and mapping boundaries",
+  "keeps the last complete import descriptor at the RVA ceiling in a fresh process",
   async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-pe-imports-cli-directory-rva-",
+    const root = await createTestTempDirectory("rea-pe-imports-ceiling-");
+    const path = join(root, "last.exe");
+    const rva = 0xffffffec;
+    await writeFile(path, peImportDirectoryAtRva("standard", rva));
+    const result = await cli.run({
+      arguments: ["inspect-pe-imports", path, "--json"],
+      freshProcess: true,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_pe_imports", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
+    const report = completeImportsEvidence.parse(result.json).normalized_result;
+    expect(report.import_directory?.rva).toBe(rva);
+    expect(report.import_directory?.locations).toHaveLength(1);
+    expect(report.imports).toHaveLength(1);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.imphash.md5).toBeNull();
+  },
+);
+fileInspectionTest(
+  "advertises PE imports and matches partial directory evidence at RVA and mapping boundaries",
+  async ({ client }) => {
+    const { toolDefinition: advertised } = await advertisedMcpToolSchemas(
+      client,
+      "inspect_pe_imports",
     );
+    expect(advertised?.annotations).toMatchObject({
+      readOnlyHint: false,
+      idempotentHint: true,
+    });
+    const root = await createTestTempDirectory("rea-pe-imports-mcp-");
+    const app = join(root, "app.exe");
+    await writeFile(app, peImportImage({ bits: 64 }));
+    const response = await client.callTool(
+      { name: "inspect_pe_imports", arguments: { path: app } },
+      { toolDefinition: advertised },
+    );
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = completeImportsEvidence.parse(response.structuredContent);
+    expect(evidence.normalized_result.format).toBe("pe32-plus");
+    expect(evidence.normalized_result.imports[0]?.name).toBe("KERNEL32.dll");
+    expect(
+      evidence.normalized_result.imports[0]?.functions.map((row) => row.name),
+    ).toEqual(["GetProcAddress", "ExitProcess"]);
     for (const [kind, rva, retained, mappingGap] of [
-      ["standard", 0xffffffec, 1, false],
       ["standard", 0xfffffff0, 0, false],
       ["delay", 0xffffffe0, 1, false],
       ["delay", 0xfffffff0, 0, false],
@@ -208,16 +255,17 @@ cliTest(
           ? peImportDirectoryMappingStops(kind, retained)
           : peImportDirectoryAtRva(kind, rva),
       );
-      const invocation = {
-        arguments: ["inspect-pe-imports", path, "--json"],
-      };
-      const result = await cli.run({
-        ...invocation,
-        freshProcess: rva === 0xffffffec,
-      });
+
+      const result = await runCli(["inspect-pe-imports", path, "--json"]);
       expect(result.exitCode, result.stderr).toBe(0);
+      const partial = await client.callTool(
+        { name: "inspect_pe_imports", arguments: { path } },
+        { toolDefinition: advertised },
+      );
+      expect(partial.isError, JSON.stringify(partial.content)).not.toBe(true);
+      expectCliMcpEvidenceParity(result.json, partial.structuredContent, path);
       const report = completeImportsEvidence.parse(
-        result.json,
+        partial.structuredContent,
       ).normalized_result;
       const directory =
         kind === "standard"

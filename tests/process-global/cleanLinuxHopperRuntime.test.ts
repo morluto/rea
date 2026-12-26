@@ -33,11 +33,6 @@ it
       alternateMode ? undefined : "Xvfb",
     );
     if (alternateMode) await prepareRenamedNodeLauncher(launcher, alternate);
-    // A rejection must come from the fixture we are about to launch. An
-    // existing Xvfb would otherwise mask a broken executable-identity check.
-    // The copied launcher has a unique file identity and has not run yet.
-    // The synthetic proc root isolates the positive identity check from
-    // unrelated restricted host processes while retaining display-name checks.
     await assertCleanLinuxHopperRuntime(
       alternateMode ? [launcher] : [],
       procRoot,
@@ -68,8 +63,6 @@ it
       const { stdout } = await parent;
       const { pid } = JSON.parse(stdout) as { pid: number };
       orphanPid = pid;
-      // The runtime check reads only the supplied proc root, so expose the
-      // fixture there in both modes.
       const processEntry = join(procRoot, String(pid));
       await mkdir(processEntry);
       for (const name of ["cmdline", "comm", "exe"])
@@ -112,7 +105,6 @@ it
           procRoot,
         ),
       ).rejects.toThrow("Clean Linux runner retained a Hopper demo process");
-      // Observation must not terminate the fixture, even though it resembles Xvfb.
       const { stdout: alive } = await execFileAsync("ps", [
         "-p",
         String(pid),

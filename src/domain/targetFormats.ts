@@ -3,7 +3,6 @@ import {
   type ZipPackageFormat,
 } from "./zipPackageFormat.js";
 
-/** Canonical classification of resolved binary targets. */
 export const BINARY_TARGET_FORMAT_KINDS = {
   "analysis-database": "database",
   "mach-o": "executable",
@@ -22,6 +21,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "game-boy-rom": "archive",
   "gba-rom": "archive",
   nds: "archive",
+  "anvil-region": "archive",
   "lua-bytecode": "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
@@ -29,6 +29,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "godot-pck": "archive",
   unityfs: "archive",
   wxapkg: "archive",
+  jimage: "archive",
   axml: "archive",
   arsc: "archive",
   tar: "archive",
@@ -52,9 +53,13 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "android-sparse-image": "archive",
   "android-super-image": "archive",
   "ubi-image": "archive",
+  romfs: "archive",
+  ext4: "archive",
+  erofs: "archive",
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",
+  "apple-pef": "archive",
   "mql-program": "archive",
   dmg: "archive",
   pkg: "archive",
@@ -63,9 +68,11 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "esp-image": "archive",
   uf2: "archive",
   dfuse: "archive",
+  "amiga-hunk": "archive",
   bflt: "archive",
   "esp-flash-image": "archive",
   fit: "archive",
+  "windows-prefetch": "archive",
   swf: "archive",
   mcuboot: "archive",
   "esp8266-image": "archive",
@@ -77,14 +84,21 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   javascript: "artifact",
   uefi: "artifact",
   evtx: "artifact",
+  nettrace: "artifact",
+  "windows-minidump": "artifact",
   sqlite: "artifact",
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",
+  "delphi-map": "artifact",
+  "maven-pom": "artifact",
+  "openapi-json": "artifact",
+  "jvm-class": "artifact",
   baml: "artifact",
   devicetree: "artifact",
   "esp-nvs": "artifact",
   deb: "artifact",
   "labview-rsrc": "artifact",
+  "hermes-bytecode": "artifact",
   "source-map": "artifact",
 } as const;
 
@@ -108,12 +122,6 @@ export const targetFormatsOfKind = <Kind extends TargetKind>(
       BINARY_TARGET_FORMAT_KINDS[format] === kind,
   );
 
-/**
- * Formats for which the caller may select the interpretation explicitly. DOL
- * has no magic, so `gamecube-dol` is never auto-detected; an ESP8266 image
- * shares the 0xE9 magic of ESP32-family images, so `esp8266-image` is never
- * auto-detected.
- */
 export const TARGET_FORMAT_HINTS = [
   "dos-com",
   "raw-binary",
@@ -124,17 +132,12 @@ export const TARGET_FORMAT_HINTS = [
 
 export type TargetFormatHint = (typeof TARGET_FORMAT_HINTS)[number];
 
-/**
- * Explicit formats that select an archive reading the bytes cannot
- * establish, so artifact inventory reads the root as the caller named it.
- */
 export const CALLER_SELECTED_ROOT_FORMATS = [
   "esp8266-image",
 ] as const satisfies readonly TargetFormatHint[];
 export type CallerSelectedRootFormat =
   (typeof CALLER_SELECTED_ROOT_FORMATS)[number];
 
-/** The caller-selected root format a target format names, if any. */
 export const callerSelectedRootFormat = (
   format: string,
 ): CallerSelectedRootFormat | undefined =>

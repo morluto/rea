@@ -3,8 +3,6 @@ import {
   uint32LE,
 } from "../../../src/native/BinaryInteger.fixture.js";
 
-// Released llama.cpp b1500 GGML_QKK_64 blocks and default/b3001 blocks.
-// These are source-derived payload sizes, not output from historical binaries.
 export const ggufKLayouts = [
   { id: 10, name: "Q2_K", bytes64: 24, bytes256: 84 },
   { id: 11, name: "Q3_K", bytes64: 28, bytes256: 110 },
@@ -14,10 +12,6 @@ export const ggufKLayouts = [
   { id: 15, name: "Q8_K", bytes64: 76, bytes256: 292 },
 ] as const;
 
-// Integer IDs shifted as IQ types were added, before upstream PR 6050 pinned
-// integers at 24–26. Oldest colliding integer width and modern bytes/256 values
-// are independent goldens from b1500/b1803/b1871/b2100/b2172/b2221/b2253/b2275
-// and b3001. An authored body does not establish producer provenance.
 export const ggufShiftedTypeLayouts = [
   { id: 16, integerBytes: 1, modernName: "IQ2_XXS", modernBytes256: 66 },
   { id: 17, integerBytes: 2, modernName: "IQ2_XS", modernBytes256: 74 },
@@ -31,7 +25,6 @@ export const ggufShiftedTypeLayouts = [
   { id: 25, integerBytes: 4, modernName: "I16", modernBytes256: 512 },
 ] as const;
 
-/** Source-built declarations with independent expected byte layouts; no model loader. */
 export const ggufFixture = (
   options: {
     bigEndian?: boolean;
@@ -110,9 +103,12 @@ export const ggufFixture = (
     dataOffset,
     ...tensors.map((t) => dataOffset + Number(t.offset) + t.bytes),
   );
-  const bytes = Buffer.alloc(length, 0xa5);
+  const bytes = Buffer.alloc(length);
   header.copy(bytes);
-  bytes.fill(0, header.length, dataOffset);
+  for (const { offset, bytes: extent } of tensors) {
+    const start = dataOffset + Number(offset);
+    bytes.fill(0xa5, start, start + extent);
+  }
   return { bytes, header, dataOffset, u32, u64, text };
 };
 

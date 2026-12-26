@@ -35,7 +35,14 @@ function inlineFacts(tokens) {
       else if (token.type === "image")
         wording.push({
           kind: "image",
-          content: JSON.stringify([token.attrGet("src"), token.content]),
+          content: JSON.stringify([
+            token.attrGet("src"),
+            parser.renderer.renderInlineAsText(
+              token.children ?? [],
+              parser.options,
+              {},
+            ),
+          ]),
         });
       else if (text) wording.push(text);
     }
@@ -54,7 +61,6 @@ export function canonicalGitHubReleaseUrl(href) {
     : undefined;
 }
 
-/** A link names its repository and target regardless of its display text. */
 export function githubReleaseReference(href) {
   const url = canonicalGitHubReleaseUrl(href);
   if (url === undefined) return undefined;
@@ -108,8 +114,6 @@ export function releaseBreakingFooters(body) {
       if (match !== null) {
         footer = { start: index, end: index };
         footers.push(footer);
-        // Read the Markdown value from its first character, including a fence
-        // that starts on the same line as the trailer label.
         lines[index] = match[1];
         literalLines = literalBlockLines(lines, index);
       } else if (otherTrailer.test(line)) {
@@ -133,7 +137,6 @@ function blockFacts(tokens, index) {
     return inlineFacts(tokens[index + 1].children);
   const kind = literalBlockKind(type);
   if (kind !== undefined) {
-    // HTML tokens include the line ending after the block when it is present.
     const wording =
       kind === "html-block" ? content.replace(/\n$/u, "") : content;
     return { parts: [], wording: [{ kind, content: wording }] };
@@ -146,8 +149,6 @@ function releaseVersion({ type, level, tag }, source) {
 }
 
 export function releaseSection(markdown, expectedVersion) {
-  // The parser maps block tokens to line intervals. Use the original lines
-  // to retain source offsets and publish the selected Markdown verbatim.
   const lines = Array.from(
     markdown.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/gu),
     (match) => ({ line: match[1], offset: match.index }),
@@ -244,8 +245,6 @@ function migrationProjection(blocks) {
         });
         link = undefined;
       } else {
-        // Markdown-it replaces source NULs. Reserve one position for each
-        // literal and compare its kind and exact content at that position.
         append("\0");
         literals.set(position - 1, part);
       }
@@ -260,7 +259,6 @@ function linkKey(start, end, href) {
   return JSON.stringify([start, end, href]);
 }
 
-/** Match footer prose and literals, then verify links at their label positions. */
 export function releaseMigrationWording(blocks) {
   const observed = migrationProjection(blocks);
   const observedLinks = new Set(

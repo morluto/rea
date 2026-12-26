@@ -25,7 +25,6 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/** Initial file identity; later debugger commands do not rebind it. */
 export interface DebuggerLaunchFileObservation {
   readonly identity: FileTargetIdentity | UnknownTargetIdentity;
   readonly unobservedReason?: string;
@@ -37,7 +36,6 @@ interface DebuggerStartupFileContext {
   readonly resources: ArtifactResourceScope;
 }
 
-/** Retry the exact failed file owners before admitting another startup. */
 export const retryDebuggerStartupFileCleanup = async ({
   provider,
   operation,
@@ -58,11 +56,6 @@ export const retryDebuggerStartupFileCleanup = async ({
   }
 };
 
-/**
- * Observe the selected file once before loading it. Physical hash failures
- * preserve unknown identity and their reason. Cancellation and outstanding
- * descriptor cleanup fail startup; the caller's scope retains failed closes.
- */
 export const observeDebuggerLaunchFile = async (
   path: string,
   {

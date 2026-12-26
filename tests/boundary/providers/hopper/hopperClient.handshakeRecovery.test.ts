@@ -7,7 +7,7 @@ import { access, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../../src/domain/result.js";
@@ -17,11 +17,11 @@ import type {
   BridgeLauncher,
   BridgeSession,
 } from "../../../../src/hopper/BridgeLauncher.js";
+import * as connection from "../../../../src/hopper/HopperSocketConnection.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { waitFor } from "../../../support/testWait.js";
 import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
 
-// The GUI is a sibling owned by the test, never a descendant owned by REA's helper.
 class ExternalBridgeLauncher implements BridgeLauncher {
   readonly fixture: HopperFixtureLauncher;
   readonly sessions: BridgeSession[] = [];
@@ -92,6 +92,42 @@ const setup = (
   return { client, launcher };
 };
 
+it("detaches a destroyed socket before retrying external document cleanup", async () => {
+  const { client, launcher } = setup();
+  const connect = vi.spyOn(connection, "connectHopperSocketOnce");
+  onTestFinished(() => {
+    connect.mockRestore();
+  });
+  const started = await client.start();
+  if (!started.ok) throw started.error;
+  const connected = await connect.mock.results.at(-1)?.value;
+  if (!connected?.ok) throw new Error("Missing bridge socket");
+  const socket = connected.value;
+  const other = vi.fn();
+  socket.on("data", other);
+  expect(socket.listenerCount("data")).toBeGreaterThan(1);
+
+  const closed = await client.close({
+    progress: {
+      report({ completed }) {
+        if (completed === 0) socket.destroy();
+        return Promise.resolve();
+      },
+    },
+  });
+  if (closed.ok) throw new Error("Expected unconfirmed shutdown");
+  expect(projectAnalysisError(closed.error).code).toBe("cleanup_incomplete");
+  expect(socket.listeners("data")).toEqual([other]);
+
+  const retried = await client.close();
+  if (!retried.ok) throw retried.error;
+  expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
+    "health",
+    "health",
+    "shutdown_document",
+  ]);
+});
+
 it.each(["missing", "not-listening"] as const)(
   "waits for a matching bridge published during close after a %s socket failure",
   async (socketState) => {
@@ -141,8 +177,6 @@ it.each(["missing", "not-listening"] as const)(
         session.socketPath,
       ]);
     const closing = client.close();
-    // Publish after close has encountered an unavailable endpoint, within its
-    // cleanup window rather than before the caller requests cleanup.
     await delay(150);
     await rm(session.socketPath, { force: true });
     await fixture.launch(session);
@@ -195,8 +229,6 @@ it.each(["wrong-run", "wrong-token"] as const)(
 it.each([false, true])(
   "reconnects for authenticated cleanup after a previously valid bridge transport fails (seed refused after start: %s)",
   async (refuseSeed) => {
-    // Cleanup uses the ceilings admitted at start, so a seed the runtime view
-    // refuses once its override is reset cannot block reauthentication.
     let seedRefused = false;
     const { client, launcher } = setup(undefined, undefined, undefined, {
       get maximumBytes(): number {

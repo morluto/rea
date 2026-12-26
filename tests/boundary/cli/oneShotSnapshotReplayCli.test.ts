@@ -49,7 +49,6 @@ describe("one-shot --snapshot replay disclosure", () => {
         const before = await inventoryReads();
         const result = await search("--snapshot", snapshot);
         expect(result.exitCode, result.stderr).toBe(0);
-        // Each call reads the provider's inventory again; nothing replayed.
         expect(await inventoryReads()).toBeGreaterThan(before);
         runs.push(parseEvidence(result.json));
       }
@@ -59,7 +58,6 @@ describe("one-shot --snapshot replay disclosure", () => {
             "Not saved for snapshot replay: kuna declares this result live",
           ),
         );
-      // The snapshot holds no replay entry.
       const saved = JSON.parse(await readFile(snapshot, "utf8")) as {
         entries: unknown[];
       };

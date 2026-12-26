@@ -68,38 +68,34 @@ describe("rankCatalogToolMatches", () => {
         "import_managed_reconstruction",
       ],
     );
-    // Equal nameScore > 0 matches stay alphabetically ordered even when the later name starts with the query verb.
-    expect(
-      rankCatalogToolMatches(
-        [
-          createSearchableCatalogTool(
-            "decompile_all",
-            "Export pseudocode for every procedure.",
-          ),
-          createSearchableCatalogTool(
-            "decompile_jeb_item",
-            "Decompile one type or method.",
-          ),
-        ],
-        ["decompile"],
-        "all",
-        true,
+    const tools = [
+      createSearchableCatalogTool("alpha_pseudo", "Decompile one target."),
+      createSearchableCatalogTool(
+        "decompile_all",
+        "Export pseudocode for every procedure.",
       ),
-    ).toEqual(["decompile_all", "decompile_jeb_item"]);
-    // Name match must still outrank a lead-sentence description match that sorts earlier alphabetically.
-    expect(
-      rankCatalogToolMatches(
-        [
-          createSearchableCatalogTool("alpha_pseudo", "Decompile one target."),
-          createSearchableCatalogTool("zebra_decompile", "Run batch work."),
-        ],
-        ["decompile"],
-        "all",
-        true,
+      createSearchableCatalogTool(
+        "decompile_jeb_item",
+        "Decompile one type or method.",
       ),
-    ).toEqual(["zebra_decompile", "alpha_pseudo"]);
+    ];
+    expect(rankCatalogToolMatches(tools, ["decompile"], "all", true)).toEqual([
+      "decompile_all",
+      "decompile_jeb_item",
+      "alpha_pseudo",
+    ]);
   });
 
+  it("compares names case-insensitively and returns the registered spelling", () => {
+    const tools = [
+      createSearchableCatalogTool("alpha_helper", "Decompile a saved result."),
+      createSearchableCatalogTool("zebraDecompile", undefined),
+    ];
+    expect(rankCatalogToolMatches(tools, ["decompile"], "all")).toEqual([
+      "zebraDecompile",
+      "alpha_helper",
+    ]);
+  });
   it("ranks any-word fallback by matched word count, then name matches, then alphabetical", () => {
     expect(
       rankCatalogToolMatches(
@@ -118,14 +114,33 @@ describe("rankCatalogToolMatches", () => {
 });
 
 describe("suggestAdvertisedTools", () => {
+  it("keeps only exact advertised spellings before splitting a name into words", () => {
+    const tools = [
+      { name: "trace_feature" },
+      { name: "trace_application_feature" },
+      { name: "trace_feature" },
+      { name: "Trace-Feature" },
+    ];
+    expect(suggestAdvertisedTools("  TRACE-FEATURE ", tools)).toEqual([
+      "Trace-Feature",
+      "trace_feature",
+    ]);
+    expect(suggestAdvertisedTools("trace-feature", tools, 1)).toEqual([
+      "Trace-Feature",
+    ]);
+    expect(suggestAdvertisedTools("TRACE_FEATURE", tools)).toEqual([
+      "trace_feature",
+    ]);
+  });
+
   it("splits unknown names on underscores, hyphens, and whitespace without edit-distance guessing", () => {
     expect(suggestAdvertisedTools("open-binary", SAMPLE_CATALOG)).toEqual([
       "open_binary",
     ]);
-    expect(suggestAdvertisedTools("xrefs_name", SAMPLE_CATALOG)).toEqual([
-      "find_xrefs_to_name",
-    ]);
-    // Falls back to any-word matching when no tool matches all words (e.g. "open" matches even when "binry" does not).
+    for (const query of ["xrefs_name", "xrefs-name", "xrefs name"])
+      expect(suggestAdvertisedTools(query, SAMPLE_CATALOG), query).toEqual([
+        "find_xrefs_to_name",
+      ]);
     expect(
       suggestAdvertisedTools("decompile_unknown_suffix", SAMPLE_CATALOG),
     ).toEqual([
@@ -137,10 +152,8 @@ describe("suggestAdvertisedTools", () => {
     expect(suggestAdvertisedTools("open_binry", SAMPLE_CATALOG)).toEqual([
       "open_binary",
     ]);
-    // Single-word typos (even 1 edit away) return no matches because edit distance is not used.
-    expect(suggestAdvertisedTools("decomplie", SAMPLE_CATALOG)).toEqual([]);
-    expect(suggestAdvertisedTools("opne", SAMPLE_CATALOG)).toEqual([]);
-    expect(suggestAdvertisedTools("zzzzzz", SAMPLE_CATALOG)).toEqual([]);
+    for (const typo of ["decomplie", "opne", "zzzzzz"])
+      expect(suggestAdvertisedTools(typo, SAMPLE_CATALOG), typo).toEqual([]);
   });
 
   it("enforces bounds, deduplication, and deterministic slicing", () => {
@@ -148,7 +161,7 @@ describe("suggestAdvertisedTools", () => {
     expect(suggestAdvertisedTools("___---", SAMPLE_CATALOG)).toEqual([]);
     expect(suggestAdvertisedTools("decompile", SAMPLE_CATALOG, 0)).toEqual([]);
     expect(suggestAdvertisedTools("decompile", SAMPLE_CATALOG, -1)).toEqual([]);
-    const oversized = `decompile_${"a".repeat(120)}`; // 130 > 128
+    const oversized = `decompile_${"a".repeat(120)}`;
     expect(suggestAdvertisedTools(oversized, [{ name: oversized }])).toEqual(
       [],
     );

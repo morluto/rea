@@ -221,8 +221,6 @@ function validate(fixture: Fixture, sourceSha = fixture.sourceSha) {
   );
 }
 
-// Run the actual issuer-side entrypoint outside the repository's node_modules tree.
-// This catches an accidental transitive dependency import rather than mocking it away.
 async function preparePublication(fixture: Fixture, published = "false") {
   const scripts = join(fixture.directory, "scripts", "ci");
   await copyScriptsWithImports(
@@ -321,6 +319,18 @@ it.each([
   },
 );
 
+it.each([
+  { version: "1.2.3", tag: "next" },
+  { version: "1.2.3-rc.1", tag: "latest" },
+])("refuses $version on $tag before querying npm", async ({ version, tag }) => {
+  const fixture = await createFixture({ version, tag });
+  await expectFailure(
+    fixture,
+    preparePublication(fixture, "unknown"),
+    "Verified package release tag mismatch",
+  );
+});
+
 it("retains same-run reuse and rejects failed registry lookups", async () => {
   const fixture = await createFixture({ override: { runAttempt: 1 } });
   await expectFailure(
@@ -340,8 +350,6 @@ it("refreshes registry identity when an accepted upload reports a failed command
   expect(await readFile(fixture.output, "utf8")).toBe(
     "tag=latest\npublished=false\n",
   );
-  // A fake npm producer accepts the archive, then fails before reporting success.
-  // The next publisher attempt must discover the committed registry state.
   await expect(
     executeWorkflowFixture(
       process.execPath,

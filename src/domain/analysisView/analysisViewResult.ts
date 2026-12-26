@@ -1,11 +1,10 @@
+import { artifactComparisonPageViewResultSchema } from "./artifactComparisonView.js";
+import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js";
 import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
-import {
-  NATIVE_INVENTORY_OPERATIONS,
-  NATIVE_OBSERVATION_OPERATIONS,
-  type NativeObservationOperation,
-} from "../native/nativeOperations.js";
+import type { NativeObservationOperation } from "../native/nativeOperations.js";
 import { z } from "zod";
-import type { RetainedViewOperationName } from "./retainedViewOperations.js";
+import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
+import { SHARED_VIEW_PARENT_OPERATIONS } from "./retainedViewOperations.js";
 import { retainedSummaryViewResultSchema } from "./retainedSummaryViewResults.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -20,6 +19,7 @@ import { nativeFunctionMatchingContextSchema } from "../native/functionMatching.
 import {
   analysisViewCoverageSchema,
   nullableCollectionViewCoverageSchema,
+  unknownableViewCoverageSchema,
 } from "./analysisViewCoverage.js";
 import {
   artifactSchema,
@@ -48,6 +48,7 @@ import {
   browserScenarioViewItemsSchema,
   browserScenarioViewRequestSchema,
 } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioPageViewResultSchema } from "./nativeUiScenarioView.js";
 import {
   cycloneDxDocumentSchema,
   cycloneDxSourceCoverageSchema,
@@ -243,64 +244,7 @@ import {
 
 const viewResultBase = {
   ...viewResultBaseFields,
-  parent_operation: z.enum([
-    "trace_web_source_location",
-    "inspect_python_pyc",
-    "inspect_deb_package",
-    "inspect_sqlite_database",
-    "inspect_nuget_nupkg",
-    "inspect_vsix_package",
-    "inspect_baml",
-    "inspect_uniffi_library",
-    "recover_protobuf_descriptors",
-    "inventory_managed_features",
-    "inspect_oci_image_layout",
-    "inspect_erlang_beam",
-    "inspect_devicetree",
-    "inspect_esp_nvs",
-    "inspect_firmware_mmio",
-    "inspect_firmware_vector_table",
-    "inspect_labview_artifact",
-    "inspect_byte_entropy",
-    "inspect_native_exports",
-    "inspect_pe_imports",
-    "inspect_pe_resources",
-    "inspect_elf_dependencies",
-    "inspect_binary_layout",
-    "inspect_go_binary",
-    "gdb_console",
-    "frida_session_status",
-    "inspect_with_objdump",
-    "inspect_desktop_application",
-    "analyze_javascript_application",
-    "analyze_web_bundle",
-    "analyze_function",
-    "procedure_pseudo_code",
-    "inspect_artifact",
-    "inventory_artifact",
-    "inspect_wasm_artifact",
-    "inspect_macho",
-    "decode_interface_builder",
-    "inspect_evm_interface",
-    "inspect_managed_artifact",
-    "inspect_managed_members",
-    "inspect_web_network_capture",
-    "inspect_android_package",
-    "inspect_android_class",
-    "inspect_android_method",
-    "inspect_android_jni_bindings",
-    "inspect_pcap_capture",
-    "inspect_dart_aot",
-    "inspect_il2cpp_metadata",
-    "inspect_model_artifact",
-    "inspect_gpu_code_objects",
-    ...NATIVE_INVENTORY_OPERATIONS,
-    ...NATIVE_OBSERVATION_OPERATIONS,
-    "trace_native_values",
-    "match_native_functions",
-    "procedure_references",
-    "inspect_evtx_archive",
-  ] as const satisfies readonly RetainedViewOperationName[]),
+  parent_operation: z.enum(SHARED_VIEW_PARENT_OPERATIONS),
 } as const;
 
 const nativeObservationPageFor = <Operation extends NativeObservationOperation>(
@@ -346,7 +290,6 @@ const nativeContextViewResultSchema = z.discriminatedUnion("facet", [
   }),
 ]);
 
-/** One CycloneDX 1.6 document. This view does not page. */
 export const cycloneDxViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("cyclonedx"),
@@ -356,7 +299,6 @@ export const cycloneDxViewResultSchema = z.strictObject({
   document: cycloneDxDocumentSchema,
 });
 
-/** Typed reference page; full item observations remain available separately. */
 export const javascriptModuleReferencesViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript"),
@@ -366,7 +308,6 @@ export const javascriptModuleReferencesViewResultSchema = z.strictObject({
   source_coverage: javascriptApplicationSourceCoverageSchema,
 });
 
-/** Paged retained observations with exact selected properties and provenance. */
 const javascriptFactsViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript-facts"),
@@ -376,7 +317,6 @@ const javascriptFactsViewResultSchema = z.strictObject({
   source_coverage: javascriptApplicationSourceCoverageSchema,
 });
 
-/** Distinct selected property combinations over retained observations. */
 const javascriptFactGroupsViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript-fact-groups"),
@@ -443,7 +383,6 @@ const batchDecompilePage = {
   artifact: artifactSchema.nullable(),
   parent_operation: z.literal("batch_decompile"),
 };
-// The kind tag keeps dispatch while each collection keeps exactly its own shape.
 export const batchDecompileViewResultSchema = viewPageVariants(
   z.literal("batch-decompile"),
   z.strictObject({
@@ -458,7 +397,6 @@ export const batchDecompileViewResultSchema = viewPageVariants(
   }),
 );
 
-/** Bind the existing nested facet selection to its producer-owned rows. */
 const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
   z.strictObject({
     ...viewResultBase,
@@ -469,8 +407,6 @@ const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
     item: machoViewRows[facet],
   });
 
-// The input tag preserves kind dispatch; the output projection advertises the
-// correlated pages without adding a discriminator to their public wire shape.
 const machoPageViewResultSchema = viewPageVariants(
   z.literal("macho"),
   machoPage("entrypoints"),
@@ -485,8 +421,9 @@ const machoPageViewResultSchema = viewPageVariants(
   machoPage("provenance"),
 );
 
-/** Projected facts for one selected view of retained analysis Evidence. */
 export const analysisViewResultSchema = z.discriminatedUnion("kind", [
+  artifactComparisonPageViewResultSchema,
+  bundleComparisonPageViewResultSchema,
   z.strictObject({
     ...viewResultBase,
     ...nativeViewSourceContext,
@@ -710,6 +647,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     artifact: z.null(),
     parent_operation: z.literal("capture_browser_scenario"),
   }),
+  nativeUiScenarioPageViewResultSchema,
   z.strictObject({
     kind: z.literal("qlog"),
     view: qlogViewRequestSchema,
@@ -794,6 +732,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: evmViewRequestSchema,
     item: evmViewItemSchema,
     ...viewResultBase,
+    coverage: unknownableViewCoverageSchema,
     parent_operation: z.literal("inspect_evm_interface"),
   }),
   z.strictObject({
@@ -846,11 +785,11 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
+  fileStringsPageViewResultSchema,
 ]);
 
 export type AnalysisViewResult = z.output<typeof analysisViewResultSchema>;
 
-/** View payload before the content digest is attached. */
 type WithoutViewDigest<T> = T extends { readonly view_digest: string }
   ? Omit<T, "view_digest">
   : never;

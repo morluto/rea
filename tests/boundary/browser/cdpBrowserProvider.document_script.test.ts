@@ -35,9 +35,7 @@ it("preserves CDP's separate frame fragment in all passive URL projections", asy
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const input = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const inspected = await provider.inspectPage(
@@ -93,9 +91,7 @@ it("gates script source reads and distinguishes empty text from malformed replie
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const input = inspectWebPageInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   });
   const scriptSources = (
@@ -227,14 +223,10 @@ it.each(["same-document", "replacement", "malformed"])(
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().discoverWebMcpTools(
       discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
-    // A root navigation to another loader proves the selected document
-    // changed, even though the final frame tree shows the selected loader.
     if (kind === "replacement") {
       expect(result).toMatchObject({
         ok: false,
@@ -281,9 +273,7 @@ const discoverWebMcpWithChildReplies = async (
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().discoverWebMcpTools(
     discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -503,9 +493,7 @@ describe("CdpBrowserProvider: WebMCP discovery and completeness", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().discoverWebMcpTools(
       discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -594,9 +582,7 @@ describe("CdpBrowserProvider: WebMCP discovery and completeness", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().discoverWebMcpTools(
       discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -647,9 +633,7 @@ it("retains readable replay updates while malformed additions or removals leave 
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const input = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const inspection = await provider.inspectPage(
@@ -787,9 +771,7 @@ it("preserves full WebMCP schemas and compares their content independently of ke
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const input = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const inspection = await provider.inspectPage(
@@ -874,9 +856,7 @@ describe("CdpBrowserProvider: frame scope and screenshots", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().discoverWebMcpTools(
       discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -901,9 +881,7 @@ describe("CdpBrowserProvider: frame scope and screenshots", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().captureScreenshot(
       captureWebScreenshotInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
       }),
     );
 
@@ -928,9 +906,7 @@ describe("CdpBrowserProvider: frame scope and screenshots", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().captureScreenshot(
       captureWebScreenshotInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
       }),
     );
 
@@ -950,9 +926,7 @@ describe("CdpBrowserProvider: complete passive inventories", () => {
     const browser = await startFakeCdpBrowser({ extraCollections: true });
     trackBrowser(browser);
     const request = inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       include_storage_keys: true,
     });
@@ -1035,9 +1009,7 @@ it("keeps same-name registrations distinct across owners at the same URL", async
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().discoverWebMcpTools(
     discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -1118,9 +1090,7 @@ it("retains initial child ancestry uncertainty without excluding valid owners", 
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().discoverWebMcpTools(
     discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );

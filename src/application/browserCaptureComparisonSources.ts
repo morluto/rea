@@ -23,10 +23,8 @@ type Producer =
   | "discover_webmcp_tools"
   | "capture_browser_scenario";
 
-/** A comparison input with every capture inline, and the Evidence it came from. */
 export interface ResolvedBrowserCaptureComparison {
   readonly input: BrowserCaptureComparisonInput;
-  /** Exact IDs of the complete retained records the comparison read. */
   readonly sources: readonly string[];
 }
 
@@ -37,10 +35,6 @@ type RetainedEvidenceReference = z.output<
 const isReference = (value: unknown): value is RetainedEvidenceReference =>
   isRecord(value) && value.kind === "retained-evidence";
 
-/**
- * The retained summary's parent, when `record` is the inspect_analysis_view
- * summary of a `producer` record; otherwise `record` itself.
- */
 const completeRecordId = (
   record: { readonly operation: string; readonly normalized_result: unknown },
   producer: Producer,
@@ -55,7 +49,6 @@ const completeRecordId = (
     : undefined;
 };
 
-/** Whether a raw request names any capture by retained reference. */
 const namesRetainedCapture = (raw: unknown): boolean => {
   if (!isRecord(raw)) return false;
   const side = (value: unknown) =>
@@ -69,14 +62,6 @@ const namesRetainedCapture = (raw: unknown): boolean => {
   );
 };
 
-/**
- * Admit a raw comparison request. Inline captures parse once as the
- * comparison input. A request that names a capture by retained reference
- * parses as a request; each reference is replaced with the complete producer
- * observation it names, and the assembled request parses as the comparison
- * input, so every canonical field is still validated. A reference to a
- * summary reads its retained parent.
- */
 export const admitBrowserCaptureComparison = (
   raw: unknown,
   lookup: EvidenceLookup | undefined,
@@ -98,18 +83,10 @@ export const admitBrowserCaptureComparison = (
   return resolveBrowserCaptureComparison(parsed.value, lookup);
 };
 
-/**
- * Inline captures of a parsed request are the comparison input's own field
- * values: each request field is the input field's schema or a reference.
- */
 const isInlineOnly = (
   request: BrowserCaptureComparisonRequest,
 ): request is BrowserCaptureComparisonInput => !namesRetainedCapture(request);
 
-/**
- * Resolve an already parsed comparison request. Inline captures are reused
- * as parsed; references resolve as in admitBrowserCaptureComparison.
- */
 export const resolveBrowserCaptureComparison = (
   request: BrowserCaptureComparisonRequest,
   lookup: EvidenceLookup | undefined,

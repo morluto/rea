@@ -79,7 +79,6 @@ const unobservedAbsenceReason = (
     : `The ${phase} snapshot did not observe the subtree at ${best.subtree.path} (${best.subtree.reason}); descendant absence remains unknown.`;
 };
 
-/** Classify effects only from observed path absence, metadata, and content hashes. */
 export const classifyFilesystemEffects = (
   before: ProcessFilesystemSnapshot,
   after: ProcessFilesystemSnapshot,

@@ -11,12 +11,14 @@ import {
   ParseFailureError,
   type ParseFailure,
   type ParseFailureKind,
+  truncatedInput,
   unsupportedInput,
 } from "./parseFailure.js";
+import type { TruncatedExtent } from "./targetFailure.js";
 import {
   classifySourceMapSection,
   classifySourceMapSections,
-  sourceMapJsonText,
+  readSourceMapEnvelope,
   isVersion3Map,
 } from "./sourceMapEnvelope.js";
 import type {
@@ -72,7 +74,6 @@ interface PartialStructure {
   ) => void;
 }
 
-/** Aggregate structural work shared by maps in one selected inspection. */
 export interface SourceMapStructureBudget {
   records: number;
 }
@@ -84,29 +85,31 @@ export interface SourceMapStructureOptions {
   readonly check?: () => void;
 }
 
-/** The ParseFailure format of source maps and their indexed sections. */
 export const SOURCE_MAP_FORMAT = "source-map";
 
 const malformedSourceMap = (detail: string) =>
   malformedInput(SOURCE_MAP_FORMAT, detail);
 
-/** The ParseFailure field of embedded mappings that cross a section boundary. */
+const truncatedSourceMapFraming = (extent: TruncatedExtent) =>
+  truncatedInput(
+    SOURCE_MAP_FORMAT,
+    "Source map framing prefix ends before its line terminator.",
+    { offset: 0, field: "header", extent },
+  );
+
 const SECTION_BOUNDARY = "section-boundary";
 
-/** A source-map decoder failure; any other cause is not one. */
 export const isSourceMapFailure = (
   cause: unknown,
 ): cause is ParseFailureError =>
   cause instanceof ParseFailureError &&
   cause.failure.format === SOURCE_MAP_FORMAT;
 
-/** A caller-selectable source-map allowance refused the input. */
 export const isSourceMapLimit = (
   cause: unknown,
 ): cause is ParseFailureError<"limit"> =>
   isSourceMapFailure(cause) && cause.failure.kind === "limit";
 
-/** Embedded mappings overlap the following section; its message is public. */
 export const isSourceMapSectionOverlap = (
   cause: unknown,
 ): cause is ParseFailureError<"malformed"> =>
@@ -117,7 +120,6 @@ export const sourceMapSectionOverlap = (
 ): ParseFailureError<"malformed"> =>
   malformedInput(SOURCE_MAP_FORMAT, detail, { field: SECTION_BOUNDARY });
 
-/** The selected allowance `name` stopped decoding; the detail names its recovery. */
 export const sourceMapLimitFailure = (
   summary: string,
   name: keyof SourceMapLimitSelection,
@@ -127,7 +129,6 @@ export const sourceMapLimitFailure = (
   return decodeLimit(SOURCE_MAP_FORMAT, detail, { name, maximum });
 };
 
-/** Report schema rejection through the one failure type consumers classify. */
 const parseStructure = <Schema extends z.ZodType>(
   schema: Schema,
   value: unknown,
@@ -137,12 +138,10 @@ const parseStructure = <Schema extends z.ZodType>(
   throw malformedSourceMap(parsed.error.message);
 };
 
-/** Raw declaration identity, separate from flattened engine URL identity. */
 export interface SourceMapSourceDeclaration extends LocalSourceMapDeclaration {
   readonly ignored: boolean;
 }
 
-/** Validated leaf with absolute first-line offsets and its enclosing section boundary. */
 export interface SourceMapLeaf {
   readonly map: z.output<typeof leafSchema>;
   readonly codecMap: EncodedSourceMapXInput;
@@ -204,7 +203,6 @@ const consumeRecords = (
   budget.records += count;
 };
 
-/** Keep format failures as partial facts only when the selected reader supports them. */
 const recoverStructure = <Value>(
   read: () => Value,
   path: readonly number[],
@@ -286,7 +284,6 @@ const addSections = ({
     maps.push(classification.kind === "embedded" ? classification.map : null);
   }
 
-  // Validate section syntax and ownership before applying generated-row limits.
   let nextOffset: Offset | null = null;
   for (let index = maps.length - 1; index >= 0; index -= 1) {
     if ((index & 255) === 0) options.check?.();
@@ -410,7 +407,6 @@ const inspectLeaf = (
   return { map, lines };
 };
 
-/** Shared bounded walk. Only position-based consumers require offsets for every leaf. */
 const walkSourceMapStructure = (
   value: RawMap,
   options: SourceMapStructureOptions,
@@ -468,8 +464,6 @@ const walkSourceMapStructure = (
         partial.leaf(node, failure.failure);
         continue;
       }
-      // A valid leaf can exceed the positioned row allowance without losing
-      // its bounded source declarations.
       if (
         node.offset !== null &&
         node.offset.line + admitted.lines > limits.decodedRows
@@ -509,17 +503,16 @@ const appendSourceDeclarations = (
   }
 };
 
-/** Validate structure before allocation, retaining raw declarations and section boundaries. */
 export const inspectSourceMap = (
   text: string,
   options: SourceMapStructureOptions = {},
 ): ReturnType<typeof inspectSourceMapValue> => {
-  const jsonText = sourceMapJsonText(text);
-  const value: unknown = JSON.parse(jsonText);
+  const envelope = readSourceMapEnvelope(text);
+  if (!envelope.ok) throw truncatedSourceMapFraming(envelope.error);
+  const value: unknown = JSON.parse(envelope.value);
   return inspectSourceMapValue(value, options);
 };
 
-/** Return validated leaves when a consumer needs decoded rows after preflight. */
 export const inspectSourceMapValue = (
   value: unknown,
   options: SourceMapStructureOptions = {},
@@ -629,7 +622,6 @@ interface LocalSourceMapFacts {
   readonly invalid_sections: readonly InvalidSourceMapSection[];
 }
 
-/** Read only local source declarations. Missing or invalid generated coordinates stay unresolved. */
 export const inspectLocalSourceMapDeclarations = (
   text: string,
   options: Pick<SourceMapStructureOptions, "limits" | "check"> = {},
@@ -645,9 +637,14 @@ export const inspectLocalSourceMapDeclarations = (
     invalid_sections: invalid,
   });
   options.check?.();
+  const envelope = readSourceMapEnvelope(text);
+  if (!envelope.ok)
+    return unreadable(
+      "Source map framing prefix is truncated before its line terminator.",
+    );
   let value: unknown;
   try {
-    value = JSON.parse(sourceMapJsonText(text));
+    value = JSON.parse(envelope.value);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) throw cause;
     return unreadable("Source map is not valid JSON.");
@@ -692,7 +689,6 @@ export const inspectLocalSourceMapDeclarations = (
   };
 };
 
-/** Recover observed source content without treating incomplete maps as absent. */
 export const inspectSourceMapSourceContent = (
   text: string,
   options: Pick<SourceMapStructureOptions, "limits" | "check"> & {
@@ -706,9 +702,18 @@ export const inspectSourceMapSourceContent = (
       readonly failure: ParseFailureError;
     } => {
   options.check?.();
+  const envelope = readSourceMapEnvelope(text);
+  if (!envelope.ok)
+    return {
+      embedded: false,
+      complete: false,
+      failure: new ParseFailureError<ParseFailureKind>(
+        truncatedSourceMapFraming(envelope.error).failure,
+      ),
+    };
   let value: unknown;
   try {
-    value = JSON.parse(sourceMapJsonText(text));
+    value = JSON.parse(envelope.value);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) throw cause;
     return {

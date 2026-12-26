@@ -24,7 +24,6 @@ import { err, ok } from "../../domain/result.js";
 import {
   binaryResourceCeiling,
   BinaryResourceFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
@@ -47,11 +46,6 @@ const NO_DEBUG_INFO =
 const NO_FILE_BACKED_DEBUG_INFO =
   "This file has no file-backed .debug_info section. That does not establish that a separate debug file is absent.";
 
-/** Portable parser over one bounded, identity-checked regular file. */
-/**
- * Satisfies the application's DwarfUnitsPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class DwarfUnitsProvider {
   readonly identity = DWARF_UNITS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -64,8 +58,6 @@ export class DwarfUnitsProvider {
     input: InspectDwarfUnitsInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    // Kept outside the read so a later decoding failure still reports the
-    // file identity the read established.
     let snapshot:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
@@ -153,10 +145,11 @@ const buildReport = (
           infoFileOffset,
           pageOffset: input.offset,
           pageLimit: input.limit,
-          debugRelocationsUnapplied:
-            located.unappliedDebugRelocations.length > 0,
+          ...(located.relocateDebugField === undefined
+            ? {}
+            : { relocate: located.relocateDebugField }),
         });
-  const coverage = withUnreadCopies(walked.coverage, located.debugInfo);
+  const coverage = withUnreadUnits(walked.coverage, located);
   return {
     artifact: {
       path: input.path,
@@ -189,10 +182,6 @@ const buildReport = (
   };
 };
 
-/**
- * Why this file holds no file-backed .debug_info, or null when it declares
- * one. A declared section whose bytes went undecoded is unknown, never absent.
- */
 const debugInfoAbsence = (availability: DebugInfoAvailability): string | null =>
   availability.state === "no_contents"
     ? NO_FILE_BACKED_DEBUG_INFO
@@ -200,7 +189,6 @@ const debugInfoAbsence = (availability: DebugInfoAvailability): string | null =>
       ? NO_DEBUG_INFO
       : null;
 
-/** Examining a file without .debug_info is complete; an unreadable one is not. */
 const missingInfoCoverage = (
   availability: DebugInfoAvailability,
 ): DwarfUnitsReport["coverage"] =>
@@ -208,17 +196,23 @@ const missingInfoCoverage = (
     ? { status: "partial", reason: availability.reason }
     : { status: "complete", reason: null };
 
-const withUnreadCopies = (
+const withUnreadUnits = (
   coverage: DwarfUnitsReport["coverage"],
-  availability: DebugInfoAvailability,
+  { debugInfo, unreadTypeUnitSections }: LocatedDwarfImage,
 ): DwarfUnitsReport["coverage"] => {
-  if (availability.state !== "read" || availability.unreadCopies === 0)
-    return coverage;
-  const unread = `${String(availability.unreadCopies)} further .debug_info section(s) were not read, so total_units covers the first only.`;
-  return {
-    status: "partial",
-    reason: coverage.reason === null ? unread : `${coverage.reason} ${unread}`,
-  };
+  const unread: string[] = [];
+  if (unreadTypeUnitSections.length > 0)
+    unread.push(
+      `Type units in ${[...new Set(unreadTypeUnitSections)].join(", ")} were not read, so total_units does not count them.`,
+    );
+  if (coverage.reason !== null) unread.push(coverage.reason);
+  if (debugInfo.state === "read" && debugInfo.unreadCopies > 0)
+    unread.push(
+      `${String(debugInfo.unreadCopies)} further .debug_info section(s) were not read, so total_units covers only the copy that was read.`,
+    );
+  return unread.length === 0
+    ? coverage
+    : { status: "partial", reason: unread.join(" ") };
 };
 
 const limitationsFor = (
@@ -245,7 +239,7 @@ const limitationsFor = (
     );
   if (located.unappliedDebugRelocations.length > 0)
     limitations.push(
-      `Relocatable ELF (ET_REL) debug relocations were not applied (${located.unappliedDebugRelocations.join(", ")}). Relocated strings and stmt_list are unresolved, and a unit is decoded only when .debug_abbrev holds one table.`,
+      `Relocatable ELF (ET_REL) debug relocations were not applied (${located.unappliedDebugRelocations.join(", ")}). Fields that depend on them are unresolved, and a unit whose abbreviation offset depends on them is decoded only when .debug_abbrev holds one table.`,
     );
   return limitations;
 };
@@ -267,13 +261,12 @@ const dwarfUnitsFailure = (
         if (failure instanceof ZstandardFrameAllowanceError)
           return projectZstandardFrameAllowance(OPERATION, failure);
         if (failure instanceof DwarfSectionAllowanceFailure)
-          // Sections decompress in turn, so the need is known only so far.
           return parseLimitConstraint(OPERATION, "memory", failure, {
             retryable: false,
             limit: dwarfDecompressedLimit(failure.failure.limit.maximum),
           });
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
+        const structure = nativeStructureConstraint(OPERATION, failure);
+        if (structure !== undefined) return structure;
         if (
           failure instanceof BinaryResourceFailure &&
           failure.failure.limit.name === DWARF_RETAINED_SECTIONS_LIMIT

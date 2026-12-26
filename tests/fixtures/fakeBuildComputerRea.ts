@@ -5,23 +5,6 @@ import { resolvePython3Executable } from "./fakeAgentEnvComputer.js";
 import { readFakeCommandNotes } from "./fakeCommandNotes.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/**
- * A stand-in for REA inside a build computer: `capture-desktop-application`
- * reads its requests from stdin and acknowledges each as REA's capture does,
- * then publishes a prepared capture folder on stop. It prints the failure in
- * the file `FAKE_REA_CAPTURE_FAILURE` names instead of launching, and the one
- * in `FAKE_REA_MARK_FAILURE` at its first checkpoint, exiting 1 either way;
- * `FAKE_REA_APP_EXITS` names the folder it publishes at once, as when the
- * app exits before its window opens. `describe-...` and
- * `export-...` print outputs the real CLI wrote for that folder, and the
- * export copies the bundle it wrote. A capture given exactly the
- * `--state-path` `FAKE_REA_STATE_PATH` publishes `FAKE_REA_SELECTED_CAPTURE`
- * instead, and the draft and export of its folder print the outputs the real
- * CLI wrote for that capture. With `FAKE_REA_UNLISTED_CHANGES` set, it
- * acknowledges checkpoints without their changed files, as a REA before
- * them did. Each call notes its arguments, its working folder and which
- * AGENTENV_ variables and APT_CONFIG it saw.
- */
 const FAKE_REA = String.raw`
 import json
 import os
@@ -154,7 +137,6 @@ else:
     sys.exit(f"unexpected command {command}")
 `;
 
-/** apt-get update as an ordinary user under APT_CONFIG: one Packages list in the folder it names, before failing when FAKE_APT_PARTIAL is set. */
 const FAKE_APT_GET = String.raw`
 import os
 import re
@@ -185,14 +167,12 @@ print("Reading package lists... Done")
 sys.exit(0)
 `;
 
-/** Prepared outputs of the real CLI for the fake REA to print. */
 interface FakeReaOutputs {
   readonly capture: string;
   readonly draft: string;
   readonly export: string;
   readonly bundle: string;
   readonly schema: string;
-  /** Where the real export copied the files it withheld from the seed. */
   readonly withheld?: string;
 }
 
@@ -203,7 +183,6 @@ interface FakeBuildComputerRea {
   notes(name: string): Promise<unknown[]>;
 }
 
-/** A computer home and REA stand-in whose capture, draft and export answer with `outputs`. */
 export const fakeBuildComputerRea = async (
   outputs: FakeReaOutputs,
 ): Promise<FakeBuildComputerRea> => {

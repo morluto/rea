@@ -2,9 +2,8 @@ import { createHash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
-import { expect, it } from "vitest";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { expect, it, vi } from "vitest";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import {
   inspectKernelBuildConfigInputSchema,
@@ -158,6 +157,41 @@ it.each(["disabled", "assigned"])(
   },
 );
 
+it("reads the options that Linux v6.6 conf writes without a value", async () => {
+  const config = [
+    "CONFIG_BCM_CHIP_NUMBER=",
+    "CONFIG_BCM_BASE=",
+    "CONFIG_HZ=250",
+    'CONFIG_LOCALVERSION=""',
+    "CONFIG_EMBEDDED=y",
+    "# CONFIG_MODULE_SIG is not set",
+  ];
+  for (const ending of ["\n", "\r\n"]) {
+    const report = await parse(
+      framed(gzipSync(config.map((line) => `${line}${ending}`).join(""))),
+    );
+    expect(report.config).toMatchObject({
+      status: "present",
+      reason: null,
+      option_count: 6,
+    });
+    expect(
+      report.config.entries.map(({ name, kind, value }) => [name, kind, value]),
+    ).toEqual([
+      ["CONFIG_BCM_CHIP_NUMBER", "empty", ""],
+      ["CONFIG_BCM_BASE", "empty", ""],
+      ["CONFIG_HZ", "number", "250"],
+      ["CONFIG_LOCALVERSION", "string", ""],
+      ["CONFIG_EMBEDDED", "y", "y"],
+      ["CONFIG_MODULE_SIG", "not_set", null],
+    ]);
+    expect(report.coverage).toMatchObject({
+      status: "complete",
+      examined_entries: 6,
+    });
+  }
+});
+
 it("refuses malformed Kconfig values without returning entries", async () => {
   for (const value of [
     '"open',
@@ -167,6 +201,7 @@ it("refuses malformed Kconfig values without returning entries", async () => {
     '"a\rb"',
     "y\u2028",
     "xyz",
+    " ",
   ]) {
     const report = await parse(framed(gzipSync(`CONFIG_X=${value}\n`)));
     expect(report.config, JSON.stringify(value)).toMatchObject({
@@ -230,7 +265,6 @@ it("reads the full little-endian gzip extra field before the config", async () =
   const member = gzipSync(Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1"));
   const header = Buffer.from(member.subarray(0, 10));
   header[3] = 0x04;
-  // XLEN = 260, containing one 256-byte subfield.
   const extra = Buffer.concat([
     Buffer.from([4, 1, 0x52, 0x45, 0, 1]),
     Buffer.alloc(256),
@@ -284,7 +318,6 @@ it("checks the optional gzip header CRC before accepting a member", async () => 
 it("reports a framed member that does not decode as malformed, not absent", async () => {
   const member = gzipSync(Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1"));
   const damaged = Buffer.from(member);
-  // The first DEFLATE byte becomes a reserved block type.
   damaged[10] = 0x07;
   const cutOff = member.subarray(0, member.length - 20);
   for (const body of [damaged, cutOff]) {
@@ -321,6 +354,24 @@ it("reports a truncated IKCFG member as incomplete, not absent", async () => {
   });
   expect(report.coverage.status).toBe("partial");
 });
+
+it.each([1, 8])(
+  "reports an IKCFG member cut %i byte(s) before the end of its gzip trailer as incomplete",
+  async (missing) => {
+    const member = gzipSync(Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1"));
+    const report = await parse(
+      Buffer.concat([
+        Buffer.from("IKCFG_ST"),
+        member.subarray(0, member.length - missing),
+      ]),
+    );
+    expect(report.config).toMatchObject({
+      status: "incomplete",
+      reason: "config_gzip_truncated",
+    });
+    expect(report.coverage.status).toBe("partial");
+  },
+);
 
 it("inflates a bzImage gzip payload and reports payload-relative offsets", async () => {
   const report = await parse(bzImageGzipFixture());
@@ -396,7 +447,6 @@ it("names a whole-file codec stream without inflating it", async () => {
 });
 
 it("fails closed when a config exceeds its entry or inflation budget", async () => {
-  // Recovery reads the typed knob, never the message text.
   for (const [bytes, knob, maximum] of [
     [kernelBuildConfigFixture(), "max_entries", 2],
     [kernelBuildConfigFixture(), "max_config_bytes", 64],
@@ -546,7 +596,6 @@ it("caps total inflated bytes across candidates below each member's own budget",
     status: "incomplete",
     reason: "config_search_exhausted",
   });
-  // Under the cap, the same decoys still yield the later config.
   expect(
     (
       await parse(Buffer.concat([decoy, decoy, embeddedKernelConfig()]), {
@@ -557,13 +606,11 @@ it("caps total inflated bytes across candidates below each member's own budget",
 });
 
 it("charges cut-off decoy members against the total inflate budget", async () => {
-  // Incompressible bytes, so the cut-off stream inflates under the limit.
   const noise = Buffer.concat(
     Array.from({ length: 1875 }, (_, index) =>
       createHash("sha256").update(String(index)).digest(),
     ),
   );
-  // Each decoy's deflate stream is cut off by its own IKCFG_ED.
   const decoy = framed(gzipSync(noise).subarray(0, 30_000));
   const report = await parse(
     Buffer.concat([
@@ -610,12 +657,9 @@ it("finds a banner after overlapping unterminated repeats in one linear scan", a
 });
 
 it("reports the link-time banner after the kbuild placeholder banner", async () => {
-  // Linux 6.1+ keeps init/version.o's weak banner, built before the build
-  // number and timestamp exist, ahead of the banner the kernel prints.
   const head = "Linux version 6.18.0 (u@h) (gcc 13.2.0) #";
   const other = "Linux version 1.0.0 (x@y) (cc) #2";
   const linked = `${head}1 SMP PREEMPT Tue Oct  6 19:13:07 UTC 2026`;
-  // No build number, then a set KBUILD_BUILD_VERSION with no timestamp.
   for (const placeholder of [`${head} SMP PREEMPT `, `${head}1 SMP PREEMPT `]) {
     const bytes = Buffer.from(
       `${placeholder}\n\0${other}\n\0${placeholder}\n\0${linked}\n`,
@@ -627,7 +671,6 @@ it("reports the link-time banner after the kbuild placeholder banner", async () 
       compiler: "gcc 13.2.0",
       location: { offset: bytes.length - linked.length - 1 },
     });
-    // Without a matching link-time banner the placeholder is still reported.
     expect(
       (await parse(Buffer.from(`${placeholder}\n\0${other}\n`))).banner,
     ).toMatchObject({ text: placeholder, location: { offset: 0 } });
@@ -655,8 +698,7 @@ it("honors an abort raised while the parse is running", async () => {
   ]) {
     const controller = new AbortController();
     const reason = new Error(`abort during ${stage}`);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     let readsAfterBoundary = 0;
     let paused = false;
     const pending = parseKernelBuildConfigFromHandle(
@@ -666,8 +708,7 @@ it("honors an abort raised while the parse is running", async () => {
           if (paused) readsAfterBoundary += 1;
           if (selectedRead(offset, length)) {
             paused = true;
-            reached.resolve();
-            await release.promise;
+            await gate.hold();
           }
           return bytes.subarray(offset, offset + length);
         },
@@ -677,9 +718,9 @@ it("honors an abort raised while the parse is running", async () => {
       controller.signal,
     );
     try {
-      await awaitAcknowledgement(reached.promise, pending, stage);
+      await gate.reached(pending, stage);
       controller.abort(reason);
-      release.resolve();
+      gate.release();
       const failure = await pending.catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
       if (!(failure instanceof ArtifactReaderFailure))
@@ -688,61 +729,66 @@ it("honors an abort raised while the parse is running", async () => {
       expect(failure.cause).toBe(reason);
       expect(readsAfterBoundary).toBe(0);
     } finally {
-      release.resolve();
+      gate.release();
       await pending.catch(() => undefined);
     }
   }
 });
 
-it("yields to the event loop while decoding and validating one long value", async () => {
-  const input = inspectKernelBuildConfigInputSchema.parse({
-    path: artifactPath,
-    max_config_bytes: 16 << 20,
-  });
-  const artifact = { path: artifactPath, sha256: "ab".repeat(32), bytes: 0 };
-  const bytes = embeddedKernelConfig(
-    `CONFIG_EXTRA_FIRMWARE="${"a".repeat(8 << 20)}"\n`,
-  );
-  // Each cancellation check records the event-loop turn it ran in. Checks
-  // that all share one turn could never observe a live abort.
-  let turns = 0;
-  let running = true;
-  const tick = (): void => {
-    turns += 1;
-    if (running) setImmediate(tick);
-  };
-  setImmediate(tick);
-  const seen: number[] = [];
-  const signal = {
-    get aborted() {
-      seen.push(turns);
-      return false;
-    },
-    reason: undefined,
-  } as unknown as AbortSignal;
-  try {
-    const report = await parseKernelBuildConfigFromHandle(
-      bufferByteSource(bytes),
-      artifact,
-      input,
-      signal,
-    );
-    expect(report.config).toMatchObject({ status: "present", option_count: 1 });
-  } finally {
-    running = false;
-  }
-  // Turns spent after the inflate returned, while the decoded text is parsed.
-  const parsing = new Set(seen.slice(seen.indexOf(seen[1] ?? -1)));
-  expect(parsing.size).toBeGreaterThanOrEqual(8);
-});
-
+it.each(["one long value", "no markers"] as const)(
+  "yields to the event loop while scanning %s",
+  async (scenario) => {
+    const longValue = scenario === "one long value";
+    const bytes = longValue
+      ? embeddedKernelConfig(`CONFIG_EXTRA_FIRMWARE="${"a".repeat(8 << 20)}"\n`)
+      : Buffer.alloc(8 << 20, 0x49);
+    const input = inspectKernelBuildConfigInputSchema.parse({
+      path: artifactPath,
+      ...(longValue ? { max_config_bytes: 16 << 20 } : {}),
+    });
+    const signal = new AbortController().signal;
+    const seen: number[] = [];
+    let turns = 0;
+    const tick = (): void => {
+      turns += 1;
+      timer = setImmediate(tick);
+    };
+    const checkpoints = vi
+      .spyOn(signal, "aborted", "get")
+      .mockImplementation(() => {
+        seen.push(turns);
+        return false;
+      });
+    let timer = setImmediate(tick);
+    try {
+      const report = await parseKernelBuildConfigFromHandle(
+        bufferByteSource(bytes),
+        { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
+        input,
+        signal,
+      );
+      if (longValue)
+        expect(report.config).toMatchObject({
+          status: "present",
+          option_count: 1,
+        });
+      else {
+        expect(report.config.status).toBe("absent");
+        expect(report.banner.status).toBe("absent");
+      }
+      expect(
+        new Set(seen.slice(longValue ? 1 : 0)).size,
+      ).toBeGreaterThanOrEqual(8);
+    } finally {
+      clearImmediate(timer);
+      checkpoints.mockRestore();
+    }
+  },
+);
 it("does not keep the decoded config alive through a one-entry page", async () => {
   setFlagsFromString("--expose-gc");
   const gc = runInNewContext("gc") as () => void;
-  // Longer than V8's 13-character minimum for a sliced string.
   const KEPT = "a page value long enough to be a slice";
-  // About 0.9 MiB of text, below the size Node hands out as an external
-  // string, so the decoded text is counted in heapUsed.
   const lines = Array.from(
     { length: 3500 },
     (_, index) =>
@@ -765,52 +811,11 @@ it("does not keep the decoded config alive through a one-entry page", async () =
   expect(pages.map((report) => report.config.entries[0]?.value)).toEqual(
     Array.from({ length: 8 }, () => KEPT),
   );
-  // Eight pages that each pinned their decoded text would hold about 7 MiB.
   expect(retained).toBeLessThan(2 << 20);
-});
-
-it("yields to the event loop while marker searches find nothing", async () => {
-  const input = inspectKernelBuildConfigInputSchema.parse({
-    path: artifactPath,
-  });
-  const artifact = { path: artifactPath, sha256: "ab".repeat(32), bytes: 0 };
-  // Every byte starts a possible IKCFG_ST, and no marker or banner exists.
-  const bytes = Buffer.alloc(8 << 20, 0x49);
-  let turns = 0;
-  let running = true;
-  const tick = (): void => {
-    turns += 1;
-    if (running) setImmediate(tick);
-  };
-  setImmediate(tick);
-  const seen = new Set<number>();
-  const signal = {
-    get aborted() {
-      seen.add(turns);
-      return false;
-    },
-    reason: undefined,
-  } as unknown as AbortSignal;
-  try {
-    const report = await parseKernelBuildConfigFromHandle(
-      bufferByteSource(bytes),
-      artifact,
-      input,
-      signal,
-    );
-    expect(report.config.status).toBe("absent");
-    expect(report.banner.status).toBe("absent");
-  } finally {
-    running = false;
-  }
-  // Two 8 MiB searches with no match: checks must span many turns, not one.
-  expect(seen.size).toBeGreaterThanOrEqual(8);
 });
 
 it("finds markers that straddle a search window boundary", async () => {
   for (const shift of [1, 4, 6]) {
-    // The first window ends needle.length - 1 bytes past each MiB, so these
-    // markers start inside one window and end in the next.
     const at = (1 << 20) + shift;
     const config = embeddedKernelConfig();
     const banner = Buffer.from("Linux version 6.1.0 (a@b) (gcc) #1\n");
@@ -842,6 +847,65 @@ it("retains incomplete coverage for a partial config end marker", async () => {
     entries: [],
   });
   expect(report.coverage.status).toBe("partial");
+});
+
+it("reports an IKCFG gzip magic cut to its first byte as incomplete", async () => {
+  const bytes = Buffer.concat([
+    Buffer.from("IKCFG_ST", "latin1"),
+    Buffer.from([0x1f]),
+  ]);
+  const report = await parse(bytes);
+  expect(report.config).toMatchObject({
+    status: "incomplete",
+    reason: "config_gzip_truncated",
+    entries: [],
+  });
+  expect(report.coverage.status).toBe("partial");
+});
+
+it.each([
+  ["no bytes", []],
+  ["a different first byte", [0x2f]],
+  ["a different second byte", [0x1f, 0x00]],
+] as const)(
+  "keeps an IKCFG opening marker followed by %s absent",
+  async (_, suffix) => {
+    const bytes = Buffer.concat([
+      Buffer.from("IKCFG_ST", "latin1"),
+      Buffer.from(suffix),
+    ]);
+    const report = await parse(bytes);
+    expect(report.config).toMatchObject({ status: "absent", reason: null });
+    expect(report.coverage.status).toBe("complete");
+  },
+);
+
+it.each([1, 2, 3])(
+  "reports a bzImage setup header cut after %i HdrS byte(s) as truncated",
+  async (signatureBytes) => {
+    const bytes = Buffer.alloc(0x202 + signatureBytes);
+    Buffer.from("HdrS").copy(bytes, 0x202, 0, signatureBytes);
+    const report = await parse(bytes);
+    expect(report.payload).toMatchObject({
+      container: "bzimage",
+      codec: null,
+      status: "truncated",
+      offset: null,
+      bytes: null,
+    });
+    expect(report.config).toMatchObject({
+      status: "incomplete",
+      reason: "payload_truncated",
+    });
+  },
+);
+
+it("keeps a non-matching setup header signature prefix a plain file", async () => {
+  const bytes = Buffer.alloc(0x205);
+  bytes.write("Hdx", 0x202, "latin1");
+  const report = await parse(bytes);
+  expect(report.payload.container).toBe("file");
+  expect(report.payload.status).toBe("uncompressed");
 });
 
 it("ignores marker bytes inside a gzip member", async () => {

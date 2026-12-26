@@ -366,7 +366,6 @@ describe("exportInstall with repositories the export leaves out", () => {
       signing_key: { ...KEY, sha256: "c".repeat(64) },
       supplies: [...supplies],
     });
-  // The capture could not retain this repository's key, so the export leaves it out.
   const dropped = (supplies: readonly string[]) =>
     repository({
       signing_key: null,
@@ -541,7 +540,6 @@ describe("exportInstall sources", () => {
 describe("repositories whose URI held credentials", () => {
   it("skips a repository whose URI held credentials and refuses an older capture that still holds them, naming neither", () => {
     const marked = repository({ uri_credentials_removed: true });
-    // A capture written before credentials were removed holds them in its URI.
     const older = repository({
       uri: "https://rea-user:hunter2@apt.example.com/typora",
     });
@@ -549,7 +547,6 @@ describe("repositories whose URI held credentials", () => {
       uri: "https://rea-user%3Ahunter2%40apt.example.com/typora",
     });
     const open = repository({ uri: "https://b.example.com/typora" });
-    // An older capture whose policy source matched no sources entry kept it whole.
     const unmatched = repository({
       source: "https://rea-user:hunter2@apt.example.com/typora ./ Packages",
       uri: null,
@@ -839,7 +836,6 @@ describe("exportInstall from a package file", () => {
   });
 
   it("installs the packages that provided a virtual dependency on the capture host, and says so", () => {
-    // Chrome declares libasound2, a virtual package on Ubuntu 24.04 that apt refuses by name.
     const installed = varicad({
       library_packages: ["libasound2t64"],
       package_file: {
@@ -934,7 +930,6 @@ describe("installsFromPackageFile", () => {
     expect(installsFromPackageFile(varicad({ kind: "snap" }), "x64")).toBe(
       false,
     );
-    // The export takes the URL exactly when the package needs it.
     expect(
       exportInstall(varicad(archive), "varicad", "x64", VARICAD_URL).ok,
     ).toBe(false);
@@ -960,7 +955,6 @@ describe("withExtraPackages", () => {
   };
 
   it("installs them beside a package apt offers, leaving out only the package, even one its captured file names as an alternative", () => {
-    // apt may satisfy `openjdk-17-jre | java-runtime` with another Java, so the one the request named stays.
     const installed = varicad({
       sources: [
         "http://archive.ubuntu.com/ubuntu noble/universe amd64 Packages",
@@ -1104,7 +1098,6 @@ describe("exportInstall refusals for a package file", () => {
   });
 
   it("refuses a URL with credentials without repeating them", () => {
-    // Built at run time so no credential-shaped URL sits in the source for scanners to flag.
     const userinfo = ["ada", "hunter2"].join(":");
     const refused = refusedWith(
       varicad(),

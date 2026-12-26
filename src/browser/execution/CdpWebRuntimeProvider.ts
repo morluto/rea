@@ -30,7 +30,6 @@ import {
   eventListenerObjectGroup,
 } from "./CdpEventListeners.js";
 
-/** Native CDP integration with distinct inspection/instrumentation authority and confirmed cleanup. */
 export class CdpWebRuntimeProvider implements WebRuntimePort {
   readonly #owner = new CdpTargetSessionOwner();
 
@@ -38,12 +37,10 @@ export class CdpWebRuntimeProvider implements WebRuntimePort {
     return this.#owner.close();
   }
 
-  /** Identify this adapter independently of the captured browser version. */
   identity() {
     return CDP_BROWSER_PROVIDER_IDENTITY;
   }
 
-  /** Observe one instrumented window while preserving the externally owned page. */
   observeExecution(
     input: ObserveWebExecutionInput,
     options: ExecutionOptions = {},
@@ -63,7 +60,6 @@ export class CdpWebRuntimeProvider implements WebRuntimePort {
       }),
     );
   }
-  /** Inspect one selected node's registered callback locations. */
   inspectEventListeners(
     input: InspectWebEventListenersInput,
     options: ExecutionOptions = {},

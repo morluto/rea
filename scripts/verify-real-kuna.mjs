@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Real Kuna provider lane. Requires a caller-supplied kuna (REA_KUNA_COMMAND)
-// and a host C compiler; REA installs neither. The default run builds a
-// source-owned fixture, with symbols and stripped, and verifies the public MCP
-// workflow: cold single-function pseudocode, the project export, warm reuse
-// from a fresh server, and cleanup. `--targets DIR --functions a,b` adds
-// caller-built binaries (DIR/<flavor>/<name> plus <name>.stripped).
-// `--compare-ghidra` runs the same functions through a bring-your-own Ghidra
-// and reports latency, CPU, memory, output size and simple quality signals.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -65,7 +57,6 @@ assert.ok(
   "Kuna lane prerequisite missing: REA_KUNA_COMMAND must name a caller-supplied kuna by absolute path (bring your own)",
 );
 if (values["compare-ghidra"]) {
-  // The comparison runs on caller-built targets only; the fixture has none.
   assert.ok(
     values.targets !== undefined && values.functions !== undefined,
     "--compare-ghidra compares caller-built targets: pass --targets DIR --functions a,b as well",
@@ -78,10 +69,7 @@ if (values["compare-ghidra"]) {
 const run = createVerifierRun();
 const inspectionResources = new ArtifactResourceScope();
 const resourceScope = inspectionResources.forCloseOwners();
-// nm, ps, cc and strip share one owner, created before the workspace. If
-// allocation fails, the owner is still closed and no root is left behind.
 const commands = await createVerifierCommands();
-// Kuna children cache under the root; a plain root admits them on every host.
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-kuna-lane-",
   private: false,
@@ -96,10 +84,7 @@ const workspaceFixture = await VerifierFixture.open({
 });
 const workspace = workspaceFixture.path;
 const cacheRoot = join(workspace, "cache");
-// A server retains its workspace until both provider and transport cleanup
-// have positively completed, even if later lineage observation is empty.
 const pendingServers = new Set();
-// Unproven native-oracle stops retain their supervisors and this workspace.
 const retainedNative = new Set();
 let kunaVersion;
 
@@ -135,7 +120,6 @@ int main(int argc, char **argv) {
 }
 `;
 
-/** Resolve function entry addresses from a symbol-bearing build. */
 const symbolAddresses = async (binary, names) => {
   const { stdout } = await commands.exec(process.env.REA_NM ?? "nm", [binary]);
   const found = new Map();
@@ -150,7 +134,6 @@ const symbolAddresses = async (binary, names) => {
   return found;
 };
 
-/** Sum the resident memory and CPU time of a process and its descendants. */
 const sampleTree = async (root) => {
   const { stdout } = await commands.exec("ps", [
     "-A",
@@ -186,7 +169,6 @@ const sampleTree = async (root) => {
   };
 };
 
-/** One MCP server with a selected provider, sampled while it runs. */
 const openServer = async (provider, kunaSettings = {}) => {
   const owner = Symbol(provider.id);
   pendingServers.add(owner);
@@ -258,8 +240,6 @@ const openServer = async (provider, kunaSettings = {}) => {
     clearInterval(timer);
     await sample();
     const failures = priorFailure === undefined ? [] : [priorFailure];
-    // Attempt each cleanup independently. Disposing a transport is not proof
-    // that close_binary released retained provider processes or files.
     for (const cleanup of [
       () => call("close_binary"),
       () => client.close(),
@@ -270,8 +250,6 @@ const openServer = async (provider, kunaSettings = {}) => {
       } catch (cause) {
         failures.push(cause);
       }
-    // A prior verification error must survive successful cleanup. Only the
-    // cleanup failures retain this server's files.
     if (failures.length > (priorFailure === undefined ? 0 : 1))
       throw new AggregateError(
         failures,
@@ -324,13 +302,11 @@ const openServer = async (provider, kunaSettings = {}) => {
       else assert.equal(verification.remediation, null);
     }
   } catch (cause) {
-    // A rejected connection/target still owns its transport and workspace.
     await close(cause);
   }
   return { call, callError, close };
 };
 
-/** Verify a forced inventory timeout can be retried without changing jobs. */
 const verifyProjectTimeoutRecovery = async (path, address) => {
   const before = await sha256File(path);
   const settings = {
@@ -378,7 +354,6 @@ const verifyProjectTimeoutRecovery = async (path, address) => {
   return { forced_deadline_ms: 1, retry_deadline_ms: 60000, jobs: 2 };
 };
 
-/** Count structuring and diagnostic markers in provider pseudocode. */
 const quality = (text) => ({
   bytes: text === null ? 0 : Buffer.byteLength(text),
   gotos: text === null ? 0 : (text.match(/\bgoto\b/gu) ?? []).length,
@@ -386,7 +361,6 @@ const quality = (text) => ({
     text === null ? 0 : (text.match(/WARNING|\/\/ warn:/gu) ?? []).length,
 });
 
-/** Verify Kuna on one binary and measure its cold and warm answers. */
 const verifyKuna = async (
   path,
   functions,
@@ -522,9 +496,6 @@ const verifyKuna = async (
       assert.equal(pseudocode.structured.subject.identity.sha256, sha256);
       assert.equal(pseudocode.structured.provider.id, "kuna");
       const source = pseudocode.structured.raw_result?.source?.kind;
-      // A fast export can finish before the first request reaches the
-      // decompile path; both sources are valid answers. The single-function
-      // fallback itself is covered by the provider's boundary tests.
       assert.ok(
         source === "single-function" || source === "project-export",
         `Unexpected pseudocode source ${String(source)}`,
@@ -626,7 +597,6 @@ const verifyKuna = async (
   }
   const staging = await readdir(join(cacheRoot, "staging"));
   assert.deepEqual(staging, [], "Kuna staging survived a completed export");
-  // A fresh server reuses the export immediately.
   const warm = await openServer({ path, id: "kuna" });
   let warmFailure;
   try {
@@ -650,7 +620,6 @@ const verifyKuna = async (
   return answers;
 };
 
-/** Measure Ghidra on the same functions through the same public workflow. */
 const measureGhidra = async (path, functions) => {
   const server = await openServer({ path, id: "ghidra" });
   const answers = [];
@@ -689,7 +658,6 @@ const describeFailure = (cause) => ({
     : {}),
 });
 
-/** Inspect symbol-bearing caller binaries, retaining both selected and unmatched inputs. */
 const targetPairs = async (root, names, selection) => {
   const pairs = [];
   for (const flavor of (await readdir(root)).sort()) {
@@ -719,7 +687,6 @@ const targetPairs = async (root, names, selection) => {
   return pairs;
 };
 
-/** Verify Kuna, and optionally measure Ghidra, on one binary of a pair. */
 const verifyVariant = async ({ flavor, directory, symbols }, variant) => {
   const path = join(directory, variant);
   const entry = { binary: `${flavor}/${variant}` };
@@ -781,7 +748,6 @@ try {
     );
   }
 
-  // Source-owned fixture: always built and verified.
   const fixtureDir = join(workspace, "fixture");
   await mkdir(fixtureDir);
   const source = join(fixtureDir, "fixture.c");
@@ -815,14 +781,12 @@ try {
     fixtureFunctions.get("rea_checksum"),
   );
 
-  // Caller-built matrix.
   for (const pair of callerPairs)
     for (const variant of [pair.file, `${pair.file}.stripped`])
       results.push(await verifyVariant(pair, variant));
 } catch (cause) {
   failures.push(cause);
 }
-// Failure paths need the same process evidence as successful verification.
 for (const retained of [...retainedNative]) {
   try {
     const stopped = await retained.owner?.stop();
@@ -858,11 +822,6 @@ try {
   failures.push(cause);
 }
 let workspaceReleased = false;
-// A verification failure with successful provider, command, and lineage
-// cleanup still releases the root. Only an unconfirmed close retains it.
-// release() closes cleanup registration before it removes the root, so a
-// failed release already keeps the workspace and retain() would throw
-// before this report is written.
 if (cleanupComplete)
   try {
     await workspaceFixture.release();

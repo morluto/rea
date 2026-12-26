@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import type { BigIntStats } from "node:fs";
 import { constants } from "node:fs";
@@ -19,13 +20,9 @@ import { rootFilesystemFailure } from "./ReferenceSourceFailureBuilders.js";
 export const bigLstat = (path: string): Promise<BigIntStats> =>
   lstat(path, { bigint: true });
 
-export const isAborted = (signal?: AbortSignal): boolean =>
-  signal?.aborted === true;
-
 export const noFollowOpenSupported = (): boolean =>
   Number.isSafeInteger(constants.O_NOFOLLOW) && constants.O_NOFOLLOW !== 0;
 
-/** A directory's identity admission: its metadata, or why it was refused. */
 export type DirectoryValidation =
   | { readonly ok: true; readonly stats: BigIntStats }
   | {

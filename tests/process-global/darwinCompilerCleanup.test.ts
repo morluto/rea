@@ -99,7 +99,6 @@ setInterval(() => {}, 1000);
   return { reader, readyPath: join(directory, "ready") };
 };
 
-// Preserve an early operation outcome instead of reporting only a missing file.
 const waitForCompilerReady = async (
   readyPath: string,
   pending: Promise<unknown>,

@@ -45,7 +45,6 @@ describe("resolveAdbBinary", () => {
     await expect(
       resolveAdbBinary({ [ADB_BINARY_ENV]: "tools/adb" }, "linux"),
     ).rejects.toThrow(/must be an absolute path/u);
-    // Rooted on the current drive, so it names a different file per drive.
     await expect(
       resolveAdbBinary({ [ADB_BINARY_ENV]: "\\tools\\adb.exe" }, "win32"),
     ).rejects.toThrow(/must be an absolute path/u);
@@ -67,6 +66,25 @@ describe("parseAdbVersionOutput", () => {
       version: "34.0.5-debian",
       installedPath: "/usr/lib/android-sdk/platform-tools/adb",
     });
+  });
+
+  it("reads Debian package build versions with an epoch or tilde", () => {
+    const banner = (build: string) =>
+      [
+        "Android Debug Bridge version 1.0.39",
+        `Version ${build}`,
+        "Installed as /usr/lib/android-sdk/platform-tools/adb",
+        "",
+      ].join("\n");
+    for (const build of [
+      "1:8.1.0+r23-5",
+      "1:8.1.0+r23-5~18.04",
+      "1:8.1.0+r23-5ubuntu2",
+    ])
+      expect(parseAdbVersionOutput(banner(build))).toEqual({
+        version: build,
+        installedPath: "/usr/lib/android-sdk/platform-tools/adb",
+      });
   });
 
   it("reports null identity fields when the named lines are absent", () => {

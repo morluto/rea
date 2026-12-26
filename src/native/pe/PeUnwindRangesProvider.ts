@@ -27,7 +27,6 @@ import {
 const OPERATION = "inspect_pe_unwind_ranges";
 const PE_HEADER_PREFIX_BYTES = 4096;
 
-/** Portable x64 exception-directory reader over one bounded, identity-checked regular file. */
 export class PeUnwindRangesProvider implements PeUnwindRangesPort {
   readonly identity = PE_UNWIND_RANGES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -44,7 +43,6 @@ export class PeUnwindRangesProvider implements PeUnwindRangesPort {
     let observed:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
-    // A verified report stays with a failure raised by final cleanup.
     let completed: PeUnwindRanges | undefined;
     try {
       return await this.#resources.run(async () => {

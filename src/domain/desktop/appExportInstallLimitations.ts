@@ -24,7 +24,6 @@ const unmappedLibraries = (
   ),
 ];
 
-/** What the export says about a package file the computer downloads and installs. */
 const packageFileLimitations = (
   file: ExportPackageFile,
   installed: DesktopPackage,
@@ -39,7 +38,6 @@ const packageFileLimitations = (
   ...providerLimitations(installed.package_file),
 ];
 
-/** What the export says about dependencies installed as the packages that provided them on the capture host, or why it could not tell which did. */
 const providerLimitations = (
   file: DesktopPackage["package_file"],
 ): readonly string[] => {
@@ -54,20 +52,17 @@ const providerLimitations = (
   return limitations;
 };
 
-/** What the export says about an AppImage or tarball the computer downloads and unpacks. */
 const downloadLimitations = (download: DownloadInstall): readonly string[] => [
   `The computer downloads the ${download.kind === "appimage" ? "AppImage" : "tarball"} from ${download.url} once, when the bundle is put, refuses it unless its SHA-256 is ${download.sha256}, and unpacks it under ${downloadPrefix(download)} with the network off; the bundle does not contain the application and supports only ${download.architecture}.`,
   "The URL must keep serving those bytes, or point at a copy of them the operator may use, and the application's licence is the operator's to check.",
 ];
 
-/** What the export says about how the computer installs and starts the application. */
 export const installLimitations = (
   install: ExportInstall,
   installed: DesktopPackage,
   electron: boolean,
 ): readonly string[] => {
   const unmapped = unmappedLibraries(installed, install.strandedPackages ?? []);
-  // Library packages matter for any package the archive does not install by name.
   const vendor = install.sources.length > 0 || install.packageFile !== null;
   return [
     ...(install.download !== undefined

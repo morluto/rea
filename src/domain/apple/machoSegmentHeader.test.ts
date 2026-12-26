@@ -38,7 +38,6 @@ it.each(formats)(
       view.setUint32(protections + index * 4, value, littleEndian),
     );
     const before = Buffer.from(backing);
-    // A borrowed window may include following command bytes; only fixed fields belong here.
     const parsed = readMachoSegmentHeader(
       backing.subarray(7),
       wide,
@@ -55,8 +54,11 @@ it.each(formats)(
       ).toEqual({
         ok: false,
         error: {
-          kind: "malformed",
-          message: expect.stringContaining("truncated"),
+          kind: "truncated",
+          extent: { availableBytes: length, requiredBytes: headerSize },
+          message: expect.stringContaining(
+            `${String(length)} bytes available, ${String(headerSize)} required`,
+          ),
         },
       });
     expect(backing.equals(before)).toBe(true);
@@ -104,14 +106,11 @@ it("admits a segment's VM sizes, section table and file range", () => {
     ok: false,
     error: { kind: "malformed", code: "file-exceeds-vm" },
   });
-  expect(admit({ ...segment, memorySize: 0n, protection: 1 })).toMatchObject({
-    ok: false,
-    error: { kind: "malformed", code: "file-exceeds-vm" },
-  });
-  expect(admit({ ...segment, memorySize: 0n, protection: 0 })).toMatchObject({
-    ok: true,
-    value: { unmapped: true },
-  });
+  for (const protection of [0, 1])
+    expect(admit({ ...segment, memorySize: 0n, protection })).toMatchObject({
+      ok: true,
+      value: { unmapped: true, zeroFill: null },
+    });
   expect(admit({ ...segment, address: (1n << 64n) - 16n })).toMatchObject({
     ok: false,
     error: { kind: "malformed", code: "vm-overflow" },
@@ -130,7 +129,6 @@ it("admits a segment's VM sizes, section table and file range", () => {
     ok: false,
     error: { kind: "malformed", code: "file-range-overflow" },
   });
-  // A segment with no file bytes owns no file range, wherever fileoff points.
   expect(admit({ ...segment, fileOffset: 1n << 40n, fileSize: 0n }).ok).toBe(
     true,
   );

@@ -15,7 +15,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("reports the cumulative staging-byte limit and only offers supported increases", async () => {
   const root = await createTestTempDirectory("rea-firmware-ceiling-bytes-");
-  // Each file fits either budget. Together they exceed even the ceiling.
   await writeFile(join(root, "first.bin"), "12");
   const sparse = await open(join(root, "second.bin"), "w");
   try {

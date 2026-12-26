@@ -22,7 +22,6 @@ const parseToken = (token: string): ReleaseNumber | undefined => {
   return { major, minor, token };
 };
 
-/** Admission of one observed `--version` banner. */
 export type FirmwareVersionAdmission =
   | { readonly status: "verified"; readonly version: string }
   | {
@@ -33,10 +32,6 @@ export type FirmwareVersionAdmission =
   | { readonly status: "unsupported"; readonly message: string }
   | { readonly status: "unresolved"; readonly message: string };
 
-/**
- * Classify a `--version` banner against the audited release line.
- * Binwalk prints `binwalk <version>`; Unblob prints the version alone.
- */
 export const admitFirmwareVersion = (
   engine: FirmwareEngineName,
   banner: string,

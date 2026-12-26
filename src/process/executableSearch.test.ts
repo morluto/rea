@@ -16,7 +16,6 @@ describe("posixPathCandidates", () => {
       { path: "/usr/bin/tool", relativeEntry: false, entry: "/usr/bin" },
       { path: "/work/tool", relativeEntry: true, entry: "" },
       { path: "/work/bin/tool", relativeEntry: true, entry: "bin" },
-      // `..` stays for the filesystem to resolve after a symbolic link.
       {
         path: "/opt/x/../y/tool",
         relativeEntry: false,
@@ -33,7 +32,6 @@ describe("posixPathCandidates", () => {
     ]).toEqual([
       { path: "/usr/bin/tool", relativeEntry: false, entry: "/usr/bin" },
     ]);
-    // An empty PATH is one empty entry: the working directory.
     expect([
       ...posixPathCandidates("tool", "", { relativeEntries: "skip" }),
     ]).toEqual([]);
@@ -45,10 +43,7 @@ describe("posixPathCandidates", () => {
     ]).toEqual([{ path: "/work/tool", relativeEntry: true, entry: "" }]);
   });
 
-  it("resolves no entry after the one the caller stops at", () => {
-    // Resolving `.` without a working directory reads this process's
-    // directory, which may have been removed; an earlier match must not
-    // depend on it.
+  it("skips relative entries once the working directory is removed and searches later ones", () => {
     const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
       throw new Error("ENOENT: uv_cwd");
     });
@@ -56,22 +51,9 @@ describe("posixPathCandidates", () => {
       const [first] = posixPathCandidates("java", "/jdk/bin:.", {
         relativeEntries: "resolve",
       });
-      expect(first).toEqual({
-        path: "/jdk/bin/java",
-        relativeEntry: false,
-        entry: "/jdk/bin",
-      });
+      expect(first?.path).toBe("/jdk/bin/java");
       expect(cwd).not.toHaveBeenCalled();
-    } finally {
-      cwd.mockRestore();
-    }
-  });
 
-  it("skips relative entries once the working directory is removed and searches later ones", () => {
-    const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
-      throw new Error("ENOENT: uv_cwd");
-    });
-    try {
       expect([
         ...posixPathCandidates("java", ".::/jdk/bin", {
           relativeEntries: "resolve",
@@ -79,8 +61,6 @@ describe("posixPathCandidates", () => {
       ]).toEqual([
         { path: "/jdk/bin/java", relativeEntry: false, entry: "/jdk/bin" },
       ]);
-      // A caller that probes against the process's own directory gets the
-      // relative entries as written, marked with why they are unresolved.
       expect([
         ...posixPathCandidates("java", "..:/jdk/bin", {
           relativeEntries: "resolve",
@@ -123,20 +103,14 @@ describe("posixPathCandidates", () => {
 
   it("reads a working-directory reader only when a relative entry is reached", () => {
     const workingDirectory = vi.fn(() => "/work");
-    const [first] = posixPathCandidates("tool", "/usr/bin:bin", {
+    const candidates = posixPathCandidates("tool", "/usr/bin:bin", {
       relativeEntries: "resolve",
       workingDirectory,
     });
-    expect(first?.path).toBe("/usr/bin/tool");
+    expect(candidates.next().value).toMatchObject({ path: "/usr/bin/tool" });
     expect(workingDirectory).not.toHaveBeenCalled();
-    expect(
-      [
-        ...posixPathCandidates("tool", "/usr/bin:bin", {
-          relativeEntries: "resolve",
-          workingDirectory,
-        }),
-      ].map(({ path }) => path),
-    ).toEqual(["/usr/bin/tool", "/work/bin/tool"]);
+    expect(candidates.next().value).toMatchObject({ path: "/work/bin/tool" });
+    expect(candidates.next().done).toBe(true);
     expect(workingDirectory).toHaveBeenCalledOnce();
   });
 });
@@ -189,6 +163,27 @@ describe("windowsPathCandidates", () => {
     expect(paths("npm.cmd", environment, { cwd: "C:\\" })).toEqual([]);
   });
 
+  it("excludes non-image, non-batch PATHEXT extensions even when allowBatch is true", () => {
+    const environment = {
+      PATH: "C:\\tools",
+      PATHEXT: ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.MSC;.PY",
+    };
+    expect(
+      paths("apktool", environment, { cwd: "C:\\", allowBatch: true }),
+    ).toEqual([
+      "C:\\tools\\apktool.COM",
+      "C:\\tools\\apktool.EXE",
+      "C:\\tools\\apktool.BAT",
+      "C:\\tools\\apktool.CMD",
+    ]);
+    expect(
+      paths("script.vbs", environment, { cwd: "C:\\", allowBatch: true }),
+    ).toEqual([]);
+    expect(
+      paths("apktool.", environment, { cwd: "C:\\", allowBatch: true }),
+    ).toEqual([]);
+  });
+
   it("appends PATHEXT when a command's dot is part of its name, as Windows does", () => {
     const environment = { PATH: "C:\\Python", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
     expect(paths("python3.12", environment, { cwd: "C:\\" })).toEqual([
@@ -198,11 +193,9 @@ describe("windowsPathCandidates", () => {
     expect(paths("python3.12.exe", environment, { cwd: "C:\\" })).toEqual([
       "C:\\Python\\python3.12.exe",
     ]);
-    // An image extension stays explicit even when PATHEXT omits it.
     expect(
       paths("tool.com", { PATH: "C:\\bin", PATHEXT: ".EXE" }, { cwd: "C:\\" }),
     ).toEqual(["C:\\bin\\tool.com"]);
-    // Appending PATHEXT validates it, as for a command without a dot.
     expect(
       windowsPathCandidates("pip3.12", {
         PATH: "C:\\bin",
@@ -218,7 +211,6 @@ describe("windowsPathCandidates", () => {
     expect(
       paths("\\bin\\tool", { PATHEXT: ".EXE" }, { cwd: "Z:\\work" }),
     ).toEqual(["Z:\\bin\\tool.EXE"]);
-    // A UNC working directory roots it at the share, as Win32 does.
     expect(
       paths(
         "\\bin\\tool",

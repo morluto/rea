@@ -78,7 +78,6 @@ cliTest(
     expect(evidence.normalized_result.debuglink.filename?.trust).toBe(
       "observed-untrusted",
     );
-    // Spelled out from the selected image directory, not by the derivation.
     const directory = dirname(imagePath);
     const globalDirectory =
       process.platform === "win32"
@@ -182,13 +181,10 @@ cliTest(
     const sectionOffset = programOffset + program.length;
     const mixed = Buffer.concat([compressed, program, section]);
 
-    // Point the existing PT_NOTE at the readable program range rather than
-    // its initial alias of the compressed section, which is still section 1.
     mixed.writeBigUInt64LE(BigInt(programOffset), 64 + 8);
     mixed.writeBigUInt64LE(BigInt(program.length), 64 + 32);
     mixed.writeBigUInt64LE(BigInt(program.length), 64 + 40);
     mixed.writeBigUInt64LE(4n, 64 + 48);
-    // Add a readable section after the compressed section in directory order.
     const row = Number(mixed.readBigUInt64LE(40)) + 3 * 64;
     mixed.writeUInt32LE(1, row);
     mixed.writeUInt32LE(7, row + 4);
@@ -199,8 +195,6 @@ cliTest(
     const compressedRow = row - 2 * 64;
     const compressedOffset = withAlias.readBigUInt64LE(compressedRow + 24);
     const compressedBytes = withAlias.readBigUInt64LE(compressedRow + 32);
-    // The relocated section directory leaves this program header slot free.
-    // Its range starts inside compressed storage, so it provides no note.
     const aliasHeader = 64 + 56;
     withAlias.writeUInt16LE(2, 56);
     withAlias.fill(0, aliasHeader, aliasHeader + 56);
@@ -265,5 +259,90 @@ cliTest(
         },
       });
     }
+  },
+);
+
+cliTest(
+  "refuses an oversized debug candidate with --max-candidate-bytes recovery and recovers on retry",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-elf-debug-link-cli-candidate-budget-",
+    );
+    const candidate = elfDebugCandidateFixture();
+    const image = elfDebugLinkFixture({
+      debuglink: debuglinkSection(FIXTURE_DEBUG_NAME, 0xae159abd, true),
+    });
+    const imagePath = join(root, "prog");
+    const candidatePath = join(root, "prog.debug");
+    await writeFile(imagePath, image);
+    await writeFile(candidatePath, candidate);
+
+    const refused = await cli.run({
+      arguments: [
+        "inspect-elf-debug-link",
+        imagePath,
+        "--candidate-path",
+        candidatePath,
+        "--max-candidate-bytes",
+        "16",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_candidate_bytes",
+          cli_flag: "--max-candidate-bytes",
+          effective_value: 16,
+          unit: "bytes",
+          minimum: 1,
+          maximum: Number.MAX_SAFE_INTEGER,
+          default_value: 0xffffffff,
+          applies_at: "next_call",
+          required_value: candidate.length,
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_elf_debug_link",
+          control: "max_candidate_bytes",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("--max-candidate-bytes"),
+      },
+    });
+    const partialObservation = debugLinkContract.outputSchema.parse(
+      (refused.json as { details?: { partial_observation?: unknown } }).details
+        ?.partial_observation,
+    );
+    expect(partialObservation.normalized_result.artifact.path).toBe(imagePath);
+    expect(partialObservation.normalized_result.candidate).toBeNull();
+    expect(partialObservation.normalized_result.limitation_codes).toContain(
+      "candidate_read_incomplete",
+    );
+
+    const retried = await cli.run({
+      arguments: [
+        "inspect-elf-debug-link",
+        imagePath,
+        "--candidate-path",
+        candidatePath,
+        "--max-candidate-bytes",
+        String(candidate.length),
+        "--json",
+      ],
+    });
+    expect(retried.exitCode, retried.stderr).toBe(0);
+    const evidence = debugLinkContract.outputSchema.parse(retried.json);
+    expect(evidence.parameters).toEqual({
+      path: imagePath,
+      candidate_path: candidatePath,
+      max_candidate_bytes: candidate.length,
+    });
+    expect(evidence.normalized_result.verification?.status).toBe("matches");
   },
 );

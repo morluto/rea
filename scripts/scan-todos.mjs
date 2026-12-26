@@ -7,8 +7,6 @@ import { parse } from "@babel/parser";
 
 const root = resolve(import.meta.dirname, "..");
 
-// Native globSync is available throughout the Node versions in package.engines.
-// Its exclusion option is `exclude`; `ignore` and `nodir` belong to npm glob.
 const sourceFiles = globSync(
   [
     "src/**/*.ts",
@@ -23,8 +21,6 @@ const sourceFiles = globSync(
   },
 );
 
-// A marker owns the rest of its line when nothing follows it or a colon does,
-// which is the report the scan has always made.
 const MARKER = /\b(?:TODO|FIXME|HACK)\b/gu;
 
 const JAVASCRIPT_EXTENSIONS = new Set([
@@ -38,7 +34,6 @@ const JAVASCRIPT_EXTENSIONS = new Set([
   ".tsx",
 ]);
 
-/** Character ranges of the comments Babel parsed, or `undefined` when it cannot. */
 const javaScriptCommentRanges = (content, extension) => {
   try {
     const ast = parse(content, {
@@ -56,7 +51,6 @@ const javaScriptCommentRanges = (content, extension) => {
       (end ?? 0) - (type === "CommentBlock" ? 2 : 0),
     ]);
   } catch {
-    // An unparsable file keeps the scan conservative: every marker counts.
     return undefined;
   }
 };
@@ -88,15 +82,12 @@ for token in tokenize.generate_tokens(io.StringIO(source).readline):
 print(json.dumps(ranges))
 `;
 
-/** Python 3.12+ exposes comments within f-string replacement expressions. */
 const pythonCommentRanges = (content) => {
   const result = spawnSync(
     process.platform === "win32" ? "python" : "python3",
     ["-I", "-S", "-B", "-X", "utf8", "-c", PYTHON_COMMENT_READER],
     { input: content, encoding: "utf8", windowsHide: true },
   );
-  // Preserve the scan's conservative behavior without a suitable interpreter
-  // or when tokenization fails, so an unavailable tool cannot hide debt.
   if (result.status !== 0) return undefined;
   try {
     return JSON.parse(result.stdout);
@@ -105,7 +96,6 @@ const pythonCommentRanges = (content) => {
   }
 };
 
-/** Where a quoted string starting at `start` ends, honouring escapes. */
 const quotedEnd = (content, start, delimiter, multiline) => {
   let index = start + delimiter.length;
   while (index < content.length) {
@@ -120,10 +110,7 @@ const quotedEnd = (content, start, delimiter, multiline) => {
   return content.length;
 };
 
-/** Comment ranges in Java source, skipping quoted strings and text blocks. */
 const javaCommentRanges = (content) => {
-  // Java expands Unicode escapes before lexing, so raw delimiters alone cannot
-  // reliably classify markers in files with these escapes.
   if (/\\u+[0-9a-fA-F]{4}/u.test(content)) return undefined;
   const ranges = [];
   let index = 0;
@@ -154,7 +141,6 @@ const javaCommentRanges = (content) => {
   return ranges;
 };
 
-/** Comment ranges for this file, or `undefined` when the language is unknown. */
 const commentRanges = (content, extension) => {
   if (JAVASCRIPT_EXTENSIONS.has(extension))
     return javaScriptCommentRanges(content, extension);
@@ -163,7 +149,6 @@ const commentRanges = (content, extension) => {
   return undefined;
 };
 
-/** The body end of the comment at `offset`, if one of the ranges contains it. */
 const containingCommentEnd = (ranges, offset) => {
   let low = 0;
   let high = ranges.length - 1;
@@ -192,8 +177,6 @@ for (const file of sourceFiles) {
     lineNumber += 1;
     for (const match of line.matchAll(MARKER)) {
       const index = match.index ?? 0;
-      // A marker is debt when it sits in a comment. Quoted sample, fixture and
-      // expected-output text is data, so the parse decides what is a comment.
       const commentEnd =
         ranges === undefined
           ? lineStart + line.length

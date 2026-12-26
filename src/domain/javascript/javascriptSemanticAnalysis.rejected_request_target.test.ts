@@ -2,28 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * `node:http` parses a string target with `new URL(...)` before a request object
- * exists, so a literal that is not an absolute URL throws `ERR_INVALID_URL`
- * synchronously. An options object cannot rescue it.
- *
- * Measured on Node 24.22.1:
- *
- *   http.get("nope") / "example.test/api" / "/api/items"   -> THREW ERR_INVALID_URL
- *   http.get("/api/items", { host })                      -> THREW ERR_INVALID_URL
- *   http.get("") / "//example.test/x" / "http://"         -> THREW ERR_INVALID_URL
- *   http.request("nope") / https.get("/api/items")        -> THREW ERR_INVALID_URL
- *   http.get("http://example.test/x")                     -> OK ClientRequest
- *   http.get("HTTP://example.test/x")                     -> OK ClientRequest
- *   http.get("http:x") / "http:/x" / "http:///x"          -> OK ClientRequest
- *
- * `URL.canParse` is the exact predictor of that branch, so a relative spelling
- * such as `"http:x"` keeps its operation.
- *
- * `fetch` and `new WebSocket` are host-supplied globals: a browser resolves a
- * relative target against the document URL, so their spellings are not judged
- * by Node's absolute-URL rule.
- */
 const requestsFor = (call: string) =>
   analyzeJavaScriptSemantics(
     `import http from "node:http";\nimport https from "node:https";\nfunction g() { ${call}; }`,

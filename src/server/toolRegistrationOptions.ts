@@ -15,40 +15,32 @@ import {
   toolInputSchemaWithMetadata,
   toolOutputSchemaWithMetadata,
 } from "../contracts/toolSchemaMetadata.js";
-import {
-  canReferenceInlineEvidence,
-  markEvidenceInput,
-} from "./evidenceInputRegistration.js";
+import { registerToolInput } from "./evidenceInputRegistration.js";
 
-/** Project the canonical Zod contracts directly into SDK registration. */
-export const toolRegistrationOptions = <Contract extends ToolContract>(
+const registrationOptions = <
+  Contract extends ToolContract,
+  Input = unknown,
+  Output = Input,
+>(
   contract: Contract,
+  validate: StandardSchemaWithJSON<Input, Output>["~standard"]["validate"],
+  vendor?: string,
 ): {
   readonly title: Contract["title"];
   readonly description: string;
-  readonly inputSchema: StandardSchemaWithJSON<
-    z.input<Contract["inputSchema"]>,
-    EvidenceRequestFrameInput<z.output<Contract["inputSchema"]>>
-  >;
+  readonly inputSchema: StandardSchemaWithJSON<Input, Output>;
   readonly outputSchema: Contract["outputSchema"];
   readonly annotations: Contract["annotations"];
   readonly _meta?: ToolFamilyMeta;
 } => {
-  // Every catalog contract has a family (toolFamilies.test.ts). A renamed test
-  // fixture has none, and advertises no family rather than a guessed one.
   const family = toolFamilyId(contract.name);
-  const advertised = toolInputSchemaWithMetadata(contract);
-  const evidenceInputs = getEvidenceInputContract<Contract["inputSchema"]>(
-    contract.inputSchema,
-  );
-  // The application owns source admission. Preserve the exact advertised
-  // declaration while the SDK validates only the borrowing request envelope.
+  const advertised = toolInputSchemaWithMetadata(contract)["~standard"];
   const inputSchema = {
     "~standard": {
-      version: advertised["~standard"].version,
-      vendor: advertised["~standard"].vendor,
-      jsonSchema: advertised["~standard"].jsonSchema,
-      validate: evidenceInputs.frameSchema["~standard"].validate,
+      version: advertised.version,
+      vendor: vendor ?? advertised.vendor,
+      jsonSchema: advertised.jsonSchema,
+      validate,
     },
   };
   return {
@@ -57,9 +49,7 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
       contract.description,
       contract.availability,
     ),
-    inputSchema: evidenceInputs.hasEvidenceReferenceAlternative
-      ? markEvidenceInput(inputSchema)
-      : inputSchema,
+    inputSchema: registerToolInput(inputSchema, contract.inputSchema),
     outputSchema: toolOutputSchemaWithMetadata(contract),
     annotations: contract.annotations,
     ...(family === undefined
@@ -68,24 +58,26 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   };
 };
 
-/** Register a workflow that validates raw input before effects and projects its own errors. */
+export const toolRegistrationOptions = <Contract extends ToolContract>(
+  contract: Contract,
+) =>
+  registrationOptions<
+    Contract,
+    z.input<Contract["inputSchema"]>,
+    EvidenceRequestFrameInput<z.output<Contract["inputSchema"]>>
+  >(
+    contract,
+    getEvidenceInputContract<Contract["inputSchema"]>(contract.inputSchema)
+      .frameSchema["~standard"].validate,
+  );
+
 export const applicationToolRegistrationOptions = <
   Contract extends ToolContract,
 >(
   contract: Contract,
-) => {
-  const registration = toolRegistrationOptions(contract);
-  const inputSchema: StandardSchemaWithJSON = {
-    "~standard": {
-      ...registration.inputSchema["~standard"],
-      vendor: "rea-application",
-      validate: (value: unknown) => ({ value }),
-    },
-  };
-  return {
-    ...registration,
-    inputSchema: canReferenceInlineEvidence(registration.inputSchema)
-      ? markEvidenceInput(inputSchema)
-      : inputSchema,
-  };
-};
+) =>
+  registrationOptions(
+    contract,
+    (value: unknown) => ({ value }),
+    "rea-application",
+  );

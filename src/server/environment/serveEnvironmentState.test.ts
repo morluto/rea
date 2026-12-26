@@ -7,7 +7,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
 import {
   phaseArrival,
   phaseGate,
@@ -63,22 +62,20 @@ import { DEFAULT_STATE_INTAKE, type StateIntake } from "./stateIntake.js";
 
 const { source, state } = environmentStateServeInputs();
 
-/** The initial state as a rea-state/v1 document with user 2 renamed. */
-const renamedDocument = () => {
+const renamedDocument = (login = "renamed") => {
   const document = structuredClone(new EnvironmentStateStore(state).snapshot());
   return {
     rea_state: {
       ...document.rea_state,
       entities: document.rea_state.entities.map((entity) =>
         entity.type === "/api/users" && entity.id === "2"
-          ? { ...entity, fields: { ...entity.fields, login: "renamed" } }
+          ? { ...entity, fields: { ...entity.fields, login } }
           : entity,
       ),
     },
   };
 };
 
-/** A data plane over a fresh store, posting raw bodies to its route; `stopped` is the server's stop signal. */
 const dataPlane = (
   intake: Partial<StateIntake> = {},
   stopped?: AbortSignal,
@@ -130,7 +127,6 @@ const dataPlane = (
 const loginOf = (store: EnvironmentStateStore) =>
   store.entity("/api/users", "/api/users", "2")?.fields.login;
 
-/** The `file://` uri of a fresh file holding the renamed document. */
 const renamedStateUri = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-environment-state-close-");
   const path = join(root, "state.json");
@@ -138,7 +134,6 @@ const renamedStateUri = async (): Promise<string> => {
   return pathToFileURL(path).href;
 };
 
-/** Fail every close of the first state file opened while `failing()` holds, recording its owner; restored when the test ends. */
 const failFirstFileClose = (failing: () => boolean = () => true) => {
   const owners: OwnedFileHandle[] = [];
   const close = OwnedFileHandle.prototype.close;
@@ -157,7 +152,6 @@ const failFirstFileClose = (failing: () => boolean = () => true) => {
   return owners;
 };
 
-/** A `data/add` message loading the document an https uri names. */
 const addByUri = (
   id: number,
   uri = "https://state.example.test/state.json",
@@ -168,7 +162,6 @@ const addByUri = (
   params: { parts: [{ kind: "file", file: { uri } }] },
 });
 
-/** A fetcher that reports each call and the signal it was given, then answers only when `answer` settles. */
 const heldFetcher = (answer: () => Promise<Response>) => {
   const signals: AbortSignal[] = [];
   const fetching = phaseArrival();
@@ -255,18 +248,13 @@ describe("state data plane", () => {
       },
     });
     expect(loginOf(plane.store)).toBe("probe");
-    // Numbers parsing or serialization would alter are refused where they sit.
     const body = JSON.stringify({
       jsonrpc: "2.0",
       id: 2,
       method: "data/add",
       params: { parts: [{ kind: "data", data: renamedDocument() }] },
     });
-    for (const altered of [
-      '"login":9007199254740993',
-      // Exact in this spelling, but data/get would write it as digits it could not load again.
-      '"login":1e20',
-    ]) {
+    for (const altered of ['"login":9007199254740993', '"login":1e20']) {
       const reply = await plane.post(
         body.replace('"login":"renamed"', altered),
       );
@@ -537,7 +525,6 @@ describe("state data plane timing and order", () => {
         },
       },
     ]);
-    // The get arrived with the add, before the reset, so it reports the loaded state.
     const notification = await reset;
     expect(notification.status).toBe(202);
     expect(await notification.text()).toBe("");
@@ -546,7 +533,6 @@ describe("state data plane timing and order", () => {
 });
 
 describe("state data plane cancellation", () => {
-  /** A download that never answers on its own and outlives any test. */
   const stalled = () =>
     heldFetcher(() => new Promise<Response>(() => undefined));
 
@@ -587,7 +573,6 @@ describe("state data plane cancellation", () => {
       },
     ]);
     expect(held.signals.map((signal) => signal.aborted)).toEqual([true]);
-    // The queued reset never ran, and nothing runs after the stop.
     expect(loginOf(plane.store)).toBe("renamed");
     await expect(plane.call("data/reset")).resolves.toMatchObject({
       error: { data: { reason: "cancelled" } },
@@ -610,7 +595,6 @@ describe("state data plane cancellation", () => {
     });
     expect(held.signals[0]?.aborted).toBe(true);
     expect(loginOf(plane.store)).toBe("probe");
-    // Other callers' calls still run.
     await expect(
       plane.add({ kind: "data", data: renamedDocument() }),
     ).resolves.toMatchObject({ result: {} });
@@ -619,18 +603,7 @@ describe("state data plane cancellation", () => {
 
 it("bounds a data/get batch with exact refusal sizes and applies a later reset", async () => {
   const plane = dataPlane();
-  const document = renamedDocument();
   const prefix = 'élan\t😀"';
-  const withLogin = (login: string) => ({
-    rea_state: {
-      ...document.rea_state,
-      entities: document.rea_state.entities.map((entity) =>
-        entity.type === "/api/users" && entity.id === "2"
-          ? { ...entity, fields: { ...entity.fields, login } }
-          : entity,
-      ),
-    },
-  });
   const get = (id: number | string) => ({
     jsonrpc: "2.0",
     id,
@@ -643,7 +616,7 @@ it("bounds a data/get batch with exact refusal sizes and applies a later reset",
   });
   const resetSnapshot = snapshotReply("after reset");
   await expect(
-    plane.add({ kind: "data", data: withLogin(prefix) }),
+    plane.add({ kind: "data", data: renamedDocument(prefix) }),
   ).resolves.toMatchObject({ result: {} });
   const refusalIds = Array.from(
     { length: 96 },
@@ -651,14 +624,13 @@ it("bounds a data/get batch with exact refusal sizes and applies a later reset",
   );
   const baseBytes = (id: number | string) =>
     Buffer.byteLength(JSON.stringify(snapshotReply(id)), "utf8");
-  // Read three alone would fit. Later refusals still need their full envelopes.
   const fill =
     Math.floor((MAX_RPC_RESPONSE_BYTES - 100) / 3) - baseBytes(refusalIds[0]!);
   const refusalSizes = refusalIds.map((id) => baseBytes(id) + fill);
   const login = prefix + "x".repeat(fill);
   const root = await createTestTempDirectory("rea-environment-state-budget-");
   const path = join(root, "large.json");
-  await writeFile(path, JSON.stringify(withLogin(login)));
+  await writeFile(path, JSON.stringify(renamedDocument(login)));
   await expect(
     plane.add({ kind: "file", file: { uri: pathToFileURL(path).href } }),
   ).resolves.toMatchObject({ result: {} });
@@ -677,8 +649,6 @@ it("bounds a data/get batch with exact refusal sizes and applies a later reset",
       refusalIds.includes(value.id)
     )
       throw new Error("a refused reply was stringified whole");
-    // Stop on the first extra traversal so a regression cannot retain large
-    // chunks from all of the refused replies in the spy's call records.
     if (
       typeof value === "string" &&
       value.startsWith(prefix) &&
@@ -762,7 +732,6 @@ afterEach(async () => {
   await Promise.all(served.splice(0).map((entry) => entry.close()));
 });
 
-/** Serve a state on a loopback port until the test ends. */
 const serveState = async (
   inputs: ReturnType<typeof environmentStateServeInputs>,
   options: Pick<ServeEnvironmentOptions, "fetchState"> = {},
@@ -778,7 +747,6 @@ const serveState = async (
   return entry.value;
 };
 
-/** Run `use` with an MCP client, after checking it lists the card's tools, then end its session. */
 const withClient = async (
   environment: ServedEnvironment,
   use: (client: Client) => Promise<void>,
@@ -1000,22 +968,15 @@ describe("state response cleanup", () => {
   });
 
   it("retains a late response cleanup after an earlier successful stop", async () => {
-    let giveResponse!: (response: Response) => void;
-    const gate = new Promise<Response>((resolve) => {
-      giveResponse = resolve;
-    });
-    const held = heldFetcher(() => gate);
+    const download = phaseGate<void, Response>();
+    const entered = phaseArrival();
     let release!: () => void;
-    let acknowledge!: () => void;
     const cleanup = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const entered = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
     const environment = await serveState(
       { source, state },
-      { fetchState: held.fetchState },
+      { fetchState: () => download.hold() },
     );
     const answered = fetch(new URL(ENVIRONMENT_RPC_PATH, environment.url), {
       method: "POST",
@@ -1024,19 +985,19 @@ describe("state response cleanup", () => {
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined);
     try {
-      await held.fetching(answered, "state fetch admission");
+      await download.reached(answered, "state fetch admission");
       await environment.close();
-      giveResponse(
+      download.release(
         new Response(
           new ReadableStream<Uint8Array>({
             cancel() {
-              acknowledge();
+              entered.arrive();
               return cleanup;
             },
           }),
         ),
       );
-      await awaitAcknowledgement(entered, cleanup, "late response cleanup");
+      await entered.reached(cleanup, "late response cleanup");
       await expect(environment.close()).rejects.toMatchObject({
         _tag: "AnalysisOutputError",
         cleanupIncomplete: true,
@@ -1045,7 +1006,7 @@ describe("state response cleanup", () => {
       release();
       await expect(environment.close()).resolves.toBeUndefined();
     } finally {
-      giveResponse(new Response(null, { status: 500 }));
+      download.release(new Response(null, { status: 500 }));
       release();
       await answered;
       await environment.close();
@@ -1069,7 +1030,6 @@ describe("serveEnvironment state file cleanup", () => {
       () => "closed",
     );
     await held.fetching(answered, "state fetch admission");
-    // The download's own limit is 30 s; stopping must not wait for it.
     const started = performance.now();
     await environment.close();
     expect(performance.now() - started).toBeLessThan(10_000);
@@ -1104,7 +1064,6 @@ describe("serveEnvironment state file cleanup", () => {
     await expect(add({ kind: "file", file: { uri } })).resolves.toMatchObject({
       error: { code: -32000, message: expect.stringContaining("still open") },
     });
-    // Documents that need no file still load.
     await expect(
       add({ kind: "data", data: renamedDocument() }),
     ).resolves.toMatchObject({ result: {} });
@@ -1119,7 +1078,6 @@ describe("serveEnvironment state file cleanup", () => {
     failing = false;
     await expect(environment.close()).resolves.toBeUndefined();
     expect(owners[0]?.handle.fd).toBe(-1);
-    // The earlier report reads the confirmed release instead of staying open.
     expect(reported).toMatchObject({ cleanupIncomplete: false });
   });
 });

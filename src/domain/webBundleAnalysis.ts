@@ -1,5 +1,6 @@
 import {
   MAX_NODE_TIMER_DELAY_MS,
+  TIMER_DURATION_MINIMUM_MS,
   deadlineParameterLimit,
 } from "./analysisResourceLimits.js";
 import type { AnalysisControlLimit } from "./analysisSettings.js";
@@ -30,24 +31,22 @@ import {
   webTextArtifactSchema,
 } from "./webContentArtifact.js";
 
-/** Isolated analyzer heap used when max_heap_mb is omitted. */
 export const DEFAULT_WEB_BUNDLE_HEAP_MB = 1024;
 export const MIN_WEB_BUNDLE_HEAP_MB = 128;
 export const MAX_WEB_BUNDLE_HEAP_MB = 16_384;
-/** Per-script deadline used when analysis_timeout_ms is omitted. */
 export const DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS = 30_000;
-/** Total analysis deadline used when total_analysis_timeout_ms is omitted. */
 export const DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS = 300_000;
-/** Source-map fetch deadline used when source_map_fetch_timeout_ms is omitted. */
 export const DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS = 30_000;
 
-const webBundleHeapDescription = `Heap phase: maximum V8 old-space for the isolated inert-script analyzer, in MiB (default ${String(DEFAULT_WEB_BUNDLE_HEAP_MB)}, range ${String(MIN_WEB_BUNDLE_HEAP_MB)}..${String(MAX_WEB_BUNDLE_HEAP_MB)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_HEAP_MB)} and applies on the next call. This is not a total process RSS limit, not analysis_timeout_ms, and not total_analysis_timeout_ms. Bun ignores V8 flags; Windows Bun uses an owned process commit limit plus a 512 MiB runtime reserve, while other Bun hosts have no enforced memory limit. Raising max_heap_mb does not raise the fixed worker protocol or result byte budgets.`;
+const webBundleHeapDescription = `V8 old-space for the isolated inert-script analyzer, in MiB (default ${String(DEFAULT_WEB_BUNDLE_HEAP_MB)}, range ${String(MIN_WEB_BUNDLE_HEAP_MB)}..${String(MAX_WEB_BUNDLE_HEAP_MB)}). Applies on the next call. RSS, deadlines and fixed worker protocol and result byte budgets are separate. Bun ignores V8 flags. Windows Bun limits owned process commit with a 512 MiB runtime reserve. Other Bun hosts enforce no memory limit.`;
 
-const webBundleScriptTimeoutDescription = `Per-script deadline phase: maximum startup, analysis and result transfer time for one captured script, in milliseconds (default ${String(DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)}, range 1..${String(MAX_NODE_TIMER_DELAY_MS)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)}. deadlineExpired for one script is not total_analysis_timeout_ms. A per-script value above the effective total is rejected. Timed-out scripts are explicit unknowns and other scripts may still be analyzed. Applies on the next call.`;
+const webBundleDeadline = (defaultMs: number) =>
+  `ms (default ${String(defaultMs)}, range ${String(TIMER_DURATION_MINIMUM_MS)}..${String(MAX_NODE_TIMER_DELAY_MS)})`;
 
-const webBundleTotalTimeoutDescription = `Total analysis deadline phase: maximum time for all captured-script analysis, in milliseconds (default ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}, range 1..${String(MAX_NODE_TIMER_DELAY_MS)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. This is not the per-script analysis_timeout_ms, not capture, and not source-map fetch. A per-script timeout above this total is rejected. Unstarted scripts remain explicit unknowns. Applies on the next call.`;
+const webBundleScriptTimeoutDescription = `Startup, analysis and result transfer for one script on the next call, in ${webBundleDeadline(DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)}. Must fit total_analysis_timeout_ms. A per-script deadlineExpired leaves that script unknown. Other scripts can still run.`;
 
-/** Capture-and-analyze input with optional source-map fetching. */
+const webBundleTotalTimeoutDescription = `Analysis of all captured scripts on the next call, in ${webBundleDeadline(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. Excludes capture and source-map fetch. Must cover analysis_timeout_ms. Unstarted scripts remain unknown.`;
+
 export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
   .safeExtend({
     fetch_source_maps: z.boolean().default(false),
@@ -75,7 +74,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       webBundleTotalTimeoutDescription,
     ),
     source_map_fetch_timeout_ms: optionalBrowserDeadlineMs(
-      `Source-map fetch deadline in milliseconds (default ${String(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)}). Omitted means ${String(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)} and applies on the next fetch. After response cleanup completes, a fetch overrun is an item limitation (fetch_failed), not a thrown analysis timeout. Pending or failed response cleanup is reported as an error with its retained owner. Response/representation and decoder budgets are independent source_map_limits fields.`,
+      `Next source-map fetch deadline in ${webBundleDeadline(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)}. After response cleanup, an overrun yields an item limitation (fetch_failed). Pending or failed cleanup returns an error with the retained owner. source_map_limits separately bound response bytes, representation and decoding.`,
     ),
   })
   .superRefine((input, context) => {
@@ -102,7 +101,6 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
   });
 export type AnalyzeWebBundleInput = z.infer<typeof analyzeWebBundleInputSchema>;
 
-/** Per-script deadlineExpired text. It is not the total analysis deadline. */
 export const webBundleScriptTimeoutRecovery = (
   timeoutMs: number,
 ): BrowserDeadlineRecovery => ({
@@ -115,7 +113,6 @@ export const webBundleScriptTimeoutRecovery = (
   remediationAction: `${browserDeadlineIncrease("analysis_timeout_ms", timeoutMs, DEFAULT_WEB_BUNDLE_SCRIPT_TIMEOUT_MS)} Keep it less than or equal to total_analysis_timeout_ms (omitted means ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}); a per-script timeout above the total is rejected. ${browserDeadlineRetry} analysis_timeout_ms does not raise max_heap_mb, total_analysis_timeout_ms, or the fixed worker protocol and result byte budgets.`,
 });
 
-/** Total captured-script deadlineExpired text. */
 export const webBundleTotalTimeoutRecovery = (
   timeoutMs: number,
 ): BrowserDeadlineRecovery => ({
@@ -128,11 +125,6 @@ export const webBundleTotalTimeoutRecovery = (
   remediationAction: `${browserDeadlineIncrease("total_analysis_timeout_ms", timeoutMs, DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)} A per-script analysis_timeout_ms above the total is rejected. ${browserDeadlineRetry} total_analysis_timeout_ms does not raise analysis_timeout_ms, max_heap_mb, source_map_fetch_timeout_ms, or the fixed worker byte budgets.`,
 });
 
-/**
- * Which resource the analyzer actually exhausted.
- * Node enforces the V8 old-space flag. Windows Bun enforces a process commit
- * limit of that heap plus a 512 MiB reserve. Other Bun hosts enforce neither.
- */
 export type WebBundleMemoryExhaustion =
   | { readonly kind: "v8-heap"; readonly heapMb: number }
   | {
@@ -146,7 +138,6 @@ export type WebBundleMemoryExhaustion =
       readonly processMemoryLimitBytes: number | null;
     };
 
-/** Map host facts onto the exhausted resource. The worker supplies those facts. */
 export const webBundleMemoryExhaustion = (input: {
   readonly runtime: "node" | "bun";
   readonly heapMb: number;
@@ -179,7 +170,6 @@ const webBundleHeapIncrease = (heapMb: number): string =>
 const webBundleHeapDoesNotRaise =
   "Applies on the next call. Raising max_heap_mb does not raise analysis_timeout_ms, total_analysis_timeout_ms, or the fixed worker protocol and result byte budgets. Those byte budgets have no runtime override.";
 
-/** Heap exhaustion names the resource this runtime actually exhausted. */
 export const webBundleHeapExhaustedReason = (
   exhaustion: WebBundleMemoryExhaustion,
 ): string => {
@@ -196,10 +186,6 @@ export const webBundleHeapExhaustedReason = (
   }
 };
 
-/**
- * The per-call control of an exhaustion that a larger `max_heap_mb` raises,
- * or undefined when that allowance did not stop the analyzer.
- */
 export const webBundleHeapLimit = (
   exhaustion: WebBundleMemoryExhaustion,
 ): AnalysisControlLimit | undefined =>
@@ -240,11 +226,6 @@ export const webBundleFixedByteBudget = (
     "max_heap_mb",
   );
 
-/**
- * Result admission failed because `min(fixedRemaining, hostCapacity)` is not
- * positive. The fixed allowance wins when it has no room left. Host pressure
- * is named only while that allowance still has room.
- */
 export const webBundleResultAdmissionFailure = (input: {
   readonly fixedBudgetBytes: number;
   readonly fixedRemainingBytes: number;
@@ -290,7 +271,6 @@ const sourceLocationSchema = z.object({
   column: z.int().min(0).nullable(),
 });
 
-/** One source call whose endpoint is unknown, and the API it calls. */
 export const webBundleCallSiteSchema = z.object({
   mechanism: z.string(),
   location: sourceLocationSchema,
@@ -305,13 +285,42 @@ const basisSchema = z.object({
   detector: z.string(),
 });
 
+const sdkHttpMethodSchema = z.enum([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+
+const sdkBindingEvidenceSchema = z.object({
+  state: z.enum(["observed", "inferred"]),
+  basis: z.enum([
+    "client-factory-binding",
+    "imported-client-binding",
+    "sdk-call-shape",
+    "bundle-corroborated-receiver",
+  ]),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  resolved_source: z.string().exactOptional(),
+  origin_source: z.enum(["literal-factory", "bundle-literal", "unknown"]),
+});
+
 const findingSchema = z.object({
   value: z.string(),
   mechanism: z.string(),
   location: sourceLocationSchema,
-  /** Present only when the same finding was merged across scripts. */
+  resolution: z.literal("partial").exactOptional(),
+  method: sdkHttpMethodSchema.exactOptional(),
+  sdk_profile: z.string().exactOptional(),
+  target_name: z.string().exactOptional(),
+  argument_keys: z.array(z.string()).exactOptional(),
+  binding_evidence: sdkBindingEvidenceSchema.exactOptional(),
   occurrences: z.int().min(1).exactOptional(),
-  /** Script keys that contained the finding, in first-occurrence order. */
   script_keys: z.array(z.string()).exactOptional(),
 });
 
@@ -322,7 +331,6 @@ const originalSourceSchema = z.object({
   artifact: webTextArtifactSchema.nullable(),
 });
 const originalModuleEdgeSchema = z.object({
-  /** The original_sources declaration this edge was read from. */
   declaration_index: z.int().min(0),
   from_source: z.string(),
   kind: z.enum(["static_import", "dynamic_import", "require"]),
@@ -342,7 +350,6 @@ const sourceMapMappingSchema = z.object({
 const sourceMapContextShape = {
   script_key: z.string(),
   declared_url: z.string(),
-  // Null when no response was observed within the approved origins.
   effective_url: z.string().nullable(),
 };
 const parsedSourceMapShape = {
@@ -354,7 +361,10 @@ const parsedSourceMapShape = {
 const responseIdentitySchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   bytes: z.int().min(0),
-  representation: z.literal("fetch-response-body-bytes"),
+  representation: z.enum([
+    "fetch-response-body-bytes",
+    "inline-data-url-bytes",
+  ]),
 });
 
 const sourceMapSchema = z.discriminatedUnion("status", [
@@ -375,7 +385,6 @@ const sourceMapSchema = z.discriminatedUnion("status", [
     ...parsedSourceMapShape,
     status: z.literal("fetch_failed"),
     artifact: z.null(),
-    /** Present only when the complete response body was read. */
     response_identity: responseIdentitySchema.exactOptional(),
     original_sources: emptyArraySchema,
     original_module_edges: emptyArraySchema,
@@ -385,7 +394,6 @@ const sourceMapSchema = z.discriminatedUnion("status", [
   z.object({
     ...sourceMapContextShape,
     ...parsedSourceMapShape,
-    // A map is judged invalid only after its complete body was read.
     status: z.literal("invalid"),
     artifact: z.null(),
     response_identity: responseIdentitySchema,
@@ -415,7 +423,6 @@ export const webSourceMapsSchema = z
     requested: z.int().min(0),
     processed: z.int().min(0),
     items: z.array(sourceMapSchema),
-    /** Capture exclusions retain counts/reasons without disallowed URL details. */
     excluded: z
       .array(
         browserExclusionSchema.extend({ section: z.literal("source_maps") }),
@@ -472,7 +479,6 @@ export const webSourceMapsSchema = z
 export type WebSourceMapItem = z.infer<typeof sourceMapSchema>;
 export type WebSourceMaps = z.infer<typeof webSourceMapsSchema>;
 
-/** Completed fetch facts retained when source-map acquisition stops early. */
 export const webSourceMapFetchPartialObservationSchema = z.object({
   kind: z.literal("web-source-map-fetch"),
   source_maps: webSourceMapsSchema,
@@ -481,7 +487,6 @@ export type WebSourceMapFetchPartialObservation = z.infer<
   typeof webSourceMapFetchPartialObservationSchema
 >;
 
-/** Captured page and completed maps before bundle analysis has begun. */
 export const webBundleAcquisitionPartialObservationSchema = z.object({
   kind: z.literal("web-bundle-acquisition"),
   inspection: webPageInspectionSchema,
@@ -492,12 +497,10 @@ export type WebBundleAcquisitionPartialObservation = z.infer<
   typeof webBundleAcquisitionPartialObservationSchema
 >;
 
-/** Provider-neutral result of JavaScript bundle reverse engineering. */
 export const webBundleAnalysisSchema = z.object({
   route_inventory: javaScriptRouteInventorySchema.exactOptional(),
   capture: z.object({
     target_url: z.string(),
-    // The validated HTTP(S) target origin, or null when no browser origin exists.
     target_origin: recordedBrowserOriginSchema.nullable(),
     scripts_observed: z.int().min(0),
     scripts_analyzed: z.int().min(0),
@@ -568,16 +571,9 @@ export const webBundleAnalysisSchema = z.object({
       dimension: z.string(),
       reason: z.string(),
       affected_script_keys: z.array(z.string()),
-      /** The source calls this unknown is about, when it is about calls. */
       call_sites: z.array(webBundleCallSiteSchema).exactOptional(),
-      /** The setting or request parameter that bounded these scripts, and how to change it. */
       limit: analysisResultLimitSchema.exactOptional(),
       remediation: z.string().exactOptional(),
-      /**
-       * The phase a work allowance refused for these scripts. Their parse
-       * status and text inferences remain; findings that read the phase's
-       * facts were not examined.
-       */
       refused_phase: javaScriptRefusedPhaseSchema.exactOptional(),
     }),
   ),

@@ -44,7 +44,6 @@ export type ReferenceSourceRequireInvocation =
   | t.OptionalCallExpression
   | t.NewExpression;
 
-/** Identify exact calls through a source-owned Node loader and their resolver base. */
 export const referenceSourceRequireCalls = (
   file: Pick<ParsedJavaScriptSource, "program">,
   path: string,
@@ -53,8 +52,6 @@ export const referenceSourceRequireCalls = (
   ReferenceSourceRequireInvocation,
   ReferenceSourceRequireCall
 > => {
-  // Unmarked paths depend on package scope or compiler options. Preserve their
-  // candidate CommonJS edges; explicit module paths have no wrapper loader.
   const runtimeContext = javaScriptRuntimeContext(file.program);
   const index = completeSemanticSteps(
     indexJavaScriptBindingsWithReceiversSteps(
@@ -182,7 +179,6 @@ export const referenceSourceRequireCalls = (
   );
 };
 
-/** `require.resolve` options replace the default search paths unless exact current-directory paths are supplied. */
 const requireResolveSearchBase = (
   operation: JavaScriptRequireCallFact["operation"],
   callArguments: JavaScriptRequireCallFact["arguments"],

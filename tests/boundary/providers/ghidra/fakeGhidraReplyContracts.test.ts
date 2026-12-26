@@ -19,10 +19,6 @@ import {
   fakeGhidraSessionInfo,
 } from "../../../fixtures/fakeGhidraReplies.mjs";
 
-// Client, provider and public MCP regressions run against this fake bridge; a
-// reply outside the real bridge's contract fails them as an unreadable reply
-// or a refused handshake instead of exercising the workflow.
-
 const identity = {
   runId: "00000000-0000-4000-8000-000000000000",
   providerVersion: "12.1.4",
@@ -51,6 +47,19 @@ describe("fake Ghidra handshake", () => {
       expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
     },
   );
+
+  it("serves an existing-project session the identity admission accepts", () => {
+    const parsed = parseGhidraSessionInfo(
+      fakeGhidraSessionInfo({
+        ...identity,
+        transport: "unix-socket",
+        timedOut: false,
+        existingProject: true,
+      }),
+      { ...identity, expectedReadOnly: true, expectedExistingProject: true },
+    );
+    expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
+  });
 
   it("acknowledges shutdown as the bridge does", () => {
     expect(isGhidraShutdownAcknowledgement(FAKE_GHIDRA_SHUTDOWN_ACK)).toBe(

@@ -1,15 +1,19 @@
-import { createIdaMcpConnection } from "./IdaMcpConnection.js";
+import {
+  createIdaMcpConnection,
+  decodeIdaToolResult,
+  type IdaMcpConnection,
+} from "./IdaMcpConnection.js";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   readFile,
   readdir,
   realpath,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   phaseArrival,
   phaseGate,
@@ -32,37 +36,17 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
+import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 import { idaConnectionDependencies } from "../../tests/support/idaConnectionDependencies.js";
+import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import {
+  cancelReadWithFailingClose,
+  expectCancelledReadCleanup,
+} from "../../tests/support/cancelReadWithFailingClose.js";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const roots: string[] = [];
-const windowsRuntimes = new Set<WindowsPrivateRuntime>();
-beforeEach(() => {
-  if (process.platform !== "win32") return;
-  const create = WindowsPrivateRuntime.create;
-  vi.spyOn(WindowsPrivateRuntime, "create").mockImplementation(
-    (parent, prefix) => {
-      const runtime = create(parent, prefix);
-      windowsRuntimes.add(runtime);
-      return runtime;
-    },
-  );
-});
-afterEach(async () => {
-  try {
-    // These pure producer fixtures spawn no IDA worker. After the retention
-    // assertions, release only the actual native owners this test created.
-    for (const runtime of windowsRuntimes) {
-      await runtime.close();
-      windowsRuntimes.delete(runtime);
-    }
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
-/** A failed close whose diagnostic names exactly these unverified sessions. */
+registerIdaFixtureCleanup(roots);
 const reportsSessions = (...sessions: readonly object[]) => ({
   error: {
     diagnostics: { upstream_sessions: { state: "unverified", sessions } },
@@ -294,6 +278,148 @@ describe("headless IDA producer pagination", () => {
       native_value_flow: null,
     });
     await client.close();
+  });
+});
+
+describe("headless IDA truncated string search pages", () => {
+  const query = { pattern: "needle", case_sensitive: true };
+  const firstPage = {
+    matches: [{ addr: "0x3000", string: "needle first" }],
+    cursor: { next: 1 },
+  };
+  const downloadHint = "Retrieve the full result from the upstream server.";
+  const truncatedPage = () =>
+    decodeIdaToolResult({
+      content: [],
+      structuredContent: {
+        matches: [{ addr: "0x3001", string: "needle preview" }],
+        cursor: { done: true },
+      },
+      _meta: {
+        ida_mcp: { output_truncated: true, download_hint: downloadHint },
+      },
+    });
+
+  it("retries explicit truncation at the same cursor with a smaller page", async () => {
+    const { producer, client } = await fixture("headless");
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      if (args.offset === 0) return firstPage;
+      if (args.offset === 1 && args.limit === 100) return truncatedPage();
+      if (args.offset === 1)
+        return {
+          matches: [{ addr: "0x3001", string: "needle second" }],
+          cursor: { next: 73 },
+        };
+      return {
+        matches: [{ addr: "0x3002", string: "needle third" }],
+        cursor: { done: true },
+      };
+    };
+    try {
+      const result = await client.execute("search_strings", query);
+      if (!result.ok) throw result.error;
+      expect(result.value.result).toEqual([
+        { address: "0x3000", value: "needle first" },
+        { address: "0x3001", value: "needle second" },
+        { address: "0x3002", value: "needle third" },
+      ]);
+      expect(JSON.stringify(result.value.rawResult)).not.toContain(
+        "needle preview",
+      );
+      expect(
+        producer.calls
+          .filter(({ name }) => name === "find_regex")
+          .map(({ args: { pattern, offset, limit } }) => [
+            pattern,
+            offset,
+            limit,
+          ]),
+      ).toEqual([
+        ["needle", 0, 100],
+        ["needle", 1, 100],
+        ["needle", 1, 50],
+        ["needle", 73, 50],
+      ]);
+    } finally {
+      await expectCleanClose(producer, client);
+    }
+  });
+
+  it.each(["one result", "page deadline"] as const)(
+    "retains complete earlier Evidence when truncation retries stop at %s",
+    async (stop) => {
+      const { producer, client } = await fixture("headless");
+      let elapsedMs = 0;
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => elapsedMs);
+      const call = vi.spyOn(producer as IdaMcpConnection, "call");
+      producer.overrideCall = (name, args) => {
+        if (name !== "find_regex") return undefined;
+        if (args.offset === 0) return firstPage;
+        if (stop === "page deadline") elapsedMs += 600;
+        return truncatedPage();
+      };
+      try {
+        const result = await client.execute("search_strings", query);
+        if (result.ok) throw new Error("Expected truncation failure");
+        expect(result.error).toBeInstanceOf(AnalysisProtocolError);
+        expect(result.error.message).toContain(downloadHint);
+        expect(result.error.partialObservation).toMatchObject({
+          normalized_result: {
+            status: "partial",
+            observations: expect.arrayContaining([
+              expect.objectContaining({
+                tool: "find_regex",
+                result: firstPage,
+              }),
+            ]),
+          },
+        });
+        expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+          "needle preview",
+        );
+        const attempts = call.mock.calls.filter(
+          ([name, args]) => name === "find_regex" && args.offset === 1,
+        );
+        expect(attempts.map(([, args]) => args.limit)).toEqual(
+          stop === "one result" ? [100, 50, 25, 12, 6, 3, 1] : [100, 50],
+        );
+        if (stop === "page deadline")
+          expect(attempts[1]?.[2]?.timeoutMs).toBe(400);
+      } finally {
+        clock.mockRestore();
+        await expectCleanClose(producer, client);
+      }
+    },
+  );
+
+  it("honors caller cancellation before issuing a truncation retry", async () => {
+    const { producer, client } = await fixture("headless");
+    const controller = new AbortController();
+    const reason = { request: "cancel string search retry" };
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      if (args.offset === 0) return firstPage;
+      queueMicrotask(() => controller.abort(reason));
+      return truncatedPage();
+    };
+    try {
+      const result = await client.execute("search_strings", query, {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(reason);
+      expect(
+        producer.calls
+          .filter(({ name }) => name === "find_regex")
+          .map(({ args }) => args.offset),
+      ).toEqual([0, 1]);
+    } finally {
+      await expectCleanClose(producer, client);
+    }
   });
 });
 
@@ -1415,14 +1541,12 @@ describe("headless IDA reaped worker cleanup", () => {
     const result = await client.close();
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.cleanupIncomplete).toBe(true);
-    // The released session must not be named as the remaining worker.
     expect(result).toMatchObject(reportsSessions(LIVE_PEER));
     expect(producer.closes).toBe(0);
     expect(
       (await readdir(root)).some((name) => name.startsWith("rea-ida-")),
     ).toBe(true);
 
-    // A retry whose inventory is unavailable keeps the observed blocker.
     producer.beforeCall = async (name) => {
       if (name === "idb_list") throw new Error("inventory unavailable");
     };
@@ -1454,7 +1578,6 @@ describe("headless IDA reaped worker cleanup", () => {
   });
 });
 
-/** A rejected open response, with helpers for separately inventoried workers. */
 const rejectedOpenFixture = async () => {
   const { producer, client } = await fixture("headless");
   producer.overrideCall = (name) =>
@@ -1610,7 +1733,6 @@ describe("headless IDA cleanup diagnostics for observed peers", () => {
   });
 });
 
-/** A completed open response is not proof that its private Worker was ever released. */
 describe("headless IDA unresolved successful-open ownership", () => {
   it.each(["matching", "foreign-input", "malformed"] as const)(
     "retains the private input after %s success with incomplete initial discovery",
@@ -1662,8 +1784,6 @@ describe("headless IDA unresolved successful-open ownership", () => {
         false,
       );
 
-      // A later positive private ownership record permits ordinary save=false
-      // cleanup, without ever adopting the foreign open-response identity.
       hidden = false;
       expect((await client.close()).ok).toBe(true);
       expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual(
@@ -2280,7 +2400,6 @@ describe("headless IDA literal string predicate pushdown", () => {
 describe("headless IDA open rejection", () => {
   it("reports the supervisor's open deadline as a provider timeout", async () => {
     const { producer, client } = await fixture("headless");
-    // ida-pro-mcp c133c385 idalib_supervisor.py reports a reaped open this way.
     producer.overrideCall = (name) =>
       name === "idb_open"
         ? {
@@ -2322,5 +2441,131 @@ describe("headless IDA open rejection", () => {
     );
     expect(result.error.message).not.toContain("malformed or unsupported");
     expect((await client.close()).ok).toBe(true);
+  });
+});
+
+describe("IDA results on an encrypted Mach-O slice", () => {
+  const openEncrypted = async (mode: "attached" | "headless") => {
+    const { root } = await createIdaTarget();
+    roots.push(root);
+    const image = encryptedMacho(1);
+    const path = join(root, "App");
+    await writeFile(path, image);
+    const target: BinaryTarget = {
+      path,
+      sha256: createHash("sha256").update(image).digest("hex"),
+      kind: "executable",
+      format: "mach-o",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+    };
+    const client = new IdaSessionClient(
+      {
+        command: "fixture",
+        args: [],
+        env: {},
+        mode,
+        protocol: mode === "attached" ? "native" : "modern",
+        timeoutMs: 1000,
+        workspaceRoot: root,
+      },
+      target,
+      new RecordingIdaMcp(target, mode),
+    );
+    return { client, path };
+  };
+
+  const encryptionNotes = async (mode: "attached" | "headless") => {
+    const { client } = await openEncrypted(mode);
+    try {
+      const result = await client.execute("health", {});
+      if (!result.ok) throw result.error;
+      return result.value.limitations.join("\n");
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  };
+
+  it("leaves a headless database's ciphertext addresses unknown, since IDA's load base is unverified", async () => {
+    const notes = await encryptionNotes("headless");
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "IDA loaded REA's thin image of this slice, but REA has not verified that IDA maps it at the slice's declared addresses; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("leaves an attached database's ciphertext addresses unknown", async () => {
+    const notes = await encryptionNotes("attached");
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "The attached IDA database may rebase, patch or decrypt this image; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
+    const { client, path } = await openEncrypted("attached");
+    await expectCancelledReadCleanup(
+      path,
+      (signal) => client.execute("health", {}, { signal }),
+      () => client.close(),
+    );
+  });
+
+  it("answers no ready-only request until an encryption read completes", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    fault.release();
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(await client.executeIfReady("health", {})).toBeUndefined();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    const ready = await client.executeIfReady("health", {});
+    if (ready === undefined || !ready.ok)
+      throw new Error("Expected a ready-only answer after the read");
+    expect(ready.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
+  });
+
+  it("retries a retained descriptor before the next read and refuses the read while it stays open", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(fault.state.closeAttempts).toBe(1);
+    const blocked = await client.execute("health", {});
+    if (blocked.ok)
+      throw new Error("Expected the retained descriptor to block");
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(blocked.error.cleanupResources).toContain(path);
+    expect(fault.state.closeAttempts).toBe(2);
+    fault.release();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    expect(fault.state.closeAttempts).toBe(3);
+    expect(admitted.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
   });
 });

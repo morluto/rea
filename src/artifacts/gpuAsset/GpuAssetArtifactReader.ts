@@ -45,10 +45,6 @@ const LABELS: Readonly<Record<GpuAssetFormat, string>> = {
   ktx2: "KTX2 texture",
 };
 
-/**
- * Declared header facts and regions of a GPU asset container. Payloads are
- * listed as stored byte ranges and never decoded or decompressed.
- */
 export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMetadata> {
   override readonly format: GpuAssetFormat;
 

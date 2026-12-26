@@ -9,7 +9,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
-/** Static APK signature-scheme inspection of a selected local archive. */
 export const INSPECT_APK_SIGNATURE_CONTRACT = {
   name: "inspect_apk_signature",
   availability: "standalone",
@@ -34,7 +33,6 @@ export const INSPECT_APK_SIGNATURE_CONTRACT = {
   ],
 } as const satisfies ToolContract;
 
-/** Keep the public catalog in its existing order, using its named contract. */
 export const APK_SIGNATURE_TOOL_CONTRACTS = [
   INSPECT_APK_SIGNATURE_CONTRACT,
 ] as const;

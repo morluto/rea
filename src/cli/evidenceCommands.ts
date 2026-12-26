@@ -6,6 +6,7 @@ import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
+import { CLI_SINGLE_REPORT_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { z } from "zod";
@@ -19,17 +20,13 @@ import { clusterArtifactEvidenceCommand } from "../application/artifacts/Artifac
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
-import { ok } from "../domain/result.js";
-import { logCliCommand } from "../cliLogging.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
+import { err, ok } from "../domain/result.js";
+import { logCliResult, cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import type { JsonValue } from "../domain/jsonValue.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 
-/** Register caller-path Evidence commands. */
 export const registerEvidenceCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -42,36 +39,48 @@ export const registerEvidenceCommands = (
     }),
     run: ({ args }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, "evidence-import", async () => {
-          const imported = await importEvidenceBundleCommand(args.path, signal);
-          return imported.ok ? imported.value : cliError(imported.error);
-        }),
+        logCliResult(logger, "evidence-import", "Analysis failed", () =>
+          importEvidenceBundleCommand(args.path, signal),
+        ),
       ),
   });
-  registerCliCommand(cli, CLI_COMMANDS.evidenceExport, {
-    description: "Validate and atomically export canonical Evidence JSON",
-    args: z.object({
-      source: localPathStringSchema.describe(
-        "Existing evidence bundle JSON path",
-      ),
-      output: localPathStringSchema.describe("Canonical output JSON path"),
-    }),
-    options: z.object({
-      overwrite: z.boolean().default(false).describe("Replace output file"),
-    }),
-    run: ({ args, options }) =>
-      withCommandCancellation((signal) =>
-        logCliCommand(logger, "evidence-export", async () => {
-          const exported = await exportEvidenceBundleCommand(
-            args.source,
-            args.output,
-            options.overwrite,
-            signal,
-          );
-          return exported.ok ? exported.value : cliError(exported.error);
-        }),
-      ),
-  });
+  registerCliCommand(
+    cli,
+    CLI_COMMANDS.evidenceExport,
+    {
+      description:
+        "Validate and atomically export the whole bundle as canonical Evidence JSON. Export cannot split a bundle or convert it for older readers.",
+      reportFormats: CLI_SINGLE_REPORT_FORMATS,
+      args: z.object({
+        source: localPathStringSchema.describe(
+          "Existing evidence bundle JSON path",
+        ),
+        output: localPathStringSchema.describe("Canonical output JSON path"),
+      }),
+      options: z.object({
+        overwrite: z.boolean().default(false).describe("Replace output file"),
+      }),
+      run: ({ args, options }) =>
+        withCommandCancellation((signal) =>
+          logCliResult(logger, "evidence-export", "Analysis failed", () =>
+            exportEvidenceBundleCommand(
+              args.source,
+              args.output,
+              options.overwrite,
+              signal,
+            ),
+          ),
+        ),
+    },
+    {
+      operations: [
+        {
+          name: "export_evidence_bundle",
+          flags: { overwrite: "--overwrite" },
+        },
+      ],
+    },
+  );
   registerContractCommand(
     cli,
     logger,
@@ -123,7 +132,7 @@ export const registerEvidenceCommands = (
         operation,
         signal,
       );
-      return publishCliAnalysisEvidence(clustered, {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(clustered), {
         operation,
         signal,
         detail: delivery?.detail,
@@ -154,7 +163,7 @@ export const registerEvidenceCommands = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, "compare", async () => {
+          logCliResult(logger, "compare", "Analysis failed", async () => {
             const decoded =
               options.record_pairs === undefined
                 ? { ok: true as const, value: [] }
@@ -163,26 +172,25 @@ export const registerEvidenceCommands = (
                     "compare_bundles",
                     signal,
                   );
-            if (!decoded.ok) return decoded.error;
+            if (!decoded.ok) return decoded;
             const input = { record_pairs: decoded.value };
             const selected = bundleComparisonInputSchema
               .pick({ record_pairs: true })
               .safeParse(input);
             if (!selected.success)
-              return cliError(
+              return err(
                 analysisInputErrorFromIssues(
                   "compare_bundles",
                   selected.error.issues,
                   input,
                 ),
               );
-            const compared = await compareEvidenceBundlesCommand({
+            return compareEvidenceBundlesCommand({
               leftPath: args.left,
               rightPath: args.right,
               recordPairs: selected.data.record_pairs,
               signal,
             });
-            return compared.ok ? compared.value : cliError(compared.error);
           }),
         ),
     },
@@ -196,8 +204,3 @@ export const registerEvidenceCommands = (
     },
   );
 };
-
-const cliError = (error: AnalysisError): JsonValue => ({
-  error: "Analysis failed",
-  ...projectAnalysisError(error),
-});

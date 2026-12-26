@@ -5,7 +5,6 @@ import type { ElectronActiveObservationPort } from "./javascript/ElectronActiveO
 import type { JavaScriptRuntimeObservationPort } from "./javascript/JavaScriptRuntimeObservationPort.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 
-/** Existing observation ports loaded independently at MCP startup. */
 export interface OptionalObservationProviders {
   readonly browserObservation?: BrowserObservationPort;
   readonly browserScenarioCapture?: BrowserScenarioCapturePort;
@@ -14,7 +13,6 @@ export interface OptionalObservationProviders {
   readonly javascriptRuntimeObservation?: JavaScriptRuntimeObservationPort;
 }
 
-/** A module failed before its port could be constructed; no engine was opened. */
 export interface OptionalProviderLoadFailure {
   readonly providerId: string;
   readonly reason: string;
@@ -29,12 +27,10 @@ export type OptionalProviderLoadFailures = Readonly<
   >
 >;
 
-/** Successful ports and failed peers from one independent loading attempt. */
 export interface OptionalProviderLoadResult extends OptionalObservationProviders {
   readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
 }
 
-/** Preserve the module's failure reason through the existing tool error algebra. */
 export const optionalProviderUnavailable = (
   failure: OptionalProviderLoadFailure,
   operation: string,

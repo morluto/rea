@@ -1,4 +1,3 @@
-/** Function analysis and annotation operations admitted by the Ghidra adapter. */
 export const GHIDRA_FUNCTION_OPERATIONS = [
   "annotate_native_function",
   "define_native_data_types",

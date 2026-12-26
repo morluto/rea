@@ -152,7 +152,6 @@ const failingHttpConnection = (
   credential: string,
   response: Response | Error,
 ) => {
-  // Exercise the real SDK consumer with an explicitly simulated Fetch boundary.
   vi.stubGlobal(
     "fetch",
     response instanceof Error
@@ -665,6 +664,9 @@ it("uses the actual SDK abort outcome to preserve the caller reason", async () =
     idaConnectionDependencies(),
   );
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { caller: "exact opaque reason" };
   try {
     await connection.connect();
@@ -706,7 +708,6 @@ it("keeps a real SDK physical failure when abort arrives during its outer unwind
     .spyOn(Client.prototype, "callTool")
     .mockImplementation(function (this: Client, params, options) {
       return callTool.call(this, params, options).catch((cause: unknown) => {
-        // The SDK has already rejected this request. Delay only its outer unwind.
         queueMicrotask(() => controller.abort(reason));
         throw cause;
       });
@@ -1009,7 +1010,6 @@ it("preserves independent transport-close and exact rejected response-cancellati
     expect(cancel).toHaveBeenCalledOnce();
   } finally {
     transportClose.mockRestore();
-    // A rejected Web Stream cancel cannot be retried; keep its exact failure.
     await connection.close().catch(() => undefined);
   }
 });
@@ -1225,6 +1225,9 @@ it("closes an acquired parked error reader after caller abort and preserves the 
   });
   const connection = cleanupConnection();
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { caller: "parked diagnostic abort" };
   try {
     await connection.connect();

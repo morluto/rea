@@ -16,7 +16,6 @@ import {
   type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
 
-/** Project JavaScript-requested native addon binding and re-export surfaces. */
 export const addElectronNativeBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -44,8 +43,6 @@ const addNativeBinding = (
           directoryPaths: context.directoryPaths,
           moduleKind: value.module_kind,
         }).resolved_path;
-  // Extension probing can resolve `./addon.node` to `addon.node.js`; only a
-  // native-addon artifact can expose the requested binding.
   const addon =
     resolved === null ||
     context.filesByPath.get(resolved)?.kind !== "native-addon"

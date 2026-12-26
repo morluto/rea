@@ -2,7 +2,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileOutput } from "../../src/process/ExecFileOutput.js";
 
-/** Run Git's fixture and oracle commands without host configuration or hooks. */
 export const createReferenceSourceGitFixture = async (
   configuration: string,
 ) => {

@@ -6,7 +6,6 @@ import { safeParseJson } from "../domain/safeJson.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { BrowserScenarioSaveEntry } from "../domain/browserScenarioValues.js";
 
-/** Bound decoded JSON before parsing; UTF-8 needs at most three bytes per UTF-16 code unit. */
 export const MAX_SAVED_RESPONSE_CHARACTERS = 4_000_000;
 export const MAX_SAVED_RESPONSE_BYTES = 3 * MAX_SAVED_RESPONSE_CHARACTERS;
 
@@ -24,7 +23,6 @@ export interface ResponseValue {
   readonly value: string | number;
 }
 
-/** Keep unrelated fields usable while marking numbers that cannot be selected exactly. */
 export const parseScenarioValueJson = (text: string) =>
   safeParseJson(text, (_key, value, context) =>
     typeof value === "number" && !isExactJsonNumber(value, context?.source)
@@ -32,7 +30,6 @@ export const parseScenarioValueJson = (text: string) =>
       : value,
   );
 
-/** Exact own-property lookup: an absent pointer remains distinct from a non-scalar value. */
 export const responsePointerValue = (
   value: unknown,
   pointer: string,
@@ -53,7 +50,6 @@ export const responsePointerValue = (
   return current;
 };
 
-/** Both bindings and source-body redaction use the same decoded values and exact-number policy. */
 export const readResponseValues = (
   body: string | Uint8Array | undefined,
   entries: readonly BrowserScenarioSaveEntry[],
@@ -111,16 +107,13 @@ interface ResponseBodySource {
   body(): Promise<Buffer>;
 }
 
-/** DEFLATE decodes at most 1032 bytes per byte it reads (zlib's limit), so a gzip or deflate body's received size bounds its decoded size. */
 const DEFLATE_MAX_EXPANSION = 1032;
 
-/** The most bytes a response decodes to, from the bytes received (or its declared length, for one served from cache) and its content codings; undefined when they cannot bound it. */
 export const decodedBodyBound = (
   received: number | undefined,
   headers: Readonly<Record<string, string>>,
 ): number | undefined => {
   const declared = headers["content-length"]?.trim();
-  // Content-Length allows leading zeros; only significant digits bound precision.
   const bytes =
     received !== undefined && Number.isSafeInteger(received) && received > 0
       ? received
@@ -139,7 +132,6 @@ export const decodedBodyBound = (
   return bound;
 };
 
-/** The caller owns deadline/cancellation; unknown decoded bounds never request a whole body. */
 export const readBoundedResponseBody = async (
   response: ResponseBodySource,
   maxBytes: number,
@@ -170,7 +162,6 @@ export const readBoundedResponseBody = async (
     : ok(body);
 };
 
-/** Replace selected JSON tokens and known decoded string secrets; preserve other source spellings and whitespace. */
 export const redactResponseSource = (
   text: string,
   values: readonly ResponseValue[],

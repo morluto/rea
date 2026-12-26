@@ -127,7 +127,6 @@ it("keeps a malformed provenance report distinct from the fixed report allowance
   if (!(refusal instanceof ProviderAdapterError))
     throw new Error("Expected a wrapped Wakaru report refusal");
   const projected = projectAnalysisError(refusal);
-  // doctor cannot check Wakaru, so the unclassified failure says so plainly.
   expect(projected.message).toMatch(/did not classify the failure/iu);
   expect(projected.remediation.action).toMatch(
     /unchanged request.*not expected to succeed/iu,

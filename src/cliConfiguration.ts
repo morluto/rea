@@ -1,10 +1,6 @@
 import { parseLogLevel } from "./config/processStart.js";
 import { projectAnalysisError } from "./domain/analysisErrorProjection.js";
 
-/**
- * Describe invalid CLI settings before loading command implementations.
- * CLI, MCP and Doctor share the process-start configuration contract.
- */
 export const cliConfigurationError = (
   selectedEnvironment: Readonly<Record<string, string | undefined>>,
 ): string | undefined => {

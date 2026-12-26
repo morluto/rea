@@ -28,7 +28,6 @@ import {
 
 const OPERATION = INSPECT_YARA_MATCHES_OPERATION;
 
-/** Shared caller validation, limit resolution and Evidence provenance for CLI/MCP. */
 export class YaraMatchesService extends ArtifactProviderService<YaraMatchesPort> {
   constructor(
     provider: YaraMatchesPort,
@@ -59,7 +58,7 @@ export class YaraMatchesService extends ArtifactProviderService<YaraMatchesPort>
     const buildEvidence = (report: YaraMatches): Evidence =>
       observedFileEvidence(
         report,
-        this.provider.identity,
+        this.provider.evidenceProvider(report.implementation),
         OPERATION,
         parameters,
         report.rule_files.map(({ path }) => ({

@@ -84,8 +84,6 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe("com.android.vending");
   });
 
-  // Package Manager prints an absent String field as the text "null"; a
-  // missing or empty declaration means the same absence (morluto/rea#3943).
   it.each([
     ["the literal null sentinel", "installerPackageName=null"],
     ["an empty value", "installerPackageName="],
@@ -97,8 +95,6 @@ describe("parseDumpsysPackageOutput", () => {
     });
   });
 
-  // A manifest may declare the literal string "null" as its version name and
-  // dumpsys prints it the same way as an absent one, so the text is kept.
   it("keeps a version name printed as the text null", () => {
     expect(
       parseDumpsysPackageOutput(
@@ -319,18 +315,53 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe(1);
   });
 
-  it("counts permission names containing hyphens and dollar signs", () => {
+  it.each([
+    [
+      "hyphens and dollar signs",
+      2,
+      [
+        "    com.example.permission-Hyphen",
+        "    com.example.permission$Dollar",
+      ],
+    ],
+    [
+      "restricted markers before the next section",
+      2,
+      [
+        "    android.permission.WRITE_EXTERNAL_STORAGE: restricted=true",
+        "    android.permission.CAMERA",
+        "  install permissions:",
+        "    android.permission.CAMERA: granted=true",
+      ],
+    ],
+    [
+      "Unicode names with spaces",
+      2,
+      [
+        "    com.example.permission.\u00c9CRIRE WITH SPACE",
+        "    android.permission.CAMERA",
+      ],
+    ],
+    [
+      "a same-indent field that ends the section",
+      1,
+      [
+        "    android.permission.INTERNET",
+        "  gids=[1000]",
+        "    android.permission.CAMERA",
+      ],
+    ],
+  ])("counts requested permissions with %s", (_case, count, lines) => {
     expect(
       parseDumpsysPackageOutput(
         [
           "Package [com.example] (abcdef):",
           "  pkg=Package{abcdef com.example}",
           "  requested permissions:",
-          "    com.example.permission-Hyphen",
-          "    com.example.permission$Dollar",
+          ...lines,
         ].join("\n"),
       ).requestedPermissions,
-    ).toBe(2);
+    ).toBe(count);
   });
 });
 

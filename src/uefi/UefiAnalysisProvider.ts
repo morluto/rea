@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { hexOffset as hex } from "./UefiBytes.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
@@ -24,6 +25,7 @@ import {
   carriedReason,
   AnalysisInputError,
   AnalysisTimeoutError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { jsonValueSchema, ownedJsonValueSchema } from "../domain/jsonValue.js";
@@ -165,10 +167,6 @@ type ExtractInput = Extract<
 >["input"];
 type ExtractedFile = UefiExtractResult["files"][number];
 
-/**
- * Map each FFS file and section logical path to the file that owns it. Decoded
- * streams are named by their carrier section, so they resolve to that file.
- */
 const ffsFileOwners = (
   scan: UefiImageScanSummary,
 ): ReadonlyMap<string, NonNullable<ExtractedFile["ffs_file"]>> => {
@@ -189,7 +187,6 @@ const ffsFileOwners = (
 };
 type ExtractionRange = UefiPayload["range"];
 
-/** Offsets are scoped to the scanner's exact stream and may repeat across streams. */
 const selectTarget = (
   scan: UefiImageScanSummary,
   target: ExtractInput["target"],
@@ -249,12 +246,6 @@ const selectTarget = (
   return record;
 };
 
-/**
- * Pure TypeScript UEFI provider: static flash-image cartography plus budgeted
- * extraction. LZMA payloads decode through one owned, freshly spawned node
- * worker per stream; budgets are enforced by the worker reply contract. No
- * prlimit wrapper and no external tools are involved.
- */
 export class UefiAnalysisProvider implements UefiAnalysisPort {
   #closing = false;
   readonly #operations = new SerialTaskQueue();
@@ -307,19 +298,16 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         ]),
       };
     }
-    // Admit one operation at a time so the advertised single decode-worker lane
-    // cannot become one worker per overlapping call.
     const signal = options?.signal;
-    if (signal?.aborted) return this.#cancelled(request, signal.reason);
+    if (isAborted(signal)) return this.#cancelled(request, signal.reason);
     const started = { value: false };
     const queued = this.#operations.run(async () => {
       started.value = true;
       // A queued request cancelled while waiting must not run behind the active
       // one; skip it when it reaches the head of the queue.
-      if (signal?.aborted) return this.#cancelled(request, signal.reason);
+      if (isAborted(signal)) return this.#cancelled(request, signal.reason);
       return this.#executeWithDeadline(request, options);
     });
-    // Let a caller stop waiting on a not-yet-started request immediately.
     return signal === undefined
       ? queued
       : this.#raceWithAbort(queued, request, signal, started);
@@ -341,23 +329,21 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     signal: AbortSignal,
     started: { value: boolean },
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (signal.aborted && !started.value) {
+    if (isAborted(signal) && !started.value) {
       return Promise.resolve(this.#cancelled(request, signal.reason));
     }
     return new Promise<Result<AnalysisExecution, AnalysisError>>((resolve) => {
       const onAbort = () => {
-        // Only a not-yet-started job may return early; a started job must finish
-        // so its cleanup and completed work are preserved.
         if (!started.value) resolve(this.#cancelled(request, signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = addAbortListener(signal, onAbort);
       queued.then(
         (result) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve(result);
         },
         (cause: unknown) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve({
             ok: false,
             error: classifyProviderFailure(
@@ -370,7 +356,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     });
   }
 
-  /** Bound the whole request with one deadline, including every decode stage. */
   async #executeWithDeadline(
     request: UefiRequest,
     options?: ExecutionOptions,
@@ -389,8 +374,11 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       controller.abort(
         cancelledBy(request.operation, carriedReason(parent?.reason)),
       );
+    const parentAbort =
+      parent?.aborted === false
+        ? addAbortListener(parent, onParentAbort)
+        : undefined;
     if (parent?.aborted) onParentAbort();
-    else parent?.addEventListener("abort", onParentAbort, { once: true });
     const checkpoint = (): void => {
       if (performance.now() >= deadline) expire();
       controller.signal.throwIfAborted();
@@ -414,7 +402,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       };
     } finally {
       clearTimeout(timer);
-      parent?.removeEventListener("abort", onParentAbort);
+      parentAbort?.[Symbol.dispose]();
     }
   }
 
@@ -609,14 +597,12 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     ]);
   }
 
-  /** AMI NVAR and EDK2 variable stores are parsed from the raw image. */
   #inspectNvram(
     request: Extract<UefiRequest, { operation: "inspect_uefi_nvram" }>,
     imageSha256: string,
     image: Buffer,
     checkpoint: () => void,
   ): AnalysisExecution {
-    // One structural record ceiling covers the whole inspection.
     const records = new Budget(UEFI_FIRMWARE_LIMITS.scanRecords);
     const ami = scanAmiNvramStores(
       image,
@@ -668,8 +654,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     const plan: UefiPublicationEntry[] = [];
     const emittedStreams = new Set<string>();
     let stagedBytes = 0;
-    // Payloads the caller's output budget kept from publication, by the
-    // parameter that stopped each one.
     const unpublished = { max_output_files: 0, max_output_bytes: 0 };
     let unpublishedBytes = 0;
     const budgetGaps = new Set<UefiExtractResult["extraction_gaps"][number]>();
@@ -726,8 +710,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         );
         return null;
       }
-      // Logical labels retain ':' and brackets. Output paths use portable
-      // characters and distinguish repeated GUIDs by their observed file offset.
       const relativePath = `${logicalPath.replaceAll(":", "-").replaceAll("[", "-").replaceAll("]", "")}.${suffix}.bin`;
       stagedBytes += payload.bytes.length;
       plan.push({
@@ -903,7 +885,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       ...(input.target.kind === "whole-image"
         ? scan.limitations
         : gaps
-            // The budget limitation above stands for its per-payload gaps.
             .filter(
               (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
             )

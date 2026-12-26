@@ -24,13 +24,11 @@ import {
   type JavaScriptExportShapePairing,
 } from "./javascriptExportShapeVariants.js";
 
-/** Pure comparison input after application-layer Evidence authentication. */
 export interface JavaScriptExportShapeComparisonProjectionInput {
   readonly left: JavaScriptExportShapeSideInput;
   readonly right: JavaScriptExportShapeSideInput;
 }
 
-/** Compare exact selected export return shapes without executing JavaScript. */
 export const compareJavaScriptExportShapes = (
   input: JavaScriptExportShapeComparisonProjectionInput,
 ): JavaScriptExportShapeComparisonResult => {
@@ -124,7 +122,6 @@ interface CoverageInput {
   readonly summary: JavaScriptExportShapeComparisonResult["summary"];
 }
 
-/** Return the recorded coverage only when an export has a return-shape projection. */
 const sourceCoverage = (selection: SelectedJavaScriptExport) =>
   selection.projection?.return_shape_coverage;
 
@@ -136,8 +133,6 @@ const comparisonCoverage = (context: CoverageInput) => {
     context.right.selection.omitted_candidates;
   const truncated = comparisonTruncated(context, omittedCandidates);
   const partial = comparisonPartial(context);
-  // A source graph that cannot tell its coverage makes the comparison
-  // unknown, even beside a known gap.
   const graphs = joinCoverageStatus([
     applicationCoverageKnowledge(context.input.left.graph.coverage.status),
     applicationCoverageKnowledge(context.input.right.graph.coverage.status),
@@ -158,8 +153,6 @@ const comparisonCoverage = (context: CoverageInput) => {
     unpaired_right_variants: context.pairing.unpairedRight.length,
     omitted_left_variants: context.leftRetained.omitted,
     omitted_right_variants: context.rightRetained.omitted,
-    // omitted_return_sites is itself null when the projection could not
-    // count them.
     left_source_omitted_variants: leftSource?.omitted_return_sites ?? null,
     right_source_omitted_variants: rightSource?.omitted_return_sites ?? null,
     left_omitted_fields: leftSource?.omitted_fields ?? null,
@@ -218,7 +211,6 @@ const selectionPartial = (selection: SelectedJavaScriptExport): boolean => {
   );
 };
 
-/** Name each side whose source omission counts are null, and why. */
 const unknownSourceLimitations = (
   left: SelectedJavaScriptExport,
   right: SelectedJavaScriptExport,

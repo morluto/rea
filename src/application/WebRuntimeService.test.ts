@@ -20,6 +20,13 @@ import {
 } from "../../tests/fixtures/ownerObservationExpectation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { parseEvidence } from "../domain/evidence.js";
+import { observeWebExecutionInputSchema } from "../domain/webExecution.js";
+import { inspectWebEventListenersInputSchema } from "../domain/webEventListeners.js";
+
+const observeInput = (input: unknown) =>
+  observeWebExecutionInputSchema.parse(input);
+const inspectInput = (input: unknown) =>
+  inspectWebEventListenersInputSchema.parse(input);
 
 it.each(
   (["observe", "inspect"] as const).flatMap((operation) =>
@@ -81,8 +88,10 @@ it.each(
     };
     const result =
       operation === "observe"
-        ? await service.observe({ ...scope, observation_ms: 5 })
-        : await service.inspect({ ...scope, selector: "#selected" });
+        ? await service.observe(observeInput({ ...scope, observation_ms: 5 }))
+        : await service.inspect(
+            inspectInput({ ...scope, selector: "#selected" }),
+          );
     const valid =
       field === "valid" || field === "unavailable" || field === "excluded";
     expect(result.ok).toBe(valid);
@@ -97,7 +106,7 @@ it.each(
   },
 );
 
-it("rejects malformed input and prior cancellation without calling a provider", async () => {
+it("rejects prior cancellation without calling a provider", async () => {
   const provider = recordingWebRuntimePort();
   const service = new WebRuntimeService({
     identity: () => provider.identity(),
@@ -108,16 +117,13 @@ it("rejects malformed input and prior cancellation without calling a provider", 
       throw new Error("Provider must not be called");
     },
   });
-  const malformed = await service.observe({
-    cdp_endpoint: "https://remote.example",
-    target_id: "page",
-  });
-  if (malformed.ok)
-    throw new Error("Invalid endpoint must fail before execution");
-  expect(malformed.error._tag).toBe("AnalysisInputError");
   const reason = { requested: "stop before provider admission" };
   const cancelled = await service.inspect(
-    {},
+    inspectInput({
+      cdp_endpoint: "http://127.0.0.1:9222",
+      target_id: "page",
+      selector: "#selected",
+    }),
     { signal: AbortSignal.abort(reason) },
   );
   if (cancelled.ok)
@@ -144,13 +150,15 @@ it("preserves actual provider failures and rejects changed target/selector ident
         selected_node: { ...captured.selected_node, selector: "#different" },
       }),
   });
-  const failed = await service.observe({
-    cdp_endpoint: args.cdp_endpoint,
-    target_id: args.target_id,
-    observation_ms: 5,
-  });
+  const failed = await service.observe(
+    observeInput({
+      cdp_endpoint: args.cdp_endpoint,
+      target_id: args.target_id,
+      observation_ms: 5,
+    }),
+  );
   expect(failed).toEqual(err(timeout));
-  const changed = await service.inspect(args);
+  const changed = await service.inspect(inspectInput(args));
   if (changed.ok) throw new Error("Changed selection must be rejected");
   expect(changed.error._tag).toBe("AnalysisOutputError");
 });
@@ -172,7 +180,7 @@ it("converts raw execution retained by provider cleanup failure into partial Evi
     identity: runtimeIdentity,
     observeExecution: async () => err(failure),
     inspectEventListeners: async () => err(failure),
-  }).observe(args);
+  }).observe(observeInput(args));
   expect(result.ok).toBe(false);
   if (!result.ok) {
     expect(result.error).toBe(failure);
@@ -209,7 +217,7 @@ it("retains completed execution Evidence on late abort and keeps invalid output 
       return ok(webExecutionFixture(input.target_id, input.observation_ms));
     },
     inspectEventListeners: async () => err(unused),
-  }).observe(input, { signal: controller.signal });
+  }).observe(observeInput(input), { signal: controller.signal });
   if (completed.ok) throw new Error("Expected late cancellation");
   expect(completed.error._tag).toBe("AnalysisCancelledError");
   expect(completed.error.cause).toBe(cancellationReason);
@@ -241,7 +249,7 @@ it("retains completed execution Evidence on late abort and keeps invalid output 
     },
     inspectEventListeners: async () => err(unused),
   }).observe(
-    { ...input, allowed_origins: ["https://allowed.example"] },
+    observeInput({ ...input, allowed_origins: ["https://allowed.example"] }),
     { signal: late.signal },
   );
   expect(invalid).toMatchObject({
@@ -267,16 +275,20 @@ const callRuntime = (
     inspectEventListeners: async () => err(failure),
   });
   return operation === "observe"
-    ? service.observe({
-        cdp_endpoint: "http://127.0.0.1:9222",
-        target_id: "selected-page",
-        observation_ms: 5,
-      })
-    : service.inspect({
-        cdp_endpoint: "http://127.0.0.1:9222",
-        target_id: "selected-page",
-        selector: "#selected",
-      });
+    ? service.observe(
+        observeInput({
+          cdp_endpoint: "http://127.0.0.1:9222",
+          target_id: "selected-page",
+          observation_ms: 5,
+        }),
+      )
+    : service.inspect(
+        inspectInput({
+          cdp_endpoint: "http://127.0.0.1:9222",
+          target_id: "selected-page",
+          selector: "#selected",
+        }),
+      );
 };
 
 it.each([
@@ -390,8 +402,10 @@ it.each(["observe", "inspect"] as const)(
     };
     const result =
       operation === "observe"
-        ? await service.observe({ ...input, observation_ms: 5 })
-        : await service.inspect({ ...input, selector: "#selected" });
+        ? await service.observe(observeInput({ ...input, observation_ms: 5 }))
+        : await service.inspect(
+            inspectInput({ ...input, selector: "#selected" }),
+          );
     expect(result).toMatchObject({
       ok: false,
       error: {

@@ -2,6 +2,7 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { admitElfLoadSegment, elfLoadSpans } from "../elfProgramHeader.js";
 import {
   declaredFileRange,
+  safeUnsignedBinaryNumber,
   BinaryFormatFailure,
   type BinaryContainer,
   type ElfDynamicSegment,
@@ -61,12 +62,22 @@ const requireElfFileRange = (
         ? { offset: Number(offset) }
         : {}),
     });
-  if (size > end - offset)
+  if (size > end - offset) {
+    const requiredBytes = safeUnsignedBinaryNumber(size);
     throw new BinaryFormatFailure("truncated", message, {
       format: "elf",
       field: label,
       offset: Number(offset),
+      ...(requiredBytes === null
+        ? {}
+        : {
+            extent: {
+              availableBytes: fileSize - Number(offset),
+              requiredBytes,
+            },
+          }),
     });
+  }
 };
 
 export const readElfImageFromDirectorySize = (
@@ -85,7 +96,6 @@ export const readElfImageFromDirectorySize = (
       dynamicSegments.push(program);
       continue;
     }
-    // PT_INTERP and GNU program headers are not load segments.
     if (program.type !== 1) continue;
     const {
       flags,
@@ -170,7 +180,6 @@ export const readElfImageFromDirectory = (
 ): Extract<BinaryContainer, { format: "elf" }> =>
   readElfImageFromDirectorySize(bytes.length, directory);
 
-/** Map ELF machine identifiers to stable architecture names. */
 export const architectureForElfMachine = (machine: number): string => {
   const architecture = elfArchitecture(machine);
   if (architecture !== undefined) {
@@ -197,7 +206,6 @@ export const architectureForElfMachine = (machine: number): string => {
   }
 };
 
-/** Read ELF sections and file-backed program mappings without interpreting language metadata. */
 export const readElfImage = (
   bytes: Buffer,
   operation: string,
@@ -208,7 +216,6 @@ export const readElfImage = (
     readElfDirectoryFromBuffer(bytes, operation, budgets),
   );
 
-/** Same image as {@link readElfImage}. Section names yield through `pause`. */
 export const readElfImageCooperative = async (
   bytes: Buffer,
   operation: string,
@@ -224,7 +231,6 @@ export const readElfImageCooperative = async (
     decode,
   );
 
-/** Read ELF sections and program mappings positionally without buffering the whole file. */
 export const readElfImageFromReader = async (
   source: ByteSource,
   operation: string,

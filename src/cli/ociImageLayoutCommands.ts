@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected OCI image layouts through the same shared workflow as MCP. */
 export const registerOciImageLayoutCommands = (
   cli: CliInstance,
   logger: Logger,

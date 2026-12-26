@@ -10,10 +10,8 @@ import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 
-// Linux limits one argument to 128 KiB and macOS all arguments to 1 MiB.
 const COMMAND_LINE_LIMIT_BYTES = 1024 * 1024;
 
-/** An incompressible RGB PNG whose artifact JSON exceeds command-line limits. */
 const noisePng = (width: number, height: number): Buffer => {
   const rows = Array.from({ length: height }, () =>
     Buffer.concat([Buffer.of(0), randomBytes(width * 3)]),
@@ -121,7 +119,6 @@ describe("browser comparison JSON file inputs", () => {
       });
       expect(invalidArtifact.exitCode, invalidArtifact.stderr).toBe(1);
       expect(invalidArtifact.signal).toBeNull();
-      // The contract refuses the decoded artifact before analysis.
       expect(invalidArtifact.json).toMatchObject({
         code: "invalid_request",
         details: {
@@ -210,8 +207,9 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
   const damagedBytes = noisePng(1, 1);
   damagedBytes[29] = (damagedBytes[29] ?? 0) ^ 1;
   const damaged = JSON.stringify(createWebScreenshotArtifact(damagedBytes));
+  const valid = JSON.stringify(createWebScreenshotArtifact(noisePng(1, 1)));
   const damagedPng = await cli.run({
-    arguments: ["compare-web-screenshots", damaged, damaged, "--json"],
+    arguments: ["compare-web-screenshots", valid, damaged, "--json"],
     environment: process.env,
   });
   expect(damagedPng.exitCode, damagedPng.stderr).toBe(1);
@@ -221,7 +219,11 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     details: {
       operation: "compare_web_screenshots",
       issues: [
-        { path: [], reason: "invalid_format", message: expect.any(String) },
+        {
+          path: ["afterJson", "data_base64"],
+          reason: "invalid_format",
+          message: expect.any(String),
+        },
       ],
     },
   });
@@ -241,12 +243,7 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     ),
   );
   const malformedDeflatePng = await cli.run({
-    arguments: [
-      "compare-web-screenshots",
-      malformedDeflate,
-      malformedDeflate,
-      "--json",
-    ],
+    arguments: ["compare-web-screenshots", malformedDeflate, valid, "--json"],
     environment: process.env,
   });
   expect(malformedDeflatePng.exitCode, malformedDeflatePng.stderr).toBe(1);
@@ -255,7 +252,13 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     code: "invalid_request",
     details: {
       operation: "compare_web_screenshots",
-      issues: [{ path: [], reason: "invalid_format" }],
+      issues: [
+        {
+          path: ["beforeJson", "data_base64"],
+          reason: "invalid_format",
+          message: "Invalid PNG image data",
+        },
+      ],
     },
   });
 
@@ -307,7 +310,7 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
       resource: "memory",
       reported_limits: {
         maximum_working_memory_bytes: 256 * 1024 * 1024,
-        estimated_working_memory_bytes: "25769803911",
+        estimated_working_memory_bytes: "25769803902",
         before_dimensions: { width: 0x7fffffff, height: 1 },
         after_dimensions: { width: 0x7fffffff, height: 1 },
       },

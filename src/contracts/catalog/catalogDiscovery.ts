@@ -2,8 +2,6 @@ import { z } from "zod";
 import type { createCatalogIdentity } from "./catalogIdentity.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-// Retained views are loaded like producers: their full cross-domain output
-// contract is unnecessary until a task actually queries retained analysis.
 export const HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "binary_session",
   "open_binary",
@@ -11,8 +9,6 @@ export const HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "get_evidence_bundle",
 ]);
 
-// One page activates at most 20 schemas: callers can page a broad search instead
-// of inadvertently expanding the entire catalog into their client's context.
 const MAX_DISCOVERY_TOOLS = 20;
 const DEFAULT_DISCOVERY_PAGE_SIZE = 3;
 const pageSize = z
@@ -37,6 +33,7 @@ const inputSchema = z
       .describe(
         `At most ${MAX_DISCOVERY_TOOLS} exact tool names to load instead of searching.`,
       ),
+    load: z.boolean().default(true),
     offset: z.int().min(0).default(0),
     limit: pageSize.describe(
       `Search page size 1..${MAX_DISCOVERY_TOOLS} (default ${DEFAULT_DISCOVERY_PAGE_SIZE}); does not apply to exact names.`,
@@ -66,9 +63,8 @@ const outputSchema = z.strictObject({
         ),
       input_schema: z
         .record(z.string(), z.unknown())
-        .describe(
-          "The configured advertised input schema for calling this named tool.",
-        ),
+        .optional()
+        .describe("The advertised input schema when load is true."),
     }),
   ),
   next_step: z.string(),
@@ -79,7 +75,7 @@ export const DISCOVERY_REFRESH_GUIDANCE =
 
 export const DISCOVER_TOOLS = {
   name: "discover_tools",
-  description: `Find and load REA tools on demand. Search by task keywords (for example javascript, sqlite, strings, imports), or supply exact names. Returned tools become callable with their original names and full schemas. Loaded tools remain available for this connection. This only changes catalog visibility; it does not run analysis or grant execution authority. ${DISCOVERY_REFRESH_GUIDANCE}`,
+  description: `Find and load REA tools on demand. Search by task keywords (for example javascript, sqlite, strings, imports), or supply exact names. Searches load the matching page by default. Set load=false to preview names and descriptions, then load chosen names. Loaded tools remain available for this connection. This only changes catalog visibility; it does not run analysis or grant execution authority. ${DISCOVERY_REFRESH_GUIDANCE}`,
   inputSchema,
   outputSchema,
   annotations: {
@@ -92,7 +88,6 @@ export const DISCOVER_TOOLS = {
 export type CatalogIdentity = ReturnType<typeof createCatalogIdentity>;
 const digest = (value: unknown): string => sha256Hex(JSON.stringify(value));
 
-/** Identity covers the discoverable inventory and policy, not mutable visibility. */
 export const progressiveCatalogIdentity = (
   base: CatalogIdentity,
 ): CatalogIdentity => {

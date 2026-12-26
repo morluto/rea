@@ -1,3 +1,4 @@
+import { knownCoverage } from "../coverageAccumulator.js";
 import { appendToMapList, groupByNonNullKey } from "../appendToMapList.js";
 import { ARTIFACT_INTEGRITY_CHECKS } from "../artifactOperationError.js";
 import { coverageStatusSchema } from "../coverage.js";
@@ -5,6 +6,13 @@ import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { excludedValues } from "../schemaConstraints.js";
 import { z } from "zod";
 import {
+  androidJnaClasses,
+  androidJnaClassOf,
+  androidJnaLibraryFile,
+  type AndroidJnaClass,
+} from "./androidJnaBindings.js";
+import {
+  androidJnaRegistrationSchema,
   androidManifestSplitsSchema,
   androidNativeDeclarationSchema,
   androidNativeDeclarationsSchema,
@@ -39,7 +47,6 @@ export const androidJniSelectionSchema = z.strictObject({
   library_paths: z.array(z.string().min(1)).exactOptional(),
 });
 export type AndroidJniSelection = z.infer<typeof androidJniSelectionSchema>;
-/** One selection owner supports early archive admission and in-memory composition. */
 export const compileAndroidJniLibrarySelection = (
   selection: AndroidJniSelection,
 ): ((library: { readonly abi: string; readonly path: string }) => boolean) => {
@@ -54,7 +61,6 @@ export const compileAndroidJniLibrarySelection = (
     (paths === undefined || paths.has(library.path));
 };
 
-/** Physical member occurrence and authenticated bytes; paths are never keys alone. */
 export const androidJniLibraryIdentitySchema = z.strictObject({
   library_id: z.string(),
   source_index: count,
@@ -67,10 +73,6 @@ export const androidJniLibraryIdentitySchema = z.strictObject({
   declared_size: count.nullable(),
   compressed_size: count.nullable(),
 });
-/**
- * Why one selected library has no facts. An `integrity` failure names the
- * reader check it violated in `integrity_check`; no other kind carries one.
- */
 const androidJniLibraryFailureSchema = z.union([
   z.strictObject({
     kind: z.literal("integrity"),
@@ -113,7 +115,6 @@ export const androidJniLibraryInventorySchema = z.strictObject({
   selected_libraries: count,
   unknowns: z.array(z.string()),
 });
-/** Parsed, JSON-only checkpoint captured before a live ZIP reader is finalized. */
 export const androidJniLibraryCheckpointSchema = z.strictObject({
   scan_state: z.enum(["completed", "interrupted"]),
   libraries: z.array(androidJniLibraryObservationSchema),
@@ -134,7 +135,7 @@ export const androidJniDeclarationSchema =
 export const androidJniCandidateSchema = z.strictObject({
   candidate_id: z.string(),
   library_id: z.string(),
-  basis: z.enum(["jni-export", "static-registration-table"]),
+  basis: z.enum(["jni-export", "static-registration-table", "jna-export"]),
   name: z.string(),
   descriptor: z.string().nullable(),
   address,
@@ -146,6 +147,8 @@ export const androidJniCandidateSchema = z.strictObject({
     "ambiguous-native-pair",
     "unknown-native-inventory",
     "no-native-declaration",
+    "jna-library-name",
+    "jna-symbol-only",
   ]),
   export_source_index: count.nullable(),
   table: z
@@ -161,20 +164,24 @@ export const androidJniBindingSchema = z.strictObject({
   declaration_id: z.string(),
   abi: z.string(),
   status: z.enum(["matched", "unmatched", "ambiguous", "unknown"]),
-  /** Status describes observed candidates; partial coverage never establishes uniqueness or absence. */
   coverage: status,
   candidate_ids: z.array(z.string()),
+  jna: z
+    .strictObject({
+      mapping: androidJnaRegistrationSchema.shape.mapping,
+      library_names: z.array(z.string()),
+    })
+    .exactOptional(),
   unknowns: z.array(z.string()),
 });
 export const androidJniReportSchema = z.strictObject({
   apk: z.strictObject({ path: z.string(), sha256: digest }),
   selection: androidJniSelectionSchema,
-  // Reports saved before the bridge read split facts omit them; live
-  // inventories always carry them.
   native_inventory: androidNativeDeclarationsSchema
-    .omit({ methods: true })
+    .omit({ methods: true, jna_registrations: true })
     .extend({ manifest_splits: androidManifestSplitsSchema.exactOptional() }),
   library_inventory: androidJniLibraryInventorySchema,
+  jna_registrations: z.array(androidJnaRegistrationSchema).exactOptional(),
   declarations: z.array(androidJniDeclarationSchema),
   selected_declaration_ids: z.array(z.string()),
   libraries: z.array(androidJniLibrarySchema),
@@ -187,7 +194,6 @@ export const ANDROID_JNI_REPORT_BYTES = 16 * 1024 * 1024;
 const id = (kind: string, parts: readonly unknown[]): string =>
   `${kind}_${sha256Hex(JSON.stringify(parts))}`;
 
-/** JNI escaping is over UTF-16 code units; it can fail for non-Java-source names. */
 export const expectedJniNames = (
   className: string,
   method: string,
@@ -249,10 +255,6 @@ export const expectedJniNames = (
 };
 
 type ProjectionFailure = { readonly kind: "capacity" };
-/**
- * An APK whose manifest requires splits, or whose requirements are unknown, may
- * keep native libraries in split APKs this inventory never examined.
- */
 const withSplitRequirements = (
   inventory: AndroidJniReport["library_inventory"],
   splits: AndroidNativeDeclarations["manifest_splits"],
@@ -272,7 +274,78 @@ const withSplitRequirements = (
       };
 };
 
-/** Join once against the COMPLETE declaration inventory before applying selection. */
+const jnaBinding = ({
+  declarationId,
+  abi,
+  jna,
+  libraries,
+  inventoryStatus,
+  candidates,
+}: {
+  readonly declarationId: string;
+  readonly abi: string;
+  readonly jna: AndroidJnaClass;
+  readonly libraries: readonly AndroidJniReport["libraries"][number][];
+  readonly inventoryStatus: AndroidJniReport["library_inventory"]["status"];
+  readonly candidates: readonly AndroidJniReport["candidates"][number][];
+}): AndroidJniReport["bindings"][number] => {
+  const files = jna.library_names.map(androidJnaLibraryFile);
+  const selected = libraries.filter(
+    ({ path }) =>
+      files.length === 0 ||
+      files.includes(path.slice(path.lastIndexOf("/") + 1)),
+  );
+  const absent = files.filter(
+    (file) => !selected.some(({ path }) => path.endsWith(`/${file}`)),
+  );
+  const unread = selected.filter(
+    ({ abi_compatibility, coverage }) =>
+      abi_compatibility !== "consistent" ||
+      coverage?.exports_status !== "complete",
+  );
+  const unknowns = [
+    ...jna.other_name_sources.map(
+      (source) => `The library name can also come from: ${source}.`,
+    ),
+    ...absent.map(
+      (file) =>
+        `${file} is not among the examined ${abi} libraries. It can be a system library or part of another APK.`,
+    ),
+    ...unread.map(
+      ({ path }) => `The export list of ${path} is not completely known.`,
+    ),
+    ...(jna.custom_options
+      ? [
+          "The call passes options, which can map method names to other exports.",
+        ]
+      : []),
+    ...(files.length === 0 && inventoryStatus !== "complete"
+      ? ["Some native libraries were not examined."]
+      : []),
+  ];
+  const physical = new Set(
+    candidates.map(({ library_id, address: at }) =>
+      JSON.stringify([library_id, at]),
+    ),
+  );
+  return {
+    declaration_id: declarationId,
+    abi,
+    status:
+      physical.size > 1
+        ? "ambiguous"
+        : physical.size === 1 && files.length !== 0
+          ? "matched"
+          : physical.size === 0 && unknowns.length === 0
+            ? "unmatched"
+            : "unknown",
+    coverage: knownCoverage(unknowns.length === 0),
+    candidate_ids: candidates.map(({ candidate_id }) => candidate_id),
+    jna: { mapping: jna.mapping, library_names: jna.library_names },
+    unknowns,
+  };
+};
+
 export const projectAndroidJniBindings = (input: {
   readonly apk: AndroidJniReport["apk"];
   readonly selection: AndroidJniSelection;
@@ -309,7 +382,16 @@ export const projectAndroidJniBindings = (input: {
     );
     return retained <= ANDROID_JNI_REPORT_BYTES;
   };
+  const jnaClasses = androidJnaClasses(input.inventory.jna_registrations);
+  const jnaMethods = new Map<string, AndroidJnaClass>();
+  const jnaBySymbol = new Map<string, string[]>();
   for (const method of declarations) {
+    const jna = androidJnaClassOf(method, jnaClasses);
+    if (jna !== undefined) {
+      jnaMethods.set(method.declaration_id, jna);
+      appendToMapList(jnaBySymbol, method.method_name, method.declaration_id);
+      continue;
+    }
     appendToMapList(
       byPair,
       JSON.stringify([method.method_name, method.descriptor]),
@@ -376,7 +458,41 @@ export const projectAndroidJniBindings = (input: {
     libraries.push(library);
     if (facts === null) continue;
     const shortNames = new Set(facts.exports.map((symbol) => symbol.name));
+    const fileName = identity.path.slice(identity.path.lastIndexOf("/") + 1);
     for (const symbol of facts.exports) {
+      const named: string[] = [];
+      const unnamed: string[] = [];
+      for (const method of jnaBySymbol.get(symbol.name) ?? []) {
+        const { library_names: names } = jnaMethods.get(method)!;
+        if (names.length === 0) unnamed.push(method);
+        else if (names.some((name) => androidJnaLibraryFile(name) === fileName))
+          named.push(method);
+      }
+      for (const [attribution, methods] of [
+        ["jna-library-name", named],
+        ["jna-symbol-only", unnamed],
+      ] as const)
+        if (
+          methods.length !== 0 &&
+          !addCandidate({
+            candidate_id: id("jni_candidate", [
+              identity.library_id,
+              attribution,
+              symbol.source_index,
+            ]),
+            library_id: identity.library_id,
+            basis: "jna-export",
+            name: symbol.name,
+            descriptor: null,
+            address: symbol.address,
+            file_offset: symbol.file_offset,
+            declaration_ids: methods,
+            class_attribution: attribution,
+            export_source_index: symbol.source_index,
+            table: null,
+          })
+        )
+          return err({ kind: "capacity" });
       if (!symbol.name.startsWith("Java_")) continue;
       const methods = (byExport.get(symbol.name) ?? []).filter((method) => {
         const expected = names.get(method);
@@ -486,6 +602,25 @@ export const projectAndroidJniBindings = (input: {
   for (const method of selectedMethods)
     for (const abi of abis) {
       const { consistent, incomplete } = abiMeta.get(abi)!;
+      const jna = jnaMethods.get(method.declaration_id);
+      if (jna !== undefined) {
+        const binding = jnaBinding({
+          declarationId: method.declaration_id,
+          abi,
+          jna,
+          libraries: librariesByAbi.get(abi) ?? [],
+          inventoryStatus: libraryInventory.status,
+          candidates: consistent.flatMap(
+            (library) =>
+              matches.get(
+                JSON.stringify([method.declaration_id, library.library_id]),
+              ) ?? [],
+          ),
+        });
+        if (!charge(binding)) return err({ kind: "capacity" });
+        bindings.push(binding);
+        continue;
+      }
       const selected = consistent.flatMap(
         (library) =>
           matches.get(
@@ -558,6 +693,9 @@ export const projectAndroidJniBindings = (input: {
       ...libraryInventory,
       selected_libraries: libraries.length,
     },
+    ...(input.inventory.jna_registrations.length === 0
+      ? {}
+      : { jna_registrations: input.inventory.jna_registrations }),
     declarations,
     selected_declaration_ids: selectedDeclarationIds,
     libraries,
@@ -566,6 +704,11 @@ export const projectAndroidJniBindings = (input: {
     unknowns: [
       "Static candidates do not establish library loading, RegisterNatives execution or method invocation.",
       "Runtime-built tables, encrypted/obfuscated strings and runtime-loaded code are not recovered.",
+      ...(jnaMethods.size === 0
+        ? []
+        : [
+            "JNA candidates compare the method name with export names. Function mappers and an OPTIONS field on the class can choose other names and are not read.",
+          ]),
       "Uniqueness is scoped to the complete recorded root DEX native inventory and selected library occurrences.",
     ],
   };

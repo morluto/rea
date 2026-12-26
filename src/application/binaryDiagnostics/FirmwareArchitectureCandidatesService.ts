@@ -58,7 +58,6 @@ const validReport = (
   return true;
 };
 
-/** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
 export class FirmwareArchitectureCandidatesService extends BinaryDiagnosticService<FirmwareArchitectureCandidatesPort> {
   inspect(
     rawInput: unknown,

@@ -27,7 +27,6 @@ cliTest.for([
     dynamic: 0,
   },
   {
-    // The helper parameter stays unresolved beside the one resolved candidate.
     shape: "a helper-forwarded channel",
     preload: `const forward = (ch, v) => ipcRenderer.send(ch, v);
       contextBridge.exposeInMainWorld("api",{forwarded:()=>forward("ping")});`,

@@ -57,7 +57,6 @@ it("rejects damaged records even outside the selected page", () => {
 it("ends an explicit full page at the record budget and continues it from offset + returned", () => {
   const text = "P\t" + "Long name ".repeat(30) + "\tabbr\n";
   const glossary = text.repeat(6000);
-  // Each record is charged six bytes per source byte plus 512 bytes.
   const perPage = Math.floor(
     FIELD_RECORD_BUDGET / ((Buffer.byteLength(text) - 1) * 6 + 512),
   );

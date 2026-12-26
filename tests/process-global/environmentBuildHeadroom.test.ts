@@ -20,7 +20,6 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 vi.mock("node:v8", { spy: true });
 
-// The HAR decoder runs as a compiled child process; inspection returns the capture Evidence it decodes.
 vi.mock("../../src/composition/webNetworkCaptures.js", () => ({
   createWebNetworkCaptureService: () => ({
     inspect: async () => ({
@@ -31,7 +30,6 @@ vi.mock("../../src/composition/webNetworkCaptures.js", () => ({
   }),
 }));
 
-/** Every later heap reading reports no headroom. */
 const starveHeap = (): void => {
   const heap = v8.getHeapStatistics();
   vi.mocked(v8.getHeapStatistics).mockImplementation(() => ({

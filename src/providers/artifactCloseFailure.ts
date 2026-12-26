@@ -11,7 +11,6 @@ import {
   type ProviderFailureDialect,
 } from "./classifyProviderFailure.js";
 
-/** Rejected closes keep their own diagnostics, evidence and release authority. */
 export const artifactCloseFailureDialect = (
   providerId: string,
   operation: string,

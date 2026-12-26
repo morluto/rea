@@ -23,7 +23,6 @@ it.each([false, true])(
   "removes copied auth after command cleanup failure and retains the run root (auth fails=%s)",
   async (authFails) => {
     const { root, fixture, auth, ordinary } = await evaluationFixture();
-    // A directory at the file path gives a real, portable independent rm failure.
     if (authFails) await mkdir(auth);
     else await writeFile(auth, "inert copied authentication");
     const commandFailure = new Error("owned command did not release");
@@ -40,8 +39,6 @@ it.each([false, true])(
     if (!authFails)
       await expect(stat(auth)).rejects.toMatchObject({ code: "ENOENT" });
     expect(failure).toBeInstanceOf(AggregateError);
-    // One level: the command failure and the retained root, then the
-    // independent auth failure; the failure carries its fixture for a retry.
     expect(failure).toMatchObject({ cleanupLeases: [fixture] });
     const errors = (failure as AggregateError).errors;
     expect(errors).toHaveLength(authFails ? 3 : 2);

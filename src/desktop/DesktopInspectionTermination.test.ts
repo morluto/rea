@@ -17,7 +17,6 @@ vi.mock("../process/ProviderProcess.js", async (original) => ({
 }));
 vi.mock("./DesktopSessionObservations.js", async (original) => ({
   ...(await original<typeof import("./DesktopSessionObservations.js")>()),
-  // Initial sampling is independent of the real termination/inspection route under test.
   trackProcess: vi.fn(async () => {}),
 }));
 

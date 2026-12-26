@@ -1,6 +1,7 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type {
   DenoStandaloneEntryMetadata,
   DenoStandaloneMetadata,
@@ -18,6 +19,7 @@ import {
   type ArtifactEntry,
   ArtifactPathRegistry,
   normalizeArtifactPath,
+  type ArtifactReaderTraversal,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -39,16 +41,13 @@ import {
   DENO_UNSAFE_PATH_LIMITATION,
   denoLogicalPathFits,
   denoPathPartsLimitation,
+  denoVfsMemberExtents,
   type DenoVfsMember,
 } from "./deno/DenoVirtualFs.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const UNLISTED_VFS_LIMITATION =
   "The Deno compile virtual filesystem could not be listed, so its files are not inventoried.";
-/**
- * Characters a Windows destination refuses in a file name, other than the
- * separator. All are ASCII, so each is one uppercase percent escape.
- */
 const NON_PORTABLE_PATH_CHARACTERS = /[:\\*?"<>|\u0001-\u001f]/gu;
 const percentEscape = (character: string): string =>
   `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`;
@@ -59,7 +58,6 @@ interface RemoteDestination {
   readonly limitations: readonly string[];
 }
 
-/** One descriptor and bounded reads of an embedded Deno compile section. */
 export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
   DenoStandaloneMetadata,
   ArtifactEntry
@@ -135,10 +133,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     );
     if (retainedBytes > retainedAllowance)
       throw denoRetainedLimit(retainedAllowance);
-    let declaredPlaintext = 0n;
-    const expansionBudget = BigInt(
-      this.expandedBytes ?? artifactExpansionBudgetBytes(location.length),
-    );
+    const expansion = new StoredArtifactExpansion();
     const paths = new ArtifactPathRegistry({
       group: "deno",
       maxParts: this.limits.path_parts,
@@ -146,16 +141,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     });
     const entries = new Map<string, ArtifactEntry>();
     const admit = (entry: ArtifactEntry): void => {
-      if (entry.declaredSize !== null) {
-        declaredPlaintext += BigInt(entry.declaredSize);
-        if (declaredPlaintext > expansionBudget)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            Number(expansionBudget),
-            "bytes",
-            // Entries after this one are not counted: a lower bound only.
-          );
-      }
+      expansion.add(entry.declaredSize);
       paths.reservePath(entry.path);
       retainedBytes += jsonValueByteLength(
         (entry.formatMetadata ?? null) as JsonValue,
@@ -188,17 +174,44 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
       ))
         admit(entry);
     }
+    expansion.admit(location.length, this.expandedBytes);
     this.#admission = undefined;
     return {
       entries: [...entries.values()],
-      coverage:
-        header.vfs_listing === "unsupported"
-          ? { status: "unknown", limitations: [UNLISTED_VFS_LIMITATION] }
-          : { status: "complete", limitations: [] },
+      coverage: denoSectionCoverage(location.offset, section),
       formatMetadata: header,
     };
   }
 }
+
+const denoSectionCoverage = (
+  sectionOffset: number,
+  section: DenoParsedSection,
+): ArtifactReaderTraversal => {
+  const limitations: string[] = [];
+  if (section.vfs.listing === "unsupported")
+    limitations.push(UNLISTED_VFS_LIMITATION);
+  if (section.npmSnapshot.length > 0)
+    limitations.push(
+      `${String(section.npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(sectionOffset + section.npmSnapshot.sectionOffset)}, were not decoded and were not exposed as entries.`,
+    );
+  if (section.vfs.listing === "listed") {
+    const vfs = section.vfsFileData;
+    const unaccounted = unaccountedBytes(
+      vfs.sectionOffset,
+      vfs.sectionOffset + vfs.length,
+      denoVfsMemberExtents(vfs.sectionOffset, section.vfs.members),
+    );
+    if (unaccounted.firstOffset !== null)
+      limitations.push(
+        `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(sectionOffset + unaccounted.firstOffset)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+      );
+  }
+  return {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  };
+};
 
 const sectionHeader = (
   location: {
@@ -222,7 +235,7 @@ const sectionHeader = (
   unstable_config: section.metadata.unstableConfig,
   app_name: section.metadata.appName,
   self_extracting: section.metadata.selfExtracting,
-  npm_snapshot_byte_length: section.npmSnapshotByteLength,
+  npm_snapshot_byte_length: section.npmSnapshot.length,
   env_var_count: section.metadata.envVarCount,
   env_vars:
     section.metadata.envVars === null
@@ -295,7 +308,6 @@ const REMOTE_CHILD_REGIONS = [
   ["cjsExportAnalysis", "remote-cjs-export-analysis"],
 ] as const;
 
-/** Keep the stored regions and their reserved paths in the same order. */
 const projectRemoteRegions = <T>(
   module: DenoRemoteModule,
   path: string,
@@ -425,9 +437,6 @@ const remoteDestination = (
       throw cause;
     return indexedDestination(DENO_UNSAFE_PATH_LIMITATION);
   }
-  // A specifier is generated into a path, so its spelling can follow every
-  // destination. The original stays in `sourcePath`. One hex case makes escapes
-  // that a case-insensitive disk would merge equal, so the registry sees them.
   const portable = normalized
     .replace(NON_PORTABLE_PATH_CHARACTERS, percentEscape)
     .replace(/%[0-9a-f]{2}/giu, (escape) => escape.toUpperCase());
@@ -453,11 +462,6 @@ const remoteConcretePaths = (
 ): readonly string[] =>
   projectRemoteRegions(module, path, (_role, _range, concrete) => concrete);
 
-/**
- * Query strings stay in the logical path. A remote path that is equal to, or
- * a file/directory prefix of, another embedded path is indexed so extraction
- * can materialize every selected member. Occupancy is the path registry.
- */
 const assignRemoteDestinations = (
   section: DenoParsedSection,
   paths: ArtifactPathRegistry,
@@ -484,10 +488,6 @@ const assignRemoteDestinations = (
     const fallback = (): string =>
       `${salt === 0 ? "deno-remote" : `deno-remote-${String(salt)}`}/${String(module.index)}`;
     let selected = fallback();
-    // Distinct top-level namespaces cannot share a blocking ancestor. Each
-    // rejection accounts for at least one occupied VFS or remote path, so the
-    // finite registry bounds this search without an artificial retry ceiling.
-    // Keep the salt across modules so rejected namespaces are visited once.
     while (!fits(module, selected)) {
       salt += 1;
       selected = fallback();
@@ -504,10 +504,6 @@ const assignRemoteDestinations = (
   return assigned;
 };
 
-/**
- * `jsonValueByteLength` stops counting once its budget is exceeded, so the
- * counted size understates the requirement and is not reported as required.
- */
 const denoRetainedLimit = (allowance: number): ArtifactReaderFailure =>
   artifactReaderLimitFailure(
     "artifact_limits.deno.retained_bytes",

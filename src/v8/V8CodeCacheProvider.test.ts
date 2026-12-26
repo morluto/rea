@@ -2,6 +2,8 @@ import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -49,8 +51,6 @@ it.each([
     const root = await createTestTempDirectory("rea-v8-budget-");
     const path = join(root, "module.jsc");
     const input = inspectV8CodeCacheInputSchema.parse({ path, ...selection });
-    // Every run meets the selected length threshold. One extra run triggers
-    // the real parser guard, including when the count is at its ceiling.
     const run = Buffer.alloc(input.min_string_bytes + 1, 0x61);
     run[run.length - 1] = 0;
     const payloadBytes = run.length * (input.max_strings + 1);
@@ -102,16 +102,22 @@ it.each([
       },
     });
     expect(projected.details?.limit).not.toHaveProperty("required_value");
-    const advice = failure.remediationAction ?? "";
-    expect(projected.remediation?.action).toBe(advice);
-    const changes = [
-      ...advice.matchAll(/\b(raise|lower) (max_strings|min_string_bytes)\b/giu),
-    ].map(([instruction]) => instruction.toLowerCase());
-    expect(changes.sort()).toEqual(
-      retries.map((name) => `raise ${name}`).sort(),
-    );
-    if (retries.length === 0)
-      expect(advice).toContain("select a smaller artifact");
+    expect(failure.remediationAction).toBeUndefined();
+    const action = projected.remediation?.action ?? "";
+    if (retries.includes("max_strings")) {
+      expect(action).toContain("Pass a larger max_strings");
+    } else {
+      expect(action).toContain("max_strings is already at its maximum");
+    }
+    if (retries.includes("min_string_bytes")) {
+      expect(projected.details?.related_parameters).toContain(
+        "min_string_bytes",
+      );
+    } else {
+      expect(projected.details?.related_parameters ?? []).not.toContain(
+        "min_string_bytes",
+      );
+    }
   },
 );
 
@@ -121,62 +127,58 @@ it("reports details.limit with required_value for max_file_bytes and admits the 
   const bytes = v8CodeCacheFixture("function f(){ return 42; } f();");
   await writeFile(path, bytes);
 
-  const provider = new V8CodeCacheProvider();
-  try {
-    const refused = await provider.inspect(
-      inspectV8CodeCacheInputSchema.parse({ path, max_file_bytes: 36 }),
-    );
-    if (refused.ok) throw new Error("Expected file-size refusal");
-    const failure = refused.error;
-    if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
-    expect(failure.remediationAction).toBeUndefined();
-    expect(failure.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: 36,
-      unit: "bytes",
-      minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
-      maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-      default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-      applies_at: "next_call",
-      required_value: bytes.length,
-    });
-    const projected = projectAnalysisError(failure);
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        limit: failure.limit,
-        refusal: {
-          kind: "adjustable_budget",
-          operation: "inspect_v8_code_cache",
-          control: "max_file_bytes",
-          effective_value: 36,
-          unit: "bytes",
-          range: {
-            minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
-            maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-          },
-          default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-          required_value: bytes.length,
+  const provider = closedAfterTest(new V8CodeCacheProvider());
+  const refused = await provider.inspect(
+    inspectV8CodeCacheInputSchema.parse({ path, max_file_bytes: 36 }),
+  );
+  if (refused.ok) throw new Error("Expected file-size refusal");
+  const failure = refused.error;
+  if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
+  expect(failure.remediationAction).toBeUndefined();
+  expect(failure.limit).toEqual({
+    control_kind: "parameter",
+    parameter: "max_file_bytes",
+    effective_value: 36,
+    unit: "bytes",
+    minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
+    maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
+    default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
+    applies_at: "next_call",
+    required_value: bytes.length,
+  });
+  const projected = projectAnalysisError(failure);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      limit: failure.limit,
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "inspect_v8_code_cache",
+        control: "max_file_bytes",
+        effective_value: 36,
+        unit: "bytes",
+        range: {
+          minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
+          maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
         },
+        default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
+        required_value: bytes.length,
       },
-    });
-    expect(projected.remediation?.action).toContain("max_file_bytes");
-    expect(projected.remediation?.action).toContain(
-      `at least ${String(bytes.length)} bytes`,
-    );
+    },
+  });
+  expect(projected.remediation?.action).toContain("max_file_bytes");
+  expect(projected.remediation?.action).toContain(
+    `at least ${String(bytes.length)} bytes`,
+  );
 
-    const admitted = await provider.inspect(
-      inspectV8CodeCacheInputSchema.parse({
-        path,
-        max_file_bytes: bytes.length,
-      }),
-    );
-    expect(admitted.ok).toBe(true);
-  } finally {
-    await provider.close();
-  }
+  const admitted = await provider.inspect(
+    inspectV8CodeCacheInputSchema.parse({
+      path,
+      max_file_bytes: bytes.length,
+    }),
+  );
+  expect(admitted.ok).toBe(true);
 });
 
 it.each([
@@ -201,32 +203,28 @@ it.each([
     await writeFile(path, Buffer.alloc(0));
     await truncate(path, oversizeBytes);
 
-    const provider = new V8CodeCacheProvider();
-    try {
-      const refused = await provider.inspect(
-        inspectV8CodeCacheInputSchema.parse({ path, ...selection }),
-      );
-      if (refused.ok) throw new Error("Expected file-size ceiling refusal");
-      const failure = refused.error;
-      if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
-      expect(failure.limit).toEqual({
-        control_kind: "parameter",
-        parameter: "max_file_bytes",
-        effective_value: effectiveValue,
-        unit: "bytes",
-        minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
-        maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-        default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-        applies_at: "next_call",
-        required_value: oversizeBytes,
-      });
-      const projected = projectAnalysisError(failure);
-      expect(projected.remediation?.action).toContain(expectedMessage);
-      expect(projected.remediation?.action).not.toContain(
-        "Pass a larger max_file_bytes",
-      );
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new V8CodeCacheProvider());
+    const refused = await provider.inspect(
+      inspectV8CodeCacheInputSchema.parse({ path, ...selection }),
+    );
+    if (refused.ok) throw new Error("Expected file-size ceiling refusal");
+    const failure = refused.error;
+    if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
+    expect(failure.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      effective_value: effectiveValue,
+      unit: "bytes",
+      minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
+      maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
+      default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
+      applies_at: "next_call",
+      required_value: oversizeBytes,
+    });
+    const projected = projectAnalysisError(failure);
+    expect(projected.remediation?.action).toContain(expectedMessage);
+    expect(projected.remediation?.action).not.toContain(
+      "Pass a larger max_file_bytes",
+    );
   },
 );

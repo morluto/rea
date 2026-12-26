@@ -47,12 +47,13 @@ import {
 import { dirname, extname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 const client = (fail = false): AnalysisClient => ({
   execute: () => Promise.resolve(fail ? err(new HopperStartError()) : ok(null)),
   close: () => Promise.resolve(resultOk(null)),
 });
 
-/** Open a target and run one address_name query, asserting both succeed. */
 const openAndExecuteAddressName = async (
   session: BinarySession,
   target: string,
@@ -62,7 +63,6 @@ const openAndExecuteAddressName = async (
   expect((await session.execute("address_name", parameters)).ok).toBe(true);
 };
 
-/** Shared network-reachability unknown input at one severity. */
 const networkReachabilityUnknown = (
   severity: "medium" | "high",
 ): RecordUnknownInput => ({
@@ -80,7 +80,6 @@ const networkReachabilityUnknown = (
   relationships: [],
 });
 
-/** Record the shared network-reachability unknown, asserting success. */
 const recordNetworkReachabilityUnknown = (
   session: BinarySession,
   severity: "medium" | "high",
@@ -553,21 +552,19 @@ describe("opening previewed targets", () => {
   it("rechecks the active target after another serialized transition", async () => {
     const [first, second] = await createBinarySessionTargets();
     const calls: string[] = [];
-    const session = createTestBinarySession(createCacheProvider(calls));
-    try {
-      expect((await session.open(first)).ok).toBe(true);
-      const target = session.activeTarget();
-      if (target === undefined) throw new Error("Expected an active target");
-      const preview = await session.previewTarget(target);
-      if (!preview.ok) throw preview.error;
-      expect(preview.value.sameTarget).toBe(true);
-      expect((await session.open(second)).ok).toBe(true);
-      expect((await session.openResolvedTarget(preview.value)).ok).toBe(true);
-      expect(session.activeTarget()?.path).toBe(first);
-      expect(calls).toEqual([]);
-    } finally {
-      await session.close();
-    }
+    const session = closedAfterTest(
+      createTestBinarySession(createCacheProvider(calls)),
+    );
+    expect((await session.open(first)).ok).toBe(true);
+    const target = session.activeTarget();
+    if (target === undefined) throw new Error("Expected an active target");
+    const preview = await session.previewTarget(target);
+    if (!preview.ok) throw preview.error;
+    expect(preview.value.sameTarget).toBe(true);
+    expect((await session.open(second)).ok).toBe(true);
+    expect((await session.openResolvedTarget(preview.value)).ok).toBe(true);
+    expect(session.activeTarget()?.path).toBe(first);
+    expect(calls).toEqual([]);
   });
 
   it("rejects cancellation and a staged snapshot changed after preview without startup", async () => {
@@ -795,7 +792,6 @@ describe("Evidence display metadata refresh", () => {
         expect(replay.value.result).toEqual(initial.value.result);
         expect(replay.value.subject?.path).toBe(target);
         expect(calls).toEqual(callsAfterInitialRead);
-        // Import follows the same display-refresh path without poisoning the session.
         expect(
           session.importAnalysisSnapshot({
             ...baseline.value,
@@ -1121,25 +1117,21 @@ describe("snapshot cache eligibility", () => {
           ),
         close: async () => resultOk(null),
       });
-      const session = createTestBinarySession(provider);
-      try {
-        expect((await session.open(target)).ok).toBe(true);
-        for (const observation of [1, 2]) {
-          const result = await session.execute(operation, {});
-          expect(result).toMatchObject({
-            ok: true,
-            value: { result: observation },
-          });
-          if (result.ok) expect(result.value.evidenceId).toBeUndefined();
-        }
-        expect(session.exportEvidenceBundle().records).toEqual([]);
-        expect(session.exportAnalysisSnapshot()).toMatchObject({
+      const session = closedAfterTest(createTestBinarySession(provider));
+      expect((await session.open(target)).ok).toBe(true);
+      for (const observation of [1, 2]) {
+        const result = await session.execute(operation, {});
+        expect(result).toMatchObject({
           ok: true,
-          value: { entries: [] },
+          value: { result: observation },
         });
-      } finally {
-        await session.close();
+        if (result.ok) expect(result.value.evidenceId).toBeUndefined();
       }
+      expect(session.exportEvidenceBundle().records).toEqual([]);
+      expect(session.exportAnalysisSnapshot()).toMatchObject({
+        ok: true,
+        value: { entries: [] },
+      });
     },
   );
 
@@ -1173,35 +1165,31 @@ describe("snapshot cache eligibility", () => {
           ),
         close: async () => resultOk(null),
       });
-      const session = createTestBinarySession(provider);
-      try {
-        expect((await session.open(target)).ok).toBe(true);
-        const parameters: Readonly<Record<string, JsonValue>> = live
-          ? { address: "0x1000", document: "main" }
-          : {};
-        const evidenceIds: Array<string | undefined> = [];
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const result = await session.execute("address_name", parameters);
-          if (!result.ok) throw result.error;
-          evidenceIds.push(result.value.evidenceId);
-        }
-        const records = session.exportEvidenceBundle().records;
-        if (live) {
-          expect(evidenceIds).toEqual([expect.any(String), evidenceIds[0]]);
-          expect(records.map((record) => record.evidence_id)).toEqual(
-            expect.arrayContaining([source.evidence_id, evidenceIds[0]]),
-          );
-        } else {
-          expect(evidenceIds).toEqual([undefined, undefined]);
-          expect(records).toEqual([source]);
-        }
-        expect(session.exportAnalysisSnapshot()).toMatchObject({
-          ok: true,
-          value: { entries: [] },
-        });
-      } finally {
-        await session.close();
+      const session = closedAfterTest(createTestBinarySession(provider));
+      expect((await session.open(target)).ok).toBe(true);
+      const parameters: Readonly<Record<string, JsonValue>> = live
+        ? { address: "0x1000", document: "main" }
+        : {};
+      const evidenceIds: Array<string | undefined> = [];
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const result = await session.execute("address_name", parameters);
+        if (!result.ok) throw result.error;
+        evidenceIds.push(result.value.evidenceId);
       }
+      const records = session.exportEvidenceBundle().records;
+      if (live) {
+        expect(evidenceIds).toEqual([expect.any(String), evidenceIds[0]]);
+        expect(records.map((record) => record.evidence_id)).toEqual(
+          expect.arrayContaining([source.evidence_id, evidenceIds[0]]),
+        );
+      } else {
+        expect(evidenceIds).toEqual([undefined, undefined]);
+        expect(records).toEqual([source]);
+      }
+      expect(session.exportAnalysisSnapshot()).toMatchObject({
+        ok: true,
+        value: { entries: [] },
+      });
     },
   );
 
@@ -1226,18 +1214,14 @@ describe("snapshot cache eligibility", () => {
         ),
       close: async () => resultOk(null),
     });
-    const session = createTestBinarySession(provider);
-    try {
-      expect((await session.open(target)).ok).toBe(true);
-      const result = await session.execute("address_name", {});
-      expect(result).toMatchObject({
-        ok: false,
-        error: { _tag: "EvidenceIntegrityError" },
-      });
-      expect(session.exportEvidenceBundle().records).toEqual([]);
-    } finally {
-      await session.close();
-    }
+    const session = closedAfterTest(createTestBinarySession(provider));
+    expect((await session.open(target)).ok).toBe(true);
+    const result = await session.execute("address_name", {});
+    expect(result).toMatchObject({
+      ok: false,
+      error: { _tag: "EvidenceIntegrityError" },
+    });
+    expect(session.exportEvidenceBundle().records).toEqual([]);
   });
 });
 
@@ -1451,7 +1435,6 @@ describe("typed unavailability without dispatching", () => {
     const session = createTestBinarySession(() => client());
     expect((await session.execute("binary_overview", {})).ok).toBe(false);
     expect((await session.open(first)).ok).toBe(true);
-    // The call has been admitted but has not resumed after the transition wait.
     const admitted = session.execute("binary_overview", {});
     const closing = session.close();
     expect((await admitted).ok).toBe(true);
@@ -1524,6 +1507,9 @@ it.each(["direct", "composed"] as const)(
     });
     await awaitAcknowledgement(loading.promise, opening, "snapshot load");
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { request: "cancel queued call" };
     const call =
       entry === "direct"
@@ -1631,7 +1617,6 @@ describe("active client replacement", () => {
     const reopening = session.openResolvedTarget(preview.value, {
       signal: controller.signal,
     });
-    // The resolved route needs no I/O; one event-loop turn lets it reach the drain.
     await new Promise<void>((resolve) => setImmediate(resolve));
     controller.abort();
     const switching = session.open(second);
@@ -1680,24 +1665,19 @@ describe("cancellation during profile resolution", () => {
       controller.abort({ caller: "late profile rejection" });
       return Promise.reject(failure);
     };
-    const session = createTestBinarySession(provider);
-    try {
-      await expect(
-        session.open(first, { signal: controller.signal }),
-      ).resolves.toMatchObject({
-        ok: false,
-        error: {
-          _tag: "ProviderAdapterError",
-          operation: "resolve_analysis_profile",
-          cause: failure,
-        },
-      });
-      // Allow Node to report any rejection abandoned by the cancellation path.
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(session.activeTarget()).toBeUndefined();
-    } finally {
-      await session.close();
-    }
+    const session = closedAfterTest(createTestBinarySession(provider));
+    await expect(
+      session.open(first, { signal: controller.signal }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ProviderAdapterError",
+        operation: "resolve_analysis_profile",
+        cause: failure,
+      },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(session.activeTarget()).toBeUndefined();
   });
 
   it("joins a signal-ignoring profile producer before cancellation and session close settle", async () => {
@@ -1938,7 +1918,6 @@ it("requires explicit close before an external mutation of an active Ghidra sess
     (_value, error) => error,
   );
   if (result.ok) throw new Error("external mutation was admitted");
-  // A session precondition, not unreadable provider output.
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "capability_unavailable",
     remediation: { action: expect.stringContaining("call close_binary") },

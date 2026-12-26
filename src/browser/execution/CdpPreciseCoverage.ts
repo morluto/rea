@@ -4,7 +4,6 @@ import type { WebRuntimeSource } from "../../domain/webRuntime.js";
 import type { CdpCommandResult } from "../protocol/CdpCommands.js";
 import type { CdpRuntimeSources } from "./CdpRuntimeSources.js";
 
-/** Validate source-range bounds against exact retained UTF-16 text without flattening nested counts. */
 export const normalizePreciseCoverage = (
   parsed: CdpCommandResult<"Profiler.takePreciseCoverage">,
   sources: CdpRuntimeSources,

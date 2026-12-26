@@ -79,7 +79,6 @@ export type LinuxPrivateDisplayDiagnosticParse =
         | "diagnostic_malformed";
     };
 
-/** Parse exactly one helper diagnostic from stderr. */
 export const parseLinuxPrivateDisplayDiagnostic = (
   stderr: string,
 ): LinuxPrivateDisplayDiagnosticParse => {

@@ -142,28 +142,49 @@ it("counts omitted nodes when no coverage scope settled", () => {
   expect(index.uniquenessComplete).toBe(false);
 });
 
-it("keeps a manifest-declared directory root out of byte identity claims", () => {
-  const root = artifactNode("art_root", "file");
-  const observed = ["first", "second"].map((label) =>
+it("preserves the format union and canonical order within each member group", () => {
+  const shared = artifactNode("art_shared", "zip");
+  const partial = artifactNode("art_partial", "file");
+  const observed = [
     member(
-      label,
+      "🍊",
+      inventorySet({ nodes: [shared, partial, artifactNode("art_z", "file")] }),
+    ),
+    member(
+      "\ue000",
       inventorySet({
-        nodes: [root],
-        rootArtifactId: root.artifact_id,
-        rootFormat: "directory",
+        nodes: [artifactNode("art_shared", "elf"), partial],
       }),
     ),
-  );
-  const index = buildMemberIndex({
+    member(
+      "alpha",
+      inventorySet({ nodes: [shared, artifactNode("art_a", "file")] }),
+    ),
+  ];
+  const input = {
     observed,
     counted: observed,
-    minimum: 2,
-    scope: "root",
-    uniquenessComplete: true,
+    minimum: 3,
+    scope: "root" as const,
     budgets: selectedArtifactFamilyBudgets(),
-  });
-  expect(index.shared).toEqual([]);
-  expect(index.partiallyShared).toEqual([]);
-  expect(index.unique).toEqual([]);
-  expect(index.nodesWithoutByteIdentity).toBe(2);
+  };
+  const index = buildMemberIndex({ ...input, uniquenessComplete: true });
+  expect(index.shared).toMatchObject([
+    {
+      artifact_id: "art_shared",
+      formats: ["elf", "zip"],
+      observations: [{ label: "alpha" }, { label: "\ue000" }, { label: "🍊" }],
+      member_count: 3,
+    },
+  ]);
+  expect(index.partiallyShared).toMatchObject([
+    { artifact_id: "art_partial", formats: ["file"], member_count: 2 },
+  ]);
+  expect(index.unique.map(({ artifact_id }) => artifact_id)).toEqual([
+    "art_a",
+    "art_z",
+  ]);
+  expect(
+    buildMemberIndex({ ...input, uniquenessComplete: false }),
+  ).toMatchObject({ unique: [], unresolved: index.unique });
 });

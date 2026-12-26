@@ -38,9 +38,6 @@ const xcrun = (...args) =>
     maxBuffer: 16 * 1024 * 1024,
   });
 await withVerifierFixture(fixture, async () => {
-  // Source-owned fixture, never executed: a legacy deployment target makes
-  // the Apple driver emit LC_VERSION_MIN_IPHONEOS (no simulator flag), while
-  // the modern dylib carries LC_BUILD_VERSION with an explicit simulator ID.
   await writeFile(join(root, "library.c"), "int fixture(void) { return 7; }\n");
   await writeFile(
     join(root, "main.c"),
@@ -93,8 +90,6 @@ await withVerifierFixture(fixture, async () => {
     join(root, "Main"),
   );
 
-  // Apple oracle: the executable really uses the legacy command, the dylib
-  // really declares the modern simulator platform.
   const { stdout: legacyBuild } = await xcrun(
     "vtool",
     "-show-build",
@@ -109,11 +104,6 @@ await withVerifierFixture(fixture, async () => {
   );
   assert.match(modernBuild, /IOSSIMULATOR/u);
 
-  // Real CLI over the fixture: the target is the executable file (plain
-  // directories are not binary targets); @loader_path resolves against its
-  // directory. The legacy x86 image must classify as iOS simulator
-  // (platform 7) and resolve against the modern dylib.
-  // The fixture is inspected, never executed or loaded into this process.
   const mainPath = join(root, "Main");
   const trace = (await artifactCliEvidence("trace-dylib-resolution", mainPath))
     .normalized_result;

@@ -3,7 +3,10 @@ import {
   DEFAULT_ISO9660_READER_LIMITS,
   type ArtifactReaderLimitParameter,
 } from "../artifactReaderLimits.js";
-import { decodeIso9660RecordDate } from "./iso9660Dates.js";
+import {
+  createIso9660RecordingDateReader,
+  decodeIso9660RecordDate,
+} from "./iso9660Dates.js";
 import type { Result } from "../result.js";
 import {
   captureParseFailure,
@@ -20,21 +23,15 @@ import {
  * volume descriptor parser. Both-endian fields are decoded from both halves
  * and must agree, except a directory record's data length, whose
  * little-endian half is used and whose disagreeing big-endian copy is kept.
- * Rock Ridge (SUSP) system-use fields are not decoded.
+ * System Use bytes remain available to the selected tree's name reader.
  */
 export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
-/** Sectors 0-15 are the system area; the descriptor set starts at sector 16. */
+const ISO9660_ZERO_SECTOR = Buffer.alloc(ISO9660_SECTOR_BYTES);
 export const ISO9660_DESCRIPTOR_OFFSET = 16 * ISO9660_SECTOR_BYTES;
-/** Descriptor type, `CD001`, and descriptor version. */
-export const ISO9660_SIGNATURE_BYTES = 7;
-/**
- * Content routing needs only the first descriptor's signature; an image that
- * ends inside that sector is recognized and then fails parsing as truncated.
- */
+export const ISO9660_SIGNATURE_BYTES = 6;
 export const ISO9660_RECOGNITION_BYTES =
   ISO9660_DESCRIPTOR_OFFSET + ISO9660_SIGNATURE_BYTES;
-/** Parsing needs at least one whole descriptor sector. */
 export const ISO9660_MINIMUM_IMAGE_BYTES =
   ISO9660_DESCRIPTOR_OFFSET + ISO9660_SECTOR_BYTES;
 
@@ -62,7 +59,6 @@ const limitSpec = (
 });
 
 export const ISO9660_LIMITS = {
-  /** Descriptors read before the set terminator; real images use a handful. */
   descriptors: limitSpec(
     "descriptor_count",
     "ISO 9660 volume descriptor count",
@@ -74,16 +70,11 @@ export const ISO9660_LIMITS = {
     "ISO 9660 directory record count",
     "count",
   ),
-  /** Directory extents are read whole; their sum bounds retained record bytes. */
   directoryBytes: limitSpec(
     "directory_bytes",
     "ISO 9660 directory extent bytes",
     "bytes",
   ),
-  /**
-   * Every entry retains its full path and source path, so a deep tree of short
-   * records expands far past its directory bytes; the UTF-8 sum is bounded.
-   */
   pathBytes: limitSpec("path_bytes", "ISO 9660 expanded path bytes", "bytes"),
 } as const;
 
@@ -98,18 +89,10 @@ export const hasIso9660Signature = (descriptor: Uint8Array): boolean =>
   Buffer.from(descriptor.subarray(1, 6)).equals(ISO9660_STANDARD_IDENTIFIER);
 
 export interface Iso9660DirectoryRecord {
-  /** Absolute image offset of the record. */
   readonly offset: number;
   readonly extendedAttributeLength: number;
   readonly extentLocation: number;
-  /** The little-endian half of the both-endian data length. */
   readonly dataLength: number;
-  /**
-   * The big-endian copy of the data length when it disagrees with
-   * `dataLength`, otherwise null. Linux isofs, libarchive and pycdlib read
-   * only the little-endian half, because mastering programs have written
-   * images whose big-endian copy is wrong.
-   */
   readonly dataLengthBigEndian: number | null;
   readonly recordingDate: string | null;
   readonly flags: number;
@@ -117,24 +100,19 @@ export interface Iso9660DirectoryRecord {
   readonly interleaveGapSize: number;
   readonly volumeSequenceNumber: number;
   readonly identifier: Buffer;
+  readonly systemUse?: Buffer;
 }
 
 export type Iso9660ExtentLayout = "contiguous" | "fragmented" | "interleaved";
 
 export interface Iso9660Extent {
-  /** Absolute image offset of the directory record that declares this extent. */
   readonly recordOffset: number;
   readonly location: number;
   readonly extendedAttributeLength: number;
   readonly dataLength: number;
-  /** Absolute image offset of the extent's data, after any extended attribute record. */
   readonly dataOffset: number;
   readonly fileUnitSize: number;
   readonly interleaveGapSize: number;
-  /**
-   * Bytes stored contiguously from `dataOffset`: the whole extent, or only
-   * its first file unit when the extent is interleaved.
-   */
   readonly leadingRunBytes: number;
 }
 
@@ -148,7 +126,6 @@ export const iso9660Malformed = (
     field,
   });
 
-/** A decode allowance, reported with the effective limit and required value. */
 export const iso9660LimitFailure = (
   limit: Iso9660LimitSpec,
   required: number,
@@ -160,7 +137,6 @@ export const iso9660LimitFailure = (
     { name: limit.name, maximum, required },
   );
 
-/** A both-endian field: its little-endian half, then its big-endian copy. */
 const bothEndianHalves = (
   bytes: Buffer,
   at: number,
@@ -173,14 +149,12 @@ const bothEndianHalves = (
     : { value: little.u16(at), copy: big.u16(at + width) };
 };
 
-/** The failure for a both-endian field at `offset` whose halves must agree. */
 export const iso9660HalvesDisagree = (
   offset: number,
   field: string,
 ): ParseFailureError<"malformed"> =>
   iso9660Malformed(`both-endian ${field} halves disagree`, offset, field);
 
-/** Read a both-endian field whose halves must agree. */
 const readBothEndian = (
   bytes: Buffer,
   at: number,
@@ -207,26 +181,18 @@ export const readBothEndian16 = (
   field: string,
 ): number => readBothEndian(bytes, at, 2, base, field);
 
-/**
- * Decode one directory record that must end by `limit`.
- *
- * `fixedExtent.extent` is the record's bound when the caller has one the
- * length byte does not describe. `fixedExtent.identifierLength` is the
- * identifier's length when the caller has established it and the
- * identifier-length byte names a different stored length. Other callers
- * leave `fixedExtent` unset, so the record's own bytes stay the bound.
- */
 export const iso9660DirectoryRecordAt = (
   bytes: Buffer,
   at: number,
   base: number,
   limit: number,
-  fixedExtent?: {
-    readonly extent: number;
+  options?: {
+    readonly extent?: number;
     readonly identifierLength?: number;
+    readonly recordingDateAt?: (at: number) => string | null;
   },
 ): Iso9660DirectoryRecord => {
-  const length = fixedExtent?.extent ?? bytes[at] ?? 0;
+  const length = options?.extent ?? bytes[at] ?? 0;
   if (length < ISO9660_DIRECTORY_RECORD_HEADER_BYTES + 1)
     throw iso9660Malformed(
       `directory record length ${String(length)} is shorter than its fixed fields`,
@@ -239,10 +205,7 @@ export const iso9660DirectoryRecordAt = (
       base + at,
       "length",
     );
-  const identifierLength = fixedExtent?.identifierLength ?? bytes[at + 32] ?? 0;
-  // An even-length identifier is followed by one padding byte. Its value is
-  // not checked: some discs store a nonzero byte there, and Linux isofs,
-  // libarchive, pycdlib and 7-Zip step over it.
+  const identifierLength = options?.identifierLength ?? bytes[at + 32] ?? 0;
   const padded = identifierLength % 2 === 0;
   const identifierEnd =
     at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + identifierLength;
@@ -305,6 +268,7 @@ export const iso9660DirectoryRecordAt = (
       base + at + 1,
       "extended_attribute_length",
     );
+  const systemUseStart = identifierEnd + (padded ? 1 : 0);
   const dataLength = bothEndianHalves(bytes, at + 10, 4);
   return {
     offset: base + at,
@@ -313,7 +277,10 @@ export const iso9660DirectoryRecordAt = (
     dataLength: dataLength.value,
     dataLengthBigEndian:
       dataLength.copy === dataLength.value ? null : dataLength.copy,
-    recordingDate: decodeIso9660RecordDate(bytes, at + 18),
+    recordingDate:
+      options?.recordingDateAt === undefined
+        ? decodeIso9660RecordDate(bytes, at + 18)
+        : options.recordingDateAt(at + 18),
     flags,
     fileUnitSize,
     interleaveGapSize,
@@ -323,13 +290,15 @@ export const iso9660DirectoryRecordAt = (
       base,
       "volume_sequence_number",
     ),
+    ...(systemUseStart < at + length
+      ? { systemUse: bytes.subarray(systemUseStart, at + length) }
+      : {}),
     identifier: Buffer.from(
       bytes.subarray(at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES, identifierEnd),
     ),
   };
 };
 
-/** The self (`.`, identifier 0x00) and parent (`..`, 0x01) records every directory opens with. */
 export const ISO9660_MANDATORY_RECORDS = 2;
 
 const special = (identifier: Buffer): boolean =>
@@ -345,21 +314,14 @@ const missingMandatoryRecord = (
     "directory_record",
   );
 
-/** The directory extents the opening `.` and `..` records must describe. */
 export type Iso9660DirectoryLink = Pick<
   Iso9660DirectoryRecord,
   "extentLocation" | "dataLength" | "extendedAttributeLength"
 >;
 
 export interface Iso9660DirectoryLinks {
-  /** The record that admitted this directory. */
   readonly self: Iso9660DirectoryLink;
-  /** The record that admitted the parent directory; the root's parent is the root. */
   readonly parent: Iso9660DirectoryLink;
-  /**
-   * Also accept a `..` record that describes the directory itself. libisofs
-   * (xorriso, mkisofs emulation) writes every Joliet `..` record that way.
-   */
   readonly parentMayBeSelf?: boolean;
 }
 
@@ -401,26 +363,14 @@ const assertMandatoryLink = (
     );
 };
 
-/**
- * One bounded unit of directory work: a record, or the zero padding that ends
- * one sector. Each step examines at most one sector, so a consumer can pace
- * long runs of records or padding.
- */
 export type Iso9660DirectoryStep =
   | { readonly kind: "record"; readonly record: Iso9660DirectoryRecord }
   | {
       readonly kind: "padding";
-      /** Absolute image offset of the padding. */
       readonly offset: number;
       readonly length: number;
     };
 
-/**
- * A directory extent's records and the zero padding at sector ends, one step
- * at a time. The extent must open with its `.` and `..` records, referencing
- * its own and its parent's extents; padding or the end of the extent before
- * them is a damaged directory, not an empty one.
- */
 export function* parseIso9660DirectoryExtent(
   bytes: Buffer,
   base: number,
@@ -428,6 +378,7 @@ export function* parseIso9660DirectoryExtent(
   volume: Iso9660VolumeSetMember,
   links: Iso9660DirectoryLinks,
 ): Generator<Iso9660DirectoryStep> {
+  const options = { recordingDateAt: createIso9660RecordingDateReader(bytes) };
   let at = 0;
   let index = 0;
   while (at < bytes.length) {
@@ -439,21 +390,31 @@ export function* parseIso9660DirectoryExtent(
     if (length === 0) {
       if (index < ISO9660_MANDATORY_RECORDS)
         throw missingMandatoryRecord(index, base + at);
-      const discrepancy = bytes
-        .subarray(at, sectorEnd)
-        .findIndex((byte) => byte !== 0);
-      if (discrepancy !== -1)
+      if (
+        bytes.compare(ISO9660_ZERO_SECTOR, 0, sectorEnd - at, at, sectorEnd) !==
+        0
+      ) {
+        const discrepancy = bytes
+          .subarray(at, sectorEnd)
+          .findIndex((byte) => byte !== 0);
         throw iso9660Malformed(
           "nonzero byte in directory sector padding",
           base + at + discrepancy,
           "directory_padding",
         );
+      }
       yield { kind: "padding", offset: base + at, length: sectorEnd - at };
       at = sectorEnd;
       continue;
     }
     charge();
-    const record = iso9660DirectoryRecordAt(bytes, at, base, sectorEnd);
+    const record = iso9660DirectoryRecordAt(
+      bytes,
+      at,
+      base,
+      sectorEnd,
+      options,
+    );
     if (
       index < ISO9660_MANDATORY_RECORDS &&
       (record.identifier.length !== 1 ||
@@ -478,17 +439,11 @@ export function* parseIso9660DirectoryExtent(
     throw missingMandatoryRecord(index, base + at);
 }
 
-/** The volume set a descriptor declares and the member it describes. */
 export interface Iso9660VolumeSetMember {
   readonly size: number;
   readonly sequence: number;
 }
 
-/**
- * A record on this volume is readable. A number outside the declared set
- * names no member and is malformed; another member of the set is a real
- * external reference this single-image reader does not follow.
- */
 export const assertIso9660Volume = (
   record: Iso9660DirectoryRecord,
   volume: Iso9660VolumeSetMember,
@@ -537,11 +492,6 @@ export const extentOf = (
       : Math.min(record.dataLength, record.fileUnitSize * ISO9660_SECTOR_BYTES),
 });
 
-/**
- * Where an extent's last byte ends in the image. Interleaved file units of
- * `fileUnitSize` blocks are separated by `interleaveGapSize` blocks, so the
- * physical span exceeds the logical length by every gap before the last unit.
- */
 const physicalEnd = (extent: Iso9660Extent): number => {
   if (extent.fileUnitSize === 0 || extent.dataLength === 0)
     return extent.dataOffset + extent.dataLength;
@@ -554,16 +504,12 @@ const physicalEnd = (extent: Iso9660Extent): number => {
   );
 };
 
-/** Check the physical image and declared volume boundaries. */
 export const admitIso9660Extent = (
   extent: Iso9660Extent,
   fileSize: number,
   volumeBytes: number,
 ): Result<void, ParseFailureError> =>
   captureParseFailure(() => {
-    // An empty extent with no extended attribute record stores no bytes, so
-    // its location names no data; writers such as libarchive record the
-    // unallocated sentinel 0xfffffff0 there.
     if (extent.dataLength === 0 && extent.extendedAttributeLength === 0) return;
     if (extent.dataOffset > volumeBytes)
       throw iso9660Malformed(
@@ -582,17 +528,28 @@ export const admitIso9660Extent = (
       throw truncatedInput(
         ISO9660_FORMAT,
         `ISO 9660 image is truncated before the extent at block ${String(extent.location)}`,
-        { offset: extent.recordOffset + 2, field: "extent_location" },
+        {
+          offset: extent.recordOffset + 2,
+          field: "extent_location",
+          ...(Number.isSafeInteger(end)
+            ? { extent: { availableBytes: fileSize, requiredBytes: end } }
+            : {}),
+        },
       );
     if (end > fileSize)
       throw truncatedInput(
         ISO9660_FORMAT,
         `ISO 9660 image is truncated: the extent at block ${String(extent.location)} ends past the end of the image`,
-        { offset: extent.recordOffset + 10, field: "data_length" },
+        {
+          offset: extent.recordOffset + 10,
+          field: "data_length",
+          ...(Number.isSafeInteger(end)
+            ? { extent: { availableBytes: fileSize, requiredBytes: end } }
+            : {}),
+        },
       );
   });
 
-/** Whether an interleaved directory record can be walked as one extent. */
 export const iso9660DirectoryIsInterleaved = (
   record: Pick<Iso9660DirectoryRecord, "fileUnitSize" | "interleaveGapSize">,
 ): boolean => record.fileUnitSize !== 0 || record.interleaveGapSize !== 0;

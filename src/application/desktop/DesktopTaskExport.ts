@@ -53,62 +53,48 @@ import { selectStateEnds } from "./DesktopStateVersions.js";
 
 const OPERATION = "export_desktop_application";
 const REWRITE = "Fix the task file and export again.";
-/** Where the change shows on either path: a capture inside a build computer cannot be described with the CLI, so its draft comes from stop_build_capture. */
 const DRAFT =
   "each changed file's values in the task draft (describe-desktop-application-task, or stop_build_capture on a build computer) show what it held at the seed and at the end, at the pointer a check names it by";
 
-/** What the export knows of the app: its name, owned paths, captured home, host identity, state files by home path and the checkpoints it reads. */
 type TaskTarget = Pick<
   DesktopAppExportPlan,
   "name" | "paths" | "capturedHome" | "title" | "aptPackage" | "withheld"
 > & {
   readonly files: ReadonlyMap<string, DesktopStatePath>;
   readonly identity: HostIdentity;
-  /** The seed, and the end a task without its own is checked at. */
   readonly ends: StateEnds;
-  /** The capture's checkpoint names, by position. */
   readonly checkpoints: readonly string[];
-  /** Views of the text seeds the export rewrites, as it ships them. */
   readonly seedViews: ReadonlyMap<string, TaskFileView>;
-  /** Home paths the bundle actually ships, including files that are not text. */
   readonly seeded: ReadonlySet<string>;
-  /** Each reader's view of its file, by reader id: at the seed as the bundle ships it, or at a checkpoint's position. */
   readonly readerViews: (
     readers: readonly DesktopTaskReader[],
     at: "seed" | number,
   ) => Promise<ReadonlyMap<string, TaskFileView>>;
-  /** The screenshot a build computer took at the seed or at a checkpoint's position, too large to ship, or undefined when there is none. */
   readonly screens: (
     at: "seed" | number,
   ) => Promise<Buffer | "too-large" | undefined>;
 };
 
-/** What the export says of one task it kept. */
 export interface TaskSummary {
   readonly name: string;
   readonly checks: number;
   readonly end_checkpoint: string;
   readonly failing_on_seed: string[];
-  /** The checkpoint of the task's near miss, `near-<name>`, when the capture took one. */
   readonly near_checkpoint: string | null;
   readonly failing_on_near: string[];
 }
 
-/** The tasks the capture validated: the files they add to the bundle, their README sections and their summaries. */
 export interface AdmittedTasks {
   readonly files: readonly {
     readonly path: string;
     readonly content: string;
   }[];
   readonly readme: string;
-  /** What the export says about the tasks, such as a prompt that does not name the app. */
   readonly limitations: readonly string[];
-  /** Whether a task judges the screen, whose app then resets by relaunching when it owns no files. */
   readonly screenJudged?: boolean;
   readonly summaries: readonly TaskSummary[];
 }
 
-/** Why the task file could not be read, with the reader's detail and its error as the cause. */
 const taskFileFailure = (path: string, error: AnalysisError): AnalysisError => {
   if (!(error instanceof EvidenceFileError) || error.reason === "io")
     return error;
@@ -126,7 +112,6 @@ const taskFileFailure = (path: string, error: AnalysisError): AnalysisError => {
   });
 };
 
-/** The task file's JSON; a failed cleanup is reported with the read failure, if any, as its primary. */
 const readTaskFile = async (
   path: string,
   signal: AbortSignal | undefined,
@@ -149,14 +134,12 @@ const readTaskFile = async (
   throw primary ?? typed(loaded.error);
 };
 
-/** The task's views of every file at its seed, as the bundle ships it, at its end and at its near miss. */
 interface TaskViews {
   readonly seed: ReadonlyMap<string, TaskFileView>;
   readonly end: ReadonlyMap<string, TaskFileView>;
   readonly near: ReadonlyMap<string, TaskFileView> | undefined;
 }
 
-/** What a capture's identity check reads of a value: the captured home, or the host's name or user, if it names one. */
 const identityProblem = (
   values: readonly string[],
   target: TaskTarget,
@@ -171,7 +154,6 @@ const identityProblem = (
   return undefined;
 };
 
-/** Why a reader cannot run in this app's computer, or undefined. */
 const readerProblem = (
   reader: DesktopTaskReader,
   target: TaskTarget,
@@ -180,7 +162,6 @@ const readerProblem = (
     ? identityProblem([...reader.argv, reader.stdin ?? ""], target)
     : `reads ${reader.file}, which is not under the app's owned paths (${target.paths.join(", ") || "none"}); data/get serves only those. For the bundle to own it, capture again naming it with ${STATE_PATH_INPUTS}`;
 
-/** What a reader read for a failing check, for the author to fix the check from, or nothing. */
 const readerRead = (
   check: DesktopTaskCheck,
   readers: ReadonlyMap<string, TaskFileView>,
@@ -200,7 +181,6 @@ const readerRead = (
   return `; reader ${check.reader} printed: ${shown}`;
 };
 
-/** Every string in a value, member names included. */
 const valueStrings = (value: JsonValue | undefined): string[] => {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value.flatMap(valueStrings);
@@ -211,7 +191,6 @@ const valueStrings = (value: JsonValue | undefined): string[] => {
   ]);
 };
 
-/** Why a check cannot be validated against this app, or undefined. */
 const targetProblem = (
   check: DesktopTaskCheck,
   target: TaskTarget,
@@ -223,14 +202,12 @@ const targetProblem = (
     return `names ${check.file}, which is not under the app's owned paths (${target.paths.join(", ") || "none"}); data/get serves only those. For the bundle to own it, capture again naming it with ${STATE_PATH_INPUTS}`;
   if ((target.withheld ?? []).some(({ file }) => file === check.file))
     return `names ${check.file}, which the bundle withholds from its seed as sign-in or licence state, and data/get never serves; check a file the bundle seeds`;
-  // What the check compares and names; its field names, kind and id label it.
   const { id: _id, kind: _kind, ...fields } = check;
   const named = identityProblem(
     Object.values(fields).flatMap(valueStrings),
     target,
   );
   if (named !== undefined) return named;
-  // A reader's view is JSON or lines whatever the file's own format.
   if (
     !isPointerCheck(check) ||
     ("reader" in check && check.reader !== undefined)
@@ -243,7 +220,6 @@ const targetProblem = (
     : undefined;
 };
 
-/** The captured views at a checkpoint's position, before export omissions and rewrites. */
 const capturedViewsAt = (
   target: TaskTarget,
   at: number,
@@ -257,7 +233,6 @@ const capturedViewsAt = (
   return views;
 };
 
-/** Select rewritten or captured views for files the bundle ships. */
 const taskSeedViews = (
   target: TaskTarget,
 ): ReadonlyMap<string, TaskFileView> => {
@@ -265,7 +240,6 @@ const taskSeedViews = (
   for (const [home, path] of target.files) {
     if (!target.seeded.has(home)) continue;
     const version = versionAt(path, target.ends.seed);
-    // A file not retained at the seed is not seeded, so the computer starts without it.
     if (version?.present === true && version.sha256 === null) continue;
     const view =
       target.seedViews.get(home) ??
@@ -275,7 +249,6 @@ const taskSeedViews = (
   return views;
 };
 
-/** The README's list of a task's readers, if it has any. */
 const readersReadme = (task: DesktopTask): string =>
   task.readers === undefined
     ? ""
@@ -324,7 +297,6 @@ whose summary line says \`passed\`; a run that says \`failed\` did not finish an
 const ids = (checks: readonly string[]) =>
   checks.map((id) => `\`${id}\``).join(", ");
 
-/** Refuse a check or reader this app's computer cannot serve, naming it after `lead`, which names the task. */
 const refuseTargetProblems = (
   task: DesktopTask,
   target: TaskTarget,
@@ -351,7 +323,6 @@ const refuseTargetProblems = (
   }
 };
 
-/** The readers' views at a checkpoint's position, as retained, or at the seed, as the bundle ships it: the app's own headless mode on those bytes. */
 const readersAt = async (
   task: DesktopTask,
   target: TaskTarget,
@@ -361,7 +332,6 @@ const readersAt = async (
   return readers.length === 0 ? new Map() : target.readerViews(readers, at);
 };
 
-/** The README's section on a screen-judged task: its questions and how its judge is configured. */
 const screenReadme = (task: DesktopTask, app: string): string => `
 ## Task \`${task.name}\`
 
@@ -390,7 +360,6 @@ To measure a solve rate, run the task k times (3 by default) and count the runs 
     agent-env run <this folder> --task ${task.name} --agent claude-code --model MODEL
 `;
 
-/** One task the export kept: its summary, README section, verifier, and what the export says about it. */
 interface AdmittedTask {
   readonly summary: TaskSummary;
   readonly readme: string;
@@ -399,24 +368,17 @@ interface AdmittedTask {
   readonly screenJudged: boolean;
 }
 
-/** Where a task is checked: its end, and the checkpoint its change was made on top of, the seed or the task end before it. */
 interface TaskAt {
   readonly end: number;
   readonly before: number;
 }
 
-/**
- * Admit a screen-judged task: no file shows its change since the checkpoint
- * it was made on top of, and the build's screenshots at the seed and at the
- * task's end ship as the judge's examples.
- */
 const admitScreenTask = async (
   task: DesktopTask,
   target: TaskTarget,
   at: TaskAt,
   lead: string,
 ): Promise<AdmittedTask> => {
-  // Only a file the app owns could take a check instead; the export refuses the rest.
   const owned = (all: ReadonlyMap<string, TaskFileView>) =>
     new Map([...all].filter(([file]) => isWithinAny(file, target.paths)));
   const changed = readableChanges(
@@ -472,7 +434,6 @@ const admitScreenTask = async (
   };
 };
 
-/** Whether a prompt names the app by its title, environment or package, in any letter case. */
 const namesApp = (
   prompt: string,
   {
@@ -490,10 +451,8 @@ const namesApp = (
   });
 };
 
-/** The checkpoint a task's near miss is taken at. */
 const nearCheckpoint = (task: string): string => `near-${task}`;
 
-/** Each task's own end checkpoint, from `NAME=CHECKPOINT`, by task name. */
 const taskEndsOf = (
   given: readonly string[],
   names: ReadonlySet<string>,
@@ -520,7 +479,6 @@ const taskEndsOf = (
   return ends;
 };
 
-/** A checkpoint's position, refused unless the capture took it once, at or after the seed. */
 const positionOf = (target: TaskTarget, checkpoint: string): number =>
   selectStateEnds(
     target.checkpoints,
@@ -528,7 +486,6 @@ const positionOf = (target: TaskTarget, checkpoint: string): number =>
     OPERATION,
   ).end;
 
-/** One task validated at the seed, at its own end and, when the capture took one, at its near miss. */
 const admitTask = async (
   task: DesktopTask,
   at: TaskAt,
@@ -573,7 +530,6 @@ const admitTask = async (
       "task",
       "Add a check that the change the user made is needed for.",
     );
-  // Only a failure on what the seed's view shows proves the task is not done yet.
   const failingOnSeed = decidedFailures(seed);
   if (failingOnSeed.length === 0)
     throw refuse(
@@ -627,14 +583,12 @@ const undecided = (failed: readonly TaskCheckOutcome[]): string =>
     .map(({ id, description }) => `${JSON.stringify(id)}: ${description}`)
     .join("; ");
 
-/** The checkpoint a task's change was made on top of: the latest of the seed and the other tasks' ends before its own. */
 const changedFrom = (
   end: number,
   seed: number,
   ends: readonly number[],
 ): number => Math.max(seed, ...ends.filter((other) => other < end));
 
-/** Read, validate and render the tasks a caller passed with the export, each at its own end checkpoint; undefined for none. */
 export const admitDesktopTasks = async (
   given: {
     readonly paths: readonly string[];
@@ -644,6 +598,7 @@ export const admitDesktopTasks = async (
   signal: AbortSignal | undefined,
 ): Promise<AdmittedTasks | undefined> => {
   const tasks: DesktopTask[] = [];
+  const names = new Set<string>();
   for (const path of given.paths) {
     const parsed = parseDesktopTask(await readTaskFile(path, signal));
     if (!parsed.ok)
@@ -652,22 +607,23 @@ export const admitDesktopTasks = async (
         "task",
         REWRITE,
       );
-    if (tasks.some((task) => task.name === parsed.value.name))
+    const { name } = parsed.value;
+    if (names.has(name))
       throw refuse(
-        `Two tasks are named ${JSON.stringify(parsed.value.name)}; the bundle names each task's files after it.`,
+        `Two tasks are named ${JSON.stringify(name)}; the bundle names each task's files after it.`,
         "task",
         "Give each task its own name.",
       );
+    names.add(name);
     tasks.push(parsed.value);
   }
-  const ends = taskEndsOf(given.ends, new Set(tasks.map((task) => task.name)));
+  const ends = taskEndsOf(given.ends, names);
   if (tasks.length === 0) return undefined;
   const positions = tasks.map((task) => {
     const named = ends.get(task.name);
     return named === undefined ? target.ends.end : positionOf(target, named);
   });
   const admitted: AdmittedTask[] = [];
-  // One at a time: a task's readers run the app's own headless mode.
   for (const [index, task] of tasks.entries()) {
     const end = positions[index] as number;
     admitted.push(

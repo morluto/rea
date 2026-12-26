@@ -21,8 +21,6 @@ import { createSummaryTextBound } from "./analysisViewText.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
-// Bound diagnostic context independently of the retained report size. Previews
-// are display values; stable file IDs select the original paths and all issues.
 const DIAGNOSTIC_PREVIEW_FILES = 2;
 const DIAGNOSTIC_PREVIEW_UNITS = 256;
 
@@ -123,7 +121,6 @@ export const desktopSummarySchema = z.strictObject({
       example: desktopProbeSchema,
     }),
   ),
-  /** Probes counted rather than listed: one bounded group per operation and reason. */
   deferred_probes: z.array(desktopDeferredProbeSchema),
 });
 
@@ -131,7 +128,6 @@ type DesktopSummary = z.output<typeof desktopSummarySchema>;
 type DesktopCollection = z.infer<typeof desktopViewRequestSchema>["collection"];
 type DesktopViewRow = DesktopApplication[DesktopCollection][number];
 
-// Only immutable authenticated parent objects are reused. They are not live filesystem caches.
 export const projectDesktopApplicationView = createReportProjector(
   desktopApplicationSchema,
   ["summary", "desktop-application"],
@@ -173,8 +169,6 @@ export const projectDesktopApplicationView = createReportProjector(
         preview: [],
         preview_truncated: false,
       };
-      // Reuse the path-index pass; do not allocate another full file selection or
-      // traverse every issue string just to form this bounded diagnostic summary.
       for (const file of report.files) {
         byId.set(file.file_id, file.path);
         const firstIssue = file.issues[0];

@@ -2,7 +2,7 @@ import { mkdir, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 const fixture = vi.hoisted(() => ({
@@ -88,7 +88,6 @@ const prepare = async (count = 3, startTime = (_pid: number) => 100) => {
   );
   for (const { pid } of rows) {
     const path = join(root, String(pid));
-    // Linux stat fields 3..22, including PF flags and the native start tick.
     await writeFile(
       path,
       `${pid} (fixture) S 1 ${pid} ${pid} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${startTime(pid)}`,
@@ -240,7 +239,6 @@ it("joins a pending successful native read before reporting explicit cancellatio
       pending,
       "sibling identity close",
     );
-    // Let the completed sibling publish its parsed identity after descriptor close.
     await new Promise<void>((resolve) => setImmediate(resolve));
     controller.abort(reason);
     await new Promise<void>((resolve) => setImmediate(resolve));

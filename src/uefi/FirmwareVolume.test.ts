@@ -27,7 +27,7 @@ it("observes valid volume geometry and retains the header after checksum corrupt
     blockMap: [{ numBlocks: 1, blockLength: 0x1000 }],
   });
 
-  buffer[55] = 3; // revision byte is covered by the header checksum
+  buffer[55] = 3;
   expect(parseFirmwareVolumeHeader(region, 0)).toMatchObject({
     revision: 3,
     checksumValid: false,
@@ -69,8 +69,6 @@ it("counts both accepted and rejected volume candidates toward the scan cap", ()
 
 it("admits aligned volumes of any file system and leaves unaligned ones inconclusive", async () => {
   const { admitUefiFlashImage } = await import("./UefiFormatProbe.js");
-  // A volume whose file-system GUID REA does not walk, such as an NVRAM
-  // variable store, is still a checksum-valid firmware volume.
   const foreign = buildFv({
     files: [],
     fileSystemGuid: "19111111-2222-3333-4444-555555555555",
@@ -87,7 +85,7 @@ it("admits aligned volumes of any file system and leaves unaligned ones inconclu
   ).toBe(true);
 
   const badChecksum = Buffer.from(ffs);
-  badChecksum[55] = 3; // corrupts header checksum while preserving structural framing
+  badChecksum[55] = 3;
   expect(admitUefiFlashImage(badChecksum)).toBe(true);
 });
 

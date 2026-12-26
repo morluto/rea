@@ -6,8 +6,6 @@ import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenari
 import { processTest } from "../../support/process/processFixture.js";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 
-// Actual CLI subprocess and OS signals with a controlled browser session.
-// This verifies adapter wiring and awaited cleanup, without launching Chromium.
 processTest
   .skipIf(process.platform === "win32")
   .for(["SIGINT", "SIGTERM"] as const)(

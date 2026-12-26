@@ -13,13 +13,6 @@ import {
   type N64CicVariant,
 } from "./n64Rom.js";
 
-/**
- * Synthetic Nintendo 64 ROMs. The IPL3 block is a test pattern, not a
- * commercial boot code. Its CRC32 is registered only through
- * {@link registerN64TestCic} so the domain table of published hashes stays
- * frozen. Importing this module registers the stubs.
- */
-
 const IPL3_BYTES = N64_IPL3_END - N64_IPL3_OFFSET;
 
 const ipl3Stub = (seedByte: number, lut: boolean): Buffer => {
@@ -27,7 +20,6 @@ const ipl3Stub = (seedByte: number, lut: boolean): Buffer => {
   for (let index = 0; index < bytes.length; index++)
     bytes[index] = (seedByte + index) & 0xff;
   if (lut) {
-    // CIC 6105 reads this table; the stub starts at the IPL3 offset.
     const table = N64_CIC_6105_TABLE_OFFSET - N64_IPL3_OFFSET;
     for (let index = 0; index < 0x100; index += 4)
       bytes.writeUInt32BE((0x0101_0101 * (index / 4 + 1)) >>> 0, table + index);
@@ -60,7 +52,6 @@ const stub6102 = registerStub("6102/7101", ipl3Stub(0x11, false));
 const stub6105 = registerStub("6105/7105", ipl3Stub(0x22, true));
 const stubUnknown = ipl3Stub(0x80, false);
 
-/** IPL3 bytes the synthetic images carry. `unknown` is not a registered CIC. */
 export const N64_FIXTURE_IPL3 = {
   "6102/7101": stub6102.bytes,
   "6105/7105": stub6105.bytes,
@@ -77,33 +68,24 @@ const stubFor = (
 
 export interface N64RomFixtureOptions {
   readonly order?: N64ByteOrder;
-  /** Which registered test stub to embed. `unknown` is a third unregistered pattern. */
   readonly cic?: "6102/7101" | "6105/7105" | "unknown";
-  /** Write the computed pair, or write CRC1 off by one. Ignored when CIC is unknown. */
   readonly crc?: "match" | "mismatch";
-  /** Build the full 0x1000..0x101000 checksum window instead of a short image. */
   readonly fullWindow?: boolean;
-  /** Stop at 0x80 so IPL3 is incomplete. */
   readonly truncatedIpl3?: boolean;
   readonly bootAddress?: number;
-  /** Non-zero value stored at reserved header offset 0x18. */
   readonly reservedByte?: number;
   readonly title?: string;
-  /** Bytes placed at 0x1000. Omitted for a truncated IPL3. */
   readonly program?: Buffer;
 }
 
 export interface N64FixtureImage {
   readonly order: N64ByteOrder;
-  /** Big-endian image the reader serves as `program.z64`. */
   readonly normalized: Buffer;
-  /** Image in `order`, the bytes a dump would contain. */
   readonly encoded: Buffer;
 }
 
 const DEFAULT_PROGRAM = Buffer.from("PROGPROG", "ascii");
 
-/** Build one synthetic ROM in big-endian order and in the requested dump order. */
 export const n64RomImage = (
   options: N64RomFixtureOptions = {},
 ): N64FixtureImage => {
@@ -153,6 +135,5 @@ export const n64RomImage = (
   };
 };
 
-/** Encoded dump bytes for {@link n64RomImage}. */
 export const n64RomFixture = (options?: N64RomFixtureOptions): Buffer =>
   n64RomImage(options).encoded;

@@ -4,8 +4,9 @@ import {
   advertisedMcpToolSchemas,
   assertRecordedMcpEvidence,
 } from "../../fixtures/advertisedMcpTool.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { readFile, realpath, writeFile } from "node:fs/promises";
@@ -17,7 +18,6 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createServer } from "../../../src/server/createServer.js";
 import { ok } from "../../../src/domain/result.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -27,6 +27,7 @@ import {
   wasmArtifactExecution,
 } from "../../fixtures/wasm/artifact.js";
 import { waitFor } from "../../support/testWait.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -349,7 +350,6 @@ it.each([undefined, "summary"] as const)(
       });
       await harness.client.ping();
       await waitFor(() => {
-        // Failed summary delivery retains the complete producer, without a derived view.
         expect(session.exportEvidenceBundle().records).toEqual([partial]);
       });
       expect(session.evidenceById(partial.evidence_id)).toEqual(partial);
@@ -725,78 +725,75 @@ it("rejects malformed paths, refuses WASM summary delivery before provider work 
     close: () => Promise.resolve(),
     inspect,
   });
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider");
+  const session = closedAfterTest(
+    createTestBinarySession(() => {
+      throw new Error("No deep provider");
+    }),
+  );
+  const server = closedAfterTest(
+    createServer(
+      { kind: "fixed", analysis: session },
+      { wasmArtifact: service },
+    ),
+  );
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "wasm-fixed-delivery",
+      version: "1",
+    }),
+  );
+  const summaryInput = { path: value.artifact.path, detail: "summary" };
+  const summary = await client.callTool({
+    name: "inspect_wasm_artifact",
+    arguments: summaryInput,
   });
-  const server = createServer(
-    { kind: "fixed", analysis: session },
-    { wasmArtifact: service },
+  expect(parseMcpToolError(summary)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      message: expect.stringContaining("does not retain Evidence"),
+    },
+  });
+  expect(parseMcpToolError(summary).error.message).toContain(
+    "Select detail complete",
   );
-  const client = new Client(
-    { name: "wasm-fixed-delivery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+  expect(inspect).not.toHaveBeenCalled();
+  const malformed = await client.callTool({
+    name: "inspect_wasm_artifact",
+    arguments: {
+      path: "relative.wasm",
+      glue_paths: ["relative.js"],
+      detail: "summary",
+    },
+  });
+  const rejected = parseMcpToolError(malformed).error;
+  expect(rejected.code).toBe("invalid_request");
+  expect(
+    z.object({ issues: z.array(z.unknown()) }).parse(rejected.details).issues,
+  ).toEqual(
+    [["path"], ["glue_paths", 0]].map((path) =>
+      expect.objectContaining({
+        path,
+        reason: "invalid_format",
+        expected: "regex",
+      }),
+    ),
   );
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(b);
-    await client.connect(a);
-    const summaryInput = { path: value.artifact.path, detail: "summary" };
-    const summary = await client.callTool({
+  expect(inspect).not.toHaveBeenCalled();
+  for (const input of [
+    { path: value.artifact.path },
+    { path: value.artifact.path, detail: "complete" },
+  ]) {
+    const complete = await client.callTool({
       name: "inspect_wasm_artifact",
-      arguments: summaryInput,
+      arguments: input,
     });
-    expect(parseMcpToolError(summary)).toMatchObject({
-      error: {
-        code: "capability_unavailable",
-        message: expect.stringContaining("does not retain Evidence"),
-      },
-    });
-    expect(parseMcpToolError(summary).error.message).toContain(
-      "Select detail complete",
+    expect(complete.isError).not.toBe(true);
+    expect(parseEvidence(complete.structuredContent).normalized_result).toEqual(
+      value,
     );
-    expect(inspect).not.toHaveBeenCalled();
-    const malformed = await client.callTool({
-      name: "inspect_wasm_artifact",
-      arguments: {
-        path: "relative.wasm",
-        glue_paths: ["relative.js"],
-        detail: "summary",
-      },
-    });
-    const rejected = parseMcpToolError(malformed).error;
-    expect(rejected.code).toBe("invalid_request");
-    expect(
-      z.object({ issues: z.array(z.unknown()) }).parse(rejected.details).issues,
-    ).toEqual(
-      [["path"], ["glue_paths", 0]].map((path) =>
-        expect.objectContaining({
-          path,
-          reason: "invalid_format",
-          expected: "regex",
-        }),
-      ),
-    );
-    expect(inspect).not.toHaveBeenCalled();
-    for (const input of [
-      { path: value.artifact.path },
-      { path: value.artifact.path, detail: "complete" },
-    ]) {
-      const complete = await client.callTool({
-        name: "inspect_wasm_artifact",
-        arguments: input,
-      });
-      expect(complete.isError).not.toBe(true);
-      expect(
-        parseEvidence(complete.structuredContent).normalized_result,
-      ).toEqual(value);
-    }
-    expect(inspect).toHaveBeenCalledTimes(2);
-    await client.ping();
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
   }
+  expect(inspect).toHaveBeenCalledTimes(2);
+  await client.ping();
 });
 
 it("compares caller-owned complete inline WASM sources on a fixed server without a recorder", async () => {
@@ -845,47 +842,41 @@ it("compares caller-owned complete inline WASM sources on a fixed server without
     close: () => Promise.resolve(),
     inspect,
   });
-  const session = createTestBinarySession(() => {
-    throw new Error("Comparison must not start a deep provider");
+  const session = closedAfterTest(
+    createTestBinarySession(() => {
+      throw new Error("Comparison must not start a deep provider");
+    }),
+  );
+  const server = closedAfterTest(
+    createServer(
+      { kind: "fixed", analysis: session },
+      { wasmArtifact: service },
+    ),
+  );
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "wasm-fixed-comparison",
+      version: "1",
+    }),
+  );
+  const reply = await client.callTool({
+    name: "compare_wasm_interfaces",
+    arguments: { left, right, scope: "both" },
   });
-  const server = createServer(
-    { kind: "fixed", analysis: session },
-    { wasmArtifact: service },
-  );
-  const client = new Client(
-    { name: "wasm-fixed-comparison", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    const reply = await client.callTool({
-      name: "compare_wasm_interfaces",
-      arguments: { left, right, scope: "both" },
-    });
-    expect(reply.isError, JSON.stringify(reply.structuredContent)).not.toBe(
-      true,
-    );
-    const comparison = parseEvidence(reply.structuredContent);
-    expect(comparison.operation).toBe("compare_wasm_interfaces");
-    expect(comparison.evidence_links).toEqual([
-      left.evidence_id,
-      right.evidence_id,
-    ]);
-    expect(comparison.normalized_result).toMatchObject({
-      coverage: "complete-within-inputs",
-      summary: { added: 1, changed: 0, removed: 0, unchanged: 0, unknown: 0 },
-      changes: [{ name: "new_export", state: "added" }],
-    });
-    expect(inspect).not.toHaveBeenCalled();
-    expect(session.exportEvidenceBundle().records).toEqual([]);
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
-  }
+  expect(reply.isError, JSON.stringify(reply.structuredContent)).not.toBe(true);
+  const comparison = parseEvidence(reply.structuredContent);
+  expect(comparison.operation).toBe("compare_wasm_interfaces");
+  expect(comparison.evidence_links).toEqual([
+    left.evidence_id,
+    right.evidence_id,
+  ]);
+  expect(comparison.normalized_result).toMatchObject({
+    coverage: "complete-within-inputs",
+    summary: { added: 1, changed: 0, removed: 0, unchanged: 0, unknown: 0 },
+    changes: [{ name: "new_export", state: "added" }],
+  });
+  expect(inspect).not.toHaveBeenCalled();
+  expect(session.exportEvidenceBundle().records).toEqual([]);
 });
 
 it("retries cleanup of the injected WASM module after server shutdown fails", async () => {
@@ -897,29 +888,23 @@ it("retries cleanup of the injected WASM module after server shutdown fails", as
     close,
     inspect: () => Promise.resolve(ok(wasmArtifactExecution())),
   });
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { wasmArtifact: service },
+  const session = closedAfterTest(
+    createTestBinarySession(() => {
+      throw new Error("No deep provider");
+    }),
   );
-  const client = new Client(
-    { name: "wasm-cleanup-retry", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+  const server = closedAfterTest(
+    createServer({ kind: "session", session }, { wasmArtifact: service }),
   );
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(b);
-    await client.connect(a);
-    await expect(server.close()).rejects.toThrow("REA session cleanup failed");
-    await server.close();
-    expect(close).toHaveBeenCalledTimes(2);
-  } finally {
-    await client.close();
-    await server.close();
-    await session.close();
-  }
+  closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "wasm-cleanup-retry",
+      version: "1",
+    }),
+  );
+  await expect(server.close()).rejects.toThrow("REA session cleanup failed");
+  await server.close();
+  expect(close).toHaveBeenCalledTimes(2);
 });
 
 it("continues WASM export pages at the byte allowance", async () => {

@@ -1,6 +1,5 @@
 import type { ParameterBudget } from "../parameterBudget.js";
 
-/** Limits shared by the CMSIS-SVD node parser and metadata expansion. */
 export const SVD_PARAMETER_BUDGETS = {
   max_svd_xml_nodes: {
     minimum: 1,

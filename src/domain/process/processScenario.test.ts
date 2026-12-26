@@ -38,7 +38,6 @@ it("advertises the same unsupported PTY environment name as runtime admission", 
       name,
     ).toBe(false);
   }
-  // Only the exact reserved name is refused, in the schema and at runtime.
   for (const name of [
     "REA_PROCESS_RUN_ID_2",
     "REA_PROCESS_RUN",
@@ -195,13 +194,12 @@ it("keeps scenario identity without finalization while versioning corrected port
     settle_ms: 50,
   });
 
-  // Digests computed from the compiled base commit before finalization_ms existed.
   expect(
     digestProcessCommitment(processScenarioCommitment(scenario)),
     "the full scenario commitment is unchanged",
   ).toBe("b50005d26269bd1db4a49c79e05bca67c3a18d837b45cd1c8ff591c01eb7623a");
   const comparison = processComparisonContract(scenario);
-  expect(comparison.port_normalization_version).toBe("contextual-endpoints-v3");
+  expect(comparison.port_normalization_version).toBe("contextual-endpoints-v4");
   expect(comparison).not.toHaveProperty("path_normalization_version");
   const withPaths = processComparisonContract(
     processScenarioSchema.parse({
@@ -235,7 +233,7 @@ it("keeps scenario identity without finalization while versioning corrected port
   expect(
     digestProcessCommitment(rootOnlyComparison),
     "corrected endpoint normalization has its own comparison commitment",
-  ).toBe("301f70ed68bd81b67d07c88b44c85ed0cf7d583967d2f769e2cb193d4db61c20");
+  ).toBe("16e19901f9559ab1ecce7c485cac4278524746ec0690f9737eaa1f57e0cb4121");
   expect(digestProcessCommitment(comparison)).not.toBe(
     digestProcessCommitment(rootOnlyComparison),
   );
@@ -381,7 +379,6 @@ it("keeps native and PTY environment admission distinct through Standard Schema 
 });
 
 const planWith = (events: unknown[]) => {
-  // `dry_run` selects the operation, not the scenario, so a plan omits it.
   const { dry_run: _dryRun, ...scenario } = processScenarioSchema.parse({
     ...baseScenario,
     events: [{ at_ms: 1, type: "signal", signal: "SIGINT" }],
@@ -394,8 +391,6 @@ const planWith = (events: unknown[]) => {
 };
 
 it("rejects a plan whose events are out of order, as the input contract does", () => {
-  // A plan says the scenario was validated, so it cannot accept an ordering
-  // the input contract refuses (codex review on rea#8469).
   expect(
     processScenarioPlanSchema.safeParse(
       planWith([

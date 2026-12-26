@@ -24,7 +24,6 @@ export const schemaChildren = new Set([
   "else",
 ]);
 
-/** Visit schema-valued positions without interpreting instance-valued keywords. */
 export const schemaSubschemas = (
   schema: Readonly<Record<string, unknown>>,
   options: { readonly includeDefinitions: boolean },
@@ -40,7 +39,6 @@ export const schemaSubschemas = (
     return [];
   });
 
-/** Map child schemas, copying the map only when a child changes. */
 const mapSchemaMap = (
   mapValue: Record<string, unknown>,
   keyword: string,
@@ -76,10 +74,6 @@ const mapSchemaArray = (
   return out ?? items;
 };
 
-/**
- * Copy-on-write map over every direct subschema position of `schema`.
- * Returns `schema` itself when no child changes; skips `skipKeyword` when given.
- */
 export const mapSchemaChildren = (
   schema: Record<string, unknown>,
   map: (child: unknown, keyword: string) => unknown,
@@ -107,7 +101,6 @@ export const mapSchemaChildren = (
   return out ?? schema;
 };
 
-/** Instance values, unless explicitly reached by a schema reference. */
 export const schemaLiteralValues = new Set([
   "const",
   "enum",
@@ -115,7 +108,6 @@ export const schemaLiteralValues = new Set([
   "examples",
 ]);
 
-/** One segment of a JSON Pointer into a schema, classified by position. */
 export type SchemaPointerStep =
   | { readonly kind: "keyword"; readonly keyword: string }
   | { readonly kind: "entry" }
@@ -148,7 +140,6 @@ export const schemaPointerSteps = (
     }
     if (schemaChildren.has(segment)) {
       steps.push({ kind: "keyword", keyword: segment });
-      // `items` and its siblings may hold a draft-07 tuple array.
       position = "schemaOrIndex";
       continue;
     }

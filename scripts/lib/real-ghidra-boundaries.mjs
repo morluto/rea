@@ -22,16 +22,12 @@ import { verifyGhidraSnapshotLifecycle } from "./real-ghidra-snapshot-lifecycle.
 import { verifyGhidraTargetAdmission } from "./real-ghidra-target-admission.mjs";
 import { verifyGhidraLargeResults } from "./real-ghidra-large-results.mjs";
 import { verifyGhidraEntryAliases } from "./real-ghidra-entry-aliases.mjs";
+import { verifyGhidraLoaderEntry } from "./real-ghidra-loader-entry.mjs";
 import { verifyGhidraNamespaceAnnotations } from "./real-ghidra-namespace-annotations.mjs";
 import { verifyGhidraBatchIdentity } from "./real-ghidra-batch-identity.mjs";
 import { verifyGhidraInstructionFlow } from "./real-ghidra-instruction-flow.mjs";
 import { verifyGhidraSearchFacts } from "./real-ghidra-search-facts.mjs";
 
-/** Probe real Ghidra location, annotation and error contracts through public adapters. */
-/**
- * Readback of an edit that changed the name and comments only: those fields
- * match the request, and the untouched prototype is not caller-authored.
- */
 export function assertNameAndCommentReadback(annotations, address, changes) {
   const { signature, signature_source, calling_convention, ...edited } =
     annotations;
@@ -59,8 +55,6 @@ export async function verifyGhidraBoundaries(
     (tool) => tool.name === "annotate_native_function",
   );
   assert.ok(annotationContract, "Annotation contract is missing");
-  // The served description is the contract's, with its declared
-  // prerequisite appended by the one owner that advertises it.
   assert.equal(
     annotation?.description,
     describeToolPrerequisite(
@@ -113,7 +107,6 @@ export async function verifyGhidraBoundaries(
   };
   const call = async (name, args = {}) =>
     (await checkedReply(name, args)).result;
-  // Validated complete Evidence for checks outside the operation result.
   const evidence = async (name, args = {}) =>
     (await checkedReply(name, args)).reply.structuredContent;
   const invalid = async (name, args, diagnostic) => {
@@ -123,8 +116,6 @@ export async function verifyGhidraBoundaries(
       true,
       `${name} accepted ${JSON.stringify(args)}`,
     );
-    // SDK input rejections are prose; application errors carry canonical JSON
-    // text without publishing data outside the advertised success schema.
     const error = mcpTextValue(reply).startsWith("{")
       ? requireMcpToolError(reply)
       : undefined;
@@ -142,7 +133,6 @@ export async function verifyGhidraBoundaries(
       process.execPath,
       [
         entrypoint,
-        // Compare complete Evidence, not a result-budget summary.
         ...(await completeEvidenceCliArguments([
           command,
           target.path,
@@ -348,11 +338,10 @@ export async function verifyGhidraBoundaries(
     bytes.bytes_hex,
     "Memory-to-file mapping must identify the bytes in the caller's artifact",
   );
-  // The longest admitted read runs past the probe's mapped bytes, so it is
-  // an explicit incomplete read rather than a refusal.
   const largeRead = await call("read_bytes", {
     address,
     length: MAX_READ_BYTES_LENGTH,
+    detail: "complete",
   });
   assert.equal(largeRead.requested_bytes, MAX_READ_BYTES_LENGTH);
   assert.equal(largeRead.complete, false);
@@ -393,8 +382,6 @@ export async function verifyGhidraBoundaries(
     await cli("inspect-native-instruction", address.toUpperCase()),
     baseline,
   );
-  // x86 function entries can begin with a one-byte PUSH. Locate an observed
-  // multi-byte instruction instead of assuming entry + 1 is an interior byte.
   let multiByteInstruction;
   for (const range of original.procedure.body.ranges) {
     let cursor = BigInt(range.start);
@@ -538,8 +525,6 @@ export async function verifyGhidraBoundaries(
     { document: "rea_missing_program" },
     /rea_missing_program.*active program/u,
   );
-  // JSON permits escaped lone surrogates. Error replies must preserve them
-  // without letting the Java UTF-8 writer terminate the provider session.
   await invalid(
     "procedure_address",
     { procedure: "missing_\ud800" },
@@ -574,7 +559,6 @@ export async function verifyGhidraBoundaries(
   try {
     await cli("search", "[", ["--kind", "procedures", "--mode", "regex"]);
   } catch (error) {
-    // The command owner reports a nonzero exit with its retained output.
     assert.equal(error.name, "VerifierCommandExitError");
     assert.equal(error.code, 1);
     cliError = JSON.parse(error.snapshot.stdout.text);
@@ -586,7 +570,6 @@ export async function verifyGhidraBoundaries(
     /Invalid regex pattern.*index/u,
   );
 
-  // Prime both inventories before editing so stale names cannot hide in caches.
   await call("list_names");
   await call("list_procedures");
   const traceInput = { procedure: address, max_depth: 0, max_functions: 1 };
@@ -627,8 +610,6 @@ export async function verifyGhidraBoundaries(
     regexError.remediation.action,
     /literal mode or simplify the regex/u,
   );
-  // The producer reason describes the failure; continuing-session guidance
-  // is projected separately and the following live calls verify it.
   assert.match(regexError.details.reason, /stack while matching pattern/u);
   assert.ok(
     regexError.message.includes(
@@ -886,6 +867,7 @@ export async function verifyGhidraBoundaries(
     entrypoint,
     env,
   });
+  await verifyGhidraLoaderEntry({ call, evidence, target });
   await verifyGhidraLargeResults({
     call,
     reject: invalid,
@@ -959,8 +941,6 @@ async function verifyStartupCancellation(
 ) {
   await call("close_binary");
   await call("open_binary", { path: target.path, provider_id: "ghidra" });
-  // The composite provider selects the target lazily. Use a fresh search input
-  // so persisted immutable snapshots cannot bypass actual provider startup.
   const request = {
     name: "search_procedures",
     arguments: {
@@ -999,8 +979,6 @@ async function verifyStartupCancellation(
             await readFile(join(root, "ownership.json"), "utf8"),
           );
           const endpointPath = ownership.endpoint_path;
-          // Observe the JVM inside the owned process group before the bridge
-          // publishes its socket. A log file can appear after analysis finishes.
           const { stdout } = await commands.exec("ps", [
             "-axo",
             "pid=,pgid=,comm=",

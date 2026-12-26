@@ -52,7 +52,6 @@ const directoryFixture = await VerifierFixture.open({
   private: false,
 });
 let directory = directoryFixture.path;
-// The package command owner releases the fixture after its commands close.
 const commands = await createPackageVerifierCommands({
   workspace: { path: directory, close: () => directoryFixture.release() },
 });

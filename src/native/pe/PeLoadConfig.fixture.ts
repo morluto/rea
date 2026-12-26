@@ -1,9 +1,7 @@
 import { loadConfigFieldLayout } from "../../domain/native/peLoadConfig.js";
 
-/** Authored fixture directory sizes through GuardMemcpyFunctionPointer. */
 const LOAD_CONFIG_KNOWN_STRUCT_BYTES = { 32: 192, 64: 320 } as const;
 
-/** File and RVA layout shared by the synthetic PE32 and PE32+ images. */
 export const PE_LOAD_CONFIG_FIXTURE = {
   dataRva: 0x1000,
   dataFile: 0x600,
@@ -62,12 +60,9 @@ export interface PeLoadConfigFixtureOptions {
   readonly bits?: 32 | 64;
   readonly tls?: boolean;
   readonly loadConfig?: boolean;
-  /** Declared IMAGE_LOAD_CONFIG_DIRECTORY.Size. Defaults to the known struct. */
   readonly loadConfigSize?: number;
-  /** Data-directory size. Defaults to Size; x86 images may declare less. */
   readonly loadConfigDirectorySize?: number;
   readonly callbacks?: "present" | "empty" | "absent";
-  /** In-section callbacks when `callbacks` is present. Defaults to the rich trio. */
   readonly callbackCount?: number;
   readonly zeroFillCallback?: boolean;
   readonly textVirtualSize?: number;
@@ -80,7 +75,6 @@ export interface PeLoadConfigFixtureOptions {
 const imageBaseFor = (bits: 32 | 64): bigint =>
   bits === 64 ? 0x180000000n : 0x10000000n;
 
-/** Synthetic PE32/PE32+ image with a TLS directory and a sized load config. */
 export const peLoadConfigImage = (
   options: PeLoadConfigFixtureOptions = {},
 ): Buffer => {
@@ -330,11 +324,6 @@ const writeLoadConfig = (
   }
 };
 
-/**
- * PE32+ image with `sectionCount` sections and `callbackCount` TLS callbacks.
- * `.data` holds the TLS directory and callback array; every other section is
- * virtual-only, and every callback targets the last one.
- */
 export const peManySectionsImage = (
   sectionCount: number,
   callbackCount: number,
@@ -343,7 +332,6 @@ export const peManySectionsImage = (
   const optionalSize = 112 + 16 * 8;
   const table = optional + optionalSize;
   const headers = Math.ceil((table + sectionCount * 40) / 0x200) * 0x200;
-  // Sections start past the header mapping so it cannot overlap `.data`.
   const dataRva = Math.ceil(headers / 0x1000) * 0x1000;
   const dataBytes =
     Math.ceil(((callbackCount + 1) * 8 + 0x100) / 0x200) * 0x200;

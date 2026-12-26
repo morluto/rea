@@ -3,7 +3,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
@@ -29,7 +29,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { verifyReconstruction } from "../../../src/domain/reconstructionVerification.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 const providerNames = [
   "REA process capture",
   "REA deterministic process harness",
@@ -62,20 +62,13 @@ const connectedComparison = async () => {
     throw new Error("Process comparison must not launch a provider");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "process-evidence-identity",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "process-evidence-identity",
+    version: "1",
+  });
   onTestFinished(async () => {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   for (const evidence of [
     FUNCTION_COMPARISON_EXAMPLE.left,
     FUNCTION_COMPARISON_EXAMPLE.right,
@@ -194,7 +187,7 @@ it("advertises the same process comparison Evidence that its example inputs prod
   const { client } = await connectedComparison();
   const response = await client.callTool({
     name: "compare_process_captures",
-    arguments: INVESTIGATION_EXAMPLES.compare_process_captures.input,
+    arguments: INVESTIGATION_EXAMPLES.compare_process_captures,
   });
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
   expect(inlineEvidence(response)).toEqual(PROCESS_COMPARISON_EVIDENCE);
@@ -212,7 +205,6 @@ type IdentityChange = Partial<
   >
 >;
 
-// Use the public Evidence builder so each admission control has a valid digest.
 const rehashedComparison = (
   base: Evidence,
   change: IdentityChange,

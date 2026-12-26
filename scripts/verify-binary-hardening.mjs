@@ -1,4 +1,3 @@
-/** Compare binary hardening rows with host toolchains when they exist. */
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,17 +27,8 @@ const { hasMachoMagic } = await importVerifierSource(
   import.meta.url,
 );
 
-/**
- * Every probe and compiler driver runs as an owned process tree, so a timeout
- * or close also stops the children a driver starts. Close it before removing
- * the compiled outputs.
- */
 const commands = await createVerifierCommands();
 
-/**
- * Ctrl-C or SIGTERM aborts the running command instead of ending Node, so the
- * owned process trees and the compiled outputs are still cleaned up below.
- */
 const interruption = new AbortController();
 const interrupt = (signal) =>
   interruption.abort(
@@ -47,7 +37,6 @@ const interrupt = (signal) =>
 process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
 
-/** Report an exit status the way the probes read it; other failures propagate. */
 const run = async (command, args) => {
   try {
     const { stdout, stderr } = await commands.exec(command, args, {
@@ -63,7 +52,6 @@ const run = async (command, args) => {
         stdout: failure.snapshot.stdout.text,
         stderr: failure.snapshot.stderr.text,
       };
-    // A probe for an absent tool, such as xcrun off macOS, is not a failure.
     if (failure?.code === "ENOENT")
       return { status: null, stdout: "", stderr: String(failure.message) };
     throw failure;
@@ -99,8 +87,6 @@ const versionLine = async (command, args = ["--version"]) => {
 const statesOf = (rows) =>
   Object.fromEntries(rows.map((row) => [row.property, row.state]));
 
-// The root holds every compiled image. The fixture removes it only after the
-// owned commands have settled, and keeps it when their cleanup failed.
 const closeCommands = onceConfirmed(() => commands.close());
 let rootFixture;
 let root;
@@ -166,8 +152,6 @@ await withVerifierCleanup(async () => {
     process.off("SIGTERM", interrupt);
   },
 ]);
-// A signal that lands outside a command, such as during the final rm, is still
-// a failed run. An earlier failure already left through the rejection above.
 if (interruption.signal.aborted) throw interruption.signal.reason;
 
 async function compilerCandidate(
@@ -387,7 +371,6 @@ async function compileTwoNeeded(compiler, directory, binary) {
   ]);
 }
 
-/** Count DT_NEEDED and a 36-byte GNU build-id note in a little-endian ELF. */
 function observeElfTags(header) {
   const empty = { needed: null, buildId: false, noteAlign: [] };
   if (header.length < 52 || header[0] !== 0x7f || header[5] !== 1) return empty;
@@ -555,7 +538,6 @@ async function verifyMacho(directory, cFile, output) {
     return;
   }
   const bytes = await readFile(binary);
-  // A compiler that ignores -arch can succeed while emitting another format.
   if (!hasMachoMagic(bytes)) {
     output.unavailable.push({
       kind: "mach-o",

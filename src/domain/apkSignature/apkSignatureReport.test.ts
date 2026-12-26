@@ -29,7 +29,6 @@ const decoded = (...fingerprints: (string | null)[]): ApkPostureLineage => ({
   kind: "decoded",
   fingerprints,
 });
-/** Signers per block scheme, lowest first: v2, v3, v3.1. */
 const blocks = (
   ...schemes: (string | null | ApkPostureSigner)[][]
 ): ApkPostureInput["blockSchemes"] =>
@@ -148,7 +147,6 @@ describe("deriveApkPosture", () => {
         blockSchemes: blocks(["old"], [signer(null, decoded("old"))]),
       }).signer_change_declared_by_rotation,
     ).toBeNull();
-    // An undecoded lineage cannot hide a change when the signers agree.
     expect(
       derive({
         ...changed,
@@ -197,6 +195,34 @@ describe("deriveApkPosture", () => {
     expect(
       inspectApkSignatureInputSchema.safeParse({ path: "/a/b.apk" }).success,
     ).toBe(true);
+    expect(
+      inspectApkSignatureInputSchema.safeParse({
+        path: "/a/b.apk",
+        max_file_bytes: 4 * 1024 * 1024 * 1024,
+        max_output_bytes: 128 * 1024 * 1024,
+        max_signing_block_pairs: 65_536,
+        max_v1_signature_entries: 65_536,
+        max_v1_signers: 512,
+        max_signers: 512,
+        max_lineage_nodes: 512,
+        max_scheme_elements: 65_536,
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { max_file_bytes: 0 },
+      { max_file_bytes: 4 * 1024 * 1024 * 1024 + 1 },
+      { max_output_bytes: 128 * 1024 * 1024 + 1 },
+      { max_signing_block_pairs: 65_537 },
+      { max_v1_signature_entries: 65_537 },
+      { max_v1_signers: 513 },
+      { max_signers: 513 },
+      { max_lineage_nodes: 513 },
+      { max_scheme_elements: 65_537 },
+    ])
+      expect(
+        inspectApkSignatureInputSchema.safeParse({ path: "/a/b.apk", ...bad })
+          .success,
+      ).toBe(false);
     expect(
       inspectApkSignatureInputSchema.safeParse({ path: "/a/b.apk", extra: 1 })
         .success,
@@ -249,20 +275,14 @@ describe("deriveApkPosture v1 comparison", () => {
     const match = (...args: Parameters<typeof v1>) =>
       v1(...args).posture.v1_signers_match_block_signers;
     expect(match(["aa"], ["aa"], ["aa"])).toBe(true);
-    // The v3 lineage names a different original key, so choosing it
-    // instead of the lower v2 scheme would report a mismatch.
     expect(
       match(["old"], ["old"], [signer("new", decoded("other", "new"))]),
     ).toBe(true);
-    // The JAR signature naming another key is a mismatch, not agreement.
     expect(match(["other"], ["aa"], ["aa"])).toBe(false);
-    // Without v2 or a lineage the comparison falls to the v3 signer itself.
     expect(match(["aa"], [], ["aa"])).toBe(true);
     expect(match(["aa", "bb"], ["aa"])).toBe(false);
-    // Unknown identity on either side stays unknown.
     expect(match([null], ["aa"])).toBeNull();
     expect(match(["aa"], [null])).toBeNull();
-    // v1-only or no v1: nothing to compare.
     expect(
       derive({ v1Present: true, v1SignerFingerprints: ["aa"] })
         .v1_signers_match_block_signers,
@@ -274,16 +294,13 @@ describe("deriveApkPosture v1 comparison", () => {
   });
 
   it("compares v1 with a v3 lineage's original certificate when v2 is absent", () => {
-    // Rotated v1 + v3 without v2: v1 keeps the original key, v3 the newest.
     const rotated = v1(["old"], [], [signer("new", decoded("old", "new"))]);
     expect(rotated.posture.v1_signers_match_block_signers).toBe(true);
     expect(rotated.notes).toEqual([]);
-    // v1 signed with the newest key is not the lineage origin apksig requires.
     expect(
       v1(["new"], [], [signer("new", decoded("old", "new"))]).posture
         .v1_signers_match_block_signers,
     ).toBe(false);
-    // The same holds for v3.1 when it is the lowest scheme with signers.
     expect(
       v1(["old"], [], [], [signer("new", decoded("old", "mid", "new"))]).posture
         .v1_signers_match_block_signers,

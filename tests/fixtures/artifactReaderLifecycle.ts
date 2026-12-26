@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { collectEntries } from "./artifactEntries.js";
 import { getDefaultHighWaterMark } from "node:stream";
 import { buffer, text } from "node:stream/consumers";
@@ -12,8 +13,8 @@ import {
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { ArtifactFileSource } from "../../src/resources/index.js";
 import { createTestTempFile } from "./temporaryDirectory.js";
-import { createDeferred } from "./binarySession.js";
-import { awaitAcknowledgement } from "./lifecycleAcknowledgement.js";
+import { once } from "node:events";
+import { phaseGate, observeOutcome } from "../support/lifecycleHarness.js";
 
 interface LifecycleFixture {
   readonly image: () => Buffer;
@@ -78,8 +79,6 @@ const consumptionCases = ({ image, createReader }: LifecycleFixture): void => {
       const controller = new AbortController();
       const reason = new Error("cancel buffered member");
       try {
-        // Unread bytes buffer fully only below the readable high-water mark.
-        // Node's default is 16 KiB on Windows and 64 KiB elsewhere.
         const entry = (await collectEntries(reader)).find(
           ({ declaredSize }) =>
             declaredSize !== null &&
@@ -108,13 +107,15 @@ const consumptionCases = ({ image, createReader }: LifecycleFixture): void => {
   );
 };
 
-const descriptorCases = ({ image, createReader }: LifecycleFixture): void => {
+export const pendingMemberReadCase = (
+  { image, createReader }: LifecycleFixture,
+  mode: "paused" | "consumed" = "consumed",
+): void => {
   it("joins a member's outstanding positional read before descriptor closure", async () => {
     const path = await fixture(image());
     const admitted = await openRegularFile(path, { symlinks: "reject" });
     const reader = createReader(path, admitted);
-    const reached = createDeferred<void>(),
-      release = createDeferred<void>();
+    const gate = phaseGate();
     const nativeRead = admitted.handle.read.bind(admitted.handle);
     const reads = vi.spyOn(admitted.handle, "read");
     let outcome: Promise<unknown> | undefined;
@@ -122,36 +123,33 @@ const descriptorCases = ({ image, createReader }: LifecycleFixture): void => {
     try {
       const [entry] = await collectEntries(reader);
       reads.mockImplementation((async (...args: unknown[]) => {
-        reached.resolve();
-        await release.promise;
+        await gate.hold();
         return Reflect.apply(nativeRead, admitted.handle, args);
       }) as typeof admitted.handle.read);
       const stream = await reader.open(entry!);
-      outcome = buffer(stream).then(
-        () => ({ ok: true }),
-        (cause: unknown) => ({ ok: false, cause }),
-      );
-      await awaitAcknowledgement(
-        reached.promise,
-        outcome,
-        "member positional read",
-      );
+      if (mode === "paused") {
+        outcome = observeOutcome(once(stream, "close"));
+        stream.read(0);
+      } else outcome = observeOutcome(buffer(stream));
+      await gate.reached(outcome, "member positional read");
       let closed = false;
       closing = reader.close().then(() => {
         closed = true;
       });
       await setImmediate();
       expect(closed).toBe(false);
-      release.resolve();
+      gate.release();
       await closing;
       expect(stream.closed).toBe(true);
     } finally {
-      release.resolve();
-      await outcome;
-      await closing;
-      await reader.close();
-      reads.mockRestore();
-      await admitted.handle.close();
+      gate.release();
+      try {
+        await (closing ?? reader.close());
+        await outcome;
+      } finally {
+        reads.mockRestore();
+        await admitted.handle.close();
+      }
     }
   });
 };
@@ -163,8 +161,7 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
       const path = await fixture(image());
       const admitted = await openRegularFile(path, { symlinks: "reject" });
       const reader = createReader(path, admitted);
-      const reached = createDeferred<void>(),
-        release = createDeferred<void>();
+      const gate = phaseGate();
       const nativeStat = admitted.handle.stat.bind(admitted.handle);
       const nativeRead = admitted.handle.read.bind(admitted.handle);
       const reads = vi.spyOn(admitted.handle, "read");
@@ -196,23 +193,15 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
           const result = await Reflect.apply(nativeStat, admitted.handle, args);
           if (memberReadComplete) {
             memberReadComplete = false;
-            reached.resolve();
-            await release.promise;
+            await gate.hold();
             if (action === "cancel-with-validation-error")
               throw validationFailure;
           }
           return result;
         }) as typeof admitted.handle.stat);
         const stream = await reader.open(entry!, controller.signal);
-        outcome = buffer(stream).then(
-          () => ({ ok: true }) as const,
-          (cause: unknown) => ({ ok: false, cause }) as const,
-        );
-        await awaitAcknowledgement(
-          reached.promise,
-          outcome,
-          "post-read freshness validation",
-        );
+        outcome = observeOutcome(buffer(stream));
+        await gate.reached(outcome, "post-read freshness validation");
         let closed = false;
         if (action !== "close") controller.abort(reason);
         else
@@ -221,7 +210,7 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
           });
         await setImmediate();
         expect(closed).toBe(false);
-        release.resolve();
+        gate.release();
         expect(await outcome).toMatchObject({
           ok: false,
           cause:
@@ -233,7 +222,7 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
         });
         await closing;
       } finally {
-        release.resolve();
+        gate.release();
         await outcome;
         await closing;
         await reader.close();
@@ -245,7 +234,6 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
   );
 };
 
-/** UnityFS and wxapkg admit four concurrent member streams per reader. */
 export const boundedArchiveStreamCases = (
   buildImage: (members: readonly { path: string; data: string }[]) => Buffer,
   createReader: LifecycleFixture["createReader"],
@@ -261,31 +249,45 @@ export const boundedArchiveStreamCases = (
     const path = await fixture(image());
     const admitted = await openRegularFile(path, { symlinks: "reject" });
     const reader = createReader(path, admitted);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const failure = new Error("member read failed");
     const controller = new AbortController();
     const [entry] = await collectEntries(reader);
     const reads = vi
       .spyOn(admitted.handle, "read")
       .mockImplementation((async () => {
-        reached.resolve();
-        await release.promise;
+        await gate.hold();
         throw failure;
       }) as typeof admitted.handle.read);
     let consumed: Promise<Buffer> | undefined;
     try {
       consumed = buffer(await reader.open(entry!, controller.signal));
-      await awaitAcknowledgement(reached.promise, consumed, "member read");
+      await gate.reached(consumed, "member read");
       controller.abort(new Error("caller cancelled"));
-      release.resolve();
+      gate.release();
       await expect(consumed).rejects.toBe(failure);
     } finally {
-      release.resolve();
+      gate.release();
       await consumed?.catch(() => undefined);
       reads.mockRestore();
       await reader.close();
       await admitted.handle.close();
+    }
+  });
+
+  it("rejects new member streams after the carrier changes", async () => {
+    const bytes = buildImage([{ path: "x", data: "before" }]);
+    const path = await fixture(bytes);
+    const reader = createReader(path);
+    try {
+      const [entry] = await collectEntries(reader);
+      expect(await text(await reader.open(entry!))).toBe("before");
+      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        reason: "integrity",
+      });
+    } finally {
+      await reader.close();
     }
   });
 
@@ -312,15 +314,11 @@ export const boundedArchiveStreamCases = (
   });
 };
 
-/** Stored-member readers share ownership and native I/O regression oracles.
- * The fixture must have a nonempty first entry with a physical byte range,
- * and a nonempty entry smaller than Node's default stream buffer.
- */
 export const artifactReaderLifecycleCases = (setup: LifecycleFixture): void => {
   describe("stored member lifecycle", () => {
     readerClosureCases(setup);
     consumptionCases(setup);
-    descriptorCases(setup);
+    pendingMemberReadCase(setup);
     validationCases(setup);
   });
 };
@@ -340,7 +338,6 @@ export const expectPreAdmissionCancellation = async (
   }
 };
 
-/** An interrupted preparation belongs to its caller, not concurrent readers. */
 export const artifactPreparationRecoveryCases = ({
   image,
   createReader,
@@ -356,8 +353,7 @@ export const artifactPreparationRecoveryCases = ({
       const physical = Object.assign(new Error("controlled read failure"), {
         code: "EIO",
       });
-      const reached = createDeferred<void>();
-      const release = createDeferred<void>();
+      const gate = phaseGate();
       const nativeRead = admitted.handle.read.bind(admitted.handle);
       let blocked = false;
       const read = vi.spyOn(admitted.handle, "read").mockImplementation((async (
@@ -366,8 +362,7 @@ export const artifactPreparationRecoveryCases = ({
         const result = await Reflect.apply(nativeRead, admitted.handle, args);
         if (!blocked) {
           blocked = true;
-          reached.resolve();
-          await release.promise;
+          await gate.hold();
           if (scenario === "physical failure") throw physical;
         }
         return result;
@@ -380,12 +375,12 @@ export const artifactPreparationRecoveryCases = ({
         })();
         pending.push(first);
         void first.catch(() => undefined);
-        await awaitAcknowledgement(reached.promise, first, "preparation read");
+        await gate.reached(first, "preparation read");
         const peer = collectEntries(reader);
         pending.push(peer);
         void peer.catch(() => undefined);
         controller.abort(reason);
-        release.resolve();
+        gate.release();
         if (scenario === "physical failure") {
           await expect(first).rejects.toBe(physical);
           await expect(peer).rejects.toBe(physical);
@@ -401,7 +396,7 @@ export const artifactPreparationRecoveryCases = ({
           ).toBeGreaterThan(0);
         }
       } finally {
-        release.resolve();
+        gate.release();
         await Promise.allSettled(pending);
         read.mockRestore();
         await reader.close();

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { cliJsonText } from "../../../src/cli/cliJsonOption.js";
 import { cliDecimalField } from "../../../src/cli/options.js";
 
 const schemas = {
@@ -72,6 +73,33 @@ describe("parseCliArgv", () => {
     expect(failure(["file", "--block-size="])).toMatchObject({
       kind: "validation",
       fieldErrors: [{ path: "blockSize", expected: "number" }],
+    });
+  });
+
+  it.each([
+    ["--no-block-size", "--block-size=8", "blockSize"],
+    ["--no-column", "--column=a", "column"],
+    ["--no-mode", "-m", "mode"],
+  ])("keeps the invalid negation %s when repeated", (flag, next, path) => {
+    const repeat = next === "-m" ? [next, "a"] : [next];
+    expect(failure(["file", flag, ...repeat])).toEqual(failure(["file", flag]));
+    expect(failure(["file", flag])).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path }],
+    });
+  });
+
+  it("keeps an invalid enum literal across long and short repeats", () => {
+    const invalid = failure(["file", "--mode=unknown"]);
+    expect(failure(["file", "--mode=unknown", "-m", "a"])).toEqual(invalid);
+    expect(failure(["file", "-m", "unknown", "--mode=b"])).toEqual(invalid);
+    expect(bound(["file", "--mode=a", "-m", "b"]).options.mode).toBe("b");
+  });
+
+  it("allows a later value when the schema accepts false", () => {
+    const options = z.object({ mode: z.union([z.literal(false), z.string()]) });
+    expect(bound(["--no-mode", "--mode=a"], { options }).options).toEqual({
+      mode: "a",
     });
   });
 
@@ -226,11 +254,15 @@ describe("parseCliArgv", () => {
       kind: "flag_spelling",
       documented: "--block-size",
     });
-    expect(
-      failure(["--evidence-output", "bundle.json"], {
-        options: z.object({ evidence_output: z.string() }),
-      }),
-    ).toMatchObject({
+  });
+
+  it.each([
+    [["--evidence-output", "bundle.json"]],
+    [["--evidenceOutput", "bundle.json"]],
+    [["--evidenceOutput=bundle.json"]],
+  ])("suggests the documented Evidence output flag for %j", (argv) => {
+    const options = z.object({ evidence_output: z.string() });
+    expect(failure(argv, { options })).toMatchObject({
       kind: "flag_spelling",
       documented: "--evidence_output",
     });
@@ -261,7 +293,6 @@ describe("parseCliArgv", () => {
   });
 
   it("reports schema failures as field errors", () => {
-    // Positionals are validated first, so the missing path is reported alone.
     expect(failure(["--block-size", "abc", "--mode", "c"])).toMatchObject({
       kind: "validation",
       message: "Invalid input: expected string, received undefined",
@@ -276,7 +307,6 @@ describe("parseCliArgv", () => {
         },
       ],
     });
-    // Captured from incur 0.6.1's Parser.parse with the same schema and argv.
     expect(
       failure(["file", "--block-size", "abc", "--mode", "c"]),
     ).toMatchObject({
@@ -304,6 +334,36 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it("distinguishes supplied and omitted fields inside decoded JSON options", () => {
+    const rows = z.array(z.object({ count: z.int().positive() }));
+    const selected = {
+      options: z.object({
+        rows: cliJsonText("Supply JSON", rows).describe("Selected rows"),
+      }),
+    };
+    expect(z.toJSONSchema(selected.options)).toEqual(
+      z.toJSONSchema(z.object({ rows: rows.describe("Selected rows") })),
+    );
+    const invalid = failure(
+      ["--rows", '[{"count":0},{},{"count":null}]'],
+      selected,
+    );
+    expect(invalid).toMatchObject({
+      kind: "validation",
+      fieldErrors: [
+        { path: "rows.0.count", code: "too_small", missing: false },
+        { path: "rows.1.count", code: "invalid_type", missing: true },
+        { path: "rows.2.count", code: "invalid_type", missing: false },
+      ],
+    });
+    expect(failure(["--rows", "{"], selected)).toMatchObject({
+      fieldErrors: [{ path: "rows", missing: false, message: "Supply JSON" }],
+    });
+    expect(bound(["--rows", '[{"count":1}]'], selected).options).toEqual({
+      rows: [{ count: 1 }],
+    });
+  });
+
   it("adds one per occurrence of a count option, stacked or spelled out", () => {
     const counted = {
       options: z.object({
@@ -316,5 +376,14 @@ describe("parseCliArgv", () => {
       verbosity: 3,
       yes: true,
     });
+    expect(bound(["--verbosity=2", "-v"], counted).options).toEqual({
+      verbosity: 3,
+    });
+    expect(bound(["--verbosity=2", "-vv"], counted).options).toEqual({
+      verbosity: 4,
+    });
+    expect(
+      bound(["--verbosity", "--verbosity=5", "-v"], counted).options,
+    ).toEqual({ verbosity: 6 });
   });
 });

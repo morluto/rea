@@ -13,12 +13,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const execute = promisify(execFile);
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-// A plain directory, as before: this verifier also runs on Windows CI.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-inspector-",
   private: false,
@@ -33,13 +33,6 @@ const client = completeEvidenceClient(
     version: "1.0.0",
   }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: ["scripts/rea.mjs", "mcp"],
-  cwd: repository,
-  env: environment,
-  stderr: "pipe",
-});
 const names = [
   "node-target.mjs",
   "plain.cjs",
@@ -51,11 +44,18 @@ const names = [
   ...(process.platform === "win32" ? [] : ['with"quote.cjs']),
 ];
 
-// The MCP server may still read target files under the root: the client and
-// its transport close before the root is removed.
-rootFixture.releaseAfter(() => client.close());
-rootFixture.releaseAfter(() => transport.close());
 await withVerifierFixture(rootFixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: ["scripts/rea.mjs", "mcp"],
+    cwd: repository,
+    env: environment,
+    hostEnvironment: getDefaultEnvironment(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  rootFixture.releaseAfter(() => client.close());
+  rootFixture.releaseAfter(() => transport.close());
   await client.connect(transport);
   for (const name of names) {
     const targetPath =
@@ -71,8 +71,6 @@ await withVerifierFixture(rootFixture, async () => {
         stdio: ["ignore", "ignore", "pipe"],
       },
     );
-    // The target runs from the fixture root: the root is removed only after
-    // it is confirmed stopped, and it still stops after its own check.
     const stop = rootFixture.releaseAfter(
       onceConfirmed(() => terminate(child)),
     );
@@ -94,8 +92,6 @@ async function verifyTarget(child, targetPath, name) {
   assert.equal(typeof raw.id, "string");
   const expectedAttached =
     typeof raw.attached === "boolean" ? raw.attached : null;
-  // Independent oracle: the fixture owns the pathname, and Node's discovery
-  // serialization loses quotes/backslashes. Never decode underscores into it.
   const unresolved = process.platform === "win32" || /[_"\\]/u.test(targetPath);
   const expectedLocation = unresolved
     ? {

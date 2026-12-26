@@ -8,32 +8,18 @@ import { localPathStringSchema } from "../localPath.js";
 import { IDENTIFIER_PATTERN } from "../stringPatterns.js";
 import type { EvidenceAuthority } from "../evidence.js";
 
-/**
- * A device is a service REA attaches to and does not own, so what it reports is
- * an external observation rather than one bound to a shipped artifact.
- */
 export const ADB_DEVICE_OBSERVATION_AUTHORITY: EvidenceAuthority =
   "external-service";
 
-/**
- * Device serials as adb prints them: emulator-5554, USB identifiers, and
- * host:port transports. The pattern keeps arguments free of whitespace and
- * quotes; argv is positional in the provider, so this is admission hygiene
- * rather than injection defense.
- */
 const deviceSerialSchema = z
   .string()
   .min(1)
   .max(256)
   .regex(
-    /^[^\x00\s"']+$/u,
-    "Device serial cannot contain whitespace or quotes",
+    /^[^\x00\s"']+(?: +[^\x00\s"']+)*$/u,
+    "Device serial cannot contain quotes, or whitespace other than inner spaces",
   );
 
-/**
- * Android package names as Package Manager reports them. System entries can
- * be a single segment (`android`), so at least one identifier is required.
- */
 const packageNameSchema = z
   .string()
   .min(1)
@@ -43,11 +29,9 @@ const packageNameSchema = z
     "Package name must be dot-separated Java identifiers",
   );
 
-/** Flattened Android component syntax shared by input and device output. */
 export const ADB_COMPONENT_PATTERN =
   /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u;
 
-/** Text states emitted by adb's ConnectionState formatter. */
 export const ADB_DEVICE_STATES = [
   "no permissions",
   "unauthorized",
@@ -79,7 +63,6 @@ const activityExtraStringValueSchema = z
   .regex(/^[^\x00]*$/u, "Extra values cannot contain NUL");
 const activityExtraNonEmptyValueSchema = activityExtraStringValueSchema.min(1);
 const javaDecimalExtraValuePattern = /^-?\d+$/u;
-/** Check Java int/long range without rounding or changing the caller's text. */
 const javaDecimalExtraValueSchema = (bits: 32 | 64) => {
   const upperBound = 1n << BigInt(bits - 1);
   const range = `signed ${String(bits)}-bit`;
@@ -96,10 +79,7 @@ const javaDecimalExtraValueSchema = (bits: 32 | 64) => {
     }, `Integer extra value is outside the ${range} range`)
     .describe(`Integer extra value as ${range} decimal text`);
 };
-/** Maximum typed extras admitted for one Android activity request. */
 export const MAX_ADB_ACTIVITY_EXTRAS = 16;
-// Android's `am start --ef` parses this text with Float.valueOf. Keep the
-// caller's spelling intact while admitting Java FloatValue forms.
 const javaFloatValuePattern =
   /^[\x01-\x20]*(?:\+|-)?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE](?:\+|-)?\d+)?[fFdD]?|0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)[pP](?:\+|-)?\d+[fFdD]?))[\x01-\x20]*$/u;
 const activityExtraBooleanPattern = /^(true|false)$/u;
@@ -156,7 +136,6 @@ const activityExtraCliPattern = (
     "u",
   );
 
-/** Admit one CLI token with the same typed value checks as the activity request. */
 export const activityExtraCliEntrySchema = z
   .union([
     z.string().regex(activityExtraCliPattern("string", String.raw`[^\x00]*`)),
@@ -202,13 +181,6 @@ export const activityExtraCliEntrySchema = z
     }, activityExtraSchema),
   );
 
-/**
- * Caller intent for ADB-backed device inspection and acquisition.
- *
- * REA never installs platform tools, starts an emulator, or manages devices;
- * every operation addresses devices the caller already connected, through the
- * adb binary the caller selected.
- */
 const listingPagingFields = {
   limit: z
     .int()
@@ -419,9 +391,7 @@ export const adbInputSchemas = {
   }),
 } as const;
 
-/** Supported ADB-backed operations. */
 export type AdbOperation = keyof typeof adbInputSchemas;
-/** Validated ADB requests carry their selected operation. */
 export type AdbRequest = {
   [Name in AdbOperation]: {
     operation: Name;
@@ -429,7 +399,6 @@ export type AdbRequest = {
   };
 }[AdbOperation];
 
-/** Validate operation and input together so their types remain correlated. */
 export const adbRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_adb_client"),
@@ -529,11 +498,6 @@ export const adbRequestSchema = z.discriminatedUnion("operation", [
   }),
 ]);
 
-/**
- * ADB results report known coverage: each operation counts the lines it could
- * not parse and the items it could not fetch, so it never reports `unknown`.
- */
-
 const client = z.strictObject({
   binary_path: z.string().min(1),
   path_source: z.enum(["environment", "path"]),
@@ -542,14 +506,6 @@ const client = z.strictObject({
 });
 
 export const adbDeviceObservationSchema = z.strictObject({
-  /**
-   * The serial `adb devices` reports, or null when the transport has none. AOSP
-   * `transport.cpp append_transport()` prints the literal `(no serial number)` in
-   * that column for a transport registered without one (`client/usb_linux.cpp`
-   * keeps an empty serial during early bringup, http://b/20883914). That text is a
-   * display placeholder, not an identity: it names no device, so it is not repeated
-   * here as one; `transport_identity` still distinguishes such transports.
-   */
   serial: z.string().min(1).nullable(),
   state: adbDeviceStateSchema,
   transport: z.enum(["usb", "tcp", "unknown"]),
@@ -557,17 +513,12 @@ export const adbDeviceObservationSchema = z.strictObject({
   model: z.string().nullable(),
   device: z.string().nullable(),
   transport_identity: adbTransportIdentitySchema,
-  /**
-   * Inferred device kind with its evidence basis. The serial prefix and the
-   * `device:` metadata line are observations; the kind itself is derived.
-   */
   kind: z.enum(["emulator", "physical", "unknown"]),
   kind_basis: z.enum(["emulator_serial_prefix", "usb_transport", "none"]),
 });
 
 export type AdbDeviceObservation = z.output<typeof adbDeviceObservationSchema>;
 
-/** Provider facts before the shared CLI/MCP numeric projection. */
 export const adbDeviceListObservationSchema = z.strictObject({
   client,
   devices: z.array(adbDeviceObservationSchema),
@@ -608,7 +559,6 @@ const pullFailure = z.strictObject({
   message: z.string().min(1),
 });
 
-/** Display ownership and source declarations, including unknown identities. */
 export const adbWindowFocusContextSchema = z.strictObject({
   scope: z.enum(["display", "unscoped"]),
   display_id: z.string().nullable(),
@@ -643,7 +593,6 @@ const displayNumericIssue = z.discriminatedUnion("command", [
   }),
 ]);
 
-/** Bounded source diagnostics for display numeric declarations. */
 export const adbDisplayNumericIssuesSchema = z.strictObject({
   sample: z.array(displayNumericIssue),
   total: z.int().nonnegative(),
@@ -652,7 +601,6 @@ export type AdbDisplayNumericIssues = z.infer<
   typeof adbDisplayNumericIssuesSchema
 >;
 
-/** Bounded source diagnostics for Package Manager numeric declarations. */
 export const adbPackageNumericIssuesSchema = z.strictObject({
   sample: z.array(
     z.discriminatedUnion("field", [
@@ -676,14 +624,6 @@ export type AdbPackageNumericIssues = z.infer<
   typeof adbPackageNumericIssuesSchema
 >;
 
-/** Portable ADB observations with explicit identity and coverage limitations. */
-/**
- * The page a listing returned from its complete parsed entries: the
- * caller's offset and limit (null when omitted), how many entries it
- * returned, how many were parsed, and the offset of the next page (null when
- * none remain). A requested page is the caller's selection, not lost
- * coverage; `coverage` reports parse loss only.
- */
 export const adbListingPageSchema = z.strictObject({
   offset: z.int().nonnegative(),
   limit: z.int().positive().nullable(),
@@ -706,19 +646,11 @@ const adbListingResult = <Shape extends z.ZodRawShape>(fields: Shape) =>
 export const adbResultSchemas = {
   inspect_adb_client: z.strictObject({
     client,
-    /**
-     * `adb version` never contacts the adb server; this tool starts nothing.
-     * Recorded explicitly so the session keeps the distinction observable.
-     */
     contacted_adb_server: z.literal(false),
   }),
   list_adb_devices: z.strictObject({
     client,
     devices: z.array(device),
-    /**
-     * Starting the local adb server is an adb client behavior on first use;
-     * REA observes whichever server state the caller's environment has.
-     */
     may_have_started_adb_server: z.boolean(),
   }),
   inspect_adb_device: z.strictObject({
@@ -735,7 +667,6 @@ export const adbResultSchemas = {
     packages: z.array(
       z.strictObject({
         package_name: packageNameSchema,
-        /** Device filesystem path; not a host-local path. */
         base_apk_device_path: z.string().min(1),
       }),
     ),
@@ -960,7 +891,6 @@ export const adbResultSchemas = {
   }),
 } as const;
 
-/** Completed display facts retained when the required physical size is unreadable. */
 export const adbDisplayPartialObservationSchema = z.strictObject({
   provider_id: z.literal("adb"),
   operation: z.literal("inspect_adb_display"),
@@ -974,13 +904,11 @@ export type AdbDisplayPartialObservation = z.infer<
   typeof adbDisplayPartialObservationSchema
 >;
 
-/** Parsed focus facts, before the adapter supplies client and command identity. */
 export type AdbWindowFocusObservation = Omit<
   z.infer<typeof adbResultSchemas.inspect_adb_window>,
   "client" | "serial" | "source_section"
 >;
 
-/** Launch-attempt facts retained when Activity Manager does not report success. */
 export type AdbActivityStartPartialObservation =
   | {
       readonly provider_id: "adb";
@@ -993,17 +921,14 @@ export type AdbActivityStartPartialObservation =
       readonly result: z.infer<typeof adbResultSchemas.start_adb_activity>;
     };
 
-/** Acquired package facts retained when cancellation leaves caller-owned output. */
 export type AdbPackagePullPartialObservation = {
   readonly provider_id: "adb";
   readonly operation: "pull_adb_package";
   readonly result: z.infer<typeof adbResultSchemas.pull_adb_package> & {
-    /** Every pm path entry, kept when checking one of them stopped the pull. */
     readonly device_paths?: readonly string[];
   };
 };
 
-/** Acquired file facts retained when publication, digest verification or cleanup fails. */
 export type AdbAcquiredFilePartialObservation =
   | {
       readonly provider_id: "adb";

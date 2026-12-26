@@ -25,7 +25,10 @@ import {
   parseGeminiMcpPolicy,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
-import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
+import {
+  clientConfigurationRecordSchema,
+  clientConfigurationValuesEqual,
+} from "./ClientConfigurationValues.js";
 import {
   launchedRegistrationEntry,
   readConfigurationFile,
@@ -37,6 +40,7 @@ import { readJunieLocationBlock } from "./JunieClientSettings.js";
 import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
 import { readVibeMcpPolicyBlock } from "./VibeClientSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
 const folderTrustSchema = z
@@ -64,7 +68,6 @@ const sourceFailure = (
   detail: `Gemini settings in ${path} are malformed: ${errorMessage(cause)}`,
 });
 
-// Gemini normalizes trust-file keys before replacement and rule precedence.
 const normalizedPath = (path: string, platform: NodeJS.Platform): string => {
   const absolute = resolve(path).replaceAll("\\", "/");
   return platform === "win32" || platform === "darwin"
@@ -72,7 +75,6 @@ const normalizedPath = (path: string, platform: NodeJS.Platform): string => {
     : absolute;
 };
 
-// Applicability additionally resolves symlinks, without changing rule identity.
 const physicalPath = async (path: string, platform: NodeJS.Platform) =>
   normalizedPath(await realpath(path).catch(() => path), platform);
 
@@ -97,7 +99,6 @@ const workspaceTrusted = async (
   if (text.value === undefined) return ok(false);
   let rules: ReadonlyMap<string, z.output<typeof trustRulesSchema>[string]>;
   try {
-    // Gemini strips comments, but rejects trailing commas, BOMs and invalid trust levels.
     const parsed = trustRulesSchema.parse(
       JSON.parse(stripComments(text.value)),
     );
@@ -135,10 +136,24 @@ const workspaceTrusted = async (
   return ok(trusted);
 };
 
-/**
- * Check Gemini scopes using the caller's user-file observation (undefined means absent).
- * Other settings sources are read here; transaction owners supply fresh user facts.
- */
+const serverDisabled = async (
+  path: string,
+  resources?: ArtifactResourceScope,
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
+  const text = await readConfigurationText(path, resources);
+  if (!text.ok) return text;
+  if (text.value === undefined) return ok(false);
+  try {
+    const servers = clientConfigurationRecordSchema.parse(
+      JSON.parse(text.value),
+    );
+    const state = servers[PRODUCT_IDENTITY.mcpServerKey];
+    return ok(isRecord(state) && !(state.enabled ?? true));
+  } catch (cause: unknown) {
+    return err(sourceFailure(path, cause));
+  }
+};
+
 export const readClientPolicyBlock = async (
   client: SetupClient,
   userDocument: ClientConfigurationDocument | undefined,
@@ -221,7 +236,6 @@ export const readClientPolicyBlock = async (
       ".gemini",
       "settings.json",
     );
-    // Only ENOENT proves absence; preserve other metadata failures as unreadable.
     const present = await stat(path).then(
       () => ok(true),
       (cause: unknown) =>
@@ -273,7 +287,16 @@ export const readClientPolicyBlock = async (
     return ok(
       `${policy} Settings sources: ${sources.map(({ path }) => path).join(", ")}.`,
     );
-  // mcpServers uses shallow merge: the entire same-name definition is replaced.
+  const enablementPath = resolve(
+    dirname(client.configPath),
+    "mcp-server-enablement.json",
+  );
+  const disabled = await serverDisabled(enablementPath, resources);
+  if (!disabled.ok) return disabled;
+  if (disabled.value)
+    return ok(
+      `Gemini keeps the ${PRODUCT_IDENTITY.mcpServerKey} server disabled in ${enablementPath}. Run \`gemini mcp enable ${PRODUCT_IDENTITY.mcpServerKey}\`, or remove its entry from that file if Gemini reports that the server was not found. Then rerun setup.`,
+    );
   const override = higher.findLast(({ document }) =>
     Object.hasOwn(document.servers, PRODUCT_IDENTITY.mcpServerKey),
   );

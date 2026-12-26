@@ -1,8 +1,6 @@
-/** A package pattern key contains exactly one star. */
 export const isSingleStarPatternKey = (key: string): boolean =>
   key.includes("*") && key.indexOf("*") === key.lastIndexOf("*");
 
-/** Node package patterns contain one star matching at least one character. */
 export const packageSubpathPatternMatches = (
   pattern: string,
   subpath: string,
@@ -16,7 +14,6 @@ export const packageSubpathPatternMatches = (
   );
 };
 
-/** Node chooses the longest prefix, then the longest complete pattern key. */
 export const selectPackageSubpathPattern = (
   patterns: readonly string[],
   subpath: string,

@@ -13,7 +13,6 @@ import {
 } from "./JavaScriptArtifactGraphEvidence.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** Source context common to the Electron boundary projectors. */
 export interface ElectronFindingInput<Value> {
   readonly context: JavaScriptArtifactGraphContext;
   readonly file: JavaScriptArtifactFile;
@@ -21,7 +20,6 @@ export interface ElectronFindingInput<Value> {
   readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
-/** Visit analyzed files in artifact order with their original source coverage. */
 export function* electronGraphFiles(context: JavaScriptArtifactGraphContext) {
   for (const { file, javascript } of context.analysis.files) {
     if (javascript === null) continue;
@@ -33,7 +31,6 @@ export function* electronGraphFiles(context: JavaScriptArtifactGraphContext) {
   }
 }
 
-/** Values for one Electron syntax relationship retained in the graph. */
 export interface ElectronGraphEdgeInput extends AstEdgeInput {
   readonly relation:
     | "contains"
@@ -51,11 +48,9 @@ export interface ElectronGraphEdgeInput extends AstEdgeInput {
   readonly loaderAuthority?: "candidate" | undefined;
 }
 
-/** Candidate syntax does not establish that the receiver is Electron. */
 export const ELECTRON_CANDIDATE_LIMITATION =
   "The Electron module loader is unknown, so this relationship is only a candidate.";
 
-/** Preserve syntax with uncertainty when its Electron receiver is unproven. */
 export const electronFindingEvidence = (
   input: Parameters<typeof astObservationEvidence>[0],
   loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
@@ -75,7 +70,6 @@ export const electronFindingEvidence = (
     : staticInferenceEvidence(input);
 };
 
-/** Resolve the file or recovered bundle module that owns one finding. */
 export const electronFindingSourceNode = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,
@@ -91,7 +85,6 @@ export const electronFindingSourceNode = (
     ? (context.assetNodes.get(file.path) ?? context.fileNodes.get(file.path))
     : sourceNodeFor(context, file.path, moduleKey, runtime ?? undefined);
 
-/** Observation-scoped identity shared safely across different artifact files. */
 export const electronObservationIdentity = (
   context: JavaScriptArtifactGraphContext,
   scope: string,
@@ -140,13 +133,11 @@ const addElectronEdge = (
   });
 };
 
-/** Add a direct AST syntax relationship. */
 export const addElectronAstEdge = (
   context: JavaScriptArtifactGraphContext,
   input: ElectronGraphEdgeInput,
 ): void => addElectronEdge(context, input, "observation");
 
-/** Add an Electron relationship that static syntax suggests but cannot prove. */
 export const addElectronInferenceEdge = (
   context: JavaScriptArtifactGraphContext,
   input: ElectronGraphEdgeInput,

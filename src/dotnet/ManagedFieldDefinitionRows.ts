@@ -5,7 +5,6 @@ import {
   readRequiredMetadataName,
 } from "../domain/managed/managedMetadataHeaps.js";
 
-/** Scalar Field facts; consumers own heap admission and field selection. */
 export const readFieldDefinitionRow = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -18,7 +17,6 @@ export const readFieldDefinitionRow = (
   readonly nameOffset: number;
   readonly signatureIndex: number;
 } => {
-  // Layout admission bounds the complete row independently of its heap values.
   const cursor = metadataRowCursor(bytes, layout, 4, row);
   return {
     token: metadataToken(4, row),

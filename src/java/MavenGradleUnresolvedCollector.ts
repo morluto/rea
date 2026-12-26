@@ -8,7 +8,6 @@ import { metadataReportLimit } from "./MavenGradleMetadata.errors.js";
 
 type FieldValue = readonly [MavenGradleUnresolved["field"], string | null];
 
-/** One report-wide admission owner for references and missing-coordinate facts. */
 export class MavenGradleUnresolvedCollector {
   readonly #records: MavenGradleUnresolved[] = [];
   readonly #budget: Budget;
@@ -39,7 +38,6 @@ export class MavenGradleUnresolvedCollector {
       const seen = new Set<string>();
       for (const reference of mavenPropertyOccurrences(value)) {
         if (seen.has(reference)) continue;
-        // Admit before retaining either the distinct reference or its record.
         this.#reserve();
         seen.add(reference);
         this.#records.push({
@@ -73,7 +71,6 @@ export class MavenGradleUnresolvedCollector {
         this.properties([[field, value]], owner, index);
         continue;
       }
-      // Maven's parent may supply group/version, but never the child's artifactId.
       const inherited =
         parentPresent && owner === "project" && field !== "artifact_id";
       this.#reserve();
@@ -87,7 +84,6 @@ export class MavenGradleUnresolvedCollector {
     }
   }
 
-  /** Transfer the bounded records into the completed report. */
   finish(): MavenGradleUnresolved[] {
     return this.#records;
   }

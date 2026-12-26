@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 
-/** One `esp_partition_info_t` as `gen_esp32part.py` writes it. */
 export interface EspPartitionFixture {
   readonly label: string;
   readonly type: number;
@@ -23,7 +22,6 @@ export const partitionEntry = (part: EspPartitionFixture): Buffer => {
   return entry;
 };
 
-/** The entries, an MD5 entry unless omitted, the terminator and 0xFF fill. */
 export const partitionTable = (
   parts: readonly EspPartitionFixture[],
   { md5 = "valid" }: { readonly md5?: "valid" | "corrupt" | "absent" } = {},
@@ -43,7 +41,6 @@ export const partitionTable = (
   return Buffer.concat([table, Buffer.alloc(0xc00 - table.length, 0xff)]);
 };
 
-/** The layout `idf.py` builds for two OTA apps, from `partitions_two_ota.csv`. */
 export const TWO_OTA_PARTITIONS: readonly EspPartitionFixture[] = [
   { label: "nvs", type: 0x01, subtype: 0x02, offset: 0x9000, size: 0x4000 },
   { label: "otadata", type: 0x01, subtype: 0x00, offset: 0xd000, size: 0x2000 },
@@ -77,7 +74,6 @@ export const TWO_OTA_PARTITIONS: readonly EspPartitionFixture[] = [
   },
 ];
 
-/** One `esp_ota_select_entry_t`; the CRC is computed unless given. */
 export const otaRecord = ({
   seq,
   state = 0xffff_ffff,
@@ -95,7 +91,6 @@ export const otaRecord = ({
   return record;
 };
 
-/** Two 4 KiB sectors with one record at the start of each; omitted is erased. */
 export const otaData = (first?: Buffer, second?: Buffer): Buffer => {
   const data = Buffer.alloc(0x2000, 0xff);
   first?.copy(data, 0);
@@ -103,7 +98,6 @@ export const otaData = (first?: Buffer, second?: Buffer): Buffer => {
   return data;
 };
 
-/** A flash dump of `size` bytes of erased flash with the given contents. */
 export const flashImage = (
   size: number,
   contents: readonly { readonly at: number; readonly bytes: Uint8Array }[],
@@ -113,7 +107,6 @@ export const flashImage = (
   return image;
 };
 
-/** Where a synthetic dump places each part, by flash address. */
 export interface EspFlashDumpOptions {
   readonly size?: number;
   readonly bootloader?: { readonly at: number; readonly bytes: Uint8Array };
@@ -125,7 +118,6 @@ export interface EspFlashDumpOptions {
   }[];
 }
 
-/** A whole-flash dump: erased flash with a bootloader, a table and contents. */
 export const espFlashDump = ({
   size = 0x4_0000,
   bootloader,

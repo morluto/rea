@@ -43,7 +43,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Exact filters intersect; empty arrays select none. Offsets count matching rows. */
 export const goBinaryViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,
@@ -139,7 +138,6 @@ export const readGoMetadataReport = createMetadataReportReader(
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
 
-/** Unknowns owned by the Go build-information view. Other projections reuse them. */
 export const goBinaryUnknowns = (
   report: GoBinary,
 ): {
@@ -176,7 +174,6 @@ export const goBinaryUnknowns = (
   return { required, values };
 };
 
-/** Query the existing metadata owner's facts; never reopen or reinterpret a file. */
 export const projectGoBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

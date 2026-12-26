@@ -1,4 +1,5 @@
-/** Stable internal decode issues used to derive public facet coverage. */
+import type { ParseFailure } from "../parseFailure.js";
+
 export type DispatchFacet =
   | "objc_class_method_ivar_metadata"
   | "binary_relative_pointers"
@@ -13,6 +14,7 @@ export interface DecodeIssue {
   readonly code: string;
   readonly location?: string;
   readonly message: string;
+  readonly failure?: ParseFailure;
 }
 
 export interface FacetDecodeFacts {

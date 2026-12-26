@@ -41,22 +41,15 @@ const binding = (
   return selected.operation === operation ? selected : undefined;
 };
 
-/** True when the bridge rejected a cursor for a different bound context. */
 export const isGhidraSearchCursorMismatch = (
   code: string | undefined,
 ): boolean => code !== undefined && Object.hasOwn(CURSOR_BINDINGS, code);
 
-/** True when `code` is the cursor mismatch of this search operation. */
 export const isGhidraSearchCursorMismatchFor = (
   operation: string,
   code: string | undefined,
 ): boolean => binding(operation, code) !== undefined;
 
-/**
- * Report the binding mismatch as the headline. The request satisfied its
- * contract, so the projection omits schema-repair recovery and attributes
- * the issue to the cursor. The differing component stays unknown.
- */
 export const ghidraSearchCursorMismatch = (
   operation: string,
   reason: string,

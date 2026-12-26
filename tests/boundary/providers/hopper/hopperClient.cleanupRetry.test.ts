@@ -3,7 +3,7 @@ import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Socket } from "node:net";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisCleanupRelease } from "../../../../src/domain/analysisCleanupRelease.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -153,7 +153,6 @@ it("retains failed startup cleanup until an owned process and its backing image 
   const second = client.close();
   await expect(first).resolves.toEqual({ ok: true, value: null });
   await expect(second).resolves.toEqual({ ok: true, value: null });
-  // The successful retry confirms the cleanup the earlier failures reported.
   expect(closed.error.cleanupIncomplete).toBe(false);
   expect(startupFailure.cleanupIncomplete).toBe(false);
   expectStoppedFixture(child);
@@ -348,52 +347,73 @@ it("retains a cross-client lease until owned cleanup succeeds", async () => {
   }
 });
 
-it("retries a failed lease release after document, process, and runtime cleanup are confirmed", async () => {
-  const fixture = new RetryCleanupLauncher();
-  fixture.allowCleanup = true;
-  let releaseAllowed = false;
-  const launcher: BridgeLauncher = {
-    async launch(session) {
-      const launched = await fixture.launch(session);
-      if (!launched.ok) return launched;
-      return ok({
-        ...launched.value,
-        releaseLease: async () => {
-          if (!releaseAllowed) throw new Error("fixture lease release denial");
-        },
+it.each(["lease", "process"] as const)(
+  "keeps only the lease after the process stops when startup cleanup first fails at the %s",
+  async (firstFailure) => {
+    const fixture = new RetryCleanupLauncher();
+    fixture.allowCleanup = firstFailure === "lease";
+    let releaseAllowed = false;
+    const launcher: BridgeLauncher = {
+      async launch(session) {
+        const launched = await fixture.launch(session);
+        if (!launched.ok) return launched;
+        return ok({
+          ...launched.value,
+          releaseLease: async () => {
+            if (!releaseAllowed)
+              throw new Error("fixture lease release denial");
+          },
+        });
+      },
+    };
+    const client = createClient({ launcher });
+    const started = await client.start();
+    if (started.ok) throw new Error("Expected a startup failure");
+    const first = await client.close();
+    if (first.ok) throw new Error("Expected pending cleanup");
+    const directory = fixture.sessions[0]!.directory;
+    expect(first.error.cleanupResources).toEqual(
+      firstFailure === "lease"
+        ? ["hopper-lease"]
+        : ["hopper-process", "hopper-document", directory],
+    );
+    fixture.allowCleanup = true;
+    const second = await client.close();
+    expect(second).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
+    });
+    expect(fixture.processes).toHaveLength(1);
+    expect(fixture.sessions).toHaveLength(1);
+    expectStoppedFixture(fixture.processes[0]!);
+    await expect(access(directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(client.start()).resolves.toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        diagnostics: { primary_error: { code: "provider_timeout" } },
+      },
+    });
+    for (const failure of [first.error, started.error]) {
+      expect(projectAnalysisError(failure)).toMatchObject({
+        code: "cleanup_incomplete",
+        details: { resources: ["hopper-lease"] },
       });
-    },
-  };
-  const client = createClient({ launcher });
-  await expect(client.start()).resolves.toMatchObject({ ok: false });
-  await expect(client.close()).resolves.toMatchObject({
-    ok: false,
-    error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
-  });
-  // Only the lease remains: the process and runtime directory are already gone.
-  expect(fixture.processes).toHaveLength(1);
-  expect(fixture.sessions).toHaveLength(1);
-  expectStoppedFixture(fixture.processes[0]!);
-  await expect(access(fixture.sessions[0]!.directory)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
-  await expect(client.start()).resolves.toMatchObject({
-    ok: false,
-    error: {
-      cleanupIncomplete: true,
-      diagnostics: { primary_error: { code: "provider_timeout" } },
-    },
-  });
-  releaseAllowed = true;
-  await expect(client.close()).resolves.toEqual({ ok: true, value: null });
-  expect(fixture.processes).toHaveLength(1);
-});
+    }
+    releaseAllowed = true;
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    expect(first.error.cleanupIncomplete).toBe(false);
+    expect(first.error.cleanupResources).toEqual([]);
+    expect(started.error.cleanupIncomplete).toBe(false);
+    expect(fixture.processes).toHaveLength(1);
+  },
+);
 
 it("reports a launcher aggregate released by its own owner while session cleanup still fails", async () => {
   const fixture = new RetryCleanupLauncher();
   fixture.allowCleanup = true;
-  // The launcher's aggregate follows its child failure, whose release the
-  // launcher confirms on its own retry.
   const imageRelease = new AnalysisCleanupRelease();
   const imageFailure = imageRelease.bind(
     new ProviderCleanupError("hopper", ["hopper-prepared-image"], {
@@ -438,7 +458,6 @@ it("reports a launcher aggregate released by its own owner while session cleanup
     ok: false,
     error: { cleanupIncomplete: true, cleanupResources: ["hopper-lease"] },
   });
-  // The launcher released its resources; only the session's lease remains.
   expect(launcherFailure.cleanupIncomplete).toBe(false);
   if (!first.ok) expect(first.error.cleanupResources).toEqual(["hopper-lease"]);
 });
@@ -459,7 +478,6 @@ it("releases a session part on its own retry while the launcher part still fails
         },
       });
     },
-    // An ownerless failure: only this client's retry can confirm it.
     cleanup: async () =>
       launcherReleases
         ? ok(null)
@@ -484,7 +502,6 @@ it("releases a session part on its own retry while the launcher part still fails
     ok: false,
     error: { cleanupIncomplete: true, cleanupResources: ["hopper-launcher"] },
   });
-  // The session part succeeded: the first failure reports only the launcher.
   expect(first.error.cleanupIncomplete).toBe(true);
   expect(first.error.cleanupResources).toEqual(["hopper-launcher"]);
 
@@ -493,7 +510,7 @@ it("releases a session part on its own retry while the launcher part still fails
   expect(first.error.cleanupIncomplete).toBe(false);
 });
 
-it("preserves confirmed document shutdown while retrying owned process cleanup", async () => {
+it("preserves confirmed document shutdown and the document lease while retrying owned process cleanup", async () => {
   const launcher = new RetryCleanupLauncher();
   const runtimeRoot = await PrivateRuntimeRoot.create();
   onTestFinished(() => runtimeRoot.close());
@@ -506,9 +523,10 @@ it("preserves confirmed document shutdown while retrying owned process cleanup",
   if (!launched.ok) throw launched.error;
   const supervisor = new ProviderProcessSupervisor(launched.value);
   onTestFinished(() => supervisor.dispose());
+  const releaseLease = vi.fn(async () => undefined);
   const input = {
     resources: {
-      launch: launched.value,
+      launch: { ...launched.value, releaseLease },
       processSupervisor: supervisor,
       runtimeRoot,
       shutdownConfirmed: false,
@@ -519,7 +537,9 @@ it("preserves confirmed document shutdown while retrying owned process cleanup",
     retainDocument: false,
     progress: undefined,
     logger: silentLogger,
-    onDiagnostic: undefined,
+    onDiagnostic: () => {
+      throw new Error("observer failed");
+    },
     request: () =>
       Promise.resolve(
         ok({
@@ -535,12 +555,14 @@ it("preserves confirmed document shutdown while retrying owned process cleanup",
     ok: false,
     error: { cleanupResources: ["hopper-process", runtimeRoot.path] },
   });
+  expect(releaseLease).not.toHaveBeenCalled();
   launcher.allowCleanup = true;
   const second = await cleanupHopperSession({
     ...input,
     socket: undefined,
   });
   expect(second).toEqual({ ok: true, value: null });
+  expect(releaseLease).toHaveBeenCalledOnce();
   expectStoppedFixture(launched.value.process);
   await expect(access(runtimeRoot.path)).rejects.toMatchObject({
     code: "ENOENT",

@@ -1,6 +1,8 @@
 import type { ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { createVerifierHttpServer } from "../../../scripts/lib/verifier-http-server.mjs";
 import { createIdaMcpConnection } from "../../../src/ida/IdaMcpConnection.js";
@@ -19,7 +21,6 @@ const payload = {
   source_url: "file:///selected/a%20b.js?query#fragment",
 };
 
-/** Actual HTTP framing and SDK parsing; this server is not an installed IDA/JEB engine. */
 const startFixture = async (format: "json" | "sse") => {
   let fault: "valid" | "invalid" | "truncated" | "stalled" = "valid";
   let faultMethod = "tools/call";
@@ -100,7 +101,6 @@ const startFixture = async (format: "json" | "sse") => {
           index === 0 ? [Buffer.from(part)] : [replacement, Buffer.from(part)],
         ),
       );
-      // Leave the first multibyte character incomplete in one actual HTTP chunk.
       response.write(bytes.subarray(0, start + 1));
       await delay(10);
       if (selectedFault === "truncated") response.end();
@@ -183,7 +183,6 @@ it.each(
         fixture.setFault(fault);
         await expect(call()).rejects.toThrow("not valid UTF-8");
         if (provider === "ida") {
-          // IDA's session owner retires failed connections rather than restarting SDK transports.
           await connection.close();
           connection = createConnection(provider, fixture.endpoint);
           await connection.connect();
@@ -262,32 +261,26 @@ it.each(
 it.each(["json", "sse"] as const)(
   "retains a completed JEB observation after a malformed %s catalog refresh and reconnects",
   async (format) => {
-    const fixture = await startFixture(format);
-    const connection = createStreamableHttpJebMcpConnection(
-      new URL(fixture.endpoint),
-      {
+    const fixture = closedAfterTest(await startFixture(format));
+    const connection = closedAfterTest(
+      createStreamableHttpJebMcpConnection(new URL(fixture.endpoint), {
         discoveryTimeoutMs: 1_000,
         requestTimeoutMs: 1_000,
-      },
+      }),
     );
-    try {
-      const observed = await connection.call("get_client_information", {});
-      fixture.setFault("invalid", "tools/list");
-      await expect(connection.listTools()).rejects.toMatchObject({
-        _tag: "AnalysisProtocolError",
-      });
-      expect(observed).toEqual({ ...payload, text: "café" });
-      fixture.setFault("valid", "tools/list");
-      expect(await connection.listTools()).toEqual(["get_client_information"]);
-      expect(
-        fixture.methods.filter((name) => name === "initialize"),
-      ).toHaveLength(2);
-      expect(await connection.call("get_client_information", {})).toEqual(
-        observed,
-      );
-    } finally {
-      await connection.close();
-      await fixture.close();
-    }
+    const observed = await connection.call("get_client_information", {});
+    fixture.setFault("invalid", "tools/list");
+    await expect(connection.listTools()).rejects.toMatchObject({
+      _tag: "AnalysisProtocolError",
+    });
+    expect(observed).toEqual({ ...payload, text: "café" });
+    fixture.setFault("valid", "tools/list");
+    expect(await connection.listTools()).toEqual(["get_client_information"]);
+    expect(
+      fixture.methods.filter((name) => name === "initialize"),
+    ).toHaveLength(2);
+    expect(await connection.call("get_client_information", {})).toEqual(
+      observed,
+    );
   },
 );

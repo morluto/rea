@@ -448,7 +448,6 @@ describe("package import target arrays compared with Node", () => {
 describe("package import target URL normalization compared with Node", () => {
   it("normalizes targets before package-root validation and array selection", async () => {
     const root = await createTestTempDirectory("rea-package-target-url-");
-    // Windows forbids '?' in filenames; the suffix target below covers URL queries.
     const directory =
       process.platform === "win32" ? "app space#%λ" : "app space#?%λ";
     const imports = {
@@ -674,8 +673,6 @@ describe("package import aliases compared with Node", () => {
       "#config",
     );
     expect(nested.target).toBeNull();
-    // CJS reports MODULE_NOT_FOUND when the nested package.json has no
-    // `imports` field at all; it still does not inherit the ancestor map.
     expect(nested.error_code).toBe("MODULE_NOT_FOUND");
     const outcome = resolveAlias(
       inventory(new Map(Object.entries(files))),

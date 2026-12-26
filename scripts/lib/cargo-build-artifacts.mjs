@@ -1,10 +1,3 @@
-/**
- * Select the one executable Cargo reported for a binary target.
- *
- * Cargo owns the output layout: CARGO_BUILD_TARGET, build.target and profile
- * settings all move the executable, so read its `compiler-artifact` messages
- * instead of reconstructing the path.
- */
 export function cargoExecutableArtifact(messages, targetName) {
   const executables = new Set();
   for (const line of messages.split("\n")) {

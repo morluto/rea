@@ -67,7 +67,6 @@ describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
         );
         const updated = await readFile(client.configPath, "utf8");
         if (client.format === "copilot_cli") {
-          // Copilot consumes strict JSON: source comments/BOM are grammar, not metadata.
           expect(() => JSON.parse(updated)).not.toThrow();
         } else {
           expect(
@@ -245,7 +244,6 @@ it.each(["", "\n  \n", "\uFEFF"])(
       mcpServers: {
         rea: {
           ...clientRegistrationEntry(client.format, command, {}),
-          // Antigravity's per-server tool deadline, raised to REA's 450 s.
           timeoutSeconds: 450,
         },
       },

@@ -10,8 +10,6 @@ import { assertClientJavaScriptFixtureEvidence } from "../../../scripts/verify/c
 import { importSelectedRuntime } from "../../../scripts/verify/clients/selected-runtime.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Verifiers that launch REA_VERIFY_RUNTIME_ROOT. Each keeps its own admission
-// and compatibility checks; only the contracts they compare against move.
 const RUNTIME_SELECTING_VERIFIERS = [
   "claude",
   "commandcode",
@@ -24,7 +22,6 @@ const RUNTIME_SELECTING_VERIFIERS = [
   "qwen",
 ] as const;
 
-// The fixture runtime stands in for an installed package's contract modules.
 type SelectedRuntime = {
   readonly toolContract: NonNullable<
     Parameters<typeof assertClientJavaScriptFixtureEvidence>[2]
@@ -34,7 +31,6 @@ type SelectedRuntime = {
   >;
 };
 
-/** A runtime whose tool names match the checkout but whose schema differs. */
 const runtime = async (tag: string) => {
   const root = await createTestTempDirectory("rea-client-selected-runtime-");
   await mkdir(join(root, "dist/contracts"), { recursive: true });
@@ -79,7 +75,6 @@ it("validates Evidence against the selected runtime's schema when tool names mat
       selected.toolContract,
     ),
   ).rejects.toThrow("refused by the selected runtime schema");
-  // The selected schema admits its own shape; the fixture checks then run.
   await expect(
     assertClientJavaScriptFixtureEvidence(
       { runtime: "selected", normalized_result: {} },

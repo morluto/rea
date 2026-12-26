@@ -18,7 +18,9 @@ single-precision hard float (`fpAbi=2`), no ISA extension or ASEs,
 PSPDEV v20261001's GNU readelf 2.44 and its 24-byte section dump. Missing,
 uninspected, contradictory and other producer declarations are refused.
 The PSP profile is not an exception to the generic MIPS32r2/o32 policy; that
-separate gate is unchanged. Profile revision v2 records this corrected boundary.
+separate gate is unchanged. The analysis profile records this boundary as
+`mips_support_lane: "psp-elf32-exec-eabi32-allegrex"` and commits the REA
+producer identity; it carries no versioned PSP profile revision marker.
 
 PRX, relocatable/shared images, PBP/ISO/CSO containers, runtime emulation and live
 code overlays are outside this first profile. Other hosts and flag combinations

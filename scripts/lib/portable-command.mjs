@@ -1,10 +1,5 @@
 import { join } from "node:path";
 
-/**
- * Portable verification runs every command through the shared verifier command
- * owner (`createVerifierCommands`); only the failure shape the verifier reports
- * stays portable-specific.
- */
 const portableFailureCode = (reason) => {
   if (reason === "timeout") return "ETIMEDOUT";
   if (reason === "output-limit") return "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
@@ -22,14 +17,12 @@ const portableFailure = (cause) => {
   if (code !== undefined) {
     return Object.assign(cause, { code, ...captureOf(cause.snapshot) });
   }
-  // An ordinary nonzero exit names its process and keeps both captured streams.
   if (typeof cause.code === "number" && cause.snapshot != null) {
     return Object.assign(cause, captureOf(cause.snapshot));
   }
   return cause;
 };
 
-/** Keep UNC paths out of cmd's cwd and literal package paths out of command text. */
 export function executePortableBatchHelp(commands, directory, options) {
   return executePortableCommand(
     commands,
@@ -43,7 +36,6 @@ export function executePortableBatchHelp(commands, directory, options) {
   );
 }
 
-/** Run a portable verifier command under the shared owner's command lifetime. */
 export async function executePortableCommand(
   commands,
   command,

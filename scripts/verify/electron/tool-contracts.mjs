@@ -13,7 +13,7 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import {
@@ -21,15 +21,14 @@ import {
   readProcessRunId,
 } from "../../../dist/process/ProcessOwnership.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const execute = promisify(execFile);
 
-/** Exercise public Electron tools and cancellation using a real owned application. */
 export async function verifyElectronToolContracts({
   executable,
   repositoryRoot,
 }) {
-  // A plain directory: Electron creates its profile directory beneath it.
   const rootFixture = await VerifierFixture.open({
     prefix: "rea-electron-e2e-",
     private: false,
@@ -97,47 +96,42 @@ bridge.exposeInMainWorld("fixture", {
 });`,
     );
   };
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    // Results are validated against the listed complete output contracts.
-    env: {
-      ...Object.fromEntries(
-        ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"].flatMap((name) =>
-          process.env[name] === undefined ? [] : [[name, process.env[name]]],
-        ),
-      ),
-      PATH: process.env.PATH,
-      REA_LOG_LEVEL: "silent",
-      HOPPER_LAUNCHER_PATH: "/rea-unconfigured/hopper",
-    },
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "electron-real-e2e", version: "1" }),
-  );
-  let serverStderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    serverStderr += chunk.toString();
-  });
-  let application;
-  let stderr = "";
-  // The MCP server and the owned application may still use files under the
-  // root: each confirms cleanup before the root is removed.
-  rootFixture.releaseAfter(() => client.close());
-  rootFixture.releaseAfter(() => transport.close());
-  rootFixture.releaseAfter(async () => {
-    if (!application?.pid) return;
-    const cleanup = await cleanupOwnedProcessGroup({
-      runId,
-      leaderPid: application.pid,
-      processGroupId: application.pid,
-      expectedParentPid: process.pid,
-      expectedCommand: executable,
-    });
-    assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
-  });
   await withVerifierFixture(rootFixture, async () => {
+    const transport = await createOwnedMcpStdioTransport({
+      command: process.execPath,
+      arguments: [entrypoint, "mcp"],
+      env: {
+        ...Object.fromEntries(
+          ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"].flatMap((name) =>
+            process.env[name] === undefined ? [] : [[name, process.env[name]]],
+          ),
+        ),
+        PATH: process.env.PATH,
+        REA_LOG_LEVEL: "silent",
+        HOPPER_LAUNCHER_PATH: "/rea-unconfigured/hopper",
+      },
+      hostEnvironment: getDefaultEnvironment(),
+      expectedCommand: null,
+      sweepTokenOwnedProcesses: true,
+    });
+    const client = completeEvidenceClient(
+      new Client({ name: "electron-real-e2e", version: "1" }),
+    );
+    let application;
+    let stderr = "";
+    rootFixture.releaseAfter(() => client.close());
+    rootFixture.releaseAfter(() => transport.close());
+    rootFixture.releaseAfter(async () => {
+      if (!application?.pid) return;
+      const cleanup = await cleanupOwnedProcessGroup({
+        runId,
+        leaderPid: application.pid,
+        processGroupId: application.pid,
+        expectedParentPid: process.pid,
+        expectedCommand: executable,
+      });
+      assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
+    });
     try {
       await prepare();
       await readProcessRunId(process.pid);
@@ -351,7 +345,7 @@ bridge.exposeInMainWorld("fixture", {
         });
     } catch (cause) {
       throw new Error(
-        `Electron public-tool verification failed: ${cause.message}\nMCP stderr:\n${serverStderr}`,
+        `Electron public-tool verification failed: ${cause.message}\nMCP stderr:\n${transport.diagnostics()?.stderr ?? ""}`,
         { cause },
       );
     }
@@ -415,8 +409,6 @@ async function verifyCancellation({
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
   let ownership;
-  // The CLI and its Electron application run in the fixture root: the fixture
-  // removes the root only after both confirm, and they still stop early here.
   const stopCli = fixture.releaseAfter(
     onceConfirmed(async () => {
       for (const signal of ["SIGTERM", "SIGKILL"]) {
@@ -488,8 +480,6 @@ async function verifyCancellation({
     }
     assert.ok(ownership, "CLI did not acquire an owned Electron application");
     assert.equal(await readFile(ready, "utf8"), profilePath);
-    // The fixture's readiness precedes Playwright's Inspector acquisition;
-    // interrupt the long action rather than its separate startup boundary.
     await pause(1_000);
     child.kill("SIGTERM");
     let timer;

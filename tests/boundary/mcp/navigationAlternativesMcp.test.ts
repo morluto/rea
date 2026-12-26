@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { offeredOperationAlternatives } from "../../../src/application/OperationAlternatives.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
@@ -24,7 +26,6 @@ const GHIDRA_ALTERNATIVES = [
   "read_function_instructions",
   "procedure_assembly",
 ];
-/** The owning formatter's remediation for exactly these offered tools. */
 const remediationFor = (operation: string, offered: readonly string[]) =>
   offeredOperationAlternatives(operation, (alternative) =>
     offered.includes(alternative),
@@ -60,7 +61,6 @@ const navigationAvailability = async (
 
 describe("address navigation refusals", () => {
   it.each([
-    // Explicitly unset so a developer's scoped catalog cannot leak in.
     {
       scope: "every family",
       environment: { REA_MCP_TOOL_FAMILIES: undefined },
@@ -72,65 +72,59 @@ describe("address navigation refusals", () => {
   ])(
     "name Ghidra's instruction observations and their scope ($scope)",
     async ({ environment }) => {
-      const harness = await connectGhidraMcp(
-        "navigation-alternatives",
-        undefined,
-        { environment },
+      const harness = closedAfterTest(
+        await connectGhidraMcp("navigation-alternatives", undefined, {
+          environment,
+        }),
       );
-      try {
-        for (const name of NAVIGATION)
-          expect(await navigationRefusal(harness.mcp, name)).toEqual({
-            code: "capability_unavailable",
-            category: "unsupported_provider",
-            message: `The selected provider does not declare ${name}.`,
-            retryable: false,
-            retry_class: "never",
-            remediation: {
-              action: remediationFor(name, GHIDRA_ALTERNATIVES),
-            },
-            details: {
-              provider_id: "ghidra",
-              operation: name,
-              reason: "operation is not declared by this provider",
-              alternatives: GHIDRA_ALTERNATIVES,
-            },
-          });
+      for (const name of NAVIGATION)
+        expect(await navigationRefusal(harness.mcp, name)).toEqual({
+          code: "capability_unavailable",
+          category: "unsupported_provider",
+          message: `The selected provider does not declare ${name}.`,
+          retryable: false,
+          retry_class: "never",
+          remediation: {
+            action: remediationFor(name, GHIDRA_ALTERNATIVES),
+          },
+          details: {
+            provider_id: "ghidra",
+            operation: name,
+            reason: "operation is not declared by this provider",
+            alternatives: GHIDRA_ALTERNATIVES,
+          },
+        });
 
-        // Follow the suggested next step on the same connection.
-        const listing = parseEvidence(
-          (
-            await harness.mcp.callTool({
-              name: "read_function_instructions",
-              arguments: { procedure: "0x401000" },
-            })
-          ).structuredContent,
+      const listing = parseEvidence(
+        (
+          await harness.mcp.callTool({
+            name: "read_function_instructions",
+            arguments: { procedure: "0x401000" },
+          })
+        ).structuredContent,
+      );
+      expect(listing.provider.id).toBe("ghidra");
+      expect(harness.calls).toContain("read_function_instructions");
+
+      for (const detail of ["summary", "complete"] as const) {
+        const { groups, tools } = await navigationAvailability(
+          harness.mcp,
+          detail,
         );
-        expect(listing.provider.id).toBe("ghidra");
-        expect(harness.calls).toContain("read_function_instructions");
-
-        // Discovery names the same relation once for both navigation tools.
-        for (const detail of ["summary", "complete"] as const) {
-          const { groups, tools } = await navigationAvailability(
-            harness.mcp,
-            detail,
+        expect(groups).toEqual([
+          expect.objectContaining({
+            names: [...NAVIGATION],
+            available: false,
+            reason: "provider_missing",
+            remediation:
+              "Install or configure a provider that declares this operation.",
+            alternatives: GHIDRA_ALTERNATIVES,
+          }),
+        ]);
+        for (const alternative of GHIDRA_ALTERNATIVES)
+          expect(tools).toContainEqual(
+            expect.objectContaining({ name: alternative, available: true }),
           );
-          expect(groups).toEqual([
-            expect.objectContaining({
-              names: [...NAVIGATION],
-              available: false,
-              reason: "provider_missing",
-              remediation:
-                "Install or configure a provider that declares this operation.",
-              alternatives: GHIDRA_ALTERNATIVES,
-            }),
-          ]);
-          for (const alternative of GHIDRA_ALTERNATIVES)
-            expect(tools).toContainEqual(
-              expect.objectContaining({ name: alternative, available: true }),
-            );
-        }
-      } finally {
-        await harness.close();
       }
     },
   );
@@ -139,18 +133,22 @@ describe("address navigation refusals", () => {
 describe("address navigation refusal alternatives", () => {
   it("stop offering tools a provider failure made unavailable", async () => {
     let failAssembly = true;
-    const harness = await connectGhidraMcp(
-      "navigation-after-provider-failure",
-      (operation, input) => {
-        if (operation === "procedure_assembly" && failAssembly) {
-          failAssembly = false;
-          return Promise.resolve(
-            err(new GhidraSessionError("protocol", "Malformed bridge reply")),
-          );
-        }
-        return Promise.resolve(ok(ghidraFixtureResult(operation, input)));
-      },
-      { environment: { REA_MCP_TOOL_FAMILIES: undefined } },
+    const harness = closedAfterTest(
+      await connectGhidraMcp(
+        "navigation-after-provider-failure",
+        (operation, input) => {
+          if (operation === "procedure_assembly" && failAssembly) {
+            failAssembly = false;
+            return Promise.resolve(
+              err(
+                GhidraSessionError.create("protocol", "Malformed bridge reply"),
+              ),
+            );
+          }
+          return Promise.resolve(ok(ghidraFixtureResult(operation, input)));
+        },
+        { environment: { REA_MCP_TOOL_FAMILIES: undefined } },
+      ),
     );
     const offeredInDiscovery = async () =>
       (await navigationAvailability(harness.mcp, "summary")).tools
@@ -158,52 +156,44 @@ describe("address navigation refusal alternatives", () => {
         .map((tool) =>
           "alternatives" in tool ? tool.alternatives : undefined,
         );
-    try {
-      const failed = await harness.mcp.callTool({
-        name: "procedure_assembly",
-        arguments: { procedure: "0x401000" },
-      });
-      expect(parseMcpToolError(failed).error.code).toBe("execution_failure");
-      // The failure marks Ghidra's operations unavailable (assembly observed,
-      // the others inferred), so neither discovery nor the refusal offers one.
-      const generic = await navigationRefusal(harness.mcp, "next_address");
-      expect(generic.remediation.action).toEqual(
-        expect.stringContaining("binary_session"),
-      );
-      expect(generic.details).not.toHaveProperty("alternatives");
-      expect(await offeredInDiscovery()).toEqual([undefined]);
+    const failed = await harness.mcp.callTool({
+      name: "procedure_assembly",
+      arguments: { procedure: "0x401000" },
+    });
+    expect(parseMcpToolError(failed).error.code).toBe("execution_failure");
+    const generic = await navigationRefusal(harness.mcp, "next_address");
+    expect(generic.remediation.action).toEqual(
+      expect.stringContaining("binary_session"),
+    );
+    expect(generic.details).not.toHaveProperty("alternatives");
+    expect(await offeredInDiscovery()).toEqual([undefined]);
 
-      // A later Ghidra success clears the inferred entries, while the
-      // observed assembly failure stays until assembly itself succeeds.
-      const listing = await harness.mcp.callTool({
-        name: "read_function_instructions",
-        arguments: { procedure: "0x401000" },
-      });
-      expect(listing.isError).not.toBe(true);
-      const recovered = [
-        "inspect_native_instruction",
-        "read_function_instructions",
-      ];
-      const restored = await navigationRefusal(harness.mcp, "next_address");
-      expect(restored.details?.alternatives).toEqual(recovered);
-      expect(restored.remediation.action).toBe(
-        remediationFor("next_address", recovered),
-      );
-      expect(await offeredInDiscovery()).toEqual([recovered]);
+    const listing = await harness.mcp.callTool({
+      name: "read_function_instructions",
+      arguments: { procedure: "0x401000" },
+    });
+    expect(listing.isError).not.toBe(true);
+    const recovered = [
+      "inspect_native_instruction",
+      "read_function_instructions",
+    ];
+    const restored = await navigationRefusal(harness.mcp, "next_address");
+    expect(restored.details?.alternatives).toEqual(recovered);
+    expect(restored.remediation.action).toBe(
+      remediationFor("next_address", recovered),
+    );
+    expect(await offeredInDiscovery()).toEqual([recovered]);
 
-      const assembly = await harness.mcp.callTool({
-        name: "procedure_assembly",
-        arguments: { procedure: "0x401000" },
-      });
-      expect(assembly.isError).not.toBe(true);
-      expect(
-        (await navigationRefusal(harness.mcp, "next_address")).details
-          ?.alternatives,
-      ).toEqual(GHIDRA_ALTERNATIVES);
-      expect(await offeredInDiscovery()).toEqual([GHIDRA_ALTERNATIVES]);
-    } finally {
-      await harness.close();
-    }
+    const assembly = await harness.mcp.callTool({
+      name: "procedure_assembly",
+      arguments: { procedure: "0x401000" },
+    });
+    expect(assembly.isError).not.toBe(true);
+    expect(
+      (await navigationRefusal(harness.mcp, "next_address")).details
+        ?.alternatives,
+    ).toEqual(GHIDRA_ALTERNATIVES);
+    expect(await offeredInDiscovery()).toEqual([GHIDRA_ALTERNATIVES]);
   });
 
   it("keep generic advice when the provider offers no declared alternative", async () => {

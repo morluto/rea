@@ -98,7 +98,8 @@ const profile = await resolveGhidraAnalysisProfile(
   installation,
   undefined,
   undefined,
-  configuration.value.ghidraDisabledAnalyzers,
+  undefined,
+  { disabledAnalyzers: configuration.value.ghidraDisabledAnalyzers },
 );
 if (!profile.ok || profile.value.profile === null)
   throw new Error("Windows Ghidra profile could not be committed");
@@ -282,11 +283,6 @@ try {
       `Windows Ghidra operation proof was incomplete: ${JSON.stringify({ missing: missingOperations, unexpected: unexpectedOperations })}`,
     );
 
-  // The reference controls occupy the EXE fixture's additional function.
-  // DLL fixtures retain their independent exported-caller/return controls.
-  // ARM/ARM64 fixtures verify function entry, decompiler readback and the
-  // exported caller/callee relationship; the x86/x64 compact-reference
-  // value-flow battery has no ARM/ARM64 instruction encoding in this fixture.
   const compactReferences =
     dllFixture || architecture === "arm" || architecture === "arm64"
       ? null
@@ -351,7 +347,6 @@ try {
     fixture.calleeAddress,
   );
 } catch (cause) {
-  // Preserve completed real-provider facts if a separate adapter proof fails.
   process.stdout.write(
     `${JSON.stringify({
       ...report,

@@ -15,7 +15,6 @@ import { artifactRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_pe_overlay";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class PeOverlayService extends BinaryDiagnosticService<PeOverlayPort> {
   inspect(
     rawInput: unknown,

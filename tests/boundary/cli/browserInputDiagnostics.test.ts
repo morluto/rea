@@ -14,7 +14,6 @@ const malformedEndpoint = "not a url";
 const browserEndpoint = "http://127.0.0.1:9222";
 const inspectorEndpoint = "http://127.0.0.1:9229";
 
-/** The domain schema owns custom issue text. Tests compare the CLI to that issue. */
 const schemaIssue = (
   schema: z.ZodType,
   value: unknown,
@@ -54,7 +53,6 @@ const invalidInputs = [
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     },
-    // Projected from its contract, so the issue names the CLI key.
     cliPath: ["endpoint"],
     schema: listBrowserTargetsInputSchema,
   },
@@ -62,14 +60,11 @@ const invalidInputs = [
     command: "analyze-web-bundle",
     arguments: [malformedEndpoint, "target"],
     operation: "analyze_web_bundle",
-    // The contract builder admits the decoded input before the handler, so
-    // the refusal carries no handler label.
     error: undefined,
     issue: {
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     },
-    // Builder admission names the field by its CLI key.
     cliPath: ["endpoint"],
     schema: analyzeWebBundleInputSchema,
   },
@@ -82,7 +77,6 @@ const invalidInputs = [
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     },
-    // Projected from its contract, so the issue names the CLI key.
     cliPath: ["endpoint"],
     schema: discoverWebMcpToolsInputSchema,
   },
@@ -284,7 +278,6 @@ describe("browser correction facts", () => {
           operation: "inspect_web_page",
           issues: expect.arrayContaining([
             {
-              // Projected from its contract, so the issue names the CLI key.
               path: ["includeStorageFingerprints"],
               reason: "invalid_value",
               message: owner.message,
@@ -335,8 +328,6 @@ describe("browser correction facts", () => {
             environment: { ...workspace.environment, REA_LOG_LEVEL: "silent" },
           })
         ).json;
-      // A scenario-owned field selects the scenario shape, so its own
-      // issues are reported rather than the passive capture's.
       expect(await run('{"steps":[]}', "{}")).toMatchObject({
         code: "invalid_request",
         details: {
@@ -349,8 +340,6 @@ describe("browser correction facts", () => {
           ]),
         },
       });
-      // Normalization applies only to scenarios; passive captures refuse it
-      // instead of ignoring it.
       expect(
         await run("{}", "{}", "--normalization-json", '{"rules":[]}'),
       ).toMatchObject({
@@ -367,6 +356,48 @@ describe("browser correction facts", () => {
           ],
         },
       });
+    },
+  );
+
+  cliTest(
+    "asks for the inspection wrapper when given a bare page inspection",
+    async ({ cli, workspace }) => {
+      const bareInspection = JSON.stringify({
+        browser: { product: "Chrome/159.0.0.0" },
+        target: { target_id: "page", url: "https://app.example.test/" },
+        dom: { total_nodes: 0, nodes: [] },
+        completeness: { status: "complete_within_window" },
+        limitations: [],
+      });
+      const result = await cli.run({
+        arguments: [
+          "compare-web-captures",
+          bareInspection,
+          bareInspection,
+          "--json",
+        ],
+        cwd: workspace.root,
+        environment: { ...workspace.environment, REA_LOG_LEVEL: "silent" },
+      });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({
+        code: "invalid_request",
+        details: {
+          operation: "compare_web_captures",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["beforeJson", "inspection"],
+              reason: "missing_argument",
+            }),
+            expect.objectContaining({
+              path: ["afterJson", "inspection"],
+              reason: "missing_argument",
+            }),
+          ]),
+        },
+      });
+      expect(JSON.stringify(result.json)).not.toContain('"steps"');
     },
   );
 

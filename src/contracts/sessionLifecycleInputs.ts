@@ -19,18 +19,20 @@ import {
   parseEspFlashAddress,
 } from "../domain/firmware/espFlashSelection.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
+import { FUNCTION_BOUNDS_ONLY_REQUIRES_PATH } from "../domain/functionBounds.js";
 
-/** Caller-supplied analysis snapshot path; must name its destination absolutely. */
+const dsymPathSchema = absoluteLocalPathStringSchema.describe(
+  "Absolute path to a caller-selected .dSYM bundle with a DWARF member matching the Mach-O executable's selected CPU slice and LC_UUID. Omission preserves automatic sibling discovery for Ghidra.",
+);
+
 const snapshotPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis snapshot; relative paths are rejected.",
 );
 
-/** Caller-supplied analysis target path; must name the target absolutely. */
 const binaryTargetPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis target; relative paths are rejected.",
 );
 
-/** Collect the open_binary load fields into the selection that target admission owns. */
 export const openBinaryLoadSelection = (input: {
   readonly format?: TargetFormatHint | undefined;
   readonly architecture?: NativeLoadSelection["architecture"] | undefined;
@@ -57,10 +59,8 @@ export const openBinaryLoadSelection = (input: {
     : { vectorTableAddress: input.vector_table_address }),
 });
 
-/** Explicit format selection, including the ESP flash archive interpretation. */
 const targetFormatHintSchema = z.enum(TARGET_FORMAT_HINTS);
 
-/** Input contract for opening a target with an optional staged snapshot. */
 export const openBinaryInputSchema = z
   .strictObject({
     path: binaryTargetPathSchema,
@@ -104,10 +104,39 @@ export const openBinaryInputSchema = z
       .describe(
         "Flash address (0xhex, a multiple of 0x1000) of the partition table, which disables the table scan. Only with format=esp-flash-image.",
       ),
+    function_bounds_path: absoluteLocalPathStringSchema
+      .optional()
+      .describe(
+        "Absolute path of a function map the caller trusts over discovery: one START-END (END exclusive) or START+SIZE per line, optional =NAME, # comments. Each range is exactly one function; ranges must not overlap. Kuna only.",
+      ),
+    function_bounds_only: z
+      .boolean()
+      .optional()
+      .describe(
+        "Drop functions discovered outside the map, so the inventory is the map. Only with function_bounds_path.",
+      ),
     provider_id: analysisProviderSelectorSchema.optional(),
     snapshot_path: snapshotPathSchema.optional(),
+    dsym_path: dsymPathSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (value.dsym_path !== undefined && value.format !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["dsym_path"],
+        message:
+          "dsym_path applies only to detected Mach-O executable targets, not to explicit format selections",
+      });
+    }
+    if (
+      value.function_bounds_only !== undefined &&
+      value.function_bounds_path === undefined
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["function_bounds_only"],
+        message: FUNCTION_BOUNDS_ONLY_REQUIRES_PATH,
+      });
     const flash = espFlashSelectionError({
       format: value.format,
       flashOffset:
@@ -138,18 +167,15 @@ export const openBinaryInputSchema = z
     });
   });
 
-/** Open only app resources when no declared executable is available. */
 export const openBundleResourcesInputSchema = z.strictObject({
   path: binaryTargetPathSchema,
 });
 
-/** Input contract for closing a target after an optional atomic snapshot. */
 export const closeBinaryInputSchema = z.strictObject({
   snapshot_path: snapshotPathSchema.optional(),
   overwrite: z.boolean().default(false),
 });
 
-/** Optional complete checkpoint before explicitly ending the current investigation. */
 export const resetInvestigationInputSchema = z.strictObject({
   save_path: absoluteLocalPathStringSchema
     .describe(
@@ -159,11 +185,6 @@ export const resetInvestigationInputSchema = z.strictObject({
   overwrite: z.boolean().default(false),
 });
 
-/**
- * The target interpretation an `open_binary` input selects, in the spelling
- * every target open takes. MCP and CLI commands that open a target with these
- * fields share this mapping.
- */
 export const openBinaryTargetSelection = (
   input: Pick<
     z.output<typeof openBinaryInputSchema>,
@@ -173,11 +194,23 @@ export const openBinaryTargetSelection = (
     | "base_address"
     | "architecture_variant"
     | "vector_table_address"
+    | "dsym_path"
     | "flash_offset"
     | "partition_table_offset"
+    | "function_bounds_path"
+    | "function_bounds_only"
   >,
 ) => ({
   loadSelection: openBinaryLoadSelection(input),
+  ...(input.dsym_path === undefined ? {} : { dsymPath: input.dsym_path }),
+  ...(input.function_bounds_path === undefined
+    ? {}
+    : {
+        functionBounds: {
+          path: input.function_bounds_path,
+          only: input.function_bounds_only === true,
+        },
+      }),
   ...(input.flash_offset === undefined &&
   input.partition_table_offset === undefined
     ? {}

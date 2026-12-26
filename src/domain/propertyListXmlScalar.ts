@@ -1,9 +1,6 @@
 import { isGregorianCalendarDay } from "./gregorianCalendar.js";
 import { err, ok, type Result } from "./result.js";
 
-// Integer parsing examines UTF-8 bytes; real scanning examines CFString
-// characters. Native plutil controls distinguish their leading-whitespace sets;
-// notably, this host rejects U+202F despite its inclusion in older CF source.
 const INTEGER_WHITESPACE =
   "[\\u0000-\\u0020\\u007f\\u2000-\\u200b\\u205f\\u3000]*";
 const REAL_WHITESPACE =
@@ -14,7 +11,6 @@ const INTEGER_LITERAL = new RegExp(
 );
 const REAL_LEADING_WHITESPACE = new RegExp(`^${REAL_WHITESPACE}`, "u");
 
-/** Parse CF-style decimal or hexadecimal integer text without losing precision. */
 export const parseXmlPlistIntegerLiteral = (
   raw: string,
 ): bigint | undefined => {
@@ -27,10 +23,6 @@ export const parseXmlPlistIntegerLiteral = (
   return match[1] === "-" ? -magnitude : magnitude;
 };
 
-/**
- * Parse UTC fields without JavaScript string-date parsing or calendar rollover.
- * Syntax failures and unsupported date representations retain distinct reasons.
- */
 export const decodeXmlPlistDateLiteral = (
   raw: string,
 ): Result<Date, "invalid-literal" | "unrepresentable"> => {
@@ -59,13 +51,9 @@ export const decodeXmlPlistDateLiteral = (
   return Number.isNaN(date.getTime()) ? err("unrepresentable") : ok(date);
 };
 
-/** Parse a complete decimal or CF-spelled non-finite real literal. */
 export const parseXmlPlistRealLiteral = (
   raw: string,
 ): Result<number, "invalid-literal" | "unrepresentable"> => {
-  // This content has passed XML well-formedness and character-node checks.
-  // Expand references only outside CDATA; retain original line endings, which
-  // the DOM's compatibility normalization would otherwise erase.
   const text = raw.replace(
     /<!\[CDATA\[([\s\S]*?)\]\]>|&#(?:x([\da-fA-F]+)|(\d+));|&(amp|lt|gt|apos|quot);/gu,
     (
@@ -91,7 +79,6 @@ export const parseXmlPlistRealLiteral = (
               : '"';
     },
   );
-  // CF compares complete non-finite spellings before scanning a decimal.
   if (text.length <= 9) {
     switch (text.toLowerCase()) {
       case "nan":

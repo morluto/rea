@@ -1,6 +1,5 @@
 import type { GhidraJavaObservation } from "../../src/ghidra/GhidraJavaProbe.js";
 
-/** A supported fixture JDK for tests that use the current host platform. */
 export const ghidraJavaObservation = (): GhidraJavaObservation => ({
   osArch: process.arch === "arm64" ? "aarch64" : "amd64",
   osName:

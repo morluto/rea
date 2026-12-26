@@ -1,14 +1,63 @@
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
+import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, createTestCli } from "../../support/cli/cliFixture.js";
+import { actionsCompileCache } from "../../support/actionsCompileCache.js";
+import {
+  cliTest,
+  createTestCli,
+  withCliCompileCache,
+} from "../../support/cli/cliFixture.js";
+
+it("leaves the Actions job cache intact when a worker fails", async () => {
+  const cache = await createTestTempDirectory("rea-job-cache-");
+  await mkdir(join(cache, "existing"));
+  const failure = new Error("worker failed");
+  await expect(
+    withCliCompileCache(
+      { GITHUB_ACTIONS: "true", NODE_COMPILE_CACHE: cache },
+      async (path) => {
+        expect(path).toBe(cache);
+        throw failure;
+      },
+    ),
+  ).rejects.toBe(failure);
+  expect(await readdir(cache)).toEqual(["existing"]);
+});
+
+it.each([
+  { GITHUB_ACTIONS: "false" },
+  { NODE_COMPILE_CACHE: undefined },
+  { NODE_COMPILE_CACHE: "relative" },
+  { NODE_V8_COVERAGE: "coverage" },
+  { NODE_DISABLE_COMPILE_CACHE: "1" },
+])("cleans up a private worker cache for %j", async (override) => {
+  const cache = await createTestTempDirectory("rea-other-cache-");
+  let used = "";
+  const environment = {
+    GITHUB_ACTIONS: "true",
+    NODE_COMPILE_CACHE: cache,
+    ...override,
+  };
+  await withCliCompileCache(environment, async (path) => {
+    expect(path).not.toBe(environment.NODE_COMPILE_CACHE);
+    await mkdir(path);
+    used = path;
+  });
+  expect(used).not.toBe("");
+  await expect(readdir(used)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readdir(cache)).toEqual([]);
+});
 
 cliTest(
-  "reuses an owned CLI compile cache and preserves a caller-selected cache",
+  "reuses a CLI compile cache and preserves a caller-selected cache",
   async ({ cli, cliCompileCache }) => {
+    const jobCache = actionsCompileCache(process.env);
+    if (jobCache !== undefined) expect(cliCompileCache).toBe(jobCache);
+
     const cached = await cli.run({ arguments: ["--version"] });
     expect(cached.exitCode).toBe(0);
     expect(cached.stdout).toContain(PRODUCT_IDENTITY.packageVersion);

@@ -9,7 +9,6 @@ import type {
 } from "../../domain/native/appleIps.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and Apple .ips decoding, independent of a disassembler session. */
 export interface AppleIpsPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

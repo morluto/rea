@@ -235,7 +235,6 @@ it("projects completed raw capture facts on failure through the sensitivity rule
       records: [{ ordinal: 0 }],
     },
   });
-  // Caller spellings belong to the CLI delivery, not the service.
   expect(partial.caller_input_path).toBeUndefined();
   expect(JSON.stringify(partial)).not.toContain("private-marker");
 });
@@ -651,7 +650,6 @@ it("rejects relative descriptor paths before starting a capture decoder", async 
   });
 });
 
-/** HAR-shaped record whose credential-named members hold values the decoder retains. */
 const credentialNamedReport = (): WebNetworkCapture => {
   const report = fixture();
   report.records[0]!.reported = {
@@ -701,7 +699,6 @@ it("counts credential-named members that hold a retained value, by pointer and n
     "record 0 response /session_token",
   ])
     expect(limitation).toContain(pointer);
-  // Redacted standard credentials and ordinary names are not counted.
   expect(limitation).not.toContain("Authorization");
   expect(limitation).not.toContain("Accept");
   for (const value of ["demo-token", "demo-key", "demo-pass", "demo-session"])
@@ -827,7 +824,6 @@ it("shares the credential-name scan's value budget across the selected records",
 
 it("reports a response body whose retained source is unavailable", async () => {
   const report = credentialNamedReport();
-  // A base64 body with no retained binary field has no source to decode.
   report.records[0]!.reported = {
     request: { method: "GET", url: "https://example.test/unretained" },
     response: {

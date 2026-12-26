@@ -7,10 +7,6 @@ const SHT_ARM_ATTRIBUTES = 0x70000003;
 /** @type {Promise<typeof import("../../src/domain/elfSectionTable.js")> | undefined} */
 let elfSectionTable;
 
-/**
- * Use the domain's complete section-table interpretation, including extended
- * counts. An unreadable table cannot establish that attributes are absent.
- */
 const readSectionTable = async (path) => {
   const bytes = await readFile(path);
   elfSectionTable ??= importVerifierSource(
@@ -41,23 +37,16 @@ const readSectionTable = async (path) => {
   return { bytes, attributes };
 };
 
-/** True when the image still carries an SHT_ARM_ATTRIBUTES section. */
 export const hasArmAttributes = async (path) => {
   const table = await readSectionTable(path);
   return table.attributes.length > 0;
 };
 
-/**
- * Mark every SHT_ARM_ATTRIBUTES section header as SHT_NULL in place, which is
- * what a reader that walks the section table observes as "no declaration".
- * This keeps the variant usable on hosts whose GNU objcopy cannot read ARM.
- */
 export const neutralizeArmAttributes = async (path) => {
   const table = await readSectionTable(path);
   if (table.attributes.length === 0)
     throw new Error(`${path} has no SHT_ARM_ATTRIBUTES section to remove`);
   for (const header of table.attributes) {
-    // SHT_NULL, with the name index cleared so the section is fully inert.
     table.bytes.fill(0, header, header + 8);
   }
   await writeFile(path, table.bytes);

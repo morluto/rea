@@ -79,8 +79,6 @@ describe("gamecube-dol admission", () => {
   });
 
   it("refuses a large selected file with an invalid header after reading only the header", async () => {
-    // Sparse: the 2 GiB length is a metadata extension, so no real disk is used.
-    // A whole-file read would allocate the full length before the header check.
     const directory = await createTestTempDirectory("rea-dol-sparse-");
     const path = join(directory, "huge.dol");
     await writeFile(path, Buffer.alloc(0x100));
@@ -105,7 +103,6 @@ describe("gamecube-dol admission", () => {
     const directory = await createTestTempDirectory("rea-dol-detect-");
     await writeFile(join(directory, "game.dol"), buildGamecubeDol());
     const target = await parseBinaryTarget("game.dol", { cwd: directory });
-    // Without a format selection the DOL bytes match no detected format.
     expect(target).toMatchObject({
       ok: false,
       error: { reason: "unsupported binary format" },

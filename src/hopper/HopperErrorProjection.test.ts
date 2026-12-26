@@ -32,25 +32,37 @@ import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
 describe("analysis error projection: Hopper provider failures", () => {
-  it("reports a timed-out active Hopper request and actionable retry guidance", () => {
-    const projected = projectAnalysisError(
-      new HopperTimeoutError(30_000, "trace_feature", 42, "busy"),
-    );
-
-    expect(projected).toMatchObject({
+  it("requires readback before repeating a timed-out active Hopper request", () => {
+    const error = new HopperTimeoutError(30_000, "trace_feature", 42, "busy");
+    const continuing = projectAnalysisError(error);
+    const invocation = projectAnalysisError(error, "invocation");
+    const expected = {
       code: "provider_timeout",
       category: "timeout",
-      retryable: true,
+      retryable: false,
+      retry_class: "unknown_outcome",
       details: {
         stage: "analysis",
         operation: "trace_feature",
         request_id: 42,
         provider_state: "busy",
         retry_action: "wait",
+        outcome: "unknown",
         timeout_ms: 30_000,
       },
-    });
-    expect(projected.message).toContain("binary_session.analysis_activity");
+    };
+    expect(continuing).toMatchObject(expected);
+    expect(invocation).toMatchObject(expected);
+    expect(continuing.message).toContain("binary_session.analysis_activity");
+    expect(continuing.remediation.action).toContain(
+      "then read the current state before repeating",
+    );
+    expect(invocation.message).toContain("remained busy");
+    expect(invocation.remediation.action).toContain(
+      "Read the current state before repeating",
+    );
+    expect(invocation.remediation.action).not.toContain("binary_session");
+    expect(analysisErrorProjectionSchema.parse(invocation)).toEqual(invocation);
   });
 
   it("identifies the REA session that already owns a Hopper target", () => {
@@ -352,14 +364,12 @@ describe("Hopper retry and guidance by provider state", () => {
       retry_class: "same_call",
       details: { retry_action: "retry" },
     });
-    // An exited launch has no continuing caller to steer.
     expect(released.message).toBe(
       analysisErrorUserMessage(
         new HopperProcessError(9, { providerState: "exited", stage: "launch" }),
         "invocation",
       ),
     );
-    // A reported setup failure needs the setup changed first.
     expect(projectAnalysisError(new HopperProcessError(82))).toMatchObject({
       retryable: false,
       retry_class: "change_first",
@@ -402,8 +412,6 @@ describe("analysis error projection: operational diagnostics", () => {
       requestId: 4,
     });
     const exited = projectAnalysisError(exitedError);
-    // The same call does not relaunch the exited bridge; the caller restarts
-    // the owned provider first.
     expect(exited).toMatchObject({
       code: "provider_unavailable",
       retryable: false,
@@ -535,6 +543,11 @@ describe("analysis error projection: caller lifetime", () => {
       },
     );
     const continuing = projectAnalysisError(error);
+    expect(continuing).toMatchObject({
+      retryable: true,
+      retry_class: "same_call",
+      details: { stage: "startup", retry_action: "retry" },
+    });
     expect(continuing.details?.limit).toMatchObject({
       setting: "hopper.startup_timeout_ms",
       effective_value: 30_000,
@@ -549,6 +562,17 @@ describe("analysis error projection: caller lifetime", () => {
     expect(invocation.remediation.action).toBe(
       HOPPER_STARTUP_TIMEOUT_REMEDIATION,
     );
+    for (const projected of [continuing, invocation]) {
+      expect(projected.remediation.action).toContain(
+        "rea doctor --provider hopper",
+      );
+      expect(projected.remediation.action).toContain(
+        "A script can fail even after Python loads.",
+      );
+      expect(projected.remediation.action).toContain(
+        "Keep Hopper's script error output for diagnosis.",
+      );
+    }
     expect(invocation.details?.limit).toMatchObject({
       setting: "hopper.startup_timeout_ms",
       effective_value: 30_000,
@@ -578,11 +602,6 @@ describe("analysis error projection: Hopper caller lifetime", () => {
       new HopperProcessError(null, { operation: "search_strings" }),
       "binary_session.provider_operation_health",
       "could not determine",
-    ],
-    [
-      new HopperTimeoutError(30_000, "search_strings", 42, "busy"),
-      "binary_session.analysis_activity",
-      "remained busy",
     ],
     [
       new HopperTimeoutError(30_000, "search_strings", 42, "not_started"),
@@ -645,16 +664,37 @@ describe("analysis error projection: Hopper caller lifetime", () => {
 });
 
 describe("Hopper error catalogue", () => {
+  it("reports how to recover from an unreadable Hopper reply", () => {
+    const error = new HopperProtocolError("unreadable reply");
+    expect(projectAnalysisError(error)).toMatchObject({
+      code: "unreadable_output",
+      retry_class: "never",
+      remediation: {
+        action:
+          "Review the reported details and any captured provider output. Correct the cause before retrying.",
+      },
+    });
+  });
+
   it("lets an unsent cancellation repeat, but not one Hopper may still apply", () => {
     expect(projectAnalysisError(new HopperCancelledError())).toMatchObject({
       retryable: true,
       retry_class: "same_call",
+      remediation: { action: "Start the analysis again when ready." },
     });
-    expect(
-      projectAnalysisError(
-        new HopperCancelledError(undefined, { requestSent: true }),
-      ),
-    ).toMatchObject({ retryable: false, retry_class: "unknown_outcome" });
+
+    const sent = new HopperCancelledError(undefined, { requestSent: true });
+    expect(projectAnalysisError(sent)).toMatchObject({
+      retryable: false,
+      retry_class: "unknown_outcome",
+      remediation: {
+        action:
+          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      },
+    });
+    expect(projectAnalysisError(sent, "invocation").remediation.action).toBe(
+      "Read the current state before repeating the operation; Hopper may already have applied it.",
+    );
   });
 
   it("asks for changed launch arguments before retrying an unencodable launch", () => {
@@ -674,7 +714,6 @@ describe("Hopper error catalogue", () => {
       retry_class: "change_first",
       details: { retry_action: "unknown" },
     });
-    // A launch that failed for no declared reason may still succeed unchanged.
     expect(projectAnalysisError(new HopperStartError())).toMatchObject({
       retryable: true,
       retry_class: "same_call",
@@ -682,7 +721,11 @@ describe("Hopper error catalogue", () => {
   });
 
   it.each([
-    ["", new HopperTimeoutError(30_000, "search_strings", 1, "busy")],
+    ["", new HopperTimeoutError(30_000, "search_strings", 1, "not_started")],
+    [
+      "request sent to Hopper",
+      new HopperTimeoutError(30_000, "search_strings", 1, "busy"),
+    ],
     ["", new HopperCancelledError()],
     [
       "request sent to Hopper",

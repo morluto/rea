@@ -20,8 +20,6 @@ def digest(data):
 
 
 def binutils_release(banner):
-    # GNU tools print their upstream release as the final banner field. Build
-    # and distributor text before it is provenance, not format compatibility.
     return banner.rsplit(None, 1)[-1]
 
 
@@ -121,8 +119,6 @@ if __name__ == "__main__":
     target = Path(__file__).with_name("oracle.json")
     if args.check:
         recorded = json.loads(target.read_text())
-        # Retain the recorded banners on disk, but compare upstream releases
-        # independently of packaging/build branding when reproducing the facts.
         recorded["binutils"] = [binutils_release(text) for text in recorded["binutils"]]
         result["binutils"] = [binutils_release(text) for text in result["binutils"]]
         for old, new in zip(recorded["samples"], result["samples"], strict=True):

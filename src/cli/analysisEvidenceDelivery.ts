@@ -1,3 +1,6 @@
+import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   explicitValuesOccurIn,
   redactExplicitText,
@@ -21,12 +24,14 @@ import {
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  projectAnalysisError,
+  type AnalysisErrorProjection,
+} from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
-import type { RetentionStop } from "./cliEvidenceRetention.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import {
   cliEvidenceDeliveryInputError,
@@ -46,44 +51,33 @@ import {
   boundedFailureSummary,
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
-import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
-import { splitCliErrorEnvelope } from "../contracts/errorSchemas.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import {
+  CliAnalysisFailure,
+  CliOutcome,
+  cliAnalysisFailure,
+  cliOutcomeFromResult,
+} from "../cliLogging.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
-import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 
-/** How one CLI invocation publishes its Evidence. */
 interface CliEvidencePublication {
   readonly view?: AnalysisViewRequest;
   readonly operation: string;
   readonly signal: AbortSignal;
-  /** Undefined leaves delivery to the agent result budget. */
   readonly detail: CliDeliveryDetail;
   readonly evidenceOutput: string | undefined;
-  /** Exact one-shot CLI target spelling, when this invocation selects a file. */
   readonly callerInputPath?: string;
-  /** Verbatim named auxiliary path choices for the same direct invocation. */
   readonly callerInputPaths?: CallerInputPaths;
-  /** Derived workflows publish their selected source closure with the result. */
   readonly sourceEvidence?: readonly Evidence[];
-  /** Invocation exclusions cover final cleanup and publication paths/diagnostics. */
   readonly sensitiveValues?: readonly string[];
-  /**
-   * False when a rerun would not reproduce the result, as for a
-   * non-idempotent extraction: an over-budget result the cache cannot keep
-   * is then delivered complete instead of pointing at a rerun.
-   */
   readonly rerunRecoversResult?: boolean;
 }
 
-/** A one-shot run whose provider cleanup the delivery finishes before publishing. */
 interface CliEvidenceDelivery extends CliEvidencePublication {
   readonly providerId: string;
 }
 
-/** One-shot delivery owns report publication; analysis keeps its own cleanup owner. */
 export const deliverCliAnalysisEvidence = async (
   input: CliEvidenceDelivery & {
     readonly run: () => Promise<Result<Evidence, AnalysisError>>;
@@ -111,7 +105,7 @@ export const deliverCliAnalysisEvidence = async (
       signal,
       undefined,
       { redactFailure },
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromResult);
   const callerInputPath =
     input.callerInputPath === undefined ||
     revealsSensitiveValue(input.callerInputPath, input)
@@ -129,11 +123,17 @@ export const deliverCliAnalysisEvidence = async (
     undefined,
     { redactFailure },
   );
-  return publishCliAnalysisEvidence(complete, {
+  return publishCliEvidenceOutcome(cliOutcomeFromResult(complete), {
     operation,
     signal,
     detail,
     evidenceOutput,
+    ...(input.rerunRecoversResult === undefined
+      ? {}
+      : { rerunRecoversResult: input.rerunRecoversResult }),
+    ...(input.callerInputPath === undefined
+      ? {}
+      : { callerInputPath: input.callerInputPath }),
     ...(input.sensitiveValues === undefined
       ? {}
       : { sensitiveValues: input.sensitiveValues }),
@@ -144,25 +144,18 @@ export const deliverCliAnalysisEvidence = async (
   });
 };
 
-/**
- * A requested bundle that never committed cannot silently drop what a completed
- * observation cites. Absent delivery or observation leaves the failure untouched.
- */
 const withUndeliveredSourceClosure = async (
-  failure: JsonValue,
+  failure: AnalysisErrorProjection,
   input: CliEvidencePublication,
-): Promise<JsonValue> => {
-  if (input.evidenceOutput === undefined || !isRecord(failure)) return failure;
+): Promise<AnalysisErrorProjection> => {
+  if (input.evidenceOutput === undefined) return failure;
   const { details } = failure;
-  if (!isRecord(details) || details.partial_observation === undefined)
-    return failure;
+  if (details?.partial_observation === undefined) return failure;
   const { undeliveredSourceClosure } =
     await import("../application/AnalysisEvidenceSources.js");
   const closure = undeliveredSourceClosure(
     details.partial_observation,
     input.sourceEvidence ?? [],
-    // Error output is not the caller's selected Evidence sink. Keep records
-    // out of it when this invocation carries explicit exclusions.
     { inlineRecords: (input.sensitiveValues?.length ?? 0) === 0 },
   );
   return closure === undefined
@@ -170,152 +163,145 @@ const withUndeliveredSourceClosure = async (
     : { ...failure, details: { ...details, source_closure: closure } };
 };
 
-/** Publish already finalized CLI analysis without opening a second provider/session. */
-export const publishCliAnalysisEvidence = async (
-  result: AnalysisResultWithSources<Evidence, JsonValue>,
+export const publishCliAnalysisEvidence = (
+  result: DirectAnalysisResult<Evidence>,
   input: CliEvidencePublication,
-): Promise<JsonValue> => {
-  const { detail, evidenceOutput } = input;
-  // A composed result can retain source records separately from its parent.
-  // Both successful and partial publication use that same captured closure.
+): Promise<CliOutcome> => {
   const capturedSources = [
     ...(input.sourceEvidence ?? []),
     ...(result.sourceEvidence ?? []),
   ];
-  const closureInput =
+  return publishCliEvidenceOutcome(
+    directAnalysisOutcome(result),
     capturedSources.length === 0
       ? input
-      : { ...input, sourceEvidence: capturedSources };
+      : { ...input, sourceEvidence: capturedSources },
+  );
+};
+
+export const publishCliEvidenceOutcome = async (
+  initial: CliOutcome<JsonValue>,
+  input: CliEvidencePublication,
+): Promise<CliOutcome> => {
+  const { evidenceOutput } = input;
   const projectFailure = (error: AnalysisError) =>
     projectAnalysisError(
       redactExplicitFailure(error, input.sensitiveValues ?? []),
     );
-  if (!result.ok)
-    return evidenceOutput === undefined
-      ? retainOverBudgetFailure(
-          await budgetFailurePartialEvidence(result.error, closureInput),
-          closureInput,
-          result.error,
-        )
-      : publishFailurePartialEvidence(
-          result.error,
-          evidenceOutput,
-          closureInput,
-        );
-  const complete = parseEvidence(result.value);
-  // A summary delivery wraps the view; controls are read from this Evidence.
+  if (initial.failure !== undefined) {
+    if (!(initial instanceof CliAnalysisFailure)) return initial;
+    if (evidenceOutput !== undefined)
+      return initial.withProjection(
+        await publishFailurePartialEvidence(initial, evidenceOutput, input),
+      );
+    const partial = await budgetFailurePartialEvidence(initial, input);
+    return retainOverBudgetFailure(
+      initial.withProjection(partial),
+      input,
+      initial.projection,
+    );
+  }
+  const complete = parseEvidence(initial.value);
   recordCliDeliveredEvidence(complete);
   const inputError = cliEvidenceDeliveryInputError(input);
   if (inputError !== undefined) {
     inputError.retainPartialObservation(complete);
-    return projectFailure(inputError);
+    return cliAnalysisFailure(projectFailure(inputError));
   }
   const overBudget = budgetDelivery(complete, input);
   if (evidenceOutput === undefined)
     return overBudget === undefined
-      ? complete
-      : deliverRetainedSummary(
-          complete,
-          closureInput,
-          overBudget,
-          projectFailure,
-        );
+      ? new CliOutcome(complete)
+      : deliverRetainedSummary(complete, input, overBudget, projectFailure);
   const outputPath = absoluteCallerPath(evidenceOutput);
   const published = await publishDeliveredEvidence(
     complete,
     evidenceOutput,
-    closureInput,
+    input,
     overBudget !== undefined,
   );
   if (!published.ok) {
     const failure = projectFailure(published.error.error);
-    return published.error.committed
-      ? failure
-      : withUndeliveredSourceClosure(failure, closureInput);
+    if (published.error.viewRefused === true)
+      return cliAnalysisFailure(
+        await publishRefusedViewParent(
+          failure,
+          complete,
+          evidenceOutput,
+          input,
+        ),
+      );
+    return cliAnalysisFailure(
+      published.error.committed
+        ? failure
+        : await withUndeliveredSourceClosure(failure, input),
+    );
   }
-  if (!published.value.summarized) return published.value.delivered;
+  if (!published.value.summarized)
+    return new CliOutcome(published.value.delivered);
   const answer = {
     summary: published.value.delivered,
     evidence_bundle: published.value.receipt,
   };
-  return published.value.budgeted && overBudget !== undefined
-    ? budgetedSummaryAnswer(answer, (withheld) =>
-        overBudget(
-          {
-            kind: "evidence-file",
-            path: revealsSensitiveValue(outputPath, input)
-              ? undefined
-              : outputPath,
-          },
-          withheld,
-        ),
-      )
-    : answer;
+  if (!published.value.budgeted || overBudget === undefined)
+    return new CliOutcome(answer);
+  return budgetedSummaryOutcome(answer, (withheld) =>
+    overBudget(
+      {
+        kind: "evidence-file",
+        path: revealsSensitiveValue(outputPath, input) ? undefined : outputPath,
+      },
+      withheld,
+    ),
+  );
 };
 
-/**
- * An over-budget result without --evidence_output: its summary, with the
- * complete Evidence kept in the private cache when that is on, and the
- * rerun arguments otherwise. An operation without a summary view keeps
- * complete delivery, as does one whose rerun would not reproduce it when
- * the cache does not keep it.
- */
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
   overBudget: OverBudgetDelivery,
-  projectFailure: (error: AnalysisError) => JsonValue,
-): Promise<JsonValue> => {
+  projectFailure: (
+    error: AnalysisError,
+  ) => ReturnType<typeof projectAnalysisError>,
+): Promise<CliOutcome> => {
   const summary = await overBudgetSummary(complete);
-  if (summary === undefined) return complete;
+  if (summary === undefined) return new CliOutcome(complete);
   const retained = await retainOverBudgetEvidence(
     complete,
     input,
     overBudget({ kind: "not-retained" }).complete_bytes,
+    summary,
   );
-  // Either the file committed before a later failure, or staging cleanup
-  // stayed incomplete before commit: report that failure and cleanup owner.
   if (retained?.ok === false && retained.error.reportError !== undefined)
-    return projectFailure(retained.error.reportError);
-  if (retained?.ok !== true && input.rerunRecoversResult === false)
-    return complete;
-  return retained?.ok === true
-    ? budgetedSummaryAnswer(
-        { summary, evidence_bundle: retained.value.receipt },
-        (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
-      )
-    : budgetedSummaryAnswer({ summary }, (withheld) =>
-        notRetainedDelivery(
-          overBudget,
-          retained?.error.reason,
-          input,
-          withheld,
-        ),
+    return cliAnalysisFailure(projectFailure(retained.error.reportError));
+  if (retained?.ok === true)
+    return budgetedSummaryOutcome(
+      { summary, evidence_bundle: retained.value.receipt },
+      (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
+    );
+  const recovery = rerunRecovery(input, retained?.error.reason);
+  return recovery === undefined
+    ? new CliOutcome(complete)
+    : budgetedSummaryOutcome({ summary }, (withheld) =>
+        overBudget(recovery, withheld),
       );
 };
 
-/**
- * The over-budget answer: the summary beside its delivery facts and bundle
- * receipt. When that answer is itself over the agent result budget, the
- * summary is withheld and the facts name how to page the complete Evidence,
- * as MCP refuses such a summary.
- */
-const budgetedSummaryAnswer = (
+const budgetedSummaryOutcome = (
   answer: { readonly summary: Evidence; readonly evidence_bundle?: unknown },
   delivery: (withheld: boolean) => AgentBudgetDelivery,
-): JsonValue => {
+): CliOutcome => {
   const delivered = delivery(false);
   const complete = { ...answer, delivery: delivered } as unknown as JsonValue;
   if (
     jsonValueByteLength(complete, delivered.budget_bytes + 1) <=
     delivered.budget_bytes
   )
-    return complete;
+    return new CliOutcome(complete);
   const { summary: _withheld, ...rest } = answer;
-  return { ...rest, delivery: delivery(true) } as unknown as JsonValue;
+  return new CliOutcome({ ...rest, delivery: delivery(true) });
 };
 
-/** Delivery facts when an over-budget record sits in the private cache. */
 const cacheFileDelivery = (
   overBudget: OverBudgetDelivery,
   retained: {
@@ -335,42 +321,32 @@ const cacheFileDelivery = (
     withheld,
   );
 
-/** Delivery facts when an over-budget record was not kept in the cache. */
-const notRetainedDelivery = (
-  overBudget: OverBudgetDelivery,
+const rerunRecovery = (
+  input: Pick<
+    CliEvidencePublication,
+    "rerunRecoversResult" | "sensitiveValues"
+  >,
   reason: string | undefined,
-  input: Pick<CliEvidencePublication, "sensitiveValues">,
-  withheld = false,
-): AgentBudgetDelivery =>
-  overBudget(
-    {
-      kind: "not-retained",
-      ...(reason === undefined
-        ? {}
-        : {
-            reason: redactExplicitText(reason, input.sensitiveValues ?? []),
-          }),
-    },
-    withheld,
-  );
+): AgentBudgetRecovery | undefined => {
+  if (input.rerunRecoversResult === false) return undefined;
+  return {
+    kind: "not-retained",
+    ...(reason === undefined
+      ? {}
+      : { reason: redactExplicitText(reason, input.sensitiveValues ?? []) }),
+  };
+};
 
-/**
- * Keep an over-budget result this invocation was not told to save in the
- * private retained-Evidence cache, so it pages without a rerun. Undefined
- * when retention is off (--no-retain, or the setting is 0); a failure says
- * why, and the result falls back to the rerun arguments unless the writer
- * committed or left incomplete staging cleanup.
- */
 const retainOverBudgetEvidence = async (
   complete: Evidence,
   input: CliEvidencePublication,
   completeBytes: number,
+  summary?: Evidence,
 ): Promise<
   | Result<
       {
         readonly path: string | undefined;
         readonly receipt: JsonValue;
-        /** Set when an oversized bundle stayed on disk after removal failed. */
         readonly retentionFailure?: string;
       },
       {
@@ -387,12 +363,11 @@ const retainOverBudgetEvidence = async (
   if (retention === undefined) return undefined;
   const sensitiveCachePathReason =
     "The retained-Evidence cache path contains a value marked sensitive, so nothing was retained.";
-  // A cache under a path that holds a value marked sensitive is never used,
-  // so neither its path nor a failure naming it reaches the output.
   if (revealsSensitiveValue(retention.directory, input))
     return err({ reason: sensitiveCachePathReason });
   const {
     retainCliEvidence,
+    retainedEvidenceCapacityRefusal,
     retainedEvidenceDigest,
     retainedEvidenceBundleDigest,
   } = await import("./cliEvidenceRetention.js");
@@ -400,7 +375,11 @@ const retainOverBudgetEvidence = async (
   let recordSha256: string;
   let cacheKey: string;
   try {
-    const projected = await prepareDeliveredEvidence(complete, input, true);
+    const projected = await prepareDeliveredEvidence(
+      complete,
+      input,
+      summary ?? (await overBudgetSummary(complete)),
+    );
     if (!projected.ok) {
       return err({
         reason: redactExplicitText(
@@ -410,6 +389,18 @@ const retainOverBudgetEvidence = async (
       });
     }
     prepared = projected.value;
+    const capacityRefusal = retainedEvidenceCapacityRefusal(
+      completeBytes,
+      retention.capBytes,
+    );
+    if (capacityRefusal !== undefined) {
+      return err({
+        reason: redactExplicitText(
+          capacityRefusal.reason,
+          input.sensitiveValues ?? [],
+        ),
+      });
+    }
     recordSha256 = retainedEvidenceDigest(complete);
     cacheKey = retainedEvidenceBundleDigest(prepared.bundle);
   } catch (cause: unknown) {
@@ -426,13 +417,13 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
+    inputPath: input.callerInputPath,
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
         ? sensitiveCachePathReason
         : undefined,
     write: async (path) => {
       attemptedPath = path;
-      // The bundle writer creates the file exclusively and never overwrites.
       const published = await publishPreparedEvidence(prepared, path, input);
       if (published.ok) {
         publishedReceipt = published.value.receipt;
@@ -458,7 +449,6 @@ const retainOverBudgetEvidence = async (
   });
   const cacheReceipt = (path: string, bytes: number) => ({
     ...bundleReceipt(path, bytes, input),
-    // The parent record digest is independent of the complete bundle's cache key.
     record_sha256: recordSha256,
   });
   if (!kept.ok) {
@@ -466,8 +456,6 @@ const retainOverBudgetEvidence = async (
       kept.error.reason,
       input.sensitiveValues ?? [],
     );
-    // An oversized bundle whose post-write removal failed still survives on
-    // disk: report its receipt, paging cursor, and the removal failure.
     if (
       kept.error.fileRemains === true &&
       kept.error.remainingFile !== undefined
@@ -483,7 +471,6 @@ const retainOverBudgetEvidence = async (
         retentionFailure: redactedReason,
       });
     }
-    // Only this attempt's discarded publication can withdraw its receipt.
     if (
       kept.error.committed === undefined &&
       kept.error.fileRemains !== true &&
@@ -513,41 +500,29 @@ const retainOverBudgetEvidence = async (
   return ok({ path: receipt.path, receipt });
 };
 
-/** Delivery facts for where the complete Evidence is; `withheld` when its summary was not delivered. */
 type OverBudgetDelivery = (
   recovery: AgentBudgetRecovery,
   withheld?: boolean,
 ) => AgentBudgetDelivery;
 
-/** Delivery facts are plain JSON by construction. */
 const deliveryJson = (delivery: AgentBudgetDelivery): JsonValue =>
   delivery as unknown as JsonValue;
 
-/**
- * For a caller that left `--detail` to the agent result budget, the
- * delivery facts an over-budget result carries for each place the complete
- * Evidence can be; undefined when complete Evidence fits or was chosen.
- */
 const budgetDelivery = (
   complete: Evidence,
   input: CliEvidencePublication,
-  /** Bytes of the failure that carries `complete` as its partial observation. */
   envelopeBytes?: number,
 ): OverBudgetDelivery | undefined => {
   const invocation = cliPublicationInvocation();
-  // An explicit --filter-output selects fields directly from the command's
-  // Evidence; replacing it with {summary, delivery} would drop those paths.
   if (invocation.hasFilterOutput === true) return undefined;
   const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
-  // The one-shot CLI can always publish and page the complete record: with
-  // --evidence_output through the bundle, without it by a rerun.
   const completeBytes = budgetedSummaryBytes({
     detail: input.detail,
     evidence: complete,
     budget,
     retained: true,
     pageable: true,
-    ...(envelopeBytes === undefined ? {} : { envelopeBytes }),
+    ...(envelopeBytes === undefined ? {} : { envelope: envelopeBytes }),
   });
   return completeBytes === undefined || budget === undefined
     ? undefined
@@ -562,68 +537,43 @@ const budgetDelivery = (
         });
 };
 
-/** A failure's partial observation, when it is complete Evidence. */
-const failurePartialEvidence = (
-  failure: JsonValue,
-): { readonly failure: JsonObject; readonly partial: Evidence } | undefined => {
-  if (
-    !isRecord(failure) ||
-    !isRecord(failure.details) ||
-    failure.details.partial_observation === undefined
-  )
-    return undefined;
+const failurePartialEvidence = (failure: AnalysisErrorProjection) => {
+  const details = failure.details;
+  if (details?.partial_observation === undefined) return undefined;
   try {
-    return {
-      failure,
-      partial: parseEvidence(failure.details.partial_observation),
-    };
+    return { details, partial: parseEvidence(details.partial_observation) };
   } catch {
     return undefined;
   }
 };
 
-/**
- * Without --evidence_output, a failure whose partial Evidence does not fit
- * the agent result budget beside its own facts delivers that Evidence's
- * summary. Complete partial Evidence is retained in the private cache when
- * retention is enabled (reporting path, bytes and record_sha256 under
- * details.diagnostics.evidence_bundle), and falls back to the rerun arguments
- * when retention is off or fails. Cancellation keeps its no-publication
- * contract. A failure still over the budget afterwards is retained whole by
- * `retainOverBudgetFailure`.
- */
 const budgetFailurePartialEvidence = async (
-  failure: JsonValue,
+  outcome: CliAnalysisFailure,
   input: CliEvidencePublication,
-): Promise<JsonValue> => {
+): Promise<AnalysisErrorProjection> => {
+  const failure = outcome.projection;
   const found = failurePartialEvidence(failure);
   if (found === undefined) return failure;
-  // Controls are read from the complete partial Evidence of this operation,
-  // since its summary may replace it.
-  if (found.partial.operation === input.operation)
-    recordCliDeliveredEvidence(found.partial);
+  const { details, partial } = found;
+  if (partial.operation === input.operation)
+    recordCliDeliveredEvidence(partial);
   const overBudget = budgetDelivery(
-    found.partial,
+    partial,
     input,
-    failureEnvelopeBytes(found.failure),
+    failureEnvelopeBytes(outcome.value),
   );
   if (overBudget === undefined) return failure;
-  const summary = await overBudgetSummary(found.partial);
+  const summary = await overBudgetSummary(partial);
   if (summary === undefined) return failure;
-  const details = found.failure.details as JsonObject;
-  // Cancellation keeps its no-publication contract: budget the reply without
-  // writing to or renewing the retained-Evidence cache.
   const retained =
-    input.signal.aborted || found.failure.code === "cancelled"
+    isAborted(input.signal) || failure.code === "cancelled"
       ? undefined
       : await retainOverBudgetEvidence(
-          found.partial,
+          partial,
           input,
           overBudget({ kind: "not-retained" }).complete_bytes,
+          summary,
         );
-  // Either the cache file committed before a later failure, or staging
-  // cleanup stayed incomplete before commit: preserve the original analysis
-  // failure and report the committed receipt or remaining cleanup owner.
   if (retained?.ok === false && retained.error.reportError !== undefined) {
     const committedPath =
       retained.error.committed === true &&
@@ -632,14 +582,19 @@ const budgetFailurePartialEvidence = async (
         ? retained.error.committedPath
         : undefined;
     return refusedPartialPublication(
-      found.failure,
-      details,
+      failure,
       { error: retained.error.reportError, delivered: summary },
       input,
-      retained.error.committed === true
-        ? deliveryJson(overBudget({ kind: "cache-file", path: committedPath }))
-        : undefined,
-      { target: "retained-cache", recordSha256: retained.error.recordSha256 },
+      {
+        target: "retained-cache",
+        recordSha256: retained.error.recordSha256,
+        delivery:
+          retained.error.committed === true
+            ? deliveryJson(
+                overBudget({ kind: "cache-file", path: committedPath }),
+              )
+            : undefined,
+      },
     );
   }
   if (retained?.ok === true) {
@@ -647,7 +602,7 @@ const budgetFailurePartialEvidence = async (
       ? details.diagnostics
       : {};
     return {
-      ...found.failure,
+      ...failure,
       details: {
         ...details,
         partial_observation: summary,
@@ -661,77 +616,49 @@ const budgetFailurePartialEvidence = async (
       },
     };
   }
+  const recovery = rerunRecovery(input, retained?.error.reason);
+  if (recovery === undefined) return failure;
   return {
-    ...found.failure,
+    ...failure,
     details: {
       ...details,
       partial_observation: summary,
-      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(
-        notRetainedDelivery(overBudget, retained?.error.reason, input),
-      ),
+      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(overBudget(recovery)),
     },
   };
 };
 
-/**
- * Without --evidence_output, a failure still over the agent result budget
- * after its partial Evidence was budgeted is saved whole as
- * `cli_command_error` Evidence in the private retained-Evidence cache and
- * replaced by its bounded summary, whose delivery facts name the call that
- * pages it. It is delivered complete when it fits, --detail complete or
- * --filter-output was chosen, the run was cancelled, or the cache did not
- * keep it: a delivery budget never withholds a failure it cannot retain.
- */
 const retainOverBudgetFailure = async (
-  failure: JsonValue,
+  failure: CliAnalysisFailure,
   input: CliEvidencePublication,
-  /**
-   * The failure before its partial observation was summarized. Its complete
-   * partial replaces the summary in the retained record, so the record does
-   * not depend on a separate partial file the cache could evict.
-   */
-  complete: JsonValue,
-): Promise<JsonValue> => {
+  complete: AnalysisErrorProjection,
+): Promise<CliAnalysisFailure> => {
   const invocation = cliPublicationInvocation();
+  const { projection } = failure;
   if (
+    invocation.retention === undefined ||
     invocation.hasFilterOutput === true ||
     input.detail === "complete" ||
-    input.signal.aborted
+    isAborted(input.signal) ||
+    projection.code === "cancelled"
   )
     return failure;
-  // Provider-backed commands wrap the canonical failure in their CLI error
-  // envelope (a label and input diagnostics). Its owner splits it, and the
-  // envelope fields stay on the delivered failure, inside the budget.
-  const split = splitCliErrorEnvelope(failure);
-  const projection = analysisErrorProjectionSchema.safeParse(
-    split?.projection ?? failure,
-  );
-  if (!projection.success || projection.data.code === "cancelled")
-    return failure;
-  const enveloped = (delivered: JsonValue): JsonValue =>
-    split === undefined || !isRecord(delivered)
-      ? delivered
-      : { ...split.envelope, ...delivered };
   const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
-  if (
-    budget === undefined ||
-    jsonValueByteLength(failure, budget.bytes + 1) <= budget.bytes
-  )
+  if (budget === undefined) return failure;
+  const { value } = failure;
+  if (jsonValueByteLength(value, budget.bytes + 1) <= budget.bytes)
     return failure;
-  // Every fact delivery added (cleanup resources, receipts, delivery facts)
-  // stays, with the complete partial observation restored.
-  const completePartial =
-    isRecord(complete) && isRecord(complete.details)
-      ? complete.details.partial_observation
-      : undefined;
-  const retainedFailure: JsonValue =
+  const completePartial = complete.details?.partial_observation;
+  const retainedFailure =
     completePartial === undefined ||
-    !isRecord(failure) ||
-    !isRecord(failure.details)
-      ? failure
+    completePartial === projection.details?.partial_observation
+      ? value
       : {
-          ...failure,
-          details: { ...failure.details, partial_observation: completePartial },
+          ...value,
+          details: {
+            ...projection.details,
+            partial_observation: completePartial,
+          },
         };
   const evidence = failureEvidence("cli", input.operation, retainedFailure);
   const retained = await retainOverBudgetEvidence(
@@ -739,30 +666,20 @@ const retainOverBudgetFailure = async (
     input,
     jsonValueByteLength(evidence),
   );
-  // A cache file committed before a later failure, or staging cleanup left
-  // incomplete: keep the failure with the receipt and the remaining cleanup
-  // owner, as for a retained partial observation.
   if (retained?.ok === false && retained.error.reportError !== undefined)
-    return enveloped(
+    return failure.withProjection(
       refusedPartialPublication(
-        projection.data as unknown as JsonObject,
-        (projection.data.details ?? {}) as JsonObject,
+        projection,
         { error: retained.error.reportError },
         input,
-        undefined,
         { target: "retained-cache", recordSha256: retained.error.recordSha256 },
       ),
     );
   if (retained?.ok !== true || retained.value.path === undefined)
     return failure;
-  // Merging the envelope adds its members and one comma to the summary.
-  const envelopeBytes =
-    split === undefined
-      ? 0
-      : jsonValueByteLength(split.envelope as unknown as JsonValue) - 1;
   const summary = boundedFailureSummary(
-    projection.data,
-    budget.bytes - envelopeBytes,
+    projection,
+    budget.bytes - failure.envelopeBytes,
     agentBudgetDelivery({
       operation: evidence.operation,
       evidenceId: evidence.evidence_id,
@@ -778,20 +695,15 @@ const retainOverBudgetFailure = async (
       failure: { tool: input.operation },
     }),
   );
-  return enveloped(summary as unknown as JsonValue);
+  return failure.withProjection(summary);
 };
 
-/**
- * The summary that replaces over-budget complete Evidence, answering this
- * same invocation; undefined when the operation has no summary view, which
- * keeps complete delivery.
- */
 const overBudgetSummary = async (
   complete: Evidence,
 ): Promise<Evidence | undefined> => {
-  const { summarizeOverBudgetEvidence } =
-    await import("../application/analysisView/AnalysisViewService.js");
-  const summary = summarizeOverBudgetEvidence(complete);
+  const { summarizeDeliveredEvidence } =
+    await import("../application/analysisView/DeliveredAnalysisView.js");
+  const summary = await summarizeDeliveredEvidence(complete);
   if (!summary.ok) return undefined;
   return complete.caller_input_path !== undefined ||
     complete.caller_input_paths !== undefined
@@ -815,38 +727,34 @@ interface CliEvidencePublicationFailure {
   readonly error: AnalysisError;
   readonly committed: boolean;
   readonly delivered?: Evidence;
+  readonly viewRefused?: true;
 }
 
-/** Resolve the requested projection and exact bundle once before publication. */
 const prepareDeliveredEvidence = async (
   complete: Evidence,
   input: CliEvidencePublication,
-  overBudget = false,
+  budgeted?: Evidence,
 ): Promise<Result<PreparedCliEvidence, CliEvidencePublicationFailure>> => {
-  const budgeted = overBudget ? await overBudgetSummary(complete) : undefined;
-  const summarized = input.detail === "summary" || budgeted !== undefined;
-  const delivered =
+  const explicitView =
     input.detail === "summary"
-      ? (
-          await import("../application/analysisView/AnalysisViewService.js")
-        ).inspectAnalysisViewValidated(
-          {
-            source: { kind: "inline", evidence: complete },
-            view: input.view ?? { kind: "summary" },
-          },
-          undefined,
+      ? await import("../application/analysisView/DeliveredAnalysisView.js")
+      : undefined;
+  const delivered =
+    explicitView === undefined
+      ? ok(budgeted ?? complete)
+      : await explicitView.inspectDeliveredView(
+          complete,
+          input.view ?? { kind: "summary" },
           cliPublicationInvocation().agentBudgetSeed,
-        )
-      : ok(budgeted ?? complete);
+        );
   if (!delivered.ok)
     return err({
       error: delivered.error.retainPartialObservation(complete),
       committed: false,
+      viewRefused: true,
     });
-  // This projection answers the same direct invocation as its parent. Later
-  // inspect_analysis_view calls own their own input and do not inherit it.
   const selected =
-    input.detail === "summary" &&
+    explicitView !== undefined &&
     (complete.caller_input_path !== undefined ||
       complete.caller_input_paths !== undefined)
       ? withEvidenceCallerInputPath(
@@ -875,8 +783,6 @@ const prepareDeliveredEvidence = async (
       ...inspectionSources.value,
     ]).values(),
   ];
-  // Sealed records already carry authentication; mutable producers still need
-  // the writer's allocation admission before publication.
   const bundle = records.every(isImmutableEvidence)
     ? createImmutableEvidenceBundle(records)
     : createEvidenceBundle(records);
@@ -884,12 +790,11 @@ const prepareDeliveredEvidence = async (
     complete,
     delivered: selected,
     bundle,
-    summarized,
+    summarized: explicitView !== undefined || budgeted !== undefined,
     budgeted: budgeted !== undefined,
   });
 };
 
-/** Publish the same prepared bundle whose complete contents select the cache file. */
 const publishPreparedEvidence = async (
   prepared: PreparedCliEvidence,
   evidenceOutput: string,
@@ -932,30 +837,24 @@ const publishPreparedEvidence = async (
   });
 };
 
-/** Project before committing so a view failure cannot publish an unreported bundle. */
 const publishDeliveredEvidence = async (
   complete: Evidence,
   evidenceOutput: string,
   input: CliEvidencePublication,
   overBudget = false,
 ) => {
-  const prepared = await prepareDeliveredEvidence(complete, input, overBudget);
+  const budgeted = overBudget ? await overBudgetSummary(complete) : undefined;
+  const prepared = await prepareDeliveredEvidence(complete, input, budgeted);
   return prepared.ok
     ? publishPreparedEvidence(prepared.value, evidenceOutput, input)
     : prepared;
 };
 
-/** Whether a caller-selected path contains an excluded sensitive literal. */
 const revealsSensitiveValue = (
   path: string,
   input: Pick<CliEvidenceDelivery, "sensitiveValues">,
 ): boolean => explicitValuesOccurIn(path, input.sensitiveValues ?? []);
 
-/**
- * The named caller paths the Evidence may retain: a choice that contains an
- * excluded sensitive literal is omitted whole, so a repeated option never
- * loses its order.
- */
 const safeCallerInputPaths = (
   input: Pick<CliEvidenceDelivery, "callerInputPaths" | "sensitiveValues">,
 ): CallerInputPaths | undefined => {
@@ -968,7 +867,6 @@ const safeCallerInputPaths = (
   return kept.length === 0 ? undefined : Object.fromEntries(kept);
 };
 
-/** A receipt omits a path that contains an excluded sensitive literal. */
 const bundleReceipt = <Bytes extends JsonValue>(
   path: string | undefined,
   bytes: Bytes,
@@ -978,47 +876,25 @@ const bundleReceipt = <Bytes extends JsonValue>(
   bytes,
 });
 
-/**
- * A failure that carries partial Evidence publishes it to --evidence_output
- * as a successful run would. The failure keeps its code, message and
- * remediation unless publication cleanup remains incomplete; with summary
- * detail, the inline partial observation becomes
- * its summary view, and details.diagnostics.evidence_bundle names the file.
- * Cancellation keeps its no-publication contract, raw provider observations
- * stay inline, and a refused publication keeps the complete partial Evidence
- * inline with details.diagnostics.evidence_bundle_error.
- */
 const publishFailurePartialEvidence = async (
-  failure: JsonValue,
+  outcome: CliAnalysisFailure,
   evidenceOutput: string,
   input: CliEvidencePublication,
-): Promise<JsonValue> => {
-  if (
-    input.signal.aborted ||
-    !isRecord(failure) ||
-    failure.code === "cancelled" ||
-    !isRecord(failure.details) ||
-    failure.details.partial_observation === undefined
-  )
-    return withUndeliveredSourceClosure(failure, input);
-  const details = failure.details;
+): Promise<AnalysisErrorProjection> => {
+  const failure = outcome.projection;
+  const found =
+    isAborted(input.signal) || failure.code === "cancelled"
+      ? undefined
+      : failurePartialEvidence(failure);
+  if (found === undefined) return withUndeliveredSourceClosure(failure, input);
+  const { details, partial } = found;
   const diagnostics = isRecord(details.diagnostics) ? details.diagnostics : {};
-  let partial: Evidence;
-  try {
-    partial = parseEvidence(details.partial_observation);
-  } catch {
-    return withUndeliveredSourceClosure(failure, input);
-  }
-  // Publication replaces the inline partial with its delivery; controls
-  // are read from the partial Evidence of this operation.
   if (partial.operation === input.operation)
     recordCliDeliveredEvidence(partial);
-  // Partial Evidence over the budget left beside the failure's own facts is
-  // delivered as its summary, as a successful result's would be.
   const overBudget = budgetDelivery(
     partial,
     input,
-    failureEnvelopeBytes(failure),
+    failureEnvelopeBytes(outcome.value),
   );
   const published = await publishDeliveredEvidence(
     partial,
@@ -1026,7 +902,6 @@ const publishFailurePartialEvidence = async (
     input,
     overBudget !== undefined,
   );
-  // Where a budgeted summary's complete partial Evidence is: the bundle.
   const outputPath = absoluteCallerPath(evidenceOutput);
   const bundleDelivery = (): JsonValue | undefined =>
     overBudget === undefined
@@ -1040,18 +915,12 @@ const publishFailurePartialEvidence = async (
           }),
         );
   if (!published.ok) {
-    // A committed bundle holds the complete partial even when a later step
-    // failed, so a summary delivered with it keeps its paging call.
     const summarized =
       published.error.delivered !== undefined &&
       published.error.delivered.evidence_id !== partial.evidence_id;
-    const refusal = refusedPartialPublication(
-      failure,
-      details,
-      published.error,
-      input,
-      summarized ? bundleDelivery() : undefined,
-    );
+    const refusal = refusedPartialPublication(failure, published.error, input, {
+      delivery: summarized ? bundleDelivery() : undefined,
+    });
     return published.error.committed
       ? refusal
       : withUndeliveredSourceClosure(refusal, input);
@@ -1070,37 +939,85 @@ const publishFailurePartialEvidence = async (
   };
 };
 
+const publishRefusedViewParent = async (
+  failure: AnalysisErrorProjection,
+  parent: Evidence,
+  evidenceOutput: string,
+  input: CliEvidencePublication,
+): Promise<AnalysisErrorProjection> => {
+  const reported = failure.details?.reported_limits;
+  if (!isRecord(reported)) return withUndeliveredSourceClosure(failure, input);
+  const { evidence_reference: reference, ...limits } = reported;
+  if (
+    !isRecord(reference) ||
+    reference.kind !== "retained-evidence" ||
+    reference.evidence_id !== parent.evidence_id
+  )
+    return withUndeliveredSourceClosure(failure, input);
+
+  const { view: _view, ...publication } = input;
+  const result = await publishFailurePartialEvidence(
+    cliAnalysisFailure(failure),
+    evidenceOutput,
+    {
+      ...publication,
+      detail: "complete",
+    },
+  );
+  if (result.details === undefined) return result;
+
+  const { partial_observation: inline, ...details } = result.details;
+  const receipt = isRecord(details.diagnostics)
+    ? details.diagnostics.evidence_bundle
+    : undefined;
+  const path = isRecord(receipt) ? receipt.path : undefined;
+  const source =
+    typeof path === "string"
+      ? { kind: "evidence-file", path, evidence_id: parent.evidence_id }
+      : undefined;
+  const recovery =
+    source === undefined
+      ? "Use details.partial_observation as the evidence in an inline source."
+      : "Use details.reported_limits.evidence_reference as the source.";
+  const { remediation } = result;
+  return {
+    ...result,
+    remediation: {
+      ...remediation,
+      action: `${remediation.action} ${recovery}`,
+    },
+    details: {
+      ...details,
+      ...(source === undefined && inline !== undefined
+        ? { partial_observation: inline }
+        : {}),
+      reported_limits:
+        source === undefined
+          ? limits
+          : { ...limits, evidence_reference: source },
+    },
+  };
+};
+
 type JsonObject = { readonly [key: string]: JsonValue };
 
-/**
- * Retain the analysis failure when partial publication is refused. A refusal
- * can follow a commit: cleanup that stays incomplete reports
- * published_path and bytes, and a later cancellation reports
- * diagnostics.evidence_bundle. A committed file gets the same receipt as a
- * published one, and incomplete publication cleanup keeps the details shape
- * of a successful run's cleanup_incomplete outcome. Until cleanup is
- * confirmed, the canonical code and remediation must also reflect the live
- * resource owner, while preserving the original execution failure.
- */
 const refusedPartialPublication = (
-  failure: JsonObject,
-  details: JsonObject,
+  failure: AnalysisErrorProjection,
   refused: { readonly error: AnalysisError; readonly delivered?: Evidence },
   input: CliEvidencePublication,
-  /** Delivery facts for a budgeted summary that replaced the partial. */
-  delivery?: JsonValue,
   options: {
+    readonly delivery?: JsonValue | undefined;
     readonly target?: "evidence-output" | "retained-cache";
     readonly recordSha256?: string | undefined;
-  } = {},
-): JsonValue => {
+  },
+): AnalysisErrorProjection => {
+  const details = failure.details ?? {};
+  const { delivery } = options;
   const diagnostics = isRecord(details.diagnostics) ? details.diagnostics : {};
   const refusal = projectAnalysisError(
     redactExplicitFailure(refused.error, input.sensitiveValues ?? []),
   );
-  const refusalDetails: JsonObject = isRecord(refusal.details)
-    ? refusal.details
-    : {};
+  const refusalDetails = refusal.details ?? {};
   const receipt = committedReceipt(refusalDetails, input, options.recordSha256);
   const cleanupIncomplete = refusalDetails.cleanup === "incomplete";
   const destination =
@@ -1112,8 +1029,6 @@ const refusedPartialPublication = (
     ...(cleanupIncomplete
       ? {
           code: "cleanup_incomplete",
-          // Both retry fields describe the unreleased cleanup, not the
-          // original failure.
           retryable: refusal.retryable,
           ...(refusal.retry_class === undefined
             ? {}
@@ -1157,7 +1072,6 @@ const refusedPartialPublication = (
   };
 };
 
-/** Either committed receipt form, as {path, bytes, record_sha256?}. */
 const committedReceipt = (
   refusalDetails: JsonObject,
   input: CliEvidencePublication,
@@ -1194,11 +1108,6 @@ const committedReceipt = (
     : undefined;
 };
 
-/**
- * Publication and cleanup fields of an incomplete-cleanup refusal, in the
- * details shape a successful run reports. Fields the analysis failure already
- * reports are merged: resources are joined and its own reason is kept.
- */
 const publicationCleanupDetails = (
   details: JsonObject,
   refusalDetails: JsonObject,

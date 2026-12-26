@@ -15,8 +15,6 @@ it("recognizes only HotSpot heap-exhaustion OutOfMemoryError reasons", () => {
     "java.lang.OutOfMemoryError: GC overhead limit exceeded",
   ])
     expect(jadxHeapExhausted(text), text).toBe(true);
-  // Other memory areas are not fixed by the worker heap, and unanchored text
-  // that merely mentions the heap is not a JVM failure.
   for (const text of [
     "java.lang.OutOfMemoryError: Metaspace",
     "java.lang.OutOfMemoryError: Direct buffer memory",

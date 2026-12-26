@@ -18,7 +18,6 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-#: The most characters of a check's description or a run's error REA keeps.
 MAX_TEXT = 400
 
 
@@ -40,7 +39,6 @@ def _field(value, name: str):
     return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
-#: The largest integer REA's report schema accepts (JavaScript's Number.MAX_SAFE_INTEGER).
 MAX_SAFE_INTEGER = 2 ** 53 - 1
 
 
@@ -67,7 +65,6 @@ def _trajectory_end(context) -> tuple:
         if not url.startswith("file://"):
             continue
         try:
-            # agentenv's local store writes f"file://{path.resolve()}" unencoded and reads it back by this strip.
             records = json.loads(Path(url[len("file://"):]).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None, None
@@ -88,8 +85,6 @@ def _solve_facts(run, task: str) -> tuple[str, list]:
     if outcome not in ("failed", "cancelled"):
         score = found.get("score") if isinstance(found, dict) else None
         outcome = "unscored"
-        # Match TaskRun's score >= 1 rule without borrowing another verifier's
-        # score or claiming success when no selected checks were observed.
         if checks and type(score) in (int, float) and math.isfinite(score):
             outcome = "passed" if score >= 1 else "scored below 1"
     return outcome, checks

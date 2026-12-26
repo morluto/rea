@@ -25,24 +25,18 @@ import {
 } from "./UefiBytes.js";
 import type { PspCandidateRecord, PspTableRecord } from "./UefiPspDirectory.js";
 
-/** Successful external LZMA decode handed back to the scan. */
 export interface UefiLzmaDecodeOutcome {
   readonly bytes: Buffer;
   readonly decoderVersion: string;
   readonly consumedBytes: number;
 }
 
-/** One decodable stream submitted to the injected decode lane. */
 export interface UefiLzmaDecodeRequest {
   readonly payload: Buffer;
   readonly format: UefiDecodeFormat;
   readonly maxOutputBytes: number;
 }
 
-/**
- * The decoder reports recoverable format and output failures as result data.
- * The scan retains the carrier and diagnostic for extraction.
- */
 export type UefiDecodeResult =
   | { readonly ok: true; readonly outcome: UefiLzmaDecodeOutcome }
   | {
@@ -61,7 +55,6 @@ export interface UefiScanLimits {
   readonly maxFiles: number;
 }
 
-/** Payload bytes and the exact window in the stream that supplied them. */
 export interface UefiPayload {
   readonly bytes: Buffer;
   readonly sourceStream: string | null;
@@ -102,7 +95,6 @@ export type SectionBuilder = {
   -readonly [K in keyof UefiSectionRecord]: UefiSectionRecord[K];
 };
 
-/** Mutable state, record budgets, gap/integrity accounting, and decode lane for one UEFI scan. */
 export class UefiScanContext {
   readonly payloads = new Map<string, UefiPayload>();
   readonly decodedStreams = new Map<string, UefiDecodedStream>();

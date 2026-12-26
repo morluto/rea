@@ -5,7 +5,6 @@ import { z } from "zod";
 
 import { createSyntheticUrlRoot } from "./javascriptSyntheticUrlRoot.js";
 
-/** Map-scoped source declaration and its path interpretation for matching. */
 export const javascriptSourceMapReferenceSchema = z.strictObject({
   source_name: z.string(),
   source_root: z.string().nullable(),
@@ -22,12 +21,10 @@ export const javascriptSourceMapReferenceSchema = z.strictObject({
   ]),
 });
 
-/** Typed source-map context retained through graph serialization. */
 export type JavaScriptSourceMapReference = z.infer<
   typeof javascriptSourceMapReferenceSchema
 >;
 
-/** Interpret a declaration once at the source-map ingestion boundary. */
 export const resolveJavaScriptSourceMapReference = (
   sourceName: string | null,
   sourceRoot: string | null,
@@ -73,7 +70,6 @@ const sourceMapReference = (
   return `${sourceRoot}${sourceRoot.endsWith("/") ? "" : "/"}${source}`;
 };
 
-/** Resolve a source-map URL reference without changing its recorded identity. */
 const resolveJavaScriptSourceMapPath = (
   source: string,
   mapPath: string,
@@ -83,7 +79,6 @@ const resolveJavaScriptSourceMapPath = (
   const declaredText = windowsPath
     ? source
     : (source.split(/[?#]/u, 1)[0] ?? "");
-  // The URL parser can discard a literal NUL at the edge of the input.
   if (declaredText.includes("\0")) return nulPath();
   const anchor = createSyntheticUrlRoot(source);
   const mapDirectory = posix.dirname(mapPath);
@@ -110,7 +105,6 @@ const resolveJavaScriptSourceMapPath = (
       kind: "unresolved",
       reason: "Source reference names a directory rather than a file.",
     };
-  // Reject separators in declarations, not escaped literal names in the owned base.
   const declaredPath = windowsPath
     ? (absolute?.pathname ?? "")
     : (URL.parse(source, "file:///")?.pathname ?? "");
@@ -152,17 +146,12 @@ const nulPath = (): JavaScriptSourceMapReference["resolution"] => ({
     "Source reference contains a NUL byte and cannot name a filesystem path.",
 });
 
-// Reject URL delimiters/escapes before IDNA can truncate or decode the host.
 const unusableHost = /[\0\t\n\r #/:<>?@[\\\]^|%]/u;
 
-// URL/IDNA validation also rejects Unicode hosts that normalize to empty.
 const carriesUsableHost = (host: string): boolean =>
   !unusableHost.test(host) && domainToASCII(host) !== "";
 
 const windowsFileUrl = (path: string): URL | null => {
-  // A malformed UNC host aborts pathToFileURL() on the Node builds this
-  // package admits, so decline the reference before handing the path over
-  // rather than trusting a TypeError that never arrives.
   if (
     path.startsWith("\\\\") &&
     !carriesUsableHost(path.slice(2).split("\\")[0] ?? "")

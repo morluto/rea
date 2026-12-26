@@ -6,6 +6,7 @@ import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
 import { distinctItems } from "../schemaConstraints.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { ownedView, type AdmittedView } from "./analysisViewShape.js";
 import { EnvironmentManifestAccumulator } from "./EnvironmentManifestAccumulator.js";
@@ -20,7 +21,6 @@ import {
   admitScenarioCaptureParent,
   type ScenarioResponseBodyRetention,
 } from "./scenarioCaptureRecords.js";
-/** Opt-in template rules, each listed at most once; shared by every view that groups tools. */
 export const templateRulesSchema = distinctItems(
   z.array(z.enum(TEMPLATE_RULES)),
   "template_rules must not repeat a rule",
@@ -37,9 +37,9 @@ export const environmentManifestViewRequestSchema = z.strictObject({
     .describe(
       "Include distinct observed query parameter names per tool; names do not establish required parameters or a complete API schema.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 
-/** The records, coverage and identity a manifest projects from, for either parent kind. */
 export interface CaptureParent {
   readonly operation:
     | "inspect_web_network_capture"
@@ -54,7 +54,6 @@ export interface CaptureParent {
   readonly artifact: { readonly path: string; readonly sha256: string | null };
 }
 
-/** HAR captures keep their own gate; a browser scenario has no captured file, so its artifact is empty. */
 const admitCaptureParent = (
   parent: AnalysisViewParent,
   viewKind: "environment-manifest" | "environment-state",
@@ -79,7 +78,6 @@ const admitCaptureParent = (
     : har;
 };
 
-/** Admit the parent, the shared and view-specific limitations, then group every retained record. */
 export const groupCaptureRecords = (
   parent: AnalysisViewParent,
   viewKind: "environment-manifest" | "environment-state",
@@ -120,7 +118,6 @@ export const groupCaptureRecords = (
   return admitted;
 };
 
-/** Create the manifest budget with its selected query names and template rules. */
 export const createEnvironmentManifestAccumulator = (
   view: AdmittedView,
 ): EnvironmentManifestAccumulator => {
@@ -130,13 +127,12 @@ export const createEnvironmentManifestAccumulator = (
   return selected === undefined
     ? new EnvironmentManifestAccumulator()
     : new EnvironmentManifestAccumulator(
-        undefined,
+        selected.max_projection_bytes,
         selected.include_query_parameter_names,
         selected.template_rules,
       );
 };
 
-/** Project retained request lines, from a HAR or a browser scenario, into a replayable tool surface; templates are inferences. */
 export const projectEnvironmentManifestView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

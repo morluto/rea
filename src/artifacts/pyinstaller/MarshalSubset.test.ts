@@ -59,7 +59,6 @@ it.each([
   const body = bytes(hex);
   const length = Buffer.alloc(4);
   length.writeInt32LE(body.length);
-  // Unicode and reference-flagged interned Unicode use the same codec.
   for (const type of [0x75, 0xf4])
     expect(
       readMarshalSubset(Buffer.concat([Buffer.from([type]), length, body])),

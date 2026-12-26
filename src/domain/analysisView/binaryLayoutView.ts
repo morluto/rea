@@ -64,7 +64,6 @@ const namedRowIndices = (
   name: string,
 ): readonly number[] => {
   const bytes = Buffer.from(name, "utf8");
-  // Display text may replace malformed source bytes or use provider formatting.
   if (bytes.toString("utf8") !== name) return [];
   const encoded = bytes.toString("base64");
   const indexed = layoutNameIndex(rows);
@@ -161,7 +160,6 @@ const OTHER_VIEW_REQUIREMENTS: ReadonlyMap<AdmittedView["kind"], string> =
     ["evm", "EVM views require inspect_evm_interface Evidence."],
   ]);
 
-/** Project one layout view without re-running the decoder. */
 export const projectBinaryLayoutView = (
   parent: AnalysisViewParent,
   layout: BinaryLayout,
@@ -198,8 +196,6 @@ export const projectBinaryLayoutView = (
     return invalidAnalysisView(
       "modules collection applies to analyze_javascript_application Evidence.",
     );
-  // The validated layout root carries the sealing proof for its collections.
-  // Register only the collection used by an exact-name lookup.
   if (view.kind === "item" && "name" in view.selector)
     immutableJsonSnapshotMember(layout, view.collection);
   const rows = layout[view.collection];

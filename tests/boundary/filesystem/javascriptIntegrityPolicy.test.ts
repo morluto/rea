@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { createPackage, createPackageWithOptions } from "@electron/asar";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import {
   analyzeJavaScriptApplication,
   readJavaScriptArtifactFiles,
@@ -112,7 +114,6 @@ it("keeps a contradicted nested ASAR opaque during JavaScript reconstruction", a
 it("keeps an ASAR-named file without an ASAR header opaque during JavaScript reconstruction", async () => {
   const root = await createTestTempDirectory("rea-opaque-asar-name-");
   await writeFile(join(root, "main.js"), "export const outer = true;\n");
-  // Inventory records this file as ordinary bytes and does not expand it.
   await writeFile(join(root, "ordinary.asar"), "ordinary bytes");
 
   const snapshot = await scanCanonicalArtifactInventory(root, {});
@@ -181,15 +182,13 @@ it("rejects a nested ASAR introduced after inventory as artifact drift", async (
   );
   const snapshot = await scanCanonicalArtifactInventory(root, {});
   await createPackage(nestedSource, join(root, "new.asar"));
-  const reader = createJavaScriptArtifactReader(root, "directory");
-  try {
-    await expect(
-      readJavaScriptArtifactFiles(reader, snapshot),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "inventory-node",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    createJavaScriptArtifactReader(root, "directory"),
+  );
+  await expect(
+    readJavaScriptArtifactFiles(reader, snapshot),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "inventory-node",
+  });
 });

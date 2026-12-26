@@ -6,7 +6,6 @@ type CloseState =
   | { readonly kind: "closed" }
   | { readonly kind: "failed"; readonly cause: unknown };
 
-/** Dir.close invalidates Node's private handle before its native close settles. */
 export class OwnedDirectoryHandle {
   #state: CloseState = { kind: "open" };
 
@@ -21,7 +20,6 @@ export class OwnedDirectoryHandle {
         await this.handle.close();
         this.#state = { kind: "closed" };
       } catch (cause: unknown) {
-        // Dir has no public validity signal with which to authorize a retry.
         this.#state = { kind: "failed", cause };
         throw cause;
       }

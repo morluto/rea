@@ -15,7 +15,6 @@ const source = fileURLToPath(
   ),
 );
 
-/** Verify named and unnamed ELF relocations through the shipped CLI and Ghidra. */
 export async function verifyGhidraRelocationSymbols({ clang, lld, env }) {
   const commands = await createVerifierCommands();
   let root;

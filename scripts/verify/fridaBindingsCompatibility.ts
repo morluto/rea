@@ -17,7 +17,6 @@ type VendorSessionFitsShim = Assert<
 >;
 type VendorScriptFitsShim = Assert<VendorScript extends Script ? true : false>;
 
-// These aliases intentionally fail when the pinned Frida API narrows incompatibly.
 const compatibility: readonly [
   VendorDeviceManagerFitsShim,
   VendorDeviceFitsShim,

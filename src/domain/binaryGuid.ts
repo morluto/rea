@@ -2,7 +2,6 @@ import type { BinaryReader } from "./binaryContainer.js";
 
 export const BINARY_GUID_BYTES = 16;
 
-/** Lowercase GUID text. The reader orders the three numeric fields; the final eight bytes stay in source order. */
 export const formatBinaryGuid = (
   reader: BinaryReader,
   offset: number,

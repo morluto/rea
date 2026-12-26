@@ -89,7 +89,6 @@ it("rechecks registration ownership after preflight before creating any backup",
   const configPath = join(home, "settings.json");
   const client: SetupClient = {
     name: "test",
-    // Source-only ownership fixture models Cursor JSON registration.
     registrationProfile: supportedClientRegistrationProfile("cursor"),
     configPath,
     format: "json",
@@ -108,7 +107,6 @@ it("rechecks registration ownership after preflight before creating any backup",
   ).toMatchObject({ status: "update" });
   const replacement =
     '{"mcpServers":{"rea":{"command":"other","args":["mcp"]}}}';
-  // Change after layered discovery, so only the transaction's physical snapshot sees it.
   refresh.afterDiscovery = () => writeFile(configPath, replacement);
   expect(
     await configureClientConfiguration(client, {}, ownedPackageCommand),
@@ -177,7 +175,6 @@ it.each([
     expect(
       await inspectClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "update" });
-    // The write transaction must use a fresh source discovery after preflight.
     await writeFile(
       lower,
       JSON.stringify({

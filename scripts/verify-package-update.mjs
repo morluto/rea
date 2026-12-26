@@ -1,13 +1,45 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { open, readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
+import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
-/** Exercise the packaged updater with real npm and a local release registry fixture. */
+const transientRegistryReply = (error) => {
+  if (!(
+    error instanceof TypeError &&
+    error.cause instanceof Error &&
+    "code" in error.cause
+  ))
+    return;
+  switch (error.cause.code) {
+    case "ECONNRESET":
+      return { status: 502, body: "npm registry connection reset" };
+    case "UND_ERR_CONNECT_TIMEOUT":
+      return { status: 504, body: "npm registry connection timed out" };
+  }
+};
+
+async function archiveIntegrity(tarball) {
+  const file = await open(tarball, "r");
+  return withVerifierCleanup(async () => {
+    const hash = createHash("sha512");
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (;;) {
+      const { bytesRead } = await file.read(chunk);
+      if (!bytesRead) break;
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    return `sha512-${hash.digest("base64")}`;
+  }, [() => file.close()]);
+}
+
 export async function verifyPackageUpdate({
   prefix,
   packageRoot,
@@ -18,10 +50,11 @@ export async function verifyPackageUpdate({
 }) {
   const metadataPath = join(packageRoot, "package.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-  const archive = await readFile(tarball);
+  const integrity = await archiveIntegrity(tarball);
+  let archive;
   const entry = join(packageRoot, "scripts", "rea.mjs");
   const home = join(workspace, "update-home");
-  const homeEnvironment = packageVerifierHomeEnvironment(home);
+  const homeEnvironment = packageVerifierHomeEnvironment(home, environment);
   const codexPath = join(homeEnvironment.CODEX_HOME, "config.toml");
   const originalConfig =
     '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@0.0.0", "mcp"]\n';
@@ -31,13 +64,8 @@ export async function verifyPackageUpdate({
   const fixture = new AbortController();
   const server = createServer((request, response) => {
     void serveRegistry(request, response).catch((error) => {
-      // Let npm retry an upstream reset using its registry retry policy.
-      const connectionReset =
-        error instanceof TypeError &&
-        error.cause instanceof Error &&
-        "code" in error.cause &&
-        error.cause.code === "ECONNRESET";
-      if (!connectionReset) {
+      const retry = transientRegistryReply(error);
+      if (retry === undefined) {
         fixtureFailure ??= { cause: error };
         fixture.abort(fixtureFailure.cause);
       }
@@ -45,18 +73,15 @@ export async function verifyPackageUpdate({
         response.destroy();
         return;
       }
-      response.writeHead(connectionReset ? 502 : 500, {
+      response.writeHead(retry?.status ?? 500, {
         "Content-Type": "text/plain; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
       });
-      response.end(
-        connectionReset ? "npm registry connection reset" : String(error),
-      );
+      response.end(retry?.body ?? String(error));
     });
   });
   let registry;
   async function serveRegistry(request, response) {
-    // A leading // belongs to an origin-form HTTP path, not a URL authority.
     const requested = new URL(
       request.url.startsWith("/") ? `${registry}${request.url}` : request.url,
     );
@@ -72,14 +97,22 @@ export async function verifyPackageUpdate({
               ...metadata,
               dist: {
                 tarball: `${registry}/release.tgz`,
-                integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
+                integrity,
               },
             },
           },
         }),
       );
     } else if (pathname === "/release.tgz") {
-      response.end(archive);
+      archive ??= readFile(tarball).then((bytes) => {
+        if (
+          `sha512-${createHash("sha512").update(bytes).digest("base64")}` !==
+          integrity
+        )
+          throw new Error("Package archive changed during update verification");
+        return bytes;
+      });
+      response.end(await archive);
     } else if (request.method === "POST") {
       response.setHeader("Content-Type", "application/json");
       response.end("{}");
@@ -106,8 +139,6 @@ export async function verifyPackageUpdate({
       if (typeof address !== "object" || address === null)
         throw new Error("Registry fixture did not bind");
       registry = `http://127.0.0.1:${address.port}`;
-      // Model an older installed release's identity while retaining the new updater
-      // under test. The registry supplies the unmodified packed target artifact.
       const generatedPath = join(
         packageRoot,
         "dist",
@@ -127,7 +158,6 @@ export async function verifyPackageUpdate({
         JSON.stringify({ ...metadata, version: previousVersion }),
       );
       const runtimeEnvironment = {
-        ...environment,
         ...homeEnvironment,
         OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"),
         npm_config_prefix: prefix,
@@ -157,7 +187,12 @@ if (result.status === "failed") process.exitCode = 1;
       const result = JSON.parse(
         (
           await commands.exec(process.execPath, [harness], {
-            env: runtimeEnvironment,
+            env: {
+              ...packageInstallEnvironment(
+                tarballEnvironment(runtimeEnvironment),
+              ),
+              npm_config_update_notifier: "false",
+            },
             cwd: workspace,
             signal: fixture.signal,
             diagnosticBytes: 16 * 1024 * 1024,
@@ -194,7 +229,6 @@ if (result.status === "failed") process.exitCode = 1;
         maintenance_read_only: true,
       };
     } catch (error) {
-      // The registry owns its failure; command cleanup remains with commands.
       throw fixtureFailure === undefined ? error : fixtureFailure.cause;
     }
   }, [
