@@ -104,74 +104,89 @@ it.each([false, true])(
   },
 );
 
-it("reports the previous selection after a failed switch restores its provider", async () => {
+const identity = {
+  id: "restoration-test",
+  name: "Restoration test",
+  version: "1",
+};
+const switchFailure = new AnalysisOutputError(
+  "health",
+  "Selected target could not start",
+);
+const restorationFailure = new AnalysisOutputError(
+  "health",
+  "Previous target could not restart",
+);
+const closeFailure = (resource: string) =>
+  new ProviderCleanupError(identity.id, [resource], { reason: "close failed" });
+
+const started = async () => ok(createAnalysisExecution(null, identity));
+const closed = async () => ok(null);
+const healthyClient = () => ({ execute: started, close: closed });
+
+const routeTo = (
+  fixture: string,
+  createClient: SessionProviderRoute["createClient"],
+): SessionProviderRoute => ({
+  identity,
+  capabilities: new Map(),
+  profile: createAnalysisProfile(identity, { fixture }),
+  binding: null,
+  selection: undefined,
+  createClient,
+});
+
+const restorationSession = async () => {
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
   );
-  const identity = {
-    id: "restoration-test",
-    name: "Restoration test",
-    version: "1",
+  const target = await session.resolveTarget(process.execPath);
+  if (!target.ok) throw target.error;
+  return {
+    session,
+    target: target.value,
+    open: (route: SessionProviderRoute, options?: { signal: AbortSignal }) =>
+      session.openResolvedTarget({ target: target.value, route }, options),
   };
-  const failure = new AnalysisOutputError(
-    "health",
-    "Selected target could not start",
-  );
+};
+
+it("reports the previous selection after a failed switch restores its provider", async () => {
+  const { session, open, target } = await restorationSession();
   let previousStarts = 0;
   let previousCloses = 0;
   let failedCloses = 0;
-  const route: SessionProviderRoute = {
-    identity,
-    capabilities: new Map(),
-    profile: createAnalysisProfile(identity, { fixture: "original" }),
-    binding: null,
-    selection: undefined,
-    createClient: () => {
-      previousStarts += 1;
-      return {
-        execute: async () => ok(createAnalysisExecution(null, identity)),
+  const route = routeTo("original", () => {
+    previousStarts += 1;
+    return {
+      execute: started,
+      close: async () => {
+        previousCloses += 1;
+        return ok(null);
+      },
+    };
+  });
+  try {
+    expect((await open(route)).ok).toBe(true);
+    const result = await open(
+      routeTo("selected", () => ({
+        execute: async () => err(switchFailure),
         close: async () => {
-          previousCloses += 1;
+          failedCloses += 1;
           return ok(null);
         },
-      };
-    },
-  };
-  try {
-    const target = await session.resolveTarget(process.execPath);
-    if (!target.ok) throw target.error;
-    expect(
-      (await session.openResolvedTarget({ target: target.value, route })).ok,
-    ).toBe(true);
-    const result = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "selected" }),
-        createClient: () => ({
-          execute: async () => err(failure),
-          close: async () => {
-            failedCloses += 1;
-            return ok(null);
-          },
-        }),
-      },
-    });
-    if (result.ok) throw new Error("Expected failed switch");
-    expect(result.error).toBe(failure);
-    expect(result.targetAtCompletion).toEqual(
-      binaryTargetSummary(target.value),
+      })),
     );
-    expect(session.activeTarget()).toEqual(target.value);
+    if (result.ok) throw new Error("Expected failed switch");
+    expect(result.error).toBe(switchFailure);
+    expect(result.targetAtCompletion).toEqual(binaryTargetSummary(target));
+    expect(session.activeTarget()).toEqual(target);
     expect({ previousStarts, previousCloses, failedCloses }).toEqual({
       previousStarts: 2,
       previousCloses: 1,
       failedCloses: 1,
     });
     expect((await session.close()).ok).toBe(true);
-    expect(result.targetAtCompletion).toEqual(
-      binaryTargetSummary(target.value),
-    );
+    expect(result.targetAtCompletion).toEqual(binaryTargetSummary(target));
   } finally {
     await session.close();
   }
@@ -185,77 +200,39 @@ it.each([
 ])(
   "retains failed restoration after switch cancellation=$cancelled, cleanup failure=$cleanupFails",
   async ({ cancelled, cleanupFails }) => {
-    const session = new BinarySession(
-      SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    );
+    const { session, open, target } = await restorationSession();
     const controller = new AbortController();
-    const identity = {
-      id: "restoration-test",
-      name: "Restoration test",
-      version: "1",
-    };
-    const restorationFailure = new AnalysisOutputError(
-      "health",
-      "Previous target could not restart",
-    );
-    const switchFailure = new AnalysisOutputError(
-      "health",
-      "Selected target could not start",
-    );
-    const cleanupFailure = new ProviderCleanupError(
-      identity.id,
-      ["restored-client"],
-      { reason: "close failed" },
-    );
+    const cleanupFailure = closeFailure("restored-client");
     let created = 0;
     let restorationCloseCalls = 0;
-    const route: SessionProviderRoute = {
-      identity,
-      capabilities: new Map(),
-      profile: createAnalysisProfile(identity, { fixture: "original" }),
-      binding: null,
-      selection: undefined,
-      createClient: () => {
-        const restoring = created++ > 0;
-        return {
-          execute: async () =>
-            restoring
-              ? err(restorationFailure)
-              : ok(createAnalysisExecution(null, identity)),
-          close: async () => {
-            if (!restoring) {
-              if (cancelled) controller.abort("cancel switch");
-              return ok(null);
-            }
-            restorationCloseCalls += 1;
-            if (cleanupFails && restorationCloseCalls === 1)
-              return err(cleanupFailure);
-            releaseOwnedCleanup(cleanupFailure);
+    const route = routeTo("original", () => {
+      const restoring = created++ > 0;
+      return {
+        execute: async () =>
+          restoring
+            ? err(restorationFailure)
+            : ok(createAnalysisExecution(null, identity)),
+        close: async () => {
+          if (!restoring) {
+            if (cancelled) controller.abort("cancel switch");
             return ok(null);
-          },
-        };
-      },
-    };
-    try {
-      const target = await session.resolveTarget(process.execPath);
-      expect(target.ok).toBe(true);
-      if (!target.ok) return;
-      expect(
-        (await session.openResolvedTarget({ target: target.value, route })).ok,
-      ).toBe(true);
-      expect(session.activeTarget()).toEqual(target.value);
-      const result = await session.openResolvedTarget(
-        {
-          target: target.value,
-          route: {
-            ...route,
-            profile: createAnalysisProfile(identity, { fixture: "selected" }),
-            createClient: () => ({
-              execute: async () => err(switchFailure),
-              close: async () => ok(null),
-            }),
-          },
+          }
+          restorationCloseCalls += 1;
+          if (cleanupFails && restorationCloseCalls === 1)
+            return err(cleanupFailure);
+          releaseOwnedCleanup(cleanupFailure);
+          return ok(null);
         },
+      };
+    });
+    try {
+      expect((await open(route)).ok).toBe(true);
+      expect(session.activeTarget()).toEqual(target);
+      const result = await open(
+        routeTo("selected", () => ({
+          execute: async () => err(switchFailure),
+          close: closed,
+        })),
         { signal: controller.signal },
       );
       expect(result.ok).toBe(false);
@@ -306,76 +283,35 @@ it.each([
 );
 
 it("opens another target after a failed switch cannot restore the previous one", async () => {
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-  );
-  const identity = {
-    id: "restoration-test",
-    name: "Restoration test",
-    version: "1",
-  };
-  const restorationFailure = new AnalysisOutputError(
-    "health",
-    "Previous target could not restart",
-  );
-  const switchFailure = new AnalysisOutputError(
-    "health",
-    "Selected target could not start",
-  );
+  const { session, open, target } = await restorationSession();
   let created = 0;
-  const route: SessionProviderRoute = {
-    identity,
-    capabilities: new Map(),
-    profile: createAnalysisProfile(identity, { fixture: "original" }),
-    binding: null,
-    selection: undefined,
-    createClient: () => {
-      const restoring = created++ > 0;
-      return {
-        execute: async () =>
-          restoring
-            ? err(restorationFailure)
-            : ok(createAnalysisExecution(null, identity)),
-        close: async () => ok(null),
-      };
-    },
-  };
+  const route = routeTo("original", () => {
+    const restoring = created++ > 0;
+    return {
+      execute: async () =>
+        restoring
+          ? err(restorationFailure)
+          : ok(createAnalysisExecution(null, identity)),
+      close: closed,
+    };
+  });
   try {
-    const target = await session.resolveTarget(process.execPath);
-    if (!target.ok) throw target.error;
-    expect(
-      (await session.openResolvedTarget({ target: target.value, route })).ok,
-    ).toBe(true);
-    const failed = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "selected" }),
-        createClient: () => ({
-          execute: async () => err(switchFailure),
-          close: async () => ok(null),
-        }),
-      },
-    });
+    expect((await open(route)).ok).toBe(true);
+    const failed = await open(
+      routeTo("selected", () => ({
+        execute: async () => err(switchFailure),
+        close: closed,
+      })),
+    );
     expect(failed.ok).toBe(false);
     if (failed.ok) return;
     expect(session.activeTarget()).toBeUndefined();
     expect(failed.error.cleanupPrimary ?? failed.error).toBe(switchFailure);
-    const recovered = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "recovered" }),
-        createClient: () => ({
-          execute: async () => ok(createAnalysisExecution(null, identity)),
-          close: async () => ok(null),
-        }),
-      },
-    });
+    const recovered = await open(routeTo("recovered", healthyClient));
     expect(
       recovered.ok ? "opened" : projectAnalysisError(recovered.error).code,
     ).toBe("opened");
-    expect(session.activeTarget()).toEqual(target.value);
+    expect(session.activeTarget()).toEqual(target);
     expect(session.analysisProfile()?.parameters.fixture).toBe("recovered");
   } finally {
     await session.close();
@@ -383,45 +319,24 @@ it("opens another target after a failed switch cannot restore the previous one",
 });
 
 it("keeps an imported snapshot when the first open fails and its cleanup fails", async () => {
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-  );
-  const identity = {
-    id: "restoration-test",
-    name: "Restoration test",
-    version: "1",
-  };
+  const { session, open, target } = await restorationSession();
   const profile = createAnalysisProfile(identity, { fixture: "imported" });
-  const cleanupFailure = new ProviderCleanupError(
-    identity.id,
-    ["first-client"],
-    { reason: "close failed" },
-  );
+  const cleanupFailure = closeFailure("first-client");
   let closes = 0;
-  const route: SessionProviderRoute = {
-    identity,
-    capabilities: new Map(),
-    profile,
-    binding: null,
-    selection: undefined,
-    createClient: () => ({
-      execute: async () =>
-        err(new AnalysisOutputError("health", "Open failed")),
-      close: async () => {
-        closes += 1;
-        if (closes === 1) return err(cleanupFailure);
-        releaseOwnedCleanup(cleanupFailure);
-        return ok(null);
-      },
-    }),
-  };
+  const route = routeTo("imported", () => ({
+    execute: async () => err(new AnalysisOutputError("health", "Open failed")),
+    close: async () => {
+      closes += 1;
+      if (closes === 1) return err(cleanupFailure);
+      releaseOwnedCleanup(cleanupFailure);
+      return ok(null);
+    },
+  }));
   try {
-    const target = await session.resolveTarget(process.execPath);
-    if (!target.ok) throw target.error;
     expect(
       session.importAnalysisSnapshot(
         analysisSnapshotSchema.parse({
-          target: snapshotTarget(target.value),
+          target: snapshotTarget(target),
           binding: snapshotBinding(profile),
           entries: [],
           workflow_entries: [],
@@ -429,20 +344,11 @@ it("keeps an imported snapshot when the first open fails and its cleanup fails",
         }),
       ).ok,
     ).toBe(true);
-    const failed = await session.openResolvedTarget({
-      target: target.value,
-      route,
-    });
+    const failed = await open(route);
     expect(failed.ok).toBe(false);
     if (failed.ok) return;
     expect(session.activeTarget()).toBeUndefined();
-    const other = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "other" }),
-      },
-    });
+    const other = await open(routeTo("other", route.createClient));
     expect(other.ok).toBe(false);
     if (other.ok) return;
     expect(other.error).toBeInstanceOf(AnalysisSnapshotMismatchError);
@@ -452,86 +358,32 @@ it("keeps an imported snapshot when the first open fails and its cleanup fails",
 });
 
 it("opens another profile after a failed switch whose cleanup later succeeds", async () => {
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-  );
-  const identity = {
-    id: "restoration-test",
-    name: "Restoration test",
-    version: "1",
-  };
-  const switchFailure = new AnalysisOutputError(
-    "health",
-    "Selected target could not start",
-  );
-  const cleanupFailure = new ProviderCleanupError(
-    identity.id,
-    ["incoming-client"],
-    { reason: "close failed" },
-  );
+  const { session, open } = await restorationSession();
+  const cleanupFailure = closeFailure("incoming-client");
   let incomingCloses = 0;
-  const route: SessionProviderRoute = {
-    identity,
-    capabilities: new Map(),
-    profile: createAnalysisProfile(identity, { fixture: "original" }),
-    binding: null,
-    selection: undefined,
-    createClient: () => ({
-      execute: async () => ok(createAnalysisExecution(null, identity)),
-      close: async () => ok(null),
-    }),
-  };
+  const route = routeTo("original", healthyClient);
   try {
-    const target = await session.resolveTarget(process.execPath);
-    if (!target.ok) throw target.error;
-    expect(
-      (await session.openResolvedTarget({ target: target.value, route })).ok,
-    ).toBe(true);
-    const failed = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "selected" }),
-        createClient: () => ({
-          execute: async () => err(switchFailure),
-          close: async () => {
-            incomingCloses += 1;
-            if (incomingCloses < 3) return err(cleanupFailure);
-            releaseOwnedCleanup(cleanupFailure);
-            return ok(null);
-          },
-        }),
-      },
-    });
+    expect((await open(route)).ok).toBe(true);
+    const failed = await open(
+      routeTo("selected", () => ({
+        execute: async () => err(switchFailure),
+        close: async () => {
+          incomingCloses += 1;
+          if (incomingCloses < 3) return err(cleanupFailure);
+          releaseOwnedCleanup(cleanupFailure);
+          return ok(null);
+        },
+      })),
+    );
     expect(failed.ok).toBe(false);
     if (failed.ok) return;
     expect(session.activeTarget()).toBeUndefined();
-    const blocked = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "recovered" }),
-        createClient: () => ({
-          execute: async () => ok(createAnalysisExecution(null, identity)),
-          close: async () => ok(null),
-        }),
-      },
-    });
+    const blocked = await open(routeTo("recovered", healthyClient));
     expect(blocked.ok).toBe(false);
     if (blocked.ok) return;
     expect(projectAnalysisError(blocked.error).code).toBe("cleanup_incomplete");
     expect(session.activeTarget()).toBeUndefined();
-    const recovered = await session.openResolvedTarget({
-      target: target.value,
-      route: {
-        ...route,
-        profile: createAnalysisProfile(identity, { fixture: "recovered" }),
-        createClient: () => ({
-          execute: async () => ok(createAnalysisExecution(null, identity)),
-          close: async () => ok(null),
-        }),
-      },
-    });
+    const recovered = await open(routeTo("recovered", healthyClient));
     expect(
       recovered.ok ? "opened" : projectAnalysisError(recovered.error).code,
     ).toBe("opened");
