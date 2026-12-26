@@ -486,11 +486,15 @@ and hardware runtime capture are outside their scope.
   not the later publication control. Keep the client call timeout above analysis,
   publication and cleanup headroom; keep the input/range/question unchanged.
   Resolve any reported incomplete cleanup before retrying. Raising wall time
-  does not raise fixed CPU, memory, report, diagnostic or input limits.
+  does not raise the CPU, memory, report, diagnostic or input limits.
 - Inherited **1 GiB per-process address-space** limit,
   120 CPU seconds and zero core-dump allowance through `prlimit`.
-- JSON reports: at most **8 MiB** and valid UTF-8; malformed encoding and
-  oversized reports fail without repairing or truncating producer data.
+- A Binwalk JSON report can use up to **8 MiB**. An Unblob extraction report
+  can use **8 MiB plus 2 KiB per entry allowed by `max_output_files`**. Both
+  reports must be valid UTF-8 and stay at least one byte below the inherited
+  file-size limit. If the report reaches both limits, raising just one still
+  leaves the report too large. REA rejects malformed or oversized reports
+  without repairing or truncating the data.
   Exit status 0 is not an empty result: a missing, empty, malformed or
   oversized report fails with `unreadable_output`, its `report_state`, the
   command, exit status and captured output. REA does not retry automatically.
@@ -504,7 +508,7 @@ and hardware runtime capture are outside their scope.
 
 Staging budgets are polled and rechecked after exit; short-lived overshoot is
 possible. The per-file process limit is one byte above the larger of the selected
-payload budget and the fixed report/diagnostic file allowances, so a small payload
+payload budget and the report/diagnostic file allowances, so a small payload
 selection still permits the mandatory report, and a staged file the kernel stops
 at the limit exceeds its budget instead of passing as complete. A tighter
 inherited host limit still applies and can remove that byte, so a staged file
@@ -673,6 +677,10 @@ leaves inventory coverage unknown. A limitation names the extra byte count and
 the offset where they start. REA does not examine those bytes, and the
 partitions stay listed.
 
+Nonzero bytes in the padding after the selected geometry structure, or in the
+4,096-byte reserved area at the start of a raw image, also leave coverage
+unknown. A limitation gives their count and first offset.
+
 The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records
 across inspected copies. The supported maxima are eight slots, 8 MiB, and
@@ -684,7 +692,7 @@ The limits bound metadata work. REA hashes the entire carrier before reader
 admission and makes another full pass to validate its identity before releasing
 partial Evidence. If that pass fails, REA withholds the Evidence and reports
 the record limit as a secondary diagnostic.
-Partition extraction, EROFS and ext4 decoding, companion-device contents, and
+Partition extraction, companion-device contents, and
 AVB verification are outside this inventory.
 
 ## Expand Android sparse images
@@ -695,6 +703,14 @@ one `image.raw` child offline. RAW chunks are copied, FILL chunks repeated and
 DONT_CARE chunks written as zeros; stored checksums are not verified. The
 expanded child is classified again, so a sparse-wrapped boot image continues
 to the Android boot image reader. See [Android sparse images](android-sparse-image.md).
+
+## Inspect ext4 and EROFS images
+
+`inspect-artifact` / `extract-artifact` list and extract the files in ext2,
+ext3 and ext4 images such as `system.img` and `vendor.img`, with owners,
+permissions and symbolic link targets. EROFS images are read the same way,
+including files compressed with LZ4, DEFLATE or Zstandard. Nothing is mounted. See
+[ext4 images](ext4-images.md) and [EROFS images](erofs-images.md).
 
 ## Inspect UBI images
 

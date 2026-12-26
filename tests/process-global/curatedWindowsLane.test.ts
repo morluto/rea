@@ -108,6 +108,17 @@ describe("curated Windows test lane", () => {
     ].filter((path) => path.endsWith(".test.ts") && !path.includes("*"));
     const run = new Set(await explicitPaths("windows"));
     expect(run).toContain("src/process/WindowsBatchCommand.test.ts");
+    expect([...run]).toEqual(
+      expect.arrayContaining([
+        "tests/boundary/providers/ghidra/ghidraClient.test.ts",
+        "tests/boundary/providers/startupCloseWaiters.test.ts",
+        "tests/boundary/filesystem/ghidraExecutableHeader.test.ts",
+        "tests/boundary/filesystem/ghidraInstallationProperties.test.ts",
+        "tests/boundary/providers/ghidra/ghidraLaunchOutcome.test.ts",
+        "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+        "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
+      ]),
+    );
     expect([...new Set(named)].filter((path) => !run.has(path)).sort()).toEqual(
       PORTABLE_PACKAGE_TESTS,
     );

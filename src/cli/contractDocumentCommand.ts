@@ -161,6 +161,7 @@ export const registerContractDocumentCommand = <
                         contract.name,
                         parsed.error.issues,
                         decoded.value,
+                        { schema: contract.inputSchema },
                       ),
                     );
               })());

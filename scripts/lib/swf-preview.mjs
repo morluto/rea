@@ -32,7 +32,7 @@ async function play(base64) {
     splashScreen: false,
     unmuteOverlay: "hidden",
     contextMenu: "off",
-    preferredRenderer: "canvas",
+    preferredRenderer: "webgl",
     maxExecutionDuration: 1,
     allowScriptAccess: false,
     allowFullscreen: false,

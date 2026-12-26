@@ -7,6 +7,7 @@ import {
 } from "./iso9660Dates.js";
 import { parseIso9660VolumeDescriptors } from "./iso9660VolumeDescriptors.js";
 import {
+  admitIso9660Extent,
   extentOf,
   ISO9660_DESCRIPTOR_OFFSET,
   iso9660DirectoryRecordAt,
@@ -14,7 +15,8 @@ import {
   parseIso9660DirectoryExtent,
   type Iso9660DirectoryStep,
 } from "./iso9660Structures.js";
-import { groupIso9660Members, iso9660PathSegment } from "./iso9660Members.js";
+import { imagePathSegment } from "../imagePathSegment.js";
+import { groupIso9660Members } from "./iso9660Members.js";
 
 const directoryLink = (block: number) => ({
   extentLocation: block,
@@ -81,6 +83,35 @@ it("accepts a volume partition descriptor and rejects reserved types", () => {
   }
 });
 
+it.each([
+  { joliet: false, label: "primary", index: 0 },
+  { joliet: true, label: "Joliet supplementary", index: 1 },
+])(
+  "reports the reserved bytes of the $label volume descriptor",
+  ({ joliet, label, index }) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const base = layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES;
+    const clean = descriptors(bytes);
+    if (!clean.ok) throw clean.error;
+    bytes.fill(0x55, base + 883, base + 1395);
+    expect(descriptors(bytes)).toEqual(clean);
+
+    bytes[base + 882] = 1;
+    bytes[base + 1395] = 2;
+    bytes[base + ISO9660_SECTOR_BYTES - 1] = 3;
+    const changed = descriptors(bytes);
+    if (!changed.ok) throw changed.error;
+    expect(changed.value).toEqual({
+      ...clean.value,
+      treeCoverage: "unknown",
+      limitations: [
+        `3 nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(base + 882)}, were not interpreted.`,
+        ...clean.value.limitations,
+      ],
+    });
+  },
+);
+
 it("accepts identical primary recordings and rejects a conflicting root", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const first = layout.primaryDescriptor;
@@ -146,6 +177,26 @@ it("rejects an unsupported El Torito boot record version", () => {
   });
 });
 
+it.each([0, 1])(
+  "rejects an El Torito catalog %i sectors past the volume boundary even with trailing data",
+  (past) => {
+    const { bytes, layout } = buildIso9660Image({ elTorito: true });
+    const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+    const offset = layout.primaryDescriptor + ISO9660_SECTOR_BYTES + 71;
+    bytes.writeUInt32LE(volumeBlocks + past, offset);
+    const image = Buffer.concat([
+      bytes,
+      Buffer.alloc(2 * ISO9660_SECTOR_BYTES),
+    ]);
+    expect(descriptors(image)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", offset, field: "boot_catalog_sector" },
+      },
+    });
+  },
+);
+
 it("validates repeated El Torito boot records", () => {
   const { bytes, layout } = buildIso9660Image({ elTorito: true, joliet: true });
   const first = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
@@ -170,6 +221,20 @@ it("validates repeated El Torito boot records", () => {
   expect(descriptors(bytes)).toMatchObject({
     ok: false,
     error: { failure: { offset: second + 71, field: "boot_catalog_sector" } },
+  });
+
+  const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+  bytes.writeUInt32LE(volumeBlocks, first + 71);
+  bytes.writeUInt32LE(volumeBlocks, second + 71);
+  expect(descriptors(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "malformed",
+        offset: first + 71,
+        field: "boot_catalog_sector",
+      },
+    },
   });
 });
 
@@ -689,7 +754,7 @@ it("renames unsafe identifiers deterministically and keeps names unique", () => 
   const used = new Set<string>();
   expect(
     ["a", "..", "a", "x/y", "", "nul\0", "a-2", "é"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "a", renamed: false },
@@ -707,7 +772,7 @@ it("keeps identifiers whose percent escapes are ordinary name characters", () =>
   const used = new Set<string>();
   expect(
     ["report%2F2024.txt", "v1%2e0.txt", "a%5Cb", "a\\b"].map((name, index) =>
-      iso9660PathSegment(name, index, used),
+      imagePathSegment(name, index, used),
     ),
   ).toEqual([
     { segment: "report%2F2024.txt", renamed: false },
@@ -826,6 +891,73 @@ it.each([0, 12, 2048, 2132])(
           field: "volume_descriptor",
           offset: seen < 2048 ? length : 34816,
           extent: { availableBytes: seen % 2048, requiredBytes: 2048 },
+        },
+      },
+    });
+  },
+);
+
+it.each([
+  {
+    name: "an extent starting past the image end",
+    extent: extentOf({
+      offset: 100,
+      extentLocation: 10,
+      extendedAttributeLength: 0,
+      dataLength: 512,
+      fileUnitSize: 0,
+      interleaveGapSize: 0,
+    }),
+    fileSize: 8 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 12 * ISO9660_SECTOR_BYTES,
+    offset: 102,
+    field: "extent_location",
+    requiredBytes: 10 * ISO9660_SECTOR_BYTES + 512,
+  },
+  {
+    name: "an extent ending past the image end",
+    extent: extentOf({
+      offset: 100,
+      extentLocation: 4,
+      extendedAttributeLength: 0,
+      dataLength: 3 * ISO9660_SECTOR_BYTES,
+      fileUnitSize: 0,
+      interleaveGapSize: 0,
+    }),
+    fileSize: 5 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 10 * ISO9660_SECTOR_BYTES,
+    offset: 110,
+    field: "data_length",
+    requiredBytes: 7 * ISO9660_SECTOR_BYTES,
+  },
+  {
+    name: "an interleaved extent whose gaps push the physical end past the image end",
+    extent: extentOf({
+      offset: 200,
+      extentLocation: 4,
+      extendedAttributeLength: 0,
+      dataLength: 2 * ISO9660_SECTOR_BYTES,
+      fileUnitSize: 1,
+      interleaveGapSize: 2,
+    }),
+    fileSize: 6 * ISO9660_SECTOR_BYTES,
+    volumeBytes: 10 * ISO9660_SECTOR_BYTES,
+    offset: 210,
+    field: "data_length",
+    requiredBytes: 8 * ISO9660_SECTOR_BYTES,
+  },
+])(
+  "reports exact byte bounds for $name",
+  ({ extent, fileSize, volumeBytes, offset, field, requiredBytes }) => {
+    expect(admitIso9660Extent(extent, fileSize, volumeBytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format: "iso9660",
+          offset,
+          field,
+          extent: { availableBytes: fileSize, requiredBytes },
         },
       },
     });

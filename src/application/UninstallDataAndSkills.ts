@@ -6,6 +6,7 @@ import { basename, dirname } from "node:path";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import {
   defaultKunaCacheDirectory,
+  ghidraBridgeBundleCacheDirectory,
   sameLexicalDirectory,
   withinLexicalDirectory,
 } from "../filesystem/cacheDirectory.js";
@@ -39,6 +40,9 @@ export const purgeSelectedData = async (
   if (platform === "darwin" || platform === "linux") {
     const defaultCache = defaultKunaCacheDirectory(environment, platform, home);
     directories.push(defaultCache);
+    directories.push(
+      ghidraBridgeBundleCacheDirectory(environment, platform, home),
+    );
     custom = environment.REA_KUNA_CACHE_DIR;
     if (
       custom !== undefined &&

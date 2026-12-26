@@ -1,3 +1,4 @@
+import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -61,7 +62,7 @@ describe("the CLI takes its environment as an input", () => {
     }).runSessionStatus();
     expect(result).toMatchObject({
       ok: false,
-      error: { error: expect.anything() },
+      error: expect.any(AnalysisError),
     });
   });
 });

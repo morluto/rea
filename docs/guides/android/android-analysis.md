@@ -513,7 +513,9 @@ then `partial` with an unknown that says so, and a binding with no candidate is
 
 Independent `declarations`, `libraries`, `candidates` and `bindings` collections
 have stable IDs and source ordinals. Candidates retain APK/library digests,
-ABI, function addresses and file offsets. Table candidates also retain section,
+ABI, function addresses and file offsets. `export_count` counts the exports that JNI or JNA
+declarations can use. If a table scan reaches a limit, the library keeps its
+exports and the tables found before it, with partial coverage. Table candidates also retain section,
 table and entry identity plus all three name/signature/function pointer slots
 and their relocation sources. JNI exports follow the
 [UTF-16 escaping and short-before-long rules](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#resolving-native-method-names);
@@ -530,6 +532,45 @@ A static `JNINativeMethod` entry names no class. Attribute it uniquely only
 when exactly one declaration in the complete recorded native inventory has
 that `(name, descriptor)` pair. Multiple classes remain ambiguous after a
 class filter; a partial inventory cannot establish unique attribution.
+
+### JNA and UniFFI bindings
+
+Some apps call native code through [JNA](https://github.com/java-native-access/jna)
+instead of JNI. UniFFI generates such bindings for Rust libraries. JNA uses the
+method name as the export name, so these libraries have no `Java_*` exports.
+
+The same operation reads calls to `Native.register`, `Native.load` and
+`Native.loadLibrary` in the DEX code. `jna_registrations` lists each call site,
+the classes it binds and the library names that can reach it. REA follows
+registers, branches, `NativeLibrary.getInstance` and static helper methods in
+the same DEX file. A value from any other place, such as a parameter or a system
+property, is named in `other_name_sources`.
+
+The operation includes two kinds of JNA method:
+
+- `native` methods of a class passed to `Native.register`. They get no JNI
+  lookup, because JNA registers them.
+- methods of an interface that directly extends `com.sun.jna.Library`. Their
+  declarations have `declared_as: "jna-interface"`.
+
+A binding row for a JNA method has a `jna` field with the mapping and the library
+names. On Android, JNA loads the name `example` from `libexample.so`.
+
+| `status`    | Meaning for a JNA method                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `matched`   | One export has the method name, in a library that the class names                                |
+| `ambiguous` | Several exports have the method name                                                             |
+| `unmatched` | The named libraries were read completely and none exports the name                               |
+| `unknown`   | The library name is not known, the library is not in the APK, or its exports were not fully read |
+
+Candidates with `class_attribution: "jna-symbol-only"` match the export name
+only, because no library name was found. A match does not prove that the library
+is loaded. Function mappers and an `OPTIONS` field on the class can select other
+export names and are not read. Use
+[`inspect_uniffi_library`](../native/uniffi-libraries.md) to recover the
+interface that a matched UniFFI library exports.
+
+### Read the binding rows
 
 Each selected declaration has a row per selected/observed ABI. `matched` means
 candidate presence was observed; `ambiguous` means multiple observed targets

@@ -13,6 +13,10 @@ import {
   hasNetTraceHeader,
   NETTRACE_IDENTITY_BYTES,
 } from "../domain/netTrace/netTraceFormat.js";
+import {
+  hasWindowsMinidumpSignature,
+  WINDOWS_MINIDUMP_HEADER_BYTES,
+} from "../domain/native/windowsMinidumpFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import {
   hasLabviewRsrcHeader,
@@ -62,6 +66,13 @@ const headers = {
     matches: hasNetTraceHeader,
     malformed: "NetTrace header magic does not match",
     required: `NetTrace header needs ${String(NETTRACE_IDENTITY_BYTES)} bytes`,
+  },
+  "windows-minidump": {
+    label: "Windows minidump",
+    bytes: WINDOWS_MINIDUMP_HEADER_BYTES,
+    matches: hasWindowsMinidumpSignature,
+    malformed: "Windows minidump signature does not match",
+    required: `Windows minidump header needs ${String(WINDOWS_MINIDUMP_HEADER_BYTES)} bytes`,
   },
   sqlite: {
     label: "SQLite database",

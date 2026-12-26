@@ -167,6 +167,13 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
+The same writer can report a negative `timings.wait`, or a negative
+`timings.blocked` other than `-1`, for an internal redirect, a cached response
+or a request without a response. It calculates both values from clock readings
+without a lower bound. REA retains finite negative values in reported Evidence
+and replaces them only in its validation copy for this declared producer. The
+record's `limitations` say that a negative time is not a measurement. The rules
+for other timings and other producers stay the same.
 Safari exports, declared as `WebKit Web Inspector` `605.1.15` or `1.0`, report
 `expires` as `""` for a response cookie without an expiry date:
 [the WebKit HAR writer](https://github.com/WebKit/WebKit/blob/35617c1d20f05dcbc0ebcbb326d29723edc30105/Source/WebInspectorUI/UserInterface/Controllers/HARBuilder.js)
@@ -191,6 +198,19 @@ A request can fail after the headers arrive. For example, a Playwright
 transfer as complete or counting the receive time as zero. With an empty
 failure string, the same timing fails validation at
 `/log/entries/0/timings/receive` for the first entry.
+
+Firefox DevTools exports leave out some values that HAR 1.2 requires. After a
+`304` response, `cache.afterRequest` has Firefox's own fields, such as
+`lastFetched` and `fetchCount`, instead of `lastAccess` and `hitCount`. Its
+`expires` can be a number of seconds written as text. A request that Firefox
+answered from its own cache can have an empty `timings` object with a `time` of
+0, a null `request.headersSize`, or no `response.headersSize` or
+`content.size`. REA accepts these omissions from Firefox 76 and later, where
+[the HAR writer](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_146_0_RELEASE/devtools/client/netmonitor/src/har/har-builder.js)
+began to write its own cache fields as text. The reported values stay as recorded, the
+changes apply only to the validation copy, and the record's `limitations` say
+which values can be unknown. Other missing or malformed fields remain validation
+failures.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -239,6 +259,8 @@ XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
 gRPC message bytes. Missing members remain null, distinct from empty bodies.
 A zero-byte `_c.txt` or `_s.txt` member, which Fiddler writes for a session
 without that message, is also null and adds a record limitation.
+Request URLs keep one character per stored byte. A URL sent with an unescaped
+`é` is reported with `Ã©`, one character for each of its two UTF-8 bytes.
 See Telerik's [SAZ format reference](https://www.telerik.com/fiddler/fiddler-everywhere/documentation/knowledge-base/fiddler-archives).
 
 ## Protobuf and gRPC bodies

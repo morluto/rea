@@ -109,6 +109,7 @@ it.each([undefined, "unrelated.Class"])(
                 examined_methods: 1,
               },
               unknowns: [],
+              jna_registrations: [],
               manifest_splits: {
                 status: "observed",
                 required_split_types: [],

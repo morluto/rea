@@ -72,6 +72,13 @@ const tableType = (property: JsonSchema | undefined): string => {
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
   schema.shape as Readonly<Record<string, z.ZodType>>;
 
+const tableDefault = (value: unknown): string =>
+  typeof value === "string" && value !== ""
+    ? value
+    : (JSON.stringify(value)
+        ?.replaceAll("|", "\\u007c")
+        .replaceAll("`", "\\u0060") ?? "");
+
 export const llmsIndexCommand = ({
   name,
   definition,
@@ -129,7 +136,7 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
       ([key, field]) => {
         const property = json.properties?.[key];
         const fallback =
-          property?.default === undefined ? "" : String(property.default);
+          property?.default === undefined ? "" : tableDefault(property.default);
         const text = field.description ?? "";
         const description =
           property?.deprecated === true ? `**Deprecated.** ${text}` : text;

@@ -90,6 +90,7 @@ user's Ghidra settings unchanged.
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
 | `npm run verify:ghidra:windows`            | Controlled Windows x64 with native x86-64 PE; `-- --x86` selects native x86 PE                                                                              | supported Ghidra and JDK, and the matching native artifact            |
+| `npm run verify:ghidra:delphi-strings`     | Any supported Ghidra host; source-owned synthetic Delphi PE (never executed); short, code page, UTF-16 and pointer-table literals through MCP               | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 
@@ -995,14 +996,21 @@ unknown tiers and requires every canonical scope to be explicitly `true` or
 The aggregate remains cancellable so superseded runs release their slots.
 After successful classification, `Portable tests` starts a runner only when
 the code scope is selected. Every code tier requires its merged report to pass.
-Branch protection
-should require this aggregate, `Static checks`, `Portable tests`, and
-`Conventional PR title`. Title validation runs separately on PR opening,
-reopening, commits, and edits; correcting a title refreshes only this lightweight
-check. It reads title text through an environment variable, executes no PR code,
-and has no token permissions. Its separate concurrency group cannot cancel
-test runs. Fast PR runs cancel superseded feedback for the same PR. Main push
-runs keep one active run and the latest pending run for that branch.
+Branch protection should require this aggregate, `Static checks`,
+`Portable tests`, and `Conventional PR title`.
+
+The title check runs when a PR opens, reopens, receives commits or is edited,
+and when someone submits or dismisses a review. Each event starts an independent
+run. A review event cannot cancel a pending title check or a test run. Editing
+the title alone does not restart the test suite.
+
+The workflow reads the title through an environment variable and runs no code
+from the PR. It has read-only pull request access. Fork PRs need approval of the
+current head commit from someone with write access or higher. The author’s
+own approval does not count. Pushing a new commit requires fresh approval.
+
+Fast PR runs cancel superseded feedback for the same PR. Main push runs keep
+one active run and the latest pending run for that branch.
 Scheduled/manual qualification has a separate concurrency group: active work
 finishes and only the latest pending run is retained. Release qualification uses
 its exact source SHA and cannot be cancelled by newer main pushes. Provider and
@@ -1085,14 +1093,12 @@ timing data is reused; live provider results are never cached. Turbo outputs are
 restored by task hash, with trusted default-branch runs as cache writers and PRs
 as restore-only consumers. The static job also restores its Turbo snapshot;
 each task revalidates its own input hash before reusing outputs or diagnostics.
-The Node pin and npm install settings are global hash inputs. Knip runs in the
-build job on every code change, with `--cache` and a GitHub cache of
-`node_modules/.cache/knip`. The saved key includes the commit SHA. Restore uses
-the configuration prefix, so the next trusted run can publish a refreshed
-snapshot. That cache is an AST cache keyed by file mtime and size, so a
-fresh checkout often misses it; Turbo still hashes the Knip task inputs. Knip
-includes its ignore rules and VitePress
-entry, so changes to those inputs cannot reuse an older successful check.
+The Node pin and npm install settings are global hash inputs. The build job
+checks unused files, exports and dependencies with Knip on every code change
+after preparing the build. Turbo hashes the Knip task inputs, including ignore
+rules and the VitePress entry. Knip checks file size and modification time
+before reusing analysis. Fresh checkouts reset modification times, so CI
+keeps this cache local to each job.
 Jobs that run Turbo export `TURBO_TEAM`. A called workflow sees the caller
 event, so `workflow_call` is not an event name inside CI. `TURBO_TOKEN` is set
 when release qualification passes `remote_cache_write`, or when the ref is the
@@ -1115,19 +1121,19 @@ Build package saves Linux x64 downloads, the package matrix saves macOS
 downloads, and the curated lane saves Windows downloads. Other jobs restore
 without saving.
 Pull requests restore only. Static snapshots are saved only after the static
-job's validation succeeds. Cache deletion is a
-separate workflow, because reusable qualification calls this workflow and
-cannot raise its read-only token. After a push, schedule, or manual CI run on
-the default branch finishes, including when a later lane fails, times out, or
-is cancelled, that workflow runs on `ubuntu-latest` and deletes older ARM64
-`rea-static-v1` snapshots, x64 `rea-static-deep-v1` and
-`rea-portable-build-v2` snapshots, and Linux `knip-meta-v2` entries. It keeps
-the two newest snapshots for each Git ref and cache version. If both have the
-same key, the newest snapshot with a different key also stays as a fallback,
-when one exists. Static and Knip families also keep the triggering run's
-explicit key. Portable build snapshots follow only the snapshot and fallback
-rules. A fast run that saves no deep or Knip snapshot still leaves those
-snapshots and fallbacks in place. It deletes an npm download record only when another record has the same key, cache
+job's validation succeeds. A separate workflow manages cache retention
+because reusable qualification runs with a read-only token. It runs on
+`ubuntu-latest` after default-branch CI succeeds, fails or times out for a
+push, scheduled run or manual dispatch. It skips cancelled runs.
+It prunes older ARM64 `rea-static-v1` and `rea-static-deep-v1` snapshots,
+Linux `rea-portable-build-v2` snapshots and Windows x64 `rea-windows-build-v1`
+snapshots. It keeps the two newest snapshots for each
+Git ref and cache version. If both have the same key, the newest snapshot
+with a different key also stays as a fallback, when one exists. Static
+families also keep the triggering run's explicit key. Portable and Windows build snapshots
+follow only the snapshot and fallback rules. A fast run that saves no deep
+snapshot still leaves those snapshots and fallbacks in place.
+It deletes an npm download record only when another record has the same key, cache
 version, and git ref, and it keeps the most recently accessed copy. A different
 version or ref is a different restore target and stays. One cache id is one
 record: a repeated id keeps the later access time when its key, version, ref,

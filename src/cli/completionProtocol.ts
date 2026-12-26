@@ -9,6 +9,8 @@ import {
 
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
+export const ZSH_FILE_FALLBACK_MARKER = ":rea-file-fallback";
+
 export interface CompletionCommand {
   readonly description?: string | undefined;
   readonly options?: z.ZodObject | undefined;
@@ -128,10 +130,13 @@ _incur_complete_${id}() {
     local completions=("\${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
+        export _COMPLETE_ZSH_FILE_FALLBACK=1
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
-    if [[ -n $completions ]]; then
-        _describe 'values' completions -S ''
+    if [[ \${completions[1]-} == '${ZSH_FILE_FALLBACK_MARKER}' ]]; then
+        _files
+    elif [[ -n $completions ]]; then
+        _describe 'values' completions
     elif [[ \${words[CURRENT]} != -* ]]; then
         _files
     fi
@@ -158,7 +163,13 @@ const nushellCompletionScript = (name: string): string => {
   return `# External completer for ${name}
 # Add to $env.config.completions.external.completer or use in a dispatch completer.
 let _incur_complete_${id} = {|spans|
-    COMPLETE=nushell ${name} -- ...$spans | from json
+    let candidates = (COMPLETE=nushell ${name} -- ...$spans | from json)
+    let token = ($spans | last)
+    if ($candidates | is-empty) and (not ($token | str starts-with '-')) {
+        null
+    } else {
+        $candidates
+    }
 }`;
 };
 

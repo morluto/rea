@@ -4,30 +4,42 @@ export interface UnaccountedBytes {
   readonly firstOffset: number | null;
 }
 
+interface Extent {
+  readonly offset: number;
+  readonly size: number;
+}
+
+export function* unaccountedRanges(
+  start: number,
+  end: number,
+  extents: readonly Extent[],
+): Generator<{ readonly offset: number; readonly length: number }> {
+  const ordered = extents
+    .filter(
+      ({ offset, size }) => size > 0 && offset < end && offset + size > start,
+    )
+    .sort((left, right) => left.offset - right.offset);
+  let reach = start;
+  for (const { offset, size } of ordered) {
+    if (offset > reach) yield { offset: reach, length: offset - reach };
+    reach = Math.max(reach, offset + size);
+    if (reach >= end) return;
+  }
+  if (reach < end) yield { offset: reach, length: end - reach };
+}
+
 export const unaccountedBytes = (
   start: number,
   end: number,
-  extents: readonly { readonly offset: number; readonly size: number }[],
+  extents: readonly Extent[],
 ): UnaccountedBytes => {
-  const ordered = extents
-    .filter((extent) => extent.size > 0)
-    .map((extent) => [extent.offset, extent.offset + extent.size] as const)
-    .sort((left, right) => left[0] - right[0]);
-  let reach = start;
   let bytes = 0;
   let ranges = 0;
   let firstOffset: number | null = null;
-  const gapUntil = (limit: number): void => {
-    const bounded = Math.min(limit, end);
-    if (bounded <= reach) return;
-    bytes += bounded - reach;
-    ranges += 1;
-    firstOffset ??= reach;
-  };
-  for (const [offset, extentEnd] of ordered) {
-    gapUntil(offset);
-    reach = Math.max(reach, extentEnd);
+  for (const { offset, length } of unaccountedRanges(start, end, extents)) {
+    bytes += length;
+    ranges++;
+    firstOffset ??= offset;
   }
-  gapUntil(end);
   return { bytes, ranges, firstOffset };
 };

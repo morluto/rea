@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../domain/nonzeroByteCounts.js";
 import {
   artifactFileByteSource,
   readArtifactFileBytes,
@@ -15,7 +16,6 @@ import {
   godotPckHeaderEnd,
   observeGodotPckHeader,
 } from "../domain/godotPckFormat.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import {
@@ -41,7 +41,7 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const PACK_DIR_ENCRYPTED = 1;
@@ -124,7 +124,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
       entries.push(metadata);
     }
     const directoryEnd = cursor.offset;
-    let declaredPlaintextBytes = 0n;
+    const expansion = new StoredArtifactExpansion();
     for (const entry of entries) {
       if (
         entry.declaredSize > 0 &&
@@ -134,14 +134,9 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         throw formatFailure(
           `member overlaps the directory: ${entry.sourcePath}`,
         );
-      if (!entry.encrypted)
-        declaredPlaintextBytes += BigInt(entry.declaredSize);
+      if (!entry.encrypted) expansion.add(entry.declaredSize);
     }
-    admitArtifactExpansion(
-      declaredPlaintextBytes,
-      this.expandedBytes ??
-        artifactExpansionBudgetBytes(header.pack_end - header.pack_start),
-    );
+    expansion.admit(header.pack_end - header.pack_start, this.expandedBytes);
     const coverageLimitations = [
       ...headerLimitations,
       ...(removalRecords === 0
@@ -398,13 +393,16 @@ const readGodotPckHeader = async (
   };
   const headerEnd = godotPckHeaderEnd(0, version);
   const reservedStart = headerEnd - GODOT_PCK_RESERVED_BYTES;
-  const reserved = prefix.subarray(reservedStart, headerEnd);
-  const first = reserved.findIndex((byte) => byte !== 0);
+  const reserved = new NonzeroByteCounts();
+  reserved.observe(
+    prefix.subarray(reservedStart, headerEnd),
+    start + reservedStart,
+  );
   const limitations =
-    first === -1
+    reserved.firstNonzero === undefined
       ? []
       : [
-          `${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(start + reservedStart + first)}, were not interpreted or exposed as entries.`,
+          `${String(reserved.nonzeroBytes)} nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(reserved.firstNonzero)}, were not interpreted or exposed as entries.`,
         ];
   return { metadata, limitations };
 };

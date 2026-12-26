@@ -16,6 +16,7 @@ import {
   createCacheProvider,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { observed } from "../../fixtures/analysisExecution.js";
@@ -99,6 +100,42 @@ it.each(
       denied = false;
       await resources.close();
       close.mockRestore();
+    }
+  },
+);
+
+it.each([1, 2])(
+  "keeps the caller's function map when close %i needs a retry",
+  async (failing) => {
+    const directory = await createTestTempDirectory("rea-target-map-close-");
+    const path = join(directory, "program");
+    const map = join(directory, "map.txt");
+    await writeFile(path, elfNoteFixture({ bits: 64, type: 2 }));
+    await writeFile(map, "0x1000-0x1080=merged\n");
+    const resources = new ArtifactResourceScope();
+    const nativeClose = OwnedFileHandle.prototype.close;
+    let closes = 0;
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        closes += 1;
+        if (closes === failing) throw new Error("controlled close denial");
+        await nativeClose.call(this);
+      });
+    try {
+      const result = await parseBinaryTarget(path, {
+        resources,
+        functionBounds: { path: map, only: true },
+      });
+      if (!result.ok) throw result.error;
+      expect(result.value.functionBounds).toMatchObject({
+        path: map,
+        only: true,
+      });
+      expect(closes).toBe(3);
+    } finally {
+      close.mockRestore();
+      await resources.close();
     }
   },
 );

@@ -1,5 +1,5 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { executeManagedMemberComparison } from "../application/managed/ManagedMemberComparisonService.js";
 import { executeManagedNativeBoundaries } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionEvidence } from "../application/managed/ManagedReconstructionService.js";
@@ -207,6 +207,6 @@ const registerManagedWorkflowCommands = (
           input,
           { operation, signal, frame, cliOptions },
           (lookup) => Promise.resolve(workflow(input, lookup, signal)),
-        ).then(cliOutcomeFromProjection),
+        ).then(cliOutcomeFromResult),
     );
 };

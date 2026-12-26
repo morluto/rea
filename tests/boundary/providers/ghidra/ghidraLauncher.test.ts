@@ -11,10 +11,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { EventEmitter } from "node:events";
-import { join, posix, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { GhidraBridgeBundleCache } from "../../../../src/ghidra/GhidraBridgeBundleCache.js";
 import { fingerprintGhidraProject } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
 import { z } from "zod";
 
@@ -186,6 +187,31 @@ const importFiles = {
   ghidraLogPath: "/tmp/ghidra.log",
   scriptLogPath: "/tmp/script.log",
 };
+it.skipIf(process.platform === "win32")(
+  "offers the bridge bundle cache the settings directory Ghidra will read",
+  async () => {
+    const bridgeBundles = new GhidraBridgeBundleCache({});
+    const restore = vi
+      .spyOn(bridgeBundles, "restore")
+      .mockResolvedValue(undefined);
+    const { parent, runtimePath, spawnProcess } = await launchUntilSpawn({
+      bridgeBundles,
+    });
+    expect(restore.mock.calls.map(([input]) => input)).toEqual([
+      {
+        installRoot: join(dirname(fixturePath), ".."),
+        javaHome: "/opt/fixture-jdk",
+        bridgeDirectory: parent,
+        configRoot: join(runtimePath, "config"),
+        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+      },
+    ]);
+    expect(restore.mock.invocationCallOrder[0]).toBeLessThan(
+      spawnProcess.mock.invocationCallOrder[0]!,
+    );
+  },
+);
+
 describe("Ghidra COM loader", () => {
   it("loads explicit COM at its PSP-relative entry before auto-analysis", () => {
     const arguments_ = ghidraHeadlessArguments({

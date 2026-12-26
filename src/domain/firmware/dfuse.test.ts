@@ -217,6 +217,42 @@ it("accepts boundary declarations beside the malformed ones", () => {
   );
 });
 
+it("marks nonzero bytes inside an unnamed target name field as incomplete with their file offset", () => {
+  const bytes = Buffer.from(
+    dfuseFile({
+      targets: [
+        {
+          alternateSetting: 0,
+          elements: [{ address: 0x0800_0000, data: [0x11, 0x22] }],
+        },
+      ],
+    }),
+  );
+  const clean = image(bytes);
+  expect(clean.complete).toBe(true);
+  expect(clean.limitations).toEqual([]);
+  expect(clean.elements.map(({ targetName }) => targetName)).toEqual([null]);
+
+  const dirtyAtStart = Buffer.from(bytes);
+  dirtyAtStart[22] = 0x41;
+  const decodedStart = image(dirtyAtStart);
+  expect(decodedStart.complete).toBe(false);
+  expect(decodedStart.elements.map(({ targetName }) => targetName)).toEqual([
+    null,
+  ]);
+  expect(decodedStart.limitations).toEqual([
+    "Nonzero data in an unnamed DfuSe target name field starts at file offset 22.",
+  ]);
+
+  const dirtyMidField = Buffer.from(bytes);
+  dirtyMidField[27] = 0x42;
+  const decodedMid = image(dirtyMidField);
+  expect(decodedMid.complete).toBe(false);
+  expect(decodedMid.limitations).toEqual([
+    "Nonzero data in an unnamed DfuSe target name field starts at file offset 27.",
+  ]);
+});
+
 it("recognizes a file only by the DfuSe prefix together with the DFU suffix", () => {
   const bytes = dfuseFile(DFUSE_PACK_EQUIVALENT);
   expect(recognized(bytes)).toBe(true);

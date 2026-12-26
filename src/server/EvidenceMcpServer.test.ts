@@ -1,4 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   Client,
   InMemoryTransport,
@@ -20,7 +22,10 @@ import { InvestigationRecords } from "../application/investigation/Investigation
 import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
-import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
+import {
+  currentMcpRequestSignal,
+  ErrorEvidenceTransport,
+} from "./ErrorEvidenceTransport.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { TargetContentTransport } from "./environment/targetContentTransport.js";
 import { TARGET_CONTENT_RESULT_META } from "./toolResultEncoding.js";
@@ -28,6 +33,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import { ok } from "../domain/result.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import {
+  phaseArrival,
   phaseGate,
   type PhaseGate,
 } from "../../tests/support/lifecycleHarness.js";
@@ -220,20 +226,22 @@ describe("Modern protocol error delivery", () => {
     const records = new InvestigationRecords();
     const delivery = createToolResultDelivery(16384);
     const info = { name: "wire-error-recovery", version: "1" };
-    const handler = createMcpHandler(() => {
-      const server = new EvidenceMcpServer(
-        info,
-        { capabilities: {} },
-        (evidence) => records.recordEvidence(evidence),
-        delivery,
-      );
-      server.registerTool(
-        "procedure_pseudo_code",
-        { inputSchema: z.strictObject({ selected: z.string() }) },
-        async () => ({ content: [{ type: "text", text: "valid call" }] }),
-      );
-      return server;
-    });
+    const handler = closedAfterTest(
+      createMcpHandler(() => {
+        const server = new EvidenceMcpServer(
+          info,
+          { capabilities: {} },
+          (evidence) => records.recordEvidence(evidence),
+          delivery,
+        );
+        server.registerTool(
+          "procedure_pseudo_code",
+          { inputSchema: z.strictObject({ selected: z.string() }) },
+          async () => ({ content: [{ type: "text", text: "valid call" }] }),
+        );
+        return server;
+      }),
+    );
     const responses: unknown[] = [];
     const transport = new StreamableHTTPClientTransport(
       new URL("http://rea-test.invalid/mcp"),
@@ -248,79 +256,76 @@ describe("Modern protocol error delivery", () => {
         },
       },
     );
-    const client = new Client(info, {
-      versionNegotiation: {
-        mode: { pin: "2026-07-28" },
+    const client = closedAfterTest(
+      new Client(info, {
+        versionNegotiation: {
+          mode: { pin: "2026-07-28" },
+        },
+      }),
+    );
+    await client.connect(transport);
+    const invalidField = `unexpected_${"x".repeat(5000)}_tail`;
+    const fitting = await client.callTool({
+      name: "procedure_pseudo_code",
+      arguments: { [invalidField]: true },
+    });
+    expect(fitting.isError).toBe(true);
+    expect(JSON.parse(firstText(fitting) ?? "null")).toMatchObject({
+      error: {
+        code: "invalid_request",
+        recovery: {
+          kind: "inspect_input_contract",
+          operation: "procedure_pseudo_code",
+        },
+        details: {
+          issues: [{ message: expect.stringContaining(invalidField) }],
+        },
       },
     });
-    try {
-      await client.connect(transport);
-      const invalidField = `unexpected_${"x".repeat(5000)}_tail`;
-      const fitting = await client.callTool({
-        name: "procedure_pseudo_code",
-        arguments: { [invalidField]: true },
-      });
-      expect(fitting.isError).toBe(true);
-      expect(JSON.parse(firstText(fitting) ?? "null")).toMatchObject({
-        error: {
-          code: "invalid_request",
-          recovery: {
-            kind: "inspect_input_contract",
-            operation: "procedure_pseudo_code",
-          },
-          details: {
-            issues: [{ message: expect.stringContaining(invalidField) }],
+
+    const recovered = await client.callTool({
+      name: "procedure_pseudo_code",
+      arguments: { selected: "value", ["x".repeat(20000)]: true },
+    });
+    expect(recovered.isError).toBe(true);
+    expect(recovered.structuredContent).toBeUndefined();
+    expect(JSON.parse(firstText(recovered) ?? "null")).toMatchObject({
+      error: {
+        code: "resource_constraint",
+        details: {
+          reported_limits: {
+            evidence_reference: { kind: "retained-evidence" },
           },
         },
-      });
+      },
+    });
+    expect(records.exportEvidenceBundle().records).toHaveLength(1);
 
-      const recovered = await client.callTool({
-        name: "procedure_pseudo_code",
-        arguments: { selected: "value", ["x".repeat(20000)]: true },
+    const valid = await client.callTool({
+      name: "procedure_pseudo_code",
+      arguments: { selected: "value" },
+    });
+    expect(firstText(valid)).toBe("valid call");
+    const toolResponse = z.object({
+      result: z.object({ content: z.array(z.unknown()) }).passthrough(),
+    });
+    const toolResults = responses.flatMap((response) => {
+      const parsed = toolResponse.safeParse(response);
+      return parsed.success ? [parsed.data.result] : [];
+    });
+    expect(toolResults).toHaveLength(3);
+    for (const result of toolResults) {
+      expect(result.resultType).toBe("complete");
+      expect(result._meta).toMatchObject({
+        "io.modelcontextprotocol/serverInfo": info,
       });
-      expect(recovered.isError).toBe(true);
-      expect(recovered.structuredContent).toBeUndefined();
-      expect(JSON.parse(firstText(recovered) ?? "null")).toMatchObject({
-        error: {
-          code: "resource_constraint",
-          details: {
-            reported_limits: {
-              evidence_reference: { kind: "retained-evidence" },
-            },
-          },
-        },
-      });
-      expect(records.exportEvidenceBundle().records).toHaveLength(1);
-
-      const valid = await client.callTool({
-        name: "procedure_pseudo_code",
-        arguments: { selected: "value" },
-      });
-      expect(firstText(valid)).toBe("valid call");
-      const toolResponse = z.object({
-        result: z.object({ content: z.array(z.unknown()) }).passthrough(),
-      });
-      const toolResults = responses.flatMap((response) => {
-        const parsed = toolResponse.safeParse(response);
-        return parsed.success ? [parsed.data.result] : [];
-      });
-      expect(toolResults).toHaveLength(3);
-      for (const result of toolResults) {
-        expect(result.resultType).toBe("complete");
-        expect(result._meta).toMatchObject({
-          "io.modelcontextprotocol/serverInfo": info,
-        });
-      }
-      expect(Buffer.byteLength(JSON.stringify(toolResults[1]))).toBeLessThan(
-        16384,
-      );
-      expect(toolResults[1]?._meta).toMatchObject({
-        provenance: { untrusted_content: true, source: "analysis_target" },
-      });
-    } finally {
-      await client.close();
-      await handler.close();
     }
+    expect(Buffer.byteLength(JSON.stringify(toolResults[1]))).toBeLessThan(
+      16384,
+    );
+    expect(toolResults[1]?._meta).toMatchObject({
+      provenance: { untrusted_content: true, source: "analysis_target" },
+    });
   });
 });
 
@@ -671,8 +676,10 @@ describe("unknown MCP tool remediation", () => {
     );
     expect(decompileMessage).not.toContain("discover_tools");
 
-    const hyphenMessage = await callUnknownMessage(client, "open-binary");
-    expect(hyphenMessage).toContain("open_binary");
+    const hyphenMessage = await callUnknownMessage(client, "inspect-signature");
+    expect(hyphenMessage).toContain(
+      "Closest advertised tool: inspect_signature.",
+    );
 
     const fallbackMessage = await callUnknownMessage(
       client,
@@ -707,6 +714,10 @@ describe("unknown MCP tool remediation", () => {
     const server = registerRealCatalogServer();
     server.enableProgressiveCatalog();
     const { client } = await connectStdio(server);
+
+    const hiddenAlias = await callUnknownMessage(client, "inspect-signature");
+    expect(hiddenAlias).not.toContain("inspect_signature");
+    expect(hiddenAlias).toContain("discover_tools");
 
     const coldMessage = await callUnknownMessage(client, "decompile");
     expect(coldMessage).toContain(
@@ -747,11 +758,11 @@ describe("unknown MCP tool remediation", () => {
       "Call tools/list, select an advertised tool, and retry",
     );
     const inScopeMessage = await callUnknownMessage(client, "open-binary");
-    expect(inScopeMessage).toContain("Closest advertised tools: open_binary");
+    expect(inScopeMessage).toContain("Closest advertised tool: open_binary.");
     expect(inScopeMessage).not.toContain("decompile_all");
     await expect(
       client.callTool({ name: "decompile_all", arguments: {} }),
-    ).rejects.toThrow(/disabled.*Ask.*--tool-pack/u);
+    ).rejects.toThrow(/disabled.*Ask.*--tool-families session,enhanced\./u);
   });
 });
 
@@ -1034,6 +1045,79 @@ describe("duplicate in-flight request IDs", () => {
         }),
       ]);
     expect(invocations).toBe(1);
+  });
+
+  it("drops a completion reply cancelled during recovery before the raw write", async () => {
+    const server = evidenceServer({ records: new InvestigationRecords() });
+    const completions: { signal: AbortSignal; abortedAtEntry: boolean }[] = [];
+    server.registerCanonicalPrompt(
+      "held",
+      {
+        argsSchema: z.object({
+          topic: completable(z.string(), async (value) => {
+            const signal = currentMcpRequestSignal();
+            if (signal === undefined)
+              throw new Error("missing completion signal");
+            completions.push({ signal, abortedAtEntry: signal.aborted });
+            return [value];
+          }),
+        }),
+      },
+      async () => ({
+        messages: [
+          {
+            role: "user",
+            content: { type: "text", text: "unused" },
+          },
+        ],
+      }),
+    );
+    const { received, complete, cancel, lifetime } = await connectRaw(server);
+    const offered = phaseArrival<{
+      publication: Promise<void>;
+      cancellation: Promise<void>;
+    }>();
+    const send = ErrorEvidenceTransport.prototype.send;
+    const wrapper = vi
+      .spyOn(ErrorEvidenceTransport.prototype, "send")
+      .mockImplementationOnce(function (
+        this: ErrorEvidenceTransport,
+        message,
+        options,
+      ) {
+        const publication = send.call(this, message, options);
+        if (isJSONRPCResultResponse(message) && message.id === 7)
+          offered.arrive({ publication, cancellation: cancel(7, "stop") });
+        return publication;
+      });
+    onTestFinished(() => {
+      wrapper.mockRestore();
+    });
+
+    await complete(7, "first");
+    const { publication, cancellation } = await offered.reached(
+      lifetime,
+      "completion reply recovery",
+    );
+    await Promise.all([publication, cancellation]);
+    expect(completions).toHaveLength(1);
+    expect(completions[0]?.signal.aborted).toBe(true);
+    expect(completions[0]?.signal.reason).toMatchObject({
+      kind: "request-cancelled",
+      clientReason: "stop",
+    });
+    expect(responseFor(received, 7, "result")).toBeUndefined();
+
+    await complete(7, "retry");
+    await expect
+      .poll(() => responseFor(received, 7, "result"))
+      .toMatchObject({
+        id: 7,
+        result: { completion: { values: ["retry"] } },
+      });
+    expect(completions).toHaveLength(2);
+    expect(completions[1]?.abortedAtEntry).toBe(false);
+    expect(completions[1]?.signal).not.toBe(completions[0]?.signal);
   });
 
   it("keeps a completion id reserved until the in-flight reply settles", async () => {

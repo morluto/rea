@@ -351,6 +351,21 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside every resource value encoding and were not exposed as entries.`,
       );
+    const unlistedNames =
+      malformedNames === 0
+        ? unaccountedBytes(
+            header.nameSectionOffset,
+            header.dataSectionOffset,
+            located.map(({ index, recordBytes }) => ({
+              offset: header.nameSectionOffset + header.namePositions[index]!,
+              size: recordBytes,
+            })),
+          )
+        : null;
+    if (unlistedNames !== null && unlistedNames.bytes > 0)
+      limitations.push(
+        `${String(unlistedNames.bytes)} byte(s) in ${String(unlistedNames.ranges)} range(s) of the name section, the first at offset ${String(unlistedNames.firstOffset)}, belong to no name the hash table lists; resources they name may be missing from the entries.`,
+      );
     if (terminalFailure !== undefined)
       limitations.push(terminalFailure.message);
 
@@ -361,7 +376,8 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
         status:
           terminalFailure === undefined &&
           invalidRows.length === 0 &&
-          (unaccounted?.bytes ?? 0) === 0
+          (unaccounted?.bytes ?? 0) === 0 &&
+          (unlistedNames?.bytes ?? 0) === 0
             ? "complete"
             : "unknown",
         limitations,

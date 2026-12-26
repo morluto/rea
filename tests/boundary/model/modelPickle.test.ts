@@ -9,6 +9,12 @@ import {
   pickleSchema,
 } from "../../../src/domain/model/modelArtifact.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
+import * as expansion from "../../../src/domain/artifactExpansionBudget.js";
+import * as modelFormat from "../../../src/model/ModelFormat.js";
+import {
+  zstandardWindowFrameFixture,
+  zstandardZipFixture,
+} from "../../fixtures/zipZstandard.js";
 import { PickleWalker, PickleWork } from "../../../src/model/PickleWalker.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
@@ -726,6 +732,41 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
     dataStart + 8,
     dataStart + 8 + 24 + 8 + 2,
   ]);
+});
+
+it.each([
+  ["without tensors", [], "empty legacy storage key list"],
+  ["with tensors", SAMPLE_TENSORS, "last legacy storage"],
+] as const)(
+  "reports a second torch.save appended to a legacy file %s",
+  async (_name, tensors, owner) => {
+    const { bytes: first } = legacyCheckpointFixture({ tensors });
+    const { bytes: second } = legacyCheckpointFixture();
+    const alone = await inspected(first);
+    expect(alone.tensors).toHaveLength(tensors.length);
+    expect(alone.limitations.join()).not.toContain("follow the");
+
+    const report = await inspected(Buffer.concat([first, second]));
+    expect(report.tensors).toEqual(alone.tensors);
+    expect(report.limitations).toEqual([
+      ...alone.limitations,
+      `${String(second.length)} byte(s) follow the ${owner} and were not interpreted.`,
+    ]);
+  },
+);
+
+it("does not count bytes after legacy storages it cannot locate", async () => {
+  const { bytes } = legacyCheckpointFixture();
+  const storage = Buffer.from("FloatStorage");
+  const storageOffset = bytes.indexOf(storage);
+  expect(storageOffset).toBeGreaterThanOrEqual(0);
+  bytes.write("OtherStorage", storageOffset);
+
+  const { limitations } = await inspected(bytes);
+  expect(limitations).toContain(
+    "Legacy storage 0 has unknown element size; file offsets of it and 1 later storage(s) are unknown.",
+  );
+  expect(limitations.join()).not.toContain("follow the");
 });
 
 it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
@@ -1659,6 +1700,88 @@ it("retains completed pickle facts when full-file hashing is cancelled", async (
   });
 });
 
+it.each([false, true])(
+  "keeps the declared PyTorch ZIP expansion measurement (remaining entries: %s)",
+  async (more) => {
+    const size = vi
+      .spyOn(expansion, "artifactExpansionBudgetBytes")
+      .mockReturnValue(4);
+    onTestFinished(() => {
+      size.mockRestore();
+    });
+    const files: [string, Buffer][] = [
+      ["archive/data.pkl", Buffer.alloc(2)],
+      ["archive/version", Buffer.alloc(3)],
+    ];
+    if (more) files.push(["archive/extra", Buffer.alloc(2)]);
+    const error = await refusal(storedZip(files));
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance_kind: "parser",
+          limit: 4,
+          unit: "bytes",
+        },
+      },
+    });
+    expect(error.details?.reported_limits).toEqual({
+      max_expanded_bytes: 4,
+      ...(more
+        ? { expanded_bytes_lower_bound: 5 }
+        : { required_expanded_bytes: 5 }),
+    });
+    expect(error.message).not.toContain("artifact_limits");
+    expect(error.message.includes("at least")).toBe(more);
+    expect(error.details).not.toHaveProperty("limit");
+  },
+);
+
+it("keeps the PyTorch ZIP metadata read ceiling separate from expansion", async () => {
+  const limit = vi
+    .spyOn(modelFormat, "MODEL_REPORT_BYTES", "get")
+    .mockReturnValue(4);
+  onTestFinished(() => {
+    limit.mockRestore();
+  });
+  const error = await refusal(pytorchZipFixture());
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: { max_metadata_read_bytes: 4 },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The PyTorch ZIP metadata read allowance",
+        unit: "bytes",
+        limit: 4,
+      },
+    },
+  });
+  expect(error.details).not.toHaveProperty("limit");
+});
+
+it("keeps the ZIP decoder window refusal for PyTorch records", async () => {
+  const { content, compressed } = zstandardWindowFrameFixture(0x90);
+  const error = await refusal(
+    zstandardZipFixture(content, { compressed, name: "archive/data.pkl" }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The ZIP Zstandard decoder window allowance",
+        limit: 2 ** 27,
+      },
+    },
+  });
+});
+
 it("applies the session ZIP member count to PyTorch archives", async () => {
   vi.stubEnv("REA_ARTIFACT_MEMBER_COUNT", "2");
   onTestFinished(() => {
@@ -1998,4 +2121,89 @@ it("scans a long backslash run in UNICODE text once", async () => {
     pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),
   );
   expect(report.format).toBe("pickle");
+});
+
+it.each([
+  ["BININT", Buffer.of(0x4a, 1, 2), 5],
+  ["BINUNICODE length", Buffer.of(0x58, 5, 0), 5],
+  ["BINUNICODE payload", Buffer.of(0x58, 5, 0, 0, 0, 97, 98), 10],
+  ["FRAME payload", Buffer.of(0x95, 4, 0, 0, 0, 0, 0, 0, 0, 0x4e), 13],
+] as const)(
+  "measures a short %s from the opcode start",
+  async (_, operand, required) => {
+    const error = await refusal(pickle(op.proto(4), operand));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        offset: 2,
+        available_bytes: operand.length,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it.each([
+  [0, 0, 8, "storage_count"],
+  [0, 7, 8, "storage_count"],
+  [0, 8, 32, "storage_record"],
+  [0, 31, 32, "storage_record"],
+  [32, 7, 8, "storage_count"],
+] as const)(
+  "bounds a legacy storage at relative offset %i with %i bytes available",
+  async (relative, available, required, field) => {
+    const { bytes, dataStart } = legacyCheckpointFixture();
+    const offset = dataStart + relative;
+    const error = await refusal(bytes.subarray(0, offset + available));
+    expect(error).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "model",
+        offset,
+        field,
+        available_bytes: available,
+        required_bytes: required,
+      },
+    });
+  },
+);
+
+it("omits unsafe legacy record byte counts while retaining the storage offset", async () => {
+  const elements = BigInt(Number.MAX_SAFE_INTEGER) - 6n;
+  const dataPickle = pickle(
+    op.proto(2),
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "ByteStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.long1(elements),
+    op.none,
+    op.tuple,
+    op.binpersid,
+    op.stop,
+  );
+  const { bytes, dataStart } = legacyCheckpointFixture({
+    dataPickle,
+    tensors: [
+      {
+        name: "weight",
+        storage: "0",
+        storageType: "ByteStorage",
+        elements: 0,
+        shape: [0],
+        stride: [1],
+      },
+    ],
+  });
+  bytes.writeBigUInt64LE(elements, dataStart);
+  const { details } = await refusal(bytes);
+  expect(details).toMatchObject({
+    failure_kind: "truncated",
+    format: "model",
+    field: "storage_record",
+    offset: dataStart,
+  });
+  expect(details).not.toHaveProperty("available_bytes");
+  expect(details).not.toHaveProperty("required_bytes");
 });
