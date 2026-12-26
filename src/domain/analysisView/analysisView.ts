@@ -68,7 +68,10 @@ import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
-import { projectSourceToBundleView } from "./sourceToBundleView.js";
+import {
+  projectSourceToBundleView,
+  projectSourceToBundleViewSteps,
+} from "./sourceToBundleView.js";
 import { projectEndpointComparisonView } from "./endpointComparisonView.js";
 import { projectFeatureTraceView } from "./featureTraceView.js";
 import { projectNativeFeatureTraceView } from "./nativeFeatureTraceView.js";
@@ -201,7 +204,9 @@ export function* prepareReportArrayProjector(
       readonly kind:
         | "artifact-extraction"
         | "bundle-comparison"
-        | "file-strings";
+        | "file-strings"
+        | "source-to-bundle"
+        | "summary";
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
@@ -219,6 +224,12 @@ export function* prepareReportArrayProjector(
     case "file-strings": {
       if (parent.operation !== "inspect_file_strings") return undefined;
       const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+    case "source-to-bundle":
+    case "summary": {
+      if (parent.operation !== "compare_source_to_bundle") return undefined;
+      const result = yield* projectSourceToBundleViewSteps(parent, view);
       return () => result;
     }
   }

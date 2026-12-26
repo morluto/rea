@@ -369,6 +369,8 @@ const projectInterruptibleResolvedView = async (
   const view = input.view;
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
+  const sourceToBundleSummary =
+    view.kind === "summary" && parent.operation === "compare_source_to_bundle";
   const scannedInventoryOccurrences =
     view.kind === "inventory" &&
     view.collection === "occurrences" &&
@@ -384,11 +386,13 @@ const projectInterruptibleResolvedView = async (
   if (
     signal === undefined ||
     (!fileStringsSummary &&
+      !sourceToBundleSummary &&
       view.kind !== "evidence-json" &&
       view.kind !== "javascript-facts" &&
       view.kind !== "javascript-fact-groups" &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
+      view.kind !== "source-to-bundle" &&
       !scannedInventoryOccurrences &&
       !filteredExtractionArtifacts)
   )
@@ -410,17 +414,16 @@ const projectInterruptibleResolvedView = async (
       }),
     );
   if (signal.aborted) return cancelled();
-  const steps =
-    view.kind === "summary"
-      ? prepareFileStringsSummaryProjector(viewParent, view)
-      : view.kind === "inventory"
-        ? prepareArtifactOccurrencesProjector(viewParent, view)
-        : view.kind === "evidence-json"
-          ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-          : view.kind === "javascript-facts" ||
-              view.kind === "javascript-fact-groups"
-            ? prepareJavaScriptFactsProjector(viewParent, view)
-            : prepareReportArrayProjector(viewParent, view);
+  const steps = fileStringsSummary
+    ? prepareFileStringsSummaryProjector(viewParent, view)
+    : view.kind === "inventory"
+      ? prepareArtifactOccurrencesProjector(viewParent, view)
+      : view.kind === "evidence-json"
+        ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+        : view.kind === "javascript-facts" ||
+            view.kind === "javascript-fact-groups"
+          ? prepareJavaScriptFactsProjector(viewParent, view)
+          : prepareReportArrayProjector(viewParent, view);
   try {
     let step = steps.next();
     while (!step.done) {
