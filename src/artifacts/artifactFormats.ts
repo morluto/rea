@@ -53,6 +53,8 @@ import {
   GameBoyRomArtifactReader,
   GbaRomArtifactReader,
 } from "./HandheldRomArtifactReader.js";
+import { AxmlArtifactReader } from "./AxmlArtifactReader.js";
+import { ArscArtifactReader } from "./ArscArtifactReader.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
@@ -503,6 +505,31 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.dotnet_resources,
+      ),
+  }),
+  axml: container("axml", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "AXML inventory decodes the document chunk stream into XML text; resource table names, DEX references and runtime behavior are not resolved.",
+    createReader: (path, options) =>
+      new AxmlArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.axml,
+      ),
+  }),
+  arsc: container("arsc", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "ARSC inventory decodes the resource table into an XML projection of packages, types and entries; library/overlay/staged-alias chunks are walked but not projected, and runtime resource behavior is not evaluated.",
+    createReader: (path, options) =>
+      new ArscArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.arsc,
       ),
   }),
   tar: container("tar", {

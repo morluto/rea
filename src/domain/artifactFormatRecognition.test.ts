@@ -70,6 +70,7 @@ import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
+import { gbaRom } from "./handheldRom.fixture.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
 
@@ -1346,4 +1347,10 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
+});
+
+it("keeps GBA ROMs whose entry branch starts with 0x0002 recognized as gba-rom, not arsc", () => {
+  expect(recognize(gbaRom({ entryWord: 0xea010002 }))).toMatchObject(
+    recognizedFormat("gba-rom"),
+  );
 });
