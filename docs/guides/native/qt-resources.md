@@ -56,8 +56,9 @@ each other. An empty list is not proof that a program has no Qt resources.
 
 Files are listed without content, and coverage is `unknown`, when the start of
 the data table could not be established. This happens when the program creates
-the data at run time, or when a tree with one uncompressed file fits more than
-one position.
+the data at run time, or when the entries fit more than one position and the
+layout of the other tables does not settle it. The latter mostly affects trees
+with a single uncompressed file.
 
 ## Limits
 

@@ -24,6 +24,7 @@ const SCAN_CHUNK_BYTES = 64 * 1024;
 const YIELD_BYTES = 16 * SCAN_CHUNK_BYTES;
 const TREE_WINDOW_BYTES = 64 * 1024;
 const MAXIMUM_GAP_BYTES = 63;
+const TABLE_ALIGNMENT = 16;
 const LONGEST_NAME_UNITS = 1024;
 const NAME_PREFIX_BYTES = 6;
 const LONGEST_NAME_BYTES = NAME_PREFIX_BYTES + LONGEST_NAME_UNITS * 2;
@@ -79,6 +80,17 @@ const readNameTable = (
   return { names, end };
 };
 
+const chargeDirectory = (directory: Budget, bytes: number): void =>
+  directory.charge(bytes, () =>
+    artifactReaderLimitFailure(
+      "artifact_limits.qt_rcc.directory_bytes",
+      directory.maximum,
+      "bytes",
+      { lowerBound: BigInt(directory.used) + BigInt(bytes) },
+      "capacity",
+    ),
+  );
+
 const locateNames = async (
   source: ByteSource,
   tree: TableRange,
@@ -95,16 +107,7 @@ const locateNames = async (
     )
   )
     return undefined;
-  const directoryBytes = tree.end - tree.start + last;
-  directory.charge(directoryBytes, () =>
-    artifactReaderLimitFailure(
-      "artifact_limits.qt_rcc.directory_bytes",
-      directory.maximum,
-      "bytes",
-      { lowerBound: BigInt(directory.used) + BigInt(directoryBytes) },
-      "capacity",
-    ),
-  );
+  chargeDirectory(directory, tree.end - tree.start + last);
   const longest = MAXIMUM_GAP_BYTES + last + LONGEST_NAME_BYTES;
   const after = await readByteSourceSlice(source, tree.end, longest);
   for (let gap = 0; gap <= MAXIMUM_GAP_BYTES; gap++) {
@@ -174,34 +177,30 @@ const compressedAs = (
       ((reader.u8(8) << 8) | reader.u8(9)) % 31 === 0
     : compression !== "zstd" || reader.u32(4) === 0x28b52ffd;
 
-type EntryMatch = "none" | "possible" | "linked";
-
-const matchEntries = async (
+const holdsEntries = async (
   source: ByteSource,
   start: number,
   entries: readonly StoredEntry[],
   end: number,
-): Promise<EntryMatch> => {
+): Promise<boolean> => {
   let next = start;
-  let match: EntryMatch = "none";
+  let content = false;
   for (const { offset, compression } of entries) {
-    if (start + offset !== next) return "none";
-    if (match === "possible") match = "linked";
+    if (start + offset !== next) return false;
     const prefix = await readByteSourceSlice(source, next, ENTRY_PREFIX_BYTES);
-    if (prefix.length < 4) return "none";
+    if (prefix.length < 4) return false;
     const reader = new BinaryReader(prefix, false, "qt-rcc");
     const length = reader.u32(0);
     if (
       compression !== "none" &&
       (length < ENTRY_PREFIX_BYTES - 4 || !compressedAs(reader, compression))
     )
-      return "none";
+      return false;
     next += 4 + length;
-    if (next > end) return "none";
-    if (compression !== "none") match = "linked";
-    else if (length > 0 && match === "none") match = "possible";
+    if (next > end) return false;
+    content ||= length > 0;
   }
-  return match;
+  return content;
 };
 
 const dataAfterNames = async (
@@ -219,9 +218,8 @@ const dataAfterNames = async (
   for (let gap = 0; gap <= MAXIMUM_GAP_BYTES; gap++) {
     if (!isZero(gapBytes.subarray(0, gap))) break;
     const start = names.end + gap;
-    const match = await matchEntries(source, start, entries, source.size);
-    if (match === "linked") return start;
-    if (match === "possible") found.push(start);
+    if (await holdsEntries(source, start, entries, source.size))
+      found.push(start);
   }
   if (found.length <= 1) return found[0] ?? null;
   const packed = found.filter((start) => start === names.end);
@@ -242,6 +240,7 @@ const dataAfterNames = async (
 
 const dataBeforeNames = async (
   source: ByteSource,
+  tree: TableRange,
   names: TableRange,
   entries: readonly StoredEntry[],
   floor: number,
@@ -269,16 +268,18 @@ const dataBeforeNames = async (
       if (gap < 0 || gap > maximumGap) continue;
       if (!isZero(await readByteSourceSlice(source, entryEnd, gap))) continue;
       const table = entry - last;
-      const match = await matchEntries(source, table, entries, names.start);
-      if (match === "linked") return table;
-      if (match === "possible") found.push(table);
+      if (await holdsEntries(source, table, entries, names.start))
+        found.push(table);
     }
     if (start === lowest) break;
     end = start + 3;
     await setImmediate();
   }
-  if (found.length === 1) return found[0]!;
-  const aligned = found.filter((table) => table % 16 === 0);
+  if (found.length <= 1) return found[0] ?? null;
+  const aligned =
+    tree.start % TABLE_ALIGNMENT === 0 && names.start % TABLE_ALIGNMENT === 0
+      ? found.filter((table) => table % TABLE_ALIGNMENT === 0)
+      : [];
   return aligned.length === 1 ? aligned[0]! : null;
 };
 
@@ -329,17 +330,16 @@ const collectionAt = async (
       qtResourceNameOffsets(nodes),
       directory,
     );
-    if (names === undefined) {
-      directory.restore(mark);
-      continue;
-    }
+    directory.restore(mark);
+    if (names === undefined) continue;
+    chargeDirectory(directory, tree.end - tree.start + names.end - names.start);
     const entries = storedEntries(nodes);
     const dataOffset =
       entries[0]?.offset !== 0
         ? null
         : names.side === "after"
           ? await dataAfterNames(source, tree, names, entries)
-          : await dataBeforeNames(source, names, entries, floor);
+          : await dataBeforeNames(source, tree, names, entries, floor);
     return {
       collection: {
         nodeBytes,
