@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { classifySplitImmediateAddressRegion } from "../firmware/firmwareAddressRegions.js";
 import {
   classifyLoadedConstant,
   EMPTY_SVD_PERIPHERAL_PROFILE,
@@ -12,7 +13,7 @@ import {
   nativeReferenceMmioSchema,
 } from "./nativeReferenceMmio.js";
 
-describe("Cortex-M reference target attribution", () => {
+describe("reference target attribution", () => {
   it.each([
     [
       "0x40021000",
@@ -39,11 +40,13 @@ describe("Cortex-M reference target attribution", () => {
       },
     ],
   ])("attributes %s from the architecture memory map", (target, expected) => {
-    expect(attributeNativeReferenceTarget(true, target)).toEqual(expected);
+    expect(attributeNativeReferenceTarget("cortex-m", target)).toEqual(
+      expected,
+    );
   });
 
   it("names the architectural block for the private peripheral bus", () => {
-    const mmio = attributeNativeReferenceTarget(true, "0xe000e100");
+    const mmio = attributeNativeReferenceTarget("cortex-m", "0xe000e100");
     expect(mmio).toMatchObject({
       region_kind: "cortex_m_ppb_scs",
       attribution_basis: "architecture_manual",
@@ -65,7 +68,7 @@ describe("Cortex-M reference target attribution", () => {
         svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
       });
       expect(
-        attributeNativeReferenceTarget(true, `0x${value.toString(16)}`),
+        attributeNativeReferenceTarget("cortex-m", `0x${value.toString(16)}`),
       ).toEqual({
         region_kind: direct.regionKind,
         attribution_basis: mmioAttributionBasis(direct.regionKind, false),
@@ -74,8 +77,123 @@ describe("Cortex-M reference target attribution", () => {
     }
   });
 
-  it("omits attribution when the processor is not Cortex-M", () => {
-    expect(attributeNativeReferenceTarget(false, "0x40021000")).toBeUndefined();
+  it.each([
+    ["xtensa", "0x3ff00000", "esp_peripheral", "address_map_convention"],
+    ["xtensa", "0x3ff80000", "esp_sram_rtc", "address_map_convention"],
+    ["xtensa", "0x08000000", "other", "unclassified"],
+    ["riscv32", "0x02000000", "architectural_mmio", "address_map_convention"],
+    ["riscv32", "0x03000000", "other", "unclassified"],
+    ["riscv64", "0x60000000", "architectural_mmio", "address_map_convention"],
+    ["mips32le", "0xa0000000", "mips_kseg1_mmio", "architecture_manual"],
+    ["mips32be", "0xbfc00000", "other", "unclassified"],
+    ["mips32le", "0x80000000", "other", "unclassified"],
+    ["ppc32be", "0xc3e00000", "architectural_mmio", "address_map_convention"],
+    ["ppc32be", "0x10000000", "other", "unclassified"],
+    ["arm64", "0x08000000", "architectural_mmio", "address_map_convention"],
+    ["arm64", "0xf0000000", "architectural_mmio", "address_map_convention"],
+    ["arm64", "0x40000000", "other", "unclassified"],
+    ["arm64", "0x100000000", "other", "unclassified"],
+  ] as const)(
+    "attributes %s target %s as %s/%s",
+    (processor, target, regionKind, basis) => {
+      expect(attributeNativeReferenceTarget(processor, target)).toEqual({
+        region_kind: regionKind,
+        attribution_basis: basis,
+        architectural_block: null,
+      });
+    },
+  );
+
+  it.each([
+    [
+      "riscv32",
+      "riscv32",
+      [0n, 0x02000000n, 0x03000000n, 0x60000000n, 0x60100000n, 0xffffffffn],
+    ],
+    ["riscv64", "riscv64", [0x02000000n, 0x100000000n, 0xffffffffffffffffn]],
+    [
+      "mips32le",
+      "mips32le",
+      [0x80000000n, 0xa0000000n, 0xbfbfffffn, 0xbfc00000n, 0xffffffffn],
+    ],
+    [
+      "mips32be",
+      "mips32be",
+      [0x80000000n, 0xa0000000n, 0xbfbfffffn, 0xbfc00000n, 0xffffffffn],
+    ],
+    [
+      "ppc32be",
+      "ppc32be",
+      [
+        0xc3dfffffn,
+        0xc3e00000n,
+        0xc3ffffffn,
+        0xe0000000n,
+        0xffefffffn,
+        0xfff00000n,
+        0xffffffffn,
+      ],
+    ],
+    [
+      "arm64",
+      "arm64",
+      [
+        0x07ffffffn,
+        0x08000000n,
+        0x3fffffffn,
+        0x40000000n,
+        0xefffffffn,
+        0xf0000000n,
+        0xffffffffn,
+        0x100000000n,
+        0xffffffffffffffffn,
+      ],
+    ],
+  ] as const)(
+    "agrees with the split-immediate classifier for %s",
+    (processor, architecture, values) => {
+      for (const value of values) {
+        const direct = classifySplitImmediateAddressRegion(
+          architecture,
+          value,
+          { hasSvdMatch: false, imageStart: 0n, imageEnd: 0n },
+        );
+        expect(
+          attributeNativeReferenceTarget(processor, `0x${value.toString(16)}`),
+        ).toEqual({
+          region_kind: direct,
+          attribution_basis: mmioAttributionBasis(direct, false),
+          architectural_block: null,
+        });
+      }
+    },
+  );
+
+  it("agrees with the literal-pool classifier for Xtensa", () => {
+    for (const value of [
+      0, 0x3ff00000, 0x3ff7ffff, 0x3ff80000, 0x600fffff, 0x60100000, 0xffffffff,
+    ]) {
+      const direct = classifyLoadedConstant({
+        value,
+        isa: "xtensa",
+        baseAddress: 0,
+        fileBytes: 0,
+        svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
+      });
+      expect(
+        attributeNativeReferenceTarget("xtensa", `0x${value.toString(16)}`),
+      ).toEqual({
+        region_kind: direct.regionKind,
+        attribution_basis: mmioAttributionBasis(direct.regionKind, false),
+        architectural_block: direct.architecturalBlock,
+      });
+    }
+  });
+
+  it("omits attribution when the processor is unsupported", () => {
+    expect(
+      attributeNativeReferenceTarget(undefined, "0x40021000"),
+    ).toBeUndefined();
   });
 
   it.each([
@@ -84,14 +202,30 @@ describe("Cortex-M reference target attribution", () => {
     "0x100000000",
     "not-an-address",
   ])("omits attribution for %s", (target) => {
-    expect(attributeNativeReferenceTarget(true, target)).toBeUndefined();
+    expect(attributeNativeReferenceTarget("cortex-m", target)).toBeUndefined();
   });
 
   it("keeps the last 32-bit address and rejects the first one above it", () => {
-    expect(attributeNativeReferenceTarget(true, "0xffffffff")).toMatchObject({
+    expect(
+      attributeNativeReferenceTarget("cortex-m", "0xffffffff"),
+    ).toMatchObject({
       region_kind: "other",
     });
-    expect(attributeNativeReferenceTarget(true, "0x100000000")).toBeUndefined();
+    expect(
+      attributeNativeReferenceTarget("cortex-m", "0x100000000"),
+    ).toBeUndefined();
+  });
+
+  it("keeps 64-bit targets for 64-bit processors and rejects them for 32-bit ones", () => {
+    expect(
+      attributeNativeReferenceTarget("arm64", "0xffffffffffffffff"),
+    ).toMatchObject({ region_kind: "other" });
+    expect(
+      attributeNativeReferenceTarget("riscv64", "0x100000000"),
+    ).toMatchObject({ region_kind: "other" });
+    expect(
+      attributeNativeReferenceTarget("mips32le", "0x100000000"),
+    ).toBeUndefined();
   });
 });
 
