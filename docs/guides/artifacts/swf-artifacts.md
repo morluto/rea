@@ -682,6 +682,12 @@ operation explicit. For example,
 `AVM2.applytype(__AS3__.vec.Vector, int)` applies the argument before
 the constructor runs. The reader leaves the runtime result unknown.
 
+For a named XML attribute, `AVM2.getproperty(data, AVM2.attribute(2, "id"))`
+reads `data.@id`. A descendant search such as `data..@id` uses
+`AVM2.getdescendants(data, AVM2.attribute(2, "id"))`. The number identifies
+the original `QNameA` or `MultinameA` entry, including its namespace or
+namespace set. The attribute name alone cannot identify that entry.
+
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. For a read on an explicit receiver with
 several possible namespaces, the listing can show
@@ -835,9 +841,9 @@ More than 32 nested branches return `limited`. For indexed reads, writes and
 calls such as `(items)[key](value)`, the runtime name must use the single
 public namespace. For `RTQName`, a literal `pushnamespace` can supply the
 public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
-the stack and the namespace must be public. Computed namespaces, attribute
-lookups, unstructured jumps and exception handlers can leave a method
-unsupported.
+the stack and the namespace must be public. Computed namespaces, dynamic
+attribute names, unstructured jumps and exception handlers can leave a
+method unsupported.
 A single catch-all range can produce a `try` and `catch` when each path
 ends in a value return or a throw. A rethrow such as `throw caught3;` stays
 inside the handler. The reader labels the caught value by its register, as in

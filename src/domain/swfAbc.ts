@@ -107,8 +107,8 @@ const readPools = (
         const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
         const ns = set ? input.index(namespaceSets) : single;
-        if (ns === null || !name || kind === 13) return null;
-        if (kind === 14) {
+        if (ns === null || !name) return null;
+        if (kind === 13 || kind === 14) {
           budget.charge(16, () => new ScriptStop("limited", input.offset));
           attributeNames.set(id, name);
           return null;
