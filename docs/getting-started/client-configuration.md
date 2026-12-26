@@ -564,6 +564,10 @@ an unsupported version.
 These rules follow the [upstream MCP configuration guide](https://meta-models.github.io/muse-code-sdk/1.4/guides/extend/mcp-servers/).
 A native Muse Code session and trusted project overlay behavior remain unverified.
 
+Doctor reports a repository `.mcp.json` overlay when one exists, with the
+repository root as the project scope. Project handling stays diagnostic:
+setup and uninstall write only user settings.
+
 ## Pi
 
 For [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md),
