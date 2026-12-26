@@ -1,3 +1,4 @@
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
@@ -20,7 +21,9 @@ import { silentLogger } from "../../../src/logger.js";
 const registry = () => {
   const failure = {
     ok: false as const,
-    error: { code: "invalid_request", message: "Admitted target control" },
+    error: new AnalysisInputError("inspect", {
+      userMessage: "Admitted target control",
+    }),
   };
   const identity = { id: "stub", name: "Stub provider", version: null };
   const adbExecute = vi.fn(async () =>

@@ -5,7 +5,11 @@ const MARKER_RULES = [
       /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/u,
   },
   { id: "aws.access_key_id", pattern: /\bAKIA[0-9A-Z]{16}\b/u },
-  { id: "github.token", pattern: /\bgh[opus]_[A-Za-z0-9]{36}\b/u },
+  {
+    id: "github.token",
+    pattern:
+      /\b(?:gh[opus]_[A-Za-z0-9]{36}\b|ghs_[A-Za-z0-9]+_eyJ[A-Za-z0-9._-]{36})/u,
+  },
   { id: "github.refresh_token", pattern: /\bghr_[A-Za-z0-9]{76}\b/u },
   {
     id: "github.fine_grained_pat",

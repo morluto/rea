@@ -2,16 +2,20 @@ import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancella
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import {
-  cleanupOwnedProcessGroup,
-  type ProcessOwnershipHost,
-  type ProcessTableEntry,
+import type {
+  ProcessOwnershipHost,
+  ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import {
   observeOwnedProcessGroups,
   observeOwnedProcessLineage,
 } from "./ProcessOwnershipObservation.js";
-import { createOwnership, host } from "./ProcessOwnership.fixture.js";
+import {
+  byPid,
+  createOwnership,
+  host,
+  processRow,
+} from "./ProcessOwnership.fixture.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 let ownership = createOwnership();
@@ -19,24 +23,18 @@ beforeEach(() => {
   ownership = createOwnership();
 });
 
-const processes = [100, 101].map((pid) => ({
-  pid,
-  parentPid: pid === 100 ? 1 : 100,
-  processGroupId: 100,
-  state: "S",
-  command: "fixture",
-}));
+const processes = [100, 101].map((pid) =>
+  processRow(pid, pid === 100 ? 1 : 100, 100, "fixture"),
+);
 
 const readableRunTokens: NonNullable<ProcessOwnershipHost["runTokens"]> = (
   members,
 ) =>
   Promise.resolve(
-    new Map(
-      members.map(({ pid }) => [
-        pid,
-        { state: "readable" as const, runId: ownership.runId },
-      ]),
-    ),
+    byPid(members, () => ({
+      state: "readable" as const,
+      runId: ownership.runId,
+    })),
   );
 
 const nativeRelationHost = (
@@ -47,20 +45,15 @@ const nativeRelationHost = (
   runTokens: readableRunTokens,
   processIdentities: (members) =>
     Promise.resolve(
-      new Map(
-        members.map((member) => [
-          member.pid,
-          {
-            state: "readable" as const,
-            identity: `start-${String(member.pid)}`,
-            relation: {
-              state: "observed" as const,
-              parentPid: member.pid === 100 ? 1 : 100,
-              processGroupId: member.pid === 100 ? 100 : 200,
-            },
-          },
-        ]),
-      ),
+      byPid(members, (member) => ({
+        state: "readable" as const,
+        identity: `start-${String(member.pid)}`,
+        relation: {
+          state: "observed" as const,
+          parentPid: member.pid === 100 ? 1 : 100,
+          processGroupId: member.pid === 100 ? 100 : 200,
+        },
+      })),
     ),
   signalGroup: vi.fn(),
 });
@@ -90,24 +83,19 @@ it("does not report a native zombie as a live owned group member", async () => {
     runTokens: readableRunTokens,
     processIdentities: (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              identity: `start-${String(pid)}`,
-              lifecycle: {
-                state: "observed" as const,
-                lifecycle: "zombie" as const,
-              },
-              relation: {
-                state: "observed" as const,
-                parentPid: 1,
-                processGroupId: 100,
-              },
-            },
-          ]),
-        ),
+        byPid(members, ({ pid }) => ({
+          state: "readable" as const,
+          identity: `start-${String(pid)}`,
+          lifecycle: {
+            state: "observed" as const,
+            lifecycle: "zombie" as const,
+          },
+          relation: {
+            state: "observed" as const,
+            parentPid: 1,
+            processGroupId: 100,
+          },
+        })),
       ),
     signalGroup: vi.fn(),
   };
@@ -120,13 +108,7 @@ it("does not report a native zombie as a live owned group member", async () => {
 it("observes multiple groups from one process snapshot and token batch", async () => {
   const rows = [
     ...processes,
-    {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "other-owned-group",
-    },
+    processRow(200, 1, 200, "other-owned-group"),
     {
       pid: 300,
       parentPid: 1,
@@ -140,15 +122,10 @@ it("observes multiple groups from one process snapshot and token batch", async (
   const runTokens = vi.fn<NonNullable<ProcessOwnershipHost["runTokens"]>>(
     (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              runId: pid === 200 ? "other-run" : ownership.runId,
-            },
-          ]),
-        ),
+        byPid(members, ({ pid }) => ({
+          state: "readable" as const,
+          runId: pid === 200 ? "other-run" : ownership.runId,
+        })),
       ),
   );
 
@@ -178,16 +155,7 @@ it("observes multiple groups from one process snapshot and token batch", async (
 });
 
 it("rechecks unavailable members individually before classifying their groups", async () => {
-  const rows = [
-    ...processes,
-    {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "unreadable-group",
-    },
-  ];
+  const rows = [...processes, processRow(200, 1, 200, "unreadable-group")];
   const listProcesses = vi
     .fn<ProcessOwnershipHost["listProcesses"]>()
     .mockResolvedValueOnce(rows)
@@ -196,16 +164,13 @@ it("rechecks unavailable members individually before classifying their groups", 
   const runTokens = vi.fn<NonNullable<ProcessOwnershipHost["runTokens"]>>(
     (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            pid === 101 || pid === 200
-              ? {
-                  state: "unavailable" as const,
-                  reason: `unreadable-${String(pid)}`,
-                }
-              : { state: "readable" as const, runId: ownership.runId },
-          ]),
+        byPid(members, ({ pid }) =>
+          pid === 101 || pid === 200
+            ? {
+                state: "unavailable" as const,
+                reason: `unreadable-${String(pid)}`,
+              }
+            : { state: "readable" as const, runId: ownership.runId },
         ),
       ),
   );
@@ -494,13 +459,10 @@ it.each([100, 101])(
       signalGroup: vi.fn(),
       runTokens: () =>
         Promise.resolve(
-          new Map(
-            processes.map(({ pid }) => [
-              pid,
-              pid === exitedPid
-                ? { state: "unavailable" as const, reason: "process exited" }
-                : { state: "readable" as const, runId: ownership.runId },
-            ]),
+          byPid(processes, ({ pid }) =>
+            pid === exitedPid
+              ? { state: "unavailable" as const, reason: "process exited" }
+              : { state: "readable" as const, runId: ownership.runId },
           ),
         ),
     };
@@ -523,13 +485,7 @@ it.each(["parent", "group"] as const)(
   "keeps a changed native launcher %s relation unavailable instead of publishing the earlier relation",
   async (changedRelation) => {
     const evidenceOwner = new ProcessOwnershipEvidenceOwner();
-    const launcher = {
-      pid: 100,
-      parentPid: 20,
-      processGroupId: 100,
-      state: "S",
-      command: "fixture",
-    };
+    const launcher = processRow(100, 20, 100, "fixture");
     let tokenRead = false;
     const currentRelation = () => ({
       state: "observed" as const,
@@ -541,24 +497,17 @@ it.each(["parent", "group"] as const)(
       environment: async () => ({}),
       runTokens: async (members) => {
         tokenRead = true;
-        return new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: "run" },
-          ]),
-        );
+        return byPid(members, () => ({
+          state: "readable" as const,
+          runId: "run",
+        }));
       },
       processIdentities: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              identity: "same-launcher-generation",
-              relation: currentRelation(),
-            },
-          ]),
-        ),
+        byPid(members, () => ({
+          state: "readable" as const,
+          identity: "same-launcher-generation",
+          relation: currentRelation(),
+        })),
       signalGroup: vi.fn(),
     };
     const result = await observeOwnedProcessLineage(

@@ -441,31 +441,35 @@ describe("Mach-O encryption reader: segment VM extent", () => {
     cryptid: 1,
   });
 
-  it("keeps file-only segment bytes without VM addresses", async () => {
-    const fileOnly = segment("__FILE", {
-      vmAddress: 0x4000n,
-      vmSize: 0n,
-      fileOffset: 0x4000,
-      fileSize: 0x2000,
-    });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [fileOnly, ciphertext] })),
-    );
-    expect(slice.status).toBe("encrypted");
-    expect(slice.range?.mapping).toEqual({
-      status: "mapped",
-      fragments: [
-        {
-          slice_start: 0x4000,
-          slice_end: 0x6000,
-          segment: "__FILE",
-          vm_start: null,
-          vm_end: null,
-        },
-      ],
-      sections: [],
-    });
-  });
+  it.each([0, 1])(
+    "keeps file-only segment bytes without VM addresses at protection %i",
+    async (protection) => {
+      const fileOnly = segment("__FILE", {
+        vmAddress: 0x4000n,
+        vmSize: 0n,
+        fileOffset: 0x4000,
+        fileSize: 0x2000,
+        protection,
+      });
+      const slice = await onlySlice(
+        padded(machoImage({ commands: [fileOnly, ciphertext] })),
+      );
+      expect(slice.status).toBe("encrypted");
+      expect(slice.range?.mapping).toEqual({
+        status: "mapped",
+        fragments: [
+          {
+            slice_start: 0x4000,
+            slice_end: 0x6000,
+            segment: "__FILE",
+            vm_start: null,
+            vm_end: null,
+          },
+        ],
+        sections: [],
+      });
+    },
+  );
 
   it.each([
     [
@@ -497,25 +501,6 @@ describe("Mach-O encryption reader: segment VM extent", () => {
       });
     },
   );
-
-  it("rejects a protected segment with zero VM size and file bytes", async () => {
-    const invalid = segment("__BAD", {
-      vmAddress: 0x4000n,
-      vmSize: 0n,
-      fileOffset: 0x4000,
-      fileSize: 0x2000,
-      protection: 1,
-    });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [invalid, ciphertext] })),
-    );
-    expect(slice.status).toBe("encrypted");
-    expect(slice.range?.mapping).toEqual({
-      status: "unknown",
-      reason:
-        "load command 0 segment __BAD file size 8192 exceeds its VM size 0",
-    });
-  });
 
   it("admits a segment with no file bytes regardless of its declared file offset", async () => {
     const noFile = segment("__NOFILE", {

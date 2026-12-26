@@ -36,7 +36,7 @@ interface Layer {
 
 interface QwenMcpView {
   readonly selected?: Layer;
-  readonly exclusion?: Layer;
+  readonly exclusion?: Layer & { readonly rule: "allowed" | "excluded" };
 }
 
 const key = PRODUCT_IDENTITY.mcpServerKey;
@@ -134,12 +134,41 @@ const qwenWorkspaceTrusted = async (
   }
 };
 
-const exclusionPattern = (pattern: string): boolean => {
+const serverPatternMatches = (pattern: unknown): boolean => {
+  if (typeof pattern !== "string") return false;
   const expression = pattern
     .replace(/[.+^${}()|[\]\\]/gu, "\\$&")
-    .replaceAll("*", ".*")
+    .replace(/\*+/gu, ".*")
     .replaceAll("?", ".");
   return new RegExp(`^${expression}$`, "u").test(key);
+};
+
+const mcpServerPatterns = (
+  { document }: Layer,
+  rule: "allowed" | "excluded",
+): readonly unknown[] | undefined => {
+  const mcp = document.document.mcp;
+  const patterns = isRecord(mcp) ? mcp[rule] : undefined;
+  return Array.isArray(patterns) ? patterns : undefined;
+};
+
+const qwenMcpExclusion = (
+  layers: readonly Layer[],
+): QwenMcpView["exclusion"] => {
+  const excluded = layers.findLast((layer) =>
+    mcpServerPatterns(layer, "excluded")?.some(serverPatternMatches),
+  );
+  if (excluded !== undefined) return { ...excluded, rule: "excluded" };
+  const allowlists = layers.filter(
+    (layer) => mcpServerPatterns(layer, "allowed") !== undefined,
+  );
+  const allowlist = allowlists.at(-1);
+  return allowlist === undefined ||
+    allowlists.some((layer) =>
+      mcpServerPatterns(layer, "allowed")?.some(serverPatternMatches),
+    )
+    ? undefined
+    : { ...allowlist, rule: "allowed" };
 };
 
 const readQwenWorkspaceLayer = async (
@@ -237,17 +266,7 @@ export const readQwenMcpSettings = async (
   const selected = ordered.findLast(
     ({ document }) => effectiveClientServer(document, key) !== undefined,
   );
-  const exclusion = ordered.findLast(({ document }) => {
-    const mcp = document.document.mcp;
-    return (
-      isRecord(mcp) &&
-      Array.isArray(mcp.excluded) &&
-      mcp.excluded.some(
-        (pattern: unknown) =>
-          typeof pattern === "string" && exclusionPattern(pattern),
-      )
-    );
-  });
+  const exclusion = qwenMcpExclusion(ordered);
   return ok({
     ...(selected === undefined ? {} : { selected }),
     ...(exclusion === undefined ? {} : { exclusion }),
@@ -257,6 +276,8 @@ export const readQwenMcpSettings = async (
 export const qwenMcpRegistrationBlock = (
   view: QwenMcpView,
 ): string | undefined => {
+  if (view.exclusion?.rule === "allowed")
+    return `Qwen Code will not load ${key} because mcp.allowed does not include it. Add "${key}" to mcp.allowed in ${view.exclusion.path}, or ask the configuration owner to add it, then run npx rea-agents@latest setup --client qwen_code.`;
   if (view.exclusion !== undefined)
     return `Qwen Code mcp.excluded blocks ${key} in ${view.exclusion.path}. Ask the configuration owner to review the matching rule.`;
   const selected = view.selected;

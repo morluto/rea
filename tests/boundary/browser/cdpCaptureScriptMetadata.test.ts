@@ -44,6 +44,22 @@ describe("CDP script metadata admission", () => {
     });
   });
 
+  it("keeps inline map bytes out of the reported source-map URL", () => {
+    const events = captureEvents();
+    events.beginAuthorizedFrame(new CdpTargetDocument({ frameId: "frame-1" }));
+    const inlineMap = `data:application/json;base64,${Buffer.from(
+      JSON.stringify({ version: 3, sources: [], names: [], mappings: "" }),
+    ).toString("base64")}`;
+    emit(events, "inline", inlineMap);
+    expect(events.scripts.get("inline")?.sourceMapUrl).toBe("data:");
+    expect(events.scripts.get("inline")?.sourceMapRawUrl).toBe(inlineMap);
+    expect(
+      events.completeness
+        .snapshot()
+        .excluded.filter(({ section }) => section === "source_maps"),
+    ).toEqual([]);
+  });
+
   it("reclaims replaced map bytes and starts each document with a fresh budget", () => {
     const events = captureEvents();
     events.beginAuthorizedFrame(new CdpTargetDocument({ frameId: "frame-1" }));

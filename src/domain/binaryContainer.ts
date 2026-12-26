@@ -718,6 +718,24 @@ export const createFileMappingIndex = (
       );
     return Number(address + translation);
   };
+  const isZeroFilled = (address: bigint, size: number): boolean => {
+    if (address < 0n || !Number.isSafeInteger(size) || size <= 0) return false;
+    const end = address + BigInt(size);
+    const zeroFill = lastAtOrBelow(zeroFilled.starts, address);
+    if (zeroFill < 0 || (zeroFilled.reach[zeroFill] as bigint) < end)
+      return false;
+    const lower = Math.max(0, lastAtOrBelow(boundaries, address));
+    const upper = lastAtOrBelow(boundaries, end - 1n);
+    if (
+      (previousMapped[upper] ?? -1) >= lower ||
+      (ambiguousPrefix[upper + 1] ?? 0) - (ambiguousPrefix[lower] ?? 0) > 0
+    )
+      throw new BinaryMappingFailure(
+        "ambiguous",
+        "Virtual address has ambiguous file and zero-fill mappings",
+      );
+    return true;
+  };
   const offset = (address: bigint, size: number): number => {
     const resolved = tryOffset(address, size);
     if (resolved === undefined)
@@ -766,6 +784,7 @@ export const createFileMappingIndex = (
   return {
     offset,
     tryOffset,
+    isZeroFilled,
     prefix,
     readCString(bytes, address, maximumBytes) {
       const reads = mappedStringReads(
@@ -799,6 +818,7 @@ export const createFileMappingIndex = (
 };
 
 export interface FileMappingIndex {
+  readonly isZeroFilled: (address: bigint, size: number) => boolean;
   readonly offset: (address: bigint, size: number) => number;
   readonly tryOffset: (address: bigint, size: number) => number | undefined;
   readonly prefix: (

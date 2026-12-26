@@ -266,7 +266,14 @@ it("keeps symbol names and debug presence", () => {
       ],
     }),
   );
-  expect(file.limitations).toEqual([]);
+  expect(file.limitations).toEqual([
+    {
+      kind: "padding",
+      offset: 35,
+      detail:
+        "2 nonzero byte(s) after Amiga Hunk name terminators, the first at offset 35, are not part of any reported name.",
+    },
+  ]);
   expect(file.hunks[0]).toMatchObject({
     name: "ab",
     symbols: [
@@ -945,6 +952,19 @@ it("reports a missing end only when the walk examines the hunk boundary", () => 
   expect(unexamined.limitations.map((item) => item.kind)).toEqual([
     "unknown-block",
   ]);
+});
+
+it("reports the measured bounds of a header shorter than its magic", () => {
+  for (const length of [1, 2, 3]) {
+    const error = limitOf(() => parseAmigaHunk(Buffer.alloc(length)));
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      format: "amiga-hunk",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: length, requiredBytes: 4 },
+    });
+  }
 });
 
 it("returns no hunks when the header is truncated or first follows last", () => {

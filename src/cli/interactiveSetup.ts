@@ -5,6 +5,7 @@ import {
   intro,
   isCancel,
   multiselect,
+  select,
   outro,
 } from "@clack/prompts";
 
@@ -17,6 +18,10 @@ import {
   type SetupProgressEvent,
   type SetupResult,
 } from "../application/SetupTypes.js";
+import {
+  MCP_TOOL_PACKS,
+  type McpToolPackId,
+} from "../contracts/mcpToolPacks.js";
 import { clientDisplayName } from "../application/SupportedClients.js";
 import {
   humanList,
@@ -30,6 +35,46 @@ const promptStreams = {
   output: process.stderr,
   withGuide: true,
 } as const;
+
+export const chooseInteractiveToolPack = async (
+  accessible: boolean,
+  signal?: AbortSignal,
+): Promise<McpToolPackId | "keep" | "cancel"> => {
+  const streams = {
+    ...promptStreams,
+    ...(signal === undefined ? {} : { signal }),
+  };
+  const options = [
+    {
+      value: "keep" as const,
+      label: "Keep my settings (all tools for a new setup)",
+    },
+    ...MCP_TOOL_PACKS.map(({ id, label }) => ({ value: id, label })),
+  ];
+  const message =
+    "Which tools should your agent see? A smaller set leaves more room for your conversation.";
+  if (accessible) {
+    writeLine(message);
+    for (const option of options) {
+      const chosen = await confirm({
+        ...streams,
+        message: option.label + "?",
+        vertical: true,
+        initialValue: option.value === "keep",
+      });
+      if (isCancel(chosen)) return "cancel";
+      if (chosen) return option.value;
+    }
+    return "keep";
+  }
+  const choice = await select<McpToolPackId | "keep">({
+    ...streams,
+    message,
+    options,
+    initialValue: "keep",
+  });
+  return isCancel(choice) ? "cancel" : choice;
+};
 
 export interface SetupJourney {
   introduced: boolean;
@@ -342,6 +387,12 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
     if (action.prerequisite !== undefined)
       writeLine(`│     Before you approve: ${action.prerequisite}`);
     writeLine(`│     ${reviewTarget(action)}`);
+    if (action.toolFamilies !== undefined) {
+      const pack = MCP_TOOL_PACKS.find(
+        ({ families }) => families.join(",") === action.toolFamilies,
+      );
+      writeLine(`│     Tool selection — ${pack?.label ?? action.toolFamilies}`);
+    }
     for (const origin of action.networkOrigins ?? [])
       writeLine(`│     Downloads from: ${origin}`);
     for (const command of action.commands ?? [])

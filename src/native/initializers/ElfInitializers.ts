@@ -87,6 +87,9 @@ const CONSUMED_DYNAMIC_TAGS: ReadonlySet<bigint> = new Set([
   DT_PREINIT_ARRAY,
   DT_PREINIT_ARRAYSZ,
 ]);
+const SHT_NOBITS = 8;
+const SHF_ALLOC = 0x2n;
+const SHF_TLS = 0x400n;
 const SHT_INIT_ARRAY = 14;
 const SHT_FINI_ARRAY = 15;
 const SHT_PREINIT_ARRAY = 16;
@@ -234,6 +237,11 @@ interface ClassifiedSections {
   >;
 }
 
+const occupiesImage = ({ type, flags, size }: NativeSection): boolean =>
+  size !== 0n &&
+  (flags & SHF_ALLOC) !== 0n &&
+  !(type === SHT_NOBITS && (flags & SHF_TLS) !== 0n);
+
 const classifySections = (
   sections: readonly NativeSection[],
   namesKnown: boolean,
@@ -249,7 +257,7 @@ const classifySections = (
   const ctors: NativeSection[] = [];
   const dtors: NativeSection[] = [];
   for (const section of sections) {
-    if (section.size !== 0n && (section.flags & 2n) !== 0n) {
+    if (occupiesImage(section)) {
       allocRanges.push({
         start: section.address,
         end: section.address + section.size,
@@ -638,6 +646,9 @@ const loadWrites = async (
   }
 };
 
+const ARM_TARGET1_READING =
+  "R_ARM_TARGET1 is read as R_ARM_ABS32, the usual linker default. A link with --target1-rel stores a relative offset instead.";
+
 const UNAVAILABLE_DYNAMIC_SYMBOLS =
   "DT_SYMTAB does not identify a decoded symbol table; dynamic relocation symbols are unresolved.";
 
@@ -1018,6 +1029,8 @@ export const readElfInitializers = async (
   });
   if (scan.notes.recorded !== notesBeforeRelocs || !sectionRels.complete)
     scan.coverage = joinCoverageStatus([scan.coverage, "unknown"]);
+  if (sectionRels.platformAbsoluteApplied)
+    note(scan, ARM_TARGET1_READING, "complete");
   const dynamic = dynamicSymbols(
     scan,
     directory.sections,

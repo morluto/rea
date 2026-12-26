@@ -61,6 +61,7 @@ const isRootPage = (global: CliGlobalArguments): boolean => {
       outputValues.every(
         ({ flag }) =>
           flag === "--format" ||
+          flag === "--filter-output" ||
           flag === "--token-limit" ||
           flag === "--token-offset",
       )
@@ -167,7 +168,8 @@ export const runOneShotCli = async (
     const { recordedRootPage } = await import("./cli/discovery.js");
     const page = recordedRootPage(global, outputOptions, host.stdoutIsTerminal);
     if (page !== undefined) {
-      host.writeStdout(page);
+      host.writeStdout(page.text);
+      if (page.exitCode !== 0) host.setExitCode(page.exitCode);
       return;
     }
   }

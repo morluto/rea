@@ -14,6 +14,7 @@ import {
   readCustomAttribute,
   readModule,
   readResource,
+  managedAttributeTypeNames,
   managedMetadataTypeNames,
   type ManagedMetadataTypeNameLookup,
 } from "./managedMetadataInventoryRows.js";
@@ -177,10 +178,16 @@ const readAttributes = (
   readonly attributes: readonly CustomAttribute[];
   readonly targetFrameworks: readonly string[];
 } => {
+  const attributeTypeName = managedAttributeTypeNames(
+    bytes,
+    layout,
+    issues,
+    memberLists,
+    typeNames,
+  );
   const attributes = readRows(layout.table(12), (row) =>
     readManagedValue(
-      () =>
-        readCustomAttribute(bytes, layout, row, issues, memberLists, typeNames),
+      () => readCustomAttribute(bytes, layout, row, issues, attributeTypeName),
       issues,
     ),
   );

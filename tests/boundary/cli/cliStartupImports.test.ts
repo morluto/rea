@@ -6,11 +6,16 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
 import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliCompileCacheEnvironment } from "../../support/cli/cliFixture.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../../support/workspace/workspaceFixture.js";
 
 const MARKER = "REA_TEST_RESOLVED ";
 const BROWSER_COMPOSITION = {
@@ -223,6 +228,25 @@ const resolvedMarkers = (stderr: string): ReadonlySet<string> =>
       .map((line) => line.slice(MARKER.length)),
   );
 
+let compileCache: string | undefined;
+
+beforeAll(async () => {
+  if (process.platform !== "linux") return;
+  const workspace = await createTestWorkspace("rea-startup-imports-cache-");
+  compileCache = workspace.path("node-compile");
+  return () => removeTestWorkspace(workspace.root);
+});
+
+const startupCommandOptions = () => ({
+  cwd: process.cwd(),
+  env:
+    compileCache === undefined
+      ? undefined
+      : cliCompileCacheEnvironment(process.env, compileCache),
+  maxBuffer: 16 * 1_024 * 1_024,
+  timeout: 15_000,
+});
+
 const resolvedPackages = async (
   arguments_: readonly string[],
   entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
@@ -234,7 +258,7 @@ const resolvedPackages = async (
       commands.exec(
         process.execPath,
         [`--import=${createResolutionHook(entries)}`, ...arguments_],
-        { cwd: process.cwd(), maxBuffer: 16 * 1_024 * 1_024, timeout: 15_000 },
+        startupCommandOptions(),
       ),
     [() => commands.close()],
   );
@@ -299,9 +323,25 @@ describe("CLI startup imports", () => {
   });
 
   it("does not load command-specific code to register the command catalog", async () => {
+    const rootImports = [
+      ...DEFERRED_IMPORTS,
+      {
+        name: "artifact-commands",
+        path: "/dist/cli/artifactCommands.js",
+        bundledSource: true,
+      },
+    ];
+    for (const flag of ["--help", "-h"]) {
+      await expect(
+        resolvedPackages(["scripts/rea.mjs", flag], rootImports),
+      ).resolves.toEqual(new Set());
+    }
     await expect(
-      resolvedPackages(["scripts/rea.mjs", "--help"]),
-    ).resolves.toEqual(new Set());
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--help"],
+        rootImports,
+      ),
+    ).resolves.toContain("artifact-commands");
     await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),
     ).resolves.toEqual(new Set());
@@ -413,6 +453,11 @@ describe("CLI startup imports", () => {
         },
         { name: "binary-composition", path: "/dist/composition/binary.js" },
         {
+          name: "tool-contracts",
+          path: "/dist/contracts/toolContracts.js",
+          bundledSource: true,
+        },
+        {
           name: "one-shot-operation-catalog",
           path: "/dist/application/oneShotOperationInput.js",
           bundledSource: true,
@@ -425,6 +470,52 @@ describe("CLI startup imports", () => {
       ],
     );
     expect(imports).toEqual(new Set(["artifact-session"]));
+  });
+
+  it("refuses closed, cancelled and unavailable IDA calls without loading input contracts", async () => {
+    const resolved = await resolvedPackages(
+      evaluate(`
+      import assert from "node:assert/strict";
+      import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
+      const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });
+      const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
+      assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
+      assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
+      assert.equal(await refusal("resolve_containing_procedure"), "AnalysisCapabilityUnavailableError");
+      assert.equal((await client.close()).ok, true);
+      assert.equal(await refusal("list_documents"), "AnalysisProtocolError");
+    `),
+      [
+        ...DEFERRED_IMPORTS,
+        { name: "ida-input", path: "/dist/ida/IdaInput.js" },
+      ],
+    );
+    expect(resolved).not.toContain("ida-input");
+    expect(resolved).not.toContain("tool-contracts");
+  });
+
+  it("checks one-shot input and a missing target without loading the full catalog", async () => {
+    const target = join(
+      await createTestTempDirectory("rea-startup-target-"),
+      "missing.exe",
+    );
+    const resolved = await resolvedPackages(
+      evaluate(`
+        import assert from "node:assert/strict";
+        import { createDirectAnalysis } from "./dist/composition/directAnalysis.js";
+        const analysis = createDirectAnalysis({});
+        const inspect = input => analysis.runDirectAnalysis(
+          ${JSON.stringify(target)}, "inspect_native_load_image", input, { providerId: "ghidra" },
+        );
+        const invalid = await inspect({ detail: "summary" });
+        assert.equal(invalid.error?._tag, "AnalysisInputError");
+        const missing = await inspect({});
+        assert.equal(missing.error?._tag, "BinaryTargetError");
+      `),
+    );
+    expect(resolved).toContain("direct-analysis");
+    expect(resolved).toContain("binary-composition");
+    expect(resolved).not.toContain("tool-contracts");
   });
 
   it("loads native provider composition when a provider operation is called", async () => {
@@ -443,6 +534,22 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("loads the TOON encoder only for a completed TOON output", async () => {
+    const directory = await createTestTempDirectory("rea-cli-toon-imports-");
+    const file = join(directory, "capture.bin");
+    await writeFile(file, "REA output format control");
+    const command = ["scripts/rea.mjs", "inspect-byte-entropy", file];
+    const imports = [
+      { name: "toon-encoder", path: "/node_modules/@toon-format/toon/" },
+    ];
+    await expect(
+      resolvedPackages([...command, "--json"], imports),
+    ).resolves.toEqual(new Set());
+    await expect(
+      resolvedPackages([...command, "--format", "toon"], imports),
+    ).resolves.toEqual(new Set(["toon-encoder"]));
+  });
+
   it("keeps the live browser out of offline comparison and observation discovery", async () => {
     const imports = [BUNDLED_BROWSER_COMPOSITION];
     for (const name of ["compare-web-screenshots", "inspect-web-page"])
@@ -658,11 +765,7 @@ describe("Bundled heavy startup controls", () => {
         entropyCommands.exec(
           process.execPath,
           ["scripts/rea.mjs", "inspect-byte-entropy", samplePath, "--json"],
-          {
-            cwd: process.cwd(),
-            maxBuffer: 16 * 1_024 * 1_024,
-            timeout: 15_000,
-          },
+          startupCommandOptions(),
         ),
       [() => entropyCommands.close()],
     );
@@ -757,20 +860,12 @@ describe("Bundled heavy startup controls", () => {
               leftDir,
               "--json",
             ],
-            {
-              cwd: process.cwd(),
-              maxBuffer: 16 * 1_024 * 1_024,
-              timeout: 15_000,
-            },
+            startupCommandOptions(),
           ),
           inspectCommands.exec(
             process.execPath,
             ["scripts/rea.mjs", "inspect-artifact", rightDir, "--json"],
-            {
-              cwd: process.cwd(),
-              maxBuffer: 16 * 1_024 * 1_024,
-              timeout: 15_000,
-            },
+            startupCommandOptions(),
           ),
         ]),
       [() => inspectCommands.close()],

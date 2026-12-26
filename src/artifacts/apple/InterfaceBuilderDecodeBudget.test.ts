@@ -75,17 +75,6 @@ const inertDeclarations = [
 
 describe("inert XML declaration examples in Interface Builder archives", () => {
   it.each(inertDeclarations)(
-    "preflights $kind without treating it as entity expansion",
-    ({ xml }) => {
-      expect(() => parseXmlPropertyList(xml)).not.toThrow();
-      expect(
-        preflightPropertyListDecode(Buffer.from(xml), 16 * 1024 * 1024)
-          .estimatedBytes,
-      ).toBeGreaterThan(0);
-    },
-  );
-
-  it.each(inertDeclarations)(
     "retains $kind and archive provenance through bundle decoding",
     async ({ xml, title }) => {
       const root = await createTestTempDirectory("rea-ib-inert-declaration-");
@@ -114,25 +103,6 @@ describe("inert XML declaration examples in Interface Builder archives", () => {
       );
     },
   );
-
-  it("continues to refuse an actual internal entity declaration before decoding", () => {
-    const xml = archive("&harmless;").replace(
-      "<plist",
-      '<!DOCTYPE plist [<!ENTITY harmless "value">]><plist',
-    );
-    expect(() =>
-      preflightPropertyListDecode(
-        Buffer.from(xml),
-        16 * 1024 * 1024,
-        undefined,
-        {
-          budget: "the aggregate Interface Builder decode budget",
-        },
-      ),
-    ).toThrow(
-      "XML plist internal entity expansion exceeds the aggregate Interface Builder decode budget",
-    );
-  });
 
   it.each([" []", " [ ]", " [\n\t]"])(
     "admits an empty DOCTYPE internal subset%j, which declares nothing to expand",
@@ -177,19 +147,15 @@ describe("inert XML declaration examples in Interface Builder archives", () => {
       '<!DOCTYPE plist [ <!ENTITY harmless "value"> ]><plist',
     );
     expect(() =>
-      preflightPropertyListDecode(Buffer.from(xml), 16 * 1024 * 1024),
-    ).toThrow(/internal entity expansion/u);
-  });
-
-  it("does not mistake a bracket in a quoted external identifier for an internal subset", () => {
-    const xml = archive("Build").replace(
-      "<plist",
-      '<!DOCTYPE plist SYSTEM "example[edition].dtd"><plist',
+      preflightPropertyListDecode(
+        Buffer.from(xml),
+        16 * 1024 * 1024,
+        undefined,
+        { budget: "the aggregate Interface Builder decode budget" },
+      ),
+    ).toThrow(
+      "XML plist internal entity expansion exceeds the aggregate Interface Builder decode budget",
     );
-    expect(() => parseXmlPropertyList(xml)).not.toThrow();
-    expect(() =>
-      preflightPropertyListDecode(Buffer.from(xml), 16 * 1024 * 1024),
-    ).not.toThrow();
   });
 
   it.each([

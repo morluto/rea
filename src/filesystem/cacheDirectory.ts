@@ -30,6 +30,12 @@ export const defaultKunaCacheDirectory = (
   home?: string,
 ): string => reaCacheDirectory(environment, platform, "kuna", home);
 
+export const ghidraBridgeBundleCacheDirectory = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+  home?: string,
+): string => reaCacheDirectory(environment, platform, "ghidra-bridge", home);
+
 export const reaCacheDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,

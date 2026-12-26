@@ -142,7 +142,6 @@ it.skipIf(process.platform === "win32")(
       expect(snapshot.truncated).toBe(true);
     } finally {
       await chmod(blocked, 0o700);
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -188,7 +187,6 @@ it.skipIf(process.platform === "win32")(
       expect(snapshot.completeRoots).toEqual(["root_0"]);
     } finally {
       await chmod(unreadable, 0o600);
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -667,23 +665,19 @@ it.skipIf(process.platform === "win32")(
       executable: process.execPath,
       filesystem_observation_paths: [root],
     });
-    try {
-      await expect(realpath(observerPath)).rejects.toMatchObject({
-        code: "ENOTDIR",
-      });
-      const snapshot = await snapshotRoots(scenario, undefined, undefined, {
-        observerPaths: [observerPath],
-      });
+    await expect(realpath(observerPath)).rejects.toMatchObject({
+      code: "ENOTDIR",
+    });
+    const snapshot = await snapshotRoots(scenario, undefined, undefined, {
+      observerPaths: [observerPath],
+    });
 
-      expect(snapshot.files.map(({ path }) => path).sort()).toEqual([
-        "root_0:.",
-        "root_0:kept.txt",
-      ]);
-      expect(snapshot.coverage.unobserved_subtrees).toEqual([]);
-      expect(snapshot.truncated).toBe(false);
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
-    }
+    expect(snapshot.files.map(({ path }) => path).sort()).toEqual([
+      "root_0:.",
+      "root_0:kept.txt",
+    ]);
+    expect(snapshot.coverage.unobserved_subtrees).toEqual([]);
+    expect(snapshot.truncated).toBe(false);
   },
 );
 
@@ -699,16 +693,12 @@ it.skipIf(process.platform === "win32")(
       executable: process.execPath,
       filesystem_observation_paths: [root],
     });
-    try {
-      await symlink(loop, loop);
-      await expect(
-        snapshotRoots(scenario, undefined, undefined, {
-          observerPaths: [loop],
-        }),
-      ).rejects.toMatchObject({ code: "ELOOP" });
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
-    }
+    await symlink(loop, loop);
+    await expect(
+      snapshotRoots(scenario, undefined, undefined, {
+        observerPaths: [loop],
+      }),
+    ).rejects.toMatchObject({ code: "ELOOP" });
   },
 );
 

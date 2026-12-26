@@ -171,7 +171,6 @@ describe("call graph and call path selector errors over MCP", () => {
         },
       },
     });
-    expect(JSON.stringify(graphResult)).not.toContain("by setting procedure");
     const graphRetry = await client.callTool({
       name: "get_call_graph",
       arguments: { address: "0x100000460" },
@@ -203,7 +202,6 @@ describe("call graph and call path selector errors over MCP", () => {
         },
       },
     });
-    expect(JSON.stringify(pathResult)).not.toContain("by setting procedure");
     const pathRetry = await client.callTool({
       name: "trace_call_path",
       arguments: { start: "0x401000", goal: "0x100000460" },

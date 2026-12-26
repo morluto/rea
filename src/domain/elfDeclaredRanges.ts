@@ -82,7 +82,12 @@ interface RawTableDeclaration {
   readonly width: number;
 }
 
-const tableStructureFailure = (
+export const elfEntryHasFileRange = (
+  kind: "program" | "section",
+  type: number,
+): boolean => type !== 0 && (kind !== "section" || type !== 8);
+
+export const elfTableStructureFailure = (
   kind: "program" | "section",
   table: RawTableDeclaration,
   header: ElfFixedHeader,
@@ -119,7 +124,7 @@ const tableFailure = (
   header: ElfFixedHeader,
   fileSize: number,
 ): string | undefined =>
-  tableStructureFailure(kind, table, header) ??
+  elfTableStructureFailure(kind, table, header) ??
   tableRangeFailure(kind, table, fileSize);
 
 interface TableCounts {
@@ -246,7 +251,7 @@ export function* readElfTableDeclarationsWithPolicy(
     fileSize,
   );
   if (programFailure !== undefined) return err(programFailure);
-  const sectionStructureFailure = tableStructureFailure(
+  const sectionStructureFailure = elfTableStructureFailure(
     "section",
     { offset: sectionOffset, count: sectionCount, width: sectionWidth },
     header,
@@ -364,8 +369,7 @@ function* inspectTableRanges(
             );
       if (!parsed.ok) return err(parsed.error.message);
       const facts = parsed.value;
-      if (facts.type === 0 || (kind === "section" && facts.type === 8))
-        continue;
+      if (!elfEntryHasFileRange(kind, facts.type)) continue;
       const offset = facts.offset;
       const length = "fileSize" in facts ? facts.fileSize : facts.size;
       const failure = rangeFailure(

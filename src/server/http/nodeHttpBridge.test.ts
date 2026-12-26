@@ -98,6 +98,39 @@ it("finishes a HEAD reply without waiting on a teed body whose sibling stays liv
   });
 });
 
+it("retains a real cancellation failure with the same reason as a failed write", async () => {
+  const failure = new Error("write and cancel failed");
+  let deliveryFailure: unknown;
+  let cleanup: Promise<void> | undefined;
+  const server = createServer((_request, response) => {
+    response.write = () => {
+      throw failure;
+    };
+    const source = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(encoder.encode("pending")),
+      cancel: () => Promise.reject(failure),
+    });
+    void writeWebResponse(new Response(source), response, {
+      onBodyCleanup: (pending) => {
+        cleanup = pending;
+      },
+    }).catch((cause: unknown) => {
+      deliveryFailure = cause;
+      response.destroy();
+    });
+  });
+  servers.push(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  await fetch(`http://127.0.0.1:${String(port)}/broken-output`)
+    .then((response) => response.arrayBuffer())
+    .catch(() => undefined);
+
+  expect(deliveryFailure).toBe(failure);
+  await expect(cleanup).rejects.toBe(failure);
+});
+
 it("cancels the body when an asynchronous route resolves after its client left", async () => {
   let cancelled = false;
   let settled = false;

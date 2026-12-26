@@ -480,6 +480,8 @@ describe.skipIf(process.platform === "win32")(
       expect(second.arguments).toContain("-Dfile.encoding=UTF8");
       expect(first.arguments).toContain("-Xmx3G");
       expect(second.arguments).toContain("-Xmx3G");
+      expect(first.arguments).toContain("-XX:-UsePerfData");
+      expect(second.arguments).toContain("-XX:-UsePerfData");
       expect(first.env.HOME).not.toBe(second.env.HOME);
       expect(first.env.TMPDIR).not.toBe(second.env.TMPDIR);
       expect(first.arguments).toContain(`-Duser.home=${first.env.HOME}`);

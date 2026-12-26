@@ -93,6 +93,31 @@ it.each([
 const canonicalCheck =
   'typeof value === "object" && value !== null && !Array.isArray(value)';
 
+it("counts isRecord declarations without a record check", () => {
+  for (const source of [
+    "function isRecord(value) { return Boolean(value); }",
+    "const isRecord = value => typeof value === 'object';",
+  ]) {
+    expect(recordPredicateCounts(source)).toEqual({
+      named: 1,
+      bodies: 0,
+      inline: 0,
+    });
+  }
+});
+
+it("recognizes single-quoted checks with separated array test tokens", () => {
+  const check =
+    "typeof x === 'object' && x !== null && !Array /* check */ . isArray(x)";
+  expect(
+    recordPredicateCounts(`const test = x => ${check}; if (${check}) {}`),
+  ).toEqual({
+    named: 0,
+    bodies: 1,
+    inline: 1,
+  });
+});
+
 it("ignores declarations and predicates inside quoted source, comments, and regexes", () => {
   const helper = `const isRecord = value => ${canonicalCheck};`;
   const source = [

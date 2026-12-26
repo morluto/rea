@@ -35,6 +35,7 @@ import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const JAVA_PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
+const GHIDRA_JAVA_PROBE_TIMEOUT_MS = 15_000;
 
 export interface GhidraJavaObservation {
   readonly version: string;
@@ -58,6 +59,7 @@ export interface GhidraJavaProbeFailure {
   readonly detail: string;
   readonly cancellation?: { readonly reason: unknown };
   readonly processErrorCode?: string;
+  readonly timeoutMs?: number;
   readonly output?: AnalysisCapturedOutput;
   readonly properties?: {
     readonly version: string | null;
@@ -130,6 +132,7 @@ const observeGhidraJava = async (
 ): Promise<
   Result<GhidraJavaObservation, GhidraJavaProbeFailure | AnalysisError>
 > => {
+  const timeoutMs = options.timeoutMs ?? GHIDRA_JAVA_PROBE_TIMEOUT_MS;
   let interpreted:
     | Result<GhidraJavaObservation, GhidraJavaProbeFailure>
     | undefined;
@@ -153,7 +156,7 @@ const observeGhidraJava = async (
         sweepTokenOwnedProcesses: true,
       },
       {
-        timeoutMs: options.timeoutMs ?? 5000,
+        timeoutMs,
         diagnosticBytes: JAVA_PROBE_MAX_OUTPUT_BYTES,
         acceptNonZeroExit: true,
         observeCompleted: (snapshot) => {
@@ -283,6 +286,7 @@ const observeGhidraJava = async (
             : "runtime_unavailable",
         detail: `${command}: ${errorMessage(cause)}`,
         ...(code === undefined ? {} : { processErrorCode: code }),
+        ...(commandFailure?.reason === "timeout" ? { timeoutMs } : {}),
         ...(output === undefined ? {} : { output }),
       };
       if (preparation !== undefined)

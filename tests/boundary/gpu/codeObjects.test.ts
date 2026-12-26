@@ -1716,6 +1716,29 @@ it.each([9, 10])(
     ).toBe(conflict);
   },
 );
+it.each([
+  ["declares no argument records", "", 0],
+  ["declares only a parameter constant bank", "040a08000100000010020800", null],
+  ["declares only constant-bank parameter offsets", "040c040000000000", null],
+] as const)(
+  "reads a CUBIN kernel whose nv.info %s",
+  async (_case, argumentRecords, expected) => {
+    const nvccZeroParameterKernelInfo =
+      "043704007e00000003500000031bff00041c0400100000000436040008000000";
+    const result = await inspectSuccessfully(
+      cubinFixture({
+        kernelInfo: `${nvccZeroParameterKernelInfo}${argumentRecords}`,
+      }),
+    );
+    expect(result.value.kernels[0]).toMatchObject({
+      name: "add_one",
+      parameter_count: expected,
+      parameter_bytes: expected,
+      parameters: [],
+    });
+    expect(result.value.objects[0]!.inspection).toBe("complete");
+  },
+);
 it("iterates flat concatenated fatbins beyond the genuine container nesting limit", async () => {
   const result = await inspectSuccessfully(
     Buffer.concat(Array.from({ length: 20 }, () => cudaFixture())),
@@ -3232,4 +3255,37 @@ it("applies max_structure_bytes independently of max_object_bytes and covers PE,
     max_parser_visits: 4096,
   });
   expect(cubinRecovered.value.objects[0]?.inspection).toBe("complete");
+});
+
+it("separates short GPU container payloads from conflicting declarations", async () => {
+  const cuda = cudaFixture();
+  for (const [container, format, width] of [
+    [cuda, "cuda-fatbin", 16],
+    [ccobFixture(2), "hip-bundle", 24],
+    [ccobFixture(3), "hip-bundle", 32],
+  ] as const) {
+    const cut = container.subarray(0, -2);
+    expect(await inspect(cut, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format,
+          field: "payload",
+          offset: width,
+          extent: {
+            availableBytes: cut.length - width,
+            requiredBytes: container.length - width,
+          },
+        },
+      },
+    });
+  }
+  const invalid = ccobFixture(2);
+  invalid.writeUInt32LE(23, 8);
+  for (const input of [invalid, hipFixture().subarray(0, 38)])
+    expect(await inspect(input, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "malformed" } },
+    });
 });

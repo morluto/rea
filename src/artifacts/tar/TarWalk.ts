@@ -70,6 +70,7 @@ export interface TarWalk {
   readonly paxHeaders: number;
   readonly endState: TarEndState;
   readonly endOffset: number;
+  readonly firstNonzeroPadding: number | undefined;
   readonly trailingNonZeroBytes: number;
   readonly streamBytes: number;
   readonly limitations: readonly string[];
@@ -271,6 +272,23 @@ export const walkTar = async (
   let longLink: Uint8Array | undefined;
   let endState: TarEndState | undefined;
   let endOffset = 0;
+  let firstNonzeroPadding: number | undefined;
+  const consumePadding = async (size: number): Promise<boolean> => {
+    const length = tarPaddedSize(size) - size;
+    if (length === 0) return true;
+    if (firstNonzeroPadding !== undefined)
+      return (await stream.skip(length, signal)) === length;
+    const start = stream.position;
+    const bytes = await stream.read(length, signal);
+    const index = bytes.findIndex((byte) => byte !== 0);
+    if (index !== -1) {
+      firstNonzeroPadding = start + index;
+      limitations.push(
+        `The first nonzero byte in block padding is at tar stream offset ${String(firstNonzeroPadding)}. It is outside the declared data.`,
+      );
+    }
+    return bytes.length === length;
+  };
   let trailingNonZeroBytes = 0;
   const recordCarrierTail = (tail: TrailingCarrierBytes) => {
     if (tail.nonZeroBytes <= 0) return;
@@ -412,8 +430,7 @@ export const walkTar = async (
         if (declaredSize > BigInt(limits.extended_header_bytes))
           throw extendedHeaderLimit(limits, declaredSize);
         const data = await stream.read(size, signal);
-        const padding = await stream.skip(tarPaddedSize(size) - size, signal);
-        if (data.length < size || padding < tarPaddedSize(size) - size) {
+        if (data.length < size || !(await consumePadding(size))) {
           stop(
             "truncated",
             headerOffset,
@@ -584,8 +601,7 @@ export const walkTar = async (
           limitations: memberLimitations,
         });
       }
-      const padding = tarPaddedSize(stored) - stored;
-      if ((await stream.skip(padding, signal)) < padding) {
+      if (!(await consumePadding(stored))) {
         stop(
           "truncated",
           stream.position,
@@ -617,6 +633,7 @@ export const walkTar = async (
     paxHeaders,
     endState: endState ?? "eof",
     endOffset,
+    firstNonzeroPadding,
     trailingNonZeroBytes,
     streamBytes: stream.position,
     limitations,

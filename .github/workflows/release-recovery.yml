@@ -12,6 +12,9 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-recovery-${{ inputs.version }}
   cancel-in-progress: false

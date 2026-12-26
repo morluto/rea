@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
@@ -629,6 +630,52 @@ it("projects provider output loss as truncated diagnostics without inventing a b
   }
 });
 
+it("retries owned cleanup without adding connect listeners to closed pipes", async () => {
+  const producer = Object.assign(new EventEmitter(), {
+    stdin: new Socket(),
+    stdout: new Socket(),
+    stderr: new Socket(),
+    exitCode: null,
+    signalCode: null,
+    kill: () => false,
+    ref: vi.fn(),
+    unref: vi.fn(),
+  });
+  let verified = false;
+  const supervisor = new ProviderProcessSupervisor({
+    process: producer,
+    ownsProcessLifetime: true,
+    cleanup: async () =>
+      verified
+        ? { cleaned: true, signaled: false }
+        : { cleaned: false, reason: "cleanup still pending" },
+  });
+  const pipes = [producer.stdin, producer.stdout, producer.stderr];
+  for (const pipe of pipes) pipe.destroy();
+  producer.emit("exit", 0, null);
+  producer.emit("close", 0, null);
+  try {
+    const listeners = () => pipes.map((pipe) => pipe.listenerCount("connect"));
+    const before = listeners();
+    supervisor.unrefOutputStreams();
+    for (let retry = 0; retry < 3; retry++) {
+      await expect(supervisor.stop()).resolves.toMatchObject({
+        status: "incomplete",
+        reason: "cleanup still pending",
+      });
+    }
+    verified = true;
+    await expect(supervisor.stop()).resolves.toEqual({
+      status: "verified-cleanup",
+    });
+    expect(producer.ref).toHaveBeenCalledTimes(4);
+    expect(producer.unref).toHaveBeenCalledTimes(3);
+    expect(listeners()).toEqual(before);
+  } finally {
+    supervisor.dispose();
+  }
+});
+
 it("unreferences process and stream handles when stop reports incomplete cleanup", async () => {
   const unrefProcess = vi.fn();
   const unrefStdin = vi.fn();
@@ -803,6 +850,34 @@ it("marks a stop the owner requested before any signal it sends", async () => {
     signal: "SIGKILL",
     stopRequested: true,
   });
+});
+
+it("delivers output beyond the retained diagnostic budget to an opt-in sink", () => {
+  const producer = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    exitCode: null,
+    signalCode: null,
+    kill: () => false,
+  });
+  const received: Buffer[] = [];
+  const owner = new ProviderProcessSupervisor(
+    { process: producer, ownsProcessLifetime: true },
+    {
+      maxDiagnosticBytes: 3,
+      onOutput: (_stream, chunk) => received.push(Buffer.from(chunk)),
+    },
+  );
+  producer.stdout.write("first");
+  producer.stdout.write("second");
+  expect(Buffer.concat(received).toString()).toBe("firstsecond");
+  expect(owner.snapshot()).toMatchObject({
+    stdout: { text: "fir", observedBytes: 11 },
+    diagnosticTruncated: true,
+  });
+  owner.dispose();
+  producer.stdout.destroy();
+  producer.stderr.destroy();
 });
 
 it("retains a stream's latest bytes in tail retention, with checkpoints over what remains", () => {
