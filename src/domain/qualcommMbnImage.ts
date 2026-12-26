@@ -275,6 +275,10 @@ const checkedImageLength = (
   const payload = length - headerBytes;
   if (payload > UINT32_MAX || sumSafe([offset, length]) === null) return null;
   if (raw.version === 3 && !v3PointersPlausible(raw, ranges)) return null;
+  if (raw.version === 6) {
+    const metadata = (raw.metadata0Size ?? 0) + (raw.metadata1Size ?? 0);
+    if (raw.imageSize === payload - metadata) return length;
+  }
   return raw.imageSize === payload ? length : null;
 };
 
