@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect, it } from "vitest";
+import { ZipReader } from "@zip.js/zip.js";
+import { expect, it, vi } from "vitest";
 
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -16,6 +17,7 @@ import {
   PACKAGE_AID,
 } from "../domain/java/javaCardCap.fixture.js";
 import { extractArtifact } from "../artifacts/extraction/ArtifactExtraction.js";
+import { ArtifactEntryContentUnavailable } from "./ArtifactReader.js";
 import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { ZipArtifactReader } from "./ZipArtifactReader.js";
 
@@ -201,6 +203,38 @@ it.each([
     ).rejects.toThrow(/CRC32/i);
   },
 );
+
+it("reuses a listed Header index when reopening the same Applet member", async () => {
+  const path = await createTestTempFile(
+    "rea-java-card-",
+    "a.cap",
+    zipArchive([{ ...APPLET, crc: 0 }, HEADER]),
+  );
+  const reader = new ZipArtifactReader(path, "zip", {
+    integrity: "record-and-continue",
+  });
+  try {
+    const applet = (await collectEntries(reader)).find(
+      (entry) => entry.path === APPLET.name,
+    );
+    if (applet === undefined) throw new Error("Expected the listed Applet");
+    const walk = vi.spyOn(ZipReader.prototype, "getEntriesGenerator");
+    try {
+      for (const read of [1, 2]) {
+        const contents = await reader.open(applet);
+        await expect(
+          contents.toArray(),
+          `read ${String(read)}`,
+        ).rejects.toBeInstanceOf(ArtifactEntryContentUnavailable);
+      }
+      expect(walk).toHaveBeenCalledTimes(1);
+    } finally {
+      walk.mockRestore();
+    }
+  } finally {
+    await reader.close();
+  }
+});
 
 it("adds nothing to a ZIP without a Java Card header", async () => {
   expect(await observe([APPLET, { name: "Header.cap" }])).toBeUndefined();

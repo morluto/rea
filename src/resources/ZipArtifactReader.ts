@@ -363,6 +363,7 @@ export class ZipArtifactReader implements ArtifactReader {
   readonly #integrity: ArtifactIntegrityPolicyName;
   readonly #memberNames: ZipMemberNames;
   #rootMetadata: JarManifestMetadata | JavaCardCapMetadata | undefined;
+  #javaCardHeaderIndex: Promise<ReadonlySet<string> | undefined> | undefined;
 
   formatMetadata(): JarManifestMetadata | JavaCardCapMetadata | undefined {
     return this.#rootMetadata;
@@ -614,26 +615,37 @@ export class ZipArtifactReader implements ArtifactReader {
     signal: AbortSignal,
   ): Promise<boolean> {
     this.#assertOpen(signal);
+    const headers = await (this.#javaCardHeaderIndex ??=
+      this.#readJavaCardHeaderIndex().catch((cause: unknown) => {
+        this.#javaCardHeaderIndex = undefined;
+        throw cause;
+      }));
+    this.#assertOpen(signal);
+    await this.#source.verify();
+    this.#assertOpen(signal);
+    return headers?.has(directory) === true;
+  }
+
+  async #readJavaCardHeaderIndex(): Promise<ReadonlySet<string> | undefined> {
     const paths = new ZipMemberPaths(this.#memberNames);
-    const enumeration = this.#directoryRecords(signal);
+    const headers = new Set<string>();
+    const enumeration = this.#directoryRecords();
     this.#enumerations.add(enumeration);
     try {
+      let seen = 0;
       for await (const { entry, declaredEntries } of enumeration) {
-        this.#assertOpen(signal);
-        if (declaredEntries > this.#memberCount) return false;
+        this.#assertOpen();
+        if (declaredEntries > this.#memberCount || ++seen > this.#memberCount)
+          return undefined;
         const member = paths.resolve(entry);
         if (member?.kind !== "file") continue;
         const component = parseJavaCardComponentPath(member.path);
-        if (
-          component?.directory === directory &&
-          component.name.toLowerCase() === "header"
-        ) {
-          await this.#source.verify();
-          this.#assertOpen(signal);
-          return true;
-        }
+        if (component?.name.toLowerCase() === "header")
+          headers.add(component.directory);
       }
-      return false;
+      await this.#source.verify();
+      this.#assertOpen();
+      return headers;
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();
@@ -671,6 +683,7 @@ export class ZipArtifactReader implements ArtifactReader {
     try {
       await this.#source.closeHandle();
       this.#entries.clear();
+      this.#javaCardHeaderIndex = undefined;
     } catch (cause: unknown) {
       failures.push(cause);
     }
