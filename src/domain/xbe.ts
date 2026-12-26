@@ -73,8 +73,42 @@ const truncatedImageHeader = (fileSize: number) =>
     },
   );
 
+const readerOf = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    true,
+    XBE_FORMAT,
+  );
+
+const locateInHeaders = (
+  baseAddress: number,
+  headersBytes: number,
+  address: number,
+  length: number,
+): number | null => {
+  const at = address - baseAddress;
+  return at >= 0 && at + length <= headersBytes ? at : null;
+};
+
+const headersFitFile = (prefix: Uint8Array, fileSize: number): boolean => {
+  if (prefix.length < XBE_IMAGE_HEADER_BYTES) return false;
+  const image = readerOf(prefix);
+  const headersBytes = image.u32(XBE_FIELD.headersBytes);
+  return (
+    headersBytes >= XBE_IMAGE_HEADER_BYTES &&
+    headersBytes <= fileSize &&
+    locateInHeaders(
+      image.u32(XBE_FIELD.baseAddress),
+      headersBytes,
+      image.u32(XBE_FIELD.sectionHeadersAddress),
+      image.u32(XBE_FIELD.sectionCount) * XBE_SECTION_HEADER_BYTES,
+    ) !== null
+  );
+};
+
 export type XbeClaim =
   | { readonly state: "recognized" }
+  | { readonly state: "signature" }
   | { readonly state: "refused"; readonly reason: string };
 
 export const xbeRecognition = (
@@ -88,7 +122,9 @@ export const xbeRecognition = (
       state: "refused",
       reason: truncatedImageHeader(fileSize).message.replace(/\.$/u, ""),
     };
-  return { state: "recognized" };
+  return {
+    state: headersFitFile(prefix, fileSize) ? "recognized" : "signature",
+  };
 };
 
 export interface XbeRegion {
@@ -103,13 +139,6 @@ export interface XbeImage {
   readonly limitations: readonly string[];
   readonly entries: readonly XbeRegion[];
 }
-
-const readerOf = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    XBE_FORMAT,
-  );
 
 export const xbeHeadersBytes = (imageHeader: Uint8Array): number =>
   readerOf(imageHeader).u32(XBE_FIELD.headersBytes);
@@ -178,10 +207,8 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
       `The headers end at offset ${hex(headersBytes)}; the file ends at offset ${hex(fileSize)}, so header.bin holds ${String(fileSize)} bytes and structures past that offset are not read.`,
     );
 
-  const located = (address: number, length: number): number | null => {
-    const at = address - baseAddress;
-    return address >= baseAddress && at + length <= available ? at : null;
-  };
+  const located = (address: number, length: number): number | null =>
+    locateInHeaders(baseAddress, available, address, length);
   const loaded = headers.subarray(0, available);
   let unreadNameBytes: number | null = available;
   const asciiAt = (address: number, label: string): string | null => {

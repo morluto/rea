@@ -64,6 +64,7 @@ import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
+import { xbe } from "./xbe.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
@@ -787,6 +788,27 @@ it.each([
     },
   },
   {
+    label: "an XBE signature without headers",
+    prepare: (bytes: Buffer) => {
+      bytes.write("XBEH", 0, "ascii");
+    },
+    fallback: recognizedFormat("xbe"),
+  },
+  {
+    label: "an XBE whose headers extend beyond the file",
+    prepare: (bytes: Buffer) => {
+      xbe({ headersBytes: bytes.length + 1 }).copy(bytes);
+    },
+    fallback: recognizedFormat("xbe"),
+  },
+  {
+    label: "an XBE whose section headers lie outside its headers",
+    prepare: (bytes: Buffer) => {
+      xbe({ sectionCount: 0x100 }).copy(bytes);
+    },
+    fallback: recognizedFormat("xbe"),
+  },
+  {
     label: "an NRO extending beyond the file",
     prepare: (bytes: Buffer) => {
       buildNro().copy(bytes);
@@ -1036,6 +1058,7 @@ it.each(["readme.txt", "report--NRO0"])(
 );
 
 it.each([
+  ["xbe", xbe],
   ["nro", buildNro],
   ["nso", buildNso],
 ] as const)(

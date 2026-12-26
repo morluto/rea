@@ -2,8 +2,11 @@
 
 `inspect-artifact` and `extract-artifact` read an original Xbox executable
 (XBE) offline, such as a `default.xbe`. The file name does not matter.
-Recognition reads the magic `XBEH` at offset 0. A file that ends before the
-0x178-byte image header does is refused as truncated.
+Recognition reads the magic `XBEH` at offset 0 and checks that the headers fit
+the file and hold the section headers. If they do not, another format that
+matches the file, such as an ISO 9660 image, takes precedence. Without one, the
+file is still read as an XBE. A file that ends before the 0x178-byte image
+header does is refused as truncated.
 
 Nothing is executed, decrypted or patched. The header signature, section
 digests and certificate keys are neither reported nor checked. Xbox 360

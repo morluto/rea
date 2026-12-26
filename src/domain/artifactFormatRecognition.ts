@@ -280,7 +280,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  whenClaimed("xbe", xbeRecognition),
+  ({ prefix, fileSize }) => {
+    const claim = xbeRecognition(prefix, fileSize);
+    return claim === undefined ? undefined : { ...claim, format: "xbe" };
+  },
   ({ prefix, fileSize }) =>
     hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
       ? { state: "recognized", format: "godot-pck" }
