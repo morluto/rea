@@ -82,6 +82,11 @@ const readElfCompressedSectionHeader = (
   if (bytes.length < headerBytes)
     return { state: "malformed", message: `${subject} header is truncated` };
   const reader = new BinaryReader(bytes, little, "elf");
+  if (bits === 64 && reader.u32(4) !== 0)
+    return {
+      state: "malformed",
+      message: `${subject} has a nonzero compression header reserved word`,
+    };
   const compressionType = reader.u32(0);
   if (
     compressionType !== ELFCOMPRESS_ZLIB &&
