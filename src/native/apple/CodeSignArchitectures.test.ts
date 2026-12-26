@@ -43,22 +43,35 @@ describe("codesign architectures", () => {
         "Mach-O universal (x86_64 arm64 x86_64)",
         fallback,
       ),
-    ).toEqual([
-      { name: "x86_64", selector: "x86_64" },
-      { name: "arm64", selector: "arm64" },
-    ]);
+    ).toEqual({
+      described: null,
+      architectures: [
+        { name: "x86_64", selector: "x86_64" },
+        { name: "arm64", selector: "arm64" },
+      ],
+    });
   });
 
   it("maps x86 to i386 for thin Mach-O targets without thin format prefix", () => {
-    expect(reportedCodeSignArchitectures(null, fallback)).toEqual([
-      { name: "arm64", selector: "arm64" },
-      { name: "i386", selector: "i386" },
-    ]);
+    expect(reportedCodeSignArchitectures(null, fallback)).toEqual({
+      described: null,
+      architectures: [
+        { name: "arm64", selector: "arm64" },
+        { name: "i386", selector: "i386" },
+      ],
+    });
   });
 
-  it("returns empty architectures for Mach-O thin format strings", () => {
-    expect(
-      reportedCodeSignArchitectures("Mach-O thin (arm64)", fallback),
-    ).toEqual([]);
-  });
+  it.each([
+    ["Mach-O thin (arm64)", "arm64"],
+    ["Mach-O thin (arm64", null],
+  ] as const)(
+    "reports the described name without extra slice reads for %s",
+    (format, described) => {
+      expect(reportedCodeSignArchitectures(format, fallback)).toEqual({
+        described,
+        architectures: [],
+      });
+    },
+  );
 });

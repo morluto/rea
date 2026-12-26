@@ -93,17 +93,28 @@ export const codeSignSliceInventory = (
 export const reportedCodeSignArchitectures = (
   format: string | null,
   fallback: readonly string[],
-): CodeSignArchitecture[] => {
+): {
+  readonly described: string | null;
+  readonly architectures: readonly CodeSignArchitecture[];
+} => {
+  const thin = "Mach-O thin ";
+  if (format?.startsWith(thin) === true)
+    return {
+      described:
+        /^\(([^)\r\n]+)\)$/u.exec(format.slice(thin.length))?.[1] ?? null,
+      architectures: [],
+    };
   const universal = /^Mach-O universal \(([^)\r\n]+)\)$/u.exec(
     format ?? "",
   )?.[1];
-  if (universal !== undefined) {
-    const architectures = universal
-      .split(/\s+/u)
-      .filter((architecture) => /^[A-Za-z][A-Za-z0-9_.]*$/u.test(architecture));
-    if (architectures.length > 0)
-      return [...new Set(architectures)].map(codeSignArchitectureNamed);
-  }
-  if (format?.startsWith("Mach-O thin ") === true) return [];
-  return fallback.map(codeSignArchitectureForTarget);
+  const names = universal
+    ?.split(/\s+/u)
+    .filter((architecture) => /^[A-Za-z][A-Za-z0-9_.]*$/u.test(architecture));
+  return {
+    described: null,
+    architectures:
+      names !== undefined && names.length > 0
+        ? [...new Set(names)].map(codeSignArchitectureNamed)
+        : fallback.map(codeSignArchitectureForTarget),
+  };
 };

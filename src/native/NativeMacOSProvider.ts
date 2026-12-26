@@ -6,9 +6,8 @@ import {
   nativeMachoSourceFailure,
   type NativeObservation,
   isNativeOperation,
-  isNonzeroUnsignedObservation,
   canonicalPath,
-  codeSignCaptureFailure,
+  codeSignObservation,
   invocation,
   nativePlistObservation,
   parseEntitlements,
@@ -157,6 +156,111 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 type SignatureRuntimeRootFactory = () => Promise<
   Pick<PrivateRuntimeRoot, "path" | "close">
 >;
+
+interface NativeSignatureReadContext {
+  readonly target: Extract<BinaryTarget, { kind: "executable" }>;
+  readonly signal: AbortSignal | undefined;
+  readonly timeoutMs: number;
+  readonly bundleProvenance: BundleExecutableProvenance | undefined;
+}
+
+type ReadCodeSign = (
+  ...flags: string[]
+) => Promise<ReturnType<typeof codeSignObservation>>;
+
+interface SignatureSliceStates {
+  readonly checked: string[];
+  readonly unsigned: string[];
+}
+
+const readSignatureDetails = async (
+  read: ReadCodeSign,
+  executablePaths: readonly string[],
+  {
+    inventory,
+    selectedArchitecture,
+    fallback,
+  }: {
+    readonly inventory: ReturnType<typeof codeSignSliceInventory> | undefined;
+    readonly selectedArchitecture: CodeSignArchitecture;
+    readonly fallback: readonly string[];
+  },
+) => {
+  const selector =
+    inventory === undefined ? [] : ["-a", selectedArchitecture.selector];
+  const display = await read(...selector, "--verbose=4");
+  if (!display.ok) return display;
+  const requirements = await read(...selector, "-r-");
+  if (!requirements.ok) return requirements;
+  const entitlements = await read(...selector, "--entitlements", ":-");
+  if (!entitlements.ok) return entitlements;
+  const { unsigned } = display.value;
+  const parsed = parseCodeSignature(
+    display.value.capture.stderr,
+    unsigned,
+    executablePaths,
+  );
+  const requirementText =
+    /designated\s*=>\s*(.+)$/mu.exec(requirements.value.capture.stdout)?.[1] ??
+    null;
+  const entitlementValue = parseEntitlements(entitlements.value.capture.stdout);
+  const limitations = [
+    ...parsed.limitations,
+    ...entitlementValue.limitations.map((note) => `Entitlements: ${note}`),
+    "Inspected a digest-verified Mach-O byte snapshot; filesystem-bound signing context and trust validation are not examined.",
+  ];
+  const { architectures, described } =
+    inventory === undefined
+      ? reportedCodeSignArchitectures(parsed.format, fallback)
+      : {
+          architectures: inventory.architectures,
+          described: selectedArchitecture.name,
+        };
+  const unknownSlices = inventory?.unknownSlices ?? false;
+  if (architectures.length > 1 || unknownSlices)
+    limitations.push(
+      `Partial signature coverage: signature identity, hashes, designated requirement, entitlements and runtime state describe the requested ${selectedArchitecture.name} architecture; other slices' metadata is not returned.`,
+    );
+  if (unknownSlices)
+    limitations.push(
+      "Some Mach-O slice identities cannot be mapped to a known codesign selector; their signature states are unknown.",
+    );
+  if (!unsigned && requirements.value.unsigned)
+    limitations.push(
+      "The designated requirement for the requested architecture is unavailable because codesign reported it unsigned.",
+    );
+  if (!unsigned && entitlements.value.unsigned)
+    limitations.push(
+      "The entitlements for the requested architecture are unavailable because codesign reported it unsigned.",
+    );
+
+  return ok({
+    fields: {
+      ...parsed,
+      designated_requirement: requirementText,
+      entitlements: entitlementValue.value,
+      carplay: entitlementValue.carplay,
+      limitations,
+    },
+    architectures,
+    described,
+    unknownSlices,
+  });
+};
+
+const inspectSignatureSliceStates = async (
+  architectures: readonly CodeSignArchitecture[],
+  read: ReadCodeSign,
+  states: SignatureSliceStates,
+): Promise<Result<void, AnalysisError>> => {
+  for (const { name, selector } of architectures) {
+    const slice = await read("-a", selector, "--verbose=4");
+    if (!slice.ok) return slice;
+    states.checked.push(name);
+    if (slice.value.unsigned) states.unsigned.push(name);
+  }
+  return ok(undefined);
+};
 
 interface NativePlistReadContext {
   readonly selection: NativePlistSelection;
@@ -664,17 +768,7 @@ class NativeMacOSClient implements AnalysisClient {
 
   async #inspectBoundSignature(
     binding: SignatureTargetBinding,
-    {
-      target,
-      signal,
-      timeoutMs,
-      bundleProvenance,
-    }: {
-      readonly target: Extract<BinaryTarget, { kind: "executable" }>;
-      readonly signal: AbortSignal | undefined;
-      readonly timeoutMs: number;
-      readonly bundleProvenance: BundleExecutableProvenance | undefined;
-    },
+    { target, signal, timeoutMs, bundleProvenance }: NativeSignatureReadContext,
   ): Promise<Result<InspectSignature, AnalysisError>> {
     const inventory =
       target.format === "mach-o-universal"
@@ -697,125 +791,41 @@ class NativeMacOSClient implements AnalysisClient {
     const selectedArchitecture =
       selected?.architecture ??
       codeSignArchitectureForTarget(target.architecture);
-    const selector =
-      inventory === undefined ? [] : ["-a", selectedArchitecture.selector];
     const executablePaths = [
       binding.snapshotPath,
       ...(await canonicalPath(binding.snapshotPath)),
     ];
-    const display = await this.#captureSignature(
-      binding,
-      ["-d", ...selector, "--verbose=4"],
-      signal,
-      timeoutMs,
-    );
-    if (!display.ok) return display;
-    const unsigned = isNonzeroUnsignedObservation(
-      display.value,
-      binding.snapshotPath,
-      executablePaths,
-    );
-    const displayFailure = codeSignCaptureFailure(
-      this.#signatureResources,
-      display.value,
-      binding.snapshotPath,
-      executablePaths,
-    );
-    if (displayFailure !== null) return err(displayFailure);
-    const requirements = await this.#captureSignature(
-      binding,
-      ["-d", ...selector, "-r-"],
-      signal,
-      timeoutMs,
-    );
-    if (!requirements.ok) return requirements;
-    const requirementsFailure = codeSignCaptureFailure(
-      this.#signatureResources,
-      requirements.value,
-      binding.snapshotPath,
-      executablePaths,
-    );
-    if (requirementsFailure !== null) return err(requirementsFailure);
-    const entitlements = await this.#captureSignature(
-      binding,
-      ["-d", ...selector, "--entitlements", ":-"],
-      signal,
-      timeoutMs,
-    );
-    if (!entitlements.ok) return entitlements;
-    const entitlementsFailure = codeSignCaptureFailure(
-      this.#signatureResources,
-      entitlements.value,
-      binding.snapshotPath,
-      executablePaths,
-    );
-    if (entitlementsFailure !== null) return err(entitlementsFailure);
-    const parsed = parseCodeSignature(
-      display.value.stderr,
-      unsigned,
-      executablePaths,
-    );
-    const requirementText =
-      /designated\s*=>\s*(.+)$/mu.exec(requirements.value.stdout)?.[1] ?? null;
-    const entitlementValue = parseEntitlements(entitlements.value.stdout);
-    const captures = [display.value, requirements.value, entitlements.value];
-    const limitations = [
-      ...parsed.limitations,
-      ...entitlementValue.limitations.map((note) => `Entitlements: ${note}`),
-      "Inspected a digest-verified Mach-O byte snapshot; filesystem-bound signing context and trust validation are not examined.",
-    ];
-    const architectures =
-      inventory?.architectures ??
-      reportedCodeSignArchitectures(
-        parsed.format,
-        target.availableArchitectures,
+    const captures: NativeCommandCapture[] = [];
+    const read = async (...flags: string[]) => {
+      const result = await this.#captureSignature(
+        binding,
+        ["-d", ...flags],
+        signal,
+        timeoutMs,
       );
-    const unknownSlices = inventory?.unknownSlices ?? false;
-    if (architectures.length > 1 || unknownSlices)
-      limitations.push(
-        `Partial signature coverage: signature identity, hashes, designated requirement, entitlements and runtime state describe the requested ${selectedArchitecture.name} architecture; other slices' metadata is not returned.`,
-      );
-    if (unknownSlices)
-      limitations.push(
-        "Some Mach-O slice identities cannot be mapped to a known codesign selector; their signature states are unknown.",
-      );
-    if (
-      !unsigned &&
-      isNonzeroUnsignedObservation(
-        requirements.value,
+      if (!result.ok) return result;
+      captures.push(result.value);
+      return codeSignObservation(
+        this.#signatureResources,
+        result.value,
         binding.snapshotPath,
         executablePaths,
-      )
-    )
-      limitations.push(
-        "The designated requirement for the requested architecture is unavailable because codesign reported it unsigned.",
       );
-    if (
-      !unsigned &&
-      isNonzeroUnsignedObservation(
-        entitlements.value,
-        binding.snapshotPath,
-        executablePaths,
-      )
-    )
-      limitations.push(
-        "The entitlements for the requested architecture are unavailable because codesign reported it unsigned.",
-      );
-    const states = { checked: [] as string[], unsigned: [] as string[] };
-    const described =
-      inventory !== undefined
-        ? selectedArchitecture.name
-        : (/^Mach-O thin \(([^)\r\n]+)\)$/u.exec(parsed.format ?? "")?.[1] ??
-          null);
+    };
+    const details = await readSignatureDetails(read, executablePaths, {
+      inventory,
+      selectedArchitecture,
+      fallback: target.availableArchitectures,
+    });
+    if (!details.ok) return details;
+    const { fields, architectures, described, unknownSlices } = details.value;
+    const states: SignatureSliceStates = { checked: [], unsigned: [] };
     const observation = () =>
       inspectSignatureSchema.parse({
-        ...parsed,
+        ...fields,
         ...(bundleProvenance === undefined
           ? {}
           : { bundle_provenance: bundleProvenance }),
-        designated_requirement: requirementText,
-        entitlements: entitlementValue.value,
-        carplay: entitlementValue.carplay,
         slices: {
           described,
           architectures: architectures.map(({ name }) => name),
@@ -826,19 +836,19 @@ class NativeMacOSClient implements AnalysisClient {
         provenance: captures.map((capture) =>
           invocation(capture, binding.snapshotPath),
         ),
-        limitations,
       });
     if (architectures.length > 1) {
-      const slices = await this.#inspectSignatureSliceStates(
-        binding,
+      const slices = await inspectSignatureSliceStates(
         architectures,
-        executablePaths,
-        { captures, limitations, states },
-        signal,
-        timeoutMs,
+        read,
+        states,
       );
+      if (states.unsigned.length > 0)
+        fields.limitations.push(
+          `Unsigned Mach-O slices: ${states.unsigned.join(", ")}.`,
+        );
       if (!slices.ok) {
-        limitations.push(
+        fields.limitations.push(
           "Architecture-specific signature inspection did not complete; remaining slice signing states are unknown.",
         );
         return err(slices.error.retainPartialObservation(observation()));
@@ -848,52 +858,6 @@ class NativeMacOSClient implements AnalysisClient {
     if (!version.ok)
       return err(version.error.retainPartialObservation(observation()));
     return ok(observation());
-  }
-
-  async #inspectSignatureSliceStates(
-    binding: SignatureTargetBinding,
-    architectures: readonly CodeSignArchitecture[],
-    executablePaths: readonly string[],
-    observation: {
-      captures: NativeCommandCapture[];
-      limitations: string[];
-      states: { checked: string[]; unsigned: string[] };
-    },
-    signal: AbortSignal | undefined,
-    timeoutMs: number,
-  ): Promise<Result<void, AnalysisError>> {
-    const { captures, limitations, states } = observation;
-    let unsignedNote: number | undefined;
-    for (const { name, selector } of architectures) {
-      const slice = await this.#captureSignature(
-        binding,
-        ["-d", "-a", selector, "--verbose=4"],
-        signal,
-        timeoutMs,
-      );
-      if (!slice.ok) return slice;
-      captures.push(slice.value);
-      if (slice.value.exitCode === 0) {
-        states.checked.push(name);
-        continue;
-      }
-      const failure = codeSignCaptureFailure(
-        this.#signatureResources,
-        slice.value,
-        binding.snapshotPath,
-        executablePaths,
-      );
-      if (failure !== null) return err(failure);
-      states.checked.push(name);
-      states.unsigned.push(name);
-      if (unsignedNote === undefined) {
-        unsignedNote = limitations.length;
-        limitations.push("");
-      }
-      limitations[unsignedNote] =
-        `Unsigned Mach-O slices: ${states.unsigned.join(", ")}.`;
-    }
-    return ok(undefined);
   }
 
   async #captureSignature(

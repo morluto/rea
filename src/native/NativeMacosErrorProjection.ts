@@ -60,7 +60,7 @@ import {
   inspectPlistSchema,
   type NativeCommandInvocation,
 } from "../domain/native/nativeInspection.js";
-import type { Result } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
 import {
   NativeCommandFailure,
   failureCapture,
@@ -456,16 +456,20 @@ export const canonicalPath = async (path: string): Promise<string[]> => {
   }
 };
 
-export const codeSignCaptureFailure = (
+export const codeSignObservation = (
   resources: ArtifactResourceScope,
   capture: NativeCommandCapture,
   snapshotPath: string,
   executablePaths: readonly string[],
-): AnalysisError | null =>
-  capture.exitCode === 0 ||
-  isNonzeroUnsignedObservation(capture, snapshotPath, executablePaths)
-    ? null
-    : translateCodeSignExitFailure(capture, resources);
+): Result<
+  { readonly capture: NativeCommandCapture; readonly unsigned: boolean },
+  AnalysisError
+> => {
+  if (capture.exitCode === 0) return ok({ capture, unsigned: false });
+  return isNonzeroUnsignedObservation(capture, snapshotPath, executablePaths)
+    ? ok({ capture, unsigned: true })
+    : err(translateCodeSignExitFailure(capture, resources));
+};
 
 export const invocation = (
   capture: NativeCommandCapture,
