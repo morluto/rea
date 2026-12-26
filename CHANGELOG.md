@@ -55,7 +55,7 @@
 - List both leaves when a PE file repeats a resource language, as in Microsoft's signed `System.ValueTuple.dll`. `inspect-pe-resources` refused the whole file. [#25299](https://github.com/morluto/rea/pull/25299). Thanks @Plastic-time.
 - Skip remeasuring omitted diagnostics once a CLI or MCP error summary meets its schema. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Read mitmproxy 12.2.3, 12.3.1 and 12.3.2 HAR files that contain a failed request, such as a refused connection or a failed DNS lookup, in `inspect-web-network-capture`. Thanks @Plastic-time.
+- Read mitmproxy 12.2.3, 12.3.1 and 12.3.2 HAR files that contain a failed request, such as a refused connection or a failed DNS lookup, in `inspect-web-network-capture`. [#25377](https://github.com/morluto/rea/pull/25377). Thanks @Plastic-time.
 
 - Read Playwright 1.64.1, 1.65.1 and 1.65.2 `recordHar` files that hold a WebSocket, an open event stream or an unfinished request, and files from `mode: "minimal"`. Their unmeasured times are `-1`, and one such entry made REA refuse the whole file. [#25313](https://github.com/morluto/rea/pull/25313). Thanks @Plastic-time.
 
