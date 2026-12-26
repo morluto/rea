@@ -81,8 +81,6 @@ interface Vftable {
 }
 
 class MfcImage {
-  readonly #stubs = new Map<number, PeCodeStub>();
-
   constructor(
     readonly sections: PeSectionBytes,
     readonly machine: number,
@@ -90,12 +88,7 @@ class MfcImage {
   ) {}
 
   stub(rva: number): PeCodeStub {
-    let stub = this.#stubs.get(rva);
-    if (stub === undefined) {
-      stub = resolvePeCodeStub(this.sections, this.machine, rva);
-      this.#stubs.set(rva, stub);
-    }
-    return stub;
+    return resolvePeCodeStub(this.sections, this.machine, rva);
   }
 
   async eachSlot(
@@ -158,6 +151,7 @@ const candidateAt = (
   const name = sections.cString(nameRva, MAXIMUM_NAME_BYTES);
   if (name === null || !CLASS_NAME.test(name)) return null;
   const rva = section.start + offset;
+  if (sections.sectionAt(rva, recordBytes) !== section) return null;
   const createField = rva + pointerBytes + 8;
   const createObjectRva = sections.pointer(createField);
   if (
@@ -521,7 +515,10 @@ export const parseMfcClassesFromHandle = async (
     address_space: "rva",
     base_links: baseLinks.size > 1 ? "mixed" : baseLink,
     coverage: {
-      status: unresolvedBases === 0 && importsKnown ? "complete" : "partial",
+      status:
+        unresolvedBases === 0 && importsKnown && !sections.overlapping
+          ? "complete"
+          : "partial",
       total_classes: classes.length,
       serializable_classes: classes.filter(({ schema }) => schema !== null)
         .length,
@@ -543,6 +540,7 @@ export const parseMfcClassesFromHandle = async (
       ...(classes.length === 0 ? [MFC_CLASS_LIMITATIONS.none] : []),
       ...(ordinalOnly ? [MFC_CLASS_LIMITATIONS.ordinal] : []),
       ...(importsKnown ? [] : [MFC_CLASS_LIMITATIONS.imports]),
+      ...(sections.overlapping ? [MFC_CLASS_LIMITATIONS.overlap] : []),
       ...(unresolvedBases === 0 ? [] : [MFC_CLASS_LIMITATIONS.chain]),
     ],
   };

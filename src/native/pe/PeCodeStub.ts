@@ -77,6 +77,12 @@ const decodeX86 = (
       ? null
       : { kind: "jump", rva: rva + 5 + displacement };
   }
+  if (opcode === 0xeb) {
+    const displacement = sections.u8(rva + 1);
+    return displacement === null
+      ? null
+      : { kind: "jump", rva: rva + 2 + signExtend(displacement, 8) };
+  }
   if (machine === IMAGE_FILE_MACHINE_I386) {
     if (opcode === 0xb8 && sections.u8(rva + 5) === 0xc3) {
       const target = sections.pointer(rva + 1);

@@ -29,6 +29,8 @@ export const mfcRecordLimit = (
   parameterBudgetLimit("max_records", MFC_RECORD_BUDGET, effectiveValue);
 
 export const MFC_CLASS_LIMITATIONS = {
+  overlap:
+    "Some sections of this image overlap. Records and functions in the shared address ranges were not read, so classes can be missing.",
   scope:
     "Records are found by their layout in initialized data and nothing is executed. A class is listed when its base chain reaches CObject or an imported base, or when a function in a vftable returns its record.",
   none: "No MFC runtime class record was found. The program may not use MFC, may be packed, or may use only MFC classes that live in the MFC DLL.",

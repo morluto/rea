@@ -69,6 +69,9 @@ lead to `CObject` or to an imported base, or when a vftable returns its record.
 Programs built without optimization use longer functions that are not decoded, so
 their vftables and imported bases can be missing.
 
+If two sections of the image overlap, the shared addresses are not read and
+`coverage.status` is `partial`.
+
 ## Limits
 
 - `max_file_bytes` (default 64 MiB, at most 512 MiB) bounds the bytes read from

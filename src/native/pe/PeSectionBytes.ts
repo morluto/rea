@@ -20,6 +20,7 @@ export interface PeLoadedSection {
 
 export class PeSectionBytes {
   readonly pointerBytes: 4 | 8;
+  readonly overlapping: boolean;
   readonly #baseLow: number;
   readonly #baseHigh: number;
   readonly #sectionAt: ReturnType<typeof indexPeSectionRvas<PeLoadedSection>>;
@@ -38,17 +39,21 @@ export class PeSectionBytes {
         section,
       })),
     );
+    this.overlapping = sections.some(
+      ({ start }) => this.#sectionAt(start).overlaps,
+    );
   }
 
   static async load(source: ByteSource, image: PeImage) {
-    const skipped = new Set(
-      [RESOURCE_DIRECTORY, EXCEPTION_DIRECTORY].flatMap((index) => {
-        const directory = image.pe_data_directories[index];
-        return directory === undefined || directory.size === 0
-          ? []
-          : [directory.address];
-      }),
+    const directories = [RESOURCE_DIRECTORY, EXCEPTION_DIRECTORY].flatMap(
+      (index) => image.pe_data_directories[index] ?? [],
     );
+    const isDirectory = (section: PeImage["sections"][number]): boolean =>
+      directories.some(
+        ({ address, size }) =>
+          address === section.virtual_address &&
+          size >= Math.min(section.size, section.virtual_size),
+      );
     const sections: PeLoadedSection[] = [];
     for (const section of image.sections) {
       const executable =
@@ -58,7 +63,7 @@ export class PeSectionBytes {
         !section.file_backed ||
         (!executable &&
           ((section.characteristics & IMAGE_SCN_MEM_DISCARDABLE) !== 0 ||
-            skipped.has(section.virtual_address)))
+            isDirectory(section)))
       )
         continue;
       sections.push({
@@ -82,9 +87,13 @@ export class PeSectionBytes {
   }
 
   sectionAt(rva: number, bytes = 1): PeLoadedSection | undefined {
-    const section = this.#sectionAt(rva).section?.section;
-    return section !== undefined && rva + bytes <= section.end
-      ? section
+    const { section, overlaps, nextStart } = this.#sectionAt(rva);
+    const end = rva + bytes;
+    return section !== undefined &&
+      !overlaps &&
+      end <= section.end &&
+      end <= nextStart
+      ? section.section
       : undefined;
   }
 
@@ -143,6 +152,8 @@ export class PeSectionBytes {
     const { bytes } = section.reader;
     const window = bytes.subarray(start, start + maximumBytes + 1);
     const end = window.indexOf(0);
-    return end <= 0 ? null : window.toString("latin1", 0, end);
+    return end <= 0 || this.sectionAt(rva, end + 1) === undefined
+      ? null
+      : window.toString("latin1", 0, end);
   }
 }

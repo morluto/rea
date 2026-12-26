@@ -224,6 +224,56 @@ it("finds records in a code section that also holds read-only data", async () =>
   });
 });
 
+it("finds records in a section that starts with the resource directory", async () => {
+  const { bytes } = buildMfcImage([{ name: "CObject", size: 8 }]);
+  bytes.writeUInt32LE(0x4000, 0x98 + 112 + 16);
+  bytes.writeUInt32LE(0x10, 0x98 + 112 + 20);
+  expect(await inspectBytes(bytes)).toMatchObject({
+    ok: true,
+    value: { classes: [{ name: "CObject" }] },
+  });
+});
+
+it("reads nothing from address ranges that two sections share", async () => {
+  const { bytes } = buildMfcImage([{ name: "CObject", size: 8 }]);
+  const rdata = bytes.indexOf(".rdata");
+  bytes.writeUInt32LE(0x3000, rdata + 8);
+  bytes.writeUInt32LE(0x3000, rdata + 16);
+  expect(await inspectBytes(bytes)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", total_classes: 0 },
+      limitations: expect.arrayContaining([
+        expect.stringMatching(/sections of this image overlap/u),
+      ]),
+    },
+  });
+});
+
+it("follows short jumps to the getter and to Serialize", async () => {
+  const { bytes } = buildMfcImage([
+    { name: "CObject", size: 8, vftables: [{ serialize: 1 }] },
+    {
+      name: "CDoc",
+      base: "CObject",
+      vftables: [{ serialize: "thunk", thunkedGetter: true }],
+    },
+  ]);
+  const longJumps = await inspectBytes(bytes);
+  let jumps = 0;
+  for (let offset = 0x400; offset < 0x1400; offset += 16)
+    if (bytes[offset] === 0xe9) {
+      jumps++;
+      bytes.writeInt8(bytes.readInt32LE(offset + 1) + 3, offset + 1);
+      bytes[offset] = 0xeb;
+    }
+  expect(jumps).toBe(2);
+  const shortJumps = await inspectBytes(bytes);
+  if (!longJumps.ok || !shortJumps.ok) throw new Error("Expected both reports");
+  expect(shortJumps.value.classes).toEqual(longJumps.value.classes);
+  expect(shortJumps.value.coverage.classes_without_vftable).toBe(0);
+});
+
 it("keeps a class whose base is damaged and drops unlinked look-alikes", async () => {
   const { report, classNamed } = await inspect([
     { name: "CLinked", base: { rva: 0x4ff0 }, vftables: [{}] },
