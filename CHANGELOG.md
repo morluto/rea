@@ -2670,7 +2670,7 @@
 
 - Batch reads outside selected byte windows in entropy and printable string scans.
 
-- Name the sparse files that tar inventory omits by their real path instead of GNU tar's `GNUSparseFile.N` placeholder, and keep reading when that path is not UTF-8. Thanks @Plastic-time.
+- Name the sparse files that tar inventory omits by their real path instead of GNU tar's `GNUSparseFile.N` placeholder, and keep reading when that path is not UTF-8. [#24762](https://github.com/morluto/rea/pull/24762). Thanks @Plastic-time.
 
 - Reject process event waits outside Node’s timer range before registering them. [#19655](https://github.com/morluto/rea/pull/19655). Thanks @ShuaixinHuang01.
 
