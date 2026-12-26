@@ -355,8 +355,6 @@ it("keeps exact local, ambiguous URL, computed and unparseable glue distinct", (
 
 it("retains .wasm references in glue whose conditional arrows only parse as JavaScript", () => {
   const candidates = ["/app/module.wasm"];
-  // TypeScript grammar reads `n===0?H=>(x):H=>(y)` as a return type, so the
-  // unnamed-source fallback fails the file; the .js filename selects JavaScript.
   const conditional = associateWasmGlue(
     'const pick=n===0?H=>({start:H.startY}):H=>({start:H.startX});\nfetch("./module.wasm");\n',
     "/app/glue.js",
@@ -436,7 +434,6 @@ it.each([
   ["\n", 2],
   ["\r", 2],
   ["\r\n", 2],
-  // JSON.stringify leaves LS and PS literal, so they advance the source line.
   ["\u2028", 3],
   ["\u2029", 3],
 ] as const)(

@@ -1,3 +1,4 @@
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { Evidence } from "../domain/evidence.js";
 import type { CliInstance } from "./types.js";
@@ -7,9 +8,8 @@ import {
   evidenceBundleOption,
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 
-/** Reuse standard CLI publication so summaries keep their complete source closure on disk. */
 export const registerStaticObservedEndpointsCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -47,13 +47,10 @@ export const registerStaticObservedEndpointsCommand = (
           return { ok: true, value: compared.value.evidence };
         },
       );
-      return publishCliAnalysisEvidence(result, {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(result), {
         operation,
         signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        rerunRecoversResult: delivery.rerunRecoversResult,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
+        ...delivery,
         sourceEvidence: sources,
       });
     },

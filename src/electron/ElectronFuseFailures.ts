@@ -21,7 +21,7 @@ import {
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { electronFuseBudgetLimit } from "../domain/electron/electronFuses.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ZodError } from "zod";
 import {
@@ -34,14 +34,12 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Translate the shared fuse reader without replacing its producing outcome or cleanup owner. */
 export const electronFuseFailure = (
   cause: unknown,
   path: string,
   operation = OPERATION,
   field = "path",
 ): AnalysisError => {
-  // The path is well formed; what it selects is not an Electron binary.
   const selection = (
     reason: "invalid_value" | "invalid_format",
     message: string,
@@ -90,21 +88,29 @@ export const electronFuseFailure = (
   if (cause instanceof ElectronFusePathFailure)
     return selection(cause.reason, cause.message, cause);
   if (cause instanceof ElectronFuseResourceFailure) {
-    const { name, maximum } = cause.limit;
+    const { name, maximum, required } = cause.limit;
     const fileSize = name === "maximum_input_bytes";
+    const requiredBytes =
+      typeof required === "bigint"
+        ? required <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(required)
+          : undefined
+        : typeof required === "number" && Number.isSafeInteger(required)
+          ? required
+          : undefined;
+    const limit = fileSize
+      ? electronFuseBudgetLimit("max_file_bytes", maximum, requiredBytes)
+      : name === "maximum_fuses"
+        ? electronFuseBudgetLimit("max_fuses", maximum)
+        : electronFuseBudgetLimit("max_sentinels_per_slice", maximum);
     return parseLimitConstraint(
       operation,
       fileSize ? "file-size" : "capacity",
       cause,
       {
         legacyMaximumKey: name,
-        ...fixedAllowanceOptions(
-          fileSize
-            ? "the Electron fuse input allowance"
-            : "The Electron fuse sentinel inventory",
-          fileSize ? "input" : "count",
-          { limit: maximum, unit: fileSize ? "bytes" : "sentinels per slice" },
-        ),
+        limit,
+        retryable: false,
       },
     );
   }

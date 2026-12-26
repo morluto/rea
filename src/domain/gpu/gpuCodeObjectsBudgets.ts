@@ -83,7 +83,6 @@ const GPU_CODE_OBJECTS_BUDGETS = {
 
 type GpuCodeObjectsBudgetParameter = keyof typeof GPU_CODE_OBJECTS_BUDGETS;
 
-/** Optional per-call budget fields for `inspect_gpu_code_objects`. */
 export const gpuCodeObjectsBudgetFields = {
   max_object_bytes: GPU_CODE_OBJECTS_BUDGETS.max_object_bytes.field,
   max_work_bytes: GPU_CODE_OBJECTS_BUDGETS.max_work_bytes.field,
@@ -95,7 +94,6 @@ export const gpuCodeObjectsBudgetFields = {
   max_token_bytes: GPU_CODE_OBJECTS_BUDGETS.max_token_bytes.field,
 } as const;
 
-/** Effective per-inspection GPU budgets after applying defaults to omitted fields. */
 export interface GpuCodeObjectsBudgets {
   readonly maxObjectBytes: number;
   readonly maxWorkBytes: number;

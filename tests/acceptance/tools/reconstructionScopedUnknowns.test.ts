@@ -1,7 +1,4 @@
-import {
-  fileIdentity,
-  fileSubjectDisplay,
-} from "../../fixtures/evidenceSubject.js";
+import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { expect, it } from "vitest";
 
@@ -18,25 +15,17 @@ const completeDiscovery = {
 
 const unchangedLeft = () => {
   const fixture = FUNCTION_COMPARISON_EXAMPLE.left;
-  return createEvidence(
-    {
-      path: fileSubjectDisplay(fixture.subject).local_path,
-      sha256: fileIdentity(fixture.subject).sha256,
-      format: fileIdentity(fixture.subject).format,
+  return createEvidence(fileSubjectTarget(fixture.subject), fixture.provider, {
+    operation: fixture.operation,
+    parameters: fixture.parameters,
+    result: fixture.normalized_result,
+    confidence: fixture.confidence,
+    authority: fixture.authority,
+    relationshipCoverage: {
+      status: "complete",
+      discovery: completeDiscovery,
     },
-    fixture.provider,
-    {
-      operation: fixture.operation,
-      parameters: fixture.parameters,
-      result: fixture.normalized_result,
-      confidence: fixture.confidence,
-      authority: fixture.authority,
-      relationshipCoverage: {
-        status: "complete",
-        discovery: completeDiscovery,
-      },
-    },
-  );
+  });
 };
 
 const unchangedRight = (left: ReturnType<typeof unchangedLeft>) => {

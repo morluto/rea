@@ -5,7 +5,10 @@ import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisOutputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import {
   withEvidenceCallerInputPath,
   type Evidence,
@@ -16,10 +19,7 @@ import type {
   ExecutionOptions,
   RetainedResourceScope,
 } from "../../ports/AnalysisProvider.js";
-import {
-  type ArtifactResourceScope,
-  translateArtifactFailure,
-} from "../../resources/index.js";
+import { translateArtifactFailure } from "../../resources/index.js";
 import type { InspectArtifactDirectory } from "../../ports/artifacts/ArtifactDirectoryInspectionPort.js";
 import type { DirectAnalysisDependencies } from "../DirectAnalysisDependencies.js";
 import {
@@ -27,33 +27,26 @@ import {
   withSessionCleanup,
 } from "../DirectAnalysisCleanup.js";
 
-/** The owners a path-selected `inspect_artifact` runs with. */
 export interface ArtifactPathInspectionDependencies {
   readonly inspectArtifactDirectory: InspectArtifactDirectory;
   readonly createArtifactBinarySession: DirectAnalysisDependencies["createArtifactBinarySession"];
 }
 
-/**
- * The absolute directory a selected path names, resolved against the
- * caller's working directory as target admission resolves a file, or
- * undefined when it names no directory. `inspect_artifact` inventories that
- * directory as a tree instead of opening it as a session target; a path that
- * cannot be read is left to target admission, which owns its refusal.
- */
 export const selectedArtifactDirectory = async (
   path: string,
-): Promise<string | undefined> => {
+  signal?: AbortSignal,
+): Promise<Result<string | undefined, AnalysisError>> => {
+  if (signal?.aborted) return err(cancelledBy("inspect_artifact", signal));
   const absolute = absoluteCallerPath(path);
-  return stat(absolute).then(
+  const directory = await stat(absolute).then(
     (metadata) => (metadata.isDirectory() ? absolute : undefined),
     () => undefined,
   );
+  return signal?.aborted
+    ? err(cancelledBy("inspect_artifact", signal))
+    : ok(directory);
 };
 
-/**
- * Retry any retained failed cleanup in `retained` before starting new path
- * inspection work, and refuse new acquisitions while cleanup stays unresolved.
- */
 export const runInRetainedArtifactScope = async <T>(
   retained: RetainedResourceScope | undefined,
   path: string,
@@ -67,13 +60,18 @@ export const runInRetainedArtifactScope = async <T>(
   }
 };
 
-/**
- * Inspect the artifact at a caller-selected path, independently of any open
- * session target: a directory is inventoried as a tree, and any other path
- * is admitted as a target in its own artifact-only session that closes
- * before this returns. Whatever could not be released stays in `retained`,
- * the caller's lifetime, so closing that lifetime retries it.
- */
+const inspectedInventory = (
+  execution: AnalysisExecution,
+  path: string,
+): Evidence | undefined => {
+  const inventory = execution.sourceEvidence?.find(
+    (evidence) => evidence.operation === "inventory_artifact",
+  );
+  return inventory === undefined
+    ? undefined
+    : withEvidenceCallerInputPath(inventory, path);
+};
+
 export const executeArtifactPathInspection = async (
   dependencies: ArtifactPathInspectionDependencies,
   path: string,
@@ -82,16 +80,18 @@ export const executeArtifactPathInspection = async (
   retained?: RetainedResourceScope,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   runInRetainedArtifactScope(retained, path, async () => {
-    const directory = await selectedArtifactDirectory(path);
-    if (directory !== undefined)
+    const directory = await selectedArtifactDirectory(path, options.signal);
+    if (!directory.ok) return directory;
+    if (directory.value !== undefined)
       return dependencies.inspectArtifactDirectory(
-        directory,
+        directory.value,
         parameters,
         options,
         retained,
       );
     const session = await dependencies.createArtifactBinarySession();
-    return withSessionCleanup(
+    let completedInspection: AnalysisExecution | undefined;
+    const finalized = await withSessionCleanup(
       session,
       async () => {
         const opened = await session.open(
@@ -99,41 +99,32 @@ export const executeArtifactPathInspection = async (
           options.signal === undefined ? {} : { signal: options.signal },
         );
         if (!opened.ok) return opened;
-        return session.execute("inspect_artifact", parameters, options);
-      },
-      (value, error) => {
-        retained?.retain(
-          {
-            close: async () => {
-              const closed = await session.close();
-              if (!closed.ok) throw closed.error;
-            },
-            cleanupResources: error.cleanupResources,
-          },
-          `artifact inspection session for ${path}`,
+        const execution = await session.execute(
+          "inspect_artifact",
+          parameters,
+          options,
         );
-        return managedAnalysisCleanupFailure(value, error);
+        if (execution.ok) completedInspection = execution.value;
+        return execution;
       },
+      managedAnalysisCleanupFailure,
+      retained === undefined
+        ? undefined
+        : {
+            scope: retained,
+            resource: `artifact inspection session for ${path}`,
+            translateFailure: (cause) =>
+              translateArtifactFailure("inspect_artifact", path, cause),
+          },
     );
+    if (!finalized.ok && completedInspection !== undefined) {
+      const inventory = inspectedInventory(completedInspection, path);
+      if (inventory !== undefined)
+        finalized.error.retainPartialObservation(inventory);
+    }
+    return finalized;
   });
 
-/** Keep an inspection's failed cleanup in an artifact resource scope. */
-export const retainedInArtifactScope = (
-  scope: ArtifactResourceScope,
-): RetainedResourceScope => ({
-  retain: (owner, resource) =>
-    scope.retain({
-      kind: "lease",
-      resource,
-      lease: { release: () => owner.close() },
-    }),
-  run: (operation) => scope.run(operation),
-});
-
-/**
- * Inventory a comparison side's path in place and return its complete
- * inventory Evidence, the record the comparison cites.
- */
 export const inventoryArtifactPath = async (
   dependencies: ArtifactPathInspectionDependencies,
   source: ArtifactPathSource,
@@ -148,9 +139,7 @@ export const inventoryArtifactPath = async (
     retained,
   );
   if (!execution.ok) return execution;
-  const inventory = execution.value.sourceEvidence?.find(
-    (evidence) => evidence.operation === "inventory_artifact",
-  );
+  const inventory = inspectedInventory(execution.value, source.path);
   return inventory === undefined
     ? err(
         new AnalysisOutputError(
@@ -158,5 +147,5 @@ export const inventoryArtifactPath = async (
           "Artifact inspection returned no inventory Evidence.",
         ),
       )
-    : ok(withEvidenceCallerInputPath(inventory, source.path));
+    : ok(inventory);
 };

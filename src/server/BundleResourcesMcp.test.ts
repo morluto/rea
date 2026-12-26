@@ -27,7 +27,6 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 
 const UNOBSERVED = unknownTarget("not-observed");
 
-/** The subject of an observation whose target identity was not observed. */
 const UNOBSERVED_SUBJECT = {
   identity: { kind: "unknown", reason: "not-observed" },
 } as const;

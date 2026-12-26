@@ -12,7 +12,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// Exact rooted NIBArchive bytes from #2176; inert parser fixture, not ibtool output.
 const reportedArchive = Buffer.from(
   "TklCQXJjaGl2ZQEAAAAKAAAABAAAADIAAAAEAAAAPgAAAAQAAABgAAAABAAAAHwAAACAgIGBgYGCgoGDg4GGTlNSb290hWltYWdli05TSW1hZ2VOYW1liE5TLmJ5dGVzgAoBAAAAgQoCAAAAggoDAAAAgwiHVG9vbGJhco6ATlNJQk9iamVjdERhdGGLgE5TSW1hZ2VWaWV3h4BOU0ltYWdliIBOU1N0cmluZw==",
   "base64",
@@ -78,8 +77,6 @@ cliTest.skipIf(process.platform !== "darwin")(
       const graph = interfaceBuilderAnalysisSchema.parse(
         parseEvidence(decoded.json).normalized_result,
       ).graph;
-      // The fixture need not describe a complete view hierarchy to establish
-      // decoded object facts used by asset-key matching.
       expect(graph.coverage).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

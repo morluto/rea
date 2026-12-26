@@ -7,22 +7,11 @@ import {
   type ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
+import { processRow } from "./ProcessOwnership.fixture.js";
 
 const initialRows: readonly ProcessTableEntry[] = [
-  {
-    pid: 100,
-    parentPid: 1,
-    processGroupId: 100,
-    state: "S",
-    command: "capture-root",
-  },
-  {
-    pid: 101,
-    parentPid: 100,
-    processGroupId: 100,
-    state: "S",
-    command: "capture-child",
-  },
+  processRow(100, 1, 100, "capture-root"),
+  processRow(101, 100, 100, "capture-child"),
 ];
 
 const makeHost = (onSignal: (groupId: number) => void) => {
@@ -111,13 +100,12 @@ it("waits for native absence after one signal and does not signal again", async 
 });
 
 it("finishes the public cleanup sweep when the application timer is unavailable", async () => {
-  const unrelated: ProcessTableEntry = {
-    pid: 200,
-    parentPid: 1,
-    processGroupId: 200,
-    state: "S",
-    command: "transient-token-process",
-  };
+  const unrelated: ProcessTableEntry = processRow(
+    200,
+    1,
+    200,
+    "transient-token-process",
+  );
   let signaled = false;
   let postSignalSnapshots = 0;
   let unrelatedTokenReads = 0;
@@ -289,34 +277,10 @@ it("preserves a moved same-generation helper as unresolved through the final dea
 
 it("retries a moved token-owned helper group without signaling a released peer again", async () => {
   let rows: readonly ProcessTableEntry[] = [
-    {
-      pid: 100,
-      parentPid: 1,
-      processGroupId: 100,
-      state: "S",
-      command: "capture-root",
-    },
-    {
-      pid: 200,
-      parentPid: 100,
-      processGroupId: 200,
-      state: "S",
-      command: "helper-group-leader",
-    },
-    {
-      pid: 201,
-      parentPid: 200,
-      processGroupId: 200,
-      state: "S",
-      command: "moving-helper",
-    },
-    {
-      pid: 202,
-      parentPid: 200,
-      processGroupId: 200,
-      state: "S",
-      command: "released-peer",
-    },
+    processRow(100, 1, 100, "capture-root"),
+    processRow(200, 100, 200, "helper-group-leader"),
+    processRow(201, 200, 200, "moving-helper"),
+    processRow(202, 200, 200, "released-peer"),
   ];
   const signalGroups: number[] = [];
   const owner = ownership();

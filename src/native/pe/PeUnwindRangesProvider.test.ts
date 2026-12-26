@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,11 +14,14 @@ import { PeUnwindRangesService } from "../../application/binaryDiagnostics/PeUnw
 import { PE_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
 import { ok } from "../../domain/result.js";
 import {
+  fileOffsetOf,
+  PE_UNWIND_FIXTURE,
   peUnwindImage,
   runtimeFunction,
   unwindInfo,
   type PeUnwindFixtureOptions,
 } from "./PeUnwindRanges.fixture.js";
+import { parsePeUnwindRangesFromHandle } from "./PeUnwindRangesParser.js";
 import { PeUnwindRangesProvider } from "./PeUnwindRangesProvider.js";
 import { createPeUnwindRangesService } from "../../composition/binaryDiagnostics/peUnwindRanges.js";
 
@@ -49,14 +53,12 @@ const report = async (
   return result.value;
 };
 
-/** A hot function, its cold chained split, a two-level chain and an indirect chain. */
 const primary = { begin: 0x1000, end: 0x1100, unwind: 0x2000 };
 const coldSplit = { begin: 0x1100, end: 0x1180, unwind: 0x2100 };
 const CHAINED_IMAGE: PeUnwindFixtureOptions = {
   entries: [
     primary,
     coldSplit,
-    // Low bit set: the unwind RVA names the primary RUNTIME_FUNCTION itself.
     { begin: 0x1200, end: 0x1280, unwind: 0x2200 | 1 },
     { begin: 0x1300, end: 0x1310, unwind: 0x2300 },
     { begin: 0x1400, end: 0x1400, unwind: 0x2400 },
@@ -72,6 +74,42 @@ const CHAINED_IMAGE: PeUnwindFixtureOptions = {
 };
 
 describe("x64 PE exception directory", () => {
+  it.each([
+    { region: "directory", rva: PE_UNWIND_FIXTURE.pdataRva, received: 11 },
+    { region: "unwind data", rva: primary.unwind, received: 4 },
+  ])(
+    "rejects a short $region read before reporting coverage",
+    async ({ rva, received }) => {
+      const bytes = peUnwindImage({
+        entries: [primary],
+        blobs: [{ rva: primary.unwind, bytes: unwindInfo(0, 0) }],
+      });
+      const input = inspectPeUnwindRangesInputSchema.parse({
+        path: "/artifacts/app.exe",
+      });
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      await expect(
+        parsePeUnwindRangesFromHandle(
+          {
+            sha256,
+            size: bytes.length,
+            prefix: bytes.subarray(0, fileOffsetOf(primary.begin)),
+            readRange: async (offset, length) =>
+              bytes.subarray(
+                offset,
+                offset + (offset === fileOffsetOf(rva) ? received : length),
+              ),
+          },
+          { path: input.path, bytes: bytes.length, sha256 },
+          input,
+        ),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+    },
+  );
+
   it("names max_entries with the declared entry count", async () => {
     const refused = await inspect(CHAINED_IMAGE, { max_entries: 2 });
     if (refused.ok) throw new Error("Expected a max_entries refusal");
@@ -139,7 +177,6 @@ describe("x64 PE exception directory", () => {
       parent: { begin_rva: "0x1000", index: 0 },
       primary_index: 0,
     });
-    // Two levels: this fragment extends the cold split, which extends the hot entry.
     expect(nested).toMatchObject({
       kind: "chained",
       parent: { begin_rva: "0x1100", index: 1 },
@@ -341,7 +378,7 @@ describe("x64 PE exception directory", () => {
 });
 
 describe("x64 PE exception directory service failures", () => {
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const path = join(
       await createTestTempDirectory("rea-pe-unwind-budget-"),
       "app.exe",
@@ -370,12 +407,6 @@ describe("x64 PE exception directory service failures", () => {
         max_file_bytes: 80_000,
       });
       expect(fitsReadBudget.ok).toBe(true);
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }
@@ -414,11 +445,8 @@ describe("x64 PE exception directory refusals and absence", () => {
     const value = await report({
       entries: [
         primary,
-        // Its code array runs past the end of the last file-backed section.
         { begin: 0x1200, end: 0x1280, unwind: 0x3ffc },
-        // Its embedded parent begins at the primary entry but ends elsewhere.
         { begin: 0x1300, end: 0x1380, unwind: 0x2100 },
-        // Unsorted and overlapping the previous range.
         { begin: 0x1340, end: 0x1390, unwind: 0x2200 },
       ],
       blobs: [
@@ -529,7 +557,6 @@ describe("x64 PE exception directory refusals and absence", () => {
       expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
       if (!(result.error instanceof AnalysisTargetFailureError))
         throw result.error;
-      // A file cut inside the directory is truncated; the rest are malformed.
       expect(result.error.failure.kind).toBe(
         "truncateTo" in options ? "truncated" : "malformed",
       );

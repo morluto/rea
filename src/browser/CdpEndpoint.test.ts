@@ -282,3 +282,37 @@ it("preserves an independent typed cancellation when the discovery deadline also
   ).catch((cause: unknown) => cause);
   expect(failure).toBe(primary);
 });
+
+it("forwards caller cancellation to active discovery work", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const pending = withCdpDiscoveryDeadline(
+    "observe_web_session",
+    caller.signal,
+    async (active) => {
+      caller.abort(reason);
+      active.throwIfAborted();
+      return "late";
+    },
+    1000,
+  );
+  await expect(pending).rejects.toMatchObject({ cause: reason });
+});
+
+it("honors a stopped caller abort during the HTTP discovery response", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled HTTP discovery");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const { endpoint } = await listen((_request, response) => {
+    caller.abort(reason);
+    response.end(JSON.stringify({ observed: true }));
+  });
+  await expect(
+    readCdpJson(new URL(endpoint), "observe_web_session", caller.signal),
+  ).rejects.toMatchObject({ cause: reason });
+});

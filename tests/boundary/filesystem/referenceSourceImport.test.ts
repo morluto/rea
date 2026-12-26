@@ -6,7 +6,6 @@ import {
   mkdir,
   open,
   realpath,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -679,24 +678,12 @@ const registerReferenceRelocationTests = (): void => {
       } finally {
         for (const path of denied)
           await chmod(path, kind === "file" ? 0o600 : 0o700);
-        await rm(parent, { recursive: true, force: true });
       }
     },
   );
 };
 
 describe("reference source import behavior", () => {
-  // The importer declares no byte ceiling and no entry-count ceiling. Scale
-  // independence cannot be asserted as a relationship over a bounded fixture,
-  // because a cap above the fixture size would pass unnoticed, so the fixture
-  // has to cross any ceiling a future change would plausibly introduce: 5,000
-  // entries is well past a round 1,000 or 2,000 cap, and one 4 MiB member is
-  // well past a 1 MiB cap.
-  //
-  // The two boundaries are crossed independently rather than as a cross
-  // product. Cycling the sizes over every entry would make a thousand 4 MiB
-  // members, which is nearly 4 GiB of fixture and cannot fit a runner's disk.
-  // Entry count is crossed by volume, byte size by a single large member.
   it("hashes 5,000 inventory entries including a 4 MiB member", async () => {
     const root = await createTestTempDirectory("rea-reference-scale-");
     const sizes = [0, 1, 4_097, 65_536, 4_194_304];
@@ -704,9 +691,6 @@ describe("reference source import behavior", () => {
       { length: 5_000 },
       (_, index) => `entry-${String(index).padStart(5, "0")}.txt`,
     );
-    // Only the first entry of each size takes that size; the remaining 4,995
-    // stay one byte each. The fixture is therefore about 4.2 MiB in total
-    // and includes a member above common legacy per-file cutoffs.
     const sizeFor = (index: number): number => sizes[index] ?? 1;
     await Promise.all(
       written.map((name, index) =>
@@ -721,8 +705,6 @@ describe("reference source import behavior", () => {
     });
 
     if (!result.ok) throw result.error;
-    // The importer always reports one standing advisory about pathname races,
-    // so completeness is asserted per entry rather than globally.
     const limited = result.value.entries.filter(
       (entry) => entry.limitations.length > 0,
     );
@@ -731,9 +713,6 @@ describe("reference source import behavior", () => {
     expect(new Set(result.value.entries.map((entry) => entry.path))).toEqual(
       new Set(written),
     );
-    // Members of every size must still be hashed rather than skipped or
-    // truncated, including the 4 MiB member, so each entry is checked against
-    // the size it was actually written with.
     for (const [index, size] of sizes.entries()) {
       expect(result.value.entries).toContainEqual(
         expect.objectContaining({
@@ -745,8 +724,6 @@ describe("reference source import behavior", () => {
         }),
       );
     }
-    // The bulk of the fixture must also survive intact, so a cap on either
-    // dimension fails even though only five entries carry a distinct size.
     const bulk = result.value.entries.filter(
       (entry) =>
         Number.parseInt(entry.path.replace("entry-", ""), 10) >= sizes.length,
@@ -755,28 +732,19 @@ describe("reference source import behavior", () => {
     expect(bulk.every((entry) => "size" in entry && entry.size === 1)).toBe(
       true,
     );
-    // `inventory_state` is deliberately not asserted to equal "complete": the
-    // importer always reports a standing advisory that Node cannot offer
-    // descriptor-relative openat traversal, which forces "partial" on every
-    // host. Completeness is proven above at the entry level, where it is
-    // actually meaningful.
   });
 
   it("imports BMP and supplementary filenames in Unicode code point order", async () => {
     const root = await createTestTempDirectory("reference-unicode-");
-    try {
-      const paths = ["\uE000.ts", "\u{10000}.ts"];
-      await Promise.all(
-        paths.map((path) =>
-          writeFile(join(root, path), "export const value = 1;\n"),
-        ),
-      );
-      const result = await importTree(root);
-      if (!result.ok) throw result.error;
-      expect(result.value.entries.map(({ path }) => path)).toEqual(paths);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const paths = ["\uE000.ts", "\u{10000}.ts"];
+    await Promise.all(
+      paths.map((path) =>
+        writeFile(join(root, path), "export const value = 1;\n"),
+      ),
+    );
+    const result = await importTree(root);
+    if (!result.ok) throw result.error;
+    expect(result.value.entries.map(({ path }) => path)).toEqual(paths);
   });
 
   registerReferenceRelocationTests();
@@ -795,23 +763,19 @@ describe("reference source import behavior", () => {
 
   it("records bounded local Git state without invoking Git", async () => {
     const parent = await createTestTempDirectory("rea-reference-git-");
-    try {
-      const root = await fixture(parent, "repo");
-      await init({ fs, dir: root, defaultBranch: "main" });
-      for (const filepath of ["package.json", "src/main.ts", "src/dep.ts"])
-        await add({ fs, dir: root, filepath });
-      const oid = await commit({
-        fs,
-        dir: root,
-        author: { name: "REA Test", email: "rea@example.invalid" },
-        message: "fixture",
-      });
-      const result = await importTree(root);
-      if (!result.ok) throw result.error;
-      expect(result.value.vcs).toEqual({ kind: "git", head: oid, dirty: null });
-    } finally {
-      await rm(parent, { recursive: true, force: true });
-    }
+    const root = await fixture(parent, "repo");
+    await init({ fs, dir: root, defaultBranch: "main" });
+    for (const filepath of ["package.json", "src/main.ts", "src/dep.ts"])
+      await add({ fs, dir: root, filepath });
+    const oid = await commit({
+      fs,
+      dir: root,
+      author: { name: "REA Test", email: "rea@example.invalid" },
+      message: "fixture",
+    });
+    const result = await importTree(root);
+    if (!result.ok) throw result.error;
+    expect(result.value.vcs).toEqual({ kind: "git", head: oid, dirty: null });
   });
 });
 

@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  artifactEvidence,
   completeCoverage,
   canonicalModuleNode,
 } from "./javascriptApplicationGraph.fixture.js";
 import {
   createJavaScriptApplicationGraph,
+  createJavaScriptApplicationNode,
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
+import type { JsonValue } from "../jsonValue.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
 
 const ARTIFACT_SHA = "a".repeat(64);
@@ -213,8 +216,6 @@ describe("application version matching", () => {
       });
     }
 
-    // Permute the already validated graph so matching sees the changed order.
-    // Compare the full result, including item, comparison and change-graph IDs.
     expect(
       compare(
         { ...left, nodes: [...left.nodes].reverse() },
@@ -222,4 +223,88 @@ describe("application version matching", () => {
       ),
     ).toEqual(result);
   });
+});
+
+const handlerGraph = (
+  artifact: string,
+  source?: string,
+  channels: readonly (string | null)[] = ["save"],
+  receiver?: JsonValue,
+) =>
+  graph([
+    createJavaScriptApplicationNode({
+      kind: "ipc-handler",
+      identity: {
+        strategy: "artifact-local-key",
+        stability: "artifact-version",
+        artifact_sha256: artifact.repeat(64),
+        namespace: "electron-ipc-handler",
+        key: "save",
+      },
+      observations: channels.map((channel) => ({
+        label: channel,
+        properties: {
+          side: "main",
+          operation: "handle",
+          channel,
+          handler_kind: "inline-function",
+          ...(receiver === undefined ? {} : { receiver }),
+          ...(source === undefined
+            ? {}
+            : { handler_source_sha256: source.repeat(64) }),
+        },
+        evidence: artifactEvidence(artifact.repeat(64), "main.js"),
+      })),
+    }),
+  ]);
+
+it("compares handler sources only when both graphs recorded them", () => {
+  const compared = (left: JavaScriptApplicationGraph) =>
+    compare(left, handlerGraph("b", "1")).items.map(({ status, match }) => [
+      status,
+      match.basis,
+    ]);
+
+  expect(compared(handlerGraph("b"))).toEqual([
+    ["unchanged", "exact-node-identity"],
+  ]);
+  expect(compared(handlerGraph("a"))).toEqual([["unknown", "semantic-key"]]);
+  expect(compared(handlerGraph("a", "1"))).toEqual([
+    ["unchanged", "semantic-key"],
+  ]);
+  expect(compared(handlerGraph("a", "2"))).toEqual([
+    ["changed", "semantic-key"],
+  ]);
+});
+
+it("keeps a window-scoped handler unknown unless its file is unchanged", () => {
+  const scoped = (artifact: string) =>
+    handlerGraph(artifact, "1", ["save"], {
+      kind: "web-contents",
+      owner_location: {
+        start: { line: 2, column: 15 },
+        end: { line: 2, column: 34 },
+      },
+    });
+  const compared = (left: JavaScriptApplicationGraph) =>
+    compare(left, scoped("b")).items.map(({ status, match }) => [
+      status,
+      match.basis,
+    ]);
+
+  expect(compared(scoped("b"))).toEqual([["unchanged", "exact-node-identity"]]);
+  expect(compared(scoped("a"))).toEqual([["unknown", "semantic-key"]]);
+});
+
+it("does not pair a handler node that also holds a dynamic registration", () => {
+  for (const channels of [
+    ["save", null],
+    [null, "save"],
+  ])
+    expect(
+      compare(
+        handlerGraph("a", "1", channels),
+        handlerGraph("b", "1", channels),
+      ).matching,
+    ).toMatchObject({ semantic_key: 0, unmatched: 2 });
 });

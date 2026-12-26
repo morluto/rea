@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 namespace rea {
 
@@ -117,6 +118,52 @@ std::string formatHexAddress(uintptr_t address) {
   return out.str();
 }
 
+using ModulePathMap = std::vector<std::pair<std::wstring, std::wstring>>;
+
+ModulePathMap queryModulePathMap(const SampleSnapshot& snapshot) {
+  ModulePathMap paths;
+  const auto addDirectory = [&paths](std::wstring display) {
+    Handle directory(CreateFileW(
+        display.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!directory.valid()) return;
+    auto actual = queryObjectNtPath(directory.get());
+    if (!actual.has_value()) return;
+    while (!display.empty() && (display.back() == L'\\' || display.back() == L'/'))
+      display.pop_back();
+    while (!actual->empty() && actual->back() == L'\\') actual->pop_back();
+    if (!display.empty() && !actual->empty())
+      paths.emplace_back(std::move(display), std::move(*actual));
+  };
+  addDirectory(snapshot.windowsDirectory);
+  const auto separator = snapshot.executable.find_last_of(L"\\/");
+  if (separator != std::wstring::npos)
+    addDirectory(snapshot.executable.substr(0, separator + 1));
+  std::wstring device(32768, L'\0');
+  for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+    const wchar_t drive[] = {letter, L':', L'\0'};
+    if (QueryDosDeviceW(drive, device.data(),
+                        static_cast<DWORD>(device.size())) == 0) continue;
+    paths.emplace_back(drive, device.c_str());
+  }
+  return paths;
+}
+
+std::optional<std::wstring> mappedModulePath(HANDLE process, HMODULE module,
+                                           const ModulePathMap& paths) {
+  const auto mapped = queryMappedImageNtPath(process, module);
+  if (!mapped.value.has_value()) return std::nullopt;
+  for (const auto& [display, device] : paths) {
+    const size_t length = device.size();
+    if (mapped.value->size() > length && (*mapped.value)[length] == L'\\' &&
+        CompareStringOrdinal(mapped.value->data(), static_cast<int>(length),
+                             device.data(), static_cast<int>(length), TRUE) == CSTR_EQUAL) {
+      return display + mapped.value->substr(length);
+    }
+  }
+  return std::nullopt;
+}
+
 std::wstring queryWindowsDirectory() {
   std::wstring buf(MAX_PATH + 1, L'\0');
   UINT len = GetWindowsDirectoryW(buf.data(), static_cast<UINT>(buf.size()));
@@ -157,7 +204,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
   const TimePoint deadline =
       SteadyClock::now() + std::chrono::milliseconds(req.timeoutMs);
 
-  // 1. Open process read-only; degrade gracefully if only PROCESS_VM_READ is denied.
   bool hasVmRead = false;
   Handle process;
   std::vector<std::string> openingGaps;
@@ -192,7 +238,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
         "No accessible running process matches the selected PID");
   }
 
-  // 2. Verify process liveness, creation time, and live MEM_IMAGE backing file.
   VerifiedProcessImage verified;
   if (auto idErr = verifyTargetExecutableIdentity(
           process.get(), req.executable, req.sha256, req.launchTime,
@@ -215,7 +260,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
                           snap.mappedNtPath.size() * 6 +
                           snap.windowsDirectory.size() * 6;
 
-  // 3. Process memory counters (GetProcessMemoryInfo / K32GetProcessMemoryInfo).
   PROCESS_MEMORY_COUNTERS_EX mem{};
   mem.cb = sizeof(mem);
   if (K32GetProcessMemoryInfo(
@@ -234,7 +278,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     snap.truncated = true;
   }
 
-  // 4. Process CPU times (GetProcessTimes) + PID-reuse guard.
   FILETIME creation{}, exitTime{}, kernel{}, user{};
   if (GetProcessTimes(process.get(), &creation, &exitTime, &kernel, &user)) {
     const auto observedLaunch = filetimeToUnixSeconds(creation);
@@ -249,7 +292,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     snap.truncated = true;
   }
 
-  // 5. Handle count and GDI/USER GUI resource counts.
   DWORD handleCount = 0;
   if (GetProcessHandleCount(process.get(), &handleCount)) {
     snap.handleCount = static_cast<uint32_t>(handleCount);
@@ -281,7 +323,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     snap.truncated = true;
   }
 
-  // 6. Thread snapshot (CreateToolhelp32Snapshot + GetThreadTimes + GetThreadDescription).
   if (req.includeThreads) {
     if (isTimedOut(deadline)) {
       return sampleBoundaryError(
@@ -387,13 +428,11 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     }
   }
 
-  // 7. Loaded module inventory (K32EnumProcessModulesEx + K32GetModuleFileNameExW).
   if (req.includeModules && hasVmRead) {
     if (isTimedOut(deadline)) {
       return sampleBoundaryError(
           "timeout", "Process sample reached its deadline before module enumeration");
     }
-    // Allocate strictly within the caller-controlled max_modules bound before querying.
     std::vector<HMODULE> handles(req.maxModules);
     DWORD neededBytes = 0;
     if (!K32EnumProcessModulesEx(
@@ -423,30 +462,40 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
       uint32_t missingPathModules = 0;
       uint32_t truncatedPathModules = 0;
       uint32_t missingInfoModules = 0;
+      BOOL wow64 = FALSE;
+      const bool loaderPathReliable = IsWow64Process(process.get(), &wow64) && !wow64;
+      const auto paths = queryModulePathMap(snap);
       std::wstring pathBuf(4096, L'\0');
       snap.modules.reserve(retainedCount);
       for (size_t i = 0; i < retainedCount; ++i) {
         HMODULE mod = handles[i];
-        DWORD pathLen = K32GetModuleFileNameExW(
-            process.get(), mod, pathBuf.data(),
-            static_cast<DWORD>(pathBuf.size()));
-        while (pathLen >= pathBuf.size() - 1 && pathBuf.size() < 32768) {
-          pathBuf.resize(std::min<size_t>(pathBuf.size() * 2, 32768), L'\0');
+        const auto mappedPath = mappedModulePath(process.get(), mod, paths);
+        DWORD pathLen = 0;
+        if (!mappedPath.has_value() && loaderPathReliable) {
           pathLen = K32GetModuleFileNameExW(
               process.get(), mod, pathBuf.data(),
               static_cast<DWORD>(pathBuf.size()));
+          while (pathLen >= pathBuf.size() - 1 && pathBuf.size() < 32768) {
+            pathBuf.resize(std::min<size_t>(pathBuf.size() * 2, 32768), L'\0');
+            pathLen = K32GetModuleFileNameExW(
+                process.get(), mod, pathBuf.data(),
+                static_cast<DWORD>(pathBuf.size()));
+          }
         }
         const bool pathTruncated =
-            pathLen > 0 && pathLen >= pathBuf.size() - 1;
+            mappedPath.has_value() ? mappedPath->size() >= 32767
+                                  : pathLen > 0 && pathLen >= pathBuf.size() - 1;
         MODULEINFO modInfo{};
         const BOOL hasInfo = K32GetModuleInformation(
             process.get(), mod, &modInfo, sizeof(modInfo));
-        if (pathLen == 0 && !hasInfo) {
+        if (!mappedPath.has_value() && pathLen == 0 && !hasInfo) {
           ++unreadableModules;
           continue;
         }
         ModuleSample item;
-        if (pathLen > 0 && !pathTruncated) {
+        if (mappedPath.has_value() && !pathTruncated) {
+          item.path = *mappedPath;
+        } else if (pathLen > 0 && !pathTruncated) {
           item.path = std::wstring(pathBuf.data(), static_cast<size_t>(pathLen));
         } else if (pathTruncated) {
           ++truncatedPathModules;
@@ -500,8 +549,6 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     }
   }
 
-  // Re-check process liveness after collecting counters; record observed exit
-  // as a structured snapshot fact so single-snapshot and final-probe exits are preserved.
   if (auto deadAfter = checkProcessStillAlive(
           process.get(), "process-exited",
           "Selected process exited during sample collection")) {
@@ -763,7 +810,7 @@ void completeProcessSampleWork(napi_env env, napi_status status,
   }
 }
 
-}  // namespace
+}
 
 napi_value processSampleCall(napi_env env, const std::wstring& operation,
                              const std::vector<napi_value>& args) {
@@ -793,4 +840,4 @@ napi_value processSampleCall(napi_env env, const std::wstring& operation,
                 ERROR_INVALID_PARAMETER);
 }
 
-}  // namespace rea
+}

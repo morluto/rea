@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Provider-neutral native text search semantics, independent of document selection. */
 export const nativeSearchFields = {
   pattern: z
     .string()
@@ -15,7 +14,6 @@ export const nativeSearchFields = {
     ),
 };
 
-/** Public native search inputs retain an omitted document selection. */
 export const nativeSearchInput = {
   ...nativeSearchFields,
   document: z.string().optional().describe("The document name"),

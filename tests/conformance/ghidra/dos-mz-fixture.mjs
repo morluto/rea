@@ -1,28 +1,22 @@
-/** Build a public, source-owned 16-bit DOS MZ fixture without a compiler or binary seed. */
 export function buildDosMzFixture() {
   const headerBytes = 64;
   const moduleBytes = 128;
   const bytes = Buffer.alloc(headerBytes + moduleBytes);
   const word = (offset, value) => bytes.writeUInt16LE(value, offset);
-  word(0, 0x5a4d); // MZ, not a PE stub.
-  word(2, bytes.length); // Bytes in the final 512-byte page.
-  word(4, 1); // One page.
-  word(6, 1); // One relocation.
+  word(0, 0x5a4d);
+  word(2, bytes.length);
+  word(4, 1);
+  word(6, 1);
   word(8, headerBytes / 16);
   word(10, 0);
   word(12, 0xffff);
-  word(14, 8); // SS relative to load segment.
-  word(16, 0x100); // SP.
-  word(20, 0); // IP.
-  word(22, 0); // CS relative to load segment.
-  word(24, 0x1c); // Relocation table in the header.
-  word(0x1c, 9); // Far-call segment word at module+9.
+  word(14, 8);
+  word(16, 0x100);
+  word(20, 0);
+  word(22, 0);
+  word(24, 0x1c);
+  word(0x1c, 9);
   word(0x1e, 0);
-  // Entry: MOV AX,1234h; near CALL +20h; relocated far CALL 0004:0000;
-  // Conditional JZ to a separated terminal block, else RET. A conditional edge
-  // keeps the tail in entry rather than creating an unconditional tail-call thunk.
-  // A RET after DOS exit bounds static analysis even without interrupt semantics.
-  // REA never executes this code.
   bytes.set(
     [
       0xb8, 0x34, 0x12, 0xe8, 0x1a, 0x00, 0x9a, 0x00, 0x00, 0x04, 0x00, 0x74,

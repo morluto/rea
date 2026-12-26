@@ -2,7 +2,6 @@ import type { ArtifactReaderFailure } from "../resources/index.js";
 import { FILESYSTEM_ERROR_CODES } from "./ReferenceSourceReaderErrors.js";
 import type { ReferenceSourceReaderError } from "./ReferenceSourceReaderTypes.js";
 
-/** Project resource failures into the reference-source error contract. */
 export const referenceSourceResourceFailure = (
   cause: ArtifactReaderFailure,
 ): ReferenceSourceReaderError => ({
@@ -13,7 +12,6 @@ export const referenceSourceResourceFailure = (
   cause,
 });
 
-/** Preserve root I/O detail while separating bad selections from access failures. */
 export const rootFilesystemFailure = (
   cause: unknown,
   operation: string,

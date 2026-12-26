@@ -14,35 +14,33 @@ import { isIdReference } from "./appTaskDraftMirrors.js";
 import { recordListsOf } from "./appTaskDraftNested.js";
 import { isFieldRecordList, isRecordAt } from "./appTaskDraftText.js";
 import { attributesOf, compactValue, previewWriter } from "./compactValue.js";
-import { pairMembers, pairedAtSeed } from "./memberPairing.js";
+import {
+  pairMembers,
+  pairedAtSeed,
+  withSeedPairingCache,
+} from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** Why a value's pointer cannot go into a check as it is, or why the value is noise. */
 export const VALUE_NOTES = ["by_position", ...NOISE_REASONS] as const;
 export type ValueNote = (typeof VALUE_NOTES)[number];
 
-/** Another element a value names by its `key` or `id`: the attribute holding the value, when one does, and that element's start tag. */
 export interface ValueReference {
   readonly attribute?: string;
   readonly value: string;
   readonly element: string;
 }
 
-/** One value a file's net change added, changed or removed, with what it was and became. */
 export interface DraftValue {
   readonly pointer: string;
   readonly kind: "added" | "changed" | "removed";
-  /** The scalar, or the element as compact XML, cut short; null for a value added. */
   readonly before: JsonValue;
-  /** The same at the end; null for a value removed. */
   readonly after: JsonValue;
   readonly note?: ValueNote;
   readonly refers_to?: readonly ValueReference[];
   readonly alternatives?: readonly string[];
 }
 
-/** One entry of a drafted file's `values`, as the draft writes it. */
 export const draftValueSchema = z.strictObject({
   pointer: z
     .string()
@@ -54,7 +52,6 @@ export const draftValueSchema = z.strictObject({
     .describe(
       "before is the value at the seed and after at the end: a scalar, or an element as compact XML, cut at 600 characters; null at the end that lacks it.",
     ),
-  // jsonValueSchema keeps its JSON Schema only undescribed.
   before: jsonValueSchema,
   after: jsonValueSchema,
   note: z
@@ -83,7 +80,6 @@ export const draftValueSchema = z.strictObject({
     ),
 });
 
-/** Bounds on the values a draft lists, so a large change cannot crowd out the rest of it. */
 export const VALUE_LIMITS = {
   entries: 20,
   fileBytes: 8 * 1024,
@@ -92,20 +88,13 @@ export const VALUE_LIMITS = {
   references: 5,
 } as const;
 
-/** The longest value a reference is resolved from. */
 const MAX_REFERENCE_CHARS = 64;
 
-/** Whether a value is one a reference is resolved from: not blank, and no longer than `MAX_REFERENCE_CHARS`. */
 const referable = (value: string) =>
   value.trim() !== "" && value.length <= MAX_REFERENCE_CHARS;
 
-/**
- * Elements of a tag a value's list keeps: enough to tell one other element
- * from several when the element reading the value is among them.
- */
 const PER_TAG = 3;
 
-/** Add an element to a value's list under its tag, while that holds fewer than `PER_TAG`. */
 const indexUnder = (
   index: Map<string, Map<string, JsonValue[]>>,
   value: string,
@@ -118,13 +107,6 @@ const indexUnder = (
   if (tagged.length < PER_TAG && !tagged.includes(node)) tagged.push(node);
 };
 
-/**
- * XML elements by the value of their `key` or `id` attribute, `xmi:id`
- * among them, across a view, and by tag: at most `PER_TAG` of a tag in
- * document order, so a key that records or archive entries repeat costs no
- * more than that. A view the app keeps of the document, as Umbrello's
- * `listview` mirroring its model by id, names nothing.
- */
 const referenceIndex = (roots: readonly JsonValue[]) => {
   const index = new Map<string, Map<string, JsonValue[]>>();
   const pending: JsonValue[] = [...roots];
@@ -138,7 +120,6 @@ const referenceIndex = (roots: readonly JsonValue[]) => {
           /^(?:key|id)$/iu.test(localOf(key))
         )
           indexUnder(index, value, node);
-      // An id an app keeps as a child's text, as GnuCash's `<act:id type="guid">`, names the element it sits in.
       for (const child of node.children) {
         const id = leafText(child);
         if (
@@ -162,20 +143,14 @@ const referenceIndex = (roots: readonly JsonValue[]) => {
   return index;
 };
 
-/** A name without its namespace prefix. */
 const localOf = (name: string) => name.split(":").at(-1) ?? name;
 
-/** An element's text when it holds only one text node, as `<act:name>Groceries</act:name>`. */
 const leafText = (node: JsonValue): string | undefined => {
-  const [only] = isXmlElement(node) ? node.children : [];
-  return isXmlElement(node) &&
-    node.children.length === 1 &&
-    typeof only === "string"
-    ? only
-    : undefined;
+  if (!isXmlElement(node) || node.children.length !== 1) return undefined;
+  const [only] = node.children;
+  return typeof only === "string" ? only : undefined;
 };
 
-/** An element as a reference shows it: its start tag, and its name where a child holds one, as `<gnc:account version="2.0.0"><act:name>Groceries</act:name>…`. */
 const referenceTag = (
   element: Record<string, JsonValue> & { name: string },
 ) => {
@@ -209,20 +184,15 @@ const referenceTag = (
   return writer.result();
 };
 
-/** Whether an attribute's name and an element's tag share a stem, as HomeBank's `payee` and `<pay>`. */
 const stemOf = (attribute: string, tag: string) => {
-  const [left, right] = [attribute, tag].map((name) =>
-    (name.split(":").at(-1) ?? name).toLowerCase(),
-  );
+  const left = localOf(attribute).toLowerCase();
+  const right = localOf(tag).toLowerCase();
   return (
-    left !== undefined &&
-    right !== undefined &&
     Math.min(left.length, right.length) >= 3 &&
     (left.startsWith(right) || right.startsWith(left))
   );
 };
 
-/** What a value a pointer reads names: the one other element whose `key` or `id` it equals, or, among several, the one whose tag shares the attribute's stem, the one named for it first; a plain number only through an attribute so named, or one ending in `id`, `ref` or `key`. */
 const referencesFrom = (
   index: ReadonlyMap<string, ReadonlyMap<string, readonly JsonValue[]>>,
 ) => {
@@ -232,7 +202,6 @@ const referencesFrom = (
     self: JsonValue | undefined,
   ): ValueReference | undefined => {
     if (!referable(value)) return undefined;
-    // A plain number, as a list's `count="5"`, names an element only through an attribute named for one.
     const plain = /^-?\d+(?:\.\d+)?$/u.test(value);
     const found = [...(index.get(value)?.values() ?? [])]
       .flat()
@@ -251,7 +220,6 @@ const referencesFrom = (
         : found.filter(
             (node) => isXmlElement(node) && stemOf(attribute, node.name),
           );
-    // Among several, the tag the attribute is named for, as `account` an `<ACCOUNT>` before an `<ACCOUNTID>`.
     const named = stemmed.filter(
       (node) =>
         isXmlElement(node) &&
@@ -271,7 +239,6 @@ const referencesFrom = (
   return resolve;
 };
 
-/** References without repeats, the first of each attribute and value. */
 const uniqueReferences = (references: readonly ValueReference[]) => {
   const seen = new Set<string>();
   return references.filter(({ attribute, value }) => {
@@ -282,15 +249,12 @@ const uniqueReferences = (references: readonly ValueReference[]) => {
   });
 };
 
-/** What a values list reads: a file's two ends and how it treats each pointer. */
 export interface ValueContext {
   readonly ends: {
     readonly baseline: JsonValue | null;
     readonly final: JsonValue | null;
   };
-  /** Whether a pointer is one the values list shows: a value of the document rather than a reader's field. */
   readonly listed: (view: JsonValue | null, pointer: string) => boolean;
-  /** Why a pointer is noise, if it is. */
   readonly noise: (pointer: string) => NoiseReason | undefined;
   readonly format: (
     view: JsonValue | null,
@@ -302,10 +266,8 @@ export interface ValueContext {
 const byteLength = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length;
 
-/** Records of attributes an element nests whose references a value lists, as the splits of a transaction. */
 const MAX_NESTED_RECORDS = 10;
 
-/** The references in an element's attributes other than its own identifiers; of one holding nothing but an identifier, as Parley's `<entry id="6"/>`, that identifier's. */
 const attributeReferences = (
   resolve: ReturnType<typeof referencesFrom>,
   element: JsonValue,
@@ -319,12 +281,6 @@ const attributeReferences = (
         : [],
   );
 
-/**
- * The elements a value names: each attribute of an element by its own value,
- * other than the element's own identifiers, and of the records of
- * attributes it nests, as a KMyMoney split's `account` and `payee`; or a
- * scalar, with the attribute that holds it. Each once.
- */
 const referencesOf = (
   resolve: ReturnType<typeof referencesFrom>,
   view: JsonValue | null,
@@ -339,7 +295,6 @@ const referencesOf = (
         // generation-cap: nested records read for references
         .slice(0, MAX_NESTED_RECORDS)
         .flatMap((record) => attributeReferences(resolve, record)),
-      // A field holding another element's id as its text, as a split's `<split:account>`.
       ...[value, ...value.children].flatMap((field) => {
         const text = leafText(field);
         return isXmlElement(field) &&
@@ -357,7 +312,6 @@ const referencesOf = (
   return [resolve(value, attribute, owner) ?? []].flat();
 };
 
-/** What a pointer names at the seed; an attribute of a member keyed by its new name, as a renamed layer, read from the member it pairs with there. */
 const seedValue = (
   { ends, format }: ValueContext,
   pointer: string,
@@ -371,7 +325,6 @@ const seedValue = (
   return isXmlElement(member) ? member.attributes[key] : undefined;
 };
 
-/** A value's entry, with the references it holds, before any limit. */
 const entryOf = (
   context: ValueContext,
   references: (view: JsonValue | null) => ReturnType<typeof referencesFrom>,
@@ -384,7 +337,6 @@ const entryOf = (
   const located = locatePointer(view, pointer, format);
   const found = located.kind === "value";
   const value = found ? located.value : undefined;
-  // A text node added or removed is reached only by its index among its element's children.
   const listPointer = pointer.replace(/\/\d+$/u, "");
   const indexedText =
     found &&
@@ -438,13 +390,6 @@ const entryOf = (
   };
 };
 
-/**
- * The pointers a value added whole is listed by: a record of text fields in
- * a list of its kind, as GnuCash's `<gnc:transaction>`, by each of its
- * fields, and a field that lists such records, as its `<trn:splits>`, by
- * each record, so the cut on one value never hides a field; anything else
- * whole, as a document's root or a FreeCAD object of property lists.
- */
 const fieldsOf = (view: JsonValue | null, pointer: string): string[] => {
   const value = resolvePointer(view, pointer, "xml");
   const list = resolvePointer(view, pointer.replace(/\/[^/]+$/u, ""), "xml");
@@ -474,7 +419,6 @@ const fieldsOf = (view: JsonValue | null, pointer: string): string[] => {
   });
 };
 
-/** How an entry sorts: what a check can name first, text before attributes and whole elements, so a cut never drops the edit; then what only position reaches; then noise. */
 const rank = (entry: DraftValue) =>
   entry.note === undefined
     ? typeof entry.after === "string" &&
@@ -491,15 +435,7 @@ type DraftChange = Pick<
   DraftValue["kind"] | `${DraftValue["kind"]}_count`
 >;
 
-/**
- * The values a file's net change added, changed and removed, at the pointers
- * the keyed diff names them by: a check's pointer and expected value ready to
- * copy. What a check can name comes first, then what only position reaches
- * (`by_position`), then noise, each with its note; at most `VALUE_LIMITS`
- * entries and bytes, `cut` when any is left out, the diff's own lists
- * included.
- */
-export const draftValues = (
+const draftValuesWithin = (
   change: DraftChange,
   context: ValueContext,
 ): { readonly values: DraftValue[]; readonly cut: boolean } => {
@@ -532,7 +468,7 @@ export const draftValues = (
       .map((pointer) => entryOf(context, references, pointer, "removed")),
   ].toSorted((left, right) => rank(left) - rank(right));
   const values: DraftValue[] = [];
-  let bytes = 2; // The serialized values array's brackets.
+  let bytes = 2;
   for (const entry of entries) {
     const size = byteLength(entry) + (values.length === 0 ? 0 : 1);
     if (
@@ -550,11 +486,12 @@ export const draftValues = (
   return { values, cut: values.length < entries.length || !listedAll };
 };
 
-/**
- * A change from nothing to a file created, or from a file deleted to nothing,
- * as only what its one end holds: added or removed. Against nothing, a
- * container's own entry changing says no more than that.
- */
+export const draftValues = (
+  change: DraftChange,
+  context: ValueContext,
+): { readonly values: DraftValue[]; readonly cut: boolean } =>
+  withSeedPairingCache(() => draftValuesWithin(change, context));
+
 export const oneEnd = <Change extends DraftChange>(
   change: Change,
   created: boolean,
@@ -568,13 +505,11 @@ export const oneEnd = <Change extends DraftChange>(
   changed_count: 0,
 });
 
-/** Values of files in order, kept while the draft's whole list stays within `VALUE_LIMITS.draftBytes`. */
 export const withinDraftBudget = <
   File extends { values: readonly DraftValue[]; values_cut: boolean },
 >(
   files: readonly File[],
 ): File[] => {
-  // Reserve every file's array brackets before assigning entry bytes in file order.
   let left = VALUE_LIMITS.draftBytes - files.length * 2;
   return files.map((file) => {
     const kept: DraftValue[] = [];

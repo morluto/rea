@@ -9,26 +9,9 @@ import { runOnSessionTarget } from "./contractCommandRunners.js";
 import { CALLER_SELECTED_ROOT_FORMATS } from "../domain/targetFormats.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
-import { registerArtifactComparisonCommand } from "./artifactComparisonCommand.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 
-export const registerArtifactCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-  environment: Readonly<NodeJS.ProcessEnv>,
-): void => {
-  registerInventoryCommands(cli, logger, runProviderAnalysis);
-  registerArtifactComparisonCommand(cli, logger, environment);
-  registerAppleBundleCommands(cli, logger, runProviderAnalysis);
-};
-
-/**
- * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
- * image, neither of which its bytes establish, is selected with
- * `open_binary`'s format and flash fields.
- */
 const artifactTarget = {
   description: "Application or package path",
   open: {
@@ -61,8 +44,7 @@ const artifactFields = {
   },
 } as const;
 
-/** Inventory and extraction run on the artifact the CLI opens. */
-const registerInventoryCommands = (
+export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -86,12 +68,48 @@ const registerInventoryCommands = (
   registerContractCommand(
     cli,
     logger,
+    contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
+    {
+      description:
+        "Read declarations, interfaces, class constants or member references from a JVM class",
+      sessionTarget: { description: "JVM class file" },
+      fields: {
+        table: {
+          description:
+            "Read fields, methods, interfaces, class_constants or references",
+        },
+        owner: {
+          description:
+            "Exact symbolic owner for references, such as java/lang/StringBuilder",
+        },
+        name: {
+          description:
+            "Exact member or class name, including array descriptors for class constants",
+        },
+        include_bytecode: {
+          description:
+            "Include the original Code bytes and SHA-256 for selected methods",
+        },
+        descriptor: {
+          description: "Exact field or method descriptor, such as (I)V",
+        },
+        offset: {
+          description: "Zero-based offset within matching JVM rows",
+        },
+        limit: { description: "Maximum matching rows to return" },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "extract_artifact"),
     {
       description:
         "Extract all or selected regular artifact contents safely; DMG extraction is unavailable",
       sessionTarget: artifactTarget,
-      jsonText: ["artifact_limits"],
+      jsonText: ["artifact_limits", "jar_class"],
       fields: {
         ...artifactFields,
         occurrence_ids: {
@@ -113,12 +131,7 @@ const registerInventoryCommands = (
   );
 };
 
-/**
- * Apple bundle resource commands. Each operation runs on the bundle or
- * Mach-O an MCP session holds open, so the CLI opens it as the session
- * target and passes the rest of the contract input.
- */
-const registerAppleBundleCommands = (
+export const registerAppleBundleCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],

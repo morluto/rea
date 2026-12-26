@@ -14,7 +14,6 @@ const OMITTED: Readonly<
   unreadable: "could not be stored",
 };
 
-/** Retain each verified apt key; a key the content store refuses is recorded as unverified, with why. */
 export const retainSigningKeys = async (
   inventory: DesktopApplicationInventory,
   keys: ReadonlyMap<string, Buffer>,

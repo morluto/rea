@@ -1,6 +1,5 @@
 import { UNPARSED_LINE_SAMPLE_LIMIT } from "./AdbUnparsedLines.js";
 
-/** Retain the first diagnostic facts and exact count without copying command output. */
 export const collectNumericIssues = <Issue>() => {
   const sample: Issue[] = [];
   let total = 0;

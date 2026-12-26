@@ -15,8 +15,6 @@ const actionReferences = z.object({
   runs: z.object({ steps }).optional(),
 });
 
-// Inspect action/workflow call sites, not arbitrary inputs named `uses` or
-// shell source. YAML parsing also covers flow syntax and quoted references.
 const unpinnedReferences = (source: string): readonly string[] => {
   const document = actionReferences.parse(parse(source));
   const references = [

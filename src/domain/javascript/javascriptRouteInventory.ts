@@ -1,8 +1,9 @@
+import { compareUtf16Strings as order } from "../canonicalOrdering.js";
 import {
   coverageStatusSchema,
   knownCoverageStatusSchema,
 } from "../coverage.js";
-import { CoverageAccumulator, knownCoverage } from "../coverageAccumulator.js";
+import { knownCoverage } from "../coverageAccumulator.js";
 import { javascriptSourceRangeSchema } from "./javascriptSourceCoordinates.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { z } from "zod";
@@ -287,7 +288,6 @@ export type JavaScriptRouteCaptureOmission = NonNullable<
   z.infer<typeof javaScriptRouteGapSchema>["capture_omission"]
 > & { readonly reason: string };
 const routeId = (path: string): string => lookupId("jsr", path);
-const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const ranks = { low: 0, medium: 1, high: 2 } as const;
 const classify = (
   path: string,
@@ -325,7 +325,6 @@ const INVENTORY_LIMITATIONS = [
   "Unbound path strings require a top-level segment supported by structural routes or navigation candidates. Unknown or missing source facts do not establish route absence.",
 ] as const;
 
-/** Join only owned syntax facts and source metadata; never fetch or reinterpret source text. */
 export function* buildJavaScriptRouteInventorySteps(
   inputs: readonly JavaScriptRouteInventoryInput[],
   byteBudget = JAVASCRIPT_STATIC_FACT_BYTES,
@@ -343,8 +342,6 @@ export function* buildJavaScriptRouteInventorySteps(
     source: JavaScriptRouteInventorySource;
     metadataPath: string | undefined;
   }[] = [];
-  // Reserve a conservative envelope before admitting rows. It covers the four
-  // arrays, digests, fixed limitations and every counter at its widest encoding.
   const headerBytes = jsonValueByteLength({
     inventory_id: `jsri:${"f".repeat(64)}`,
     source_manifest_sha256: "f".repeat(64),
@@ -499,21 +496,8 @@ export function* buildJavaScriptRouteInventorySteps(
       gap(source, "interpretation", unknown.reason, unknown.location);
     }
   }
-  const prefixPath = (
-    path: string,
-    source: JavaScriptRouteInventorySource,
-    applicationRelative: boolean,
-  ): string => {
-    const base = source.base_path?.value;
-    return base === undefined ||
-      (!applicationRelative && (path === base || path.startsWith(`${base}/`)))
-      ? path
-      : path === "/"
-        ? base
-        : `${base}${path}`;
-  };
-  // Anchors and constants share application segments even when one source
-  // already includes its inferred deployment base. Output paths stay exact.
+  const pathIncludesBase = (path: string, base: string): boolean =>
+    path === base || path.startsWith(`${base}/`);
   const applicationRoot = (
     path: string,
     source: JavaScriptRouteInventorySource,
@@ -521,9 +505,7 @@ export function* buildJavaScriptRouteInventorySteps(
   ): string => {
     const base = source.base_path?.value;
     const start =
-      !applicationRelative &&
-      base !== undefined &&
-      (path === base || path.startsWith(`${base}/`))
+      !applicationRelative && base !== undefined && pathIncludesBase(path, base)
         ? base.length + 1
         : 1;
     const end = path.indexOf("/", start);
@@ -554,10 +536,15 @@ export function* buildJavaScriptRouteInventorySteps(
     origin: JavaScriptRouteOccurrence["origin"],
   ): void => {
     if (capacity !== null) return;
-    // Next module paths are already application-relative. Other source
-    // destinations may include the deployment base themselves.
     const applicationRelative = candidate.mechanism === "next-app-chunk";
-    const path = prefixPath(candidate.path, source, applicationRelative);
+    const base = source.base_path?.value;
+    const path =
+      base === undefined ||
+      (!applicationRelative && pathIncludesBase(candidate.path, base))
+        ? candidate.path
+        : candidate.path === "/"
+          ? base
+          : `${base}${candidate.path}`;
     if (
       candidate.mechanism === "route-string-constant" &&
       !roots.has(applicationRoot(candidate.path, source, applicationRelative))
@@ -684,16 +671,13 @@ export function* buildJavaScriptRouteInventorySteps(
     capacity,
     coverage: {
       scope: "provided-code-sources",
-      source_parsing: (() => {
-        const acc = new CoverageAccumulator();
-        if (sources.length === 0) return acc.finalize().status;
-        acc.recordComplete();
-        if (sources.some((source) => source.status !== "complete"))
-          acc.recordOmission("one or more sources did not parse completely");
-        if (capacity !== null)
-          acc.recordOmission("route inventory capacity reached");
-        return acc.finalize().status;
-      })(),
+      source_parsing:
+        sources.length === 0
+          ? "unknown"
+          : knownCoverage(
+              sources.every((source) => source.status === "complete") &&
+                capacity === null,
+            ),
       candidate_enumeration: knownCoverage(
         !partial,
         "route enumeration partial",

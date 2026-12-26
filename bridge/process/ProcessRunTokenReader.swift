@@ -15,7 +15,6 @@ struct ProcessIdentityObservation: Encodable {
   let effective_uid: UInt32?
   let lifecycle: String?
   let relation: ProcessRelationObservation?
-  /** Display-only kernel accounting name (p_comm, at most MAXCOMLEN bytes). */
   let name: String?
   let reason: String?
 }
@@ -41,20 +40,20 @@ struct ProcessSnapshot {
   let failure: String?
 }
 
-typealias ProcessTableSysctlCall = (
+typealias ProcessSysctlCall = (
   _ mib: inout [Int32],
   _ output: UnsafeMutableRawPointer?,
   _ size: inout Int
 ) -> Int32
 
-private func systemProcessTableSysctl(
+private func systemProcessSysctl(
   _ mib: inout [Int32], _ output: UnsafeMutableRawPointer?, _ size: inout Int
 ) -> Int32 {
   sysctl(&mib, u_int(mib.count), output, &size, nil, 0)
 }
 
 func readProcessSnapshot(
-  sysctlCall: ProcessTableSysctlCall = systemProcessTableSysctl
+  sysctlCall: ProcessSysctlCall = systemProcessSysctl
 ) -> ProcessSnapshot {
   for _ in 0..<3 {
     var mib = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
@@ -107,7 +106,6 @@ func readProcessSnapshot(
   return ProcessSnapshot(metadata: [:], failure: "process_table_failed_\(ENOMEM)")
 }
 
-/** Decode the NUL-terminated accounting name; invalid UTF-8 is replaced for display. */
 private func processName(_ process: kinfo_proc) -> String {
   withUnsafeBytes(of: process.kp_proc.p_comm) { bytes in
     String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
@@ -130,10 +128,6 @@ func readProcessIdentities(
       if let failure = snapshot.failure {
         return unavailableIdentity(pid: pid, reason: failure)
       }
-      // This records absence from this successful KERN_PROC_ALL snapshot only.
-      // Unlike the Linux procfs path, it has no PID-specific kill(0)
-      // corroboration; callers must not treat it as universal or future exit
-      // proof.
       return ProcessIdentityObservation(
         pid: pid,
         state: "absent",
@@ -213,7 +207,6 @@ private let csOpsStatus: UInt32 = 0
 private let csPlatformBinary: UInt32 = 0x0400_0000
 private let csRestrict: UInt32 = 0x0000_0800
 
-/** Read the target's current code-signing flags when csops permits inspection. */
 private func codeSigningFlags(pid: Int32) -> UInt32? {
   var flags: UInt32 = 0
   let result = withUnsafeMutablePointer(to: &flags) { pointer in
@@ -222,39 +215,39 @@ private func codeSigningFlags(pid: Int32) -> UInt32? {
   return result == 0 ? flags : nil
 }
 
-/** Derive one process-token observation from parser facts and native flags. */
+private func withheldProcessEnvironment(
+  pid: Int32, signingFlags: () -> UInt32?
+) -> RunTokenObservation? {
+  guard let flags = signingFlags() else { return nil }
+  if (flags & csPlatformBinary) != 0 {
+    return unavailable(pid: pid, reason: "platform_binary_environment_withheld")
+  }
+  if (flags & csRestrict) != 0 {
+    return unavailable(pid: pid, reason: "restricted_process_environment_withheld")
+  }
+  return nil
+}
+
 func processRunTokenObservation(
   pid: Int32,
   parse: Result<ParsedRunToken, RunTokenReadError>,
   codeSigningFlags: () -> UInt32?
 ) -> RunTokenObservation {
-  // Native inspection restrictions apply even when argv is incomplete or
-  // overwritten, before parsing reaches the environment. Keep this fact at
-  // the native boundary; cleanup still decides whether the process is related.
-  func withheldEnvironment() -> RunTokenObservation? {
-    guard let flags = codeSigningFlags() else { return nil }
-    if (flags & csPlatformBinary) != 0 {
-      return unavailable(pid: pid, reason: "platform_binary_environment_withheld")
-    }
-    if (flags & csRestrict) != 0 {
-      return unavailable(pid: pid, reason: "restricted_process_environment_withheld")
-    }
-    return nil
-  }
   func unavailableEnvironment(_ reason: String) -> RunTokenObservation {
-    withheldEnvironment() ?? unavailable(pid: pid, reason: reason)
+    withheldProcessEnvironment(pid: pid, signingFlags: codeSigningFlags)
+      ?? unavailable(pid: pid, reason: reason)
   }
   switch parse {
   case .success(let parsed):
     if let runId = parsed.runId {
       return RunTokenObservation(pid: pid, state: "readable", run_id: runId, reason: nil)
     }
-    // A non-empty environment without REA's token proves this candidate is
-    // unrelated. CS_RESTRICT cannot turn that readable fact into uncertainty.
     if parsed.environmentEntryCount > 0 {
       return RunTokenObservation(pid: pid, state: "readable", run_id: nil, reason: nil)
     }
-    if let withheld = withheldEnvironment() { return withheld }
+    if let withheld = withheldProcessEnvironment(pid: pid, signingFlags: codeSigningFlags) {
+      return withheld
+    }
     return RunTokenObservation(pid: pid, state: "readable", run_id: nil, reason: nil)
   case .failure(let failure):
     switch failure {
@@ -262,7 +255,6 @@ func processRunTokenObservation(
       return unavailableEnvironment("environment_unavailable")
     case .ambiguousEnvironmentBoundary:
       return unavailableEnvironment("ambiguous_environment_boundary")
-    // These failures already establish that token bytes were available.
     case .duplicateToken:
       return unavailable(pid: pid, reason: "duplicate_run_token")
     case .invalidTokenEncoding:
@@ -277,19 +269,35 @@ func processRunTokenObservation(
   }
 }
 
-private func readRunToken(pid: Int32, pointerSize: Int) -> RunTokenObservation {
+func readRunToken(
+  pid: Int32,
+  pointerSize: Int,
+  sysctlCall: ProcessSysctlCall = systemProcessSysctl,
+  signingFlags: (Int32) -> UInt32? = codeSigningFlags
+) -> RunTokenObservation {
+  func unavailableRead(_ error: Int32) -> RunTokenObservation {
+    if error == EINVAL, let withheld = withheldProcessEnvironment(
+      pid: pid, signingFlags: { signingFlags(pid) }
+    ) {
+      return withheld
+    }
+    return unavailable(pid: pid, reason: "sysctl_failed_\(error)")
+  }
+
   var mib = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
   var size = 0
-  guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size >= MemoryLayout<Int32>.size else {
-    return unavailable(pid: pid, reason: "sysctl_failed_\(errno)")
+  guard sysctlCall(&mib, nil, &size) == 0 else { return unavailableRead(errno) }
+  guard size >= MemoryLayout<Int32>.size else {
+    return processRunTokenObservation(
+      pid: pid, parse: .failure(.invalidBufferAt(.header)),
+      codeSigningFlags: { signingFlags(pid) }
+    )
   }
   var bytes = [UInt8](repeating: 0, count: size)
   let result = bytes.withUnsafeMutableBytes { buffer in
-    sysctl(&mib, u_int(mib.count), buffer.baseAddress, &size, nil, 0)
+    sysctlCall(&mib, buffer.baseAddress, &size)
   }
-  guard result == 0 else {
-    return unavailable(pid: pid, reason: "sysctl_failed_\(errno)")
-  }
+  guard result == 0 else { return unavailableRead(errno) }
   bytes = Array(bytes.prefix(size))
   let parse: Result<ParsedRunToken, RunTokenReadError>
   do {
@@ -302,15 +310,14 @@ private func readRunToken(pid: Int32, pointerSize: Int) -> RunTokenObservation {
   return processRunTokenObservation(
     pid: pid,
     parse: parse,
-    codeSigningFlags: { codeSigningFlags(pid: pid) }
+    codeSigningFlags: { signingFlags(pid) }
   )
 }
 
 func readRunTokens(
-  pids: [Int32], sysctlCall: ProcessTableSysctlCall = systemProcessTableSysctl
+  pids: [Int32], sysctlCall: ProcessSysctlCall = systemProcessSysctl
 ) -> [RunTokenObservation] {
   let before = readProcessSnapshot(sysctlCall: sysctlCall)
-  // A later snapshot cannot establish the identity that opened the bracket.
   if let failure = before.failure {
     return pids.map { unavailable(pid: $0, reason: failure) }
   }
@@ -382,10 +389,6 @@ func parseProcessEnvironment(
     }
     trailingEntries.append(entry)
   }
-  // XNU appends its Apple vector after the environment. libc clears the
-  // initial `pfz=` record after startup, leaving a multi-NUL run in its place.
-  // A caller can also set `pfz`, so prefer the final intact sentinel when it
-  // remains available and otherwise stop at the cleared record.
   let intactAppleVectorStart = trailingEntries.lastIndex(where: {
     $0.starts(with: Array("pfz=".utf8))
   })
@@ -415,9 +418,6 @@ func parseProcessEnvironment(
       found = decoded
     }
   }
-  // A changed process title can overwrite the original argument boundaries,
-  // causing a real environment entry to be consumed as an argument. A real
-  // argument can have this form too, so it proves neither ownership nor absence.
   if tokenInArgument {
     throw RunTokenReadError.ambiguousEnvironmentBoundary
   }

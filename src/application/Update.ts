@@ -10,28 +10,22 @@ import {
 } from "./UpdateMaintenance.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Global npm installation that owns the running package and its entry point. */
 export interface NpmInstallation {
   readonly manager: "npm";
   readonly prefix: string;
   readonly packageRoot: string;
 }
 
-/** Bun global installation that owns the running package and its entry point. */
 export interface BunInstallation {
   readonly manager: "bun";
-  /** Bun's global project directory, which owns `node_modules/rea-agents`. */
   readonly globalDirectory: string;
   readonly packageRoot: string;
 }
 
-/** Global package-manager installation that owns the running package. */
 export type UpdateInstallation = NpmInstallation | BunInstallation;
 
-/** Output policy for the package manager subprocess. */
 export type UpdateOutput = "human" | "structured";
 
-/** Why release lookup failed before a version could be compared. */
 export type ReleaseLookupFailure =
   | { readonly kind: "unavailable"; readonly detail: string }
   | {
@@ -42,9 +36,15 @@ export type ReleaseLookupFailure =
   | { readonly kind: "unsupported-package-manager"; readonly detail: string }
   | { readonly kind: "invalid-metadata"; readonly detail: string };
 
-/** Effects used to update and verify one identified REA installation. */
+export type InstallFailure =
+  | { readonly kind: "package-runtime" }
+  | { readonly kind: "node-path"; readonly detail: string }
+  | { readonly kind: "command"; readonly detail: string };
+
 export interface UpdateHost {
-  installation(): Promise<UpdateInstallation | undefined>;
+  installation(): Promise<
+    UpdateInstallation | { readonly manager: "nix" } | undefined
+  >;
   latestVersion(
     installation: UpdateInstallation | undefined,
   ): Promise<Result<string, ReleaseLookupFailure>>;
@@ -52,7 +52,7 @@ export interface UpdateHost {
     installation: UpdateInstallation,
     version: string,
     output: UpdateOutput,
-  ): Promise<Result<void, string>>;
+  ): Promise<Result<void, InstallFailure>>;
   installedVersion(
     installation: UpdateInstallation,
   ): Promise<Result<string, string>>;
@@ -65,7 +65,6 @@ export interface UpdateHost {
   close?(): Promise<string | undefined>;
 }
 
-/** Verified update outcome, separate from the unapplied integration plan. */
 export type UpdateResult = (
   | {
       readonly status: "current";
@@ -90,6 +89,7 @@ export type UpdateResult = (
       readonly currentVersion: string;
       readonly latestVersion: string | null;
       readonly reason:
+        | "managed-installation"
         | "unknown-install-method"
         | "version-check"
         | "install"
@@ -99,7 +99,8 @@ export type UpdateResult = (
     }
 ) & { readonly cleanupFailure?: string };
 
-/** Resolve the exact package-manager command for the identified installation and release. */
+export const GLOBAL_NPM_OPTIONS = ["--global", "--workspaces=false"] as const;
+
 export const updateInstallCommand = (
   installation: UpdateInstallation,
   version: string,
@@ -111,14 +112,13 @@ export const updateInstallCommand = (
       return [
         "npm",
         "install",
-        "--global",
+        ...GLOBAL_NPM_OPTIONS,
         "--ignore-scripts",
         "--prefix",
         installation.prefix,
         release,
       ];
     case "bun":
-      // The host pins Bun's global directory and working directory for this command.
       return ["bun", "add", "--global", "--ignore-scripts", release];
     default: {
       const exhaustive: never = manager;
@@ -156,7 +156,30 @@ const versionCheckRemediation = (
   }
 };
 
-/** Identify, resolve, install, and verify REA without applying setup changes. */
+const installRemediation = (
+  installation: UpdateInstallation,
+  version: string,
+  failure: InstallFailure,
+): string => {
+  const location =
+    installation.manager === "npm"
+      ? installation.prefix
+      : installation.globalDirectory;
+  switch (failure.kind) {
+    case "package-runtime":
+      return [
+        "REA stopped before updating because the update would replace the copy of Node.js running REA.",
+        "Open a terminal that uses a separate installation of Node.js and run npm prefix --global --workspaces=false.",
+        `If it shows ${location}, run npm install --global --workspaces=false --ignore-scripts ${PRODUCT_IDENTITY.packageName}@${version}.`,
+        "You can ask your agent to check which Node.js and npm folder you are using before updating.",
+      ].join(" ");
+    case "node-path":
+      return `REA could not check which copy of Node.js is running and stopped before updating. ${failure.detail} Run node --version in a new terminal or ask your agent to check your Node.js installation.`;
+    case "command":
+      return `REA could not install ${version} in ${location}: ${failure.detail}. Repair this ${installation.manager} installation, then rerun rea update.`;
+  }
+};
+
 export const runUpdate = async (
   currentVersion: string,
   host: UpdateHost,
@@ -196,6 +219,15 @@ const runUpdateWorkflow = async (
   output: UpdateOutput,
 ): Promise<UpdateResult> => {
   const installation = await host.installation();
+  if (installation?.manager === "nix")
+    return {
+      status: "failed",
+      currentVersion,
+      latestVersion: null,
+      reason: "managed-installation",
+      remediation:
+        "Nix manages this copy of REA. Update the Nix profile or configuration that installed it, then run rea setup to refresh your agents.",
+    };
   const release = await host.latestVersion(installation);
   const latestVersion = release.ok ? release.value : null;
   const targetVersion = release.ok ? valid(release.value) : null;
@@ -226,7 +258,12 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       reason: "unknown-install-method",
-      remediation: `This copy of REA was not installed with npm or Bun, so rea update cannot upgrade it. If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents. You can also ask your agent to update REA for you. If you installed REA another way, update it with the tool you used.`,
+      remediation: [
+        "REA could not confirm how this copy was installed. The update stopped before installation.",
+        `If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents.`,
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update. Use the prefix you installed REA into if it differs from $HOME/.local.',
+        "You can ask your agent to run the command. For other installations, update with the tool you originally used.",
+      ].join(" "),
     };
   const installed = await host.installVersion(
     installation,
@@ -239,8 +276,26 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       reason: "install",
-      remediation: `REA could not install ${targetVersion} in ${installation.manager === "npm" ? installation.prefix : installation.globalDirectory}: ${installed.error}. Repair this ${installation.manager} installation, then rerun rea update.`,
+      remediation: installRemediation(
+        installation,
+        targetVersion,
+        installed.error,
+      ),
     };
+  return verifyInstalledUpdate(
+    host,
+    installation,
+    currentVersion,
+    targetVersion,
+  );
+};
+
+const verifyInstalledUpdate = async (
+  host: UpdateHost,
+  installation: UpdateInstallation,
+  currentVersion: string,
+  targetVersion: string,
+): Promise<UpdateResult> => {
   const verified = await host.installedVersion(installation);
   if (!verified.ok || verified.value !== targetVersion)
     return {

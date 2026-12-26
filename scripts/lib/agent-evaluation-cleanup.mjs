@@ -1,14 +1,5 @@
 import { rm } from "node:fs/promises";
 
-/**
- * Release the evaluation commands, then remove the run root, or keep it when
- * asked; the root stays while the commands are unconfirmed. Copied
- * authentication is removed independently, even when the commands or the root
- * fail to release.
- *
- * A failure is one AggregateError: the retained fixture's own failures, then
- * the authentication removal failure. A retained fixture stays its lease.
- */
 export async function closeAgentEvaluation({
   fixture,
   commands,
@@ -23,8 +14,6 @@ export async function closeAgentEvaluation({
       ? fixture.keep("REA_AGENT_EVAL_KEEP_FIXTURES=true")
       : fixture.release());
   } catch (cause) {
-    // The fixture reports its retained cleanups as one AggregateError with
-    // itself as the lease; join those failures rather than nesting them.
     if (cause instanceof AggregateError && cause.cleanupLeases !== undefined) {
       failures.push(...cause.errors);
       cleanupLeases.push(...cause.cleanupLeases);

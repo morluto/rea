@@ -160,6 +160,59 @@ describe("JavaScript artifact ingestion content identities", () => {
   });
 });
 
+describe("JavaScript artifact inventory indexing cancellation", () => {
+  it("reports a pre-aborted inventory read before validating missing source paths", async () => {
+    const { bundle } = await fixture();
+    const snapshot = await scanArtifactInventory(bundle);
+    const reader = new DirectoryArtifactReader(bundle);
+    const reason = new Error("cancel before inventory indexing");
+    const entries = vi.spyOn(reader, "entries");
+    try {
+      await expect(
+        readJavaScriptArtifactFiles(
+          reader,
+          snapshot,
+          AbortSignal.abort(reason),
+          ["missing.js"],
+        ),
+      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+      expect(entries).not.toHaveBeenCalled();
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("checks cancellation from the final inventory batch before validating selectors", async () => {
+    const { bundle } = await fixture();
+    const snapshot = await scanArtifactInventory(bundle);
+    const controller = new AbortController();
+    const reason = new Error("cancel during the last inventory batch");
+    const occurrences = snapshot.occurrences.map((occurrence) => ({
+      ...occurrence,
+      get artifact_format() {
+        if (occurrence.logical_path === "app.asar")
+          setImmediate(() => controller.abort(reason));
+        return occurrence.artifact_format;
+      },
+    }));
+    const reader = new DirectoryArtifactReader(bundle);
+    const entries = vi.spyOn(reader, "entries");
+    try {
+      await expect(
+        readJavaScriptArtifactFiles(
+          reader,
+          { ...snapshot, occurrences },
+          controller.signal,
+          ["missing.js"],
+        ),
+      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+      expect(entries).not.toHaveBeenCalled();
+    } finally {
+      await reader.close();
+    }
+  });
+});
+
 it("refuses normalized ASAR name collisions without claiming changed bytes", async () => {
   const root = await createTestTempDirectory("rea-asar-unicode-collision-");
   const archive = join(root, "twins.asar");
@@ -208,7 +261,6 @@ it("refuses normalized ASAR name collisions without claiming changed bytes", asy
     await reader.close();
   }
 
-  // A genuine root change remains an integrity failure even with a collision.
   const changed = Buffer.from(bytes);
   changed[changed.length - 1] = (changed[changed.length - 1] ?? 0) ^ 1;
   await writeFile(archive, changed);
@@ -324,8 +376,6 @@ it.each(["file-first", "link-first"] as const)(
     const archive = join(root, "mixed.asar");
     const file = { size: 1, offset: "0" };
     const link = { link: "target.txt" };
-    // The reader orders raw names, so assigning kinds to each spelling
-    // exercises both encounter orders even on normalization-folding hosts.
     const files = {
       "cafe\u0301.txt": order === "file-first" ? file : link,
       "café.txt": order === "file-first" ? link : file,

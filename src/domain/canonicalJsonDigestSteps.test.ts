@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fc, it } from "@fast-check/vitest";
 import { completeSteps } from "../../tests/support/completeSteps.js";
 import { describe, expect } from "vitest";
@@ -9,10 +10,36 @@ import {
 import { jsonValueSchema, type JsonValue } from "./jsonValue.js";
 
 describe("cooperative canonical JSON digest", () => {
+  it.prop([fc.array(fc.double({ noNaN: true, noDefaultInfinity: true }))])(
+    "hashes finite numbers exactly as native JSON",
+    (generated) => {
+      const values = [
+        -0,
+        Number.MIN_VALUE,
+        Number.MAX_VALUE,
+        1e-6,
+        1e-7,
+        1e20,
+        1e21,
+        ...generated,
+      ];
+      const native = JSON.stringify(values);
+      const expected = createHash("sha256").update(native).digest("hex");
+      expect(digestCanonicalValue(values)).toBe(expected);
+      const counted = { bytes: 0 };
+      expect(completeSteps(canonicalJsonDigestSteps(values, counted))).toBe(
+        expected,
+      );
+      expect(counted.bytes).toBe(Buffer.byteLength(native));
+    },
+  );
+
   const values: readonly JsonValue[] = [
     null,
     [true, false, 0, -0, 1e-7, 1e21, "\ud800", '𐀀\n"'],
     { z: null, a: { b: 2, a: 1 } },
+    { a: 1, 𐀀: 2, "\uE000": 3 },
+    { "10": "ten", "2": "two", "\uE000": 3, 𐀀: 2 },
     jsonValueSchema.parse(
       JSON.parse('{"__proto__":{"x":1},"constructor":2,"toJSON":"text"}'),
     ),
@@ -55,6 +82,21 @@ describe("cooperative canonical JSON digest", () => {
       expect(counted.bytes).toBe(Buffer.byteLength(JSON.stringify(parsed)));
     },
   );
+
+  it("reuses canonical order only for matching row keys", () => {
+    const rows: JsonValue[] = [
+      { z: 1, a: 2 },
+      { z: 3, a: 4 },
+      { z: 5, b: 6 },
+      { a: 7, z: 8 },
+    ];
+    const text = '[{"a":2,"z":1},{"a":4,"z":3},{"b":6,"z":5},{"a":7,"z":8}]';
+    const counted = { bytes: 0 };
+    expect(completeSteps(canonicalJsonDigestSteps(rows, counted))).toBe(
+      createHash("sha256").update(text).digest("hex"),
+    );
+    expect(counted.bytes).toBe(Buffer.byteLength(text));
+  });
 
   it("supports repeated references without treating them as cycles", () => {
     const shared = { nested: ["value"] };

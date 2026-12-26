@@ -6,21 +6,12 @@ import type { ToolContract } from "./toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 import { lifecycleResultOf } from "./toolOutputSchemaPrimitives.js";
 
-/** Exact structured-content schema for `open_binary`. */
 export const openBinaryOutputSchema = lifecycleResultOf(
   z.discriminatedUnion("format", [...liveBinaryTargetSummaryVariants]),
 );
 
-/**
- * The contract an MCP client opens a target with. CLI commands that open their
- * target take its fields as options; startup reads it here rather than through
- * the complete catalog.
- */
 export const OPEN_BINARY_TOOL_CONTRACT = {
   name: "open_binary",
-  // Lifecycle transitions can retire an IDA client, including a pending
-  // cleanup from an earlier provider, over its configured MCP transport.
-  // Retiring Ghidra can discard ephemeral edits or save a configured checkpoint.
   ...toolContractMetadata(
     "open_binary",
     toolEffects({

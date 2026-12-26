@@ -216,7 +216,6 @@ it.each([
     'its $archiver is "MyArchiver" without an $objects table and $top roots',
     "inspect_plist",
   ],
-  // A UID projects as an object but is not the $top roots dictionary.
   [
     "plist with another archiver and a binary UID $top",
     Buffer.from(
@@ -304,7 +303,6 @@ it.each([
 );
 
 it("decodes an archive another keyed archiver wrote, as Foundation does", async () => {
-  // SceneKit writes .scn scenes with SCNKeyedArchiver; NSKeyedUnarchiver reads them.
   const root = await bundle();
   await writeFile(
     join(root, "Contents", "Resources", "Scene.scn"),

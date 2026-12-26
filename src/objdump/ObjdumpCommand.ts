@@ -1,7 +1,6 @@
 import type { ObjdumpSelection } from "../domain/reverseEngineering.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
-/** Build GNU objdump argv without invoking a shell or following DWARF links by default. */
 export const objdumpCommand = (input: ObjdumpSelection): readonly string[] => {
   if (input.operation === "architectures") return ["-i"];
   const argumentsByOperation = {
@@ -22,7 +21,6 @@ export const objdumpCommand = (input: ObjdumpSelection): readonly string[] => {
   ];
 };
 
-/** What REA cannot attest about the objdump command it built for `input`. */
 export const objdumpCommandLimitations = (
   input: ObjdumpSelection,
 ): readonly string[] => [

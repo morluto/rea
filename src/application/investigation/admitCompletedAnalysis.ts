@@ -12,7 +12,6 @@ import {
   type RecoveryAdmission,
 } from "./InvestigationRetention.js";
 
-/** Admit borrowed source facts before constructing their completed Evidence. */
 export const admitCompletedAnalysis = (
   operation: string,
   parameters: unknown,

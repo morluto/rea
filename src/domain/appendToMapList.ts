@@ -1,4 +1,3 @@
-/** Append in observation order, keeping the array held by existing readers. */
 export const appendToMapList = <Key, Value>(
   map: Map<Key, Value[]>,
   key: NoInfer<Key>,
@@ -9,7 +8,6 @@ export const appendToMapList = <Key, Value>(
   else values.push(value);
 };
 
-/** Group by the selected key in observation order, omitting unresolved keys. */
 export const groupByNonNullKey = <Item>(
   items: Iterable<Item>,
   keyFor: (item: Item) => string | null,

@@ -66,7 +66,6 @@ type EntryOmission =
   | { readonly reason: "entry_unavailable"; readonly system_code: string }
   | { readonly reason: "identity_changed"; readonly system_code: null };
 
-/** A follow-up read cannot turn previously observed metadata into absence. */
 const readEntryObservation = async <T>(
   read: () => Promise<T>,
   signal?: AbortSignal,
@@ -77,7 +76,6 @@ const readEntryObservation = async <T>(
     value = await read();
   } catch (cause: unknown) {
     const code = systemCodeFromError(cause);
-    // readlink reports EINVAL if the observed symlink was replaced by a file.
     if (
       code === undefined ||
       (!unavailableSystemCodes.has(code) && code !== "EINVAL")
@@ -116,11 +114,6 @@ type PathLookup =
       readonly cause: unknown;
     };
 
-/**
- * Look up one path without following its final component. ENOENT and ENOTDIR
- * both prove that no entry exists at the path; other unavailable lookups leave
- * it unobserved rather than absent.
- */
 const lookupPath = async (
   path: string,
   signal?: AbortSignal,
@@ -146,7 +139,6 @@ const lookupPath = async (
   return { state: "present", stats };
 };
 
-/** Admit selected observation roots without allocating or walking a snapshot. */
 export const admitFilesystemObservationRoots = async (
   scenario: Pick<ProcessScenario, "filesystem_observation_paths">,
   signal?: AbortSignal,
@@ -181,7 +173,6 @@ export const admitFilesystemObservationRoots = async (
   }
 };
 
-/** Reports a complete digest or an explicit per-file reason hashing was omitted. */
 export type FileHashOutcome =
   | { readonly state: "hashed"; readonly sha256: string }
   | {
@@ -190,7 +181,6 @@ export type FileHashOutcome =
       readonly system_code: string | null;
     };
 
-/** Snapshot facts retained alongside close failures from its owned reads. */
 export class ProcessCaptureSnapshotFailure extends ProcessCaptureError {
   readonly snapshot: ProcessFilesystemSnapshot | undefined;
   readonly cleanupLeases: readonly AnalysisCleanupLease[];
@@ -270,7 +260,6 @@ export class ProcessCaptureSnapshotFailure extends ProcessCaptureError {
       new AnalysisCleanupLeaseGroup(this, cleanupLeases);
   }
 
-  /** The snapshot owns observations; the admitted read owns its failure identity. */
   failureForCaller(): AnalysisError {
     const primary = this.cleanupPrimary;
     if (!(primary instanceof AnalysisAccessDeniedError)) return this;
@@ -280,7 +269,11 @@ export class ProcessCaptureSnapshotFailure extends ProcessCaptureError {
   }
 }
 
-/** Hash a file only when its opened descriptor still matches the captured path state. */
+const omittedFileHash = (
+  reason: Extract<FileHashOutcome, { state: "omitted" }>["reason"],
+  systemCode: string | null = null,
+): FileHashOutcome => ({ state: "omitted", reason, system_code: systemCode });
+
 export const hashFile = async (
   path: string,
   expected: Stats,
@@ -303,11 +296,7 @@ export const hashFile = async (
     const systemCode = fileUnavailableSystemCode(cause);
     if (systemCode === undefined) throw cause;
     assertNotCancelled(signal);
-    return {
-      state: "omitted",
-      reason: "file_unavailable",
-      system_code: systemCode,
-    };
+    return omittedFileHash("file_unavailable", systemCode);
   }
   return await withProcessCaptureFile(
     path,
@@ -317,17 +306,11 @@ export const hashFile = async (
     async (ownedHandle) => {
       try {
         assertNotCancelled(signal);
-        // On hosts without O_NOFOLLOW, compare the leaf's identity with the
-        // captured regular file. Ancestor aliases do not change file identity.
         if (!noFollowAvailable) {
           const named = await lstat(path);
           assertNotCancelled(signal);
           if (!expected.isFile() || !sameRegularFileState(expected, named))
-            return {
-              state: "omitted",
-              reason: "file_changed_or_short_read",
-              system_code: null,
-            };
+            return omittedFileHash("file_changed_or_short_read");
         }
         const stats = await ownedHandle.stat();
         assertNotCancelled(signal);
@@ -336,11 +319,7 @@ export const hashFile = async (
           !sameRegularFileState(expected, stats) ||
           stats.size > maxBytes
         )
-          return {
-            state: "omitted",
-            reason: "file_changed_or_short_read",
-            system_code: null,
-          };
+          return omittedFileHash("file_changed_or_short_read");
         const hash = createHash("sha256");
         const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes));
         let position = 0;
@@ -353,11 +332,7 @@ export const hashFile = async (
             position,
           );
           if (bytesRead === 0)
-            return {
-              state: "omitted",
-              reason: "file_changed_or_short_read",
-              system_code: null,
-            };
+            return omittedFileHash("file_changed_or_short_read");
           hash.update(buffer.subarray(0, bytesRead));
           position += bytesRead;
         }
@@ -369,22 +344,13 @@ export const hashFile = async (
           assertNotCancelled(signal);
           unchanged = sameRegularFileState(after, namedAfter);
         }
-        if (!unchanged)
-          return {
-            state: "omitted",
-            reason: "file_changed_or_short_read",
-            system_code: null,
-          };
+        if (!unchanged) return omittedFileHash("file_changed_or_short_read");
         return { state: "hashed", sha256: hash.digest("hex") };
       } catch (cause: unknown) {
         const systemCode = fileUnavailableSystemCode(cause);
         if (systemCode === undefined) throw cause;
         assertNotCancelled(signal);
-        return {
-          state: "omitted",
-          reason: "file_unavailable",
-          system_code: systemCode,
-        };
+        return omittedFileHash("file_unavailable", systemCode);
       }
     },
   );
@@ -395,14 +361,6 @@ interface SnapshotResources {
   readonly observerPaths?: readonly string[];
 }
 
-/**
- * Capture bounded, root-aliased filesystem state without following symlinks.
- *
- * Without `admission`, every selected root must be missing or observable, so
- * an obstructed or denied selection fails before launch. A snapshot returned
- * from that call admitted every root for the run: later lookups record a
- * non-directory ancestor as absence and a denied lookup as an omission.
- */
 export const snapshotRoots = async (
   scenario: ProcessScenario,
   signal?: AbortSignal,
@@ -537,7 +495,6 @@ export const snapshotRoots = async (
       );
     const { stats } = lookup;
     if (stats.isSymbolicLink()) {
-      // Keep the target as stored: lexical resolution can merge distinct targets.
       const target = await observeSymlink(path, stats, signal);
       if (!target.ok)
         return omitEntry(`${rootAlias}:${relativePath}`, target.error);
@@ -561,8 +518,6 @@ export const snapshotRoots = async (
         reason: "symlink_not_followed",
         system_code: null,
       });
-      // A link leaves its descendants unknown, while a physically enumerated
-      // parent still proves absence of unrelated sibling names.
       return depth > 0;
     }
     if (stats.isFile()) {

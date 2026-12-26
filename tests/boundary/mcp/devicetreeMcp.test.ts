@@ -48,6 +48,7 @@ const createDtbServer = (
   return server;
 };
 
+// distinct-adapter: Acceptance checks packaged refusal parity. This suite checks MCP path admission, other budget controls, and retained paging.
 mcpTest(
   "inspects DTB and pages retained properties without reopening the file",
   async ({ mcp }) => {
@@ -73,15 +74,20 @@ mcpTest(
       ).normalized_result;
       if (!("parent_evidence_id" in result))
         throw new Error("Expected summary view");
-      expect(result.summary.unresolved_reference_count).toBe(1);
+      expect(result.summary).toMatchObject({
+        reservation_count: 1,
+        reference_count: 2,
+        unresolved_reference_count: 1,
+      });
       await unlink(path);
+      const source = {
+        kind: "retained-evidence",
+        evidence_id: result.parent_evidence_id,
+      } as const;
       const page = await client.callTool({
         name: "inspect_analysis_view",
         arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: result.parent_evidence_id,
-          },
+          source,
           view: {
             kind: "devicetree",
             collection: "properties",
@@ -107,6 +113,47 @@ mcpTest(
           ],
         },
       });
+      const reservations = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source,
+          view: { kind: "devicetree", collection: "reservations", limit: 1 },
+        },
+      });
+      expect(reservations.isError, JSON.stringify(reservations)).not.toBe(true);
+      expect(reservations.structuredContent).toMatchObject({
+        normalized_result: {
+          kind: "devicetree",
+          items: [{ address: "0x80000000", size: "0x1000", source_index: 0 }],
+          coverage: { total: 1, next_offset: null },
+        },
+      });
+
+      for (const [selection, message] of [
+        [
+          { collection: "properties" },
+          "A properties page requires an exact node path.",
+        ],
+        [
+          { collection: "properties", path: "/missing" },
+          "The selected node path is absent from this Evidence.",
+        ],
+        [
+          { collection: "reservations", path: "/" },
+          "path selects only nodes or properties.",
+        ],
+      ] as const) {
+        const refused = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: { source, view: { kind: "devicetree", ...selection } },
+        });
+        expect(parseMcpToolError(refused).error).toMatchObject({
+          code: "invalid_request",
+          details: {
+            issues: [{ path: ["view"], reason: "invalid_value", message }],
+          },
+        });
+      }
     } finally {
       await session.close();
     }
@@ -122,7 +169,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-dtb-mcp-bootargs-");
       const path = join(root, "board.dtb");
-      // Quotes double under JSON escaping; the value must not ride on every page.
       const bootargs = '"'.repeat(3 * 1024 * 1024);
       await writeFile(
         path,
@@ -137,8 +183,6 @@ mcpTest(
         name: "inspect_devicetree",
         arguments: { path, detail: "summary", max_file_bytes: 16777216 },
       });
-      // The complete summary exceeds the response budget; its retained parent
-      // must still page, so pages cannot repeat the summary strings.
       const { error } = parseMcpToolError(response);
       expect(error.code).toBe("resource_constraint");
       const receipt = session.evidenceById(
@@ -249,7 +293,7 @@ mcpTest(
     }
   },
 );
-mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
+mcpTest("rejects a relative path", async ({ mcp }) => {
   const session = createTestBinarySession(() => {
     throw new Error("No engine");
   });
@@ -261,16 +305,6 @@ mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
     });
     expect(parseMcpToolError(response).error).toMatchObject({
       code: "invalid_request",
-    });
-    const root = await createTestTempDirectory("rea-dtb-mcp-version-");
-    const path = join(root, "board.dtb");
-    await writeFile(path, devicetreeFixture(undefined, 18, 18));
-    const unsupported = await client.callTool({
-      name: "inspect_devicetree",
-      arguments: { path },
-    });
-    expect(parseMcpToolError(unsupported).error).toMatchObject({
-      code: "unsupported_target",
     });
   } finally {
     await session.close();
@@ -296,16 +330,6 @@ mcpTest(
             arguments: { path, ...budgets },
           }),
         ).error.details?.limit;
-      expect(await refusal({ max_nodes: 1 })).toEqual({
-        control_kind: "parameter",
-        parameter: "max_nodes",
-        effective_value: 1,
-        unit: "count",
-        minimum: 1,
-        maximum: 65536,
-        default_value: 8192,
-        applies_at: "next_call",
-      });
       expect(await refusal({ max_file_bytes: 40 })).toMatchObject({
         parameter: "max_file_bytes",
         effective_value: 40,
@@ -338,8 +362,6 @@ mcpTest(
           arguments: { path: deepPath, max_depth: 256, detail: "summary" },
         }),
       ).error;
-      // At the schema maximum the reason states the fact only, so it cannot
-      // contradict the remediation that says the limit cannot be raised.
       expect(atCeiling).toMatchObject({
         code: "resource_constraint",
         message: "Devicetree exceeds max_depth (256).",

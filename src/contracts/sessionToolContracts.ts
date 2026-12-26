@@ -2,6 +2,7 @@ import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { matchNativeFunctionsInputSchema } from "./native/functionMatchingContracts.js";
 import { z } from "zod";
 
+import { artifactFamilyClusteringInputSchema } from "./artifactFamilyClusteringContracts.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
   callPathRequestSchema,
@@ -31,6 +32,7 @@ import {
   importEvidenceBundleInputSchema,
   listUnknownsInputSchema,
   navigationContextInputSchema,
+  evidenceProcedureFilterGuidance,
   getEvidenceBundleInputSchema,
   verifyUnknownResolutionInputSchema,
 } from "./sessionToolSchemas.js";
@@ -46,10 +48,10 @@ import {
   toolEffects,
 } from "./toolEffects.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
+  "cluster_artifacts",
   "match_native_functions",
 ]);
 
@@ -73,7 +75,6 @@ const session = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Session-owned Evidence bundle export options. */
 export const exportEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path for the exported evidence bundle; relative paths are rejected.",
@@ -83,7 +84,6 @@ export const exportEvidenceBundleInputSchema = z.strictObject({
 
 export { OPEN_BINARY_TOOL_CONTRACT };
 
-/** Target lifecycle tools available only on the long-lived MCP adapter. */
 export const SESSION_TOOL_CONTRACTS = [
   OPEN_BINARY_TOOL_CONTRACT,
   session(
@@ -133,7 +133,7 @@ export const SESSION_TOOL_CONTRACTS = [
       writesFilesystem: true,
       mayDiscardData: true,
     }),
-    "Atomically write the session's deterministic Evidence bundle to the requested local path. Existing files require overwrite: true; records and manifests use canonical byte-stable ordering.",
+    "Atomically save the whole investigation as a canonical, byte-stable Evidence bundle. Existing files require overwrite: true. When sharing with older readers, export before adding target selections they cannot read. One such selection can prevent import of the whole bundle.",
     exportEvidenceBundleInputSchema,
   ),
   session(
@@ -164,8 +164,14 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_artifacts",
     artifactInspectionEffects,
-    'Compare complete artifact inventories by occurrence path, content identity, metadata and graph relations; root . identifies the outer container separately. Accepts complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact/nested inventory/retained summary, {kind:"evidence-file",path:"/absolute/bundle.json"} with optional evidence_id, or {kind:"path",path:"/absolute/dir"} to inventory a file or directory in place. Summaries resolve to their complete parent in that session/source bundle; summary facts alone are insufficient. Returns every delta inline with both source identities; coverage gaps remain truncated or unknown, never equivalence. Includes FIT and legacy uImage components.',
+    'Compare complete artifact inventories by occurrence path, content identity, metadata and graph relations; root . identifies the outer container separately. Accepts complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact/nested inventory/retained summary, {kind:"evidence-file",path:"/absolute/bundle.json"} with optional evidence_id, or {kind:"path",path:"/absolute/dir"} to inventory a file or directory in place. Summaries resolve to their complete parent in that session/source bundle; summary facts alone are insufficient. Omitted detail or complete returns every recorded delta with both source identities. detail summary returns counts, status, manifest IDs and a parent_evidence_id for the complete comparison. To page changes, use inspect_analysis_view with kind artifact-comparison, offset, and limit. Coverage gaps remain truncated or unknown, never equivalence. Includes FIT and legacy uImage components.',
     artifactComparisonInputSchema,
+  ),
+  session(
+    "cluster_artifacts",
+    evidenceEffects,
+    'Cluster labelled artifact inventories by exact root bytes and shared content. Supply at least two inventory or inspection Evidence items inline or as {kind:"retained-evidence",evidence_id}. Summaries resolve to their complete parent. Incomplete, conflicting or incompatible inventories stay unplaced. Singletons need proven absence elsewhere. Retains Evidence and sources. max_members, max_index_nodes and max_working_bytes bound work. offset/limit page families only.',
+    artifactFamilyClusteringInputSchema,
   ),
   session(
     "match_native_functions",
@@ -176,13 +182,13 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_functions",
     evidenceEffects,
-    "Compare two explicit analyze_function Evidence records or exact retained session references across identity, exact provider text, calls, references, strings, and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin; metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown; every conclusion cites both Evidence sets.",
+    "Compare two analyze_function records or exact retained references. Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately. Dimensions include identity, exact provider text, calls, references, strings and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin. Metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown. Set include_normalized_views for separate address-normalized pseudocode and assembly with explicit masking rules. Every conclusion cites both Evidence sets.",
     functionComparisonInputSchema,
   ),
   session(
     "compare_bundles",
     toolEffects({ mutatesSession: true }),
-    "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline.",
+    "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline. Detail summary returns status, counts, bundle digests and a parent_evidence_id. Page retained changes with inspect_analysis_view kind bundle-comparison, offset, and limit.",
     bundleComparisonMcpInputSchema,
   ),
   session(
@@ -236,7 +242,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "get_evidence_bundle",
     toolEffects(),
-    "Read retained Evidence and tracked questions without rerunning providers; detail links with linked_evidence_id finds direct referrers, even if the cited ID is missing here. Default complete returns an importable canonical bundle. detail summary lists record metadata; offset or limit pages matches in canonical Evidence ID order with page.next_offset, while omitting both returns every match. Summary matching-record and link counts cover all filtered records. detail records pages complete records with unchanged IDs and missing direct evidence_links, but is not an importable bundle. detail links inspects retained/missing links without payloads; traversal retained-closure follows retained links; link_status defaults to all with linked_evidence_id, otherwise missing. Summary/records/links source filters accept Evidence ID, operation, target SHA-256, analysis-profile digest or canonical procedure address. Metadata keeps retention distinct from truncated/unavailable source coverage. Use a discovered evidence_id with a compatible inspect_analysis_view to read selected facts.",
+    `Read retained Evidence and tracked questions without rerunning providers. complete returns the importable canonical bundle. summary lists metadata in Evidence ID order, all matches unless offset/limit pages via page.next_offset. Counts cover all matches. records pages complete records with original IDs and missing direct evidence_links (not importable). links shows retained/missing edges without payloads. linked_evidence_id finds direct referrers even for missing IDs. link_status defaults to all with that filter, otherwise missing. traversal retained-closure follows retained links. For summary/links, compact:true may share fields via groups[row.group] (zero-based). Filter summary/records/links by source ID, operation, target SHA-256, analysis-profile digest or procedure address. ${evidenceProcedureFilterGuidance} Retention does not imply source coverage. Use evidence_id with a compatible inspect_analysis_view for selected facts.`,
     getEvidenceBundleInputSchema,
   ),
   {

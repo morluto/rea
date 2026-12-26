@@ -8,8 +8,6 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 afterEach(() => vi.unstubAllEnvs());
 
-// Playwright starts the actual selected executable, which records its environment
-// and exits before the browser handshake. This proves launch inheritance only.
 it.skipIf(process.platform === "win32")(
   "preserves selected environment values in the real Playwright child",
   async () => {

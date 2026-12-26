@@ -57,7 +57,6 @@ describe("cooperative immutable Evidence", () => {
       expect(parseEvidence(JSON.parse(JSON.stringify(cooperative)))).toEqual(
         ordinary,
       );
-      // Its digest measured the result, so its exact size needs no walk.
       const walk = vi.spyOn(jsonStringBytes, "jsonStringByteLength");
       try {
         expect(jsonValueByteLength(cooperative)).toBe(
@@ -117,7 +116,6 @@ describe("cooperative immutable Evidence", () => {
     let nested: JsonValue = 1;
     for (let index = 0; index <= MAX_JSON_DEPTH; index += 1)
       nested = { nested };
-    // Enough members before the over-deep one that validation yields first.
     const result = freezeJsonSnapshot([
       ...Array<JsonValue>(5000).fill(null),
       nested,

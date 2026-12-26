@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
   inspectPacketFieldsInputSchema,
   packetFieldsCatalogSchema,
@@ -16,12 +17,7 @@ import {
   selectedRecording,
 } from "../RecordingInspection.js";
 
-/** One shared validation and Evidence owner for CLI and MCP. */
-export class PacketCaptureService {
-  constructor(readonly provider: PacketCapturePort) {}
-  close(): Promise<void> {
-    return this.provider.close();
-  }
+export class PacketCaptureService extends ArtifactProviderService<PacketCapturePort> {
   inspect(
     raw: unknown,
     options?: ExecutionOptions,

@@ -39,7 +39,7 @@ it.each(["Target.getTargets", "Target.attachToTarget"])(
     } as unknown as Page;
     const policy = new PlaywrightScenarioServiceWorkers(
       page,
-      browser.browserWebSocketUrl,
+      browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
       "allowed-page",
     );
     try {

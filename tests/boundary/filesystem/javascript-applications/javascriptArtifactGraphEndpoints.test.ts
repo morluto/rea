@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
@@ -105,7 +105,6 @@ it("keeps ambiguous endpoint candidates inferred through artifact graph projecti
     );
   } finally {
     await reader.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -172,7 +171,6 @@ it("preserves partial and exact endpoint identity through graph projection", asy
     expect(request?.observations[0]?.properties.resolution).toBeUndefined();
   } finally {
     await reader.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -219,6 +217,5 @@ it("projects path data records as inferred route candidates", async () => {
     });
   } finally {
     await reader.close();
-    await rm(root, { recursive: true, force: true });
   }
 });

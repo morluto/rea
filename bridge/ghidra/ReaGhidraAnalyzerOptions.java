@@ -3,7 +3,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -16,34 +15,17 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 
 import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
-import ghidra.app.services.Analyzer;
 import ghidra.app.util.headless.HeadlessScript;
 import ghidra.framework.options.OptionType;
 import ghidra.framework.options.Options;
 import ghidra.program.model.listing.Program;
-import ghidra.util.classfinder.ClassSearcher;
 
-/**
- * Set analyzer sub-options before default auto-analysis.
- *
- * The argument is the canonical JSON file REA wrote from
- * REA_GHIDRA_ANALYZER_OPTIONS. Every entry is resolved against the options
- * Ghidra registered for this program and converted to the option's own type
- * before any is set, so a rejected entry changes nothing. Each set value is
- * read back. An analyzer that is installed but not registered for this program
- * is recorded as not applicable; any other unknown name, unregistered option,
- * unsupported type or value that does not fit the type aborts the import. The
- * outcome is stored as a program property that the bridge reports during its
- * handshake.
- */
 public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
     static final String REPORT_OPTION = "REA analyzer options";
     private static final String SETTING = "REA_GHIDRA_ANALYZER_OPTIONS";
     private static final String FORMAT = "rea-ghidra-analyzer-options-v1";
     private static final Pattern DECIMAL = Pattern.compile("-?[0-9]+");
     private static final int ENUM_NAMES_SHOWN = 32;
-    // A refusal is one console line that REA classifies only up to 4096
-    // characters; the value is escaped again inside the marker's JSON.
     private static final int VALUE_CHARACTERS_SHOWN = 120;
 
     private record Entry(String analyzer, String option, JsonElement value) {
@@ -75,7 +57,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             monitor.checkCancelled();
             Entry entry = entries.get(index);
             if (analysis.getAnalyzer(entry.analyzer()) == null) {
-                if (installed == null) installed = installedAnalyzerNames();
+                if (installed == null) installed = ReaGhidraAnalysisOptions.installedAnalyzerNames();
                 if (!installed.contains(entry.analyzer())) {
                     throw rejected("names " + entry.analyzer() +
                         ", which is not an analyzer in this Ghidra installation");
@@ -144,7 +126,6 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
         return entries;
     }
 
-    /** The value as the registered option's own Java type; never a lossy conversion. */
     private static Object convert(Entry entry, OptionType type, Options options) {
         JsonPrimitive value = entry.value().getAsJsonPrimitive();
         try {
@@ -183,7 +164,6 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
                         ", which REA cannot set");
             }
         } catch (ArithmeticException outOfRange) {
-            // Falls through to the type mismatch below.
         }
         throw rejected("sets " + entry.label() + ", an option of type " + type.name() + ", to " +
             shown(value) + ", which does not fit that type");
@@ -226,7 +206,6 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
         }
     }
 
-    /** The value as JSON, shortened so the refusal stays one classifiable line. */
     private static String shown(JsonPrimitive value) {
         String json = value.toString();
         return json.length() <= VALUE_CHARACTERS_SHOWN
@@ -234,20 +213,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             : json.substring(0, VALUE_CHARACTERS_SHOWN) + "... (" + json.length() + " characters)";
     }
 
-    /** REA classifies this marker as a configuration error naming the setting. */
     private static IllegalArgumentException rejected(String constraint) {
-        JsonObject rejection = new JsonObject();
-        rejection.addProperty("setting", SETTING);
-        rejection.addProperty("constraint", constraint);
-        return new IllegalArgumentException("REA setting rejected: " + rejection);
-    }
-
-    /** The same analyzer universe AutoAnalysisManager filters by canAnalyze(program). */
-    private static Set<String> installedAnalyzerNames() {
-        Set<String> names = new HashSet<>();
-        for (Analyzer analyzer : ClassSearcher.getInstances(Analyzer.class)) {
-            names.add(analyzer.getName());
-        }
-        return names;
+        return ReaGhidraAnalysisOptions.rejected(SETTING, constraint);
     }
 }

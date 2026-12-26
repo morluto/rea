@@ -4,13 +4,11 @@ import {
 } from "./GhidraJavaProperties.js";
 import { ghidraConfigurationVersion } from "./GhidraReleasePolicy.js";
 
-/** One Java major bound declared by `application.properties`. */
 type GhidraJavaBound =
   | { readonly status: "absent" }
   | { readonly status: "major"; readonly major: number }
   | { readonly status: "unresolved"; readonly raw: string };
 
-/** JDK majors this installation admits, after reading its own properties. */
 export type GhidraJavaRequirement =
   | {
       readonly minimumMajor: number;
@@ -19,18 +17,14 @@ export type GhidraJavaRequirement =
     }
   | { readonly unresolved: string };
 
-/** Version and Java bounds read from one `application.properties` file. */
 export interface GhidraApplicationProperties {
   readonly providerVersion: string | null;
-  /** Release-owned private settings directory; null when its identity is unresolved. */
   readonly configurationDirectoryName: string | null;
   readonly javaMinimum: GhidraJavaBound;
   readonly javaMaximum: GhidraJavaBound;
-  /** A malformed Java properties escape invalidates the entire file. */
   readonly parseError: GhidraJavaPropertiesCode | null;
 }
 
-/** Read the version and Java bounds Ghidra publishes for one installation. */
 export const ghidraApplicationProperties = (
   content: string,
 ): GhidraApplicationProperties => {
@@ -44,13 +38,10 @@ export const ghidraApplicationProperties = (
       parseError: parsed.error,
     };
   const providerVersion = parsed.value.get("application.version");
-  // ApplicationIdentifier removes Java's ASCII whitespace and uppercases the
-  // release name. Derive only a single safe component for official Ghidra builds.
   const releaseName = parsed.value
     .get("application.release.name")
     ?.replaceAll(/[ \t\n\r\f\v]/gu, "")
     .toUpperCase();
-  // providerVersion above remains the original evidence.
   const configurationVersion =
     providerVersion === undefined
       ? undefined
@@ -70,13 +61,11 @@ export const ghidraApplicationProperties = (
     configurationDirectoryName,
     javaMinimum:
       minimum === undefined ? { status: "absent" } : parseJavaBound(minimum),
-    // Ghidra uses an explicitly empty maximum to mean no upper bound.
     javaMaximum: parseJavaMaximum(maximum),
     parseError: null,
   };
 };
 
-/** Resolve JDK majors from `application.java.min` and `application.java.max`. */
 export const ghidraJavaRequirement = (
   properties: GhidraApplicationProperties | undefined,
 ): GhidraJavaRequirement => {
@@ -103,7 +92,6 @@ export const ghidraJavaRequirement = (
   return { minimumMajor, maximumMajor, unresolved: null };
 };
 
-/** Caller-facing description of one resolved or unreadable JDK range. */
 export const ghidraJavaRangeLabel = (
   requirement: GhidraJavaRequirement,
 ): string => {
@@ -116,7 +104,6 @@ export const ghidraJavaRangeLabel = (
   return `a 64-bit full JDK ${String(requirement.minimumMajor)} through ${String(requirement.maximumMajor)}`;
 };
 
-/** Whether an observed JDK satisfies the installation's declared range. */
 export const ghidraJavaMajorAccepted = (
   major: number,
   requirement: GhidraJavaRequirement,
@@ -161,7 +148,6 @@ const parseJavaInteger = (raw: string): number | undefined => {
   return sign * value;
 };
 
-/** Match Integer.parseInt(charAt) for BMP Decimal_Number characters. */
 const javaDecimalDigit = (character: string): number | undefined => {
   const code = character.charCodeAt(0);
   if (code >= 48 && code <= 57) return code - 48;

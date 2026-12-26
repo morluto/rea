@@ -132,6 +132,25 @@ process.stdin.resume();
   },
 );
 
+it("delivers a verifier worker request over stdin and closes the pipe", async () => {
+  const request = Buffer.from('{"request":"fixture Ω"}\n');
+  const commands = await createVerifierCommands();
+  try {
+    const result = await commands.exec(
+      process.execPath,
+      [
+        "-e",
+        'process.stdout.write(require("node:fs").readFileSync(0).toString("hex"));',
+      ],
+      { stdin: request, timeout: 10_000 },
+    );
+    expect(result).toEqual({ stdout: request.toString("hex"), stderr: "" });
+  } finally {
+    await commands.close();
+  }
+  expect(commands.cleanupResources).toEqual([]);
+});
+
 it("reports a numeric nonzero exit with its complete output snapshot after cleanup", async () => {
   const directory = await createTestTempDirectory("rea-verifier-exit-");
   const artifact = join(directory, "existing evidence.bin");

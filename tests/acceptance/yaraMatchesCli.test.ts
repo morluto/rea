@@ -19,6 +19,7 @@ const completeYaraEvidenceSchema = contractNamed(
   YARA_TOOL_CONTRACTS,
   "inspect_yara_matches",
 ).outputSchema.safeExtend({ normalized_result: yaraMatchesSchema });
+// distinct-adapter: CLI checks relative path resolution, rule compile/include error exit codes and missing yara command reporting. MCP boundary checks advertised annotations, structured invalid_request diagnostics and capability_unavailable isolation.
 const posixCliTest = cliTest.skipIf(process.platform === "win32");
 
 const workspace = async () => {
@@ -47,7 +48,6 @@ posixCliTest(
     });
     expect(output.exitCode, output.stderr).toBe(0);
     const evidence = completeYaraEvidenceSchema.parse(output.json);
-    // Relative caller paths reach yara as absolute paths.
     expect(isAbsolute(evidence.normalized_result.artifact.path)).toBe(true);
     expect(evidence.normalized_result.artifact.path).toMatch(/sample\.bin$/u);
     expect(evidence.normalized_result.rule_files).toEqual([

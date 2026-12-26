@@ -1,12 +1,11 @@
-import {
-  NATIVE_INVENTORY_OPERATIONS,
-  nativeInventoryOperationSchema,
-} from "../native/nativeInventory.js";
-import {
-  NATIVE_OBSERVATION_OPERATIONS,
-  type NativeObservationOperation,
-} from "../native/nativeObservation.js";
+import { artifactComparisonPageViewResultSchema } from "./artifactComparisonView.js";
+import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js";
+import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
+import type { NativeObservationOperation } from "../native/nativeOperations.js";
 import { z } from "zod";
+import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
+import { SHARED_VIEW_PARENT_OPERATIONS } from "./retainedViewOperations.js";
+import { retainedSummaryViewResultSchema } from "./retainedSummaryViewResults.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
@@ -17,10 +16,6 @@ import {
 } from "../artifactGraph.js";
 import { desktopCoverageSchema } from "../desktopApplication.js";
 import { nativeFunctionMatchingContextSchema } from "../native/functionMatching.js";
-import {
-  rustBinaryViewPageSchema,
-  rustBinaryViewRequestSchema,
-} from "../rust/rustBinaryQuery.js";
 import {
   analysisViewCoverageSchema,
   nullableCollectionViewCoverageSchema,
@@ -52,6 +47,7 @@ import {
   browserScenarioViewItemsSchema,
   browserScenarioViewRequestSchema,
 } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioPageViewResultSchema } from "./nativeUiScenarioView.js";
 import {
   cycloneDxDocumentSchema,
   cycloneDxSourceCoverageSchema,
@@ -199,10 +195,6 @@ import {
   qlogViewRequestSchema,
 } from "./qlogCaptureView.js";
 import {
-  rustBinarySummarySchema,
-  rustBinaryViewContextSchema,
-} from "./rustBinaryView.js";
-import {
   wasmViewItemSchema,
   wasmViewRequestSchema,
 } from "./wasmArtifactView.js";
@@ -213,330 +205,47 @@ import {
 
 import {
   androidClassPageViewResultSchema,
-  androidClassSummaryViewResultSchema,
   androidComponentSummaryViewResultSchema,
   androidComponentsViewResultSchema,
   androidJniPageViewResultSchema,
-  androidJniSummaryViewResultSchema,
   androidManifestViewResultSchema,
-  androidMethodSummaryViewResultSchema,
-  androidPackageSummaryViewResultSchema,
   androidReferencesPageViewResultSchema,
-  androidReferencesSummaryViewResultSchema,
 } from "./summarySchemas/androidSummarySchemas.js";
 import {
   apiContractPageViewResultSchema,
-  apiContractSummaryViewResultSchema,
   graphqlContractPageViewResultSchema,
 } from "./summarySchemas/apiContractSummarySchemas.js";
-import {
-  apkSignaturePageViewResultSchema,
-  apkSignatureSummaryViewResultSchema,
-} from "./summarySchemas/apkSignatureSummarySchema.js";
-import { artifactInventorySummaryViewResultSchema } from "./summarySchemas/artifactInventorySummarySchema.js";
-import { batchDecompileSummaryViewResultSchema } from "./summarySchemas/batchDecompileSummarySchema.js";
-import { binaryLayoutSummaryViewResultSchema } from "./summarySchemas/binaryLayoutSummarySchema.js";
-import { browserScenarioSummaryViewResultSchema } from "./summarySchemas/browserScenarioSummarySchema.js";
-import {
-  byteEntropyPageViewResultSchema,
-  byteEntropySummaryViewResultSchema,
-} from "./summarySchemas/byteEntropySummarySchema.js";
-import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
-import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
-import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
-import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
-import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
-import {
-  firmwareMmioPageViewResultSchema,
-  firmwareMmioSummaryViewResultSchema,
-} from "./summarySchemas/firmwareMmioSummarySchema.js";
-import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
-import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
-import {
-  uefiExtractionPageViewResultSchema,
-  uefiExtractionSummaryViewResultSchema,
-} from "./summarySchemas/uefiExtractionSummarySchema.js";
-import {
-  uefiFirmwarePageViewResultSchema,
-  uefiFirmwareSummaryViewResultSchema,
-} from "./summarySchemas/uefiFirmwareSummarySchema.js";
-import { elfDependenciesSummaryViewResultSchema } from "./summarySchemas/elfDependenciesSummarySchema.js";
-import {
-  endpointComparisonPageViewResultSchema,
-  endpointComparisonSummaryViewResultSchema,
-} from "./summarySchemas/endpointComparisonSummarySchemas.js";
-import {
-  erlangBeamSummaryViewResultSchema,
-  erlangBeamTableViewResultSchema,
-} from "./summarySchemas/erlangBeamSummarySchemas.js";
-import { evmInterfaceSummaryViewResultSchema } from "./summarySchemas/evmInterfaceSummarySchema.js";
-import {
-  featureTraceSummaryViewResultSchema,
-  featureTraceViewResultSchema,
-} from "./summarySchemas/featureTraceSummarySchemas.js";
-import { fridaSessionStatusSummaryViewResultSchema } from "./summarySchemas/fridaSessionStatusSummarySchema.js";
-import { gdbCommandSummaryViewResultSchema } from "./summarySchemas/gdbCommandSummarySchema.js";
-import { goBinarySummaryViewResultSchema } from "./summarySchemas/goBinarySummarySchema.js";
-import {
-  gpuCodeObjectsPageViewResultSchema,
-  gpuCodeObjectsSummaryViewResultSchema,
-} from "./summarySchemas/gpuCodeObjectsSummarySchemas.js";
-import { il2cppMetadataSummaryViewResultSchema } from "./summarySchemas/il2cppMetadataSummarySchema.js";
-import { interfaceBuilderSummaryViewResultSchema } from "./summarySchemas/interfaceBuilderSummarySchema.js";
-import { javascriptApplicationSummaryViewResultSchema } from "./summarySchemas/javascriptApplicationSummarySchema.js";
+import { apkSignaturePageViewResultSchema } from "./summarySchemas/apkSignatureSummarySchema.js";
+import { byteEntropyPageViewResultSchema } from "./summarySchemas/byteEntropySummarySchema.js";
+import { firmwareMmioPageViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
+import { uefiExtractionPageViewResultSchema } from "./summarySchemas/uefiExtractionSummarySchema.js";
+import { uefiFirmwarePageViewResultSchema } from "./summarySchemas/uefiFirmwareSummarySchema.js";
+import { endpointComparisonPageViewResultSchema } from "./summarySchemas/endpointComparisonSummarySchemas.js";
+import { erlangBeamTableViewResultSchema } from "./summarySchemas/erlangBeamSummarySchemas.js";
+import { featureTraceViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
+import { gpuCodeObjectsPageViewResultSchema } from "./summarySchemas/gpuCodeObjectsSummarySchemas.js";
 import { javaScriptRoutesViewResultSchema } from "./summarySchemas/javascriptRoutesSummarySchema.js";
-import { machoSummaryViewResultSchema } from "./summarySchemas/machoSummarySchema.js";
-import {
-  managedArtifactSummaryViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "./summarySchemas/managedSummarySchemas.js";
-import {
-  modelArtifactPageViewResultSchema,
-  modelArtifactSummaryViewResultSchema,
-} from "./summarySchemas/modelArtifactSummarySchemas.js";
-import { nativeExportsSummaryViewResultSchema } from "./summarySchemas/nativeExportsSummarySchema.js";
-import { nativeFeatureTraceSummaryViewResultSchema } from "./summarySchemas/nativeFeatureTraceSummarySchema.js";
-import { nativeFunctionMatchingSummaryViewResultSchema } from "./summarySchemas/nativeFunctionMatchingSummarySchema.js";
-import { nativeFunctionSummaryViewResultSchema } from "./summarySchemas/nativeFunctionSummarySchema.js";
-import { nativeInventorySummaryViewResultSchema } from "./summarySchemas/nativeInventorySummarySchema.js";
-import { nativeLoadImageSummaryViewResultSchema } from "./summarySchemas/nativeLoadImageSummarySchema.js";
+import { modelArtifactPageViewResultSchema } from "./summarySchemas/modelArtifactSummarySchemas.js";
 import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nativeObservationSummarySchemas.js";
-import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
-import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
-import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
-import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
-import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
-import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
-import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
-import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
-import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
-import {
-  playwrightTracePageViewResultSchema,
-  playwrightTraceSummaryViewResultSchema,
-} from "./summarySchemas/playwrightTraceSummarySchemas.js";
-import { procedurePseudocodeSummaryViewResultSchema } from "./summarySchemas/procedurePseudocodeSummarySchema.js";
-import {
-  pythonPycCodeObjectsViewResultSchema,
-  pythonPycSummaryViewResultSchema,
-} from "./summarySchemas/pythonPycSummarySchemas.js";
-import {
-  rustBinaryPageViewResultSchema,
-  rustBinarySummaryViewResultSchema,
-} from "./summarySchemas/rustBinarySummarySchemas.js";
-import {
-  sourceToBundlePageViewResultSchema,
-  sourceToBundleSummaryViewResultSchema,
-} from "./summarySchemas/sourceToBundleSummarySchemas.js";
-import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
-import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
-import { uniffiLibrarySummaryViewResultSchema } from "./summarySchemas/uniffiLibrarySummarySchema.js";
-import { protobufDescriptorsSummaryViewResultSchema } from "./summarySchemas/protobufDescriptorsSummarySchema.js";
-import { managedFeatureInventorySummaryViewResultSchema } from "./summarySchemas/managedFeatureInventorySummarySchema.js";
-import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
-import {
-  webBundlePageViewResultSchema,
-  webBundleSummaryViewResultSchema,
-} from "./summarySchemas/webBundleSummarySchemas.js";
-import {
-  webPagePageViewResultSchema,
-  webPageSummaryViewResultSchema,
-} from "./summarySchemas/webPageSummarySchemas.js";
-import {
-  webExecutionPageViewResultSchema,
-  webExecutionSummaryViewResultSchema,
-} from "./summarySchemas/webExecutionSummarySchemas.js";
-import {
-  apktoolResourcesPageViewResultSchema,
-  apktoolResourcesSummaryViewResultSchema,
-} from "./summarySchemas/apktoolResourcesSummarySchemas.js";
-import {
-  artifactExtractionPageViewResultSchema,
-  artifactExtractionSummaryViewResultSchema,
-} from "./summarySchemas/artifactExtractionSummarySchemas.js";
-import { webNetworkCaptureSummaryViewResultSchema } from "./summarySchemas/webNetworkCaptureSummarySchema.js";
+import { playwrightTracePageViewResultSchema } from "./summarySchemas/playwrightTraceSummarySchemas.js";
+import { pythonPycCodeObjectsViewResultSchema } from "./summarySchemas/pythonPycSummarySchemas.js";
+import { rustBinaryPageViewResultSchema } from "./summarySchemas/rustBinarySummarySchemas.js";
+import { sourceToBundlePageViewResultSchema } from "./summarySchemas/sourceToBundleSummarySchemas.js";
+import { webBundlePageViewResultSchema } from "./summarySchemas/webBundleSummarySchemas.js";
+import { webPagePageViewResultSchema } from "./summarySchemas/webPageSummarySchemas.js";
+import { webExecutionPageViewResultSchema } from "./summarySchemas/webExecutionSummarySchemas.js";
+import { apktoolResourcesPageViewResultSchema } from "./summarySchemas/apktoolResourcesSummarySchemas.js";
+import { artifactExtractionPageViewResultSchema } from "./summarySchemas/artifactExtractionSummarySchemas.js";
 import {
   webSourceLocationMatchesViewResultSchema,
-  webSourceLocationSummaryViewResultSchema,
   webSourceLocationTextViewResultSchema,
 } from "./summarySchemas/webSourceLocationSummarySchemas.js";
 
-export {
-  androidClassPageViewResultSchema,
-  androidClassSummaryViewResultSchema,
-  androidComponentSummaryViewResultSchema,
-  androidComponentsViewResultSchema,
-  androidJniPageViewResultSchema,
-  androidJniSummaryViewResultSchema,
-  androidManifestViewResultSchema,
-  androidMethodSummaryViewResultSchema,
-  androidPackageSummaryViewResultSchema,
-  androidReferencesPageViewResultSchema,
-  androidReferencesSummaryViewResultSchema,
-  apiContractPageViewResultSchema,
-  apiContractSummaryViewResultSchema,
-  apkSignaturePageViewResultSchema,
-  apkSignatureSummaryViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-  batchDecompileSummaryViewResultSchema,
-  binaryLayoutSummaryViewResultSchema,
-  browserScenarioSummaryViewResultSchema,
-  byteEntropyPageViewResultSchema,
-  byteEntropySummaryViewResultSchema,
-  dartAotSummaryViewResultSchema,
-  debPackageSummaryViewResultSchema,
-  desktopApplicationSummaryViewResultSchema,
-  devicetreeSummaryViewResultSchema,
-  espNvsSummaryViewResultSchema,
-  firmwareMmioPageViewResultSchema,
-  firmwareMmioSummaryViewResultSchema,
-  firmwareVectorTableSummaryViewResultSchema,
-  labviewArtifactSummaryViewResultSchema,
-  elfDependenciesSummaryViewResultSchema,
-  endpointComparisonPageViewResultSchema,
-  endpointComparisonSummaryViewResultSchema,
-  erlangBeamSummaryViewResultSchema,
-  erlangBeamTableViewResultSchema,
-  evmInterfaceSummaryViewResultSchema,
-  evtxArchiveSummaryViewResultSchema,
-  featureTraceSummaryViewResultSchema,
-  featureTraceViewResultSchema,
-  fridaSessionStatusSummaryViewResultSchema,
-  gdbCommandSummaryViewResultSchema,
-  goBinarySummaryViewResultSchema,
-  gpuCodeObjectsPageViewResultSchema,
-  gpuCodeObjectsSummaryViewResultSchema,
-  graphqlContractPageViewResultSchema,
-  il2cppMetadataSummaryViewResultSchema,
-  interfaceBuilderSummaryViewResultSchema,
-  javascriptApplicationSummaryViewResultSchema,
-  javaScriptRoutesViewResultSchema,
-  machoSummaryViewResultSchema,
-  managedArtifactSummaryViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-  modelArtifactPageViewResultSchema,
-  modelArtifactSummaryViewResultSchema,
-  nativeExportsSummaryViewResultSchema,
-  nativeFeatureTraceSummaryViewResultSchema,
-  nativeFunctionMatchingSummaryViewResultSchema,
-  nativeFunctionSummaryViewResultSchema,
-  nativeInventorySummaryViewResultSchema,
-  nativeLoadImageSummaryViewResultSchema,
-  nativeObservationSummaryViewResultSchemas,
-  nativeProcedureReferencesSummaryViewResultSchema,
-  nativeValueTraceSummaryViewResultSchema,
-  nugetNupkgSummaryViewResultSchema,
-  objdumpSummaryViewResultSchema,
-  peImportsSummaryViewResultSchema,
-  peResourcesSummaryViewResultSchema,
-  ociImageLayoutSummaryViewResultSchema,
-  pcapCaptureSummaryViewResultSchema,
-  playwrightTracePageViewResultSchema,
-  playwrightTraceSummaryViewResultSchema,
-  procedurePseudocodeSummaryViewResultSchema,
-  pythonPycCodeObjectsViewResultSchema,
-  pythonPycSummaryViewResultSchema,
-  rustBinaryPageViewResultSchema,
-  rustBinarySummaryViewResultSchema,
-  sourceToBundlePageViewResultSchema,
-  sourceToBundleSummaryViewResultSchema,
-  uefiExtractionPageViewResultSchema,
-  uefiExtractionSummaryViewResultSchema,
-  uefiFirmwarePageViewResultSchema,
-  uefiFirmwareSummaryViewResultSchema,
-  vsixPackageSummaryViewResultSchema,
-  bamlDocumentSummaryViewResultSchema,
-  uniffiLibrarySummaryViewResultSchema,
-  protobufDescriptorsSummaryViewResultSchema,
-  managedFeatureInventorySummaryViewResultSchema,
-  wasmArtifactSummaryViewResultSchema,
-  webBundlePageViewResultSchema,
-  webBundleSummaryViewResultSchema,
-  webPagePageViewResultSchema,
-  webPageSummaryViewResultSchema,
-  webExecutionPageViewResultSchema,
-  webExecutionSummaryViewResultSchema,
-  apktoolResourcesPageViewResultSchema,
-  apktoolResourcesSummaryViewResultSchema,
-  artifactExtractionPageViewResultSchema,
-  artifactExtractionSummaryViewResultSchema,
-  webNetworkCaptureSummaryViewResultSchema,
-  webSourceLocationMatchesViewResultSchema,
-  webSourceLocationSummaryViewResultSchema,
-  webSourceLocationTextViewResultSchema,
-};
-
 const viewResultBase = {
   ...viewResultBaseFields,
-  parent_operation: z.enum([
-    "trace_web_source_location",
-    "inspect_python_pyc",
-    "inspect_deb_package",
-    "inspect_nuget_nupkg",
-    "inspect_vsix_package",
-    "inspect_baml",
-    "inspect_uniffi_library",
-    "recover_protobuf_descriptors",
-    "inventory_managed_features",
-    "inspect_oci_image_layout",
-    "inspect_erlang_beam",
-    "inspect_devicetree",
-    "inspect_esp_nvs",
-    "inspect_firmware_mmio",
-    "inspect_firmware_vector_table",
-    "inspect_labview_artifact",
-    "inspect_byte_entropy",
-    "inspect_native_exports",
-    "inspect_pe_imports",
-    "inspect_pe_resources",
-    "inspect_elf_dependencies",
-    "inspect_binary_layout",
-    "inspect_go_binary",
-    "gdb_console",
-    "frida_session_status",
-    "inspect_with_objdump",
-    "inspect_desktop_application",
-    "analyze_javascript_application",
-    "analyze_web_bundle",
-    "analyze_function",
-    "procedure_pseudo_code",
-    "inspect_artifact",
-    "inventory_artifact",
-    "inspect_wasm_artifact",
-    "inspect_macho",
-    "decode_interface_builder",
-    "inspect_evm_interface",
-    "inspect_managed_artifact",
-    "inspect_managed_members",
-    "inspect_web_network_capture",
-    "inspect_android_package",
-    "inspect_android_class",
-    "inspect_android_method",
-    "inspect_android_jni_bindings",
-    "inspect_pcap_capture",
-    "inspect_dart_aot",
-    "inspect_il2cpp_metadata",
-    "inspect_model_artifact",
-    "inspect_gpu_code_objects",
-    ...NATIVE_INVENTORY_OPERATIONS,
-    ...NATIVE_OBSERVATION_OPERATIONS,
-    "trace_native_values",
-    "match_native_functions",
-    "procedure_references",
-    "inspect_evtx_archive",
-  ]),
+  parent_operation: z.enum(SHARED_VIEW_PARENT_OPERATIONS),
 } as const;
 
-const nativeObservationSummaryViewResultSchema = z.discriminatedUnion(
-  "parent_operation",
-  [
-    nativeObservationSummaryViewResultSchemas.procedure_address,
-    nativeObservationSummaryViewResultSchemas.procedure_callees,
-    nativeObservationSummaryViewResultSchemas.procedure_callers,
-    nativeObservationSummaryViewResultSchemas.xrefs,
-    nativeObservationSummaryViewResultSchemas.resolve_containing_procedure,
-    nativeObservationSummaryViewResultSchemas.get_call_graph,
-  ],
-);
 const nativeObservationPageFor = <Operation extends NativeObservationOperation>(
   operation: Operation,
 ) =>
@@ -580,7 +289,6 @@ const nativeContextViewResultSchema = z.discriminatedUnion("facet", [
   }),
 ]);
 
-/** One CycloneDX 1.6 document. This view does not page. */
 export const cycloneDxViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("cyclonedx"),
@@ -590,7 +298,6 @@ export const cycloneDxViewResultSchema = z.strictObject({
   document: cycloneDxDocumentSchema,
 });
 
-/** Typed reference page; full item observations remain available separately. */
 export const javascriptModuleReferencesViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript"),
@@ -600,7 +307,6 @@ export const javascriptModuleReferencesViewResultSchema = z.strictObject({
   source_coverage: javascriptApplicationSourceCoverageSchema,
 });
 
-/** Paged retained observations with exact selected properties and provenance. */
 const javascriptFactsViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript-facts"),
@@ -610,7 +316,6 @@ const javascriptFactsViewResultSchema = z.strictObject({
   source_coverage: javascriptApplicationSourceCoverageSchema,
 });
 
-/** Distinct selected property combinations over retained observations. */
 const javascriptFactGroupsViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript-fact-groups"),
@@ -677,7 +382,6 @@ const batchDecompilePage = {
   artifact: artifactSchema.nullable(),
   parent_operation: z.literal("batch_decompile"),
 };
-// The kind tag keeps dispatch while each collection keeps exactly its own shape.
 export const batchDecompileViewResultSchema = viewPageVariants(
   z.literal("batch-decompile"),
   z.strictObject({
@@ -692,7 +396,6 @@ export const batchDecompileViewResultSchema = viewPageVariants(
   }),
 );
 
-/** Bind the existing nested facet selection to its producer-owned rows. */
 const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
   z.strictObject({
     ...viewResultBase,
@@ -703,8 +406,6 @@ const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
     item: machoViewRows[facet],
   });
 
-// The input tag preserves kind dispatch; the output projection advertises the
-// correlated pages without adding a discriminator to their public wire shape.
 const machoPageViewResultSchema = viewPageVariants(
   z.literal("macho"),
   machoPage("entrypoints"),
@@ -719,8 +420,9 @@ const machoPageViewResultSchema = viewPageVariants(
   machoPage("provenance"),
 );
 
-/** Projected facts for one selected view of retained analysis Evidence. */
 export const analysisViewResultSchema = z.discriminatedUnion("kind", [
+  artifactComparisonPageViewResultSchema,
+  bundleComparisonPageViewResultSchema,
   z.strictObject({
     ...viewResultBase,
     ...nativeViewSourceContext,
@@ -840,80 +542,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     ]),
     view: environmentCoverageViewRequestSchema,
   }),
-  z.discriminatedUnion("parent_operation", [
-    webSourceLocationSummaryViewResultSchema,
-    procedurePseudocodeSummaryViewResultSchema,
-    nativeObservationSummaryViewResultSchema,
-    nativeValueTraceSummaryViewResultSchema,
-    erlangBeamSummaryViewResultSchema,
-    devicetreeSummaryViewResultSchema,
-    evtxArchiveSummaryViewResultSchema,
-    espNvsSummaryViewResultSchema,
-    firmwareMmioSummaryViewResultSchema,
-    firmwareVectorTableSummaryViewResultSchema,
-    labviewArtifactSummaryViewResultSchema,
-    uefiFirmwareSummaryViewResultSchema,
-    uefiExtractionSummaryViewResultSchema,
-    pythonPycSummaryViewResultSchema,
-    debPackageSummaryViewResultSchema,
-    nativeExportsSummaryViewResultSchema,
-    peImportsSummaryViewResultSchema,
-    peResourcesSummaryViewResultSchema,
-    elfDependenciesSummaryViewResultSchema,
-    byteEntropySummaryViewResultSchema,
-    gdbCommandSummaryViewResultSchema,
-    objdumpSummaryViewResultSchema,
-    fridaSessionStatusSummaryViewResultSchema,
-    goBinarySummaryViewResultSchema,
-    rustBinarySummaryViewResultSchema,
-    binaryLayoutSummaryViewResultSchema,
-    desktopApplicationSummaryViewResultSchema,
-    javascriptApplicationSummaryViewResultSchema,
-    artifactInventorySummaryViewResultSchema,
-    wasmArtifactSummaryViewResultSchema,
-    machoSummaryViewResultSchema,
-    interfaceBuilderSummaryViewResultSchema,
-    evmInterfaceSummaryViewResultSchema,
-    managedArtifactSummaryViewResultSchema,
-    managedMemberSummaryViewResultSchema,
-    webNetworkCaptureSummaryViewResultSchema,
-    browserScenarioSummaryViewResultSchema,
-    androidPackageSummaryViewResultSchema,
-    androidJniSummaryViewResultSchema,
-    androidClassSummaryViewResultSchema,
-    androidMethodSummaryViewResultSchema,
-    pcapCaptureSummaryViewResultSchema,
-    dartAotSummaryViewResultSchema,
-    il2cppMetadataSummaryViewResultSchema,
-    apkSignatureSummaryViewResultSchema,
-    modelArtifactSummaryViewResultSchema,
-    gpuCodeObjectsSummaryViewResultSchema,
-    nativeInventorySummaryViewResultSchema,
-    nativeFeatureTraceSummaryViewResultSchema,
-    nativeProcedureReferencesSummaryViewResultSchema,
-    nativeLoadImageSummaryViewResultSchema,
-    nativeFunctionMatchingSummaryViewResultSchema,
-    nativeFunctionSummaryViewResultSchema,
-    sourceToBundleSummaryViewResultSchema,
-    endpointComparisonSummaryViewResultSchema,
-    apiContractSummaryViewResultSchema,
-    playwrightTraceSummaryViewResultSchema,
-    featureTraceSummaryViewResultSchema,
-    batchDecompileSummaryViewResultSchema,
-    webBundleSummaryViewResultSchema,
-    webPageSummaryViewResultSchema,
-    webExecutionSummaryViewResultSchema,
-    apktoolResourcesSummaryViewResultSchema,
-    androidReferencesSummaryViewResultSchema,
-    artifactExtractionSummaryViewResultSchema,
-    nugetNupkgSummaryViewResultSchema,
-    vsixPackageSummaryViewResultSchema,
-    bamlDocumentSummaryViewResultSchema,
-    uniffiLibrarySummaryViewResultSchema,
-    protobufDescriptorsSummaryViewResultSchema,
-    managedFeatureInventorySummaryViewResultSchema,
-    ociImageLayoutSummaryViewResultSchema,
-  ]),
+  retainedSummaryViewResultSchema,
   z.strictObject({
     ...viewResultBase,
     kind: z.literal("devicetree"),
@@ -1017,6 +646,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     artifact: z.null(),
     parent_operation: z.literal("capture_browser_scenario"),
   }),
+  nativeUiScenarioPageViewResultSchema,
   z.strictObject({
     kind: z.literal("qlog"),
     view: qlogViewRequestSchema,
@@ -1153,11 +783,11 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
+  fileStringsPageViewResultSchema,
 ]);
 
 export type AnalysisViewResult = z.output<typeof analysisViewResultSchema>;
 
-/** View payload before the content digest is attached. */
 type WithoutViewDigest<T> = T extends { readonly view_digest: string }
   ? Omit<T, "view_digest">
   : never;

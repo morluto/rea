@@ -1,6 +1,12 @@
+import {
+  CliOutcome,
+  cliAnalysisFailure,
+  cliOutcomeFromResult,
+} from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
+import { registerNetTraceCommand } from "./netTraceCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
 import type { CliInstance } from "./types.js";
 
@@ -19,7 +25,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Application workflows whose CLI input is one Evidence-carrying JSON document. */
 type EvidenceWorkflowOperation =
   | "trace_application_feature"
   | "trace_javascript_semantics"
@@ -31,7 +36,6 @@ type EvidenceWorkflowOperation =
 
 const workflowJsonDescription = "Inline workflow JSON or JSON file path";
 
-/** Register CLI equivalents of provider-neutral application graph workflows. */
 export const registerApplicationCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -76,6 +80,7 @@ export const registerApplicationCommands = (
   });
   registerApiContractCommand(cli, logger);
   registerEvtxArchiveCommand(cli, logger);
+  registerNetTraceCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,
@@ -122,10 +127,6 @@ export const registerApplicationCommands = (
   });
 };
 
-/**
- * Inline reconstruction workflows. Each owner authenticates its embedded
- * Evidence bundle itself, so the handler passes the decoded document on.
- */
 const registerReconstructionDocumentCommand = <
   Operation extends
     | "build_reconstruction_obligation_ledger"
@@ -150,11 +151,11 @@ const registerReconstructionDocumentCommand = <
     async (input) => {
       const result = await workflow(input);
       return result.ok
-        ? result.value
-        : {
-            error: "Application workflow failed",
-            ...projectAnalysisError(result.error, "invocation"),
-          };
+        ? new CliOutcome(result.value)
+        : cliAnalysisFailure(
+            projectAnalysisError(result.error, "invocation"),
+            "Application workflow failed",
+          );
     },
   );
 
@@ -187,7 +188,6 @@ const registerCoverageCommand = (cli: CliInstance, logger: Logger): void =>
     },
   );
 
-/** Evidence consumers share one explicit portable source and cancellation lifetime. */
 const registerEvidenceJsonCommand = ({
   cli,
   logger,
@@ -231,8 +231,6 @@ const registerEvidenceJsonCommand = ({
             : selected;
         },
       );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
+      return cliOutcomeFromResult(result, "Application workflow failed");
     },
   );

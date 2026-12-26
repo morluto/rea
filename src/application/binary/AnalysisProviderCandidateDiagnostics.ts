@@ -4,7 +4,6 @@ import type {
 } from "../../domain/providerSelectionError.js";
 import type { AnalysisProviderCandidateStatus } from "./AnalysisProviderRegistry.js";
 
-/** One availability or target-support observation that rejected a candidate. */
 type RejectionObservation =
   | Extract<
       AnalysisProviderCandidateStatus["availability"],
@@ -15,7 +14,6 @@ type RejectionObservation =
       { status: "unsupported" }
     >;
 
-/** Re-derive the diagnostic view after readiness or target facts change. */
 export const withCandidateRejections = (
   status: AnalysisProviderCandidateStatus,
 ): AnalysisProviderCandidateStatus => ({
@@ -23,7 +21,6 @@ export const withCandidateRejections = (
   rejections: candidateRejections(status),
 });
 
-/** Stable reasons this candidate's readiness or target support excluded it. */
 const candidateRejections = (
   candidate: Pick<
     AnalysisProviderCandidateStatus,
@@ -42,7 +39,6 @@ const candidateRejections = (
   return rejections;
 };
 
-/** Name the observation a rejection came from so availability cannot read as a refusal. */
 const selectedRejection = (
   candidate: Pick<AnalysisProviderCandidateStatus, "provider">,
   origin: ProviderRejectionOrigin,
@@ -53,6 +49,5 @@ const selectedRejection = (
   code: rejection.code,
   reason: rejection.reason,
   ...("remediation" in rejection ? { remediation: rejection.remediation } : {}),
-  // ProviderSelectionError owns the single defensive diagnostic copy.
   diagnostics: rejection.diagnostics,
 });

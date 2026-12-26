@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib";
+
 import { expect, it } from "vitest";
 
 import { bfltFile } from "./bfltExecutable.fixture.js";
@@ -35,7 +37,6 @@ it("reports rev 4 header facts and segment boundaries", () => {
     bfltFile({
       text: TEXT,
       data: DATA,
-      // Offsets from the byte after the header: start of code, start of data.
       relocations: [0, 0x10],
       flags: 0x03,
       entry: 0x44,
@@ -112,8 +113,6 @@ it("reports an over-budget gzip body as a limitation with the stored bytes", () 
 it("caps in-memory inflation below a larger expanded_bytes allowance and preserves the compressed fallback", () => {
   expect(BFLT_MAX_INFLATED_BYTES).toBe(BFLT_MAX_FILE_BYTES);
   const gzipBytes = bfltFile({ text: TEXT, data: DATA, flags: 0x05 });
-  // Default expanded_bytes (>= 256 MiB) and an explicit larger budget both stop
-  // at the fixed in-memory ceiling rather than allocating up to expanded_bytes.
   for (const expanded of [undefined, 1024 * 1024]) {
     const image = parsed(gzipBytes, expanded, 16);
     expect(image.complete).toBe(false);
@@ -129,7 +128,6 @@ it("caps in-memory inflation below a larger expanded_bytes allowance and preserv
     ).toEqual([["compressed-body.gz", 64, gzipBytes.length - 64]]);
   }
 
-  // gzdata keeps text.bin alongside compressed-body.gz when inflation hits the ceiling.
   const gzdataBytes = bfltFile({ text: TEXT, data: DATA, flags: 0x09 });
   const gzdataImage = parsed(gzdataBytes, undefined, 4);
   expect(gzdataImage.complete).toBe(false);
@@ -144,7 +142,7 @@ it("caps in-memory inflation below a larger expanded_bytes allowance and preserv
 
 it("does not inflate or expose compressed-body.gz when gzdata starts inside the header", () => {
   const bytes = bfltFile({ text: TEXT, data: DATA, flags: 0x09 });
-  bytes.writeUInt32BE(16, 12); // data_start inside the 64-byte header
+  bytes.writeUInt32BE(16, 12);
   const image = parsed(bytes);
   expect(image.complete).toBe(false);
   expect(image.metadata.inflated_bytes).toBeNull();
@@ -164,7 +162,7 @@ it("accepts rev 2 with its stored-entry caveat", () => {
 
 it("reads a rev 2 body as stored even when gzip flag bits are set", () => {
   const bytes = bfltFile({ text: TEXT, data: DATA, revision: 2, flags: 0x01 });
-  bytes.writeUInt32BE(0x0d, 36); // ram, gzip and gzdata bits, as stored
+  bytes.writeUInt32BE(0x0d, 36);
   const image = parsed(bytes);
   expect(image.complete).toBe(true);
   expect(image.metadata).toMatchObject({
@@ -189,8 +187,6 @@ it("reports build_date only where the revision 4 header defines it", () => {
 });
 
 it("lists rev 2 relocation words as stored without range-checking them", () => {
-  // Type bits 01 (DATA) above a small offset: a raw word the revision 4
-  // bss bound would reject. Revision 2 leaves it unchecked.
   const image = parsed(
     bfltFile({ revision: 2, relocations: [0x4000_0004, 0x8000_0000] }),
   );
@@ -205,7 +201,23 @@ it("lists rev 2 relocation words as stored without range-checking them", () => {
 it("refuses a short or unmarked header", () => {
   expect(parseBflt(new Uint8Array(10)).ok).toBe(false);
   expect(parseBflt(new Uint8Array(64)).ok).toBe(false);
-  expect(hasBfltMagic(Buffer.from("bFLT"))).toBe(true);
+  expect(hasBfltMagic(Buffer.from("bFLT"), 64)).toBe(true);
+  expect(hasBfltMagic(Buffer.from("bFL"), 3)).toBe(true);
+  expect(hasBfltMagic(Buffer.from("bFL"), 64)).toBe(false);
+});
+
+it("reports a header cut short after its magic as truncated", () => {
+  const result = parseBflt(
+    Buffer.concat([Buffer.from("bFLT"), Buffer.alloc(36)]),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      message: "bFLT header needs 64 bytes; the file has 40",
+      extent: { availableBytes: 40, requiredBytes: 64 },
+    },
+  });
 });
 
 it("surfaces unknown revisions, unknown flags and out-of-range offsets", () => {
@@ -225,8 +237,6 @@ it("surfaces unknown revisions, unknown flags and out-of-range offsets", () => {
 });
 
 it("measures revision 4 relocations from the byte after the header through the end of bss", () => {
-  // text 16, data 8, bss 128: data_end is 88 and bss_end is 216, so the
-  // loader bound is 216 - 64 = 152. 100 is inside bss. 152 is start_brk.
   const inBss = parsed(
     bfltFile({
       text: TEXT,
@@ -245,8 +255,6 @@ it("measures revision 4 relocations from the byte after the header through the e
     "1 of 5 relocation entries point past the end of bss (offset 0x98 from the byte after the header).",
   ]);
 
-  // On the smaller image the bss ends at loader offset 40. 0x40 is the file
-  // offset of the first text byte, which is past that end.
   const fileOffset = parsed(
     bfltFile({ text: TEXT, data: DATA, relocations: [0x40] }),
   );
@@ -277,4 +285,115 @@ it("does not list a relocation table that runs past the file", () => {
     out_of_range_relocation_count: null,
   });
   expect(image.segments.map((s) => s.path)).toEqual(["text.bin", "data.bin"]);
+});
+
+it.each(
+  (
+    [
+      ["erased flash", Buffer.alloc(16, 0xff)],
+      ["zero padding", Buffer.alloc(16)],
+      ["another gzip member", gzipSync(Buffer.from("second"))],
+      ["one byte", Buffer.from([0x1f])],
+    ] as const
+  ).flatMap(([name, tail]) =>
+    [0x05, 0x09].map((flags) => ({ name, tail, flags })),
+  ),
+)(
+  "loads the same image when $name follows a compressed body (flags=$flags)",
+  ({ tail, flags }) => {
+    const body = bfltFile({ text: TEXT, data: DATA, relocations: [0], flags });
+    const clean = parsed(body);
+    expect(clean).toMatchObject({ complete: true, limitations: [] });
+    expect(clean.segments).toHaveLength(3);
+    expect(parsed(Buffer.concat([body, tail]))).toEqual({
+      ...clean,
+      complete: false,
+      limitations: [
+        `${String(tail.length)} unmapped byte(s) at offset 0x${body.length.toString(16)} in the file are not exposed as entries.`,
+      ],
+    });
+  },
+);
+
+it("reports unmapped bytes inside and after a compressed body", () => {
+  const body = bfltFile({
+    text: TEXT,
+    data: DATA,
+    trailingBytes: Buffer.from("extra"),
+    flags: 0x05,
+  });
+  const image = parsed(Buffer.concat([body, Buffer.from("tail")]));
+  expect(image.complete).toBe(false);
+  expect(image.limitations).toEqual([
+    "5 unmapped byte(s) at offset 0x58 in the inflated image are not exposed as entries.",
+    `4 unmapped byte(s) at offset 0x${body.length.toString(16)} in the file are not exposed as entries.`,
+  ]);
+});
+
+it("reports the second gzip member when it holds the data segment", () => {
+  const header = bfltFile({ text: TEXT, data: DATA, flags: 0x05 }).subarray(
+    0,
+    64,
+  );
+  const first = gzipSync(TEXT);
+  const second = gzipSync(DATA);
+  const image = parsed(Buffer.concat([header, first, second]));
+  expect(image.complete).toBe(false);
+  expect(image.segments.map((segment) => segment.path)).toEqual(["text.bin"]);
+  expect(image.limitations).toEqual([
+    "The data segment ends at 0x58, past the 80-byte inflated image; data is not served.",
+    `${String(second.length)} unmapped byte(s) at offset 0x${(64 + first.length).toString(16)} in the file are not exposed as entries.`,
+  ]);
+});
+
+it("reports bytes after a compressed body whose segment offsets are inconsistent", () => {
+  const body = bfltFile({ text: TEXT, data: DATA, flags: 0x05 });
+  body.writeUInt32BE(0x20, 12);
+  const image = parsed(Buffer.concat([body, Buffer.alloc(16, 0xff)]));
+  expect(image.complete).toBe(false);
+  expect(image.segments).toEqual([]);
+  expect(image.limitations).toContain(
+    `16 unmapped byte(s) at offset 0x${body.length.toString(16)} in the file are not exposed as entries.`,
+  );
+});
+
+it("sizes the inflation limit by the loaded gzip member alone", () => {
+  const body = bfltFile({ text: TEXT, data: DATA, flags: 0x05 });
+  const bytes = Buffer.concat([body, gzipSync(Buffer.alloc(4096))]);
+  const inflated = TEXT.length + DATA.length;
+  expect(parsed(bytes, inflated).metadata.inflated_bytes).toBe(inflated);
+  const refused = parsed(bytes, inflated - 1);
+  expect(refused.metadata.inflated_bytes).toBeNull();
+  expect(refused.limitations).toContainEqual(
+    expect.stringContaining("artifact_limits.expanded_bytes budget"),
+  );
+});
+
+it("serves the stored bytes when a compressed body is damaged before its end", () => {
+  const body = bfltFile({ text: TEXT, data: DATA, flags: 0x05 });
+  const flipped = (offset: number) => {
+    const bytes = Buffer.from(body);
+    bytes[offset]! ^= 0xff;
+    return bytes;
+  };
+  for (const bytes of [
+    flipped(64),
+    flipped(65),
+    flipped(66),
+    flipped(body.length - 8),
+    flipped(body.length - 1),
+    body.subarray(0, -1),
+    body.subarray(0, -9),
+    body.subarray(0, 70),
+  ]) {
+    const image = parsed(bytes);
+    expect(image.complete).toBe(false);
+    expect(image.metadata.inflated_bytes).toBeNull();
+    expect(image.limitations).toEqual([
+      "The gzip body is not a readable gzip stream; only the stored compressed bytes are exposed.",
+    ]);
+    expect(
+      image.segments.map((segment) => [segment.path, segment.bytes.length]),
+    ).toEqual([["compressed-body.gz", bytes.length - 64]]);
+  }
 });

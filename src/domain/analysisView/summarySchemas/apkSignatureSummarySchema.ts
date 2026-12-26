@@ -4,7 +4,7 @@ import {
   apkSignatureViewRequestSchema,
 } from "../../apkSignature/apkSignatureQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -12,11 +12,10 @@ import {
   apkSignatureSummarySchema,
 } from "../apkSignatureView.js";
 
-export const apkSignatureSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_apk_signature"),
-  summary: apkSignatureSummarySchema,
-});
+export const apkSignatureSummaryViewResultSchema = producerSummarySchema(
+  "inspect_apk_signature",
+  apkSignatureSummarySchema,
+);
 
 export const apkSignaturePageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,

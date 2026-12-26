@@ -1,6 +1,5 @@
 import { zipWith } from "./v1SignatureBlock.js";
 
-/** A real stored entry with an authored APPNOTE 6.3.10 §4.3.14–15 Zip64 tail. */
 export const zip64Tail = async () => {
   const classic = await zipWith(
     [{ name: "entry.txt", data: "inert", stored: true }],

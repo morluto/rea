@@ -29,22 +29,38 @@ authority are validated independently before selection and connection.
   rows, 200 buttons and three libraries, the complete result was 4.6 MB, mostly
   6,423 DOM nodes and 10,614 accessibility nodes; the summary was 12.5 KB.
   Page `dom` (`node_names`), `accessibility` (`roles`), `console` (`types`),
-  `network` (`methods`), `scripts` or `resources` with
+  `network` (`methods`), `scripts`, `resources`, `frames` or `workers` with
   `inspect_analysis_view` view `{"kind":"web-page","collection":...}`.
+  The `scripts` rows contain metadata and omit source text. When
+  `source.included` is true, pass the row's `script_key` with
+  `kind: "web-page"` and `collection: "script-source"` on the same capture.
+  Read `items[0].text` and continue at `coverage.next_offset` until it is
+  `null`. Source offsets and limits count UTF-16 code units.
   To compare a summarized capture, pass
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
   works.
 - `analyze_web_bundle` / `rea analyze-web-bundle` parses selected script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence.
+  When looking for request URLs, check both `normalized_result.observations.endpoints`
+  and `normalized_result.inferences`. For example, in an uncalled function
+  with a `client` parameter, `fetch("/native")` puts `/native` in the first
+  list. `client.get("/candidate")` contributes a low-confidence
+  `endpoint_candidate` to the second because the receiver is unverified.
+  A project-specific call such as `client.customRequest("/wrapper")` can
+  leave both lists without that path. Neither list establishes which requests
+  the page sent.
   Sources reported as JavaScript use JavaScript grammar even when the script
   has no URL or its URL ends in a different source extension.
   A `worker_import` chunk edge records a literal argument to an ambient
   `importScripts()` call. The edge describes recovered source syntax. Whether
   the call ran in a classic worker remains a runtime question.
+  A chunk edge `specifier` keeps the written text without URL username/password
+  userinfo. When the userinfo cannot be cut from the written text, an absolute
+  URL is recorded in its parsed form and any other edge is omitted.
 - `observe_web_session` / `rea observe-web-session` arms an observation window of the requested duration for an external user action and records ordered reload, SPA navigation, redirect, failure, lifecycle, and target-termination metadata.
 - `discover_webmcp_tools` / `rea discover-webmcp-tools` uses the experimental CDP WebMCP domain to return observed in-scope registrations and their complete observed `input_schema` declaration and canonical `input_schema_sha256` digest inline. Declarations are untrusted JSON data, including declared types, required fields, enums, examples and reference URLs. REA does not resolve schema references. An omitted optional `inputSchema` is a valid parameterless registration, represented by null schema and digest. Registrations with the same name and URL in distinct observed frames retain separate identities. `tool_key` includes the observed frame ID; it is not a stable identity across navigation or browser sessions. Same-frame registration updates replace that owner only, and removal leaves other owners intact. Declared `readOnly`, `untrustedContent`, `consequential`, and `autosubmit` annotation hints are reported per registration: `true`/`false` are declared values, `null` means the declaration did not provide the hint in that capture, and a missing `consequential` key means the observed annotation was invalid, so the hint was not recorded. Consult discovery completeness and exclusions to distinguish these cases. Malformed annotation values or registration stacks retain the registration with incomplete coverage and an `invalid_protocol_value` exclusion. Other malformed protocol payloads can fail discovery explicitly. REA never exposes `WebMCP.invokeTool`.
 
-- `compare_web_captures` / `rea compare-web-captures` compares passive captures or exact-step-aligned browser scenarios. Scenario results commit reproducible literal normalization and expose alignment failures plus artifact-level action, screenshot, DOM, accessibility, URL, history, storage, and event differences. Missing or truncated evidence is never treated as equivalence.
+- `compare_web_captures` / `rea compare-web-captures` compares passive captures or exact-step-aligned browser scenarios. Scenario results commit reproducible literal normalization and expose alignment failures plus artifact-level action, screenshot, DOM, accessibility, URL, history, storage, and event differences. Missing or truncated evidence is never treated as equivalence. A passive-capture dimension that changed under incomplete coverage keeps a non-null `reason`, and its `total_changes` is a lower bound rather than an exact total.
 
 For a compact route query, select `detail: "summary"` and a
 `view: {kind: "javascript-routes", collection: "routes", limit: 20}`. The
@@ -108,6 +124,25 @@ evidence, and inventory coverage separate:
 | An observed HTTP response fingerprint is absent from the complete peer group                     | Changed; omissions cannot explain that retained response                                |
 | A WebSocket connection or frame inventory is incomplete                                          | Do not align retained payloads by position                                              |
 
+To compare two complete `inspect-web-page --detail complete --json`
+replies offline, wrap each normalized result in an `inspection` field.
+Unlike a browser scenario, a bare page inspection returns `invalid_request`
+with a `missing_argument` issue for each side's `inspection` field.
+
+```sh
+jq -e '{inspection: .normalized_result}' before.json > before-page.json &&
+  jq -e '{inspection: .normalized_result}' after.json > after-page.json &&
+  rea compare-web-captures before-page.json after-page.json --json
+```
+
+If the same script declares a map on another origin and only one
+inspection allows that origin, check `inspection.completeness.excluded`
+for `section: "source_maps"` and `reason: "disallowed_origin"`. The
+`source_map_url: null` on that side does not establish that the declaration
+was removed. With no other script differences, the comparison can report
+`status: "unknown"` and `total_changes: 0` in
+`normalized_result.dimensions.scripts`.
+
 Storage fingerprints decode supported CDP primitive/JSON values before hashing.
 Debugger descriptions, previews, and remote references do not represent storage
 content. Actual JSON properties with those names remain content. Reference-only
@@ -130,15 +165,73 @@ prevent equality, and two incomplete owner inventories cannot prove tool
 correspondence merely from their different retained registrations.
 
 - `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
-- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services.
-- The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
+- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
+- The CLI comparison commands accept captures and screenshot artifacts as
+  inline JSON or JSON file paths. Use files for screenshot artifacts and
+  scenario captures, whose embedded PNG bytes can exceed the host's
+  command-line length limit.
+- Only recorded browser scenarios accept a normalization policy as inline
+  JSON or a file path. When reusing a scenario comparison script for passive
+  page inspections, remove `--normalization-json` entirely. Even
+  `--normalization-json '{"rules":[]}'` returns `invalid_request` with
+  `details.issues[0].path` set to `["normalizationJson"]` for a valid page
+  pair. In MCP, omit `normalization` when sending `before` and `after`.
+  Supply it only with `before_scenario` and `after_scenario`.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
-- By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
+- For MCP tools that accept `detail`, omitting it can return a retained summary with `delivery` metadata when the complete Evidence exceeds the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). Request `detail: "complete"` for inline Evidence with its ID. Selected summary views return a projection and retain the complete parent Evidence. Export session Evidence with `export_evidence_bundle`.
 
 Target discovery returns the complete eligible target array in one result.
-Browser pages must have a supported HTTP(S) URL, match any requested exact-origin
-filter, and have a validated CDP transport. Otherwise allowed pages without a
-validated transport are excluded and reported in the result limitations.
+Browser pages must have a supported HTTP(S) URL that matches any requested
+exact-origin filter, or a `file:` URL that names a path in `allowed_file_paths`
+(see [Local file pages](#local-file-pages)), and a validated CDP transport.
+Otherwise allowed pages without a validated transport are excluded and reported
+in the result limitations.
+
+## Changed regions
+
+A `different` screenshot comparison includes `changed_regions`. The image is
+split into square cells of `region_cell_pixels` (default 16). Cells holding a
+changed pixel that touch, including diagonally, form one region. Each region
+reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
+`height`, from the top left) and its `changed_pixels`. Glyphs of one changed
+line of text usually form one region; smaller cells split nearby changes
+apart, larger cells join them.
+
+Regions are sorted by box area, largest first. `total` counts all detected
+regions, including those returned in `items`. Only `omitted` counts the
+regions left out by `max_regions` (default 32). For example, with three
+regions and `max_regions: 1`, the result reports `total: 3`, `omitted: 2`
+and the largest region in `items`. Raise `max_regions` (CLI `--max-regions`)
+to see more regions without changing how pixels are grouped.
+
+For a `different` result, `include_diff_image: true` adds `diff_image`, a
+content-addressed PNG of the same size with changed pixels in red and unchanged
+pixels as light grey from
+the later frame's luminance. Reconstruction verification replays the metrics
+and regions but not the diff image bytes, which can differ between zlib
+versions.
+
+If `--include-diff-image` produces no PNG, compare `maximum_channel_delta`
+with `channel_threshold`. For example, changing only the red channel of a
+20 × 20 square from 100 to 102 gives a maximum delta of 2. With
+`--channel-threshold 2`, the result is `identical` and omits both
+`diff_image` and `changed_regions`. Lowering the threshold to 1 counts
+all 400 pixels and returns the requested image.
+
+```json
+{
+  "status": "different",
+  "changed_pixels": 15,
+  "changed_regions": {
+    "cell_pixels": 16,
+    "total": 1,
+    "omitted": 0,
+    "items": [
+      { "x": 20, "y": 10, "width": 5, "height": 3, "changed_pixels": 15 }
+    ]
+  }
+}
+```
 
 ## Screenshot comparison memory budget
 
@@ -149,14 +242,21 @@ containing pixels whose RGBA channel delta exceeds `channel_threshold`.
 Coordinates are integer PNG pixels from the top-left, not CSS pixels; rectangles
 use `{x, y, width, height}` with exclusive right/bottom edges.
 
+If you saved two `rea capture-web-screenshot --json` replies as `before.json`
+and `after.json`, extract each PNG artifact first. Passing the complete
+Evidence records to `compare-web-screenshots` returns `invalid_request`.
+For example, with `jq`:
+
 ```bash
-rea compare-web-screenshots before-artifact.json after-artifact.json \
-  --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
-  --channel-threshold 2 --json
+jq -e '.normalized_result.artifact' before.json > before-artifact.json &&
+  jq -e '.normalized_result.artifact' after.json > after-artifact.json &&
+  rea compare-web-screenshots before-artifact.json after-artifact.json \
+    --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
+    --channel-threshold 2 --json
 ```
 
-Artifact files contain the capture's `artifact` object. `--regions` accepts an
-inline JSON array or file path; MCP accepts the same array as `regions`.
+`--regions` accepts an inline JSON array or file path. MCP accepts the same
+array as `regions`.
 
 - Whole-image metrics remain available. When requested, `region_diffs` echoes
   each region in order with its status, pixel counts, ratio, channel deltas and
@@ -175,6 +275,16 @@ inline JSON array or file path; MCP accepts the same array as `regions`.
 Bounds may enclose unchanged pixels between separate changes. They locate pixel
 changes, not DOM elements or CSS causes. Use matching viewport, device scale,
 fonts and page state; verify interactions separately from screenshot equality.
+
+Also check the page scale before attributing a difference to a layout
+change. In a `capture-web-screenshot` result, `normalized_result.viewport`
+gives the PNG dimensions. Two 400 × 300 captures can show different
+amounts of the same page. For example, at device scale 1, increasing
+Chromium's page scale from 1 to 2 can shrink the visual viewport from
+400 × 300 to 200 × 150 CSS pixels while both PNGs remain 400 × 300.
+A 20 × 20 CSS pixel square at (100, 100) then occupies 40 × 40 image
+pixels at (200, 200). A comparison region around the original square
+will miss its new position.
 
 Both images are decoded once; comparisons cover the full image and each
 selected region without cropped buffers. Region input and result records use
@@ -203,18 +313,73 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
+When both images have the same size, the estimate also reserves 25 bytes per
+grid cell, including traversal buffers, and 256 bytes per allowed output
+region (`max_regions`). Requesting a diff image adds eight times its raw RGB
+scanline bytes plus 65,536 bytes for rows, encoding copies, base64 text and
+scratch space.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
 estimate; the budget does not promise a bound on total process memory.
+
+## Local file pages
+
+`list_browser_targets` and `capture_web_screenshot` exclude `file:` pages
+(`excluded.unsupported_url`) unless the caller names each file in
+`allowed_file_paths` (`--allowed-file-paths`). A path must be absolute and
+normalized, and it matches a page only when the page URL names that exact file;
+the URL's query and fragment do not matter, and a URL with a host, such as
+`file://server/share/page.html`, never matches. Allowed file pages report the
+origin `file://`. HTTP(S) pages keep their own `allowed_origins` scope beside
+them.
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html --json
+rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
+  --allowed-file-paths /Users/me/site/index.html --json
+```
+
+The first command can also list unrelated HTTP(S) pages, including their
+titles and URLs. `--allowed-file-paths` only controls admission of file
+pages. To narrow the HTTP(S) results as well, supply both filters:
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html \
+  --allowed-origins http://127.0.0.1:3000 --json
+```
+
+With those two pages open, another file contributes to
+`excluded.unsupported_url` and a page on port 3001 contributes to
+`excluded.disallowed_origin`.
+
+A capture of a file page records `document_file` with the path, SHA-256 and
+size of the companion file in REA's local filesystem, read after the capture.
+The browser may use a different filesystem, even through a loopback CDP
+endpoint. This digest does not prove which bytes the browser loaded.
+A change to the file between page load and hashing is not detected. A file REA cannot read, or a path that is
+not a regular file such as a named pipe, leaves the digest `null` with a
+limitation; REA does not wait on a pipe. A file that grows, shrinks or is
+replaced while it is hashed also leaves the digest `null`. If closing the file
+fails after hashing, the digest is kept, a limitation says so, and the browser
+provider closes the file again when it shuts down. Cancelling while the file is hashed
+returns the cancellation with the finished screenshot as its
+`partial_observation`. Navigating to a file that was not allowed during
+capture is refused like leaving the origin scope. Other browser operations
+still exclude `file:` pages.
 
 Electron `file://` pages use a separate provider and target boundary; see [electron-observation.md](../javascript/electron-observation.md).
 
@@ -304,10 +469,14 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, `inspect_electron_page`, and
+  `capture_browser_scenario` connect mode accept a browser socket.
+- Website runtime attribution, Electron tools, and scenario connect mode open
+  their own browser sockets for each call and close them when the call ends, so
+  Chrome may ask you to approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on
@@ -431,6 +600,18 @@ Chromium replay may omit its older registrations. Later live registrations
 retain their frame ownership but do not establish recovery of those missing
 descriptors. REA does not reload, evaluate, or invoke tools to fill that gap.
 
+Passive page inspection observes one CDP page session. Chromium can put child
+iframes in separate processes and omit their documents from that session's frame
+tree, DOM, accessibility tree, scripts and resources. REA checks the browser target
+inventory and marks those sections and their derived metadata/source maps
+attach-limited when it finds an unobserved child-frame target. Missing target
+inventory or unattributed iframe targets also leave that coverage unknown. The
+capture retains its observed facts and explains the gap; capture comparison
+cannot report those incomplete dimensions as unchanged. REA does not attach to
+the child targets to fill the gap. Electron page inspection applies the same
+rule to its frame, DOM, script and resource sections. WebMCP discovery also
+leaves tool-registration coverage attach-limited for these omitted child targets.
+
 Accessibility names/descriptions, console primitive text, JSON body shapes, WebSocket shapes, script content, and storage key names are selected independently:
 
 ```bash
@@ -464,7 +645,7 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
 
 The omitted observation window and capture options use conservative defaults.
 Set an option only when the investigation needs that additional content.
-Collection counts are not capped. Per-value validation, the selected observation
+Collection budgets can omit records. Check the omission fields for the capture you requested. Per-value validation, the selected observation
 window, and CDP protocol limits still apply; any incomplete or truncated values
 are reported in the result.
 
@@ -537,6 +718,14 @@ reverse is also true. Event count has no separate ceiling.
 
 ## Data minimization
 
+In `inspect-web-page --detail complete --json`, read
+`normalized_result.metadata.responses[].content_length` as the declared
+length. Two identical `Content-Length: 4` headers yield `4`. A streamed
+response without that header can deliver four bytes and still report
+`null`. A declared zero is recorded as `0`. Check `content_encoding`
+before comparing the length with the body your application reads. A gzip
+response declaring 35 bytes can expand to 2,048 bytes in the browser.
+
 Response metadata parses repeated CDP header field lines independently. The
 Link projection retains their declarations in order. `csp.directives` lists the
 directives of every CSP policy in order, across field lines and comma-separated
@@ -576,6 +765,19 @@ REA retains local observation data and removes only URL userinfo credentials, ex
 - URL observations preserve the complete local URL, including query values, fragments, duplicate parameters, and their order. Only username/password userinfo is removed; malformed original URL strings remain available with `origin: null`.
 - DOM snapshots retain node types, node names, value lengths, and attribute names, but not text or attribute values. `dom.node_value_length_unit` is `utf16-code-units` for web observations and applies to every node's `node_value_length`; it counts JavaScript string code units, not Unicode code points or UTF-8 bytes. Electron observations declare `utf8-bytes` instead. A snapshot without the unit is malformed; REA does not infer a unit or convert stored lengths.
 - Supported DOM URL attributes are projected separately as resolved destinations. Empty `action` on HTML or XHTML forms and empty `formaction` on HTML or XHTML submit controls resolve to the document URL; other relative URL attributes resolve against the captured document base.
+  In `inspect-web-page --detail complete --json`, check
+  `normalized_result.metadata.dom_urls[].destination_scope` when `url` is
+  null. A link to another HTTPS origin can be `outside_policy`. If both
+  origins are in scope, repeat `--allowed-origins` once for the page origin
+  and once for the link origin. The destination can then appear as
+  `approved`. A `mailto:` link remains `unsupported` with a null URL.
+  For an SVG link, look for `attribute: "href"` even when the DOM lists
+  `x:href`. For example, in an XML document an embedded `<svg>` can declare
+  `xmlns="http://www.w3.org/2000/svg"` and
+  `xmlns:x="http://www.w3.org/1999/xlink"`. Its `<a x:href="/demo">`
+  contributes the resolved `/demo` URL. An explicit `href` on that anchor
+  takes precedence. In `text/html`, the custom `x:href` spelling produces
+  no URL row. The literal `xlink:href` on an SVG anchor still produces one.
 - Accessibility structure and reported roles are retained by default, while names and descriptions require `include_accessibility_text: true`. The browser protocol may omit an individual role; that role remains unknown for comparison. Other observed accessibility differences can still establish a change.
 - Network observations retain method, status, MIME type, size, type, initiator stack location, and complete URLs with userinfo credentials removed. Redirects reported by CDP are attached as ordered `redirects` on the one request ID (an empty list when the request was not redirected; a request without the list is refused as malformed), with the prior request URL, CDP response URL, method/type, response status/MIME/encoded length, request timestamp, and the next `requestWillBeSent` event timestamp. CDP delivers `redirectResponse` with that next request event, so the latter is an event boundary rather than an exact response timestamp. Redirect response headers and bodies are discarded; hops outside the selected origins are discarded with the request chain. Headers are discarded after an allowlisted projection of length/encoding, structured CSP/Link/policy fields, and untrusted agent hints. Cookies and authorization headers are never retained.
 - Request/response bodies are not requested or parsed by default. When selected, only allowed-origin JSON media types are read, converted immediately to complete value-free typed paths, types and observation counts, and discarded. Each path segment is either `{ "kind": "property", "name": "raw property name" }` or `{ "kind": "array-element" }`; array-element types include primitives and nested arrays. Literal `*` properties remain distinct from array elements. `Network.getResponseBody` is never sent unless JSON body shape capture is selected. A JSON-typed request body that CDP reports through `hasPostData` but omits from `postData`, or that cannot be parsed as JSON, makes `json_body_shapes` unavailable. That request's `body_shapes.status` is `partial`, not `included`, when only its response shape was captured. Base64 response bytes must be valid UTF-8 before JSON interpretation; invalid bytes leave the response shape unavailable and preserve any observed request shape and network metadata. Producer-decoded strings and genuine U+FFFD characters retain their reported meaning. Comparison uses body shapes only when both captures selected them, and compares request/response shapes only where both observations provide those facts. Unavailable or truncated selected coverage makes equivalence unknown; observed differences still report changed.
@@ -623,7 +825,10 @@ Workers without either relationship are withheld with an `unattributed_target`
 exclusion and `workers` in `unavailable_sections`: a same-origin URL does not
 establish which page owns a worker. A supplied relationship to another target or
 frame remains `out_of_target_scope`. Missing ownership also remains unknown when
-the worker URL is empty; withheld target details are not returned.
+the worker URL is empty. A worker whose URL is outside the origin scope, such as
+a browser extension's `chrome-extension://` service worker, is excluded for
+that URL even without either relationship, because no owner would make it
+retainable. Withheld target details are not returned.
 
 ## Completeness and limits
 
@@ -733,33 +938,24 @@ rejects it as unknown; other command rejections retain their reported failure.
 
 Network and console coverage starts only after REA attaches and enables the relevant CDP domains. `prior_activity_available` is always `false`; absence from these arrays is not evidence that an event never occurred. Scripts are different: scripts the page parsed before REA attached are still reported under `scripts`. A page that loaded before attach can therefore list its scripts while `network.requests` lacks the requests that fetched them. If CDP reuses a request ID without supplying redirect metadata, REA retains the predecessor observation and marks network coverage incomplete.
 
-Source maps are not fetched by inspection. Bundle analysis fetches them only when `fetch_source_maps` is selected, with exact-origin redirect checks and no credentials, cookies, or referrer. Each fetch operation uses `source_map_fetch_timeout_ms` (default 30000) and a default 64 MiB aggregate streamed-response budget across redirects. Select `source_map_limits.fetch_bytes` to change byte admission for the next call. After response cleanup completes, a fetch overrun is an item limitation, not a thrown analysis timeout. Pending or failed response cleanup instead returns an error retaining its owner. A deadline or byte-limit failure remains explicitly unavailable and makes bundle completeness partial. Source-map decoding defaults to 64 MiB for raw resolved identities and 32 MiB for aggregate inline evidence; `source_map_limits.fetch_bytes` and `source_map_limits.output_bytes` own those independent admissions. Failed maps preserve their failure context when it fits; if another context cannot fit, collection stops with the full requested count, the returned processed count, and an explicit unknown-results limitation. Retained mappings and original sources are returned inline. See [source-location limits](web-source-location.md) for the structural decoder bounds. Original source artifacts with `.ts`, `.tsx`, `.mts`, or `.cts` suffixes carry `text/typescript`; other source names retain `text/javascript`.
+Source maps are not fetched by inspection. Bundle analysis fetches them only when `fetch_source_maps` is selected, with exact-origin redirect checks and no credentials, cookies, or referrer. A script that declares its map inline (`sourceMappingURL=data:…`) needs no fetch: passive inventory reports its `source_map_url` as `data:` without the encoded map, bundle analysis decodes the declaration locally under the same `source_map_limits`, original sources resolve against the script URL, and the item reports `declared_url: "data:"` and `effective_url: null` with an `inline-data-url-bytes` response identity when one is retained. Each fetch operation uses `source_map_fetch_timeout_ms` (default 30000) and a default 64 MiB aggregate streamed-response budget across redirects. Select `source_map_limits.fetch_bytes` to change byte admission for the next call. After response cleanup completes, a fetch overrun is an item limitation, not a thrown analysis timeout. Pending or failed response cleanup instead returns an error retaining its owner. A deadline or byte-limit failure remains explicitly unavailable and makes bundle completeness partial. Source-map decoding defaults to 64 MiB for raw resolved identities and 32 MiB for aggregate inline evidence; `source_map_limits.fetch_bytes` and `source_map_limits.output_bytes` own those independent admissions. Failed maps preserve their failure context when it fits; if another context cannot fit, collection stops with the full requested count, the returned processed count, and an explicit unknown-results limitation. Retained mappings and original sources are returned inline. See [source-location limits](web-source-location.md) for the structural decoder bounds. Original source artifacts with `.ts`, `.tsx`, `.mts`, or `.cts` suffixes carry `text/typescript`; other source names retain `text/javascript`.
 
 When a fetched URL exceeds the output budget and its unread response cannot
 close, the resource error retains the response cleanup owner and reports the
 selected budget as `details.reported_limits.boundary: "output_bytes"` and
 `details.reported_limits.maximum`.
 
-A fully read response that fails UTF-8, JSON, mapping, or structural validation
-retains `artifact: null`, empty original-source, module-edge, and mapping
-arrays, and an explicit failure limitation. Invalid content is `invalid`;
-decoder or structural capacity refusal is `fetch_failed`. Its
-`response_identity`, always present on an `invalid` item, records the complete body's SHA-256 digest, byte count,
-and `fetch-response-body-bytes` representation without retaining malformed
-text or charging that text to the 32 MiB output budget. These are bytes
-delivered by Fetch after HTTP content decoding and before UTF-8 decoding, not
-HTTP wire bytes. A `fetch_failed` item omits the identity when the body was not fully read. A response whose text cannot fit the existing
-output budget is likewise `fetch_failed` with text omitted and completed-body
-identity; JSON parsing and source-map decoding are not attempted. Successful and partial maps keep their
-full text artifacts. Their original text, including an initial BOM or XSSI
-line, remains distinct from the parsing view that removes that framing.
-Collection reads the body once and does not raise its response or output limits.
+See [browser source-map collection results](web-source-location.md#browser-collection-results)
+for response identity, retained text, parse coverage, and failure results.
 
 When fetching is selected, source-map `excluded` facts preserve the capture
 ledger's reasons and counts for declarations rejected before download. No
 disallowed URL details are retained or fetched. `requested` and `processed`
 count the admitted fetch requests; exclusions are counted separately. Excluded
 declarations make the collection unavailable, or partial when maps were retained.
+Each exclusion reason is its own `source_maps` unknown with no
+`affected_script_keys`, because the capture keeps only counts. Fetched maps that
+were not fully retained are a separate unknown that names their scripts.
 An empty collection with no declarations remains `not_requested`.
 
 If the caller cancels while later source maps are being fetched, the failure's

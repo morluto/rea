@@ -93,6 +93,8 @@ test.each([false, true])(
         await pending;
         expect((await cache.settled(key)).ok).toBe(false);
       }
+      const counts = () => keys.map((key) => cache.unconfirmedStops(key));
+      expect(counts()).toEqual([1, 1]);
       const original = await cache.close();
       if (original.ok) throw new Error("Expected two retained cleanup owners");
       expect(await readdir(join(cacheRoot, "staging"))).toHaveLength(2);
@@ -100,9 +102,9 @@ test.each([false, true])(
       const first = cache.close();
       const second = cache.close();
       await expect.poll(() => arrived).toBe(1);
-      // A different key can still retry while the first owner is held.
       secondProven = independentSuccess;
       expect((await cache.settled(keys[1]!)).ok).toBe(independentSuccess);
+      expect(counts()).toEqual([1, independentSuccess ? 0 : 1]);
       release();
       expect(
         (await Promise.all([first, second])).every(
@@ -119,6 +121,7 @@ test.each([false, true])(
       expect(await cache.close()).toEqual({ ok: true, value: null });
       expect(original.error.cleanupIncomplete).toBe(false);
       expect(cache.hasPendingCleanup).toBe(false);
+      expect(counts()).toEqual([0, 0]);
       expect(await readdir(join(cacheRoot, "staging"))).toEqual([]);
     } finally {
       controllers.forEach((c) => c.abort());

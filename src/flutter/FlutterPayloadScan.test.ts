@@ -5,7 +5,6 @@ import {
   SnapshotHashScanner,
 } from "./FlutterPayloadScan.js";
 
-/** Real payload prefix from Flutter Gallery 2.9.2's arm64 libapp.so. */
 const realSnapshotSection = (hash: string): Uint8Array =>
   Uint8Array.from([
     0xf5,
@@ -73,8 +72,6 @@ describe("SnapshotHashScanner", () => {
   it.each([49, 50, 51])(
     "finds a section %i bytes after a rejected record at any chunking",
     (start) => {
-      // A stray magic whose hash field is not hex, then a real section that
-      // starts inside the stray record's magic-to-hash span.
       const payload = new Uint8Array(start + 52);
       payload.set([0xf5, 0xf5, 0xdc, 0xdc], 0);
       payload.set(
@@ -251,7 +248,6 @@ describe("LabeledStringScanner Dart version strings", () => {
       label: "embedded Dart",
       line: '3.7.2 (stable) (Tue Mar 11 04:27:50 2025 -0700) on "android_arm64"',
       dart: true,
-      // Trailing junk breaks the whole-run grammar; do not treat as a cap.
       invalidCaps: false,
     },
     {

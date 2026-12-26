@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
+import { createSemanticCallableOwnerLookup } from "./JavaScriptSemanticGraphProjection.js";
 import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 
 it("records dynamic scope only at with and unshadowed direct eval", () => {
@@ -45,4 +47,34 @@ it("records dynamic scope only at with and unshadowed direct eval", () => {
       }),
     );
   }
+});
+
+it("uses the nearest retained callable outside its computed key and keeps the first tie", () => {
+  const source =
+    "function outer(key) { return { [key](value) { return value; } }; }";
+  const ir = analyzeJavaScriptSemantics(source);
+  const [outer, method] = ir.callables;
+  if (!outer || !method?.computedKeyLocation)
+    throw new Error("Expected a computed method");
+  const graph = graphForJavaScript(source, ir);
+  const functions = graph.nodes.filter((node) => node.kind === "function");
+  const enclosing = functions.find((node) => node.label === "outer");
+  const inner = functions.find((node) => node.label !== "outer");
+  if (!enclosing || !inner) throw new Error("Expected both callable nodes");
+  const nodes = new Map([
+    [outer.callableId, enclosing],
+    [method.callableId, inner],
+  ]);
+  const lookup = createSemanticCallableOwnerLookup(ir, nodes);
+  expect(lookup(method.computedKeyLocation)).toBe(enclosing);
+  expect(lookup(method.location)).toBe(inner);
+  const tied = { ...outer, location: method.location };
+  expect(
+    createSemanticCallableOwnerLookup(
+      { ...ir, callables: [tied, method] },
+      nodes,
+    )(method.location),
+  ).toBe(enclosing);
+  nodes.delete(method.callableId);
+  expect(lookup(method.location)).toBe(enclosing);
 });

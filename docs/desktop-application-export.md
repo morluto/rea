@@ -53,9 +53,9 @@ rewrote to remove the capture host's name and user (`scrubbed_files`), the
 gzip seeds it compressed again only to clear their headers
 (`recompressed_files`), the bundle files that still hold them
 (`unscrubbed_files`), and written files, the last four by their path in the
-bundle. A failed export, cancellation
-included, removes the bundle it had not yet published, so no partial copy of the
-user's data remains. If the bundle was published but its output handles could
+bundle. On failure or cancellation before publication, REA attempts to remove
+the partial output. If cleanup fails, inspect the resources named in the error.
+If the bundle was published but its output handles could
 not be closed, the command reports a cleanup error that carries the export
 Evidence; the bundle itself is complete. Cancellation during final output
 handle cleanup also preserves the complete bundle and returns its Evidence
@@ -286,8 +286,8 @@ existing user database through a `file-db:` profile, then runs `dconf compile`
 on that dump and the captured keys, in that name order so the captured keys
 win, and replaces `~/.config/dconf/user`. If that fails, the server prints a
 one-line warning and the app starts without the captured keys. `data/reset` does
-not restore them. No file of the bundle holds them, so `data/get` does not
-return them and no task check reads them; a draft whose only change between
+not restore them. The generated application module stores the keys for replay.
+`data/get` and task checks do not read them. A draft whose only change between
 its checkpoints is to the application's dconf keys says so with
 `uncheckable_changes`, and one whose dconf database changed but could not be
 read says so with `unreadable_changes`. When a dconf database changed by the
@@ -348,7 +348,9 @@ as captured, into a new or empty folder outside the bundle. The result lists
 them as `withheld_files`, each with its `setting`, `variable` and `handle`.
 REA resolves both destinations before writing either. A path that cannot be
 resolved, including a dangling link, is refused; the copy and bundle cannot
-contain one another, including through symbolic links.
+contain one another, including through symbolic links. REA publishes the bundle
+before writing the withheld copy. A copy failure can leave a complete bundle
+at the selected destination.
 
 `--consent <file>` ships the person's consents, a `consent.json` that
 `record_build_consent` records, as the bundle's own `consent.json`.
@@ -362,7 +364,8 @@ A seed can hold the capture host's name and the user's: Geany saved its mail
 template as `pref_template_mail=ada@e81232be457d`, the user `ada` on a
 container named `e81232be457d`, and many files hold the home path
 `/home/ada`. The capture records `host.hostname` and `host.user`, and the
-export removes them from what the bundle ships:
+export tries to scrub them from the supported formats below. The Evidence
+lists files with remaining matches.
 
 - In seeded text files (text, JSON, key files and XML in the state view), in
   UTF-16 files that start with a byte-order mark (keeping the mark, byte order
@@ -560,42 +563,19 @@ witness stage; see [witnessing](desktop-build-witness.md#witness).
 
 ## Typed views
 
-The views follow the [state view](desktop-application-state.md)'s formats and
-shapes: SQLite tables (at most 64 ordinary tables, `tables_truncated` past
-that, and per table `columns`, `primary_key`, at most 500 `rows` and
-`truncated`, with blobs, unsafe integers and text that is not UTF-8 tagged as
-REA tags them), JSON, XML as `{root, truncated}` with REA's node, depth and
-whitespace rules and its `doctype` when the document declares one, key file
-groups, text as
-`{lines, line_count, truncated}` split on `\n` and `\r\n`, and zip archives
-as their entries, read with Python's `zipfile` from the file in place, with
-REA's entry, size, compression ratio and archive limits and its wording for an
-entry it does not read. The module reads the central directory itself, as REA
-does, and shows `zipfile` only the records it lists, reading each entry in
-bounded chunks no further than a byte past its declared size. The reader
-follows a Zip64 locator to the complete end-record span and skips its
-extension bytes before passing the bounded directory to `zipfile`.
-A gzip file is
-the view of the document inside it, with `"compression": "gzip"` beside its
-format, decompressed with Python's `zlib` within the same entry size and ratio
-limits, its members joined as REA joins them. A JSON file
-holding a number JavaScript cannot read exactly, such as an integer above 2^53,
-or whose retained value nests more than 500 levels deep, gets an `error` instead of a view, as in
-REA. Duplicate keys keep their last value before the depth check. Text that is not one JSON
-document, such as JSON Lines, stays text. Format detection follows REA's
-rules. Files larger than 64 MiB get an `error` instead of a view
-and are not read. The selected `file_bytes` also applies to scrubbed seed task
-views before admission, independently of how much seed data the export can
-copy. SQLite table views have a shared `sqlite_view_bytes` allowance, default
-16 MiB of compact UTF-8 JSON per table, checked before retaining each row.
-An oversized table keeps its error while other tables remain readable. Raising
-this view allowance does not raise the independent 16 MiB native SQLite
-value/record limit or REA worker reply limit; worker facts include additional
-schema and typed-cell metadata and may be refused earlier. The TypeScript
-and exported Python readers count their respective native compact JSON encodings;
-float and exponent spelling can make their exact byte thresholds differ even
-when they report equal numeric facts. The Python byte counter quotes large
-strings in bounded chunks before retention.
+The exported readers use the [state view](desktop-application-state.md)
+formats and the effective limits from `--view-policy`. Check that policy
+for file size, SQLite table and row limits, parsed values, text, and archive
+bounds.
+The selected `file_bytes` also applies before admission of scrubbed seed
+task views, independently of how many bytes the export can copy.
+
+A SQLite table can exceed `sqlite_view_bytes` while other tables remain
+readable. Increasing that setting leaves the fixed native value, record,
+and worker reply limits in effect. The TypeScript and Python readers count
+their own compact JSON encodings, so float formatting can change the exact
+byte threshold for equal numerical values.
+
 Exported SQLite readers require Python 3.11 or later for the native connection limits; the
 AgentEnv compatibility workflow uses Python 3.12.
 XML is read with Python's `expat` twice: with namespace

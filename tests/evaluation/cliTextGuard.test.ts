@@ -13,6 +13,28 @@ it.each([
   ["a backticked CLI command", "`Run \\`rea inspect-plist <path>\\` first.`"],
   ["a flag spelled in a binding", 'cliFlag: "--max-heap-mb"'],
   ["a flag spelled as a message", 'userMessage: "--path is required"'],
+  [
+    "a backticked option after a use suggestion",
+    '"Retry, or use `--max-heap-mb`."',
+  ],
+  [
+    "a backticked option after a pass suggestion",
+    '"Retry, or pass `--semantic-precision JSON`."',
+  ],
+  [
+    "an escaped backtick option inside a template literal",
+    "`Retry, or use \\`--max-heap-mb\\`.`",
+  ],
+  [
+    "an escaped double quote inside a quoted string",
+    '"Retry, or use \\"--max-heap-mb\\"."',
+  ],
+  ["a flag spelled in a backtick binding", "cliFlag: `--max-heap-mb`"],
+  ["a flag spelled in a single-quoted binding", "cliFlag: '--max-heap-mb'"],
+  [
+    "a flag spelled in a single-quoted message",
+    "userMessage: '--path is required'",
+  ],
 ])("counts %s", (_name, content) => {
   expect(cliTextOutsideCliCount(content)).toBe(1);
 });
@@ -21,6 +43,11 @@ it.each([
   ["a contract field", '"Increase max_heap_mb on the next call."'],
   ["an MCP operation name", '"Call inspect_plist on the bundle."'],
   ["a word that only starts with rea", '"or use reader settings."'],
+  [
+    "an external tool option after a generic verb",
+    '"Pass `--no-sandbox` to Chromium."',
+  ],
+  ["a quoted non-option suggestion", '"Retry, or use `reader` settings."'],
 ])("ignores %s", (_name, content) => {
   expect(cliTextOutsideCliCount(content)).toBe(0);
 });

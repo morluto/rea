@@ -18,6 +18,7 @@ import {
   RegularFileCapacityError,
 } from "../filesystem/readStableFileBytes.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { fixedProducerInputAllowance } from "../domain/fixedAllowanceRemediation.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
@@ -26,6 +27,7 @@ import {
 import {
   RegularFileChangedError,
   sameRegularFileState,
+  type StableRegularFileDescriptor,
 } from "../filesystem/RegularFile.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -34,7 +36,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Bounded serial read; the caller owns admission and final descriptor cleanup. */
 export const readGhidraProfileArtifact = <Value>(
   path: string,
   maximumBytes: number,
@@ -50,7 +51,29 @@ export const readGhidraProfileArtifact = <Value>(
     return interpret(bytes);
   });
 
-/** Own the new private snapshot descriptor through write and final close. */
+export const updateGhidraRegularFileHash = async (
+  { handle, initial }: StableRegularFileDescriptor,
+  path: string,
+  hash: Hash,
+  buffer: Buffer,
+  signal?: AbortSignal,
+): Promise<void> => {
+  for (let offset = 0; offset < initial.size;) {
+    assertArtifactReadActive(signal);
+    const { bytesRead } = await handle.read(
+      buffer,
+      0,
+      Math.min(buffer.length, initial.size - offset),
+      offset,
+    );
+    if (bytesRead === 0) throw new RegularFileChangedError(path);
+    hash.update(buffer.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  if (!sameRegularFileState(initial, await handle.stat()))
+    throw new RegularFileChangedError(path);
+};
+
 export const writeGhidraProfileArtifact = async (
   path: string,
   bytes: Buffer | string,
@@ -66,7 +89,6 @@ export const writeGhidraProfileArtifact = async (
 
 const STREAM_COPY_BUFFER_BYTES = 256 * 1024;
 
-/** Single-pass regular-file copy with optional SHA-256 streaming and descriptor ownership. */
 export const copyGhidraRegularFile = async (
   sourcePath: string,
   destinationPath: string,
@@ -143,11 +165,17 @@ export const copyGhidraRegularFile = async (
   );
 };
 
-/** Ghidra's typed meaning for one physical file failure, else the failure. */
+const profileReadAllowance = (maximumBytes: number) =>
+  fixedProducerInputAllowance(
+    maximumBytes,
+    "the Ghidra profile file size limit",
+  );
+
 const ghidraPhysicalFailure = (
   primary: unknown,
   operation: string,
   diagnostics: Readonly<Record<string, JsonValue>>,
+  readAllowance: typeof profileReadAllowance,
 ): unknown => {
   if (primary instanceof RegularFileCapacityError)
     return new AnalysisResourceConstraintError(
@@ -158,7 +186,7 @@ const ghidraPhysicalFailure = (
         maximum_bytes: primary.maximumBytes,
         observed_bytes: primary.observedBytes.toString(),
       },
-      { cause: primary, diagnostics, retryable: false },
+      { cause: primary, diagnostics, ...readAllowance(primary.maximumBytes) },
     );
   if (primary instanceof RegularFileChangedError)
     return new AnalysisArtifactChangedError(
@@ -185,22 +213,17 @@ const ghidraPhysicalFailure = (
   return primary;
 };
 
-/**
- * Ghidra's dialect for a file it reads or writes: its typed physical
- * failures, composed with the file's unresolved cleanup, and an adapter
- * report that keeps that cleanup for anything else. The shared owner reports
- * the read's cancellation with these diagnostics.
- */
 export const ghidraFileDialect = (
   operation: string,
   diagnostics: Readonly<Record<string, JsonValue>> = {},
+  readAllowance = profileReadAllowance,
 ): ProviderFailureDialect => ({
   providerId: "ghidra",
   operation,
   diagnostics,
   recognise: (cause) => {
     const mapped = mapArtifactFileFailure(cause, (primary) =>
-      ghidraPhysicalFailure(primary, operation, diagnostics),
+      ghidraPhysicalFailure(primary, operation, diagnostics, readAllowance),
     );
     const { cause: primary, origin } = artifactFilePrimaryFacts(mapped);
     if (origin !== "owned-or-classified" || !(primary instanceof AnalysisError))

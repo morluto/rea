@@ -57,7 +57,6 @@ it.each([false, true])(
     expect(attributed.cleanupIncomplete).toBe(!resolved);
     expect(attributed.cleanupResources).toEqual(["snapshot descriptor"]);
 
-    // Attribution must keep the source owner's later cleanup confirmation live.
     releaseOwnedCleanup(source);
     expect(attributed.cleanupIncomplete).toBe(false);
     if (!resolved) expect(attributed.cleanupResources).toEqual([]);
@@ -98,7 +97,6 @@ it("keeps a regex deadline's continuing-session guidance when attributing it to 
     expect(delivered.remediation).toEqual(owned.remediation);
     expect(delivered.details?.limit).toEqual(owned.details?.limit);
   }
-  // The two lifetimes receive different guidance from the same owner.
   expect(projectAnalysisError(attributed).remediation).not.toEqual(
     projectAnalysisError(attributed, "invocation").remediation,
   );
@@ -162,7 +160,6 @@ it("keeps the structured limit when a resource refusal changes operation", () =>
     "status exceeded the ceiling",
     { max_request_bytes: 8192 },
     {
-      remediationAction: "Raise the ceiling.",
       retryable: false,
       limit,
       related: {

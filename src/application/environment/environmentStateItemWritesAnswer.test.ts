@@ -108,6 +108,122 @@ describe("served item writes", () => {
     ).toMatchObject({ message: expect.stringContaining("tagIds") });
   });
 
+  describe.each([
+    ["PATCH", "variable", null, false, false],
+    ["PATCH", "variable", "Ada", false, false],
+    ["PATCH", "fixed", null, true, false],
+    ["PATCH", "fixed", "Ada", true, true],
+    ["PUT", "variable", null, false, false],
+    ["PUT", "variable", "Ada", false, false],
+    ["PUT", "fixed", null, true, false],
+    ["PUT", "fixed", "Ada", true, false],
+  ] as const)(
+    "%s with a %s editor ID and prior name %s",
+    (method, kind, prior, matching, omitted) => {
+      it.each([
+        ["7", matching],
+        [undefined, omitted],
+        ["8", false],
+      ] as const)(
+        "checks editor ID %s before updating the book",
+        (id, writes) => {
+          const before = {
+            id: 1,
+            title: "Sun",
+            createdByName: "Ada",
+            lastModifiedByName: prior,
+            ...(kind === "variable" ? { modifiedById: "2" } : {}),
+          };
+          const body = { title: "Moon", modifiedById: "7" };
+          const after = {
+            ...before,
+            title: body.title,
+            lastModifiedByName: "Ada",
+            ...(kind === "variable" ? { modifiedById: "7" } : {}),
+          };
+          const books = servedFrom([
+            ["GET", "/api/books", [before]],
+            ["GET", "/api/books/1", before],
+            [method, "/api/books/1", after, 200, body],
+            ["GET", "/api/books/1", after],
+            ["GET", "/api/books", [after]],
+          ]);
+          const tool = `${method.toLowerCase()}_books_by_id`;
+          const args = {
+            id: "1",
+            body: {
+              title: "Star",
+              ...(id === undefined ? {} : { modifiedById: id }),
+            },
+          };
+          const result = books.call(tool, args);
+          expect(books.answer("get_books_by_id", { id: "1" }).body).toEqual(
+            writes ? { ...after, title: "Star" } : before,
+          );
+          if (kind === "variable") {
+            expect(books.state.writes.get(tool)).toMatchObject({
+              served: false,
+              reason: "unexplained-change",
+            });
+          } else expect(result.ok).toBe(writes);
+        },
+      );
+    },
+  );
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "checks the merged stamp when the first PATCH sends the ID (%s) and the second does (%s)",
+    (first, second) => {
+      const before = {
+        id: 1,
+        title: "Sun",
+        createdByName: "Ada",
+        lastModifiedByName: null,
+      };
+      const after = { ...before, title: "Moon", lastModifiedByName: "Ada" };
+      const later = { ...after, title: "Sky" };
+      const body = (title: string, editor: boolean) => ({
+        title,
+        shelfId: "3",
+        ...(editor ? { modifiedById: "7" } : {}),
+      });
+      const books = servedFrom([
+        ["GET", "/api/books", [before]],
+        ["GET", "/api/books/1", before],
+        ["PATCH", "/api/books/1", after, 200, body("Moon", first)],
+        ["GET", "/api/books/1", after],
+        ["PATCH", "/api/books/1", later, 200, body("Sky", second)],
+        ["GET", "/api/books/1", later],
+        ["GET", "/api/books", [later]],
+      ]);
+      const tool = "patch_books_by_id";
+      const editor = first || second;
+      expect(books.state.writes.get(tool)).toMatchObject({
+        served: true,
+        body: { required: editor ? ["modifiedById"] : [] },
+      });
+      const read = () => books.answer("get_books_by_id", { id: "1" }).body;
+      if (editor) {
+        books.refusal(tool, { id: "1", body: { title: "Star" } });
+        books.refusal(tool, {
+          id: "1",
+          body: { title: "Star", modifiedById: "8" },
+        });
+        expect(read()).toEqual(before);
+      }
+      books.answer(tool, {
+        id: "1",
+        body: { title: "Star", ...(editor ? { modifiedById: "7" } : {}) },
+      });
+      expect(read()).toEqual({ ...after, title: "Star" });
+    },
+  );
+
   it("flips an entry's flag on each body-less call", () => {
     const entries = servedFrom(BOOKMARK_TOGGLE_ROWS);
     expect(

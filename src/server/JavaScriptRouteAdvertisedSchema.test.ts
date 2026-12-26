@@ -48,8 +48,6 @@ it("advertises JavaScript route outputs with standard JSON Schema path constrain
     addFormats(ajv);
     expect(() => ajv.compile(advertised as AnySchema)).not.toThrow();
 
-    // The inventory path is nested inside the advertised complete Evidence
-    // branch, re-emitted as a portable anchored pattern.
     const portable = projectPortablePattern("^\\/");
     expect(portable.kind).toBe("exact");
     const patterns: Record<string, unknown>[] = [];

@@ -15,17 +15,12 @@ import {
   readProcessOwnershipFacts,
   settleVanishedTokenFacts,
 } from "./ProcessOwnershipObservation.js";
+import { processRow } from "./ProcessOwnership.fixture.js";
 
 it.each(["zombie", "absent", "live", "unavailable"] as const)(
   "rechecks native lifetime when a token disappears during cleanup: %s",
   async (lifetimeAfterToken) => {
-    const row: ProcessTableEntry = {
-      pid: 100,
-      parentPid: 1,
-      processGroupId: 100,
-      state: "S",
-      command: "fixture",
-    };
+    const row: ProcessTableEntry = processRow(100, 1, 100, "fixture");
     let tokenRead = false;
     const identity = (): ProcessIdentityObservation => {
       if (tokenRead && lifetimeAfterToken === "absent")
@@ -88,18 +83,15 @@ it.each(["zombie", "absent", "live", "unavailable"] as const)(
   },
 );
 
-// A failing procfs environ read does not establish exit on its own. The
-// native observer must corroborate the absence before cleanup drops a PID.
 it.each(["ESRCH", "ENOENT"] as const)(
   "settles %s from /proc/PID/environ only after native absence confirmation",
   async (code) => {
-    const row: ProcessTableEntry = {
-      pid: 900,
-      parentPid: 1,
-      processGroupId: 900,
-      state: "S",
-      command: "short-lived-fixture",
-    };
+    const row: ProcessTableEntry = processRow(
+      900,
+      1,
+      900,
+      "short-lived-fixture",
+    );
     let identityReads = 0;
     const live: ProcessIdentityObservation = {
       state: "readable",
@@ -179,13 +171,7 @@ it.each([
 ] as const)(
   "does not clear unverifiable /proc environ failures: $code / $mode",
   async ({ code, mode, expectedReads, expectedState }) => {
-    const row: ProcessTableEntry = {
-      pid: 901,
-      parentPid: 1,
-      processGroupId: 901,
-      state: "S",
-      command: "fixture",
-    };
+    const row: ProcessTableEntry = processRow(901, 1, 901, "fixture");
     let identityReads = 0;
     const live: ProcessIdentityObservation = {
       state: "readable",
@@ -268,13 +254,12 @@ it.runIf(process.platform === "linux")(
     );
     if (child.pid === undefined) throw new Error("fixture child did not start");
     const pid = child.pid;
-    const row: ProcessTableEntry = {
+    const row: ProcessTableEntry = processRow(
       pid,
-      parentPid: process.pid,
-      processGroupId: pid,
-      state: "S",
-      command: process.execPath,
-    };
+      process.pid,
+      pid,
+      process.execPath,
+    );
     const systemHost = createSystemProcessOwnershipHost("linux", {});
     let nativeReads = 0;
     let exitArmed = false;
@@ -338,13 +323,12 @@ it.each([
 ] as const)(
   "resolves a Linux token-read exit race after final sweep retry: %s",
   async (lastIdentity) => {
-    const row: ProcessTableEntry = {
-      pid: 902,
-      parentPid: 1,
-      processGroupId: 902,
-      state: "S",
-      command: "short-lived-worker",
-    };
+    const row: ProcessTableEntry = processRow(
+      902,
+      1,
+      902,
+      "short-lived-worker",
+    );
     const live: ProcessIdentityObservation = {
       state: "readable",
       identity: "start:902",
@@ -415,7 +399,6 @@ it.each([
     };
     const result = await verifyNoTokenOwnedProcesses("run-token", host);
     expect(tokenReads).toBe(4);
-    // A live process is not repeatedly scanned without a fixed upper bound.
     expect(readsAfterLastToken).toBeLessThanOrEqual(6);
     if (lastIdentity === "delayed-absent" || lastIdentity === "delayed-reused")
       expect(readsAfterLastToken).toBe(5);
@@ -440,13 +423,7 @@ it.each([
 it.each(["absent", "live", "unavailable", "reused", "reused-zombie"] as const)(
   "corroborates group token-open races without signaling %s",
   async (outcome) => {
-    const row: ProcessTableEntry = {
-      pid: 910,
-      parentPid: 1,
-      processGroupId: 910,
-      state: "S",
-      command: "fixture",
-    };
+    const row: ProcessTableEntry = processRow(910, 1, 910, "fixture");
     let tokenRead = false;
     let postTokenReads = 0;
     let absent = false;
@@ -537,13 +514,7 @@ it.each(["absent", "live", "unavailable", "reused", "reused-zombie"] as const)(
 );
 
 it("honors cancellation during token-open exit settlement", async () => {
-  const row: ProcessTableEntry = {
-    pid: 911,
-    parentPid: 1,
-    processGroupId: 911,
-    state: "S",
-    command: "fixture",
-  };
+  const row: ProcessTableEntry = processRow(911, 1, 911, "fixture");
   const identity: ProcessIdentityObservation = {
     state: "readable",
     identity: "generation-911",
@@ -581,13 +552,7 @@ it("honors cancellation during token-open exit settlement", async () => {
 });
 
 it("does not signal a stale group after its last member exits during revalidation", async () => {
-  const row: ProcessTableEntry = {
-    pid: 912,
-    parentPid: 1,
-    processGroupId: 912,
-    state: "S",
-    command: "fixture",
-  };
+  const row: ProcessTableEntry = processRow(912, 1, 912, "fixture");
   let tokenReads = 0;
   let laterReads = 0;
   let absent = false;
@@ -644,26 +609,13 @@ it("does not signal a stale group after its last member exits during revalidatio
       host,
     ),
   ).toEqual({ cleaned: true, signaled: false });
-  // The unreadable pre-signal token is read once more before exit settles it.
   expect(tokenReads).toBe(3);
   expect(signalGroup).not.toHaveBeenCalled();
 });
 
 it("revalidates a group after its observed launcher exits and a child appears", async () => {
-  const launcher: ProcessTableEntry = {
-    pid: 920,
-    parentPid: 1,
-    processGroupId: 920,
-    state: "S",
-    command: "launcher",
-  };
-  const child: ProcessTableEntry = {
-    pid: 921,
-    parentPid: 1,
-    processGroupId: 920,
-    state: "S",
-    command: "child",
-  };
+  const launcher: ProcessTableEntry = processRow(920, 1, 920, "launcher");
+  const child: ProcessTableEntry = processRow(921, 1, 920, "child");
   let exited = false;
   let signaled = false;
   const host: ProcessOwnershipHost = {
@@ -714,20 +666,8 @@ it("revalidates a group after its observed launcher exits and a child appears", 
 });
 
 it("refreshes a group when its last member exits during revalidation and a child appears", async () => {
-  const launcher: ProcessTableEntry = {
-    pid: 940,
-    parentPid: 1,
-    processGroupId: 940,
-    state: "S",
-    command: "launcher",
-  };
-  const child: ProcessTableEntry = {
-    pid: 941,
-    parentPid: 940,
-    processGroupId: 940,
-    state: "S",
-    command: "child",
-  };
+  const launcher: ProcessTableEntry = processRow(940, 1, 940, "launcher");
+  const child: ProcessTableEntry = processRow(941, 940, 940, "child");
   let planningTokenRead = false;
   let phase: "planning" | "snapshot" | "after-snapshot" = "planning";
   let refreshFoundChild = false;
@@ -739,8 +679,6 @@ it("refreshes a group when its last member exits during revalidation and a child
         refreshFoundChild = true;
         return [child];
       }
-      // The snapshot under test is the table read after planning has already
-      // observed the launcher token. Earlier planning reads stay on the launcher.
       if (planningTokenRead && phase === "planning") phase = "snapshot";
       return [launcher];
     },
@@ -803,13 +741,7 @@ it.each([
 ] as const)(
   "uses structured token error codes instead of message text ($message)",
   async ({ code, message, expected }) => {
-    const row: ProcessTableEntry = {
-      pid: 930,
-      parentPid: 1,
-      processGroupId: 930,
-      state: "S",
-      command: "fixture",
-    };
+    const row: ProcessTableEntry = processRow(930, 1, 930, "fixture");
     let tokenRead = false;
     let observedAfterToken = false;
     const host: ProcessOwnershipHost = {

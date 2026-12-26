@@ -1,11 +1,14 @@
+import { NATIVE_INVENTORY_OPERATIONS } from "./nativeOperations.js";
 import { z } from "zod";
 import { nativeSymbolMetadataSchema } from "./nativeSymbol.js";
-import { analysisStringSchema } from "./nativeString.js";
+import {
+  analysisStringSchema,
+  nativeStringLayoutSchema,
+} from "./nativeString.js";
 import { ok } from "../result.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
 import { invalidNativeOutput } from "./nativeProviderOutput.js";
 
-/** Canonical named native observations; same-address alternatives stay separate. */
 export const addressedValueSchema = z.object({
   address: z.string(),
   value: z.string(),
@@ -21,8 +24,10 @@ export const addressedValueSchema = z.object({
   string: z
     .object({
       encoding: z.string(),
+      encoding_status: z.enum(["observed", "inferred"]).exactOptional(),
       termination: z.enum(["missing", "present_or_not_required"]),
       byte_length: z.number().int().min(0),
+      layout: nativeStringLayoutSchema.exactOptional(),
     })
     .exactOptional(),
   matched_aliases: z
@@ -34,31 +39,14 @@ export const addressedValueSchema = z.object({
     ),
 });
 
-/** Canonical row arrays shared by complete delivery and retained source validation. */
 export const nativeInventoryRowsSchemas = {
   names: z.array(addressedValueSchema),
   strings: z.array(analysisStringSchema),
 };
 
-export const NATIVE_INVENTORY_OPERATIONS = [
-  "list_procedures",
-  "search_procedures",
-  "list_strings",
-  "search_strings",
-  "list_names",
-] as const;
-
 export const nativeInventoryOperationSchema = z.enum(
   NATIVE_INVENTORY_OPERATIONS,
 );
-export type NativeInventoryOperation = z.infer<
-  typeof nativeInventoryOperationSchema
->;
-
-export const isNativeInventoryOperation = (
-  operation: string,
-): operation is NativeInventoryOperation =>
-  NATIVE_INVENTORY_OPERATIONS.some((supported) => supported === operation);
 
 export interface AddressedName {
   readonly address: string;
@@ -66,7 +54,6 @@ export interface AddressedName {
   readonly objc_class_label?: "hopper_legacy_class_object";
 }
 
-/** An analyzed bookmark retains a missing provider label as null. */
 export const analysisBookmarkSchema = z.strictObject({
   address: z.string(),
   name: z.string().nullable(),

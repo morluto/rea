@@ -13,13 +13,8 @@ import {
   modernLookupBatchSchema,
 } from "./IdaProtocolValues.js";
 
-/** The graph only emits edges whose destinations IDA recognizes as functions. */
 export const UNRECOGNIZED_CALLEE_LIMITATION =
   "This relationship read does not establish calls to targets IDA does not recognize as functions; imports and other non-function call targets remain unknown.";
-/**
- * IDA callee reads return function edges without the call sites behind them,
- * so a computed call's target set is never established as exhaustive.
- */
 export const UNCLASSIFIED_CALL_SITE_LIMITATION =
   "IDA's callee read does not identify computed or indirect call sites, so it cannot establish every target of such a call; additional callees may remain unknown.";
 export const IDA_CALLEE_DISCOVERY = {
@@ -41,19 +36,12 @@ const errorReason = (cause: unknown): string =>
 
 const X86_FAMILIES: ReadonlySet<string> = new Set(["x86", "x86_64"]);
 
-/**
- * True only when every slice the file can load is x86-family. Upstream `callees`
- * recognises x86 call instructions only, so any other or unproven processor
- * must use the processor-neutral call graph for function edges.
- */
 export const isX86OnlyTarget = (target: BinaryTarget): boolean =>
   target.kind === "executable" &&
-  // IDA can load a managed PE with the CLI loader instead of as x86 code.
   !(target.format === "pe" && target.managed) &&
   X86_FAMILIES.has(target.architecture) &&
   target.availableArchitectures.every((family) => X86_FAMILIES.has(family));
 
-/** Callees observed in a root-only call graph, with what stays unknown. */
 export interface CallGraphCallees {
   readonly callees: readonly {
     readonly address: string;
@@ -63,7 +51,6 @@ export interface CallGraphCallees {
   readonly coverage: RelationshipCoverage;
 }
 
-/** No function edges can be observed when the server lacks the graph tool. */
 export const unavailableCallGraph = (reason: string): CallGraphCallees => ({
   callees: [],
   limitations: [
@@ -78,15 +65,6 @@ export const unavailableCallGraph = (reason: string): CallGraphCallees => ({
   },
 });
 
-/**
- * Read only the outgoing call edges of one procedure from upstream `callgraph`.
- * `max_depth: 0` includes the root's edges without scanning child functions.
- * Any failure to obtain a consistent root graph is a producer fault that
- * fails the read, like a failing `callees` request: a tool error, a truncated
- * transport reply, an error row, an unreadable reply and a reply for another
- * root all fail the read. Cancellation still propagates. Truncation the upstream
- * declares inside a valid reply stays a limitation.
- */
 export const readCallGraphCallees = async (
   call: (
     tool: string,
@@ -125,13 +103,9 @@ export const readCallGraphCallees = async (
     row.truncated === true ||
     row.per_func_capped === true ||
     (row.limit_reason ?? null) !== null;
-  // Reaching the per-function cap can stop the root scan without setting a
-  // truncation flag, so a saturated root count is possible truncation.
   const saturated =
     row.max_edges_per_func !== undefined &&
     edges.length >= row.max_edges_per_func;
-  // Completeness needs both upstream markers: the graph-level truncation flag
-  // and the per-function cap. An omitted marker is unknown, never "not truncated".
   const undeclared =
     row.truncated === undefined ||
     (row.per_func_capped === undefined && row.max_edges_per_func === undefined);

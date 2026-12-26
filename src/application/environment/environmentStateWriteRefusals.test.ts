@@ -36,7 +36,6 @@ const SETTINGS_ROWS = settingsRows();
 const READ_SETTINGS = "get_orgs_settings_by_id";
 const PATCH_SETTINGS = "patch_orgs_settings_by_id";
 
-/** Every refused call is a tool error naming its problem, and leaves the state as it was. */
 const expectRefusedUnchanged = (
   served: Served,
   refused: readonly (readonly [string, ReplayArguments, string])[],
@@ -51,7 +50,6 @@ const expectRefusedUnchanged = (
   }
 };
 
-/** What data/get reports loads back through data/add byte for byte. */
 const expectReloadsUnchanged = (served: Served): void => {
   const before = served.snapshot();
   expect(served.store.replace(JSON.parse(before)).ok).toBe(true);
@@ -234,7 +232,6 @@ describe("the state size limit", () => {
 
   it("refuses a create that would take data/get past what data/add loads", () => {
     const books = servedFrom();
-    // Each answer renders the book, so each stays under the reply body limit.
     const create = { body: { name: "a".repeat(100_000) } };
     let refused: ReturnType<Served["call"]> | undefined;
     for (let made = 0; made < 200 && refused === undefined; made += 1) {
@@ -249,12 +246,16 @@ describe("the state size limit", () => {
       resource: "capacity",
       reportedLimits: { max_state_bytes: STATE_INTAKE_LIMIT_BYTES },
     });
+    expect(refused?.ok === false && refused.error).toMatchObject({
+      recovery: { measuredExhaustion: true },
+    });
     expect(books.refusal("post_books", create)).toMatchObject({
       code: "resource_constraint",
+      retry_class: "change_first",
+      remediation: { action: expect.stringContaining("Delete entities") },
     });
     expect(books.snapshot()).toBe(before);
     expectReloadsUnchanged(books);
-    // A smaller state has room again.
     books.answer("delete_books_by_id", { id: "3" });
     expect(books.answer("post_books", create).status).toBe(201);
   });
@@ -299,7 +300,6 @@ it.each(["clock", "held-clock", "nested-clock"] as const)(
     expect(JSON.stringify(store.snapshot())).toBe(before);
     expect(store.pendingWrite()).toEqual(pending);
     expect(store.state.writes.get(plan.tool)).toBe(plan);
-    // Independent writes keep working; the guard does not erase imported metadata.
     expect(respond(deletion, { id: "1" }).ok).toBe(true);
     expect(JSON.stringify(store.snapshot())).not.toBe(before);
   },

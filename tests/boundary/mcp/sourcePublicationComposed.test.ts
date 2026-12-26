@@ -40,8 +40,6 @@ it("preserves the source when an inline result with unknown retention exceeds de
     completed_observation: { kind: "inline-evidence", retention: "unknown" },
   });
 
-  // Measure the delivered envelope, including escaped error text and metadata.
-  // Contract example growth must not make the source itself exceed this budget.
   const { completed_observation: _completed, ...sourceDetails } =
     completeError.details!;
   const sourceResponse = {

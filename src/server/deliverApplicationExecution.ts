@@ -9,13 +9,13 @@ import type {
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import type { Evidence } from "../domain/evidence.js";
 import { ok } from "../domain/result.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 
-/** The session records an application workflow's delivery reads and writes. */
 export interface ApplicationExecutionRecords {
   readonly evidenceById?: EvidenceLookup | undefined;
   readonly recordEvidence?: EvidenceWriter["recordEvidence"] | undefined;
@@ -24,22 +24,36 @@ export interface ApplicationExecutionRecords {
     | undefined;
 }
 
-/**
- * Stage an optional caller-selected view against the completed parent, then
- * commit its sources and the parent (with its residual unknown) and deliver.
- * A request cancelled before commit leaves the session unchanged; a delivered
- * view that does not fit names the retained parent and a smaller page
- * instead of its own record.
- */
 export const deliverApplicationExecution = async (
   delivery: ToolResultDelivery,
   records: ApplicationExecutionRecords,
   contract: ToolContract,
-  execution: InvestigationWorkflowExecution,
+  execution:
+    | InvestigationWorkflowExecution
+    | { readonly retainedEvidence: Evidence },
   view: AnalysisViewRequest | undefined,
   signal: AbortSignal,
 ): Promise<CallToolResult> => {
-  const parent = execution.evidence;
+  const retained = "retainedEvidence" in execution;
+  const parent = retained ? execution.retainedEvidence : execution.evidence;
+  const cancelled = () =>
+    delivery.toErrorToolResult(
+      cancelledBy(
+        contract.name,
+        signal,
+        retained
+          ? {
+              partialObservation: {
+                kind: "retained-evidence",
+                evidence_id: parent.evidence_id,
+              },
+            }
+          : {},
+      ),
+      contract.returnsTargetContent,
+    );
+  if (view !== undefined && !isAborted(signal)) await setImmediate();
+  if (isAborted(signal)) return cancelled();
   const selected =
     view === undefined
       ? ok(parent)
@@ -56,24 +70,23 @@ export const deliverApplicationExecution = async (
           delivery.agentBudgetSeed,
         );
   await setImmediate();
-  if (signal.aborted)
-    return delivery.toErrorToolResult(
-      cancelledBy(contract.name, signal),
-      contract.returnsTargetContent,
-    );
+  if (isAborted(signal)) return cancelled();
   if (!selected.ok) return delivery.toCallToolResult(selected, contract);
-  const sources = recordEvidenceSources(
-    records.recordEvidence,
-    execution.sources,
-    { evidence: selected.value },
-  );
-  if (!sources.ok) return delivery.toCallToolResult(sources, contract);
-  const saved =
-    execution.unknown === undefined
+  if (!retained) {
+    const sources = recordEvidenceSources(
+      records.recordEvidence,
+      execution.sources,
+      { evidence: selected.value },
+    );
+    if (!sources.ok) return delivery.toCallToolResult(sources, contract);
+  }
+  const saved = retained
+    ? undefined
+    : execution.unknown === undefined
       ? records.recordEvidence?.(parent)
       : records.recordEvidenceWithUnknown?.(parent, execution.unknown);
   if (view === undefined)
-    return delivery.toEvidenceToolResult(
+    return delivery.toSummarizableEvidenceToolResult(
       parent,
       contract,
       saved,
@@ -84,7 +97,11 @@ export const deliverApplicationExecution = async (
     return delivery.toCallToolResult(saved, contract);
   return delivery.toSelectedViewToolResult(
     selected.value,
-    { parent, request: ownedJsonValueSchema.parse(view) },
+    {
+      parent,
+      parentRetained: retained || saved?.ok === true,
+      request: ownedJsonValueSchema.parse(view),
+    },
     contract,
     records.recordEvidence?.(selected.value),
   );

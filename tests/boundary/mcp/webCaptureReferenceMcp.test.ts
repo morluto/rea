@@ -1,11 +1,11 @@
 import { expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
-/** A page whose console emits 400 events, so its capture exceeds the budget. */
 const connect = async (
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ) => {
@@ -18,7 +18,6 @@ const connect = async (
       browserObservation: new CdpBrowserProvider(),
       environment,
     },
-    // Omitted detail delivers the retained summary these cases reference.
     testDelivery: "budgeted",
   });
   const { call, reply } = await listedEvidenceCaller(client);
@@ -108,7 +107,6 @@ it("refuses a reference to other Evidence or to nothing retained", async () => {
 });
 
 it("names retained references when inline captures exceed the input allowance", async () => {
-  // The shipped allowance, which the shared test environment raises.
   const { call, reply, page } = await connect({
     ...process.env,
     REA_MCP_MAX_INPUT_ELEMENTS: "1024",
@@ -121,10 +119,12 @@ it("names retained references when inline captures exceed the input allowance", 
     before: { inspection: capture.normalized_result },
     after: { inspection: capture.normalized_result },
   });
-  expect(refused.isError).toBe(true);
-  expect(JSON.stringify(refused.content)).toContain(
-    "If the source Evidence is retained, use",
-  );
+  const { error } = parseMcpToolError(refused);
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { max_input_elements: 1024 } },
+    remediation: { action: expect.stringContaining("retained-evidence") },
+  });
   const referenced = await call("compare_web_captures", {
     before: { inspection: retained(capture.evidence_id) },
     after: { inspection: retained(capture.evidence_id) },

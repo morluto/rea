@@ -1,15 +1,20 @@
+import { buildAndroidSparseImage } from "../../../../src/domain/firmware/androidSparseImage.fixture.js";
 import { zipArchive } from "../../../../src/domain/desktop/zipArchive.fixture.js";
 import { buildIso9660Image } from "../../../../src/domain/iso9660/iso9660.fixture.js";
 import { INTEL_HEX_I32_GAP } from "../../../../src/domain/firmware/hexRecords.fixture.js";
+import { androidVbmetaHeader } from "../../../../src/domain/firmware/androidVbmeta.fixture.js";
 import {
   RP2040_FAMILY,
   uf2Block,
   uf2File,
   uf2Image,
 } from "../../../../src/domain/firmware/uf2.fixture.js";
+import { buildUnityFs } from "../../../fixtures/unityfs.js";
+import { buildGodotPck } from "../../../fixtures/godotPck.js";
+import { buildBootImage } from "../../../fixtures/androidBootImage.js";
+import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** A ZIP whose central directory places its only member past the end of the file. */
 const zipMemberPastEof = (): Buffer => {
   const bytes = zipArchive([
     { name: "member.bin", data: "valid member bytes" },
@@ -20,7 +25,6 @@ const zipMemberPastEof = (): Buffer => {
   return bytes;
 };
 
-/** Two UF2 blocks that write different bytes to the same RP2040 address. */
 const conflictingUf2 = (): Buffer =>
   Buffer.from(
     uf2File([
@@ -62,6 +66,36 @@ const iso9660ExtentCutOff = (): Buffer => {
 
 const containerCases: readonly TargetFailureCase[] = [
   {
+    name: "android-ota-payload-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      Buffer.concat([
+        Buffer.from("CrAU", "latin1"),
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 2]),
+      ]),
+    facts: {
+      format: "android-ota-payload",
+      offset: 0,
+      field: "header",
+      available_bytes: 12,
+      required_bytes: 24,
+    },
+    identity: false,
+  },
+  {
+    name: "android-sparse-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildAndroidSparseImage({ blockSize: 4 }).subarray(0, 20),
+    facts: {
+      format: "android-sparse-image",
+      offset: 0,
+      field: "sparse_header",
+      available_bytes: 20,
+      required_bytes: 28,
+    },
+    identity: false,
+  },
+  {
     name: "iso9660-directory-cycle",
     kind: "malformed",
     bytes: iso9660DirectoryCycle,
@@ -98,6 +132,86 @@ const containerCases: readonly TargetFailureCase[] = [
     identity: false,
   },
   {
+    name: "unityfs-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildUnityFs([{ path: "data", data: "x" }]).subarray(0, 20),
+    facts: {
+      format: "unityfs",
+      offset: 0,
+      field: "header",
+      available_bytes: 20,
+      required_bytes: 41,
+    },
+    identity: false,
+  },
+  {
+    name: "godot-pck-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      buildGodotPck(4, [{ path: "res://data.txt", data: "x" }]).subarray(0, 88),
+    facts: {
+      format: "godot-pck",
+      offset: 0,
+      field: "header",
+      available_bytes: 88,
+      required_bytes: 104,
+    },
+    identity: false,
+  },
+  {
+    name: "android-vbmeta-header-cut-short",
+    kind: "truncated",
+    bytes: () => androidVbmetaHeader().subarray(0, 4),
+    facts: {
+      format: "android-vbmeta",
+      offset: 0,
+      field: "header",
+      available_bytes: 4,
+      required_bytes: 256,
+    },
+    identity: false,
+  },
+  {
+    name: "systemd-journal-header-cut-short",
+    kind: "truncated",
+    bytes: () =>
+      Buffer.concat([Buffer.from("LPKSHHRH", "latin1"), Buffer.alloc(32)]),
+    facts: {
+      format: "systemd-journal",
+      offset: 0,
+      field: "header",
+      available_bytes: 40,
+      required_bytes: 208,
+    },
+    identity: false,
+  },
+  {
+    name: "android-boot-image-header-cut-short",
+    kind: "truncated",
+    bytes: () => buildBootImage({ version: 0 }).subarray(0, 100),
+    facts: {
+      format: "android-boot-image",
+      offset: 0,
+      field: "header",
+      available_bytes: 100,
+      required_bytes: 1632,
+    },
+    identity: false,
+  },
+  {
+    name: "image4-container-cut-short",
+    kind: "truncated",
+    bytes: () => im4p().subarray(0, 12),
+    facts: {
+      format: "apple-img4",
+      offset: 0,
+      field: "value",
+      available_bytes: 12,
+      required_bytes: im4p().length,
+    },
+    identity: false,
+  },
+  {
     name: "uf2-conflicting-rewrite",
     kind: "malformed",
     bytes: conflictingUf2,
@@ -110,11 +224,6 @@ const containerCases: readonly TargetFailureCase[] = [
   },
 ];
 
-/**
- * Container readers that inventory the selected file. Each refusal is the
- * selected target's failure, whichever member the reader was reading.
- * `inspect_artifact` reads the session's open target through MCP.
- */
 export default targetFailureReaders([
   { operation: "inspect_artifact", session: true, cases: containerCases },
 ]);

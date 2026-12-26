@@ -15,10 +15,6 @@ import {
 } from "../../fixtures/fakeCdpBrowser.js";
 import { frameNavigated, trackBrowser } from "./cdpBrowserProvider.support.js";
 
-/**
- * One table per consumer of the selected document's identity. Each row names
- * the identity transition and the result the consumer reports for it.
- */
 interface Document {
   readonly id?: string;
   readonly loaderId?: string | undefined;
@@ -38,7 +34,6 @@ const frameTree = (origin: string, document: Document) => ({
   },
 });
 
-/** Answer frame-tree read N with `documents[N - 1]`, repeating the last one. */
 const frameTreeSequence =
   (documents: readonly Document[]): NonNullable<FakeOptions["commandResult"]> =>
   ({ method }, origin, frameReads) =>
@@ -57,10 +52,6 @@ const start = async (options: FakeOptions) => {
 
 const known: Document = { loaderId: "loader-main" };
 
-/**
- * A refusal reason, or a completed result whose document was proven
- * (`verified`) or left unproven with limited coverage (`limited`).
- */
 type Outcome = "verified" | "limited" | BrowserObservationFailureReason;
 
 const expectOutcome = (
@@ -146,7 +137,6 @@ describe("page capture", () => {
     },
   );
 
-  // Reads: 1 selects the document, 2 opens final capture, 3+ complete it.
   it.each([
     {
       name: "a pre-capture loader change to another origin",
@@ -360,11 +350,6 @@ describe("screenshot capture", () => {
   });
 });
 
-/**
- * Root navigation events reach every consumer through the target session's
- * document owner, so the same event means the same thing to each of them.
- * The `emits` command carries the event while the operation is running.
- */
 type RootEvent = (
   command: Parameters<NonNullable<FakeOptions["commandEvents"]>>[0],
   origin: string,
@@ -417,9 +402,6 @@ const runWithRootEvent = async (
 };
 
 describe("root navigation events through the target session's document owner", () => {
-  // Before the owner, page capture ignored same-document events and reported
-  // a replacement root with a malformed loader as protocol_error; screenshot
-  // reported a malformed loader on its own frame as target_changed.
   const transitions = [
     ["a malformed loader on the selected frame", "protocol_error"],
     ["a malformed loader on a replacement root frame", "target_changed"],
@@ -514,9 +496,6 @@ describe("root navigation events through the target session's document owner", (
 });
 
 describe("observation window replay", () => {
-  // The observation window replays events buffered before its clock sample;
-  // each is scoped by the root frame it arrived under, not by a root
-  // replacement received after it.
   it("observation scopes buffered rows by the root frame each arrived under", async () => {
     const withinDocument = (
       command: Parameters<NonNullable<FakeOptions["commandEvents"]>>[0],

@@ -3,7 +3,6 @@ import {
   normalizeArtifactPath,
 } from "../../resources/index.js";
 
-/** A resource name as a logical path, or null when it is not a safe path. */
 export const logicalResourcePath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(name);

@@ -18,7 +18,6 @@ const traceSchema = z.object({
 });
 const addresses = ["0x1", "0x2", "0x3"];
 
-/** Enumerate simple paths independently of the production breadth-first traversal. */
 const pathsFrom = (
   graph: ReadonlyMap<string, readonly string[]>,
   path: string[],
@@ -60,7 +59,6 @@ it("matches a simple-path oracle for every three-node directed graph in both dir
           async (_, args) => {
             const address = String(args.procedure);
             expanded.push(address);
-            // Deliberately duplicated and reversed producer order.
             const related = [...(graph.get(address) ?? [])].reverse();
             return ok(
               createAnalysisExecution(

@@ -19,7 +19,6 @@ const assertSelectedLauncher = async (value: unknown) => {
   );
 };
 
-// JSON.parse, JSONC parse, and native Claude Code read the last duplicate.
 const shadowParent = '"mcpServers": {"shadow": {"command": "/usr/bin/false"}},';
 const shadowLeaf = '"rea": {"command": "/usr/bin/false"},';
 const owned =

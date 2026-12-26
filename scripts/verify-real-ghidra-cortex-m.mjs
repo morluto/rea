@@ -1,5 +1,3 @@
-// Real-Ghidra lane for ARM M-profile raw images (architecture_variant,
-// base_address, vector_table_address). Adapted from #4927 by Jean Granié.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -40,6 +38,7 @@ import {
   completeEvidenceClient,
   completeEvidenceCliArguments,
 } from "./lib/complete-evidence.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
@@ -56,13 +55,11 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
 const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 assert.equal(installation.status, "available", JSON.stringify(installation));
 const run = createVerifierRun();
-// Every LLVM and CLI command runs as an owned process tree with a deadline.
 const commands = await createVerifierCommands();
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-cortex-m-proof-",
 });
 const workspace = workspaceFixture.path;
-// LLVM is the independent decoding oracle for every fixture.
 const llvm = {
   clang: process.env.REA_CLANG ?? "clang",
   objdump: process.env.REA_LLVM_OBJDUMP ?? "llvm-objdump",
@@ -73,8 +70,6 @@ const oracle = new Map();
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
-// Only named settings reach REA, so an exported REA_GHIDRA_LANGUAGE_ID or other
-// session setting cannot change what this lane verifies.
 const env = {
   PATH: process.env.PATH ?? "/usr/bin:/bin",
   TMPDIR: runtime,
@@ -127,7 +122,6 @@ try {
         stackPointer: 0x20001000,
       }),
     );
-  // A boot2-style header precedes the vector table, as in RP2040 images.
   cases.push(
     await verifyCase({
       name: "armv6-m-prefixed",
@@ -139,8 +133,6 @@ try {
       stackPointer: 0x20001000,
     }),
   );
-  // Thumb-2 code under both v7 profiles; base 0 puts the image where
-  // ARMCortex.pspec would label the vector table.
   for (const [variant, base] of [
     ["armv7-m", 0],
     ["armv7e-m", 0x08000000],
@@ -175,11 +167,6 @@ try {
       stackPointer: 0x20002000,
     }),
   );
-  // A Cortex-M55 loop: WLS/LE around MVE, which only ARMv8.1-M has. Base 0
-  // also puts the v8-m decoder where ARMCortex.pspec would label the table.
-  // Ghidra 12.2, like 12.1.4, decodes WLS and LE, but places their targets wrongly and
-  // gives LE no fall-through, so the pop after the loop is not disassembled.
-  // The results carry that limitation; the case records both branches' flow.
   cases.push(
     await verifyCase({
       name: "armv8.1-m.main-m55",
@@ -216,14 +203,10 @@ try {
 } finally {
   await client.close();
   await transport.close();
-  // Remove the workspace only after every owned command tree has stopped; a
-  // failed close keeps it for inspection.
   await workspaceFixture.closeEarly([() => commands.close()]);
 }
 const verifierRun = await completeVerifierRun(run);
 assertVerifierCleanupComplete(verifierRun.process_lineage);
-// Every owned process has stopped, so the workspace can go; a failure above
-// leaves it in place for diagnosis.
 await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify({
@@ -285,7 +268,6 @@ async function verifyCase(fixture) {
       basis: "vector-table",
     },
   ]);
-  // Without processor-defined labels, Reset is the only entry Ghidra reports.
   assert.equal(
     image.analysis_profile.parameters.processor_labels,
     "not-applied",
@@ -340,10 +322,6 @@ async function verifyCase(fixture) {
   };
 }
 
-/**
- * One spelling for both decoders, which write an encoding width (ldr.w) and an
- * IT-block condition (Ghidra mov.eq, LLVM moveq) differently.
- */
 function canonicalMnemonic(name) {
   return name
     ?.toLowerCase()
@@ -351,11 +329,6 @@ function canonicalMnemonic(name) {
     .replace(/\.(eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)$/u, "$1");
 }
 
-/**
- * Whether Ghidra and LLVM name the same instruction. A data type that gives
- * only the element size (Ghidra vldrw.32) matches one that adds signedness
- * (LLVM vldrw.u32); opposite signedness does not.
- */
 function sameMnemonic(ghidra, llvm) {
   const left = canonicalMnemonic(ghidra) ?? "";
   const right = canonicalMnemonic(llvm) ?? "";
@@ -372,14 +345,10 @@ function sameMnemonic(ghidra, llvm) {
   );
 }
 
-/** Ghidra's decoding at every oracle offset, in Thumb state, and its functions. */
 async function verifyDecoding(fixture, address, digest) {
   const prefix = fixture.prefix ?? 0;
   const entry = address(0x40);
-  // Offsets the case expects Ghidra's analysis not to reach: in memory, with
-  // no listed instruction or data, which Ghidra reports as not-in-listing.
   const unreached = new Set(fixture.notDisassembled ?? []);
-  // Collect every disagreement so one run reports them all.
   const disagreements = [];
   for (const [offset, mnemonic] of oracle.get(fixture.source)) {
     const decoded = (
@@ -454,9 +423,10 @@ async function verifyDecoding(fixture, address, digest) {
     );
     assert.equal(byOffset.normalized_result, helper.normalized_result);
   }
-  // Ghidra's flow for the low-overhead-loop branches, recorded as evidence for
-  // the limitation that armv8.1-m.main results carry.
   const loopBranches = [];
+  const delivered = linkedSessionLimitationReader((name, args) =>
+    client.callTool({ name, arguments: args }, { timeout: 240000 }),
+  );
   for (const offset of fixture.loopBranches ?? []) {
     const evidence = await call(
       "inspect_native_instruction",
@@ -464,7 +434,9 @@ async function verifyDecoding(fixture, address, digest) {
       digest,
     );
     assert.ok(
-      evidence.limitations.some((text) => text.includes("low-overhead-loop")),
+      (await delivered(evidence)).some((text) =>
+        text.includes("low-overhead-loop"),
+      ),
       `${fixture.name}: results omit the low-overhead-loop limitation`,
     );
     const { raw_disassembly: disassembly, flow } = evidence.normalized_result;
@@ -478,13 +450,11 @@ async function verifyDecoding(fixture, address, digest) {
   return { loopBranches };
 }
 
-/** Refuse an odd entry with its code address, keep the session, and match the CLI. */
 async function verifyOddEntryAndCli(fixture, selection, image, path) {
   const prefix = fixture.prefix ?? 0;
   const address = (offset) => hex(fixture.base + prefix + offset);
   const entry = address(0x40);
   const before = (await call("binary_session")).analysis_run.run_id;
-  // vector_table_address applies only without entry_point.
   const { vector_table_address: _table, ...explicit } = selection;
   const odd = requireMcpToolError(
     await client.callTool({
@@ -547,7 +517,6 @@ async function verifyIdentityAndSnapshots() {
     architecture_variant: "armv7-m",
     base_address: "0x08000000",
   };
-  // A load without a variant keeps the raw-binary image and generic ARM.
   const legacy = {
     path,
     format: "raw-binary",
@@ -563,7 +532,6 @@ async function verifyIdentityAndSnapshots() {
     "ARM:LE:32:v7",
   );
   await call("close_binary");
-  // A separate base is refused without a variant.
   const baseOnly = await client.callTool({
     name: "open_binary",
     arguments: { ...legacy, base_address: "0x08000000" },
@@ -581,15 +549,18 @@ async function verifyIdentityAndSnapshots() {
     JSON.parse(await readFile(snapshotPath, "utf8")),
   );
   assert.equal(snapshot.target.identity.selection?.raw_load?.version, 1);
-  // A base spelling is not identity; the snapshot replays.
   await call("open_binary", {
     ...mProfile,
     base_address: "0x8000000",
     snapshot_path: snapshotPath,
   });
-  assert.deepEqual(await call("list_procedures", {}, digest), procedures);
+  const replayed = await call("list_procedures", {}, digest);
+  assert.deepEqual(replayed.normalized_result, procedures.normalized_result);
+  assert.ok(
+    replayed.evidence_links.includes(procedures.evidence_id),
+    JSON.stringify(replayed.evidence_links),
+  );
   await call("close_binary");
-  // Another variant is another load; the snapshot is refused.
   const refused = await client.callTool({
     name: "open_binary",
     arguments: {

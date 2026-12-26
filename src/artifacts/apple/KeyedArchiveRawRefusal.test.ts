@@ -13,10 +13,6 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 
-/**
- * The reader still opens real descriptors; only the host result for the
- * selected entry is replaced, so the raw-error classification runs for real.
- */
 const { mockOpen } = vi.hoisted(() => ({ mockOpen: vi.fn() }));
 
 vi.mock("node:fs/promises", async (importOriginal) => ({
@@ -24,7 +20,6 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   open: mockOpen,
 }));
 
-/** Reject the selected entry's open with the host error under test. */
 const hostOpenRefusal = async (systemCode: string) => {
   const actual =
     await vi.importActual<typeof import("node:fs/promises")>(

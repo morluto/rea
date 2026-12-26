@@ -9,6 +9,10 @@ import {
   compactToolAvailability,
 } from "./CapabilityInventory.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
+import { CUTTER_TOOL_CONTRACTS } from "../contracts/cutterToolContracts.js";
+import { GDB_TOOL_CONTRACTS } from "../contracts/gdbToolContracts.js";
+import { RIZIN_DEBUG_TOOL_CONTRACTS } from "../contracts/rizinDebugToolContracts.js";
+import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../contracts/reverseEngineeringToolContracts.js";
 import { cleanupRetryRemediation } from "../domain/analysisErrorRecovery.js";
 import {
   expandToolAvailability,
@@ -16,6 +20,31 @@ import {
   toolAvailabilitySummaryInventory,
   type ToolAvailability,
 } from "../contracts/toolOutputSchemaPrimitives.js";
+
+it("keeps JVM diagnostics discoverable and reports launcher availability without a target", () => {
+  const status = { open: false, capabilities: [] };
+  const missing = buildCapabilityInventory(status, {
+    processCaptureEnabled: false,
+  });
+  expect(
+    missing.find(({ name }) => name === "inspect_jvm_decompiler"),
+  ).toMatchObject({ available: true });
+  expect(
+    missing.find(({ name }) => name === "decompile_jvm_artifact"),
+  ).toMatchObject({ available: false, reason: "provider_missing" });
+  const installed = buildCapabilityInventory(status, {
+    processCaptureEnabled: false,
+    jvmAnalysisAvailability: {
+      status: "available",
+      code: null,
+      reason: null,
+      diagnostics: {},
+    },
+  });
+  expect(
+    installed.find(({ name }) => name === "decompile_jvm_artifact"),
+  ).toMatchObject({ available: true });
+});
 
 it("reports module syntax and native resolution availability separately", () => {
   const input = { open: false, capabilities: [] };
@@ -160,6 +189,7 @@ it("reports the active resource session's dispatch policy without limiting indep
   const entries = buildCapabilityInventory(resourceStatus, enabledPolicy);
   for (const name of [
     "extract_artifact",
+    "inspect_jvm_members",
     "trace_dylib_resolution",
     "get_navigation_context",
   ])
@@ -175,7 +205,6 @@ it("reports the active resource session's dispatch policy without limiting indep
     "inspect_keyed_archive",
     "inspect_pe_imports",
     "inspect_desktop_application",
-    // A selected path needs no open target.
     "inspect_artifact",
     "close_binary",
   ])
@@ -1038,19 +1067,11 @@ it.each(["darwin", "linux", "win32"])(
 
 it("keeps independent native sessions discoverable without an unrelated binary target", () => {
   const entries = buildCapabilityInventory(status(), enabledPolicy);
-  for (const name of [
-    "list_cutter_sessions",
-    "cutter_command",
-    "start_gdb_session",
-    "gdb_console",
-    "gdb_session_status",
-    "close_gdb_session",
-    "start_rizin_debug_session",
-    "rizin_debug_command",
-    "rizin_debug_session_status",
-    "close_rizin_debug_session",
-    "inspect_with_objdump",
-    "execute_rizin_command",
+  for (const { name } of [
+    ...CUTTER_TOOL_CONTRACTS,
+    ...GDB_TOOL_CONTRACTS,
+    ...RIZIN_DEBUG_TOOL_CONTRACTS,
+    ...REVERSE_ENGINEERING_TOOL_CONTRACTS,
   ]) {
     expect(
       entries.find((entry) => entry.name === name),
@@ -1201,7 +1222,6 @@ describe("declared contract availability", () => {
     );
     expect(activeTarget.length).toBeGreaterThan(0);
     const tools = inventory({ processCaptureEnabled: false });
-    // A union input declares `path` inside its alternatives, not at the root.
     const requiredFields = (
       schema: Readonly<Record<string, unknown>>,
     ): readonly unknown[] => [
@@ -1222,7 +1242,6 @@ describe("declared contract availability", () => {
         z.toJSONSchema(contract.inputSchema, { io: "input" }),
       );
     };
-    // Controls: these file-taking tools require `path` only in alternatives.
     expect(requiredOf("inspect_python_pyc")).toContain("path");
     expect(requiredOf("inspect_erlang_beam")).toContain("path");
     for (const contract of activeTarget) {

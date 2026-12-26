@@ -3,7 +3,6 @@ import { mcpTextValue } from "./mcp-verifier-results.mjs";
 
 const fixtureSymbolPrefix = process.platform === "darwin" ? "_" : "";
 
-/** Exercise literal/regex search, Unicode identities and cache invalidation in Hopper. */
 export async function verifyHopperSearch(call, invalid, procedure) {
   const address = procedure.address;
   const original = await call("address_name", { address });
@@ -215,7 +214,6 @@ async function verifySearchModes(call, address) {
   };
 }
 
-/** Bind native fragments to exact source bytes without assuming loader recognition. */
 export async function verifyHopperStringFragments(
   call,
   strings,
@@ -280,14 +278,11 @@ export async function verifyHopperStringFragments(
   };
 }
 
-/** Compare native string identities and values with the source fixture's bytes. */
 export async function verifyHopperStringObjects(
   call,
   expectations,
   inventory = null,
 ) {
-  // Reuse only the caller's inventory for this unchanged document, never live
-  // state from an earlier session. Address-filter and search checks remain real.
   const strings = inventory ?? (await call("list_strings"));
   const recognition = [];
   for (const {
@@ -384,7 +379,6 @@ export async function verifyHopperStringObjects(
   };
 }
 
-/** A failed or cancelled pathological regex must leave the real Hopper API usable. */
 export async function verifyHopperRegexIsolation(
   client,
   options,
@@ -427,8 +421,6 @@ export async function verifyHopperRegexIsolation(
       { ...options, signal: controller.signal },
     );
     const cancelled = pending.catch((cause) => cause);
-    // The same small inventory has already completed once; leave the pathological
-    // matching worker running before cancelling the second caller.
     await new Promise((resolve) => setTimeout(resolve, 750));
     controller.abort();
     await cancelled;

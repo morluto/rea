@@ -36,7 +36,6 @@ const draftSchema = z.looseObject({
   ),
 });
 
-/** The draft's notes for a capture, between seed and end. */
 const notesOf = async (
   recorded: DesktopApplicationCapture,
   extraContent: readonly (string | Buffer)[] = [],
@@ -55,7 +54,6 @@ const notesOf = async (
   return draftSchema.parse(result.normalized_result);
 };
 
-/** The seed-and-end capture with the `end` checkpoint replaced. */
 const withEnd = (
   base: DesktopApplicationCapture,
   end: {
@@ -75,7 +73,6 @@ const withEnd = (
 });
 
 const database = `${HOME}/.config/dconf/user`;
-// dconf databases by the keys they hold; the reader dumps each as dconf does.
 const dumps: Readonly<Record<string, string>> = {
   "GVariant wrap=false": "[org/example/notes]\nwrap=false\n",
   "GVariant wrap=true": "[org/example/notes]\nwrap=true\n",
@@ -200,7 +197,6 @@ describe("draftDesktopApplicationTask notes", () => {
     );
 
     expect(draft.files).toEqual([]);
-    // The window title named the note, so the capture recognized a document.
     expect(draft.notes.map(({ code }) => code)).toEqual(["no_change"]);
   });
 
@@ -330,14 +326,12 @@ describe("draftDesktopApplicationTask notes for unowned files", () => {
         role: "unrelated",
       })),
     ]);
-    // Music/e.txt and the shared font cache are counted, not listed.
     expect(unowned?.more).toBe(2);
   });
 });
 
 describe("draftDesktopApplicationTask notes for retained dconf state", () => {
   it("says a change the app saved only in dconf is one no check reads, rather than that nothing changed", async () => {
-    /** The seed-and-end capture whose only change from seed to end is the dconf database's, to `after`. */
     const savedInDconf = (after: string): DesktopApplicationCapture => {
       const ended = withEnd(seedEndCapture(), {
         changes: [change(database, { before: "GVariant wrap=false", after })],
@@ -373,7 +367,6 @@ describe("draftDesktopApplicationTask notes for retained dconf state", () => {
       Object.keys(dumps),
       dconfReaders,
     );
-    // The reader fails on this database, as it does when dconf-cli is missing.
     const unread = await notesOf(
       savedInDconf("GVariant unknown"),
       [...Object.keys(dumps), "GVariant unknown"],
@@ -387,11 +380,9 @@ describe("draftDesktopApplicationTask notes for retained dconf state", () => {
     expect(saved.notes[0]?.files).toEqual([
       { file: ".config/dconf/user", role: "application_state" },
     ]);
-    // Desktop-only changes do not establish that no file changed.
     expect(desktop.notes.map(({ code }) => code)).toEqual([
       "uncheckable_changes",
     ]);
-    // A database REA could not read changed: whose keys is unknown, and the read error is kept.
     expect(unread.notes).toMatchObject([
       {
         code: "unreadable_changes",
@@ -404,7 +395,6 @@ describe("draftDesktopApplicationTask notes for retained dconf state", () => {
 
 describe("draftDesktopApplicationTask notes on a dconf database the capture kept no copy of", () => {
   it("keeps a dconf database unknown when the capture kept no copy of its starting bytes", async () => {
-    /** As the recorder writes it: the first walk keeps no copy of the database, so its change has no starting digest. */
     const unkept = (after: string): DesktopApplicationCapture => {
       const written = change(database, {
         before: "GVariant wrap=false",

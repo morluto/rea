@@ -68,8 +68,6 @@ const registrationSchema = launcherSchema.extend({
   tool_timeout_sec: tomlTimeoutSchema.optional(),
   startupTimeoutMs: z.number().positive().optional(),
   toolTimeoutMs: z.number().positive().optional(),
-  // Native transport tags belong to the selected profile's admission owner.
-  // Other clients may retain arbitrary metadata under these same names.
   type: z.unknown().optional(),
   transport: z.unknown().optional(),
   serverName: z.string().optional(),
@@ -82,18 +80,14 @@ const registrationActivationSchema = registrationSchema
   .pick({ disabled: true, enabled: true })
   .passthrough();
 
-// Codex, Kimi Code and Pi use enabled. Devin uses disabled. Grok reads its
-// disable list. OpenCode's effective document already uses the selected dialect.
 const ignoresDisabledKey = new Set(["codex", "kimi", "pi"]);
 const ignoresEnabledKey = new Set(["devin"]);
 
-/** Interpret activation on the effective, validated registration. */
 export const clientRegistrationActivation = (
   registration: z.output<typeof registrationActivationSchema>,
   client: SetupClient,
   parsed: ClientConfigurationDocument,
 ): "enabled" | "disabled" => {
-  // Shared storage also serves ZCode. Its flag binds every reader of the row.
   const sharedDisabled =
     (parsed.dialect === "zcode" ||
       parsed.dialect === "zcode_fallback" ||
@@ -160,7 +154,6 @@ const registrationError = (error: z.ZodError): ConfigurationError =>
     })),
   });
 
-/** Read activation from an effective row regardless of its transport. */
 export const parseClientRegistrationActivation = (
   value: unknown,
   client: SetupClient,
@@ -172,7 +165,6 @@ export const parseClientRegistrationActivation = (
     : err(registrationError(parsed.error));
 };
 
-/** Launcher identity remains usable when unrelated readiness settings are invalid. */
 export const parseClientRegistrationLauncher = (
   value: unknown,
   target: ClientRegistrationTarget,
@@ -204,33 +196,40 @@ export const parseClientRegistrationLauncher = (
     : err(registrationError(parsed.error));
 };
 
-/** Launcher ownership is independent of readiness and caller-owned policy. */
 export const clientRegistrationOwnership = (
   value: unknown,
   client: SetupClient,
-  /** The REA entry point that owns registrations; update names the new one. */
-  currentCommandPath: string | undefined = CURRENT_ENTRYPOINT_PATH,
+  currentCommandPath?: string,
+  context?: {
+    readonly document: ClientConfigurationDocument;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  },
 ): ClientRegistrationCommandIdentity => {
   const parsed = parseClientRegistrationLauncher(value, {
-    dialect: client.format ?? "json",
+    dialect: context?.document.dialect ?? client.format ?? "json",
     profile: client.registrationProfile,
   });
   if (!parsed.ok) return "unknown";
   return classifyClientRegistrationCommand(
     [parsed.value.command, ...parsed.value.args],
-    currentCommandPath,
-    clientRegistrationCommandLookup(value, client),
+    currentCommandPath === undefined && context === undefined
+      ? CURRENT_ENTRYPOINT_PATH
+      : currentCommandPath,
+    clientRegistrationCommandLookup(
+      value,
+      client,
+      context?.environment,
+      context?.document.environmentKey,
+    ),
   );
 };
 
-/** Explain the same ownership admission decision in setup and doctor. */
 export const clientRegistrationOwnershipRemediation = (
   ownership: Exclude<ClientRegistrationCommandIdentity, "owned">,
   paths: readonly string[],
 ): string =>
   `The existing "${PRODUCT_IDENTITY.mcpServerKey}" registration read from ${paths.join(", ")} has ${ownership} ownership and was not changed. Review its launcher and manually rename or remove that registration before rerunning setup. A different launcher path proves REA ownership only when it resolves to the CLI script of an installed ${PRODUCT_IDENTITY.packageName} package.`;
 
-/** Policy belongs to the client dialect, and is validated before refresh writes. */
 const validateClientPolicy = (
   value: unknown,
   client: SetupClient,
@@ -246,7 +245,6 @@ const validateClientPolicy = (
     : err(registrationError(policy.error));
 };
 
-/** Parse launcher syntax and client policy; native transport selection is admitted separately. */
 export const parseClientRegistrationPolicy = (
   value: unknown,
   client: SetupClient,
@@ -265,7 +263,6 @@ export const parseClientRegistrationPolicy = (
       ? ok(parsed.data)
       : err(registrationError(parsed.error));
   }
-  // Kilo keeps OpenCode's launcher and environment shape.
   if (client.format === "opencode" || client.format === "kilo") {
     const entry = opencodeLauncherSchema
       .extend({
@@ -276,8 +273,6 @@ export const parseClientRegistrationPolicy = (
     if (!entry.success) return err(registrationError(entry.error));
     value = entry.data;
   } else if (client.format === "fx" || client.format === "goose") {
-    // fx's command array and Goose's `cmd` are dialect launcher shapes;
-    // normalize them once through the launcher owner.
     const launcher = parseClientRegistrationLauncher(value, {
       dialect: client.format,
       profile: client.registrationProfile,
@@ -303,9 +298,6 @@ export const parseClientRegistrationPolicy = (
   return ok(registration);
 };
 
-// These fields select REA's connection and activation. Everything else belongs
-// to the caller/client, including future policy keys. Client-specific timeout
-// defaults and preservation rules are applied below.
 const managedPolicyKeys = new Set([
   "env",
   "envs",
@@ -316,7 +308,6 @@ const managedPolicyKeys = new Set([
   "serverName",
 ]);
 
-/** Own only fields selected by this native client's admitted profile. */
 export const clientRegistrationSourceFacts = (
   target: ClientRegistrationTarget,
   command: readonly string[],
@@ -373,8 +364,6 @@ export const clientRegistrationSourceFacts = (
         ? ["type", "url"]
         : connection.fields)
       fields.add(field);
-    // An existing selector that already chooses stdio stays, including one
-    // inherited through a YAML merge; only remote selectors are superseded.
     if (connection.kind === "flat")
       for (const field of stdioSelectingFields(source ?? {}, connection))
         if (!launcherFields.has(field)) fields.delete(field);
@@ -387,10 +376,6 @@ const inheritsGooseEnvironmentAlias = (inherited: unknown): boolean =>
   inherited !== null &&
   Object.hasOwn(inherited, "env");
 
-/** Explicit launcher replacement preserves policy and native environment, while
- * superseding connection selectors that could keep the old remote transport.
- * Goose's single env alias becomes envs unless a lower layer declares the
- * alias; declaring both remains ambiguous. */
 export const replaceClientRegistrationLauncher = (
   target: ClientRegistrationTarget,
   command: readonly string[],
@@ -426,8 +411,6 @@ export const replaceClientRegistrationLauncher = (
           ],
         }),
       );
-    // Goose overlays each field separately, so an alias a lower layer also
-    // declares keeps its spelling; `envs` beside it would be ambiguous.
     if (inheritsGooseEnvironmentAlias(inherited)) retained.env = alias.data;
     else {
       retained.envs = alias.data;
@@ -445,7 +428,6 @@ export const replaceClientRegistrationLauncher = (
       if (
         !launcherConnectionKeys.has(key) &&
         (Object.hasOwn(inheritedPolicy.data, key) ||
-          // Goose reads its `env` alias as `envs`.
           (dialect === "goose" &&
             key === "envs" &&
             inheritsGooseEnvironmentAlias(inherited)))
@@ -491,19 +473,23 @@ const writeRegistrationConnection = (
       }
     : { ...retained, ...fields };
 
-/** Whether a rea setup repair for this target preserves the row's
- * `enable: false` instead of dropping it. Shared registration doubles as
- * ZCode's fallback, so the activation fact belongs to every reader; a repair
- * preserves it instead of silently re-enabling a row it does not own. A
- * client's own native storage has a single reader, so an explicitly selected
- * setup may still repair it. Doctor's remediation reads this same rule so a
- * preserved disable never points at an ineffective setup run. */
-export const setupPreservesDisabledActivation = (
+export const setupPreservedActivation = (
   client: Pick<SetupClient, "sharedRegistration">,
-  format: string | undefined,
-): boolean => client.sharedRegistration === true || format === "zcode_fallback";
+  dialect: string | undefined,
+  registration: Readonly<Record<string, unknown>>,
+):
+  | { readonly key: "enable" | "enabled"; readonly value: boolean }
+  | undefined => {
+  if (dialect === "pi" && typeof registration.enabled === "boolean")
+    return { key: "enabled", value: registration.enabled };
+  if (
+    registration.enable === false &&
+    (client.sharedRegistration === true || dialect === "zcode_fallback")
+  )
+    return { key: "enable", value: false };
+  return undefined;
+};
 
-/** Patch a source fragment, retaining client-owned settings rather than rebuilding it. */
 export const refreshClientRegistration = (
   client: SetupClient,
   dialect: ClientRegistrationDialect,
@@ -560,11 +546,8 @@ export const refreshClientRegistration = (
     },
     fields,
   );
-  if (
-    setupPreservesDisabledActivation(client, dialect) &&
-    existing.enable === false
-  )
-    registration.enable = false;
+  const activation = setupPreservedActivation(client, dialect, existing);
+  if (activation !== undefined) registration[activation.key] = activation.value;
   for (const { write } of planClientDeadlines(
     clientDeadlines(client),
     existing,
@@ -572,7 +555,6 @@ export const refreshClientRegistration = (
   ))
     if (write !== undefined)
       registration[write.setting.key] =
-        // TOML integers and floating-point values have distinct native types.
         dialect !== "opencode_v2" &&
         dialect !== "unsupported" &&
         clientConfigurationSyntaxName(dialect) === "TOML"

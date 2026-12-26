@@ -1,6 +1,12 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { selectViewRows } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
+import { WIDEST_VIEW_PAGE_COVERAGE } from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
+import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { z } from "zod";
 import {
   retainedBrowserScenarioCaptureSchema,
@@ -9,7 +15,8 @@ import {
 import type { BrowserScenarioStep as Step } from "../browserScenarioCaptureValues.js";
 import { incrementCount } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
-import { ok } from "../result.js";
+import { selectViewRows } from "./selectViewRows.js";
+import { ok, type Result } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   pageViewCoverage,
@@ -17,7 +24,7 @@ import {
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedAnalysisTextPage } from "./analysisViewText.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -89,7 +96,6 @@ const summaryStep = (
   completeness: step.completeness.status,
 });
 
-/** The first unsuccessful step explains a failure; otherwise the final screen does. */
 const focusAccessibility = (
   steps: readonly Step[],
 ): z.infer<typeof focusAccessibilitySchema> => {
@@ -162,7 +168,6 @@ const stepRow = (
   return { ...step, artifacts, omitted_artifacts: omitted };
 };
 
-/** Scan matching rows once and materialize only the requested page. */
 const selectedPage = <Collection extends string, Input, Row>(
   source: readonly Input[],
   view: {
@@ -172,56 +177,83 @@ const selectedPage = <Collection extends string, Input, Row>(
   },
   matches: (item: Input, index: number) => boolean,
   project: (item: Input, index: number) => Row,
+  context: { readonly parent_evidence_id: string },
 ) => {
-  const { rows, total } = selectViewRows(source, view, matches, project);
-  return {
+  const page = selectByteBoundedViewRows(
+    source,
+    view,
+    { matches, project },
+    {
+      parentEvidenceId: context.parent_evidence_id,
+      facet: `browser scenario ${view.collection}`,
+      envelope: {
+        ...context,
+        items: { collection: view.collection, rows: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+    },
+  );
+  const { rows, total } = page.ok
+    ? page.value
+    : selectViewRows(source, { ...view, limit: 1 }, matches, project);
+  return ok({
     items: { collection: view.collection, rows },
     coverage: pageViewCoverage(view.offset, rows.length, total),
-  };
+  });
 };
 
-/** Text offsets are UTF-16 positions in the exact digest-bound retained artifact. */
 const textPage = (
   capture: BrowserScenarioCapture,
   view: Extract<BrowserScenarioViewRequest, { collection: "text" }>,
+  context: Record<string, unknown>,
 ) => {
   const artifact = capture.steps[view.step_index]!.artifacts[view.artifact];
   const value = artifact.state === "captured" ? artifact.value : null;
+  const itemsBase = {
+    collection: "text" as const,
+    step_index: view.step_index,
+    artifact: view.artifact,
+    state: artifact.state,
+    reason: "reason" in artifact ? artifact.reason : null,
+    sha256: value?.sha256 ?? null,
+    bytes: value?.bytes ?? null,
+    observed: artifact.state === "truncated" ? artifact.observed : null,
+    retained: artifact.state === "truncated" ? artifact.retained : null,
+  };
   const page =
     value === null
       ? ok({ item: { text: null }, coverage: unavailableViewCoverage() })
-      : analysisTextPage(
+      : byteBoundedAnalysisTextPage(
           value.text,
-          view.offset,
-          view.limit,
+          view,
+          {
+            ...context,
+            items: { ...itemsBase, text: "" },
+            coverage: WIDEST_VIEW_PAGE_COVERAGE,
+          } as JsonValue,
           "Scenario artifact text",
         );
   if (!page.ok) return page;
   return ok({
     items: {
-      collection: "text" as const,
-      step_index: view.step_index,
-      artifact: view.artifact,
-      state: artifact.state,
-      reason: "reason" in artifact ? artifact.reason : null,
-      sha256: value?.sha256 ?? null,
-      bytes: value?.bytes ?? null,
-      observed: artifact.state === "truncated" ? artifact.observed : null,
-      retained: artifact.state === "truncated" ? artifact.retained : null,
+      ...itemsBase,
       text: page.value.item.text,
     },
     coverage: page.value.coverage,
   });
 };
 
-/** One stable page of exact recorded facts; no whole-result filtering arrays. */
 const pageRecords = (
   capture: BrowserScenarioCapture,
   view: Exclude<BrowserScenarioViewRequest, { collection: "text" }>,
-): {
-  readonly items: z.infer<typeof browserScenarioViewItemsSchema>;
-  readonly coverage: AnalysisViewCoverage;
-} => {
+  context: { readonly parent_evidence_id: string },
+): Result<
+  {
+    readonly items: z.infer<typeof browserScenarioViewItemsSchema>;
+    readonly coverage: AnalysisViewCoverage;
+  },
+  AnalysisResourceConstraintError
+> => {
   const stepSelected = selected(view.step_indices);
   if (view.collection === "steps") {
     const artifacts = new Set(view.artifacts);
@@ -230,6 +262,7 @@ const pageRecords = (
       view,
       ({ step_index }) => stepSelected(step_index),
       (step) => stepRow(step, artifacts),
+      context,
     );
   }
   const kindSelected = selected(view.event_kinds);
@@ -265,6 +298,7 @@ const pageRecords = (
           omitted_events: omitted,
         };
       },
+      context,
     );
   }
   return selectedPage(
@@ -277,10 +311,10 @@ const pageRecords = (
         ("transaction_id" in event &&
           transactionSelected(event.transaction_id))),
     (event, item_index) => ({ item_index, event }),
+    context,
   );
 };
 
-/** Project retained scenario Evidence without relaunching the browser or replaying actions. */
 export const projectBrowserScenarioView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -333,12 +367,7 @@ export const projectBrowserScenarioView = (
       "The selected step is not present in the retained capture.",
       "step_index",
     );
-  const page =
-    view.collection === "text"
-      ? textPage(capture, view)
-      : ok(pageRecords(capture, view));
-  if (!page.ok) return page;
-  return ok({
+  const context = {
     kind: "browser-scenario" as const,
     view,
     ...shared,
@@ -351,6 +380,11 @@ export const projectBrowserScenarioView = (
       transactions: capture.events.omissions.network_transactions.length,
       transaction_range: capture.events.omissions.network_transaction_range,
     },
-    ...page.value,
-  });
+  };
+  const page =
+    view.collection === "text"
+      ? textPage(capture, view, context)
+      : pageRecords(capture, view, context);
+  if (!page.ok) return page;
+  return ok({ ...context, ...page.value });
 };

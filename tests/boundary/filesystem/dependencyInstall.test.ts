@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -16,18 +23,27 @@ const sourceRoot = process.cwd();
 const fixture = async (
   installedVersion?: string,
   omitDevDependency = false,
+  integrities?: {
+    readonly locked: string | undefined;
+    readonly installed: string | undefined;
+  },
 ) => {
   const root = await createTestTempDirectory("rea-deps-");
   await mkdir(join(root, "node_modules"));
+  const manifest = {
+    dependencies: { alpha: "1.0.0" },
+    devDependencies: { beta: "2.0.0" },
+  };
+  await writeFile(join(root, "package.json"), JSON.stringify(manifest));
   await writeFile(
     join(root, "package-lock.json"),
     JSON.stringify({
       packages: {
-        "": {
-          dependencies: { alpha: "1.0.0" },
-          devDependencies: { beta: "2.0.0" },
+        "": manifest,
+        "node_modules/alpha": {
+          version: "1.0.0",
+          integrity: integrities?.locked,
         },
-        "node_modules/alpha": { version: "1.0.0" },
         "node_modules/beta": { version: "2.0.0" },
       },
     }),
@@ -36,7 +52,10 @@ const fixture = async (
     join(root, "node_modules", ".package-lock.json"),
     JSON.stringify({
       packages: {
-        "node_modules/alpha": { version: installedVersion ?? "1.0.0" },
+        "node_modules/alpha": {
+          version: installedVersion ?? "1.0.0",
+          integrity: integrities?.installed,
+        },
         ...(omitDevDependency
           ? {}
           : { "node_modules/beta": { version: "2.0.0" } }),
@@ -44,6 +63,18 @@ const fixture = async (
       },
     }),
   );
+  const installed: [string, string][] = [
+    ["alpha", installedVersion ?? "1.0.0"],
+  ];
+  if (!omitDevDependency) installed.push(["beta", "2.0.0"]);
+  for (const [name, version] of installed) {
+    const directory = join(root, "node_modules", name);
+    await mkdir(directory);
+    await writeFile(
+      join(directory, "package.json"),
+      JSON.stringify({ name, version }),
+    );
+  }
   return root;
 };
 
@@ -56,6 +87,87 @@ describe("dependency install freshness", () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
+  it.each([
+    "package.json",
+    "package-lock.json",
+    "node_modules/.package-lock.json",
+    "node_modules/alpha/package.json",
+  ])("accepts a single leading UTF-8 BOM in %s", async (path) => {
+    const root = await fixture();
+    const file = join(root, path);
+    await writeFile(file, "\uFEFF" + (await readFile(file, "utf8")));
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it.each([
+    [
+      {
+        dependencies: { alpha: "1.0.0" },
+        devDependencies: { beta: "2.0.0", gamma: "3.0.0" },
+      },
+      "devDependencies.gamma",
+    ],
+    [
+      { dependencies: { alpha: "2.0.0" }, devDependencies: { beta: "2.0.0" } },
+      "dependencies.alpha",
+    ],
+    [{ dependencies: { alpha: "1.0.0" } }, "devDependencies.beta"],
+  ])("rejects root declaration drift at %j", async (manifest, dependency) => {
+    const root = await fixture();
+    await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+    await rm(join(root, "node_modules", ".package-lock.json"));
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(dependency);
+    expect(result.stderr).toContain("npm install --include=dev");
+    expect(result.stderr).not.toContain("Run `npm ci --include=dev`");
+  });
+
+  it.each([
+    ["3.0.0", undefined, 1],
+    ["3.0.0", "2.0.0", 1],
+    [undefined, "3.0.0", 1],
+    ["3.0.0", "3.0.0", 0],
+  ] as const)(
+    "checks optional declarations (%s declared, %s locked) with the package omitted",
+    async (declared, locked, status) => {
+      const root = await fixture();
+      const manifest = (gamma: string | undefined) => ({
+        dependencies: { alpha: "1.0.0" },
+        devDependencies: { beta: "2.0.0" },
+        optionalDependencies: gamma === undefined ? undefined : { gamma },
+      });
+      await writeFile(
+        join(root, "package.json"),
+        JSON.stringify(manifest(declared)),
+      );
+      const lockPath = join(root, "package-lock.json");
+      const lock = asRecord(JSON.parse(await readFile(lockPath, "utf8")));
+      await writeFile(
+        lockPath,
+        JSON.stringify({
+          packages: { ...asRecord(lock?.packages), "": manifest(locked) },
+        }),
+      );
+      const result = spawnSync(process.execPath, [script], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(status);
+      if (status === 1) {
+        expect(result.stderr).toContain("optionalDependencies.gamma");
+        expect(result.stderr).toContain("npm install --include=dev");
+      }
+    },
+  );
+
   it("reports a direct version mismatch with one remediation", async () => {
     const result = spawnSync(process.execPath, [script], {
       cwd: await fixture("0.9.0"),
@@ -66,7 +178,7 @@ describe("dependency install freshness", () => {
     expect(result.stderr).toContain("npm ci");
   });
 
-  it("reports a missing direct development dependency", async () => {
+  it("reports recovery that includes omitted development dependencies", async () => {
     const result = spawnSync(process.execPath, [script], {
       cwd: await fixture(undefined, true),
       encoding: "utf8",
@@ -75,8 +187,117 @@ describe("dependency install freshness", () => {
     expect(result.stderr).toContain(
       "beta: missing from the installed dependency lockfile",
     );
+    expect(result.stderr).toContain("Run `npm ci --include=dev`, then retry.");
+  });
+
+  it("reports a missing direct package even when both lockfiles agree", async () => {
+    const root = await fixture();
+    await rm(join(root, "node_modules", "alpha"), { recursive: true });
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("alpha: installed package.json is missing");
     expect(result.stderr).toContain("npm ci");
   });
+
+  it("rejects a different package restored at the locked version", async () => {
+    const root = await fixture();
+    await writeFile(
+      join(root, "node_modules", "alpha", "package.json"),
+      JSON.stringify({ name: "other", version: "1.0.0" }),
+    );
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'alpha: installed package.json name "other", expected alpha',
+    );
+    expect(result.stderr).toContain("npm ci");
+  });
+
+  it.each([
+    { label: "matching", name: "actual", status: 0 },
+    { label: "wrong", name: "other", status: 1 },
+    { label: "missing", name: undefined, status: 1 },
+  ] as const)(
+    "checks the $label installed package name behind an npm alias",
+    async ({ name, status }) => {
+      const root = await fixture();
+      const manifest = {
+        dependencies: { alpha: "npm:actual@1.0.0" },
+        devDependencies: { beta: "2.0.0" },
+      };
+      await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+      await writeFile(
+        join(root, "package-lock.json"),
+        JSON.stringify({
+          packages: {
+            "": manifest,
+            "node_modules/alpha": { name: "actual", version: "1.0.0" },
+            "node_modules/beta": { version: "2.0.0" },
+          },
+        }),
+      );
+      await writeFile(
+        join(root, "node_modules", "alpha", "package.json"),
+        JSON.stringify({ name, version: "1.0.0" }),
+      );
+      const result = spawnSync(process.execPath, [script], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(status);
+      if (status === 1)
+        expect(result.stderr).toContain(
+          `alpha: installed package.json name ${JSON.stringify(name) ?? "(missing)"}, expected actual`,
+        );
+    },
+  );
+
+  it("rejects a restored package version when both lockfiles agree", async () => {
+    const root = await fixture();
+    await writeFile(
+      join(root, "node_modules", "alpha", "package.json"),
+      JSON.stringify({ name: "alpha", version: "0.9.0" }),
+    );
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'alpha: installed package.json version "0.9.0", expected 1.0.0',
+    );
+  });
+
+  it.each([
+    ['{"name":"alpha"}', "has no version"],
+    ['{"name":', "is not valid JSON"],
+    ['\uFEFF\uFEFF{"version":"1.0.0"}', "is not valid JSON"],
+    [' \uFEFF{"version":"1.0.0"}', "is not valid JSON"],
+    ['\uFEFF{"version":"0.9.0"}', 'version "0.9.0", expected 1.0.0'],
+  ])(
+    "rejects an unusable installed manifest (%s)",
+    async (manifest, reason) => {
+      const root = await fixture();
+      await writeFile(
+        join(root, "node_modules", "alpha", "package.json"),
+        manifest,
+      );
+      const result = spawnSync(process.execPath, [script], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        `alpha: installed package.json ${reason}`,
+      );
+    },
+  );
 
   it("runs from a script path containing URL-escaped characters", async () => {
     const root = await fixture("0.9.0");
@@ -91,6 +312,27 @@ describe("dependency install freshness", () => {
     });
 
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain("alpha: installed 0.9.0, expected 1.0.0");
+  });
+
+  it("rejects stale dependencies through a linked script directory", async () => {
+    const root = await fixture("0.9.0");
+    const linked = join(root, "linked scripts");
+    await symlink(
+      dirname(script),
+      linked,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [join(linked, "check-dependency-install.mjs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain("alpha: installed 0.9.0, expected 1.0.0");
   });
 
@@ -202,7 +444,6 @@ const createBuildCacheFixture = async (): Promise<string> => {
       await copyFile(join(sourceRoot, path), destination);
     }),
   );
-  // The check and the package scripts it runs spawn these entry points.
   await copyScriptsWithImports(
     [
       "scripts/check-dependency-install.mjs",
@@ -291,3 +532,23 @@ const run = (
       resolve({ status: status ?? 1, stdout, stderr }),
     );
   });
+
+it.each([
+  ["matching", "sha512-YWJj", "sha512-YWJj", 0],
+  ["source-only", "sha512-YWJj", undefined, 0],
+  ["installed-only", undefined, "sha512-YWJj", 0],
+  ["different", "sha512-YWJj", "sha512-ZGVm", 1],
+] as const)(
+  "checks %s direct archive integrity",
+  async (_case, locked, installed, status) => {
+    const root = await fixture(undefined, false, { locked, installed });
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.stderr).toMatch(
+      status === 0 ? /^$/u : /alpha:[^\n]*integrity[\s\S]*npm ci/u,
+    );
+  },
+);

@@ -8,8 +8,6 @@ import {
 import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
 import { readManagedFixtureMetadataLayout } from "../../src/dotnet/ManagedPeMetadata.fixture.js";
 
-// Supply real metadata rows for the TypeDefOrRef coordinates used by the
-// signature grammar and identity cases.
 const bytes = buildManagedPeFixture({
   typeSpecSignatures: [Buffer.from([0x08])],
   typeReferences: Array.from({ length: 9 }, (_, index) => ({

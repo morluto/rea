@@ -2,13 +2,13 @@ import { expect, it } from "vitest";
 import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createRuleTester } from "../support/createRuleTester.js";
-import rule from "../../scripts/lint/rules/provider-failure-classifier.mjs";
+import { createRule } from "../../scripts/lint/rules/provider-failure-classifier.mjs";
 
-/** A baselined file allowed exactly one per-site classifier. */
+const fixture = "src/lint-fixture.ts";
+const rule = createRule({ [fixture]: 1 });
 const baselinedFile = fileURLToPath(
-  new URL("../../src/rust/RustBinaryProvider.ts", import.meta.url),
+  new URL(`../../${fixture}`, import.meta.url),
 );
-/** The shared classifier owner, which may examine raw failures. */
 const ownerFile = fileURLToPath(
   new URL("../../src/providers/classifyProviderFailure.ts", import.meta.url),
 );
@@ -61,8 +61,6 @@ it("keeps the classifier baseline to existing source files", async () => {
   for (const [file, count] of Object.entries(baseline.counts)) {
     expect(file).toMatch(/^src\/.+\.ts$/u);
     expect(count).toBeGreaterThan(0);
-    // The lint run reports an entry above a file's real count as stale; this
-    // catches entries whose file no longer exists, which lint never visits.
     expect((await stat(file)).isFile(), file).toBe(true);
   }
 });

@@ -55,8 +55,6 @@ const assertRetainedMemoryFailure = (value: unknown, path: string): void => {
 cliTest.skipIf(process.versions.bun !== undefined).for([
   { laterSources: 1, heapMb: 640, methodsCount: 400, retainGraph: true },
   { laterSources: 10, heapMb: 640, methodsCount: 400, retainGraph: true },
-  // Exercise retained evidence and later checkpoints under real heap pressure.
-  // The controlled worker test proves graph-only admission independently of GC.
   { laterSources: 1, heapMb: 448, methodsCount: 600, retainGraph: false },
 ])(
   "preserves evidence with $laterSources later checkpoints and a $heapMb MiB parent heap",
@@ -173,9 +171,6 @@ cliTest.skipIf(process.versions.bun !== undefined)(
   "keeps every source's static facts after semantic results use the parent result budget",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-js-static-capacity-");
-    // Plain functions produce semantic graphs large enough to use the result
-    // budget of this heap. The later sources' storage findings then produce
-    // static checkpoints that exceed its reserve for the next checkpoint.
     const vendors = Array.from({ length: 12 }, (_, vendor) => [
       `a-vendor-${String(vendor)}.mjs`,
       Array.from(
@@ -214,7 +209,6 @@ cliTest.skipIf(process.versions.bun !== undefined)(
       skipped_javascript_files: 0,
       parse_failures: 0,
     });
-    // The omission is reported where a reader finds the retained facts.
     for (const [name, text] of sources) {
       const digest = createHash("sha256").update(text!).digest("hex");
       const node = result.graph.nodes.find(

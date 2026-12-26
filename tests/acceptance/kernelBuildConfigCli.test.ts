@@ -9,9 +9,15 @@ import {
   bzImageGzipFixture,
   bzImageXzFixture,
   kernelBuildConfigFixture,
+  truncatedKernelConfigFixture,
 } from "../../src/native/elf/KernelBuildConfig.fixture.js";
+import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../support/mcp/fileInspection.js";
 
 const contract = toolContract("inspect_kernel_build_config");
 
@@ -108,6 +114,7 @@ cliTest(
       "CONFIG_PADDED_HEX=00042",
       "CONFIG_PREFIXED_HEX=0xABcd",
       "CONFIG_NEGATIVE_INT=-42",
+      "CONFIG_NO_DEFAULT_INT=",
       "",
     ].join("\n");
     const elfHeader = kernelBuildConfigFixture().subarray(0, 64);
@@ -140,8 +147,8 @@ cliTest(
         status: "present",
         reason: null,
         sha256: createHash("sha256").update(config).digest("hex"),
-        option_count: 6,
-        matched_count: 6,
+        option_count: 7,
+        matched_count: 7,
         entries: [
           { name: "CONFIG_LOCALVERSION", kind: "string", value },
           { name: "CONFIG_OK", kind: "y", value: "y" },
@@ -149,8 +156,80 @@ cliTest(
           { name: "CONFIG_PADDED_HEX", kind: "number", value: "00042" },
           { name: "CONFIG_PREFIXED_HEX", kind: "number", value: "0xABcd" },
           { name: "CONFIG_NEGATIVE_INT", kind: "number", value: "-42" },
+          { name: "CONFIG_NO_DEFAULT_INT", kind: "empty", value: "" },
         ],
       },
     });
+  },
+);
+
+cliTest(
+  "advertises inspect_kernel_build_config and reads a filtered gzip payload through packaged MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-kernel-config-mcp-");
+    const path = join(root, "bzImage");
+    await writeFile(path, bzImageGzipFixture());
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_kernel_build_config", {
+      path,
+      name: "CONFIG_MODULE_SIG",
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = contract.outputSchema.parse(response.structuredContent);
+    expect(evidence.normalized_result).toMatchObject({
+      payload: { container: "bzimage", codec: "gzip", status: "inflated" },
+      banner: { status: "present", version: "6.6.0" },
+      config: {
+        status: "present",
+        matched_count: 1,
+        entries: [{ name: "CONFIG_MODULE_SIG", kind: "m" }],
+      },
+    });
+
+    const cliResult = await cli.run({
+      arguments: [
+        "inspect-kernel-build-config",
+        path,
+        "--name",
+        "CONFIG_MODULE_SIG",
+        "--json",
+      ],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    expect(parseEvidence(cliResult.json).normalized_result).toEqual(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+  },
+);
+
+cliTest(
+  "reports a truncated IKCFG member as incomplete through packaged MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-kernel-config-trunc-mcp-");
+    const path = join(root, "vmlinux");
+    await writeFile(path, truncatedKernelConfigFixture());
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_kernel_build_config", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = contract.outputSchema.parse(response.structuredContent);
+    expect(evidence.normalized_result).toMatchObject({
+      config: { status: "incomplete", reason: "config_gzip_truncated" },
+      coverage: { status: "partial" },
+    });
+
+    const cliResult = await cli.run({
+      arguments: ["inspect-kernel-build-config", path, "--json"],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    expect(parseEvidence(cliResult.json).normalized_result).toEqual(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+  },
+);
+
+fileInspectionTest(
+  "advertises inspect_kernel_build_config over MCP",
+  async ({ client }) => {
+    await expectInspectionHints(client, "inspect_kernel_build_config");
   },
 );

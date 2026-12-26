@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -10,7 +9,7 @@ import { TestReverseEngineeringService } from "../support/reverseEngineeringServ
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
 it("keeps omitted and undefined selection out of default command Evidence", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const run = vi.fn<typeof runOwnedCommand>(async () =>
     ownedOutput("complete disassembly\n"),
   );
@@ -28,7 +27,6 @@ it("keeps omitted and undefined selection out of default command Evidence", asyn
     }
   } finally {
     await service.close();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -41,7 +39,7 @@ it.each([
 ])(
   "preserves native symbol %j as one argument and scoped Evidence",
   async (symbol) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     const run = vi.fn<typeof runOwnedCommand>(async () =>
       ownedOutput("selected disassembly\n"),
     );
@@ -75,7 +73,6 @@ it.each([
       );
     } finally {
       await service.close();
-      await rm(directory, { recursive: true, force: true });
     }
   },
 );

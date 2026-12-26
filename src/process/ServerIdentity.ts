@@ -13,7 +13,6 @@ import { normalizeEntrypointPath } from "./CurrentEntrypointPath.js";
 import type { createCatalogIdentity } from "../contracts/catalog/catalogIdentity.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
 
-/** Optional observations supplied by a client comparing its expected server. */
 export interface ExpectedServerIdentity {
   readonly package_version?: string;
   readonly catalog_digest?: string;
@@ -25,7 +24,6 @@ export interface ConnectedClientIdentity {
   readonly version: string;
 }
 
-/** The package root above `src/`, `dist/` or `dist/src/`, found from this module's `config/` folder. */
 const packageRoot = (): string => {
   const sourceRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   return basename(sourceRoot) === "src" &&
@@ -40,16 +38,9 @@ const compareServerPaths = (
   runtime: JavaScriptRuntime["id"],
   platform: NodeJS.Platform,
 ): "aligned" | "mismatch" | "unknown" => {
-  // Select the registered script the way this runtime does: Node resolves it
-  // lexically, while Bun follows native traversal through a symlink before `..`.
   const script = normalizeEntrypointPath(expected, runtime) ?? expected;
   if (script === observed) return "aligned";
   try {
-    // Windows identity comes from the native realpath, matching registration
-    // identity: case, separators, 8.3 names, and junctions to the same file
-    // canonicalize to one path, while a different file stays a mismatch.
-    // Like the POSIX stat below, this inspects a caller-selected filesystem
-    // path and preserves the shared Windows path contract.
     if (platform === "win32")
       return realpathSync.native(script) === realpathSync.native(observed)
         ? "aligned"
@@ -64,7 +55,6 @@ const compareServerPaths = (
   }
 };
 
-/** Build one runtime identity without claiming alignment from absent observations. */
 export const createServerIdentity = (input: {
   readonly startedAt: string;
   readonly commandPath: string | undefined;
@@ -72,9 +62,7 @@ export const createServerIdentity = (input: {
   readonly client?: ConnectedClientIdentity;
   readonly protocolVersion?: string | undefined;
   readonly catalog: ReturnType<typeof createCatalogIdentity>;
-  /** The runtime that selected `commandPath`; defaults to the current one. */
   readonly runtime?: JavaScriptRuntime["id"];
-  /** The platform whose path identity rules apply; defaults to this host. */
   readonly platform?: NodeJS.Platform;
 }) => {
   const catalog = input.catalog;

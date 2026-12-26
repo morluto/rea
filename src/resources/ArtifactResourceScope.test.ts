@@ -1,7 +1,10 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import {
   withArtifactFileHandle,
   bindArtifactFileCleanup,
@@ -47,31 +50,37 @@ const leaseOwner = (
   lease,
 });
 
-it("waits for admitted operations and shares concurrent close", async () => {
+it("waits for an admitted operation after cancellation and shares concurrent close", async () => {
   const scope = new ArtifactResourceScope();
   const admitted = phaseGate();
   const order: string[] = [];
+  const controller = new AbortController();
   const operation = scope.run(async () => {
     await admitted.hold();
     order.push("operation finished");
-  });
+  }, controller.signal);
+  const result = observeOutcome(operation);
   scope.addCloseHook(async () => {
     order.push("scope closed");
   });
   try {
     await admitted.reached(operation, "scope admission");
+    controller.abort(new Error("cancel admitted owner"));
     const close = Promise.all([scope.close(), scope.close()]);
     await expect(scope.run(async () => undefined)).rejects.toMatchObject({
       reason: "unavailable",
       message: expect.stringContaining("closed"),
     });
     admitted.release();
-    await Promise.all([operation, close]);
+    await Promise.all([
+      expect(result).resolves.toEqual({ ok: true, value: undefined }),
+      close,
+    ]);
     expect(order).toEqual(["operation finished", "scope closed"]);
   } finally {
     admitted.release();
     try {
-      await operation;
+      await result;
     } finally {
       await scope.close();
     }
@@ -312,7 +321,6 @@ it.each([undefined, new AnalysisOutputError("write", "hook output failed")])(
         rejection === undefined ? ["close hook"] : [],
       );
       await scope.close();
-      // An opaque rejection never supplied a release claim for this report.
       expect(error.cleanupIncomplete).toBe(true);
     } finally {
       denied = false;
@@ -950,7 +958,6 @@ it("tracks diagnostic work outside admission and joins it before a cleanup retry
   );
   const tracked = phaseGate();
   let lateReleases = 0;
-  // A pending owner neither delays nor fails tracked work.
   const sample = scope.track(async () => {
     await tracked.hold();
     scope.retain(
@@ -974,7 +981,6 @@ it("tracks diagnostic work outside admission and joins it before a cleanup retry
     tracked.release();
     await expect(sample).resolves.toBe("sample");
     await retry;
-    // The drain joined the tracked work, so the owner it retained was retried.
     expect(lateReleases).toBe(1);
     expect(scope.cleanupResources).toEqual([]);
   } finally {
@@ -1003,7 +1009,6 @@ it("joins diagnostic work admitted while a cleanup retry releases an earlier own
   let sample: Promise<string> | undefined;
   try {
     await earlierRelease.reached(retry, "earlier release");
-    // Admitted after the drain already found no active work.
     sample = scope.track(async () => {
       await tracked.hold();
       scope.retain(

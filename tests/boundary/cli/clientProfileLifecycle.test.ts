@@ -222,7 +222,6 @@ cliTest(
     await expect(access(`${upper}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    // A foreign later fragment can inherit fields from an owned V1 entry.
     const ownedLegacy = JSON.stringify({
       mcp: {
         rea: {
@@ -383,8 +382,6 @@ const groups = [
     ? []
     : [
         {
-          // XDG also changes OpenCode's global config layers. Exercise this
-          // override independently of either OpenCode scenario.
           name: "Devin XDG profile",
           cases: [
             {
@@ -397,8 +394,6 @@ const groups = [
         },
       ]),
   {
-    // Devin's XDG override changes OpenCode's default root, so keep this
-    // empty-override scenario in its own home and environment.
     name: "default OpenCode profile",
     cases: [
       {
@@ -466,7 +461,6 @@ for (const group of groups) {
       for (const testCase of group.cases)
         for (const [key, value] of Object.entries(testCase.env))
           environment[key] = value === "profile" ? join(home, value) : value;
-      // OMP's relative override is relative to the caller, not silently ignored.
       if (group.cases.some(({ client }) => client === "omp"))
         environment.PI_CODING_AGENT_DIR = "profile";
       const profiles = group.cases.map((testCase) => ({

@@ -38,13 +38,19 @@ it.each([false, true])(
           preparationFailure: file.failure,
         })
       : file.failure;
+    const observeCommandStop = vi.fn();
     const errors = retainOwnedCommandCleanup(
       cause,
-      { retain: (owner) => retained.push(owner), run: (work) => work() },
+      {
+        retain: (owner) => retained.push(owner),
+        run: (work) => work(),
+        observeCommandStop,
+      },
       "fixture",
       "inspect",
     );
     expect(errors).toHaveLength(1);
+    expect(observeCommandStop).not.toHaveBeenCalled();
     expect(retained).toHaveLength(1);
     expect(errors[0]?.cleanupIncomplete).toBe(true);
     expect(errors[0]?.cleanupResources).toEqual([file.path]);

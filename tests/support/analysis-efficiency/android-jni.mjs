@@ -1,4 +1,3 @@
-/** Public SDK/stdio JNI investigation, checked against independent NDK/DEX facts. */
 import { selectedOutputContracts } from "./selected-output-contracts.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -613,8 +612,6 @@ async function qualifyRetainedRemoval(invoke) {
     await unlink(ownedCopy);
     copyOwned = false;
     await assert.rejects(stat(ownedCopy), { code: "ENOENT" });
-    // After deletion only retained views and a bundle export are requested.
-    // No target-analysis call or caller's original path is used for recovery.
     const source = {
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
@@ -744,7 +741,6 @@ const environment = {
         ? "android,session"
         : "android",
   REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-  // The run validates each result against the selected revision's output contract.
   ...outputContracts.environment,
 };
 const transport = new StdioClientTransport({
@@ -1022,8 +1018,6 @@ try {
   }
 }
 
-// CLI parity runs once after the MCP transport has joined its provider cleanup,
-// keeping a second JVM out of the live warm-session measurement and memory set.
 if (values.cli) {
   const { path: _path, ...query } = queries[0];
   const proof = join(output, "cli-evidence.json");

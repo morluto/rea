@@ -104,8 +104,6 @@ it("serializes live commands and keeps cancelled placeholders within the GDB que
     const controller = new AbortController();
     const response = manager.execute(sessionId, command, controller.signal);
     pending.push(response);
-    // If the request queued instead of refusing at capacity, cancel it
-    // without releasing the active command.
     await new Promise<void>((resolve) => setImmediate(resolve));
     controller.abort();
     return response;
@@ -221,15 +219,12 @@ it("admits one close past a full GDB command queue and bounds a second concurren
       active,
       "held GDB command hold",
     );
-    // The held command and these fill the queue to its 16-command bound.
     const queued = controllers.map((controller, index) =>
       manager.execute(sessionId, `queued-${index}`, controller.signal),
     );
     const firstClose = manager.close(sessionId);
     const secondClose = manager.close(sessionId);
     pending.push(...queued, firstClose, secondClose);
-    // Release before awaiting either close, so a second close that queued
-    // instead of being refused fails this test rather than waiting on it.
     for (const controller of controllers) controller.abort();
     await writeFile(releasePaths.hold, "");
     expect(await secondClose).toMatchObject({

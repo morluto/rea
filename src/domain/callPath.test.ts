@@ -409,8 +409,6 @@ describe("call path topology and capacity", () => {
       goal: { address: address(length + 1) },
     });
     expect(result).toMatchObject({ status: "found", shortest_hops: length });
-    // The sole path is linear in the supplied Evidence, so it is returned
-    // even though it is larger than the budget for additional paths.
     expect(result.paths).toHaveLength(1);
     expect(result.paths[0]?.nodes).toHaveLength(length + 1);
     expect(result.paths[0]?.edges).toHaveLength(length);
@@ -503,8 +501,6 @@ describe("call path search extent", () => {
       Object.entries(graph).filter(([address]) => address !== goal),
     );
 
-  // Each case states what the forward search discovers and expands. A terminal
-  // goal is discovered but never expanded, so its callees are not explored.
   it.each([
     {
       label: "goal at depth one with an outgoing edge",
@@ -951,9 +947,6 @@ it("keeps an absent path unknown when only callee facet availability is declared
   expect(result.status).toBe("unknown");
   expect(result.limitations).toContain("Graph callees unavailable");
 });
-// Two functions per layer, each reaching both functions of the next layer. One
-// dossier per function keeps the supplied input linear in `layers` while the
-// number of distinct shortest paths doubles with every added layer.
 const lattice = (
   layers: number,
 ): { functions: Evidence[]; start: string; goal: string } => {
@@ -1012,7 +1005,6 @@ describe("call path enumeration capacity", () => {
     expect(bounded.paths_truncated).toBe(true);
     expect(wider.paths).toHaveLength(shortestPathTotal(8));
     expect(wider.paths_truncated).toBe(false);
-    // Widening the capacity extends the list; it never reorders the prefix.
     expect(wider.paths.slice(0, 32)).toEqual(bounded.paths);
     expect(bounded.total_shortest_paths).toBe(shortestPathTotal(8));
     expect(wider.total_shortest_paths).toBe(shortestPathTotal(8));
@@ -1052,9 +1044,6 @@ describe("call path enumeration capacity", () => {
   it("reports no paths and no truncation when no shortest path exists", () => {
     const result = run([observe("0x1000", []), observe("0x4000", [])]);
     expect(result).toMatchObject({
-      // The supplied dossiers do not commit complete relationship coverage, so
-      // the narrower observed_status carries the absence while status stays
-      // unknown; only a complete discovery may publish not_found.
       status: "unknown",
       search_scope: { observed_status: "not_found" },
       paths: [],
@@ -1066,8 +1055,6 @@ describe("call path enumeration capacity", () => {
   });
 
   it("marks a count that exceeds the exactly representable range as a lower bound", () => {
-    // 2^52 paths is still exact; one more layer doubles it past 2^53 - 1, where
-    // a plain number can no longer distinguish the total from its own bound.
     const withinRange = lattice(53);
     const exact = latticePath(withinRange);
     expect(exact.total_shortest_paths).toBe(2 ** 52);
@@ -1079,8 +1066,6 @@ describe("call path enumeration capacity", () => {
     expect(capped.total_shortest_paths_capped).toBe(true);
     expect(capped.total_shortest_paths).toBe(Number.MAX_SAFE_INTEGER);
     expect(capped.paths.length).toBeLessThanOrEqual(64);
-    // The byte budget bounds the serialized representation, and a bounded prefix
-    // of this lattice fits it, so the count capacity is what truncates here.
     expect(capped.paths_limited_by_bytes).toBe(false);
     expect(capped.paths_truncated).toBe(true);
     expect(callPathResultSchema.parse(capped)).toEqual(capped);
@@ -1097,8 +1082,6 @@ describe("call path representation budget", () => {
     expect(Buffer.byteLength(JSON.stringify(result.paths))).toBeLessThanOrEqual(
       CALL_PATH_REPRESENTATION_BUDGET_BYTES,
     );
-    // Every lattice path serializes to the same size, so exact accounting
-    // stops only when one more path and its separator would not fit.
     const used = Buffer.byteLength(JSON.stringify(result.paths));
     const onePath = Buffer.byteLength(JSON.stringify(result.paths[0]));
     expect(CALL_PATH_REPRESENTATION_BUDGET_BYTES - used).toBeLessThan(
@@ -1107,8 +1090,6 @@ describe("call path representation budget", () => {
   });
 
   it("returns the first shortest path and bounds the paths after it", () => {
-    // Two shortest paths, each larger than the whole budget: the first is
-    // returned, and the budget stops the second.
     const oversizedName = "n".repeat(CALL_PATH_REPRESENTATION_BUDGET_BYTES);
     const functions = [
       observe("0x1000", ["0x2000", "0x3000"], "rea-workflow", {

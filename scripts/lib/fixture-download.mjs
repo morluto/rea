@@ -6,7 +6,6 @@ import { sha256File } from "./verifier-file-sha256.mjs";
 
 const ATTEMPTS = 3;
 
-/** A release-host failure that another attempt may not repeat. */
 class TransientDownloadError extends Error {}
 
 const messageOf = (cause) =>
@@ -59,7 +58,6 @@ export async function downloadFixture({ url, path, sha256, bytes, timeoutMs }) {
   }
 }
 
-/** Stream one response into `temporary` and return its SHA-256. */
 async function downloadOnce(url, temporary, bytes, timeoutMs) {
   let response;
   try {
@@ -94,8 +92,6 @@ async function downloadOnce(url, temporary, bytes, timeoutMs) {
       await handle.writeFile(step.value);
     }
   } finally {
-    // Release the connection; an errored stream rejects here, and the
-    // failure that ended the loop is the one to report.
     await chunks.return?.().catch(() => {});
     await handle.close();
   }

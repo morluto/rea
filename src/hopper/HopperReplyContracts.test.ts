@@ -297,7 +297,6 @@ it("refuses, at compile time, a contract that would change the reply", () => {
   // @ts-expect-error A default promises a field the raw reply may lack.
   const filled = parseHopperReplyWith(defaulted, "label", {}, "op");
 
-  // The raw reply is returned, which is why such contracts are refused.
   expect(coerced).toEqual({ ok: true, value: { count: "1" } });
   expect(filled).toEqual({ ok: true, value: {} });
 });

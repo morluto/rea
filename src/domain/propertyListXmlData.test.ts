@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { parseXmlPropertyList } from "./propertyListKeys.js";
 
-// Expected bytes were independently read from plutil's binary conversion.
 it.each([
   ["&#65;QID", "eb9408"],
   ["&amp;AQID", "6a6a40"],

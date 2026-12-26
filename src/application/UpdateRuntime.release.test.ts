@@ -1,8 +1,8 @@
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { dirname, join, win32 } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
@@ -10,6 +10,7 @@ import {
   UpdateCommandRunner,
   type UpdateCommandFailure,
 } from "./UpdateCommandRunner.js";
+import { runUpdate, type UpdateInstallation } from "./Update.js";
 import { systemUpdateHost } from "./UpdateRuntime.js";
 
 const installation = {
@@ -34,6 +35,67 @@ const lookup = async (
     probe.mockRestore();
   }
 };
+
+it("directs a Nix store installation back to its owner before probing package managers", async () => {
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValue(ok("9.9.9"));
+  try {
+    const host = systemUpdateHost(
+      "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-rea-agents-7.1.0/lib/rea-agents/",
+      "/fixture",
+      {},
+      "linux",
+    );
+    expect(await runUpdate("7.1.0", host)).toMatchObject({
+      status: "failed",
+      reason: "managed-installation",
+      latestVersion: null,
+      remediation: expect.stringContaining("Nix"),
+    });
+    expect(probe).not.toHaveBeenCalled();
+  } finally {
+    probe.mockRestore();
+  }
+});
+
+it.each(["/nix/store-backup/rea", "/nix/store/../outside/rea"])(
+  "does not identify a similar path as a Nix store installation (%s)",
+  async (root) => {
+    const host = systemUpdateHost(root, "/fixture", {}, "linux");
+    try {
+      expect(await host.installation()).toBeUndefined();
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+it("disables workspace selection for both global npm installation probes", async () => {
+  const prefix = await createTestTempDirectory("rea-npm-global-");
+  const root = join(prefix, "node_modules");
+  const packageRoot = join(root, PRODUCT_IDENTITY.packageName);
+  await mkdir(packageRoot, { recursive: true });
+  const host = systemUpdateHost(packageRoot, prefix, {
+    BUN_INSTALL_GLOBAL_DIR: join(prefix, "bun"),
+    npm_config_workspaces: "true",
+    IN_NIX_SHELL: "pure",
+  });
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValueOnce(ok(root))
+    .mockResolvedValueOnce(ok(prefix));
+  try {
+    expect(await host.installation()).toMatchObject({ manager: "npm", prefix });
+    expect(probe.mock.calls.map(([command]) => command)).toEqual([
+      ["npm", "root", "--global", "--workspaces=false"],
+      ["npm", "prefix", "--global", "--workspaces=false"],
+    ]);
+  } finally {
+    probe.mockRestore();
+    await host.close?.();
+  }
+});
 
 describe("npm latest release metadata", () => {
   it.each(['"6.0.0"', '[\n  "6.0.0"\n]\n'])(
@@ -93,15 +155,16 @@ describe("npm latest release metadata", () => {
     );
   });
 
-  it("keeps the global registry query and adds the owning prefix", async () => {
+  it("queries @latest independently of the default npm tag with and without a prefix", async () => {
     const selected = await lookup(ok('"6.0.0"'));
     expect(selected.command).toEqual([
       "npm",
       "view",
       "--global",
+      "--workspaces=false",
       "--prefix",
       installation.prefix,
-      PRODUCT_IDENTITY.packageName,
+      `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
       "--fetch-retries=0",
@@ -112,7 +175,8 @@ describe("npm latest release metadata", () => {
       "npm",
       "view",
       "--global",
-      PRODUCT_IDENTITY.packageName,
+      "--workspaces=false",
+      `${PRODUCT_IDENTITY.packageName}@latest`,
       "dist-tags.latest",
       "--json",
       "--fetch-retries=0",
@@ -121,33 +185,104 @@ describe("npm latest release metadata", () => {
   });
 });
 
-describe.skipIf(process.platform !== "win32")("Windows npm updates", () => {
-  it("refuses to replace the package holding the running Node executable", async () => {
+describe("Windows npm updates", () => {
+  it("stops before replacing the Node executable and explains how to update from another installation", async () => {
+    const packageRoot = dirname(await realpath(process.execPath)).toUpperCase();
+    const prefix = String.raw`C:\Example Prefix`;
     const install = vi
       .spyOn(UpdateCommandRunner.prototype, "runInstall")
       .mockResolvedValue(ok(""));
-    const host = systemUpdateHost();
+    const host = systemUpdateHost(undefined, undefined, {}, "win32");
     try {
-      const packageRoot = dirname(await realpath(process.execPath));
-      const result = await host.installVersion(
-        { manager: "npm", prefix: dirname(packageRoot), packageRoot },
-        "7.1.0",
-        "structured",
-      );
-      expect(result).toMatchObject({
-        ok: false,
-        error: expect.stringContaining("inside the package"),
+      const result = await runUpdate("7.0.0", {
+        ...host,
+        installation: async () => ({ manager: "npm", packageRoot, prefix }),
+        latestVersion: async () => ok("7.1.0"),
+        installedVersion: async () => {
+          throw new Error("unexpected verification");
+        },
       });
       expect(install).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: "failed", reason: "install" });
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.stringContaining("npm prefix --global"),
+      );
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.stringContaining(prefix),
+      );
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.stringContaining("rea-agents@7.1.0"),
+      );
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.not.stringContaining("rerun rea update"),
+      );
     } finally {
-      await host.close?.();
       install.mockRestore();
     }
   });
+  it("checks the launcher from the same npm prefix and keeps the other verification paths", async () => {
+    const prefix = String.raw`C:\Example Prefix`;
+    const packageRoot = win32.join(
+      prefix,
+      "node_modules",
+      PRODUCT_IDENTITY.packageName,
+    );
+    const npm = { manager: "npm", prefix, packageRoot } as const;
+    const bun = {
+      manager: "bun",
+      globalDirectory: prefix,
+      packageRoot,
+    } as const;
+    const script = [
+      process.execPath,
+      join(packageRoot, "scripts", "rea.mjs"),
+      "--version",
+    ];
+    const checks: readonly [
+      NodeJS.Platform,
+      UpdateInstallation,
+      readonly string[],
+    ][] = [
+      ["win32", npm, [win32.join(prefix, "rea.cmd"), "--version"]],
+      ["win32", bun, script],
+      ["linux", npm, script],
+    ];
+    const install = vi
+      .spyOn(UpdateCommandRunner.prototype, "runInstall")
+      .mockResolvedValue(ok(""));
+    const probe = vi
+      .spyOn(UpdateCommandRunner.prototype, "runProbe")
+      .mockResolvedValue(ok("7.1.0"));
+    try {
+      for (const [platform, selected, command] of checks) {
+        const host = systemUpdateHost(undefined, undefined, {}, platform);
+        try {
+          expect(
+            await host.installVersion(selected, "7.1.0", "structured"),
+          ).toEqual(ok(undefined));
+          expect(await host.installedVersion(selected)).toEqual(ok("7.1.0"));
+          expect(probe.mock.lastCall?.[0]).toEqual(command);
+        } finally {
+          await host.close?.();
+        }
+      }
+      expect(install).toHaveBeenCalledTimes(checks.length);
+    } finally {
+      probe.mockRestore();
+      install.mockRestore();
+    }
+  });
+});
 
-  it("reads the upgraded version through the npm-generated Windows launcher", async () => {
-    const root = await mkdtemp(join(tmpdir(), "rea update "));
-    const prefix = join(root, "prefix");
+it.skipIf(process.platform !== "win32")(
+  "reads the upgraded version through the npm-generated Windows launcher",
+  async () => {
+    const root = await createTestTempDirectory("rea-update-");
+    const prefix = join(root, "npm prefix");
     const fixture = join(root, "fixture");
     const bin = join(root, "bin");
     const name = PRODUCT_IDENTITY.packageName;
@@ -156,7 +291,7 @@ describe.skipIf(process.platform !== "win32")("Windows npm updates", () => {
       npm_config_cache: join(root, "cache"),
     };
     const commands = new UpdateCommandRunner();
-    const host = systemUpdateHost();
+    const host = systemUpdateHost(undefined, root, environment);
     try {
       await mkdir(fixture);
       await mkdir(bin);
@@ -178,6 +313,7 @@ describe.skipIf(process.platform !== "win32")("Windows npm updates", () => {
           [
             "npm",
             "pack",
+            "--workspaces=false",
             fixture,
             "--ignore-scripts",
             "--offline",
@@ -192,6 +328,9 @@ describe.skipIf(process.platform !== "win32")("Windows npm updates", () => {
             "npm",
             "install",
             "--global",
+            "--workspaces=false",
+            "--no-audit",
+            "--no-fund",
             "--prefix",
             prefix,
             "--ignore-scripts",
@@ -209,7 +348,7 @@ describe.skipIf(process.platform !== "win32")("Windows npm updates", () => {
     } finally {
       await host.close?.();
       await commands.close();
-      await rm(root, { recursive: true, force: true });
     }
-  }, 30_000);
-});
+  },
+  30_000,
+);

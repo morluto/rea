@@ -24,7 +24,6 @@ const availableMemoryPermissions = z.object({
   source: z.literal("ghidra-memory-block"),
 });
 
-/** One reported memory region with its permission availability and provenance. */
 const nativeMemoryRegionSchema = baseSegment.extend({
   permissions: z.discriminatedUnion("available", [
     z.object({ available: z.literal(false), reason: z.string() }),
@@ -37,7 +36,6 @@ const nativeMemoryRegionSchema = baseSegment.extend({
   overlay: z.boolean().optional(),
 });
 
-/** Provider segment list with nested sections, as delivered by list_segments. */
 export const nativeSegmentListSchema = z.array(
   nativeMemoryRegionSchema.extend({
     sections: z.array(nativeMemoryRegionSchema),
@@ -48,7 +46,6 @@ const segmentSchema = baseSegment.extend({
   image_base: z.string().min(1).exactOptional(),
   address_space: z.string().min(1).exactOptional(),
 });
-/** Preserve reported address context in the provider segment array. */
 export const parseSegments = (
   value: JsonValue,
   operation = "list_segments",
@@ -59,7 +56,6 @@ export const parseSegments = (
     : invalidNativeOutput(operation, "segment list", parsed.error);
 };
 
-/** Return a reported overview base only when every parsed segment agrees. */
 export const parseSegmentImageBase = (
   segments: readonly SegmentSummary[],
 ): string | undefined => {
@@ -70,7 +66,6 @@ export const parseSegmentImageBase = (
     : undefined;
 };
 
-/** Project the same overview from complete lists or provider-owned aggregates. */
 export const projectBinaryOverview = (input: {
   readonly document: string;
   readonly procedure_count: number;

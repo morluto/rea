@@ -37,12 +37,10 @@ type SectionContent =
       detail?: string;
     };
 
-/** Raw section observation before nesting resolution. */
 export interface SectionDraft {
   readonly absoluteBase: number;
   readonly headerLength: number;
   readonly declaredLength: number;
-  /** Bytes actually covered inside the region (clamped on truncation). */
   readonly observedLength: number;
   readonly truncated: boolean;
   readonly malformed: boolean;
@@ -60,7 +58,6 @@ export interface SectionDraft {
         readonly dataOffset: number;
         readonly attributes: number | null;
       };
-  /** Observed payload window, if the complete header has a valid extent. */
   readonly payload: { readonly start: number; readonly end: number } | null;
 }
 
@@ -83,7 +80,6 @@ function readCommonHeader(reader: BinaryReader, start: number, end: number) {
 
 const sectionReaderFor = createBinaryReaderCache(true, "FFS sections");
 
-/** A bounded first frame establishes a section chain regardless of payload validity. */
 export function startsWithSectionFrame(region: ScanRegion): boolean {
   return hasBoundedFrame(
     sectionReaderFor(region.buffer),
@@ -155,7 +151,6 @@ function guidedSectionContent(
   };
 }
 
-/** Read one PI section chain, with each child aligned relative to its stream. */
 export function walkSections(
   region: ScanRegion,
   reserve: () => boolean = () => true,
@@ -180,7 +175,6 @@ export function walkSections(
         remainder: { kind: "limited", start: cursor },
       };
     const { commonLength, declaredLength, typeCode } = header;
-    // Even an undersized declaration has a common header we already observed.
     const observedLength = Math.max(
       commonLength,
       Math.min(declaredLength, localEnd - cursor),
@@ -259,7 +253,6 @@ export function walkSections(
     if (typeCode === 0)
       framingIssue = "Section type 0x00 is a section retrieval wildcard.";
     if (commonLength === SECTION_LAYOUT.extendedLength) {
-      // The marker is reserved in the compact header and cannot encode a length.
       if (declaredLength < SECTION_LAYOUT.largeSectionMarker)
         framingIssue = "Extended section size fits in the compact PI header.";
       else if (!largeFile)
@@ -301,14 +294,8 @@ export function walkSections(
   };
 }
 
-/**
- * EFI_AMD_ZLIB_SECTION_HEADER (UEFITool ffs.h): a 0x100-byte header —
- * 0x14 zero bytes, CompressedSize u32 LE, 0xE8 zero footer — sits between the
- * GUID-defined header and the zlib-wrapped stream at payload offset 0x100.
- */
 export const AMD_ZLIB_HEADER_LENGTH = 0x100;
 
-/** Peel the 0x100-byte AMD header off one amd-zlib payload, or null when short. */
 export function peelAmdZlibPayload(
   payload: Buffer,
 ): { stream: Buffer; declaredCompressedSize: number } | null {

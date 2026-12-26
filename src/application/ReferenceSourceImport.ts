@@ -32,7 +32,6 @@ import {
   type PreparedReferenceSourceImport,
 } from "./ReferenceSourceImportPolicy.js";
 
-/** Sort parse failures deterministically while retaining distinct reasons. */
 export const normalizeHistoricalSourceParseFailures = (
   failures: HistoricalSourceGraphInput["parse_failures"],
 ): HistoricalSourceGraphInput["parse_failures"] =>
@@ -67,8 +66,6 @@ const createShouldExclude =
     ignored: PreparedReferenceSourceImport["ignored"],
   ): ((path: string, kind: ReferenceSourceExclusionKind) => boolean) =>
   (path, kind) => {
-    // An entry of unknown kind may be a directory, so directory-only rules
-    // must still exclude it; this fails closed for caller-marked secrets.
     const patternPaths =
       kind === "directory"
         ? [`${path}/`]
@@ -113,13 +110,6 @@ const createShouldExclude =
     return true;
   };
 
-/**
- * Import a reference source directory into a committed historical source graph.
- *
- * The import is deterministic, parallel-safe, and never executes source, hooks,
- * git subprocesses, or network requests. Paths explicitly excluded by the
- * caller's reference-source policy are omitted from the graph.
- */
 export const importReferenceSource = async (
   options: ReferenceSourceImportOptions,
   resources: ArtifactResourceScope,
@@ -183,10 +173,14 @@ export const importReferenceSource = async (
   );
   const uniqueFailures = normalizeHistoricalSourceParseFailures(parseFailures);
 
-  const sortedEntries = [...entries].sort((left, right) =>
-    compareUnicodeCodePoints(left.path, right.path),
-  );
-  const sortedExclusions = sortExclusions(exclusions);
+  const inventory = {
+    entries: [...entries].sort((left, right) =>
+      compareUnicodeCodePoints(left.path, right.path),
+    ),
+    relationships: uniqueRelationships,
+    parse_failures: uniqueFailures,
+    exclusions: sortExclusions(exclusions),
+  };
   const sortedLimitations = [...limitations].sort(compareUnicodeCodePoints);
 
   const input: HistoricalSourceGraphInput = {
@@ -194,19 +188,13 @@ export const importReferenceSource = async (
     authority: "historical-reference",
     root_alias: "$REFERENCE_ROOT",
     inventory_state: historicalSourceInventoryHasPartialFacts({
-      entries: sortedEntries,
-      relationships: uniqueRelationships,
-      parse_failures: uniqueFailures,
-      exclusions: sortedExclusions,
+      ...inventory,
       limitations: sortedLimitations,
     })
       ? "partial"
       : "complete",
-    entries: sortedEntries,
-    relationships: uniqueRelationships,
-    parse_failures: uniqueFailures,
-    exclusions: sortedExclusions,
-    ...historicalSourceIndexes(sortedEntries),
+    ...inventory,
+    ...historicalSourceIndexes(inventory.entries),
     vcs,
     provenance: buildProvenance(options),
     limitations: sortedLimitations,

@@ -1,4 +1,3 @@
-/** Public browser, Electron, Inspector, and scenario operations. */
 export type BrowserObservationOperation =
   | "list_browser_targets"
   | "inspect_web_page"
@@ -18,7 +17,6 @@ export type BrowserObservationOperation =
   | "capture_browser_scenario"
   | "capture_electron_scenario";
 
-/** Stable failure reasons shared by browser-family provider adapters. */
 export type BrowserObservationFailureReason =
   | "endpoint_unreachable"
   | "invalid_endpoint_response"

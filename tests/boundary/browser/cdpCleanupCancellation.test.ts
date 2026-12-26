@@ -226,7 +226,6 @@ it("classifies cancellation that arrives during final Electron detach", async ()
     electronFileUrl: pathToFileURL(page).href,
     commandError(command) {
       if (command.method !== "Target.detachFromTarget") return undefined;
-      // This command is issued only after page inspection has completed.
       controller.abort();
       return { code: -32_000, message: "controlled detach rejection" };
     },

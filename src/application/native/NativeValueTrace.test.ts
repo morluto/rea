@@ -516,8 +516,6 @@ describe("native value failed-callee traversal", () => {
       { source: "0x1000/bad-2", target: "0x2000" },
       { source: "0x1000/good", target: "0x3000" },
     ];
-    // A new invocation retries the failed selector: failures are not cached
-    // across traces, and successful procedure identity remains separate.
     for (let run = 0; run < 2; run++) {
       attempts.length = 0;
       const result = await traceNativeValues(port, {
@@ -542,7 +540,6 @@ describe("native value failed-callee traversal", () => {
           .filter(({ kind }) => kind === "call")
           .map(({ source, target }) => ({ source, target })),
       ).toEqual(expectedCalls);
-      // A failed callee is an explicit unknown, not a traversal budget stop.
       expect(trace).toMatchObject({
         page_truncated: false,
         traversal: { status: "complete" },
@@ -1341,7 +1338,6 @@ describe("native value traversal limits and policies", () => {
     expect(
       await traced(shared.port, { procedure: "0x1000", max_depth: 1 }),
     ).toMatchObject({ traversal: { status: "complete" }, unknowns: [] });
-    // 0x2000 reaches 0x3000 at the depth limit before the seed's own call does.
     expect(shared.analyzed).toEqual(["0x1000", "0x2000", "0x3000"]);
 
     expect(
@@ -1709,7 +1705,6 @@ const thunkPort = (dossier: ReturnType<typeof jsonValueSchema.parse>) => {
   };
   return { port, attempted };
 };
-// Rows are matched by their structured fields; the reason is any explanation.
 const externalTargetUnknown = {
   procedure: "0xc000",
   address: null,
@@ -1844,7 +1839,6 @@ describe("native value trace thunk target ordering and limits", () => {
         "0x1004": [{ destination: "0x2000", status: "direct" }],
       },
     );
-    // The thunk's own model neither contains nor calls its target.
     const thunk = thunkDossier("0x2000", [node("return", "0xc000", "RETURN")]);
     const port: AnalysisOperationPort = {
       execute: (operation, parameters) =>
@@ -1897,8 +1891,6 @@ describe("native value trace thunk target ordering and limits", () => {
               )
           : graph.port.execute(operation, parameters),
     };
-    // The def-use edge fills the budget exactly, so the call is resolved and
-    // then rejected: the target is neither an edge nor queued, so it stays unexamined.
     const result = await traceNativeValues(port, {
       procedure: "0xc000",
       max_edges: 1,

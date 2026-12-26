@@ -123,8 +123,6 @@ it.each(
           .replaceAll("SLOT", value.slot)
           .replaceAll("READ", value.read),
         expression: shape.read.replaceAll("READ", value.read),
-        // The new local parent shares the same descendant. Its own slot write
-        // replaces the host value; an independent descendant keeps the old one.
         expected: shared ? !value.host : value.host,
         localCall: value.slot === "load",
       })),
@@ -185,8 +183,6 @@ it.each([
     expect(analysis.references).toContainEqual(
       expect.objectContaining({ kind: "require", specifier: null }),
     );
-    // Both executions fit the same unknown input: one retains the host loader,
-    // the other replaces it. Neither outcome can prove the static alternative absent.
     for (const preserveHost of [true, false]) {
       const calls: string[] = [];
       const module = {

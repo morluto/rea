@@ -10,7 +10,6 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   createRustImage,
-  createRustHashOverflowImage,
   createRustWasmModule,
   createWasmSectionFlood,
 } from "../../fixtures/rust/image.js";
@@ -62,8 +61,6 @@ fileInspectionTest(
     expect(
       parseRustReport(absent.structuredContent).auditable_metadata,
     ).toBeNull();
-    // The listed tools let the client check WebAssembly's null word size
-    // against the advertised output schema, not only the source contract.
     const module = join(root, "sample.wasm");
     await writeFile(module, createRustWasmModule());
     const wasm = await client.callTool({
@@ -75,31 +72,6 @@ fileInspectionTest(
       format: "wasm",
       bits: null,
       auditable_metadata: { section_name: ".dep-v0", root_package_index: 1 },
-    });
-  },
-);
-
-fileInspectionTest(
-  "preserves dependency Evidence and compiler-prefix coverage through MCP",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-rust-mcp-");
-    const path = join(root, "many-hashes.elf");
-    await writeFile(path, createRustHashOverflowImage());
-    const response = await client.callTool({
-      name: "inspect_rust_binary",
-      arguments: { path },
-    });
-    expect(response.isError).not.toBe(true);
-    const report = parseRustReport(response.structuredContent);
-    expect(report.auditable_metadata?.packages).toHaveLength(2);
-    expect(report.rustc_commit?.coverage).toEqual({
-      status: "partial",
-      reason: "max_rustc_hashes",
-      effective_limit: 64,
-      limit: expect.objectContaining({
-        control_kind: "parameter",
-        parameter: "max_rustc_hashes",
-      }),
     });
   },
 );

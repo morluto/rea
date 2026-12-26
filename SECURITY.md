@@ -82,8 +82,10 @@ from that authenticated identity. See [installation and publisher verification](
   user, or a compromised trusted client or provider. Use an appropriately
   isolated account, VM or restricted environment when handling hostile targets.
 - **Resource bounds:** timeouts, cancellation, streaming and size limits are
-  operation-specific. They are not a universal CPU, memory, disk or wall-time
-  limit on every target and third-party tool. Enforce hard host resource limits
+  operation-specific. Provider bridge message limits apply between REA and that
+  provider. The [MCP result budget and stdio frame limit](docs/reference/limits-and-recovery.md#agent-result-budget)
+  apply when delivering results to a client. REA does not impose a universal CPU,
+  memory, disk or wall-time limit on every target and third-party tool. Enforce hard host resource limits
   externally when needed. Failures of a documented boundary or cancellation
   control still warrant investigation.
 - **Data and network exposure:** Evidence, caches, checkpoints, exports and

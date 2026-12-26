@@ -9,10 +9,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
-/** One stdio MCP session for the file; each test analyzes its own directory. */
 const builtinMcp = lazyLocalToolsMcp();
 
-/** The public CLI with complete Evidence; a nonzero exit fails the test. */
 const analyze = async (cli: TestCli, root: string) => {
   const result = await cli.run({
     arguments: ["analyze-javascript-application", root, "--json"],
@@ -211,6 +209,17 @@ cliTest(
       `const fs=require('fs'); let assigned; const saved=(0, fs.readFileSync); fs.readFileSync=custom; const late=(assigned=fs.readFileSync); saved('wrapped-kept.json'); late('wrong-wrapped.json');`,
     );
     await writeFile(
+      join(root, "getter.cjs"),
+      `const box={owner:module,get reset(){delete this.owner.exports},get value(){observe(this.owner);return 0}};
+     void box.reset;
+     require('fs').readFileSync('before-getter.json');
+     const fs = require('fs');
+     const {value} = box;
+     require('fs').readFileSync('after-getter.json');
+     require('fs').readFileSync = custom;
+     fs.readFileSync('after-getter-write.json');`,
+    );
+    await writeFile(
       join(root, "global-process.cjs"),
       `process.env={MODE:'local'}; const proc=require('process'); const mode=proc.env.MODE;`,
     );
@@ -225,6 +234,7 @@ cliTest(
         .map(({ properties }) => properties.key)
         .sort(),
     ).toEqual([
+      "before-getter.json",
       "before-write.json",
       "before.json",
       "direct.json",

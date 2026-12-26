@@ -369,7 +369,6 @@ describe("CdpBrowserProvider navigation timeline", () => {
       await expect.poll(() => browser.activeConnectionCount()).toBe(0);
     },
   );
-  // Event count has no ceiling; only a dropped event truncates the timeline.
   it("returns every event of a long session timeline without truncating it", async () => {
     const timestamps = Array.from({ length: 2_001 }, (_, index) => index + 1);
     const browser = await startFakeCdpBrowser({

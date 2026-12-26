@@ -22,10 +22,6 @@ interface WindowsChangeTimeBound {
   readonly unit: "ms" | "polls";
 }
 
-/**
- * How long a fresh Windows ChangeTime may still move after a write.
- * Unset keeps the 2000 ms window this admission used before the setting existed.
- */
 export const WINDOWS_CHANGE_TIME_DRIFT_MS = {
   setting: "REA_WINDOWS_CHANGE_TIME_DRIFT_MS",
   defaultValue: DEFAULT_WINDOWS_CHANGE_TIME_DRIFT_MS,
@@ -34,7 +30,6 @@ export const WINDOWS_CHANGE_TIME_DRIFT_MS = {
   unit: "ms",
 } as const satisfies WindowsChangeTimeBound;
 
-/** Delay between ChangeTime observations. Unset keeps the 25 ms poll. */
 export const WINDOWS_CHANGE_TIME_SETTLE_POLL_MS = {
   setting: "REA_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS",
   defaultValue: DEFAULT_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS,
@@ -43,10 +38,6 @@ export const WINDOWS_CHANGE_TIME_SETTLE_POLL_MS = {
   unit: "ms",
 } as const satisfies WindowsChangeTimeBound;
 
-/**
- * How many times admission re-reads a ChangeTime that is still inside the
- * drift window. Unset keeps 40 polls, then returns the last observation.
- */
 export const WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS = {
   setting: "REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS",
   defaultValue: DEFAULT_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS,
@@ -55,7 +46,6 @@ export const WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS = {
   unit: "polls",
 } as const satisfies WindowsChangeTimeBound;
 
-/** Rejected launch value for one Windows ChangeTime settle setting. */
 export interface WindowsChangeTimeSettingFailure {
   readonly setting: string;
   readonly currentValue: string;
@@ -67,7 +57,6 @@ export interface WindowsChangeTimeSettingFailure {
   readonly update_mode: "runtime";
 }
 
-/** Effective settle budget and whether each part came from the default or a setting. */
 export interface WindowsChangeTimeSettleLimits {
   readonly driftMs: number;
   readonly driftSource: "default" | "setting" | "runtime";
@@ -91,7 +80,6 @@ const windowsChangeTimeSettingFailure = (
   update_mode: "runtime",
 });
 
-/** Name the rejected value, its source, and the allowed range. */
 const windowsChangeTimeSettingMessage = (
   failure: WindowsChangeTimeSettingFailure,
 ): string =>
@@ -103,7 +91,6 @@ const inRange = (bound: WindowsChangeTimeBound, value: string): boolean => {
   return parsed >= BigInt(bound.floor) && parsed <= BigInt(bound.maximum);
 };
 
-/** Decimal integer inside one settle setting's floor and maximum. */
 export const windowsChangeTimeSettingSchema = (bound: WindowsChangeTimeBound) =>
   z
     .string()
@@ -155,10 +142,8 @@ const readBound = (
   return undefined;
 };
 
-/** A rejected ChangeTime admission budget, carried through descriptor cleanup. */
 export class WindowsChangeTimeConfigurationError extends ConfigurationError {}
 
-/** Resolve the settle budget from one environment. Invalid values are refused. */
 export const resolveWindowsChangeTimeSettle = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<
@@ -204,7 +189,6 @@ export const resolveWindowsChangeTimeSettle = (
   });
 };
 
-/** Apply the accepted operation snapshot. An explicit caller budget is left alone. */
 export const applyWindowsChangeTimeSnapshot = (
   limits: WindowsChangeTimeSettleLimits,
 ): WindowsChangeTimeSettleLimits => {

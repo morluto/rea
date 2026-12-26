@@ -1,5 +1,6 @@
 import {
   ZIP_CLASSIC_DIRECTORY_LIMITS,
+  ZIP_DIRECTORY_SIGNATURE,
   ZIP_CLASSIC_DISK_OFFSETS,
   ZIP_SINGLE_VOLUME,
   ZIP64_END,
@@ -8,17 +9,12 @@ import {
 import { ZIP_CENTRAL_HEADER } from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD } from "../zip/zipExtraFields.js";
 
-/**
- * The exported module's zip and gzip readers: the central directory read a
- * record at a time, entries read in bounded chunks, a gzip file's document
- * within an entry's limits, and each one's view by the rules a file's follow,
- * with REA's limits and wording. Part of the module's helpers.
- */
 export const PYTHON_ZIP_HELPERS = String.raw`
 ZIP_READ_CHUNK = 64 * 1024
 #: Small, since the end of each gzip member copies what is left of the piece it was read from.
 GZIP_READ_CHUNK = 4 * 1024
 ZIP_END = b"PK\x05\x06"
+ZIP_DIRECTORY_SIGNATURE = ${JSON.stringify(ZIP_DIRECTORY_SIGNATURE)}
 ZIP_CENTRAL_LAYOUT = ${JSON.stringify(ZIP_CENTRAL_HEADER)}
 ZIP_CENTRAL = ZIP_CENTRAL_LAYOUT["signature"].to_bytes(4, "little")
 ZIP64_LOCATOR = b"PK\x06\x07"
@@ -108,28 +104,22 @@ def _zip64_directory_record(file, record: int, locator: int):
     return header
 
 
-def _zip_end(file, size: int):
-    """Read the classic end and any declared Zip64 frame from the single supplied volume."""
-    window = min(size, 22 + 0xFFFF)
-    file.seek(size - window)
-    tail = file.read(window)
-    at = tail.rfind(ZIP_END, 0, len(tail) - 18)
-    while at >= 0 and at + 22 + int.from_bytes(tail[at + 20:at + 22], "little") != len(tail):
-        at = tail.rfind(ZIP_END, 0, at + 3)
-    if at < 0:
-        return None
+def _zip_end_at(file, tail: bytes, at: int, end: int):
     entries_on_disk, total, length, offset = struct.unpack_from("<HHII", tail, at + 8)
     classic_disks = [struct.unpack_from("<H", tail, at + field)[0] for field in ZIP_CLASSIC_DISK_OFFSETS]
-    end = size - window + at
     classic = ((end, length, offset, total)
                if entries_on_disk == total and all(disk in ZIP_SINGLE_VOLUME["classic"] for disk in classic_disks)
                else None)
-    locator_at = end - ZIP64_LOCATOR_LAYOUT["bytes"]
+    locator_bytes = ZIP64_LOCATOR_LAYOUT["bytes"]
+    locator_at = end - locator_bytes
     if locator_at < 0:
         return classic
-    file.seek(locator_at)
-    locator = file.read(ZIP64_LOCATOR_LAYOUT["bytes"])
-    if len(locator) != ZIP64_LOCATOR_LAYOUT["bytes"] or locator[:4] != ZIP64_LOCATOR:
+    if at >= locator_bytes:
+        locator = tail[at - locator_bytes:at]
+    else:
+        file.seek(locator_at)
+        locator = file.read(locator_bytes)
+    if len(locator) != locator_bytes or locator[:4] != ZIP64_LOCATOR:
         return classic
     declared = struct.unpack_from("<Q", locator, ZIP64_LOCATOR_LAYOUT["recordOffset"])[0]
     fallback = locator_at - ZIP64_END_LAYOUT["fixedBytes"]
@@ -155,6 +145,65 @@ def _zip_end(file, size: int):
     return classic
 
 
+def _zip_central_header(file, remaining: int):
+    width = ZIP_CENTRAL_LAYOUT["bytes"]
+    if remaining < width:
+        return None
+    fixed = file.read(width)
+    if len(fixed) != width or fixed[:4] != ZIP_CENTRAL:
+        return None
+    name, extra, comment = struct.unpack_from("<HHH", fixed, ZIP_CENTRAL_LAYOUT["nameBytesOffset"])
+    variable = name + extra + comment
+    if width + variable > remaining:
+        return None
+    return fixed, name, extra, variable
+
+
+def _valid_zip_directory_suffix(file, start: int, end: int) -> bool:
+    if start == end:
+        return True
+    width = ZIP_DIRECTORY_SIGNATURE["bytes"]
+    if end - start < width:
+        return False
+    file.seek(start)
+    header = file.read(width)
+    return (len(header) == width
+            and int.from_bytes(header[:4], "little") == ZIP_DIRECTORY_SIGNATURE["signature"]
+            and start + width + struct.unpack_from("<H", header, ZIP_DIRECTORY_SIGNATURE["sizeOffset"])[0] == end)
+
+
+def _zip_end(file, size: int):
+    """Read the classic end and any declared Zip64 frame from the single supplied volume."""
+    tail_start = max(0, size - 22 - 0xFFFF)
+    file.seek(tail_start)
+    tail = file.read(size - tail_start)
+    before = len(tail) - 22 + len(ZIP_END)
+    empty = None
+    while before >= len(ZIP_END):
+        at = tail.rfind(ZIP_END, 0, before)
+        if at < 0:
+            break
+        before = at + len(ZIP_END) - 1
+        if at + 22 + int.from_bytes(tail[at + 20:at + 22], "little") != len(tail):
+            continue
+        candidate = _zip_end_at(file, tail, at, tail_start + at)
+        if candidate is None:
+            continue
+        end, length, _, total = candidate
+        start = end - length
+        if start < 0 or total * ZIP_CENTRAL_LAYOUT["bytes"] > length:
+            continue
+        if total == 0:
+            if empty is None and _valid_zip_directory_suffix(file, start, end):
+                empty = candidate
+            continue
+        file.seek(start)
+        first = _zip_central_header(file, length)
+        if first is not None:
+            return (*candidate, first)
+    return (*empty, None) if empty is not None else None
+
+
 def _zip_extras(extra: bytes):
     """Check all framed fields before selection and return the last Unicode Path and the other original bytes."""
     at, copied, selected, kept = 0, 0, None, None
@@ -173,6 +222,8 @@ def _zip_extras(extra: bytes):
             kept += extra[copied:at]
             copied = end
         at = end
+    if at != len(extra):
+        raise zipfile.BadZipFile("Corrupt extra field")
     if selected is None:
         return None, extra
     kept += extra[copied:]
@@ -209,30 +260,20 @@ def _zip_directory(file, size: int, keep: int):
     located = _zip_end(file, size)
     if located is None:
         return None
-    end, length, declared, total = located
+    end, length, declared, total, first = located
     start = end - length
-    if start < 0:
-        return None
-    file.seek(start)
-    records, names, count, seen, at = [], [], 0, 0, start
-    fixed_bytes = ZIP_CENTRAL_LAYOUT["bytes"]
-    while at < end:
-        if at + fixed_bytes > end:
+    records, names, count, at = [], [], 0, start
+    for _ in range(total):
+        header = first if at == start else _zip_central_header(file, end - at)
+        if header is None:
             return None
-        fixed = file.read(fixed_bytes)
-        if len(fixed) < fixed_bytes or fixed[:4] != ZIP_CENTRAL:
-            return None
+        fixed, name_length, extra_length, variable_bytes = header
         made_by, flags = struct.unpack_from("<H2xH", fixed, 4)
-        name_length, extra_length, comment_length = struct.unpack_from("<HHH", fixed, ZIP_CENTRAL_LAYOUT["nameBytesOffset"])
         external = struct.unpack_from("<I", fixed, 38)[0]
-        variable_bytes = name_length + extra_length + comment_length
-        at += fixed_bytes + variable_bytes
-        if at > end:
-            return None
+        at += len(fixed) + variable_bytes
         rest = file.read(variable_bytes)
         if len(rest) < variable_bytes:
             return None
-        seen += 1
         extra_end = name_length + extra_length
         raw = rest[:name_length]
         selected, extra = _zip_extras(rest[name_length:extra_end])
@@ -242,7 +283,9 @@ def _zip_directory(file, size: int, keep: int):
             if len(records) < keep:
                 records.append(_zip_kept_record(fixed, raw, extra, rest[extra_end:]))
                 names.append(name)
-    return (start, declared, records, count, names) if seen == total else None
+    if total and not _valid_zip_directory_suffix(file, at, end):
+        return None
+    return start, declared, records, count, names
 
 
 class _BoundedArchive(io.RawIOBase):

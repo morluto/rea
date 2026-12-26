@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -12,8 +14,10 @@ import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
 } from "../../tests/fixtures/artifactInventory.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { psxExe } from "../domain/psxExe.fixture.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
@@ -107,6 +111,22 @@ describe("PS-X EXE reader", () => {
     });
   });
 
+  it("inventories nonzero reserved header bytes as unknown coverage", async () => {
+    const exe = psxExe();
+    exe[0x38] = 0x12;
+    const result = await readArtifactEntries(
+      new PsxExeArtifactReader(await write(exe)),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "PS-X EXE header reserved bytes at 0x38..0x4B contain 1 nonzero byte(s), the first at offset 0x38; they are not interpreted.",
+        ],
+      },
+    ]);
+  });
+
   it("refuses a header cut short with the offset where the file ends", async () => {
     const exe = psxExe().subarray(0, 0x100);
     await expect(
@@ -116,27 +136,92 @@ describe("PS-X EXE reader", () => {
       parseFailure: { kind: "truncated", format: "psx-exe", offset: 0x100 },
     });
     expect(await parseBinaryTarget(await write(exe))).toMatchObject({
-      ok: false,
-      error: { constraint: "file_format_rejected" },
+      ok: true,
+      value: { kind: "archive", format: "psx-exe" },
+    });
+  });
+
+  it("reports a magic-only header as truncated through the resolved reader", async () => {
+    const exe = psxExe().subarray(0, 8);
+    const path = await write(exe, "magic-only.bin");
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "psx-exe" },
+    });
+    await expect(
+      readArtifactEntries(new PsxExeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "psx-exe",
+        offset: 8,
+        extent: { availableBytes: 8, requiredBytes: 0x800 },
+      },
     });
   });
 
   it("charges both members against artifact_limits.expanded_bytes", async () => {
     const exe = psxExe();
-    const reader = new PsxExeArtifactReader(await write(exe), undefined, 16);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 16,
-          required_value: exe.length,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new PsxExeArtifactReader(await write(exe), undefined, 16),
+    );
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 16,
+        required_value: exe.length,
+      },
+    });
   });
+});
+
+it.each([4, 5, 6, 7])(
+  "reports a file cut after %i bytes of the magic as a truncated header",
+  async (availableBytes) => {
+    const exe = psxExe().subarray(0, availableBytes);
+    const path = await write(exe, "cut-magic.bin");
+    expect(classifyArtifactBytesAtPath(path, exe)).toEqual({
+      kind: "container",
+      format: "psx-exe",
+    });
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "psx-exe" },
+    });
+    await expect(
+      readArtifactEntries(new PsxExeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "psx-exe",
+        detail: `PS-X EXE header ends at 0x800; the file ends at offset 0x${availableBytes.toString(16)}.`,
+        offset: availableBytes,
+        field: "header",
+        extent: { availableBytes, requiredBytes: 0x800 },
+      },
+    });
+  },
+);
+
+it("keeps short leads, other bytes and retained prefixes out of the format", () => {
+  const exe = psxExe();
+  const otherLastByte = Buffer.concat([
+    Buffer.from("PS-X EXF", "latin1"),
+    exe.subarray(8, 16),
+  ]);
+  for (const [bytes, fileSize] of [
+    [exe.subarray(0, 3), 3],
+    [Buffer.from("PS-Y", "latin1"), 4],
+    [otherLastByte, otherLastByte.length],
+    [exe.subarray(0, 7), exe.length],
+  ] as const)
+    expect(
+      classifyArtifactBytesAtPath("cut-magic.bin", bytes, fileSize).format,
+    ).toBe("file");
 });

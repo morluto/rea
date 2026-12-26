@@ -8,6 +8,7 @@ import { currentMcpToolRequest } from "../server/McpToolRequest.js";
 import { createToolResultDelivery } from "../server/toolResult.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import { ok } from "../domain/result.js";
+import { createDeferred } from "../../tests/fixtures/binarySession.js";
 
 const collectStdout = (stream: PassThrough): JSONRPCMessage[] => {
   const messages: JSONRPCMessage[] = [];
@@ -533,7 +534,6 @@ it("finishes EOF drain when cancellation preceded the response write", async () 
   const sending = transport.send({ jsonrpc: "2.0", id: 1, result: {} });
   stdin.end();
   try {
-    // Let the EOF drain check run while the write is still held.
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
@@ -549,3 +549,116 @@ it("finishes EOF drain when cancellation preceded the response write", async () 
     await sending.catch(() => undefined);
   }
 });
+
+it("cancels a running MCP request when stdout closes before its reply starts", async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const sent = collectStdout(stdout);
+  const failed = vi.fn();
+  const transport = new DrainingStdioTransport(stdin, stdout, {
+    onDeliveryError: failed,
+  });
+  const server = new EvidenceMcpServer(
+    { name: "stdio-disconnect-test", version: "1" },
+    {},
+    undefined,
+    createToolResultDelivery(4096),
+  );
+  server.enableRequestTracking();
+  const started = createDeferred<AbortSignal>();
+  const release = createDeferred<void>();
+  server.registerTool("held", {}, async (context) => {
+    started.resolve(context.mcpReq.signal);
+    await release.promise;
+    return { content: [{ type: "text", text: "done" }] };
+  });
+  await server.connect(transport);
+  try {
+    stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 0,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "stdio-test", version: "1" },
+        },
+      }) + "\n",
+    );
+    await expect
+      .poll(() => sent)
+      .toContainEqual(
+        expect.objectContaining({ id: 0, result: expect.any(Object) }),
+      );
+    stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    stdin.write(
+      '{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"held","arguments":{}}}\n',
+    );
+    const signal = await started.promise;
+    const closed = new Promise<void>((resolve) =>
+      stdout.once("close", resolve),
+    );
+    stdout.destroy();
+    await closed;
+
+    expect(failed).toHaveBeenCalledOnce();
+    expect(signal.aborted).toBe(true);
+    expect(stdin.listenerCount("data")).toBe(0);
+  } finally {
+    release.resolve();
+    await server.close();
+    await server.drainRequests();
+    stdin.destroy();
+    stdout.destroy();
+  }
+});
+
+it.each([
+  { pending: 1, acknowledgedBeforeClose: false },
+  { pending: 3, acknowledgedBeforeClose: true },
+])(
+  "retires $pending pending MCP sends on silent stdout closure before stdin EOF",
+  async ({ pending, acknowledgedBeforeClose }) => {
+    const input = new PassThrough();
+    let acknowledge = acknowledgedBeforeClose;
+    const output = new Writable({
+      write(_chunk, _encoding, done) {
+        if (!acknowledge) return;
+        acknowledge = false;
+        done();
+      },
+    });
+    const failed = vi.fn();
+    const transport = new DrainingStdioTransport(input, output, {
+      onDeliveryError: failed,
+    });
+    await transport.start();
+    try {
+      if (acknowledgedBeforeClose)
+        await transport.send({ jsonrpc: "2.0", id: 0, result: {} });
+
+      const sends = Promise.allSettled(
+        Array.from({ length: pending }, (_, index) =>
+          transport.send({ jsonrpc: "2.0", id: index + 1, result: {} }),
+        ),
+      );
+      const closed = new Promise<void>((resolve) =>
+        output.once("close", resolve),
+      );
+      output.destroy();
+      await closed;
+
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(input.listenerCount("data")).toBe(0);
+      expect(output.listenerCount("close")).toBe(0);
+      expect((await sends).map(({ status }) => status)).toEqual(
+        Array.from({ length: pending }, () => "rejected"),
+      );
+    } finally {
+      await transport.close();
+      output.destroy();
+      input.destroy();
+    }
+  },
+);

@@ -1,12 +1,8 @@
 # Windows Ghidra P0
 
-This guide describes repository main. npm 4.1.0 includes the Windows
-native bundle; check the [release boundary](../getting-started/installation.md#released-package-and-main)
-before applying these instructions to an older published package.
-Native x86 (32-bit) PE support is available on repository main; npm releases
-through 5.0.0 admit x86-64 PE targets on Windows.
-
-Status: experimental Windows x64 support for the read-only P0 boundary. Windows
+This guide describes experimental Windows x64 support for the read-only P0
+boundary. See the [release boundary](../getting-started/installation.md#released-package-and-main)
+when choosing a published REA package. Windows
 package builds bundle native process, filesystem, and DACL controls. REA
 uses them automatically when the analyst selects a Ghidra operation; no
 additional permission flag or degraded mode is required.
@@ -20,7 +16,7 @@ additional permission flag or degraded mode is required.
 - an explicit native, non-managed x86, x86-64, ARMNT (Thumb-2) or ARM64 PE application/DLL, a
   [DOS MZ executable](ghidra-dos.md), or a
   [raw NMOS 6502 image](raw-binary.md#nmos-6502) with a caller-supplied entry; and
-- the 27 read-only Ghidra inventory, memory, and function-analysis operations.
+- read-only Ghidra inventory, memory, and function-analysis operations.
 
 Loaded memory reads and file offsets preserve Ghidra's observed source mappings.
 PE load-image inspection returns an explicit unsupported attestation status.
@@ -40,6 +36,16 @@ This boundary does not establish general Windows feature parity. Ghidra GUI
 state, annotations, other target architectures and formats, and Hopper-only
 operations remain unavailable through this provider. Managed PE/CLI inspection
 uses its separate execution-free provider.
+
+## ELF targets on Windows
+
+Windows Ghidra P0 declines ELF executables and shared libraries, including
+Android native libraries, with `target_format_unsupported`. For an ELF
+import, run REA, Linux Ghidra, and a supported Linux JDK inside WSL2 or on a
+supported Linux host. Follow the
+[Ghidra installation instructions](../getting-started/installation.md#ghidra),
+then reopen the target using its Linux path. Launch the REA MCP server in that
+environment so it uses the Linux provider.
 
 Raw 6502 imports retain the same native filesystem and process ownership
 requirements. The complete image must fit in the 16-bit address space; no
@@ -61,6 +67,17 @@ into the analyst process or execute its entry routine. The source-owned DLL
 fixtures have no entry routine or imports and expose two exported functions.
 The same native snapshot, path-admission and cleanup requirements apply to EXEs
 and DLLs.
+
+## Mach-O targets on Windows
+
+Windows Ghidra P0 declines Mach-O executables with `target_format_unsupported`.
+If you already have [IDA configured](ida-provider.md), select it for a supported
+thin Mach-O. For a universal binary, follow IDA's slice guidance before opening
+the target.
+
+To use Ghidra, reopen the target on a supported Linux or macOS host. From
+Windows, follow the [WSL2 setup above](#elf-targets-on-windows) and open the
+Mach-O using its Linux path.
 
 ## Database edit boundary
 

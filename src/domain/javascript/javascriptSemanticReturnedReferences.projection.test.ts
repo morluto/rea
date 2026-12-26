@@ -242,7 +242,6 @@ it("does not traverse lexical aliases again as independent ambient writes accumu
   const observed = returned(read);
   expect(observed.references).toEqual([{ node: expected, projection: [] }]);
 
-  // Returning the retained result witnesses that no new alias walk ran.
   for (let index = 0; index < length; index++) {
     retainSemanticAmbientEffect(
       state,
@@ -307,8 +306,6 @@ it("classifies each binding's ambient dependencies once per returned walk", () =
   expect(result.references).toEqual([
     { node: returnedExpression(parsed.program, "output"), projection: [] },
   ]);
-  // Each source read still selects its initializer. The extra dependency
-  // check describes the binding once, irrespective of the number of reads.
   expect(dependencyChecks).toBeGreaterThanOrEqual(count);
   expect(dependencyChecks).toBeLessThan(count + 8);
 });

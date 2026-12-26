@@ -32,7 +32,6 @@ import {
   ghidraSessionCommonLimitations,
 } from "../../../src/ghidra/GhidraProviderCapabilities.js";
 
-/** The limitations a session states, with the default cancel grace this harness applies. */
 const sessionLimitationsFor = (operation: string): readonly string[] => [
   ...ghidraSessionCommonLimitations(
     "fresh-import",
@@ -338,7 +337,6 @@ it("rejects contradictory annotation readback across the provider and MCP bounda
   }
 });
 
-/** Connect a Ghidra MCP session whose bridge returns the current `output`. */
 const connectNamingMcp = async (name: string) => {
   const requests: Readonly<Record<string, JsonValue>>[] = [];
   const bridge = { output: null as unknown };
@@ -347,7 +345,6 @@ const connectNamingMcp = async (name: string) => {
     return Promise.resolve(ok(jsonValueSchema.parse(bridge.output)));
   });
   const { tools } = await harness.mcp.listTools();
-  // Validate every reply against the advertised named output schema.
   const call = (tool: string, arguments_: Record<string, unknown>) => {
     const toolDefinition = tools.find((item) => item.name === tool);
     if (toolDefinition === undefined) throw new Error(`Missing ${tool}`);
@@ -406,9 +403,6 @@ it("routes address naming to Ghidra with compact results and retained failure re
       raw_result: held,
     });
 
-    // Bridge reply for three competing requests, a dependent request, the
-    // independent rename of the address holding its name before the batch,
-    // and an address space the target does not define.
     const results = {
       "0x1000": false,
       "0x2000": false,
@@ -448,13 +442,10 @@ it("routes address naming to Ghidra with compact results and retained failure re
     }
     for (const evidence of batches) {
       expect(evidence.normalized_result).toEqual(results);
-      // Failure facts are retained without a second copy of the booleans.
       expect(evidence.raw_result).toEqual(facts);
       expect(evidence.parameters).toEqual({ names });
     }
-    // Equal canonical parameters and outcomes give one Evidence identity.
     expect(batches[1]!.evidence_id).toBe(batches[0]!.evidence_id);
-    // The bridge still receives the caller's member order; it is not a choice.
     expect(
       requests
         .slice(2, 4)
@@ -492,7 +483,6 @@ it("retains one large contested destination in linear Evidence", async () => {
   );
   try {
     const sizes = [];
-    // The largest batch fits the default 1,024-element MCP input allowance.
     for (const count of [250, 1_000]) {
       const addresses = Array.from(
         { length: count },
@@ -525,7 +515,6 @@ it("retains one large contested destination in linear Evidence", async () => {
       expect(facts.conflicts[0]!.requested_by).toEqual(addresses);
       sizes.push(JSON.stringify(evidence.raw_result).length / count);
     }
-    // Bytes per conflicting address stay constant as the group grows.
     expect(sizes[1]! / sizes[0]!).toBeLessThan(1.05);
     expect(sizes[1]!).toBeLessThan(120);
   } finally {
@@ -550,16 +539,13 @@ it("rejects Ghidra naming replies whose outcomes and reasons disagree", async ()
     ["set_address_name", { applied: false, failure: null }],
     ["set_addresses_names", { "0x1000": false }],
     reply("set_addresses_names", { "0x1000": false, "0x2000": true }, {}),
-    // A conflict reason without its shared destination, or one it is not in.
     reply("set_addresses_names", { "0x1000": false }, { "0x1000": duplicate }),
     reply("set_addresses_names", { "0x1000": false }, { "0x1000": duplicate }, [
       contested("g_shared", ["0x2000", "0x3000"]),
     ]),
-    // A requesting address omitted from the failures.
     reply("set_addresses_names", { "0x1000": false }, { "0x1000": duplicate }, [
       pair,
     ]),
-    // A held reason for a destination nobody else holds.
     reply(
       "set_addresses_names",
       { "0x1000": false },
@@ -572,7 +558,6 @@ it("rejects Ghidra naming replies whose outcomes and reasons disagree", async ()
       { "0x1000": failure("0x1000", "invalid_name", 0) },
       [contested("g_free", ["0x1000"], ["0x3000"])],
     ),
-    // A single edit cannot report a batch-only reason or several keys.
     reply(
       "set_address_name",
       { "0x1000": false, "0x2000": false },
@@ -763,14 +748,10 @@ describe("Ghidra MCP evidence parity", () => {
             .limitations,
         },
         limitations: expect.arrayContaining([
-          // Wording-tolerant: the loop below already pins the provider's exact
-          // text, so a literal here would only re-couple the test to prose.
           expect.stringMatching(/auto.analysis.*complete/iu),
           expect.stringMatching(/original executable bytes.*unchanged/iu),
         ]),
       });
-      // Every source-declared limitation must survive the MCP projection;
-      // pinning a literal here re-copies prose the provider owns.
       for (const limitation of sessionLimitationsFor("analyze_function")) {
         expect(analyzed.limitations).toContain(limitation);
       }

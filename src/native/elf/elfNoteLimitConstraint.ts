@@ -10,7 +10,6 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { ELF_NOTE_TEXT_ALLOWANCE } from "./ElfNoteParser.js";
 
-/** Project a shared note-reader limit using the calling operation's bounds. */
 export const elfNoteLimitConstraint = (
   operation: string,
   failure: unknown,

@@ -7,14 +7,12 @@ import { retainedEvidenceReferenceSchema } from "./evidenceReference.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { portableBundleNameSchema } from "./portableBundleName.js";
 
-/** A durably published bundle retained when later cleanup fails. */
-export interface EnvironmentBundlePublication {
+export type EnvironmentBundlePublication = {
   readonly kind: "environment-bundle-publication";
   readonly directory: string;
   readonly files: readonly { readonly path: string; readonly bytes: number }[];
-}
+};
 
-/** Capture Evidence retained in this session, or one capture Evidence file on this host. */
 const environmentCaptureSourceSchema = z.discriminatedUnion("kind", [
   retainedEvidenceReferenceSchema.describe(
     "Capture Evidence this session retained, such as a capture_browser_scenario or inspect_web_network_capture result.",
@@ -59,7 +57,6 @@ export type ExportEnvironmentBundleInput = z.infer<
   typeof exportEnvironmentBundleInputSchema
 >;
 
-/** What a built or planned bundle serves and holds; environment-build prints the same report. */
 export const environmentBuildReportSchema = z.strictObject({
   status: z.enum(["built", "planned"]),
   directory: z.string().nullable(),

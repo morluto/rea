@@ -4,14 +4,13 @@ import {
   MINIMUM_REGEX_WORKER_HEAP_REQUEST_MIB,
   MAXIMUM_REGEX_WORKER_HEAP_REQUEST_MIB,
 } from "../domain/analysisResourceLimits.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
 
 export const REGEX_WORKER_HEAP_REQUEST_SETTING =
   "REA_REGEX_WORKER_HEAP_REQUEST_MIB";
 
-/** Effective regex worker heap request and where its value came from. */
 export interface RegexWorkerHeapRequest {
   readonly heapMiB: number;
   readonly source: "default" | "setting" | "runtime";
@@ -24,14 +23,12 @@ export const DEFAULT_REGEX_WORKER_HEAP_REQUEST: RegexWorkerHeapRequest = {
 
 const regexWorkerHeapRequestConstraint = `${REGEX_WORKER_HEAP_REQUEST_SETTING} must be a decimal integer from ${String(MINIMUM_REGEX_WORKER_HEAP_REQUEST_MIB)} to ${String(MAXIMUM_REGEX_WORKER_HEAP_REQUEST_MIB)} MiB; the default is ${String(DEFAULT_REGEX_WORKER_HEAP_REQUEST_MIB)} MiB. A request below ${String(MINIMUM_REGEX_WORKER_HEAP_REQUEST_MIB)} MiB aborts the worker during startup, and a larger value is refused.`;
 
-/** Optional decimal mebibyte count for the regex worker old-generation request. */
 export const regexWorkerHeapRequestMiBSchema = positiveDecimalIntegerSchema(
   MINIMUM_REGEX_WORKER_HEAP_REQUEST_MIB,
   MAXIMUM_REGEX_WORKER_HEAP_REQUEST_MIB,
   regexWorkerHeapRequestConstraint,
 );
 
-/** Resolve the effective request from one environment value. */
 export const parseRegexWorkerHeapRequest =
   defaultedNumberSettingParser<RegexWorkerHeapRequest>(
     REGEX_WORKER_HEAP_REQUEST_SETTING,
@@ -41,11 +38,6 @@ export const parseRegexWorkerHeapRequest =
     (heapMiB) => ({ heapMiB, source: "setting" }),
   );
 
-/**
- * Resolve the request from a composition root's selected environment. An
- * invalid setting is refused, not ignored. Callers that already resolved it
- * at startup pass that value through instead of reading the environment again.
- */
 export const resolveRegexWorkerHeapRequest = (
   environment: Readonly<Record<string, string | undefined>>,
 ): RegexWorkerHeapRequest => {
@@ -63,7 +55,6 @@ export const resolveRegexWorkerHeapRequest = (
 const regexWorkerHeapFacts = (request: RegexWorkerHeapRequest): string =>
   `The effective ${REGEX_WORKER_HEAP_REQUEST_SETTING} value is ${String(request.heapMiB)} MiB (source ${request.source}; default ${String(DEFAULT_REGEX_WORKER_HEAP_REQUEST_MIB)} MiB, floor ${String(MINIMUM_REGEX_WORKER_HEAP_REQUEST_MIB)} MiB, maximum ${String(MAXIMUM_REGEX_WORKER_HEAP_REQUEST_MIB)} MiB).`;
 
-/** Recovery after this REA process has exited. */
 export const regexWorkerHeapRequestRecovery = (
   request: RegexWorkerHeapRequest,
 ): string =>
@@ -73,7 +64,6 @@ export const regexWorkerHeapRequestRecovery = (
     "A positive Node --max-old-space-size, including NODE_OPTIONS, overrides this request and sets the effective heap. That flag is not limited by this setting's floor or maximum. Raising host memory alone does not raise the request.",
   ].join(" ");
 
-/** Recovery while this session can still call update_analysis_settings. */
 export const regexWorkerHeapRequestContinuingRecovery = (
   request: RegexWorkerHeapRequest,
 ): string =>

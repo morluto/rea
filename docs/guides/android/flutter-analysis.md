@@ -29,15 +29,21 @@ stays selectable and keeps that label in the result.
 
 ## Optional retained AOT delivery
 
-MCP `inspect_dart_aot` keeps complete output when `detail` is omitted or
-`"complete"`. Explicit `detail: "summary"` returns the selected target/ABI/library
+The one-shot CLI command `rea inspect-dart-aot` returns complete Evidence
+inline and has no `--detail` option.
+
+On MCP, automatic delivery and recovery follow the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+
+Explicit `detail: "summary"` returns the selected target/ABI/library
 identity, all snapshot headers, structural coverage, string-pool coverage and
 original lower-bound counts without the string lists. It retains complete source
 Evidence and returns a distinct linked `inspect_analysis_view` summary. Analysis
-and the caller's ABI choice are unchanged; one-shot CLI output stays complete.
+and the caller's ABI choice are unchanged.
 
-Use `normalized_result.parent_evidence_id` as the retained source for
-`inspect_analysis_view`, with `view: {kind: "dart-aot", collection: "package_uris",
+For that explicit summary, use `normalized_result.parent_evidence_id` as the
+retained source for `inspect_analysis_view`, with
+`view: {kind: "dart-aot", collection: "package_uris",
 offset: 0, limit: 64}`. Collections are `package_uris`, `dart_uris` and
 `class_like_tokens`. Pages preserve the original strings and order, selected ABI,
 library identity and source coverage. `returned_counts` describe producer-returned
@@ -51,13 +57,15 @@ server; older servers keep the complete request after schema discovery.
 
 `inspect_dart_aot` reads one ABI's `libapp.so` in full and reports:
 
-- **Snapshot sections** — the four `_kDart*Snapshot*` symbols located
-  through the ELF **dynamic symbol table** (ELF32 and ELF64, little-endian,
-  every read bounds-checked), each with file offset, size, and — for data
-  sections, which carry the `f5f5dcdc` magic — the parsed header kind and
-  length (the stored length excludes the four magic bytes). Data headers
-  whose declared snapshot length does not fit their symbol retain their
-  observed fields and report partial coverage. `libapp.snapshot_profile`
+- **Snapshot sections** — recognized `_kDart*Snapshot*` symbols from the ELF
+  **dynamic symbol table** (ELF32 and ELF64, little-endian, every read
+  bounds-checked). The legacy-split profile uses four symbols and the unified
+  profile uses two. The `sections` list also retains observed aliases and
+  exports from the other profile. Each entry reports its file offset, size,
+  and — for data sections, which carry the `f5f5dcdc` magic — the parsed
+  header kind and length (the stored length excludes the four magic bytes).
+  Data headers whose declared snapshot length does not fit their symbol
+  retain their observed fields and report partial coverage. `libapp.snapshot_profile`
   identifies `legacy-split` for the kind 3 FullAOT layout in Dart 2.14 or
   `unified` for the kind 2 FullAOT layout from the VM-isolate removal. It is
   `null` when the data headers leave the profile unresolved. Older Evidence
@@ -89,8 +97,13 @@ server; older servers keep the complete request after schema discovery.
 
 ## Interpret the result
 
-- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` exists. A
-  negative answer reports complete coverage: absence is an answer.
+- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` or
+  `lib/<abi>/libflutter.so` exists. An APK with neither library returns `false`,
+  an empty `normalized_result.abis` list and complete coverage. A debug (JIT)
+  build ships `libflutter.so` without `libapp.so`: it returns `true` with partial
+  coverage, each of its ABIs reports `libapp.present: false` and retains the
+  engine digest under `libflutter.sha256`, and the limitations state that no
+  AOT payload was found.
 - **`snapshot_hash`** is the Dart build hash observed 20 bytes after the
   snapshot magic (`f5 f5 dc dc`) inside `libapp.so`. Identification scans
   byte patterns, while AOT inspection reads headers at the exported data boundaries.

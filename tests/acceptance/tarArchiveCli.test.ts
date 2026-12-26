@@ -1,23 +1,16 @@
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
+import { arArchive } from "../../src/domain/arFormat.fixture.js";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
 import { expect } from "vitest";
 
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import {
-  gzipTarFixture,
-  withGzipComment,
-  withGzipExtraField,
-  RELEASE_TAR_MEMBERS,
-  tarFixture,
-  tarMembers,
-} from "../fixtures/tar.js";
+import { tarFixture, tarHeader, tarMembers } from "../fixtures/tar.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 
+// distinct-adapter: CLI compares two tar files and checks the refusal's exit status. MCP checks summary, retained views and extraction in one session.
 cliTest(
   "compares the stored TAR symlink destination and permissions",
   async ({ cli }) => {
@@ -70,119 +63,70 @@ cliTest(
   },
 );
 
-cliTest.for([
-  {
-    name: "release.tar",
-    bytes: tarFixture(RELEASE_TAR_MEMBERS),
-    compression: "none",
-  },
-  {
-    name: "release.tar.gz",
-    bytes: gzipTarFixture(RELEASE_TAR_MEMBERS),
-    compression: "gzip",
-  },
-  {
-    name: "release-with-extra",
-    bytes: withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 9000),
-    compression: "gzip",
-  },
-  {
-    name: "release-with-comment",
-    bytes: withGzipComment(
-      gzipTarFixture(RELEASE_TAR_MEMBERS),
-      "C".repeat(14000),
-    ),
-    compression: "gzip",
-  },
-  {
-    name: "release-with-extra-and-comment",
-    bytes: withGzipComment(
-      withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 9000),
-      "C".repeat(3200),
-    ),
-    compression: "gzip",
-  },
-] as const)(
-  "inventories and extracts $name through the compiled CLI",
-  async ({ name, bytes, compression }, { cli }) => {
-    const directory = await createTestTempDirectory("rea-tar-cli-");
-    const source = join(directory, name);
-    await writeFile(source, bytes);
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { graph } = readArtifactInspection(inspected);
-    expect(graph.manifest.root_format).toBe("tar");
-    expect(graph.coverage.status).toBe("complete");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ kind: "tar", compression, end_state: "end-marker" });
-    expect(
-      graph.occurrences
-        .filter((row) => row.entry_kind === "file" && row.logical_path !== ".")
-        .map((row) => row.logical_path)
-        .sort(),
-    ).toEqual(["app/data.pck", "app/run.x86_64"]);
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
-    });
-    const result = readTemporaryArtifactExtraction(extracted);
-    expect(result.containment_verified).toBe(true);
-    expect(
-      await readFile(join(result.output_root, "app/data.pck"), "utf8"),
-    ).toBe("GDPC-not-really");
-  },
-);
+for (const member of ["PS-X EXE", "PK\u0003\u0004notes", "NES\u001a"]) {
+  cliTest(
+    `keeps a tar member named ${JSON.stringify(member)} through root admission and inventory`,
+    async ({ cli }) => {
+      const directory = await createTestTempDirectory("rea-tar-claims-");
+      const source = join(directory, "package.bin");
+      await writeFile(source, tarFixture([{ name: member, data: "report" }]));
+      const { graph } = readArtifactInspection(
+        await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+      );
+      expect(graph.manifest.root_format).toBe("tar");
+      expect(graph.coverage.status).toBe("complete");
+      expect(graph.occurrences).toContainEqual(
+        expect.objectContaining({ logical_path: member }),
+      );
+    },
+  );
+}
 
-cliTest.for([
-  { name: "stored", wrap: (bytes: Uint8Array) => bytes },
-  { name: "gzip", wrap: gzipSync },
-] as const)(
-  "keeps complete members but reports partial coverage after one $name tar end block",
-  async ({ wrap }, { cli }) => {
-    const directory = await createTestTempDirectory("rea-tar-marker-cli-");
-    const source = join(directory, "archive");
-    const bytes = Buffer.concat([
-      tarMembers([{ name: "a.txt", data: "a" }]),
-      Buffer.alloc(512),
-    ]);
-    await writeFile(source, wrap(bytes));
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { graph } = readArtifactInspection(inspected);
-    expect(graph.coverage.status).toBe("unknown");
-    expect(graph.occurrences.map((row) => row.logical_path)).toContain("a.txt");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ kind: "tar", end_state: "truncated", end_offset: 1024 });
-  },
-);
+for (const size of [256, 512]) {
+  cliTest(
+    `recognizes ar with a tar marker inside a ${size}-byte member`,
+    async ({ cli }) => {
+      const directory = await createTestTempDirectory("rea-ar-claims-");
+      const source = join(directory, "package.bin");
+      const bytes = arArchive([{ name: "data.bin", data: Buffer.alloc(size) }]);
+      bytes.write("ustar\0", 257, "ascii");
+      await writeFile(source, bytes);
+      const { graph } = readArtifactInspection(
+        await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+      );
+      expect(graph.manifest.root_format).toBe("ar");
+      expect(graph.coverage.status).toBe("complete");
+      expect(graph.occurrences).toContainEqual(
+        expect.objectContaining({ logical_path: "data.bin" }),
+      );
+    },
+  );
+}
 
 cliTest(
-  "reports a truncated tar as partial coverage, not a refusal",
+  "reports a truncated tar when the first name also looks like a Godot pack",
   async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-tar-truncated-cli-");
-    const source = join(directory, "cut.tar");
-    await writeFile(
-      source,
-      tarFixture([
-        { name: "a.txt", data: "a" },
-        { name: "big.bin", data: "x".repeat(2000) },
-      ]).subarray(0, 2048),
+    const directory = await createTestTempDirectory("rea-tar-claims-");
+    const source = join(directory, "package.bin");
+    const header = tarHeader(
+      { name: "GDPC.txt", dialect: "gnu", zeroMetadata: true },
+      0,
     );
+    await writeFile(source, header.subarray(0, 265));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    const { graph } = readArtifactInspection(inspected);
-    expect(graph.coverage.status).toBe("unknown");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ kind: "tar", end_state: "truncated", end_offset: 1024 });
+    expect(inspected.exitCode).not.toBe(0);
+    expect(inspected.json).toMatchObject({
+      details: {
+        failure_kind: "truncated",
+        format: "tar",
+        offset: 0,
+        field: "header",
+        available_bytes: 265,
+        required_bytes: 512,
+      },
+    });
   },
 );
 
@@ -195,7 +139,6 @@ cliTest(
       tarMembers([{ name: "a.txt", data: "a" }]),
       Buffer.alloc(512),
     ]);
-    // The ustar magic stays, so the refusal names the tar header fault.
     bytes[148] = 0x39;
     await writeFile(source, bytes);
     const inspected = await cli.run({

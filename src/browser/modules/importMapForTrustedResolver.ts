@@ -45,7 +45,6 @@ const integrityKeyMatchesImporter = (
 ): boolean => {
   try {
     const resolved = new URL(key, baseUrl);
-    // Compare module URLs without search or fragment.
     return (
       resolved.origin === importer.origin &&
       resolved.pathname === importer.pathname

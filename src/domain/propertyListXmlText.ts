@@ -4,11 +4,6 @@ import { decodeStrictUtf8, strictUtf8Decoder } from "./strictUtf8.js";
 
 const XML_PLIST_FORMAT = "xml-plist";
 
-/**
- * XML plist text that cannot be decoded. An unsupported encoding holds text
- * this decoder cannot read; invalid bytes and a contradicted declaration are
- * malformed.
- */
 export class XmlPlistTextDecodeError extends ParseFailureError<
   "malformed" | "unsupported"
 > {
@@ -42,7 +37,6 @@ const XML_PLIST_DECODERS = {
   "utf-16be": new TextDecoder("utf-16be", { fatal: true }),
 } as const;
 
-/** Single-byte encodings a caller may admit in addition to UTF-8 and UTF-16. */
 export type XmlSingleByteEncoding = "iso-8859-1";
 
 const supportedEncodings = (
@@ -52,11 +46,6 @@ const supportedEncodings = (
     ? "Supported encodings are UTF-8, BOM-marked UTF-16 in either byte order, and declared ISO-8859-1."
     : "Supported encodings are UTF-8 and BOM-marked UTF-16 in either byte order.";
 
-/**
- * Decode BOM-aware XML plist text and verify any declaration against its
- * bytes. A declared single-byte encoding is read only when the caller admits
- * it and no byte order mark contradicts it.
- */
 export const decodeXmlPlistText = (
   bytes: Uint8Array,
   singleByte: readonly XmlSingleByteEncoding[] = [],
@@ -69,8 +58,6 @@ export const decodeXmlPlistText = (
       "UTF-32",
     );
   const encoding = marked ?? "utf-8";
-  // An ASCII declaration can identify a legacy encoding before its body is
-  // incorrectly subjected to UTF-8 validation.
   const prolog = encoding === "utf-8" ? asciiXmlDeclaration(bytes) : undefined;
   const declaration =
     prolog === undefined ? undefined : declaredEncoding(prolog);
@@ -106,7 +93,6 @@ const hasUtf8Signature = (bytes: Uint8Array): boolean =>
 const declaredEncoding = (text: string): string | undefined =>
   /^<\?xml\s[^?]*\bencoding\s*=\s*["']([^"']+)["']/u.exec(text)?.[1];
 
-/** Only a complete ASCII XML declaration is interpretable before body decoding. */
 const asciiXmlDeclaration = (bytes: Uint8Array): string | undefined => {
   const start = hasUtf8Signature(bytes) ? 3 : 0;
   if (

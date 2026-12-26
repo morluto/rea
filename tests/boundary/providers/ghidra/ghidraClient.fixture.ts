@@ -8,14 +8,15 @@ import type {
   GhidraLaunchSession,
   GhidraLauncher,
 } from "../../../../src/ghidra/GhidraLauncher.js";
+import { publishGhidraTestEndpoint } from "../../../fixtures/ghidraRuntime.js";
 import { phaseArrival } from "../../../support/lifecycleHarness.js";
 
-/** Shared real-socket producer for Ghidra client and public MCP regressions. */
 export const ghidraFixturePath = fileURLToPath(
   new URL("../../../fixtures/fakeGhidra.mjs", import.meta.url),
 );
 
 type FixtureMode =
+  | "gated_endpoint"
   | "checkpoint"
   | "checkpoint_fail_close"
   | "checkpoint_hang_edit"
@@ -77,12 +78,26 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
   readonly processes: ChildProcess[] = [];
   readonly requests: string[] = [];
   readonly packedPrograms: GhidraLaunchSession["packedProgram"][] = [];
-  /** The fixture child holds its checkpoint request open (an IPC event). */
   readonly checkpointHold = phaseArrival();
+  readonly endpointOpen = phaseArrival<ChildProcess>();
+  readonly handshakeReports: Record<string, unknown>[] = [];
 
-  constructor(readonly mode: FixtureMode = "success") {}
+  constructor(
+    public mode: FixtureMode = "success",
+    readonly existingProject = false,
+  ) {}
 
-  async launch(session: GhidraLaunchSession) {
+  async launch(
+    session: GhidraLaunchSession,
+    options?: { readonly signal?: AbortSignal },
+  ) {
+    const preparedEndpoint =
+      session.transport === "authenticated-loopback-tcp" &&
+      this.mode !== "silent" &&
+      this.mode !== "flood_silent" &&
+      this.mode !== "exit";
+    if (preparedEndpoint)
+      await publishGhidraTestEndpoint({ path: session.runtimeRoot }, "");
     this.packedPrograms.push(session.packedProgram);
     this.runtimeRoots.push(session.runtimeRoot);
     this.endpointPaths.push(session.endpointPath);
@@ -102,17 +117,17 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
           targetSha256: session.targetSha256,
           transport: session.transport,
           mode: this.mode,
+          existingProject: this.existingProject,
+          handshakeReports: this.handshakeReports.shift(),
+          preparedEndpoint,
         }),
       },
     });
     process_.on("message", (value: unknown) => {
-      if (
-        typeof value === "object" &&
-        value !== null &&
-        "event" in value &&
-        value.event === "checkpoint-held"
-      )
-        this.checkpointHold.arrive();
+      if (typeof value === "object" && value !== null && "event" in value) {
+        if (value.event === "checkpoint-held") this.checkpointHold.arrive();
+        if (value.event === "endpoint-open") this.endpointOpen.arrive(process_);
+      }
       if (
         typeof value === "object" &&
         value !== null &&
@@ -123,6 +138,7 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
     });
     this.processes.push(process_);
     process_.once("spawn", () => this.#notifyStarted?.(process_));
+    if (preparedEndpoint) await waitForPublication(process_, options?.signal);
     return ok({
       process: process_,
       ownsProcessLifetime: true as const,
@@ -132,3 +148,28 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
     });
   }
 }
+
+const waitForPublication = (child: ChildProcess, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const finish = () => {
+      child.off("message", onMessage);
+      child.off("exit", finish);
+      child.off("error", finish);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const onMessage = (value: unknown) => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "event" in value &&
+        value.event === "fixture-ready"
+      )
+        finish();
+    };
+    child.on("message", onMessage);
+    child.once("exit", finish);
+    child.once("error", finish);
+    signal?.addEventListener("abort", finish, { once: true });
+    if (signal?.aborted) finish();
+  });

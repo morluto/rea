@@ -130,8 +130,6 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
           _tag: "AnalysisInputError",
           issues: [expect.objectContaining({ path: [refusal.field] })],
         });
-      // A parent publication creates itself is owner-only, so only the
-      // existing ancestor's write access matters there.
       await expect(
         planOutputTree(join(parent, "absent", "output"), refusal),
       ).resolves.toMatchObject({ requested: join(parent, "absent", "output") });

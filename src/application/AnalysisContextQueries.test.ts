@@ -525,6 +525,9 @@ it("waits for late facet cleanup after cancellation and retains its owner", asyn
 
 it("reports cancellation after a late successful facet that ignored its signal", async () => {
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const started = createDeferred<void>();
   const late = createDeferred<Result<AnalysisExecution, AnalysisError>>();
   const pending = inspectAddressContext(

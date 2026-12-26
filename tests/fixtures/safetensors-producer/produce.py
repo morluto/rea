@@ -24,8 +24,6 @@ def produce():
         raise RuntimeError(f"requires safetensors=={VERSION}")
     inputs = {}
     for index, (dtype, width) in enumerate(DTYPES.items()):
-        # These are Python API dtype names, not REA's wire-type table. In
-        # particular the Rust producer expands the packed F4 final dimension.
         inputs[f"tensor/{dtype}~{index}"] = {
             "dtype": dtype, "shape": [2, 3],
             "data": bytes((index * 17 + at * 13) % 256 for at in range(6 * width)),
@@ -34,8 +32,6 @@ def produce():
     inputs["empty"] = {"dtype": "bfloat16", "shape": [0, 7], "data": b""}
     metadata = {"producer/~\ufeff": "Rust safetensors 0.7.0; literal \ufeff metadata"}
     encoded = safetensors.serialize(inputs, metadata=metadata)
-    # Independently decode the exact emitted bytes with the official Rust
-    # reader; no REA fixture builder, parser or dtype table participates.
     decoded = dict(safetensors.deserialize(encoded))
     assert decoded.keys() == inputs.keys()
     header_bytes = int.from_bytes(encoded[:8], "little")

@@ -1,6 +1,5 @@
 import type * as ProcessIdentityObservation from "../../src/process/ProcessOwnershipObservation.js";
 
-/** Simulate identity reads that refuse while their suite's failure is set. */
 export const rejectIdentityReads = (
   original: typeof ProcessIdentityObservation,
   rejections: { startIdentity: unknown; exitIdentity: unknown },

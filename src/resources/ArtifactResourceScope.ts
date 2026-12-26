@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   appendCleanupObservation,
   type AnalysisPartialObservation,
@@ -17,14 +18,9 @@ import {
   artifactPrimaryCleanupLeases,
 } from "./ArtifactReader.js";
 import { AnalysisCleanupLease } from "./AnalysisCleanupLease.js";
+import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 
-/**
- * Capabilities the scope needs from an output tree and a private runtime
- * root. Their owners (SafeOutputTree in src/artifacts, PrivateRuntimeRoot in
- * src/process) implement them; the scope names no higher unit.
- */
 export interface ArtifactOutputTreeOwner {
-  /** Remove the tree's unpublished output, or close a published one's handles. */
   rollback(): Promise<unknown>;
 }
 export interface ArtifactPrivateRootOwner {
@@ -32,7 +28,6 @@ export interface ArtifactPrivateRootOwner {
   close(): Promise<void>;
 }
 
-/** One artifact resource and the capability that owns its cleanup. */
 export type ArtifactResourceOwner =
   | {
       readonly kind: "lease";
@@ -84,7 +79,6 @@ export type ArtifactCleanupAttempt =
       readonly lease: AnalysisCleanupLease;
     };
 
-/** Retry failure carrying the exact retained owners that did not release. */
 export class ArtifactResourceRetryFailure extends ArtifactReaderFailure {
   readonly failedOwners: readonly ArtifactResourceOwner[];
   override readonly cleanupLeases: readonly AnalysisCleanupLease[];
@@ -102,12 +96,10 @@ export class ArtifactResourceRetryFailure extends ArtifactReaderFailure {
   }
 }
 
-/** One lifecycle owner for retained resources and abortable inspection work. */
 export interface RetainedResourceScope {
   retain(
     owner: {
       close(): Promise<void>;
-      /** Complete labels authored by this exact owner; the display label is only a fallback. */
       readonly cleanupResources?: readonly string[] | undefined;
     },
     resource: string,
@@ -115,7 +107,24 @@ export interface RetainedResourceScope {
   run<T>(operation: () => Promise<T>): Promise<T>;
 }
 
-/** Caller-owned scope that retains failed artifact cleanup for a later close. */
+const waitForCleanupAdmission = async (
+  cleanup: Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal === undefined) return cleanup;
+  let listener: ReturnType<typeof addAbortListener> | undefined;
+  try {
+    await Promise.race([
+      cleanup,
+      new Promise<void>((resolve) => {
+        listener = addAbortListener(signal, () => resolve());
+      }),
+    ]);
+  } finally {
+    listener?.[Symbol.dispose]();
+  }
+};
+
 export class ArtifactResourceScope {
   readonly #pending = new Set<ArtifactResourceOwner>();
   readonly #leases = new WeakMap<
@@ -135,7 +144,6 @@ export class ArtifactResourceScope {
     return this.#pending.size > 0;
   }
 
-  /** Labels come from the exact retained owners, never from diagnostic text. */
   get cleanupResources(): readonly string[] {
     return [
       ...new Set(
@@ -149,7 +157,6 @@ export class ArtifactResourceScope {
     ];
   }
 
-  /** Expose admission and retained close authority to an inspection or verifier. */
   forCloseOwners(): RetainedResourceScope {
     return {
       run: (operation) => this.run(operation),
@@ -162,25 +169,19 @@ export class ArtifactResourceScope {
     };
   }
 
-  /** Admit a resource operation while the scope remains open. */
-  async run<T>(operation: () => Promise<T>): Promise<T> {
+  async run<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     while (true) {
       if (this.#closed)
         throw new ArtifactReaderFailure(
           "unavailable",
           "Artifact resource scope is closed",
         );
-      if (this.#draining !== undefined) await this.#draining;
-      if (this.#closed)
-        throw new ArtifactReaderFailure(
-          "unavailable",
-          "Artifact resource scope is closed",
-        );
-      if (this.#pending.size > 0) {
-        await this.retryCleanup();
-        continue;
-      }
-      return this.#track(operation);
+      assertArtifactReadActive(signal);
+      const cleanup =
+        this.#draining ??
+        (this.#pending.size > 0 ? this.retryCleanup() : undefined);
+      if (cleanup === undefined) return this.#track(operation);
+      await waitForCleanupAdmission(cleanup, signal);
     }
   }
 
@@ -210,7 +211,6 @@ export class ArtifactResourceScope {
     }
   }
 
-  /** Attempt cleanup now and retain the same owner if it fails. */
   async release(owner: ArtifactResourceOwner): Promise<ArtifactCleanupAttempt> {
     try {
       await this.#lease(owner).release();
@@ -223,7 +223,6 @@ export class ArtifactResourceScope {
     }
   }
 
-  /** Compose initial cleanup authority without confusing it with an independent primary. */
   cleanupFailure(
     outcome:
       | { readonly kind: "completed" }
@@ -261,12 +260,10 @@ export class ArtifactResourceScope {
     );
   }
 
-  /** Adopt an owner after another boundary's cleanup attempt failed. */
   retain(owner: ArtifactResourceOwner): void {
     this.#pending.add(owner);
   }
 
-  /** Retry retained owners without closing resource admission. */
   retryCleanup(): Promise<void> {
     if (this.#draining !== undefined) return this.#draining;
     this.#draining = this.#drainAndRetry().finally(() => {
@@ -275,16 +272,10 @@ export class ArtifactResourceScope {
     return this.#draining;
   }
 
-  /**
-   * Run after retained owners are released. Hooks stay registered so a later
-   * close retries them, and a failing hook does not skip the ones after it.
-   * Concurrent closes share one in-flight attempt.
-   */
   addCloseHook(hook: () => Promise<void>): void {
     this.#closeHooks.push(hook);
   }
 
-  /** Stop admission, wait for active operations, and retry every retained owner. */
   close(): Promise<void> {
     this.#closed = true;
     if (this.#closeInFlight !== undefined) return this.#closeInFlight;
@@ -297,7 +288,6 @@ export class ArtifactResourceScope {
     return published;
   }
 
-  /** Every registered hook runs. One failure is returned unchanged; several are aggregated. */
   async #runCloseHooks(): Promise<Result<void, unknown>> {
     const failures: unknown[] = [];
     for (const hook of this.#closeHooks) {
@@ -333,8 +323,6 @@ export class ArtifactResourceScope {
   }
 
   async #finishClose(): Promise<void> {
-    // A parked analyzer is not a pending owner. Stop it even when another
-    // retained cleanup is still failing. A later close retries both.
     const cleanup = await this.retryCleanup().then(
       () => ok(undefined),
       (cause: unknown) => err(cause),
@@ -346,10 +334,6 @@ export class ArtifactResourceScope {
     if (!cleanup.ok) throw cleanup.error;
   }
 
-  /**
-   * Report both outstanding owners. The pending set and the close hook stay
-   * registered, so the next close retries each failed path.
-   */
   #composeCloseFailures(
     cleanup: unknown,
     hookFailure: unknown,
@@ -375,16 +359,11 @@ export class ArtifactResourceScope {
       ],
     };
     const message = `Artifact cleanup remains incomplete: ${observation.resources.join(", ")}`;
-    // Retained leases cannot confirm release of an independently rejected hook.
-    // Keep the retry failure, with its exact owners, inside the composite.
     return new ArtifactReaderFailure("unavailable", message, options);
   }
 
   async #drainAndRetry(): Promise<void> {
     const failed = new Map<ArtifactResourceOwner, unknown>();
-    // Tracked work may start while an earlier owner is being released, and may
-    // retain owners of its own; repeat until no work is active and every
-    // retained owner has had one attempt in this drain.
     while (true) {
       while (this.#active.size > 0) await Promise.allSettled(this.#active);
       for (const owner of this.#pending) {
@@ -434,7 +413,6 @@ export class ArtifactResourceScope {
     );
   }
 
-  /** This boundary owns the latest parsed child cleanup facts for a composite owner. */
   #observeCleanupFailure(owner: ArtifactResourceOwner, cause: unknown): void {
     const retained = this.#leases.get(owner);
     if (retained !== undefined)

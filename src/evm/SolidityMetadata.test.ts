@@ -150,8 +150,6 @@ it.each([
 
 it("rejects repeated deeply nested container keys promptly", () => {
   const key = "81".repeat(62) + "00";
-  // Each key's identity serializes its one leaf scalar once; a per-level
-  // re-serialization of nested keys would grow with depth or worse.
   const stringify = JSON.stringify.bind(JSON);
   let serialized = 0;
   const spy = vi.spyOn(JSON, "stringify").mockImplementation((...args) => {
@@ -198,7 +196,6 @@ it.each(["", "60006000f3", "000000", "00010001"])(
 );
 
 it("keeps distinct scalar key types separate and validates large ASCII/UTF-8 metadata maps", () => {
-  // Map keys: text "1" (6131), uint 1 (01), bytes h'31' (4131), true (f5), false (f4), null (f6)
   const distinct = inspectCborTrailer("a66131010102413103f504f405f606");
   expect(distinct.status).toBe("decoded");
   expect(distinct.entries.map(({ key }) => key)).toEqual([
@@ -210,7 +207,6 @@ it("keeps distinct scalar key types separate and validates large ASCII/UTF-8 met
     { kind: "null" },
   ]);
 
-  // Repeated scalar keys of each kind must still fail with repeated_map_key.
   for (const hex of ["a2f501f502", "a2f601f602", "a201010102"]) {
     expect(inspectCborTrailer(hex)).toMatchObject({
       status: "not-decoded",
@@ -219,7 +215,6 @@ it("keeps distinct scalar key types separate and validates large ASCII/UTF-8 met
     });
   }
 
-  // Valid non-ASCII UTF-8 text (e.g. 2-byte é) alongside ASCII + solc + bytes.
   const utf8Hex = "a364736f6c634300081e62c3a962c3a9636b657944deadbeef";
   expect(inspectCborTrailer(utf8Hex)).toMatchObject({
     status: "decoded",

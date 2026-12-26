@@ -5,14 +5,6 @@ import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
 
 const execute = promisify(execFile);
 
-/**
- * The ilp32 storage of each function in tests/conformance/c/riscv-float-abi.c,
- * as Ghidra prints it, with the words `rea_riscv_abi_caller`'s call site puts
- * there. Ghidra joins a register pair most-significant word first. A word is
- * an unsigned 32-bit value, "frame" for the address of a caller local, or
- * `{ frame: [...] }` for such an address whose memory holds those words. A
- * literal is how the typed caller's pseudocode should print the argument.
- */
 const ILP32_FUNCTIONS = {
   rea_riscv_abi_pick: {
     return: ["float", "a0:4"],
@@ -29,7 +21,6 @@ const ILP32_FUNCTIONS = {
       ["sel", "int", "a2:4"],
     ],
   },
-  // A named double needs no aligned pair, so d starts in a1.
   rea_riscv_abi_mixed: {
     return: ["double", "a1:4,a0:4"],
     parameters: [
@@ -39,7 +30,6 @@ const ILP32_FUNCTIONS = {
       ["e", "double", "a5:4,a4:4", { a5: 0x40188000, a4: 0 }, "6.125"],
     ],
   },
-  // Only a7 is left for x: its low word goes there, its high word on the stack.
   rea_riscv_abi_split: {
     return: ["double", "a1:4,a0:4"],
     parameters: [
@@ -59,7 +49,6 @@ const ILP32_FUNCTIONS = {
       ],
     ],
   },
-  // Two floats in 8 bytes: an integer pair, not fa0 and fa1.
   rea_riscv_abi_pair: {
     return: ["rea_riscv_abi_pair", "a1:4,a0:4"],
     parameters: [
@@ -86,7 +75,6 @@ const ILP32_FUNCTIONS = {
       ["tag", "int", "a2:4"],
     ],
   },
-  // Over 8 bytes: passed and returned through caller-allocated memory.
   rea_riscv_abi_large: {
     return: ["rea_riscv_abi_large *", "a0:4"],
     parameters: [
@@ -105,7 +93,6 @@ const ILP32_FUNCTIONS = {
       ["scale", "float", "a2:4", { a2: 0x41840000 }, "16.5"],
     ],
   },
-  // A long double is 16 bytes: passed and returned through caller memory too.
   rea_riscv_abi_quad: {
     return: ["long double *", "a0:4"],
     parameters: [
@@ -124,8 +111,6 @@ const ILP32_FUNCTIONS = {
       ["sel", "int", "a2:4"],
     ],
   },
-  // Variadic doubles take aligned pairs, a2:a3 and a6:a7, so a1 and a5 are
-  // skipped; the last int follows on the stack. Ghidra does not type them.
   rea_riscv_abi_variadic: {
     return: ["uint", "a0:4"],
     parameters: [["count", "int", "a0:4", { a0: 2 }, "2"]],
@@ -139,14 +124,6 @@ const ILP32_FUNCTIONS = {
   },
 };
 
-/**
- * The ilp32f storage of the same functions, plus the single-float-only ones
- * that `rea_riscv_abi_single_caller` calls. Floats of 32 bits or fewer take
- * fa0-fa7, a float and an integer split across both files, and anything
- * else uses the ilp32 convention. `stripped` records what Ghidra infers for
- * the stripped build where that differs: `parameters` when they are not one
- * word per typed location, and `return` when it is not the typed storage.
- */
 const ILP32F_FUNCTIONS = {
   rea_riscv_abi_pick: {
     return: ["float", "fa0:4"],
@@ -180,8 +157,6 @@ const ILP32F_FUNCTIONS = {
       ["scale", "float", "fa2:4", { fa2: 0x41280000 }, "10.5"],
     ],
   },
-  // The stripped function returns the float field in fa0 unchanged; Ghidra
-  // recovers neither that return nor the parameter.
   rea_riscv_abi_tagged: {
     return: ["rea_riscv_abi_tagged", "a0:4,fa0:4"],
     parameters: [
@@ -216,9 +191,6 @@ const ILP32F_FUNCTIONS = {
   },
   rea_riscv_abi_quad: ILP32_FUNCTIONS.rea_riscv_abi_quad,
   rea_riscv_abi_variadic: ILP32_FUNCTIONS.rea_riscv_abi_variadic,
-  // The integer part first, so the float takes the more significant word.
-  // The stripped function changes only the flag: Ghidra recovers the byte it
-  // returns in a0, not the float left in fa0.
   rea_riscv_abi_flagged: {
     caller: "rea_riscv_abi_single_caller",
     return: ["rea_riscv_abi_flagged", "fa0:4,a0:4"],
@@ -234,9 +206,6 @@ const ILP32F_FUNCTIONS = {
     ],
     stripped: { return: "a0:1", parameters: ["fa0:4", "fa1:4", "a0:1"] },
   },
-  // a to h fill fa0-fa7: value and z use integer registers. The stripped
-  // function never reads a to g, and Ghidra infers no float parameters after
-  // an unread one.
   rea_riscv_abi_fill: {
     caller: "rea_riscv_abi_single_caller",
     return: ["float", "fa0:4"],
@@ -266,11 +235,6 @@ const ILP32F_FUNCTIONS = {
 
 const CALLER = "rea_riscv_abi_caller";
 
-/**
- * Each float ABI the fixture is built for: its prototype, the storage table,
- * the callers whose pseudocode passes the call-site words, and the indirect
- * calls through typed pointers.
- */
 export const RISCV_ABIS = {
   ilp32: {
     prototype: "__rea_ilp32",
@@ -317,13 +281,8 @@ const FLOAT_ARGUMENTS = [
   "fa7",
 ];
 const INTEGER_ARGUMENTS = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"];
-// Ghidra lists inferred float parameters before integer ones, as its
-// prototype lists their entries.
 const LOCATION_ORDER = [...FLOAT_ARGUMENTS, ...INTEGER_ARGUMENTS, "Stack[0x0]"];
 const FLOAT_REGISTER = /\bf[ast]\d+\b/u;
-// Ghidra's names for a register value no prototype accounts for. A stripped
-// ilp32f caller still reads `extraout_fa0`: without types Ghidra cannot recover
-// a return split between float and integer registers.
 const UNACCOUNTED_REGISTER = /\b(?:in|extraout)_(?:f[ast]|a)\d+/u;
 
 const abiOf = (name) => {
@@ -332,7 +291,6 @@ const abiOf = (name) => {
   return abi;
 };
 
-/** Locations named by a Ghidra storage string, such as `Stack[0x0]:4,a7:4`. */
 export function riscvStorageLocations(storage) {
   return storage
     .replace(/ \(auto\)$/u, "")
@@ -350,7 +308,6 @@ const ordered = (locations) =>
       LOCATION_ORDER.indexOf(left) - LOCATION_ORDER.indexOf(right),
   );
 
-/** How the decompiler prints a call-site word: small values in decimal. */
 const printed = (word) =>
   typeof word !== "number"
     ? undefined
@@ -358,13 +315,10 @@ const printed = (word) =>
       ? String(word)
       : `0x${word.toString(16)}`;
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-// Any argument the table does not pin, including one with a cast. Ghidra
-// wraps long argument lists, before an argument or before the closing ")".
 const WILDCARD = "(?:\\([^()]*\\))?[^,()]+";
 const SEPARATOR = ",\\s*";
 const CLOSE = "\\s*\\)";
 
-/** Every call-site word sits where the function's storage says it does. */
 export function assertRiscvAbiTableConsistent(name) {
   const abi = abiOf(name);
   for (const [function_, { parameters }] of Object.entries(abi.functions))
@@ -377,14 +331,49 @@ export function assertRiscvAbiTableConsistent(name) {
         );
 }
 
-/**
- * Reconstruct the argument words each call in an `llvm-objdump` listing of
- * the callers writes. It interprets only the instructions that Clang -O0 uses
- * to set up arguments, in integer and float registers; any other write leaves
- * the register unknown. Stack memory is tracked per byte, so word loads see
- * byte and halfword stores. Stack addresses are offsets from the caller's
- * incoming `sp`.
- */
+const listingInstructions = (listing) => {
+  let symbol;
+  return listing.split("\n").flatMap((line) => {
+    const header = /^\s*[\da-f]+ <([^>]+)>:\s*$/u.exec(line);
+    if (header !== null) {
+      symbol = header[1];
+      return [];
+    }
+    const match = /^\s*([\da-f]+):\s+([a-z.]+)(?:\s+(.*))?$/u.exec(line);
+    if (match === null) return [];
+    const [, address, mnemonic, text = ""] = match;
+    const operands = text
+      .replace(/\s*<[^>]*>/u, "")
+      .split(",")
+      .map((operand) => operand.trim())
+      .filter((operand) => operand.length > 0);
+    return [
+      {
+        symbol,
+        address: Number.parseInt(address, 16),
+        mnemonic,
+        text,
+        operands,
+      },
+    ];
+  });
+};
+
+const immediate = (text) => {
+  const value = Number.parseInt(
+    text,
+    text.replace(/^-/u, "").startsWith("0x") ? 16 : 10,
+  );
+  assert.ok(Number.isSafeInteger(value), `Unexpected immediate ${text}`);
+  return value;
+};
+
+const memoryOperand = (operand) => {
+  const match = /^(-?(?:0x)?[\da-f]+)\((\w+)\)$/u.exec(operand);
+  assert.ok(match !== null, `Unexpected memory operand ${operand}`);
+  return { offset: immediate(match[1]), base: match[2] };
+};
+
 export function parseRiscvCallSites(listing) {
   let caller;
   let registers;
@@ -403,21 +392,10 @@ export function parseRiscvCallSites(listing) {
   };
   start(undefined);
   const calls = [];
-  const immediate = (text) => {
-    const value = Number.parseInt(
-      text,
-      text.replace(/^-/u, "").startsWith("0x") ? 16 : 10,
-    );
-    assert.ok(Number.isSafeInteger(value), `Unexpected immediate ${text}`);
-    return value;
-  };
   const address = (operand) => {
-    const match = /^(-?(?:0x)?[\da-f]+)\((\w+)\)$/u.exec(operand);
-    assert.ok(match !== null, `Unexpected memory operand ${operand}`);
-    const base = registers.get(match[2]);
-    return base?.stack === undefined
-      ? undefined
-      : base.stack + immediate(match[1]);
+    const { offset, base } = memoryOperand(operand);
+    const value = registers.get(base);
+    return value?.stack === undefined ? undefined : value.stack + offset;
   };
   const isRegister = (operand) =>
     /^(?:zero|ra|sp|gp|tp|t[0-6]|s(?:[0-9]|1[01])|a[0-7]|f[ast]\d+)$/u.test(
@@ -435,7 +413,6 @@ export function parseRiscvCallSites(listing) {
       if (value?.word === undefined) bytes.delete(offset + index);
       else bytes.set(offset + index, (value.word >>> (8 * index)) & 0xff);
     }
-    // A stack address is kept whole; only a word load reads it back.
     if (value?.stack !== undefined && size === 4) addresses.set(offset, value);
     written.add(offset - (offset & 3));
   };
@@ -450,7 +427,6 @@ export function parseRiscvCallSites(listing) {
     const shift = 32 - 8 * size;
     return { word: (signed ? (word << shift) >> shift : word) >>> 0 };
   };
-  // Every word the caller's memory holds at a call, by aligned offset.
   const wordsInMemory = () => {
     const words = new Map(addresses);
     for (const offset of bytes.keys()) {
@@ -461,20 +437,10 @@ export function parseRiscvCallSites(listing) {
     return words;
   };
   const sizes = { b: 1, h: 2, w: 4 };
-  for (const line of listing.split("\n")) {
-    const header = /^\s*[\da-f]+ <([^>]+)>:\s*$/u.exec(line);
-    if (header !== null) {
-      start(header[1]);
-      continue;
-    }
-    const match = /^\s*[\da-f]+:\s+([a-z.]+)(?:\s+(.*))?$/u.exec(line);
-    if (match === null) continue;
-    const [, mnemonic, text = ""] = match;
-    const operands = text
-      .replace(/\s*<[^>]*>/u, "")
-      .split(",")
-      .map((operand) => operand.trim())
-      .filter((operand) => operand.length > 0);
+  for (const { symbol, mnemonic, text, operands } of listingInstructions(
+    listing,
+  )) {
+    if (symbol !== caller) start(symbol);
     if (
       (mnemonic === "jal" && operands[0] !== "zero") ||
       mnemonic === "jalr" ||
@@ -497,7 +463,6 @@ export function parseRiscvCallSites(listing) {
         words,
         memory: wordsInMemory(),
       });
-      // The psABI's caller-saved registers.
       for (const register of [...registers.keys()])
         if (/^(?:a[0-7]|t[0-6]|ra|f[at]\d+)$/u.test(register))
           registers.delete(register);
@@ -554,8 +519,82 @@ export function parseRiscvCallSites(listing) {
   return calls;
 }
 
-/** Disassemble the typed fixture's callers with an independent LLVM tool. */
-export async function inspectRiscvCallSites(path, callers, run = execute) {
+export const RISCV_FAR_CALLERS = {
+  rea_riscv_stop_caller: { window: 2, entered: false, terminal: true },
+  rea_riscv_window4_caller: { window: 4, entered: false, terminal: true },
+  rea_riscv_window5_caller: { window: 5, entered: false, terminal: false },
+  rea_riscv_join_caller: { window: 3, entered: true, terminal: false },
+  rea_riscv_reuse_caller: { window: 4, entered: false, terminal: true },
+};
+
+const hex = (value) => `0x${value.toString(16)}`;
+
+/**
+ * The calls in an `llvm-objdump` listing whose `jalr` target comes from an
+ * `auipc`, through any `addi`, or `and` of a register with itself. Linker relaxation would
+ * shorten such a call to one `jal`. Each RV32 target comes from the
+ * immediates, not from the listing's symbol annotations, and `fallthrough` is
+ * the next instruction in the listing.
+ */
+export function parseRiscvFarCalls(listing) {
+  const instructions = listingInstructions(listing);
+  const entries = new Set(
+    instructions.flatMap(({ mnemonic, operands }) =>
+      /^(?:b[a-z]*|j)$/u.test(mnemonic) ? [immediate(operands.at(-1))] : [],
+    ),
+  );
+  const calls = [];
+  let values = new Map();
+  for (const [index, instruction] of instructions.entries()) {
+    const { symbol, mnemonic, operands, address } = instruction;
+    if (instructions[index - 1]?.symbol !== symbol) values = new Map();
+    const [written, source, value] = operands;
+    if (mnemonic === "auipc") {
+      values.set(written, {
+        start: index,
+        value: address + immediate(source) * 0x1000,
+      });
+      continue;
+    }
+    if (mnemonic === "addi" && values.has(source)) {
+      const known = values.get(source);
+      values.set(written, { ...known, value: known.value + immediate(value) });
+      continue;
+    }
+    if (mnemonic === "and" && source === value && values.has(source)) {
+      values.set(written, values.get(source));
+      continue;
+    }
+    if (mnemonic === "jalr") {
+      const [link, operand] =
+        operands.length === 1 ? ["ra", written] : operands;
+      const { offset, base } = operand.includes("(")
+        ? memoryOperand(operand)
+        : { offset: 0, base: operand };
+      const known = values.get(base);
+      if (link === "ra" && known !== undefined)
+        calls.push({
+          caller: symbol,
+          auipc: hex(instructions[known.start].address),
+          jalr: hex(address),
+          target: hex((known.value + offset) >>> 0),
+          window: index - known.start + 1,
+          entered: instructions
+            .slice(known.start + 1, index + 1)
+            .some((value) => entries.has(value.address)),
+          ...(instructions[index + 1] === undefined
+            ? {}
+            : { fallthrough: hex(instructions[index + 1].address) }),
+        });
+      values.delete(link);
+      continue;
+    }
+    if (!/^(?:b[a-z]*|j|s[bhw])$/u.test(mnemonic)) values.delete(written);
+  }
+  return calls;
+}
+
+const disassembleRiscvSymbols = async (path, symbols, run) => {
   const command = fixtureCommand(FIXTURE_TOOLS.riscvObjdump);
   const options = {
     env: { ...process.env, LC_ALL: "C" },
@@ -568,7 +607,7 @@ export async function inspectRiscvCallSites(path, callers, run = execute) {
     [
       "-d",
       "--no-show-raw-insn",
-      `--disassemble-symbols=${callers.join(",")}`,
+      `--disassemble-symbols=${symbols.join(",")}`,
       path,
     ],
     options,
@@ -577,8 +616,95 @@ export async function inspectRiscvCallSites(path, callers, run = execute) {
   return {
     command,
     version: version.stdout.split("\n").find((line) => /version/iu.test(line)),
-    calls: parseRiscvCallSites(stdout),
+    listing: stdout,
   };
+};
+
+export async function inspectRiscvCallSites(path, callers, run = execute) {
+  const { listing, ...tool } = await disassembleRiscvSymbols(
+    path,
+    callers,
+    run,
+  );
+  return { ...tool, calls: parseRiscvCallSites(listing) };
+}
+
+export async function inspectRiscvFarCalls(path, run = execute) {
+  const { listing, ...tool } = await disassembleRiscvSymbols(
+    path,
+    Object.keys(RISCV_FAR_CALLERS),
+    run,
+  );
+  return { ...tool, calls: parseRiscvFarCalls(listing) };
+}
+
+/**
+ * REA's view of an unrelaxed call to a no-return function. The call keeps its
+ * reference to the callee, and the pseudocode calls the callee. A terminal
+ * call ends in Ghidra's Listing, its basic block has no successor, and the
+ * caller's terminal-call limitation names the callee and its flag. Any other
+ * call falls through to the next instruction, and no such limitation names it.
+ */
+export function assertRiscvFarCall({
+  call,
+  callee,
+  instruction,
+  dossier,
+  terminal,
+}) {
+  const site = BigInt(call.jalr);
+  const target = BigInt(callee.address);
+  assert.equal(BigInt(call.target), target, `${call.jalr} target`);
+  assert.equal(instruction.status, "decoded");
+  assert.equal(BigInt(instruction.address), site);
+  assert.deepEqual(
+    [
+      instruction.flow.kind,
+      instruction.flow.computed,
+      instruction.flow.conditional,
+    ],
+    ["call", true, false],
+  );
+  const flow = terminal ? "COMPUTED_CALL_TERMINATOR" : "COMPUTED_CALL";
+  assert.ok(
+    instruction.flow.classification_evidence?.some(
+      ({ source, value }) =>
+        source === "ghidra-listing-flow-type" && value === flow,
+    ),
+    `${call.jalr} Listing flow: ${JSON.stringify(instruction.flow)}`,
+  );
+  assert.ok(
+    instruction.references.some(
+      (reference) =>
+        reference.call && BigInt(reference.target_address) === target,
+    ),
+    `${call.jalr} has no call reference to ${callee.name}`,
+  );
+  const block = dossier.basic_blocks.find(
+    ({ start, end }) => BigInt(start) <= site && site < BigInt(end),
+  );
+  assert.ok(block !== undefined, `No basic block holds ${call.jalr}`);
+  if (terminal)
+    assert.deepEqual(block.successors, [], `${call.jalr} successors`);
+  else {
+    const next = BigInt(call.fallthrough);
+    assert.ok(
+      next < BigInt(block.end) ||
+        block.successors.some((successor) => BigInt(successor) === next),
+      `${call.jalr} successors ${JSON.stringify(block)} omit ${call.fallthrough}`,
+    );
+  }
+  assert.ok(
+    dossier.callees.some(({ address }) => BigInt(address) === target),
+    `${callee.name} missing from the callees`,
+  );
+  assert.match(dossier.pseudocode, new RegExp(`\\b${callee.name}\\(`, "u"));
+  const named = `Ghidra Listing reports a terminal call at 0x${site.toString(16)} to 0x${target.toString(16)} ${callee.name} (external=false, thunk=false, hasNoReturn=true);`;
+  assert.equal(
+    dossier.limitations.some((limitation) => limitation.startsWith(named)),
+    terminal,
+    `${terminal ? "No" : "A"} limitation starts ${named} ${JSON.stringify(dossier.limitations)}`,
+  );
 }
 
 const matchesWord = (call, actual, expected) =>
@@ -591,7 +717,6 @@ const matchesWord = (call, actual, expected) =>
             call.memory.get(actual.stack + 4 * index)?.word === word,
         ));
 
-/** The compiler's call sites place every known word where the table says. */
 export function assertRiscvCallSites(name, calls) {
   const abi = abiOf(name);
   assertRiscvAbiTableConsistent(name);
@@ -628,23 +753,12 @@ export function assertRiscvCallSites(name, calls) {
   }
 }
 
-/**
- * Where a stripped build returns, unless the table records what Ghidra infers
- * instead: in the typed build's registers, or in none when the result goes
- * through caller memory addressed by `a0`.
- */
 const strippedReturnStorage = (want) =>
   want.stripped?.return ??
   (want.parameters.some(([parameter]) => parameter === "__return_storage_ptr__")
     ? "<VOID>"
     : want.return[1]);
 
-/**
- * Typed functions keep their names and types and use exactly the table's
- * storage. Stripped functions get one inferred word per parameter location, in
- * order, and their return storage, unless the table records what Ghidra infers
- * instead; recovered types are not compared.
- */
 export function assertRiscvStorage(
   name,
   boundaries,
@@ -704,12 +818,6 @@ export function assertRiscvStorage(
   }
 }
 
-/**
- * A caller's pseudocode passes the call-site words through the corrected
- * storage: typed literals in a typed build, words in location order in a
- * stripped one. An ilp32 caller names no float register, and a typed ilp32f
- * caller no register value outside a prototype.
- */
 export function assertRiscvCaller(
   name,
   caller,

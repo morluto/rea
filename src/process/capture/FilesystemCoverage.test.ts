@@ -25,8 +25,6 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 it.each(["after", "before"] as const)(
   "keeps absence unknown when the %s snapshot omits an existing file",
   async (partialSide) => {
-    // Enumeration order is filesystem-dependent. Choose a genuinely omitted
-    // entry by comparing a complete snapshot with a capacity-limited one.
     const root = await createTestTempDirectory("rea-fs-partial-absence-");
     await writeFile(join(root, "a1.txt"), "first");
     await writeFile(join(root, "a2.txt"), "second");
@@ -144,7 +142,6 @@ it.skipIf(process.platform === "win32")(
       expect(snapshot.truncated).toBe(true);
     } finally {
       await chmod(blocked, 0o700);
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -190,7 +187,6 @@ it.skipIf(process.platform === "win32")(
       expect(snapshot.completeRoots).toEqual(["root_0"]);
     } finally {
       await chmod(unreadable, 0o600);
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -356,8 +352,6 @@ it.skipIf(process.platform === "win32")(
     const root = await createTestTempDirectory("rea-fs-symlink-spelling-");
     await mkdir(join(root, "aaa"));
     await writeFile(join(root, "target"), "content");
-    // Equal length, so only the target spelling distinguishes the links;
-    // "bbb" does not exist, so the replacement link is broken.
     await symlink("aaa/../target", join(root, "link"));
     const scenario = processScenarioSchema.parse({
       executable: process.execPath,
@@ -434,7 +428,6 @@ it.skipIf(process.platform === "win32")(
         code: "access_denied",
         details: { path: join(root, "denied", "child"), system_code: "EACCES" },
       });
-      // The same lookups after admission are absence and an omission.
       const admission = await snapshotRoots(scenarioFor(join(root, "missing")));
       expect(admission.completeRoots).toEqual(["root_0"]);
       const obstructed = await snapshotRoots(
@@ -482,7 +475,6 @@ it.skipIf(process.platform === "win32")(
     const listed = join(root, "listed");
     await mkdir(listed);
     await writeFile(join(listed, "child.txt"), "child");
-    // Read without search permission: names enumerate, lookups are denied.
     await chmod(listed, 0o444);
     const scenario = processScenarioSchema.parse({
       executable: process.execPath,
@@ -673,23 +665,19 @@ it.skipIf(process.platform === "win32")(
       executable: process.execPath,
       filesystem_observation_paths: [root],
     });
-    try {
-      await expect(realpath(observerPath)).rejects.toMatchObject({
-        code: "ENOTDIR",
-      });
-      const snapshot = await snapshotRoots(scenario, undefined, undefined, {
-        observerPaths: [observerPath],
-      });
+    await expect(realpath(observerPath)).rejects.toMatchObject({
+      code: "ENOTDIR",
+    });
+    const snapshot = await snapshotRoots(scenario, undefined, undefined, {
+      observerPaths: [observerPath],
+    });
 
-      expect(snapshot.files.map(({ path }) => path).sort()).toEqual([
-        "root_0:.",
-        "root_0:kept.txt",
-      ]);
-      expect(snapshot.coverage.unobserved_subtrees).toEqual([]);
-      expect(snapshot.truncated).toBe(false);
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
-    }
+    expect(snapshot.files.map(({ path }) => path).sort()).toEqual([
+      "root_0:.",
+      "root_0:kept.txt",
+    ]);
+    expect(snapshot.coverage.unobserved_subtrees).toEqual([]);
+    expect(snapshot.truncated).toBe(false);
   },
 );
 
@@ -705,16 +693,12 @@ it.skipIf(process.platform === "win32")(
       executable: process.execPath,
       filesystem_observation_paths: [root],
     });
-    try {
-      await symlink(loop, loop);
-      await expect(
-        snapshotRoots(scenario, undefined, undefined, {
-          observerPaths: [loop],
-        }),
-      ).rejects.toMatchObject({ code: "ELOOP" });
-    } finally {
-      await rm(fixture, { recursive: true, force: true });
-    }
+    await symlink(loop, loop);
+    await expect(
+      snapshotRoots(scenario, undefined, undefined, {
+        observerPaths: [loop],
+      }),
+    ).rejects.toMatchObject({ code: "ELOOP" });
   },
 );
 

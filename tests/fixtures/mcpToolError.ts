@@ -4,23 +4,23 @@ import { z } from "zod";
 
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 
-/** Read and validate the complete typed diagnostic in an MCP tool failure. */
+const mcpErrorSchema = z.strictObject({ error: analysisErrorProjectionSchema });
+
+export function parseCancelledMcpDelivery(result: CallToolResult) {
+  expect(result.isError).toBe(true);
+  expect(result.content).toEqual([]);
+  const { error } = mcpErrorSchema.parse(result.structuredContent);
+  expect(error.code).toBe("cancelled");
+  return error;
+}
+
 export function parseMcpToolError(result: CallToolResult) {
   expect(result.isError).toBe(true);
   const text = result.content.find((item) => item.type === "text");
   if (text?.type !== "text") throw new Error("Tool error omitted text content");
-  return z
-    .object({ error: analysisErrorProjectionSchema })
-    .strict()
-    .parse(JSON.parse(text.text));
+  return mcpErrorSchema.parse(JSON.parse(text.text));
 }
 
-/**
- * Expect MCP and CLI to report the same failure facts. Only the recovery
- * differs: each adapter names an operation in its own spelling, so the CLI
- * recovery never carries the MCP name and uses `rea <command>` wherever MCP
- * names the operation.
- */
 export function expectAdapterErrorParity(
   mcpError: { readonly remediation: { readonly action: string } },
   cliJson: unknown,

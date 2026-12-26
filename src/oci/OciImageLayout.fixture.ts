@@ -7,13 +7,11 @@ const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
 const OCI_CONFIG = "application/vnd.oci.image.config.v1+json";
 const OCI_LAYER = "application/vnd.oci.image.layer.v1.tar+gzip";
 
-/** SHA-256 digest of bytes as an OCI descriptor digest. */
 export const ociSha256Digest = (bytes: Uint8Array | string): string => {
   const body = typeof bytes === "string" ? Buffer.from(bytes, "utf8") : bytes;
   return `sha256:${createHash("sha256").update(body).digest("hex")}`;
 };
 
-/** Write `bytes` under `blobs/<alg>/<hex>` and return the descriptor digest. */
 export const putOciBlob = async (
   root: string,
   bytes: Uint8Array | string,
@@ -140,7 +138,6 @@ const writeFixtureManifest = async (
   };
 };
 
-/** Write a valid single-platform OCI image layout under `root`. */
 export const writeOciImageLayoutFixture = async (
   root: string,
   options: OciImageLayoutFixtureOptions = {},
@@ -195,7 +192,6 @@ export const writeOciImageLayoutFixture = async (
   };
 };
 
-/** Write a multi-platform index that points at two image manifests. */
 export const writeMultiPlatformOciImageLayoutFixture = async (
   root: string,
 ): Promise<{
@@ -231,7 +227,6 @@ export const writeMultiPlatformOciImageLayoutFixture = async (
   return { amd64: amd64.digest, arm64: arm64.digest };
 };
 
-/** Write nested indexes of `depth` wrapping one image manifest. */
 export const writeNestedOciIndexFixture = async (
   root: string,
   depth: number,

@@ -2,13 +2,17 @@ import type { Socket } from "node:net";
 
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import { HopperProcessError } from "./HopperErrors.js";
 
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
-import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import {
+  type BridgeRuntimeRoots,
+  closeBridgeRuntimeRoots,
+} from "../providers/BridgeRuntimeRoots.js";
 import type {
   ProcessCleanupResult,
   ProcessIdentityObservation,
@@ -21,18 +25,44 @@ import {
   type HopperDiagnostic,
   providerCleanupFailure,
 } from "./HopperDiagnostics.js";
-import type { HopperRequestActivity } from "./HopperRequestQueue.js";
+import type { BridgeRequestActivity } from "../providers/BridgeRequestActivity.js";
 import { parseHopperShutdownReply } from "./HopperReplyContracts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { retainArtifactCommandCleanup } from "../providers/OwnedCommandCleanup.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
+
+export class HopperCleanupRetry {
+  #pending:
+    | {
+        readonly release: AnalysisCleanupRelease;
+        cleanupResources: readonly string[];
+      }
+    | undefined;
+
+  observe(outcome: Result<null, AnalysisError> | undefined): void {
+    if (outcome === undefined || outcome.ok) {
+      if (this.#pending === undefined) return;
+      this.#pending.cleanupResources = [];
+      this.#pending.release.confirm();
+      this.#pending = undefined;
+      return;
+    }
+    const { error } = outcome;
+    if (!error.cleanupIncomplete || error.hasCleanupOwner) return;
+    const owner = (this.#pending ??= {
+      release: new AnalysisCleanupRelease(),
+      cleanupResources: [],
+    });
+    owner.cleanupResources = error.cleanupResources;
+    owner.release.bind(error).bindCleanupResourceOwner(owner);
+  }
+}
 
 interface CleanupIssue {
   readonly resource: string;
   readonly reason: string;
 }
 
-/** Exit evidence for an authenticated external application, when it applies. */
 type ExternalApplicationExitObservation =
   | Awaited<ReturnType<typeof observeProcessStartIdentityExit>>
   | undefined;
@@ -42,17 +72,13 @@ interface CleanupState {
   readonly resources: Set<string>;
   cleanupResult: ProcessCleanupResult | undefined;
   processStopped: boolean;
-  /** Why document shutdown was or was not confirmed by the bridge request. */
   shutdownRequest: JsonValue | undefined;
-  /** The final external-application exit observation before retention. */
   applicationExit: ExternalApplicationExitObservation;
 }
 
-/** Owned capabilities survive failed cleanup until their release is verified. */
-export interface HopperOwnedResources {
+export interface HopperOwnedResources extends BridgeRuntimeRoots {
   launch: BridgeLaunch | undefined;
   processSupervisor: ProviderProcessSupervisor | undefined;
-  runtimeRoot: PrivateRuntimeRoot | undefined;
   shutdownConfirmed: boolean;
   externalApplication:
     | {
@@ -60,14 +86,13 @@ export interface HopperOwnedResources {
         readonly identity: ProcessIdentityObservation;
       }
     | undefined;
-  /** Descriptors a failed bridge identity read left open, released by cleanup. */
   readonly inspections: ArtifactResourceScope;
 }
 
 export interface HopperCleanupInput {
   readonly socket: Socket | undefined;
   readonly resources: HopperOwnedResources;
-  readonly activeRequest: HopperRequestActivity | null;
+  readonly activeRequest: BridgeRequestActivity | null;
   readonly retainDocument: boolean;
   readonly progress: ProgressReporter | undefined;
   readonly logger: Logger;
@@ -78,7 +103,6 @@ export interface HopperCleanupInput {
   releaseTransport(socket: Socket | undefined): void;
 }
 
-/** Close Hopper phases and retain every resource whose cleanup is unverified. */
 export const cleanupHopperSession = async (
   input: HopperCleanupInput,
 ): Promise<Result<null, AnalysisError>> => {
@@ -111,7 +135,6 @@ export const cleanupHopperSession = async (
   )
     input.releaseTransport(input.socket);
   await stopProcess(input, state);
-  // A late authenticated application may exit while shutdown is in flight.
   state.applicationExit = await confirmExternalApplicationExit(
     input.resources,
     input.socket,
@@ -119,23 +142,7 @@ export const cleanupHopperSession = async (
   );
   recordUnconfirmedDocument(input, state);
   await report(input.progress, 0.75, "removing Hopper private runtime files");
-  if (
-    input.resources.runtimeRoot !== undefined &&
-    (!state.processStopped ||
-      (!input.resources.shutdownConfirmed &&
-        (input.resources.launch?.preparedImagePath !== undefined ||
-          input.resources.launch?.providerLifetime === "external-application")))
-  ) {
-    const resource = input.resources.runtimeRoot.path;
-    state.resources.add(resource);
-    state.issues.push({
-      resource,
-      reason:
-        "Private runtime retained because process or native document closure was not confirmed",
-    });
-  } else {
-    await closeRuntimeRoot(input, state);
-  }
+  await releaseRuntimeRoot(input.resources, state);
   if (state.processStopped && input.resources.shutdownConfirmed) {
     const launch = input.resources.launch;
     try {
@@ -153,7 +160,39 @@ export const cleanupHopperSession = async (
   return cleanupOutcome(input, state);
 };
 
-/** Retry descriptors whose identity read could not close them. */
+const releaseRuntimeRoot = async (
+  resources: HopperOwnedResources,
+  state: CleanupState,
+): Promise<void> => {
+  if (
+    resources.runtimeRoot !== undefined &&
+    (!state.processStopped ||
+      (!resources.shutdownConfirmed &&
+        (resources.launch?.preparedImagePath !== undefined ||
+          resources.launch?.providerLifetime === "external-application")))
+  ) {
+    const resource = resources.runtimeRoot.path;
+    state.resources.add(resource);
+    state.issues.push({
+      resource,
+      reason:
+        "Private runtime retained because process or native document closure was not confirmed",
+    });
+    return;
+  }
+  const { failures } = await closeBridgeRuntimeRoots(resources);
+  for (const { path, cause } of failures) {
+    state.resources.add(path);
+    state.issues.push({
+      resource: path,
+      reason:
+        cause instanceof Error
+          ? cause.message
+          : "private runtime root cleanup failed",
+    });
+  }
+};
+
 const releaseInspections = async (
   input: HopperCleanupInput,
   state: CleanupState,
@@ -191,7 +230,6 @@ export const confirmExternalApplicationExit = async (
       application.identity.identity,
     );
   } catch (cause: unknown) {
-    // Exit stays unverified; descriptors the read left open stay owned.
     if (
       retainArtifactCommandCleanup(cause, resources.inspections, "close_binary")
         .length === 0
@@ -331,7 +369,6 @@ const isConfirmed = (
   outcome: ReturnType<typeof parseHopperShutdownReply>,
 ): boolean => outcome.ok && outcome.value === "confirmed";
 
-/** Name the fields of a reply outside the shutdown contract. */
 const replyContractDetails = (
   outcome: ReturnType<typeof parseHopperShutdownReply> | undefined,
 ): Record<string, JsonValue> =>
@@ -346,7 +383,6 @@ const shutdownRequestFailure = (
   return new HopperProcessError(null, { operation, cause });
 };
 
-/** Name the shutdown failure in retained-cleanup details without its cause text. */
 const shutdownErrorDetails = (
   error: AnalysisError,
 ): Record<string, JsonValue> => ({
@@ -412,7 +448,6 @@ const stopProcess = async (
   try {
     input.onDiagnostic?.(diagnostic);
   } catch (cause: unknown) {
-    // Diagnostic consumers cannot change the already-observed cleanup result.
     void cause;
   }
   input.logger.info(diagnostic, "Owned Hopper launcher shutdown completed");
@@ -448,7 +483,6 @@ const recordUnconfirmedDocument = (
     state.processStopped &&
     input.resources.launch?.providerLifetime === "launcher-process"
   ) {
-    // Startup never connected a document; the verified provider lifetime ended.
     input.resources.shutdownConfirmed = true;
   }
   if (
@@ -464,27 +498,6 @@ const recordUnconfirmedDocument = (
         ? "authenticated shutdown acknowledgement was not observed"
         : `bridge operation ${input.activeRequest.operation} remained active after caller ${input.activeRequest.callerState}`,
   });
-};
-
-const closeRuntimeRoot = async (
-  input: HopperCleanupInput,
-  state: CleanupState,
-): Promise<void> => {
-  const runtimeRoot = input.resources.runtimeRoot;
-  try {
-    await runtimeRoot?.close();
-    input.resources.runtimeRoot = undefined;
-  } catch (cause: unknown) {
-    const resource = runtimeRoot?.path ?? "hopper-runtime-root";
-    state.resources.add(resource);
-    state.issues.push({
-      resource,
-      reason:
-        cause instanceof Error
-          ? cause.message
-          : "private runtime root cleanup failed",
-    });
-  }
 };
 
 const cleanupOutcome = (
@@ -531,16 +544,11 @@ const cleanupOutcome = (
   );
 };
 
-/** Recovery for a caller whose REA runtime and bridge connection keep running. */
 const RETAINED_DOCUMENT_CONTINUING_REMEDIATION =
   "Export the Evidence bundle before close_binary clears session records. Let Hopper finish initial analysis or complete its pending dialog, then retry close_binary on this connection so REA can authenticate and close the retained document. If no matching bridge becomes available, manually close the reported document in Hopper, then restart the MCP connection. A helper exit or open:false does not establish that retained cleanup is complete.";
 
-/**
- * Recovery that holds after the calling invocation has ended: only the user
- * can act on the Hopper application, and no REA connection remains to retry.
- */
 const retainedDocumentRemediation = (
-  activeRequest: HopperRequestActivity | null,
+  activeRequest: BridgeRequestActivity | null,
 ): string =>
   activeRequest === null
     ? "Hopper may still hold the document REA opened, running initial analysis or waiting on a dialog. Let it finish or complete the dialog, then close that document in Hopper, or quit Hopper if it has no other work. This command has ended, so no REA connection remains to close the document."
@@ -552,7 +560,7 @@ const cleanupIssueDetails = (issues: readonly CleanupIssue[]): JsonValue =>
     reason: issue.reason,
   }));
 
-const activityDetails = (activity: HopperRequestActivity): JsonValue => ({
+const activityDetails = (activity: BridgeRequestActivity): JsonValue => ({
   request_id: activity.requestId,
   operation: activity.operation,
   elapsed_ms: activity.elapsedMs,
@@ -565,7 +573,6 @@ const report = async (
   completed: number,
   message: string,
 ): Promise<void> => {
-  // best-effort cleanup: progress reporting must not fail session cleanup.
   try {
     await progress?.report({
       phase: "hopper_cleanup",
@@ -574,6 +581,6 @@ const report = async (
       message,
     });
   } catch {
-    // Observer failures cannot prevent release of the session's owned resources.
+    return;
   }
 };

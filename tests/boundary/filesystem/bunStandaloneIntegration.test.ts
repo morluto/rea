@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
 import { BunStandaloneArtifactReader } from "../../../src/artifacts/BunStandaloneArtifactReader.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { decodeBunModuleGraph } from "../../../src/artifacts/bun/BunModuleGraphMembers.js";
@@ -37,7 +38,9 @@ it("reads bounded metadata instead of the stored Bun asset body", async () => {
     bytesRead += count;
   });
   try {
-    const located = await locateBunGraphFixture(counted, bytes.length);
+    const located = await locateBunGraphFixture(
+      artifactFileByteSource(counted, bytes.length),
+    );
     if (located.status !== "present" || located.graph === undefined)
       throw new Error("Missing graph");
     const decoded = await decodeBunModuleGraph(located.graph);

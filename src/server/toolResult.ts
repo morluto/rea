@@ -1,18 +1,23 @@
-import { isNativeObservationOperation } from "../domain/native/nativeObservation.js";
-import { isNativeInventoryOperation } from "../domain/native/nativeInventory.js";
+import {
+  isNativeInventoryOperation,
+  isNativeObservationOperation,
+} from "../domain/native/nativeOperations.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { retainedEvidencePagingCall } from "./retainedEvidenceResource.js";
+import { analysisViewParentOf } from "../application/analysisView/AnalysisViewEvidence.js";
+import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
+import { firstNativeFeatureTraceView } from "../domain/analysisView/nativeFeatureTraceView.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
+import { smallerProcedureSelection } from "../domain/analysisView/nativeInventoryView.js";
 import { smallerBatchDecompileSelection } from "../domain/analysisView/batchDecompileView.js";
 import type { Evidence } from "../domain/evidence.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** Compose native Evidence continuation with the selected, parsed response budget. */
 export const createToolResultDelivery = (
   maximumResponseBytes: number | undefined,
-  /** The server's captured launch environment, read only for its budget seed. */
   environment: Readonly<Record<string, string | undefined>> = {},
 ): ToolResultDelivery =>
   new ToolResultDelivery(
@@ -20,13 +25,9 @@ export const createToolResultDelivery = (
     retainedEvidenceContinuation,
     undefined,
     environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
+    summarizeOverBudgetEvidence,
   );
 
-/**
- * Halve a caller-selected page that did not fit. Null means no smaller page
- * exists; undefined means the selection was not a page, so the owner's first
- * page applies.
- */
 const smallerPage = (
   selected: JsonValue | undefined,
 ): JsonValue | null | undefined => {
@@ -42,7 +43,6 @@ const smallerPage = (
     : null;
 };
 
-/** A named, schema-validated call reading one view of one source. */
 const continuationOf = (
   source: JsonValue,
   view: unknown,
@@ -57,28 +57,43 @@ const continuationOf = (
   };
 };
 
-/** Offer a next page for analysis whose owner supports paging. */
 const retainedEvidenceContinuation = (
   evidence: Evidence,
   selected?: JsonValue,
   viewSource?: JsonValue,
 ): Readonly<Record<string, JsonValue>> => {
-  // A view continues from the caller's own source, which need not be retained.
+  const aliases = smallerProcedureSelection(
+    evidence.operation,
+    evidence.normalized_result,
+  );
   if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) {
-    const view = smallerBatchDecompileSelection(evidence.normalized_result);
+    const view =
+      aliases ?? smallerBatchDecompileSelection(evidence.normalized_result);
     return view === undefined || viewSource === undefined
       ? {}
       : continuationOf(viewSource, view);
   }
   const smaller = smallerPage(selected);
   if (smaller === null) return {};
-  const view = smaller ?? ownerFirstPage(evidence);
-  return view === undefined
-    ? {}
-    : continuationOf(
-        { kind: "retained-evidence", evidence_id: evidence.evidence_id },
-        view,
-      );
+  const view = smaller ?? aliases ?? ownerFirstPage(evidence);
+  if (view === undefined) return {};
+  const continuation = continuationOf(
+    { kind: "retained-evidence", evidence_id: evidence.evidence_id },
+    view,
+  );
+  if (
+    evidence.operation !== "trace_feature" ||
+    continuation.continuation === undefined
+  )
+    return continuation;
+  const paging = retainedEvidencePagingCall(evidence.evidence_id);
+  return {
+    ...continuation,
+    fallback_continuation: {
+      name: paging.operation,
+      arguments: paging.arguments,
+    },
+  };
 };
 
 const firstPage = (kind: string, collection?: string): JsonValue => ({
@@ -88,7 +103,6 @@ const firstPage = (kind: string, collection?: string): JsonValue => ({
   limit: 64,
 });
 
-/** The first page an owner offers when its complete retained result does not fit. */
 const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
   switch (evidence.operation) {
     case "trace_web_source_location":
@@ -98,6 +112,8 @@ const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
       return { kind: "native", facet: "pseudocode", offset: 0 };
     case "inspect_native_instruction":
       return firstPage("native-instruction-references", "incoming_references");
+    case "trace_feature":
+      return firstNativeFeatureTraceView(analysisViewParentOf(evidence));
     case "trace_application_feature":
       return firstPage("feature-trace", "paths");
     case "batch_decompile":

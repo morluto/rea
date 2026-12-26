@@ -1,17 +1,38 @@
+import { projectNativeByteReadView } from "./nativeByteReadView.js";
+import {
+  prepareArtifactComparisonProjector,
+  projectArtifactComparisonView,
+} from "./artifactComparisonView.js";
+import {
+  projectBundleComparisonView,
+  projectBundleComparisonViewSteps,
+} from "./bundleComparisonView.js";
+import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
+import { projectNetTraceView } from "./netTraceView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
 import { projectWebPageView } from "./webPageView.js";
 import { projectWebExecutionView } from "./webExecutionView.js";
+import { projectJvmSourceView } from "./jvmSourceView.js";
 import { projectApktoolResourcesView } from "./apktoolResourcesView.js";
 import { projectAndroidReferencesView } from "./androidReferencesView.js";
-import { projectArtifactExtractionView } from "./artifactExtractionView.js";
+import {
+  EXTRACT_ARTIFACT_OPERATION,
+  projectArtifactExtractionView,
+  projectArtifactExtractionViewSteps,
+} from "./artifactExtractionView.js";
 import { projectApiContractView } from "./apiContractView.js";
 import {
-  isNativeObservationOperation,
+  NATIVE_INVENTORY_OPERATIONS,
   NATIVE_OBSERVATION_OPERATIONS,
-} from "../native/nativeObservation.js";
+} from "../native/nativeOperations.js";
+import {
+  eachOf,
+  isRetainedViewOperation,
+  type RetainedViewOperationName,
+} from "./retainedViewOperations.js";
 import { projectNativeObservationView } from "./nativeObservationView.js";
 import { projectRecordedArrayView } from "./recordedArrayView.js";
 import { projectEvidenceJsonView } from "./evidenceJsonView.js";
@@ -26,10 +47,16 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
+import {
+  projectFileStringsView,
+  projectFileStringsViewSteps,
+} from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
+import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
+import { projectPythonWheelView } from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
@@ -44,7 +71,10 @@ import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
-import { projectSourceToBundleView } from "./sourceToBundleView.js";
+import {
+  projectSourceToBundleView,
+  projectSourceToBundleViewSteps,
+} from "./sourceToBundleView.js";
 import { projectEndpointComparisonView } from "./endpointComparisonView.js";
 import { projectFeatureTraceView } from "./featureTraceView.js";
 import { projectNativeFeatureTraceView } from "./nativeFeatureTraceView.js";
@@ -58,24 +88,14 @@ import { projectRustBinaryView } from "./rustBinaryView.js";
 import { projectCycloneDxView } from "./cyclonedxView.js";
 import { projectNativeFunctionMatchingView } from "./nativeFunctionMatchingView.js";
 import { projectNativeInventoryView } from "./nativeInventoryView.js";
-import {
-  isNativeInventoryOperation,
-  NATIVE_INVENTORY_OPERATIONS,
-} from "../native/nativeInventory.js";
-import { ANALYSIS_EVIDENCE_PREDICATE } from "../evidence.js";
-import { NATIVE_FUNCTION_MATCHING_PREDICATE } from "../native/functionMatching.js";
 import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
+import { projectNativeUiScenarioView } from "./nativeUiScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
 import { projectDesktopApplicationView } from "./desktopApplicationView.js";
 
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import {
-  INSPECT_ANALYSIS_VIEW_OPERATION,
-  analysisViewInputError,
-} from "./analysisViewErrors.js";
-import { digestCanonicalValue } from "../canonicalDigest.js";
-import { prefixedDigestSchema } from "../digests.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "./analysisViewErrors.js";
 import { err, ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { safeParseOwnedBinaryLayout } from "../native/binaryLayout.js";
@@ -85,7 +105,10 @@ import {
   type JavaScriptApplicationAnalysisResult,
 } from "../javascript/javascriptApplicationAnalysis.js";
 import { projectBinaryLayoutView } from "./binaryLayoutView.js";
-import { projectJavaScriptApplicationView } from "./javascriptApplicationView.js";
+import {
+  projectJavaScriptApplicationView,
+  projectJavaScriptApplicationViewSteps,
+} from "./javascriptApplicationView.js";
 import {
   createApiSurfaceAccumulator,
   projectWebNetworkApiSurfaceView,
@@ -103,7 +126,6 @@ import { projectWebNetworkCaptureView } from "./webNetworkCaptureView.js";
 import type { WebNetworkApiSurfaceAccumulator } from "./WebNetworkApiSurfaceAccumulator.js";
 import type { EnvironmentManifestAccumulator } from "./EnvironmentManifestAccumulator.js";
 import type { EnvironmentStateAccumulator } from "./EnvironmentStateAccumulator.js";
-import { admitAnalysisViewData } from "./analysisViewDataAdmission.js";
 import {
   createEnvironmentManifestAccumulator,
   projectEnvironmentManifestView,
@@ -129,23 +151,18 @@ import {
   type UnsignedAnalysisView,
 } from "./analysisViewResult.js";
 
-/** Attach the content digest that must change when projected bytes change. */
-export const sealAnalysisView = (
-  projection: UnsignedAnalysisView,
-): AnalysisViewResult =>
-  analysisViewResultSchema.parse({
-    ...projection,
-    view_digest: digestCanonicalValue(projection, "Analysis view"),
-  });
+import {
+  createAnalysisViewProjection,
+  sealViewWith,
+  type AnalysisViewProjection,
+} from "./analysisViewProjection.js";
 
-const parentEvidenceIdSchema = prefixedDigestSchema("ev");
+export const sealAnalysisView = sealViewWith(analysisViewResultSchema);
 
 const safeParseJavaScriptParent = (
   input: unknown,
 ): z.ZodSafeParseResult<JavaScriptApplicationAnalysisResult> => {
   try {
-    // The format owner authenticates imported results completely before reuse;
-    // mutable or merely frozen inputs still receive canonical validation.
     const steps = parseOwnedJavaScriptApplicationAnalysisSteps(input);
     let step = steps.next();
     while (!step.done) step = steps.next();
@@ -159,10 +176,71 @@ const safeParseJavaScriptParent = (
   }
 };
 
-/**
- * Every parent reads as an exact Evidence JSON page, so a parent without a
- * projector for the requested view refuses the view kind, not the record.
- */
+const readJavaScriptParent = createAnalysisViewResultReader({
+  safeParse: safeParseJavaScriptParent,
+});
+
+export function* prepareJavaScriptFactsProjector(
+  parent: AnalysisViewParent,
+  view: Extract<
+    AnalysisViewRequest,
+    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
+  >,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (parent.operation !== "analyze_javascript_application") return undefined;
+  const analysis = readJavaScriptParent(parent);
+  if (!analysis.ok) return () => analysis;
+  const result = yield* projectJavaScriptApplicationViewSteps(
+    parent,
+    analysis.value,
+    view,
+    true,
+  );
+  return () => result;
+}
+
+export function* prepareReportArrayProjector(
+  parent: AnalysisViewParent,
+  view: Extract<
+    AnalysisViewRequest,
+    {
+      readonly kind:
+        | "artifact-comparison"
+        | "artifact-extraction"
+        | "bundle-comparison"
+        | "file-strings"
+        | "source-to-bundle"
+        | "summary";
+    }
+  >,
+): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  switch (view.kind) {
+    case "artifact-comparison":
+      return yield* prepareArtifactComparisonProjector(parent, view);
+    case "artifact-extraction": {
+      if (parent.operation !== EXTRACT_ARTIFACT_OPERATION) return undefined;
+      const result = yield* projectArtifactExtractionViewSteps(parent, view);
+      return () => result;
+    }
+    case "bundle-comparison": {
+      if (parent.operation !== "compare_bundles") return undefined;
+      const result = yield* projectBundleComparisonViewSteps(parent, view);
+      return () => result;
+    }
+    case "file-strings": {
+      if (parent.operation !== "inspect_file_strings") return undefined;
+      const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+    case "source-to-bundle":
+    case "summary": {
+      if (parent.operation !== "compare_source_to_bundle") return undefined;
+      const result = yield* projectSourceToBundleViewSteps(parent, view);
+      return () => result;
+    }
+  }
+}
+
 const unsupportedParent = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -173,160 +251,137 @@ const unsupportedParent = (
       conformsToInputContract: true,
       userMessage: `Parent Evidence operation ${JSON.stringify(parent.operation)} does not support the ${JSON.stringify(view.kind)} analysis view.`,
       remediationAction:
-        'To read this record, retry with view {"kind": "evidence-json"} and follow coverage.next_offset; the pages joined in offset order are the complete record. For a summary receipt, use its normalized_result.parent_evidence_id.',
+        'Retry with view {"kind": "evidence-json"}. For a retained-evidence source, set top-level "retain_page": false on every request to read without storing page copies. Follow coverage.next_offset and join the pages in offset order for the complete record. For a view record, use its normalized_result.parent_evidence_id.',
     },
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
 
-/** Named source owners for views that need no extra decoder or accumulator. */
 type RetainedViewProjector = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
 ) => Result<UnsignedAnalysisView, AnalysisError>;
 
-/** Register a projector whose inferred result must be in the result union. */
-const retain = (
-  operation: string,
-  project: RetainedViewProjector,
-): readonly [string, RetainedViewProjector] => [operation, project];
-
-const retainParsed = <Value>(
-  operation: string,
+const parsed = <Value>(
   parser: Parameters<typeof createAnalysisViewResultReader<Value>>[0],
   project: (
     parent: AnalysisViewParent,
     value: Value,
     view: AnalysisViewRequest,
   ) => ReturnType<RetainedViewProjector>,
-): ReturnType<typeof retain> => {
+): RetainedViewProjector => {
   const read = createAnalysisViewResultReader(parser);
-  return retain(operation, (parent, view) => {
+  return (parent, view) => {
     const result = read(parent);
     return result.ok ? project(parent, result.value, view) : result;
-  });
+  };
 };
 
-const retainedViewProjectors = new Map<string, RetainedViewProjector>([
-  retainParsed(
-    "inspect_byte_entropy",
-    byteEntropySchema,
-    projectByteEntropyView,
-  ),
-  retainParsed(
-    "inspect_binary_layout",
+const retainedViewProjectors: {
+  readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
+} = {
+  inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
+  inspect_file_strings: projectFileStringsView,
+  inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,
   ),
-  retainParsed(
-    "analyze_javascript_application",
-    { safeParse: safeParseJavaScriptParent },
-    projectJavaScriptApplicationView,
-  ),
-  retainParsed(
-    "analyze_function",
-    functionDossierSchema,
-    projectNativeFunctionView,
-  ),
-  retain("inspect_web_network_capture", projectWebNetworkCaptureView),
-  retain("inspect_pcap_capture", projectPcapCaptureView),
-  retain("inspect_evtx_archive", projectEvtxArchiveView),
-  retain("procedure_pseudo_code", projectProcedurePseudocodeView),
-  retain("inspect_native_instruction", projectNativeInstructionReferencesView),
-  retain("trace_feature", projectNativeFeatureTraceView),
-  ...NATIVE_OBSERVATION_OPERATIONS.map((operation) =>
-    retain(operation, projectNativeObservationView),
-  ),
-  retain("procedure_references", projectNativeProcedureReferencesView),
-  retain("trace_native_values", projectNativeValueTraceView),
-  retain("inspect_erlang_beam", projectErlangBeamView),
-  retain("inspect_devicetree", projectDevicetreeView),
-  retain("inspect_esp_nvs", projectEspNvsView),
-  retain("inspect_firmware_mmio", projectFirmwareMmioView),
-  retain("inspect_firmware_vector_table", projectFirmwareVectorTableView),
-  retain("inspect_labview_artifact", projectLabviewArtifactView),
-  retain("inspect_uefi_firmware", projectUefiFirmwareView),
-  retain("extract_uefi_firmware", projectUefiExtractionView),
-  retain("inspect_native_exports", projectNativeExportsView),
-  retain("inspect_pe_imports", projectPeImportsView),
-  retain("inspect_pe_resources", projectPeResourcesView),
-  retain("inspect_elf_dependencies", projectElfDependenciesView),
-  retain("inspect_native_load_image", projectNativeLoadImageView),
-  retain("inspect_python_pyc", projectPythonPycView),
-  retain("inspect_deb_package", projectDebPackageView),
-  retain("inspect_nuget_nupkg", projectNugetNupkgView),
-  retain("inspect_vsix_package", projectVsixPackageView),
-  retain("inspect_baml", projectBamlDocumentView),
-  retain("inspect_uniffi_library", projectUniffiLibraryView),
-  retain("recover_protobuf_descriptors", projectProtobufDescriptorsView),
-  retain("inventory_managed_features", projectManagedFeatureInventoryView),
-  retain("inspect_oci_image_layout", projectOciImageLayoutView),
-  retain("frida_session_status", projectFridaSessionStatusView),
-  retain("gdb_console", projectCommandObservationView),
-  retain("inspect_with_objdump", projectCommandObservationView),
-  retain("inspect_go_binary", projectGoBinaryView),
-  retain("inspect_rust_binary", projectRustBinaryView),
-  ...NATIVE_INVENTORY_OPERATIONS.map((operation) =>
-    retain(operation, projectNativeInventoryView),
-  ),
-  retain("inspect_desktop_application", projectDesktopApplicationView),
-  retain("inspect_wasm_artifact", projectWasmArtifactView),
-  retain("inspect_macho", projectMachoView),
-  retain("decode_interface_builder", projectInterfaceBuilderView),
-  retain("inspect_evm_interface", projectEvmInterfaceView),
-  retain("inspect_managed_artifact", projectManagedArtifactView),
-  retain("inspect_managed_members", projectManagedMemberView),
-  retain("inspect_android_package", projectAndroidPackageView),
-  retain("inspect_android_class", projectAndroidClassView),
-  retain("inspect_android_method", projectAndroidSymbolSummary),
-  retain("inspect_android_jni_bindings", projectAndroidJniView),
-  retain("capture_browser_scenario", projectBrowserScenarioView),
-  retain("inspect_dart_aot", projectDartAotView),
-  retain("inspect_il2cpp_metadata", projectIl2cppMetadataView),
-  retain("inspect_apk_signature", projectApkSignatureView),
-  retain("inspect_model_artifact", projectModelArtifactView),
-  retain("inspect_gpu_code_objects", projectGpuCodeObjectsView),
-  retain("match_native_functions", projectNativeFunctionMatchingView),
-  retain("compare_source_to_bundle", projectSourceToBundleView),
-  retain("inspect_api_contract", projectApiContractView),
-  retain("inspect_playwright_trace", projectPlaywrightTraceView),
-  retain(
-    "compare_static_and_observed_endpoints",
-    projectEndpointComparisonView,
-  ),
-  retain("trace_application_feature", projectFeatureTraceView),
-  retain("batch_decompile", projectBatchDecompileView),
-  retain("inspect_artifact", projectArtifactInventoryView),
-  retain("inventory_artifact", projectArtifactInventoryView),
-  retain("analyze_web_bundle", projectWebBundleView),
-  retain("inspect_web_page", projectWebPageView),
-  retain("observe_web_execution", projectWebExecutionView),
-  retain("decode_android_resources", projectApktoolResourcesView),
-  retain("trace_android_references", projectAndroidReferencesView),
-  retain("extract_artifact", projectArtifactExtractionView),
-  retain("trace_web_source_location", projectWebSourceLocationView),
-]);
+  analyze_javascript_application(parent, view) {
+    const analysis = readJavaScriptParent(parent);
+    return analysis.ok
+      ? projectJavaScriptApplicationView(parent, analysis.value, view)
+      : analysis;
+  },
+  analyze_function: parsed(functionDossierSchema, projectNativeFunctionView),
+  inspect_web_network_capture: projectWebNetworkCaptureView,
+  inspect_pcap_capture: projectPcapCaptureView,
+  inspect_evtx_archive: projectEvtxArchiveView,
+  inspect_nettrace: projectNetTraceView,
+  procedure_pseudo_code: projectProcedurePseudocodeView,
+  read_bytes: projectNativeByteReadView,
+  inspect_native_instruction: projectNativeInstructionReferencesView,
+  trace_feature: projectNativeFeatureTraceView,
+  ...eachOf(NATIVE_OBSERVATION_OPERATIONS, projectNativeObservationView),
+  procedure_references: projectNativeProcedureReferencesView,
+  trace_native_values: projectNativeValueTraceView,
+  inspect_erlang_beam: projectErlangBeamView,
+  inspect_devicetree: projectDevicetreeView,
+  inspect_esp_nvs: projectEspNvsView,
+  inspect_firmware_mmio: projectFirmwareMmioView,
+  inspect_firmware_vector_table: projectFirmwareVectorTableView,
+  inspect_labview_artifact: projectLabviewArtifactView,
+  inspect_uefi_firmware: projectUefiFirmwareView,
+  extract_uefi_firmware: projectUefiExtractionView,
+  inspect_native_exports: projectNativeExportsView,
+  inspect_pe_imports: projectPeImportsView,
+  inspect_pe_resources: projectPeResourcesView,
+  inspect_elf_dependencies: projectElfDependenciesView,
+  inspect_native_load_image: projectNativeLoadImageView,
+  inspect_python_pyc: projectPythonPycView,
+  inspect_deb_package: projectDebPackageView,
+  inspect_sqlite_database: projectSqliteDatabaseView,
+  inspect_nuget_nupkg: projectNugetNupkgView,
+  inspect_python_wheel: projectPythonWheelView,
+  inspect_vsix_package: projectVsixPackageView,
+  inspect_baml: projectBamlDocumentView,
+  inspect_uniffi_library: projectUniffiLibraryView,
+  recover_protobuf_descriptors: projectProtobufDescriptorsView,
+  inventory_managed_features: projectManagedFeatureInventoryView,
+  inspect_oci_image_layout: projectOciImageLayoutView,
+  frida_session_status: projectFridaSessionStatusView,
+  gdb_console: projectCommandObservationView,
+  inspect_with_objdump: projectCommandObservationView,
+  inspect_go_binary: projectGoBinaryView,
+  inspect_rust_binary: projectRustBinaryView,
+  ...eachOf(NATIVE_INVENTORY_OPERATIONS, projectNativeInventoryView),
+  inspect_desktop_application: projectDesktopApplicationView,
+  inspect_wasm_artifact: projectWasmArtifactView,
+  inspect_macho: projectMachoView,
+  decode_interface_builder: projectInterfaceBuilderView,
+  inspect_evm_interface: projectEvmInterfaceView,
+  inspect_managed_artifact: projectManagedArtifactView,
+  inspect_managed_members: projectManagedMemberView,
+  inspect_android_package: projectAndroidPackageView,
+  inspect_android_class: projectAndroidClassView,
+  inspect_android_method: projectAndroidSymbolSummary,
+  inspect_android_jni_bindings: projectAndroidJniView,
+  capture_browser_scenario: projectBrowserScenarioView,
+  capture_native_ui_scenario: projectNativeUiScenarioView,
+  inspect_dart_aot: projectDartAotView,
+  inspect_il2cpp_metadata: projectIl2cppMetadataView,
+  inspect_apk_signature: projectApkSignatureView,
+  inspect_model_artifact: projectModelArtifactView,
+  inspect_gpu_code_objects: projectGpuCodeObjectsView,
+  match_native_functions: projectNativeFunctionMatchingView,
+  compare_artifacts: projectArtifactComparisonView,
+  compare_bundles: projectBundleComparisonView,
+  cluster_artifacts: projectArtifactFamilyClusteringView,
+  compare_source_to_bundle: projectSourceToBundleView,
+  inspect_api_contract: projectApiContractView,
+  inspect_playwright_trace: projectPlaywrightTraceView,
+  compare_static_and_observed_endpoints: projectEndpointComparisonView,
+  trace_application_feature: projectFeatureTraceView,
+  batch_decompile: projectBatchDecompileView,
+  inspect_artifact: projectArtifactInventoryView,
+  inventory_artifact: projectArtifactInventoryView,
+  analyze_web_bundle: projectWebBundleView,
+  inspect_web_page: projectWebPageView,
+  observe_web_execution: projectWebExecutionView,
+  decode_android_resources: projectApktoolResourcesView,
+  decompile_jvm_artifact: projectJvmSourceView,
+  trace_android_references: projectAndroidReferencesView,
+  extract_artifact: projectArtifactExtractionView,
+  trace_web_source_location: projectWebSourceLocationView,
+};
 
-/** Budgets retained across source admission and the selected grouping projection. */
 export interface AnalysisViewAccumulators {
   readonly apiSurface?: WebNetworkApiSurfaceAccumulator | undefined;
   readonly manifest?: EnvironmentManifestAccumulator | undefined;
   readonly state?: EnvironmentStateAccumulator | undefined;
 }
 
-/** Prepare one view's source admission and projection under the same owned budget. */
 export const prepareAnalysisViewProjection = (
   view: AnalysisViewRequest,
-): {
-  admitInlineEvidence(value: unknown): Result<void, AnalysisError>;
-  /**
-   * `evidenceJsonPageBytes` bounds an evidence-json page whose `limit` is
-   * omitted, in escaped UTF-8 bytes of its text; other views ignore it.
-   */
-  project(
-    parent: AnalysisViewParent,
-    evidenceJsonPageBytes: number,
-  ): Result<AnalysisViewResult, AnalysisError>;
-} => {
+): AnalysisViewProjection => {
   const accumulators: AnalysisViewAccumulators = {
     apiSurface:
       view.kind === "api-surface"
@@ -341,74 +396,34 @@ export const prepareAnalysisViewProjection = (
         ? createEnvironmentStateAccumulator(view)
         : undefined,
   };
-  const accumulator =
-    accumulators.apiSurface ?? accumulators.manifest ?? accumulators.state;
-  return {
-    admitInlineEvidence: (value) =>
-      accumulator === undefined
-        ? admitAnalysisViewData(value, true)
-        : accumulator.admitInlineEvidence(value),
-    project: (parent, evidenceJsonPageBytes) =>
-      projectAnalysisView(parent, view, accumulators, evidenceJsonPageBytes),
-  };
+  return prepareSelectedView(view, accumulators);
 };
 
-/** Project one selected view from authenticated parent analysis Evidence. */
+const prepareSelectedView = (
+  view: AnalysisViewRequest,
+  accumulators: AnalysisViewAccumulators,
+): AnalysisViewProjection => {
+  const accumulator =
+    accumulators.apiSurface ?? accumulators.manifest ?? accumulators.state;
+  return createAnalysisViewProjection(
+    (parent, bytes) =>
+      projectSelectedAnalysisView(parent, view, accumulators, bytes),
+    sealAnalysisView,
+    accumulator === undefined
+      ? undefined
+      : (value) => accumulator.admitInlineEvidence(value),
+  );
+};
+
 export const projectAnalysisView = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
   accumulators: AnalysisViewAccumulators = {},
-  /**
-   * Text bytes of an evidence-json page with `limit` omitted. The delivering
-   * application sizes it to the agent result budget beside the page's view
-   * Evidence; without it, a page holds one character.
-   */
   evidenceJsonPageBytes = 1,
 ): Result<AnalysisViewResult, AnalysisError> => {
-  if (!parentEvidenceIdSchema.safeParse(parent.evidenceId).success)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source"],
-          reason: "invalid_format",
-          message: "Parent Evidence ID is not a digest-backed identifier.",
-        },
-      ]),
-    );
-  const expectedPredicate =
-    parent.operation === "match_native_functions"
-      ? NATIVE_FUNCTION_MATCHING_PREDICATE
-      : parent.operation === "analyze_function" ||
-          parent.operation === "procedure_references" ||
-          parent.operation === "procedure_pseudo_code" ||
-          parent.operation === "inspect_native_instruction" ||
-          parent.operation === "trace_feature" ||
-          parent.operation === "batch_decompile" ||
-          isNativeObservationOperation(parent.operation) ||
-          isNativeInventoryOperation(parent.operation)
-        ? ANALYSIS_EVIDENCE_PREDICATE
-        : undefined;
-  if (
-    expectedPredicate !== undefined &&
-    parent.predicateType !== expectedPredicate
-  )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "predicate_type"],
-          reason: "invalid_value",
-          expected: expectedPredicate,
-          message: `${parent.operation} requires ${expectedPredicate} Evidence; received ${parent.predicateType}.`,
-        },
-      ]),
-    );
-  const projected = projectSelectedAnalysisView(
-    parent,
-    view,
-    accumulators,
-    evidenceJsonPageBytes,
-  );
-  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+  const prepared = prepareSelectedView(view, accumulators);
+  const projected = prepared.project(parent, evidenceJsonPageBytes);
+  return projected.ok ? ok(prepared.seal(projected.value)) : projected;
 };
 
 const projectSelectedAnalysisView = (
@@ -437,7 +452,7 @@ const projectSelectedAnalysisView = (
     return projectEnvironmentCoverageView(parent, view, accumulators.state);
   if (view.kind === "environment-state")
     return projectEnvironmentStateView(parent, view, accumulators.state);
-  const project = retainedViewProjectors.get(parent.operation);
-  if (project !== undefined) return project(parent, view);
-  return err(unsupportedParent(parent, view));
+  return isRetainedViewOperation(parent.operation)
+    ? retainedViewProjectors[parent.operation](parent, view)
+    : err(unsupportedParent(parent, view));
 };

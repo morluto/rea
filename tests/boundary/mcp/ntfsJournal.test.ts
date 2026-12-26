@@ -70,7 +70,6 @@ mcpTest(
     ]);
     expect(cli.exitCode, cli.stdout).toBe(0);
     const fromCli = parseEvidence(JSON.parse(cli.stdout));
-    // The journal is the inspected input; the MFT is its paired companion.
     expect(fromCli).toMatchObject({
       caller_input_path: journalPath,
       caller_input_paths: { mft_path: mftPath },
@@ -258,7 +257,6 @@ mcpTest(
       arguments: { mft_path: mftPath, journal_path: journalPath },
     });
     expect(admitted.isError, JSON.stringify(admitted.content)).not.toBe(true);
-    // The retained 33,792-byte MFT is admitted again under the lower budget.
     const lowered = await client.callTool({
       name: "inspect_ntfs_journal",
       arguments: {

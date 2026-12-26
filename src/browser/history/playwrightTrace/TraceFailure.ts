@@ -1,8 +1,8 @@
+import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import { AnalysisError } from "../../../domain/analysisErrorBase.js";
 import {
   AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
-  fixedCeilingConstraint,
 } from "../../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../../domain/artifactOperationError.js";
 import {
@@ -10,9 +10,9 @@ import {
   playwrightTraceLimitRecovery,
   type PlaywrightTraceLimits,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
-import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import {
   ArtifactReaderFailure,
+  zipPackageConstraint,
   artifactFileCancellationError,
   stableArtifactInputFailure,
   readerIntegrityFailure,
@@ -20,9 +20,7 @@ import {
   projectSelectedArtifactFileFailure,
 } from "../../../resources/index.js";
 import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
-import { zipMemberCountConstraint } from "../../../config/artifactMemberCount.js";
 
-/** Classify the archive owner's facts without interpreting opaque cancellation reasons. */
 export const traceFailure = (
   cause: unknown,
   path: string,
@@ -36,37 +34,16 @@ export const traceFailure = (
     if (cause.reason === "integrity")
       return readerIntegrityFailure(operation, path, cause);
     if (cause.reason === "limit") {
-      if (cause.fixedAllowance !== undefined)
-        return fixedCeilingConstraint(
-          operation,
-          cause.boundary ?? "memory",
-          cause.message,
-          cause.fixedAllowance,
-          { cause },
-        );
-      const count =
-        memberCount === undefined
-          ? undefined
-          : zipMemberCountConstraint(operation, cause, memberCount);
-      if (count !== undefined) return count;
-      // The ZIP reader's plaintext-work budget grows with the archive size;
-      // this tool selects no expansion control, so it is fixed per archive.
-      if (cause.readerLimit !== undefined)
-        return fixedCeilingConstraint(
-          operation,
-          cause.boundary ?? "memory",
-          cause.message,
-          fixedAllowanceOptions(
-            "The Playwright trace ZIP expansion allowance (derived from the archive size)",
-            "parser",
-            {
-              limit: cause.readerLimit.effective_value,
-              unit: cause.readerLimit.unit,
-            },
-          ).fixedAllowance,
-          { cause },
-        );
-      // The remaining ZIP limit is the metadata read budget this tool selects.
+      const refusal = zipPackageConstraint(
+        operation,
+        cause,
+        memberCount,
+        fixedAllowanceOptions(
+          "The Playwright trace ZIP expansion allowance (derived from the archive size)",
+          "parser",
+        ).fixedAllowance,
+      );
+      if (refusal !== undefined) return refusal;
       return new AnalysisResourceConstraintError(
         operation,
         cause.boundary ?? "memory",
@@ -75,8 +52,6 @@ export const traceFailure = (
         { cause, ...playwrightTraceLimitRecovery("metadata_bytes", limits) },
       );
     }
-    // The archive owner established malformed or truncated bytes: a target
-    // refusal. Only a path-kind refusal is the caller's selection.
     if (cause.parseFailure !== undefined)
       return new AnalysisTargetFailureError(
         operation,

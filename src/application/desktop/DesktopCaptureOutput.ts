@@ -14,13 +14,8 @@ import { ArtifactResourceScope } from "../../resources/index.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 
-/** Why the output folder cannot hold a private capture. */
 export type OutputRefusal = "not_a_directory" | "foreign_owner" | "not_empty";
 
-/**
- * Create the output folder, or admit an existing empty one owned by this user,
- * and make it private. Returns its real path, or why it was refused.
- */
 export const prepareOutputDirectory = async (
   output: string,
 ): Promise<{ readonly path: string } | { readonly refusal: OutputRefusal }> => {
@@ -42,13 +37,10 @@ export const prepareOutputDirectory = async (
   return { path: await realpath(output) };
 };
 
-/** `capture.json`, published through a private partial file this run creates. */
 export class CaptureFile {
   readonly partial: string;
   readonly #target: string;
-  /** Whether this run created the partial file and has not published or removed it. */
   #created = false;
-  /** The partial file's handle when its close failed; kept owned so `close` can retry it. */
   readonly #unclosed = new ArtifactResourceScope();
 
   constructor(output: string) {
@@ -56,11 +48,6 @@ export class CaptureFile {
     this.#target = join(output, "capture.json");
   }
 
-  /**
-   * Write the evidence and rename it into place; returns the published path.
-   * A failed write is reported ahead of a failed close, and a handle whose
-   * close failed stays owned until `close` releases it.
-   */
   async publish(evidence: Evidence): Promise<string> {
     const text = `${JSON.stringify(evidence, null, 2)}\n`;
     const handle = new OwnedFileHandle(await open(this.partial, "wx", 0o600));
@@ -81,15 +68,10 @@ export class CaptureFile {
     return this.#target;
   }
 
-  /**
-   * Retry the partial file's failed close. A handle that fails again stays
-   * owned, and the rejection carries its exact cleanup lease.
-   */
   close(): Promise<void> {
     return this.#unclosed.retryCleanup();
   }
 
-  /** Remove the partial file, only when this run created it. */
   async discard(): Promise<void> {
     if (!this.#created) return;
     await rm(this.partial, { force: true });

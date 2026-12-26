@@ -73,8 +73,8 @@ the task permits. Omit `source_paths` for all sources; `[]` is invalid.
 does not bound the elapsed time for an entire multi-source application.
 Partial-Evidence inspection can avoid recomputation; an unavailable reader is
 not itself a reason to block a corrected static-analysis retry.
-The shorthand `rea analyze <path>` does not expose this timeout flag; use the
-explicit JavaScript command when changing that budget.
+The `rea analyze <path>` shorthand accepts `--analysis-timeout-ms` for a static
+JavaScript ASAR or directory target too.
 
 For invalid arguments, use the connected tool's current input schema, or the
 installed CLI's command help. Refresh the catalog if stale; do not guess fields
@@ -162,6 +162,18 @@ setup plan for missing tools. Instead:
 Use the setup repair below only when the user wants a setup-owned registration
 instead of the plugin, and remove or disable the plugin first.
 
+### Update a client plugin
+
+- In Claude Code, open `/plugin`, select **Installed**, choose **rea**, and
+  select **Update now**.
+- In Codex CLI, for REA installed from the REA Git marketplace, run
+  `codex plugin marketplace upgrade rea`, then run `codex plugin add rea@rea`.
+- In Cursor, bring the editor window into focus to let Marketplace refresh
+  REA. Check that REA is enabled in **Settings → Plugins**.
+
+After the client applies the update, start a new agent so it loads the new
+skill and server.
+
 ## Repair registration when needed
 
 For Codex:
@@ -177,7 +189,8 @@ Use the current supported client's ID: `claude_code`, `claude_desktop`, `codex`,
 `workbuddy`, `lm_studio`, `grok_build`, `omp`, `pi`, `hermes`, `qoder`, `droid`,
 `zcode`, `dsh`, `freebuff`, `cline_vscode`, `cline_vscode_insiders`, `cline_vscodium`,
 `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`, `amp`, `mcporter`, `fx`, `junie`, `goose`,
-`kilo`, `vibe`, or `grok_bot`. If unknown, inspect `doctor --json` before choosing a
+`kilo`, `muse`, `vibe`, or `grok_bot`. If unknown, inspect `doctor --json` before
+choosing a
 scope. `grok_bot` uses a chat registration step rather than local `mcp.json`.
 For VS Code's current Copilot harness, select `copilot_cli` or `github-copilot`.
 The `vscode` and `vscode_local` spellings select the deprecated Local harness.
@@ -270,15 +283,12 @@ For a user-supplied JavaScript tree or ASAR, select output files in the authoriz
 workspace and save complete Evidence before reading a view:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > app-evidence.json
-jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
-rea inspect-analysis-view app-view.json
+rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
-These commands do not register MCP or install an analysis engine. CLI JavaScript
-JSON is complete and can be very large; redirect it rather than loading it into
-context. Use an existing JSON processor if `jq` is absent, without installing
-one just for this recipe. Inspect a module page or item using the same inline
-source and the [JavaScript recipes](javascript-applications.md). Preserve graph
+The first command writes the complete Evidence to disk. The second reads that
+file and prints a summary. For a module page or item, use the same file source
+with a view from the [JavaScript recipes](javascript-applications.md). Preserve graph
 coverage, limitations and unknowns. Native CLI analysis still requires its
 selected engine, and all CLI operations retain the host's execution permissions.

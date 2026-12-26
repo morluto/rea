@@ -207,3 +207,70 @@ it("keeps the source gap when a comment precedes the removed registration", () =
     expectResultValue(parseClientConfiguration(removed, "json")).servers,
   ).toEqual({ other: { command: "foo" } });
 });
+
+it("retains wide launcher metadata and updates only the last command", () => {
+  const fields = Array.from(
+    { length: 12000 },
+    (_, index) => `"field${index}":1e+03`,
+  ).join(",");
+  const source = `{"mcpServers":{"rea":{"command":"shadow",${fields},"command":"old-rea"}}}`;
+  expect(replaceLauncher(source, "fx")).toBe(
+    source.replace('"old-rea"', '"new-rea"'),
+  );
+});
+
+it.each(["object", "array"])(
+  "retains unrelated source tokens across a wide %s child edit",
+  (parent) => {
+    const count = 131_072;
+    const wrap = (values: number[]) =>
+      parent === "object" ? { values } : [values];
+    const original = JSON.stringify(wrap(Array<number>(count).fill(0)));
+    const replacement = wrap(Array<number>(count).fill(1));
+    const source = `{"opaque":9007199254740993,"mcpServers":{"rea":{"command":"rea","data":${original}}}}`;
+    const parsed = expectResultValue(parseClientConfiguration(source, "json"));
+    const edited = withClientServers(
+      parsed,
+      { rea: { command: "rea", data: replacement } },
+      HOST_PLATFORM.platform,
+    );
+    const result = serializeClientConfiguration(edited, "json", source, [
+      clientServerPath(parsed, "rea"),
+    ]);
+    expect(expectResultValue(result)).toBe(
+      source.replace(original, JSON.stringify(replacement)),
+    );
+  },
+);
+
+it("repairs thousands of comments and trailing commas without rewriting numeric tokens", () => {
+  const rows = Array.from({ length: 4096 }, () => "[/*note*/1e+03,]");
+  const source = `{"mcpServers":{"rea":{"command":"old-rea","items":[${rows.join(",")},],},},}`;
+  const output = replaceLauncher(source, "fx");
+  expect(output).toBe(
+    `{"mcpServers":{"rea":{"command":"new-rea","items":[${rows.map(() => "[ 1e+03]").join(",")}]}}}`,
+  );
+});
+
+it.each(["", ',"keep":1e+03'])(
+  "replaces a wide metadata object with retained suffix %s",
+  (suffix) => {
+    const old = Array.from(
+      { length: 20000 },
+      (_, i) => '"old' + i + '":0',
+    ).join(",");
+    const source =
+      '{"mcpServers":{"rea":{"command":"rea","data":{' + old + suffix + "}}}}";
+    const parsed = expectResultValue(parseClientConfiguration(source, "json"));
+    const data = suffix ? { fresh: true, keep: 1000 } : { fresh: true };
+    const edited = withClientServers(
+      parsed,
+      { rea: { command: "rea", data } },
+      HOST_PLATFORM.platform,
+    );
+    const result = serializeClientConfiguration(edited, "json", source, [
+      clientServerPath(parsed, "rea"),
+    ]);
+    expect(expectResultValue(result)).toBe(source.replace(old, '"fresh":true'));
+  },
+);

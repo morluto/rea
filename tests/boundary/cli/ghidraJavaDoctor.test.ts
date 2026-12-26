@@ -194,9 +194,6 @@ setTimeout(() => process.exit(92), ${testWaitDeadline()});
           }),
         ]),
       });
-      // The POSIX owned-command launcher starts Java as its process-group leader.
-      // Read the durable acknowledgement after doctor settles, with the run ID
-      // that identifies the owned group even if its leader has already exited.
       identity = await readAcknowledgement();
       if (identity === undefined)
         throw new Error("Selected Java command did not start");
@@ -252,14 +249,11 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       arguments: ["doctor", "--provider", "ghidra", "--json"],
       cwd: root,
       environment: {
-        // Keep CWD discovery first while admitting only the ownership prerequisite.
         PATH: ["", bin].join(delimiter),
         JAVA_HOME: join(root, "missing-jdk"),
         REA_LOG_LEVEL: "silent",
       },
     });
-    // The fixture deliberately has no JDK or native decompiler. Discovery must
-    // retain the selected installation while reporting those later failures.
     expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(1);
     expect(result.json).toMatchObject({
       providerInspections: expect.arrayContaining([

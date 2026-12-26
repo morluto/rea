@@ -1,6 +1,6 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
@@ -12,9 +12,7 @@ import {
   ghidraInstallationHost,
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import { fileURLToPath } from "node:url";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { launchOwnedGhidraFixture } from "../../fixtures/ghidraRuntime.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { GHIDRA_LITERAL_CANDIDATES_LIMITATION } from "../../../src/ghidra/GhidraLiteralSearch.js";
@@ -25,7 +23,7 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("delivers a complete Ghidra inventory within the existing MCP response budget", async () => {
   const items = Array.from({ length: 30_000 }, (_, index) => ({
@@ -210,7 +208,7 @@ it("retains byte-search coverage and rejects malformed pages before creating Evi
 it("projects cancelled byte searches as typed failures without successful partial Evidence", async () => {
   const harness = await connectGhidraMcp("byte-search-cancelled", () =>
     Promise.resolve(
-      err(new GhidraSessionError("cancelled", "Search cancelled")),
+      err(GhidraSessionError.create("cancelled", "Search cancelled")),
     ),
   );
   try {
@@ -245,37 +243,7 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
         platform: process.platform,
         startupTimeoutMs: 5000,
         launcher: {
-          launch: async (launch) => {
-            const projectRoot = join(launch.runtimeRoot, "project");
-            await mkdir(projectRoot);
-            const child = await spawnOwnedProviderProcess({
-              command: process.execPath,
-              arguments: [
-                fileURLToPath(
-                  new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
-                ),
-              ],
-              runId: launch.runId,
-              env: {
-                REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-                  endpointPath: launch.endpointPath,
-                  token: launch.token,
-                  runId: launch.runId,
-                  providerVersion: launch.providerVersion,
-                  profileDigest: launch.profileDigest,
-                  targetSha256: launch.targetSha256,
-                  transport: launch.transport,
-                }),
-              },
-            });
-            return ok({
-              ...child,
-              ownsProcessLifetime: true as const,
-              projectRoot,
-              ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
-              scriptLogPath: join(launch.runtimeRoot, "script.log"),
-            });
-          },
+          launch: launchOwnedGhidraFixture,
         },
       }),
   );
@@ -286,15 +254,11 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "byte-search", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "byte-search",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const opened = await client.callTool({
       name: "open_binary",
       arguments: { path: process.execPath },
@@ -359,7 +323,6 @@ it("retains missing PDB coverage in empty PE name-search Evidence and snapshot r
   const root = await createTestTempDirectory("rea-pdb-evidence-");
   const targetPath = join(root, "fixture.exe");
   await writeFile(targetPath, nativeAotPeFixture());
-  // Synthetic post-analysis facts at the real provider boundary; no engine is simulated as verified.
   const pdb = {
     file: "C:\\build\\fixture.pdb",
     guid: "01234567-89AB-CDEF-0123-456789ABCDEF",
@@ -469,6 +432,17 @@ it("retains defined-string coverage in empty and matching search Evidence", asyn
           encoding: "US-ASCII",
           termination: "present_or_not_required",
           byte_length: 25,
+        },
+      },
+      {
+        address: "0x402000",
+        value: "проекция projection",
+        string: {
+          encoding: "windows-1251",
+          encoding_status: "inferred",
+          termination: "present_or_not_required",
+          byte_length: 19,
+          layout: "delphi_ansi_literal",
         },
       },
     ]);
@@ -672,7 +646,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
     return sessionEvidence(harness.session, reply.structuredContent);
   };
   try {
-    // The bridge owns exact and regex matching over its entry symbols.
     const exact = await search({
       pattern: "source_item_primary",
       case_sensitive: true,
@@ -683,8 +656,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
       producer: ghidraProducerIdentity(),
     });
 
-    // Node owns Unicode folding: the bridge's non-ASCII candidates are kept
-    // only when they match, for secondary names as for primary names.
     output = jsonValueSchema.parse([
       row("0x1012a0", "source_item_alias", [
         "source_item_primary",
@@ -713,8 +684,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
       }),
     ]);
 
-    // The bridge folds ASCII exactly, so its candidates are usually the
-    // matches; an unnarrowed reply is not retained a second time as raw_result.
     output = jsonValueSchema.parse([
       row("0x1012a0", "SOURCE_ITEM_alias", ["source_item_primary"]),
       row("0x101380", "ſource_item_plain"),
@@ -726,8 +695,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
       GHIDRA_LITERAL_CANDIDATES_LIMITATION,
     );
 
-    // Narrowing a secondary name alone keeps every procedure but still makes
-    // the reply differ from the matches, so the candidates are retained.
     output = jsonValueSchema.parse([
       row("0x1012a0", "source_item_alias", [
         "source_item_primary",
@@ -785,8 +752,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
 });
 
 it("keeps a namespaced entry name that matched by its leaf spelling", async () => {
-  // procedure_address accepts a symbol's leaf or qualified spelling, so the
-  // bridge matches both and reports the qualified one.
   const output = jsonValueSchema.parse([
     {
       address: "0x101400",
@@ -814,8 +779,6 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
         },
         output,
       ],
-      // The host folding pass checks reported qualified spellings, which end
-      // with the leaf the bridge matched.
       [{ pattern: "AUDIT_ALIAS" }, [aliasRow]],
       [{ pattern: "SAME" }, [primaryRow]],
     ] as const) {
@@ -836,8 +799,6 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
 });
 
 it("refuses a read_bytes length over the per-call ceiling and delivers a full read at it", async () => {
-  // (10 MiB minimum MCP response - 64 KiB envelope reserve) / 4: two hex
-  // characters per byte, in both structuredContent and the text block.
   const ceiling = 2_605_056;
   const reads: unknown[] = [];
   const harness = await connectGhidraMcp(
@@ -876,10 +837,13 @@ it("refuses a read_bytes length over the per-call ceiling and delivers a full re
       "read a longer range as consecutive calls",
     );
     expect(reads).toEqual([]);
-    // A complete read at the ceiling reaches the provider and is delivered.
     const atCeiling = await harness.mcp.callTool({
       name: "read_bytes",
-      arguments: { address: "0x401000", length: ceiling },
+      arguments: {
+        address: "0x401000",
+        length: ceiling,
+        detail: "complete",
+      },
     });
     expect(
       atCeiling.isError,

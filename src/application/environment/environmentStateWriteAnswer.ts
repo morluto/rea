@@ -48,7 +48,7 @@ import {
   sequenceNumber,
   spelledLike,
   startedSequence,
-} from "../../domain/analysisView/environmentStateWriteValues.js";
+} from "../../domain/environment/environmentStateWriteValues.js";
 import {
   at,
   ownMember,
@@ -91,10 +91,8 @@ import {
 } from "./environmentStateDocument.js";
 import { environmentToolArguments } from "./environmentTools.js";
 
-/** Attempts at a generated UUID or token before a collision with held values is refused. */
 const GENERATION_ATTEMPTS = 64;
 
-/** One served write call: the tool, its plan and its arguments. */
 export interface WriteRequest {
   readonly tool: EnvironmentManifestTool;
   readonly plan: StateWritePlan;
@@ -102,7 +100,6 @@ export interface WriteRequest {
   readonly observedQuery?: ObservedQuery;
 }
 
-/** The path values a call supplies, keyed by template segment as write plans name them. */
 export const pathValues = (
   tool: EnvironmentManifestTool,
   args: ReplayArguments,
@@ -118,7 +115,6 @@ export const pathValues = (
   return values;
 };
 
-/** A refusal for a value `data/add` would refuse, so `data/get` always reports a state that loads back. */
 export const unloadable = (
   tool: EnvironmentManifestTool,
   holder: string,
@@ -128,7 +124,6 @@ export const unloadable = (
     `${holder} would hold a value that is not exactly representable JSON, which data/add could not load back.`,
   );
 
-/** The call's body: an object, unwrapped from the envelope the capture sent it in, nothing, or a refusal for any other value or one holding a value the state cannot hold. */
 const callBody = ({
   tool,
   args,
@@ -154,7 +149,6 @@ const callBody = ({
     : err(unloadable(tool, `Member ${member}`));
 };
 
-/** The object a recorded response shows at a pointer. */
 const recordedObject = (
   serving: StateServing,
   at: { readonly ordinal: number; readonly pointer: string },
@@ -165,7 +159,6 @@ const recordedObject = (
   return isObject(object) ? object : undefined;
 };
 
-/** The entity a recorded observation shows, with a create's read-back over it: the values a create keeps and an update's constants. */
 export const observedEntity = (
   serving: StateServing,
   plan: StateWritePlan,
@@ -180,7 +173,6 @@ export const observedEntity = (
     : withRead(object, read, plan.observation.read.shape);
 };
 
-/** One past the largest integer these entities hold in the field, read as the exemplar spells it, or undefined when none holds one. */
 const nextHeld = (
   entities: readonly StateEntity[],
   field: string,
@@ -192,16 +184,13 @@ const nextHeld = (
     exemplar,
   );
 
-/** The entity a write generates values for: its collection, the observed entity and, for an update, the entity it writes. */
 export interface GeneratedTarget {
   readonly name: string;
   readonly collection: readonly StateEntity[];
   readonly observed: JsonObject;
-  /** The entity an update writes, whose values a renewed field keeps. */
   readonly current?: JsonObject;
 }
 
-/** The fields of each entity of a type with an id the live state holds, which a referencing write repeats. */
 export const heldEntity =
   (serving: StateServing) =>
   (type: string, id: string): JsonObject[] =>
@@ -209,7 +198,6 @@ export const heldEntity =
       .ofType(type)
       .flatMap((entity) => (entity.id === id ? [entity.fields] : []));
 
-/** What an update generates values for: the entity it writes, in its collection. */
 export const updateTarget = (
   serving: StateServing,
   entity: StateEntity,
@@ -221,18 +209,12 @@ export const updateTarget = (
   current: entity.fields,
 });
 
-/**
- * Values one served write generates: its clock instant, sequences one past the largest held
- * value, and UUIDs and tokens seeded by the state Evidence, tool, field and write count,
- * skipping values the type already holds. Every entity the call writes shares them.
- */
 export const generator = (
   serving: StateServing,
   request: WriteRequest,
 ): {
   readonly forTarget: (target: GeneratedTarget) => GenerateValue;
   readonly taken: Map<string, number>;
-  /** Count a number the call sent for a sequence, as replay does, so later generated ones follow it. */
   readonly sentSequence: (
     target: string,
     rule: Extract<GeneratedRule, { rule: "sequence" }>,
@@ -251,9 +233,13 @@ export const generator = (
     rule: Extract<GeneratedRule, { rule: "sequence" }>,
     target: string,
   ) =>
-    `${request.tool.name} ${rule.field} ${rule.scope === "collection" ? target : ""}`;
+    JSON.stringify([
+      "sequence",
+      request.tool.name,
+      rule.field,
+      rule.scope === "collection" ? target : null,
+    ]);
   const ofType = store.ofType(request.plan.target ?? "");
-  // A sequence never reuses a value the state started with, even after its entity was deleted.
   const started = store.startedWith(request.plan.target ?? "");
   const startedIn = (collection: string) =>
     started.filter((held) => held.collection === collection);
@@ -331,7 +317,12 @@ export const generator = (
         );
         return madeObjectValue(base, rule, clock, (count) =>
           sequence(
-            `${request.tool.name} ${rule.field}/${count.member}`,
+            JSON.stringify([
+              "made",
+              request.tool.name,
+              rule.field,
+              count.member,
+            ]),
             nextMadeCount(
               held,
               count,
@@ -360,7 +351,12 @@ export const generator = (
             spelledLike(
               exemplar,
               sequence(
-                `${request.plan.target ?? ""} ${rule.field} ${target.name}`,
+                JSON.stringify([
+                  "identity",
+                  request.plan.target ?? "",
+                  rule.field,
+                  target.name,
+                ]),
                 nextHeld(
                   [...target.collection, ...startedIn(target.name)],
                   rule.field,
@@ -381,13 +377,11 @@ export const generator = (
       const number = sequenceNumber(value);
       if (number === undefined) return;
       const key = sequenceKey(rule, target);
-      // commitWrite keeps the larger of this and the values taken before.
       taken.set(key, Math.max(taken.get(key) ?? number, number));
     },
   };
 };
 
-/** A write's answer on its recorded response's status and content type: a rendered body, none, or the recorded one. */
 export const writeAnswer = (
   serving: StateServing,
   request: WriteRequest,
@@ -434,7 +428,6 @@ export const writeAnswer = (
                     rule.rule === "clock" ? [rule.field] : [],
                   )
                 : [],
-            // A member the call sent and the plan stores as sent is answered as sent; any other keeps the recorded answer.
             unloaded: (plan.observation?.read?.unloaded ?? []).filter(
               (path) => {
                 const [field] = jsonPointerTokens(path);
@@ -458,7 +451,6 @@ export const writeAnswer = (
   return stateAnswer(serving, { exchange, exact }, body.value ?? null, state);
 };
 
-/** The path arguments a call supplies as given, by the template segment each fills. */
 const pathArguments = (
   tool: EnvironmentManifestTool,
   args: ReplayArguments,
@@ -472,7 +464,6 @@ const pathArguments = (
   );
 };
 
-/** The path of the recorded call a plan was built from. */
 const exemplarPath = (
   serving: StateServing,
   plan: StateWritePlan,
@@ -481,7 +472,6 @@ const exemplarPath = (
     ? undefined
     : serving.source.exchanges.get(plan.exemplar_ordinal)?.path;
 
-/** The collection a create writes into: a linked plan's, only for its exemplar's path arguments, else the one the call's path selects. */
 const writtenCollection = (
   serving: StateServing,
   request: WriteRequest,
@@ -492,7 +482,6 @@ const writtenCollection = (
     return ok(
       createdCollection(serving, tool, request.args, plan.target ?? ""),
     );
-  // No read showed where other path arguments create, unless they cannot change it.
   return anyLinkedSource(plan, tool.path_template) ||
     sameLinkedSource(
       tool.path_template,
@@ -508,11 +497,6 @@ const writtenCollection = (
       );
 };
 
-/**
- * The path values a create's path fields take, decoded once as the gate learned them: a linked
- * create that accepts its exemplar's source only takes that; another the collection this call
- * selects, else its own arguments.
- */
 const createdPathValues = (
   serving: StateServing,
   request: WriteRequest,
@@ -638,7 +622,6 @@ const answerCreate = (
   return answer;
 };
 
-/** The held entity an update or delete names, or the answer for one the state does not hold. */
 const targetEntity = (
   serving: StateServing,
   request: WriteRequest,
@@ -675,7 +658,6 @@ const answerUpdate = (
     heldEntity(serving),
   );
   if (!written.ok) return err(refused(tool, written.error));
-  // An increment can pass the exact integers.
   const field = unloadableMember(written.value);
   if (field !== undefined) return err(unloadable(tool, `Field ${field}`));
   const answer = writeAnswer(
@@ -708,7 +690,6 @@ const answerUpdate = (
   return answer;
 };
 
-/** An update's fields as the state stores them: its clocks spelled as the plan's read-back spelled them. */
 export const storedUpdate = (
   serving: StateServing,
   plan: StateWritePlan,
@@ -722,7 +703,6 @@ export const storedUpdate = (
       : recordedObject(serving, plan.observation.read),
   );
 
-/** The collection's members in the order a sorted collection holds them after these writes; empty when the plan keeps them in place. */
 export const sortedOrder = (
   serving: StateServing,
   plan: StateWritePlan,
@@ -753,7 +733,6 @@ const answerDelete = (
       ? undefined
       : serving.source.exchanges.get(response.ordinal);
   const recorded = exchange === undefined ? undefined : recordedJson(exchange);
-  // A soft-deleting application answers with the entity's deleted flag as its recorded answer showed it.
   const answer = writeAnswer(
     serving,
     request,
@@ -777,7 +756,6 @@ const answerDelete = (
     },
   );
   if (answer.ok) {
-    // An application that soft-deletes still answers the entity by id, so its last fields are kept for that read.
     serving.store.remove(
       entity,
       softDeleteFlag(serving, entity.type) !== undefined,
@@ -787,7 +765,6 @@ const answerDelete = (
   return answer;
 };
 
-/** The held document a call changes: only at the path the state holds it, with members the capture sent as the JSON types the document holds. */
 const documentTarget = (
   serving: StateServing,
   { tool, plan, args }: WriteRequest,
@@ -801,7 +778,6 @@ const documentTarget = (
     );
   if (segments === undefined)
     return err(refused(tool, `Tool ${tool.name} needs every path argument.`));
-  // Document reads answer only on their recorded line, so a write elsewhere has no document to change.
   if (collectionMatch(held.path, segments) === undefined)
     return err(
       refused(
@@ -849,7 +825,6 @@ const answerDocument = (
   return answer;
 };
 
-/** Apply one served write tool call to the live state and answer it; a refused call leaves the state unchanged. */
 export const answerWrite = (
   serving: StateServing,
   request: WriteRequest,

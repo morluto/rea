@@ -2,7 +2,6 @@ import { writeFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
-// Used in a disposable native client project. Record only this known selector.
 const selection = process.env.REA_MCP_TOOL_FAMILIES;
 const state =
   selection === undefined

@@ -1,3 +1,4 @@
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { join } from "node:path";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -8,21 +9,22 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { NATIVE_INVENTORY_OPERATIONS } from "../../../src/domain/native/nativeInventory.js";
+import { NATIVE_INVENTORY_OPERATIONS } from "../../../src/domain/native/nativeOperations.js";
 import { ok } from "../../../src/domain/result.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const procedureRows = [
   {
@@ -36,7 +38,6 @@ const procedureRows = [
     procedure: { external: false, thunk: false, thunk_target: null },
   },
 ];
-// Symbols came from the source-owned PowerPC DOL capture; classification models the updated bridge output.
 const searchProcedureRows = [
   {
     address: "0x80003100",
@@ -339,6 +340,186 @@ it("pages matched aliases through compact MCP schemas and imported Evidence", as
   ).toHaveLength(1);
 });
 
+it.each(["off", "compact"] as const)(
+  "continues a byte-limited alias page at the first omitted name (%s)",
+  async (profile) => {
+    const names = [
+      "duplicate",
+      "\u0001".repeat(100_000),
+      "尾".repeat(200_000),
+      "duplicate",
+    ];
+    const row = searchProcedureRows[0]!;
+    const harness = await connectGhidraMcp(
+      "native-alias-budget",
+      async () => ok([{ ...row, matched_aliases: names }]),
+      {
+        environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
+        schemaValidator: createMcpSchemaValidation(),
+      },
+    );
+    onTestFinished(() => harness.close());
+    const summary = await harness.mcp.callTool({
+      name: "search_procedures",
+      arguments: { pattern: ".", mode: "regex", detail: "summary" },
+    });
+    const { parent_evidence_id: id } = z
+      .object({ parent_evidence_id: z.string() })
+      .parse(parseEvidence(summary.structuredContent).normalized_result);
+    const read = async (offset: number) => {
+      const reply = await harness.mcp.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "retained-evidence", evidence_id: id },
+          view: {
+            kind: "native-inventory-aliases",
+            source_index: 0,
+            offset,
+            limit: names.length,
+          },
+        },
+      });
+      if (reply.isError) throw new Error(parseMcpToolError(reply).error.code);
+      const page = toolContract("inspect_analysis_view").outputSchema.parse(
+        reply.structuredContent,
+      );
+      expect(page.evidence_links).toEqual([id]);
+      const value = page.normalized_result;
+      if (
+        value.kind !== "native-inventory-aliases" ||
+        value.items.state !== "recorded"
+      )
+        throw new Error("Missing alias page");
+      expect(value.procedure).toEqual({
+        address: row.address,
+        value: row.value,
+        source_index: 0,
+      });
+      return value;
+    };
+    const first = await read(0);
+    expect(first.coverage).toMatchObject({
+      total: 4,
+      examined: 2,
+      exhausted: false,
+      next_offset: 2,
+    });
+    if (first.coverage?.next_offset == null)
+      throw new Error("Missing alias continuation");
+    const second = await read(first.coverage.next_offset);
+    expect(second.coverage).toMatchObject({
+      total: 4,
+      examined: 2,
+      exhausted: true,
+      next_offset: null,
+    });
+    expect([first, second].flatMap((page) => page.items.aliases)).toEqual(
+      names.map((name, alias_index) => ({ name, alias_index })),
+    );
+    expect(
+      harness.calls.filter((name) => name === "search_procedures"),
+    ).toHaveLength(1);
+  },
+);
+
+const inventoryContinuation = (reply: CallToolResult) => {
+  const { error } = parseMcpToolError(reply);
+  expect(error.code).toBe("resource_constraint");
+  return z
+    .object({
+      reported_limits: z.object({
+        boundary: z.literal("mcp-response"),
+        continuation: z.object({
+          name: z.literal("inspect_analysis_view"),
+          arguments: inspectAnalysisViewInputSchema,
+        }),
+      }),
+    })
+    .parse(error.details).reported_limits.continuation;
+};
+
+it.each(["complete search", "selected row"] as const)(
+  "recovers an oversized %s by paging the original procedure's aliases",
+  async (origin) => {
+    const row = searchProcedureRows[1]!;
+    const names = Array.from(
+      { length: 599 },
+      (_, i) => `alias_${i}_${"x".repeat(160)}`,
+    );
+    const large = { ...row, matched_aliases: names };
+    const selected = origin === "selected row";
+    const rows = selected ? [searchProcedureRows[0]!, large] : [large];
+    const harness = await connectGhidraMcp(
+      "native-alias-overflow",
+      async () => ok(rows),
+      { delivery: createToolResultDelivery(64 * 1024) },
+    );
+    onTestFinished(() => harness.close());
+    const searched = await harness.mcp.callTool({
+      name: "search_procedures",
+      arguments: {
+        pattern: ".",
+        mode: "regex",
+        detail: selected ? "summary" : "complete",
+      },
+    });
+    const overflow = selected
+      ? await harness.mcp.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: z
+                .object({ parent_evidence_id: z.string() })
+                .parse(
+                  parseEvidence(searched.structuredContent).normalized_result,
+                ).parent_evidence_id,
+            },
+            view: {
+              kind: "native-inventory",
+              fields: ["matched_aliases"],
+              offset: 1,
+              limit: 1,
+            },
+          },
+        })
+      : searched;
+    const continuation = inventoryContinuation(overflow);
+    const source_index = selected ? 1 : 0;
+    expect(continuation.arguments.view).toMatchObject({
+      kind: "native-inventory-aliases",
+      source_index,
+      offset: 0,
+    });
+    const reply = await harness.mcp.callTool(continuation);
+    const page = toolContract("inspect_analysis_view").outputSchema.parse(
+      reply.structuredContent,
+    ).normalized_result;
+    if (
+      page.kind !== "native-inventory-aliases" ||
+      page.items.state !== "recorded"
+    )
+      throw new Error("Expected recorded procedure aliases");
+    expect(page.procedure).toEqual({
+      source_index,
+      address: row.address,
+      value: row.value,
+    });
+    expect(page.coverage).toMatchObject({
+      total: names.length,
+      next_offset: page.items.aliases.length,
+      exhausted: false,
+    });
+    expect(page.items.aliases.length).toBeGreaterThan(0);
+    expect(page.items.aliases).toEqual(
+      names
+        .slice(0, page.items.aliases.length)
+        .map((name, alias_index) => ({ name, alias_index })),
+    );
+    expect(harness.calls).toEqual(["search_procedures"]);
+  },
+);
+
 it("summarizes an inventory above the inline bound when detail is omitted, and recovers a requested complete one through a retained page", async () => {
   const items = Array.from({ length: 1000 }, (_, index) => ({
     address: `0x${(0x1000 + index * 0x2000).toString(16)}`,
@@ -369,23 +550,7 @@ it("summarizes an inventory above the inline bound when detail is omitted, and r
     name: "list_strings",
     arguments: { detail: "complete" },
   });
-  expect(complete.isError).toBe(true);
-  const error = parseMcpToolError(complete).error;
-  expect(error.code).toBe("resource_constraint");
-  const recovery = z
-    .object({
-      reported_limits: z.object({
-        boundary: z.literal("mcp-response"),
-        continuation: z.unknown(),
-      }),
-    })
-    .parse(error.details).reported_limits;
-  const continuation = z
-    .object({
-      name: z.literal("inspect_analysis_view"),
-      arguments: inspectAnalysisViewInputSchema,
-    })
-    .parse(recovery.continuation);
+  const continuation = inventoryContinuation(complete);
   const pageReply = await harness.mcp.callTool(continuation);
   if (pageReply.isError) throw new Error(JSON.stringify(pageReply));
   const page = toolContract("inspect_analysis_view").outputSchema.parse(
@@ -450,7 +615,6 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
     normalized_result: result,
   });
 
-  // A session scope without inspect_analysis_view could not page a summary.
   const unpaged = await connectGhidraMcp(
     "native-inventory-size-aware-unpaged",
     () => Promise.resolve(ok(rows(600))),
@@ -469,8 +633,6 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
     operation: "list_procedures",
   });
 
-  // Without a retaining session there is no summary to page, so omitted
-  // detail keeps the complete Evidence whatever its size.
   const server = createServer({
     kind: "fixed",
     analysis: {
@@ -484,18 +646,14 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
         ),
     },
   });
-  const client = new Client(
-    { name: "unretained-size-aware", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "unretained-size-aware",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const unretained = await client.callTool({
     name: "list_procedures",
     arguments: {},
@@ -586,21 +744,14 @@ it("refuses summary before provider work when no retaining session is configured
       },
     },
   });
-  const client = new Client(
-    {
-      name: "unretained-native-summary",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "unretained-native-summary",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   for (const [name, parameters] of [
     ["list_procedures", {}],
     ["inspect_native_load_image", {}],
@@ -640,20 +791,16 @@ it("projects imported inventories with an unknown artifact without inventing a p
   const recorded = session.recordEvidence(source);
   if (!recorded.ok) throw recorded.error;
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "unbound-native-views", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "unbound-native-views",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     const closed = await session.close();
     if (!closed.ok) throw closed.error;
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   for (const view of [
     { kind: "summary" },
     { kind: "native-inventory", fields: [] },

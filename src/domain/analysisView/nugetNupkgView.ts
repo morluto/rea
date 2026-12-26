@@ -3,7 +3,6 @@ import { z } from "zod";
 import { nugetNupkgSchema } from "../nuget/nupkg.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/** Package identity and counts; member rows and dependencies stay in the complete parent. */
 export const nugetNupkgSummarySchema = nugetNupkgSchema
   .pick({
     artifact: true,
@@ -20,7 +19,6 @@ export const nugetNupkgSummarySchema = nugetNupkgSchema
     limitation_count: z.int().nonnegative(),
   });
 
-/** Summarize retained NuGet package facts without reopening the .nupkg. */
 export const projectNugetNupkgView = createSummaryReportProjector(
   nugetNupkgSchema,
   "NuGet package Evidence supports the summary view.",

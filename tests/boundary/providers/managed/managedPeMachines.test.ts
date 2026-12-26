@@ -7,8 +7,6 @@ import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.
 import { ManagedStaticProvider } from "../../../../src/dotnet/ManagedStaticProvider.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-// ReadyToRun images compiled for a non-Windows OS store the machine XORed
-// with IMAGE_FILE_MACHINE_NATIVE_OS_OVERRIDE from CoreCLR's pedecoder.h.
 it.each([
   ["ARM", 0x01c0, "arm", false, false],
   ["THUMB", 0x01c2, "arm", false, false],

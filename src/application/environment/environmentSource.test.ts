@@ -99,7 +99,6 @@ const refusal = (manifest: unknown, evidence: unknown, operation?: string) => {
   return projectAnalysisError(loaded.error);
 };
 
-/** Authenticated Evidence whose payload is rewritten; createEvidence recomputes the digest. */
 const resealed = (
   evidence: Evidence,
   edit: (result: Record<string, unknown>) => void,
@@ -118,7 +117,6 @@ const resealed = (
   });
 };
 
-/** Re-cite a manifest's parent so pairing passes and the capture parse alone decides. */
 const citing = (manifest: Evidence, capture: Evidence): Evidence =>
   resealed(manifest, (result) => {
     result.parent_evidence_id = capture.evidence_id;
@@ -232,8 +230,6 @@ describe("loadEnvironmentSource", () => {
     const empty = loadEnvironmentSource(manifest.value, capture);
     if (!empty.ok) throw empty.error;
     expect(empty.value.exchanges.size).toBe(0);
-    // Removing records changes the capture's semantic identity, so the pair is
-    // refused as an unauthenticated evidence file before any ordinal is looked up.
     const tampered = structuredClone(fixture.capture);
     const result = tampered.normalized_result;
     if (typeof result !== "object" || result === null || Array.isArray(result))

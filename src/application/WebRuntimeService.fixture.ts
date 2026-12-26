@@ -19,7 +19,6 @@ const target = {
 };
 const at = "2026-01-01T00:00:00.000Z";
 
-/** Immutable application-port result; it makes no real browser or socket claim. */
 export const webExecutionFixture = (
   targetId = target.target_id,
   duration = 5,
@@ -61,7 +60,6 @@ export const webExecutionFixture = (
   limitations: ["Recording port fixture, not real browser evidence."],
 });
 
-/** Immutable listener port result for application and SDK schema boundaries. */
 export const webListenersFixture = (
   targetId = target.target_id,
   selector = "#selected",
@@ -76,7 +74,6 @@ export const webListenersFixture = (
   limitations: ["Recording port fixture, not real listener evidence."],
 });
 
-/** Provider-neutral recording seam preserves the exact parsed caller target and window. */
 export const recordingWebRuntimePort = (): WebRuntimePort => ({
   identity: () => ({
     id: "runtime-recording",

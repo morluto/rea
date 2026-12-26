@@ -1,3 +1,4 @@
+import { listElectronTargetsInputSchema } from "../domain/javascript/electronObservation.js";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +15,6 @@ it("lists only ASAR members with regular-file declarations while preserving unre
   const files = {
     "empty.html": { size: 0, offset: "0" },
     "unpacked.html": { size: 1, unpacked: true },
-    // Authorization does not interpret optional artifact-analysis metadata.
     "metadata.html": { size: 1, integrity: "uninterpreted", executable: null },
     "negative.html": { size: -1 },
     "fractional.html": { size: 0.5 },
@@ -77,7 +77,10 @@ it("lists only ASAR members with regular-file declarations while preserving unre
     if (address === null || typeof address === "string")
       throw new Error("Missing port");
     endpoint = `http://127.0.0.1:${address.port}`;
-    const result = await provider.listTargets({ cdp_endpoint: endpoint }, {});
+    const result = await provider.listTargets(
+      listElectronTargetsInputSchema.parse({ cdp_endpoint: endpoint }),
+      {},
+    );
     if (!result.ok) throw result.error;
     expect(result.value.targets.map(({ target_id }) => target_id)).toEqual([
       "directory/nested.html",

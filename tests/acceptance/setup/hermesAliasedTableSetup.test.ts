@@ -193,7 +193,6 @@ cliTest(
       args,
       env: { HOPPER_LAUNCHER_PATH: process.execPath },
       enabled: true,
-      // An hour exceeds REA's tool-call recommendation, so doctor keeps it.
       timeout: 3600,
     };
     const defaults = { rea: entry, other: { command: "other-server" } };

@@ -10,6 +10,7 @@ import {
   macosPkgLimitFailure,
   type MacosPkgParseError,
 } from "../../domain/macosPkgFormat.js";
+import { decodePaddedBase64 } from "../../domain/paddedBase64.js";
 import {
   malformedInput,
   ParseFailureError,
@@ -17,7 +18,10 @@ import {
 } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { parseXmlDocumentWithinNodeLimit } from "../../domain/xmlDocument.js";
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  decodeStrictUtf8,
+  decodeUtf8PreservingBomOrNull,
+} from "../../domain/strictUtf8.js";
 import { childElement, childElements, childText } from "./xmlElements.js";
 
 export interface XarChecksumRecord {
@@ -38,7 +42,7 @@ export interface XarTocFile {
   readonly id: string | null;
   readonly path: string;
   readonly type: string;
-  /** Octal `<mode>` as a uint32, or null when absent, malformed or out of range. */
+  readonly typeLink: string | null;
   readonly mode: number | null;
   readonly data: XarFileData | null;
   readonly link: string | null;
@@ -60,7 +64,6 @@ export interface XarTocRefusal {
   readonly error: MacosPkgParseError;
 }
 
-/** A heap byte range the TOC declares, relative to the start of the heap. */
 export interface XarHeapRange {
   readonly offset: number;
   readonly size: number;
@@ -69,17 +72,19 @@ export interface XarHeapRange {
 export interface XarToc {
   readonly files: readonly XarTocFile[];
   readonly signatures: readonly XarTocSignature[];
-  /**
-   * Heap ranges other than file data: the TOC checksum, signature blobs and
-   * extended attribute data. A record whose extent is unreadable is omitted.
-   */
   readonly metadataRanges: readonly XarHeapRange[];
+  readonly checksum:
+    | (XarHeapRange & {
+        readonly state: "declared";
+        readonly algorithm: string;
+      })
+    | { readonly state: "invalid_extent" }
+    | null;
   readonly refusals: readonly XarTocRefusal[];
 }
 
 const UINT32_MAX = 0xffffffff;
 
-/** Read `<mode>` octal text once; anything that is not a uint32 stays unknown. */
 const parseMode = (text: string | undefined): number | null => {
   const trimmed = text?.trim();
   if (trimmed === undefined || !/^[0-7]+$/u.test(trimmed)) return null;
@@ -152,7 +157,6 @@ const parseData = (
   });
 };
 
-/** Read an `<offset>` and a size field; an unreadable extent stays undeclared. */
 const heapRange = (
   element: Element,
   sizeField: "size" | "length",
@@ -164,13 +168,19 @@ const heapRange = (
     : undefined;
 };
 
+const ESCAPED_COMMON_NAME =
+  /(?:^|\n| \+ )CN=((?:\\[^]|[^\\\n])*?)(?= \+ |\n|$)/u;
+
 const commonName = (distinguishedName: string): string | null => {
-  for (const line of distinguishedName.split(/\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("CN=")) return trimmed.slice(3) || null;
-  }
-  const match = /(?:^|,)\s*CN\s*=\s*([^,]+)/u.exec(distinguishedName);
-  return match?.[1]?.trim() || null;
+  const escaped = ESCAPED_COMMON_NAME.exec(distinguishedName)?.[1] ?? "";
+  const value = escaped.replace(
+    /\\(?:([0-9A-F]{2})|([^]))/gu,
+    (_match, hex: string | undefined, character: string) =>
+      hex === undefined
+        ? character
+        : String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+  return value || null;
 };
 
 const parseCertificates = (parent: Element): XarCertificateNames[] => {
@@ -216,6 +226,13 @@ const unsafeName = (name: string): boolean =>
   name.includes("/") ||
   name.includes("\\");
 
+const decodeName = (element: Element): string | null => {
+  const text = element.textContent ?? "";
+  if (element.getAttribute("enctype") !== "base64") return text;
+  const bytes = decodePaddedBase64(text.replace(/[ \t\r\n]+/gu, ""));
+  return bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
+};
+
 interface WalkState {
   readonly files: XarTocFile[];
   readonly metadataRanges: XarHeapRange[];
@@ -240,48 +257,27 @@ const walkFiles = (
         ),
       );
     state.visitedFiles += 1;
-    // Extended attribute data occupies heap bytes even when the file is refused.
     for (const ea of childElements(file, "ea")) {
       const range = heapRange(ea, "length");
       if (range !== undefined) state.metadataRanges.push(range);
     }
-    const refusalPath = prefix === "" ? null : prefix;
-    const names = childElements(file, "name").map(
-      (element) => element.textContent ?? "",
-    );
-    if (names.length === 0) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(MACOS_PKG_FORMAT, "XAR TOC <file> omits <name>", {
-          field: "name",
-        }),
-      });
-      continue;
-    }
-    if (names.some((name) => name !== names[0])) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          "XAR TOC <file> has conflicting <name> declarations",
-          { field: "name" },
-        ),
-      });
-      continue;
-    }
+    const names = childElements(file, "name").map(decodeName);
     const name = names[0] ?? "";
-    if (unsafeName(name)) {
+    let refusal: string | undefined;
+    if (names.length === 0) refusal = "XAR TOC <file> omits <name>";
+    else if (names.includes(null))
+      refusal = "XAR TOC <name> is not valid base64-encoded UTF-8";
+    else if (names.some((value) => value !== name))
+      refusal = "XAR TOC <file> has conflicting <name> declarations";
+    else if (unsafeName(name))
+      refusal = `XAR TOC file name is not a single relative path component: ${ellipsisExcerpt(name, 128)}`;
+    if (refusal !== undefined) {
       state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          `XAR TOC file name is not a single relative path component: ${ellipsisExcerpt(name, 128)}`,
-          { field: "name" },
-        ),
+        path: prefix === "" ? null : prefix,
+        error: malformedInput(MACOS_PKG_FORMAT, refusal, { field: "name" }),
       });
       continue;
     }
-    // Account for repeated parent prefixes before allocating the joined path.
     const nameBytes = Buffer.byteLength(name, "utf8");
     const pathBytes =
       prefixBytes === 0 ? nameBytes : prefixBytes + 1 + nameBytes;
@@ -299,7 +295,8 @@ const walkFiles = (
       );
     state.totalPathBytes += pathBytes;
     const path = prefix === "" ? name : `${prefix}/${name}`;
-    const type = (childText(file, "type") ?? "file").trim() || "file";
+    const typeElement = childElement(file, "type");
+    const type = (typeElement?.textContent ?? "file").trim() || "file";
     const data = parseData(file);
     if (!data.ok) {
       state.refusals.push({ path, error: data.error });
@@ -308,6 +305,7 @@ const walkFiles = (
         id: file.getAttribute("id") || null,
         path,
         type,
+        typeLink: typeElement?.getAttribute("link")?.trim() || null,
         mode: parseMode(childText(file, "mode")),
         data: data.value,
         link: childText(file, "link") ?? null,
@@ -319,7 +317,6 @@ const walkFiles = (
   return ok(undefined);
 };
 
-/** Decode zlib-uncompressed TOC XML into file records and signature declarations. */
 export const parseXarTocXml = (
   xmlBytes: Buffer,
 ): Result<XarToc, MacosPkgParseError> => {
@@ -334,7 +331,6 @@ export const parseXarTocXml = (
       }),
     );
   }
-  // Count nodes while streaming so ignored elements cannot build an unbounded DOM.
   const document = parseXmlDocumentWithinNodeLimit(text, {
     maximumNodes: MACOS_PKG_MAX_TOC_XML_NODES,
     lineEndings: "preserve",
@@ -393,12 +389,23 @@ const parseXarTocDocument = (
     parseSignature(signature, "signature"),
     parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
-  // The TOC checksum and each signature blob are stored at declared heap ranges.
-  for (const element of [
-    childElement(toc, "checksum"),
-    signature,
-    xSignature,
-  ]) {
+  const checksumElement = childElement(toc, "checksum");
+  let checksum: XarToc["checksum"] = null;
+  if (checksumElement !== undefined) {
+    const range = heapRange(checksumElement, "size");
+    if (range === undefined) checksum = { state: "invalid_extent" };
+    else {
+      state.metadataRanges.push(range);
+      checksum = {
+        ...range,
+        state: "declared",
+        algorithm: (checksumElement.getAttribute("style") ?? "")
+          .trim()
+          .toLowerCase(),
+      };
+    }
+  }
+  for (const element of [signature, xSignature]) {
     const range =
       element === undefined ? undefined : heapRange(element, "size");
     if (range !== undefined) state.metadataRanges.push(range);
@@ -407,9 +414,16 @@ const parseXarTocDocument = (
     files: state.files,
     signatures,
     metadataRanges: state.metadataRanges,
+    checksum,
     refusals: state.refusals,
   });
 };
+
+export const xarRecordCarriesData = (
+  file: Pick<XarTocFile, "type" | "typeLink">,
+): boolean =>
+  file.type === "file" ||
+  (file.type === "hardlink" && file.typeLink === "original");
 
 export const heapRangeRefusal = (
   file: XarTocFile,

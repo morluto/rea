@@ -1,26 +1,78 @@
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { artifactReaderLimitFailure } from "../resources/index.js";
+import type { Budget } from "../domain/budget.js";
+import {
+  artifactReaderLimitFailure,
+  type ArtifactReaderFailure,
+} from "../resources/index.js";
 
-/**
- * Admit stored ranges that entries may repeat before any of them is read.
- * Every occurrence is hashed and can be extracted separately, so each one is
- * charged against `artifact_limits.expanded_bytes`, even when several name
- * the same bytes. `encodedBytes` sizes the default budget.
- */
-export const admitRepeatedStoredRanges = (
-  declaredSizes: Iterable<number>,
+export const chargeStreamedExpansion = (
+  budget: Budget,
+  bytes: number,
+): ArtifactReaderFailure | undefined => {
+  if (budget.tryCharge(bytes)) return undefined;
+  return artifactReaderLimitFailure(
+    "artifact_limits.expanded_bytes",
+    budget.maximum,
+    "bytes",
+    { lowerBound: BigInt(budget.used) + BigInt(bytes) },
+    "memory",
+  );
+};
+
+export const admitArtifactExpansion = (
+  declared: number | bigint,
   encodedBytes: number,
   expandedBytes: number | undefined,
-): void => {
+  boundary: "memory" | "capacity" = "capacity",
+): number => {
   const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  let declared = 0;
-  for (const size of declaredSizes) declared += size;
   if (declared > budget)
     throw artifactReaderLimitFailure(
       "artifact_limits.expanded_bytes",
       budget,
       "bytes",
       declared,
-      "memory",
+      boundary,
     );
+  return budget;
 };
+
+export class StoredArtifactExpansion {
+  #bytes = 0n;
+
+  add(size: number | null): void {
+    if (size !== null) this.#bytes += BigInt(size);
+  }
+
+  admit(encodedBytes: number, expandedBytes: number | undefined) {
+    const budget = admitArtifactExpansion(
+      this.#bytes,
+      encodedBytes,
+      expandedBytes,
+    );
+    return { declaredBytes: Number(this.#bytes), budget };
+  }
+}
+
+export const admitRepeatedStoredRanges = <T>(
+  ranges: Iterable<T>,
+  sizeOf: (range: T) => number | null,
+  encodedBytes: number,
+  expandedBytes: number | undefined,
+): number => {
+  const expansion = new StoredArtifactExpansion();
+  for (const range of ranges) expansion.add(sizeOf(range));
+  return expansion.admit(encodedBytes, expandedBytes).budget;
+};
+
+export const admitPositionalRegionBytes = (
+  regions: readonly { readonly length: number }[],
+  encodedBytes: number,
+  expandedBytes: number | undefined,
+): number =>
+  admitRepeatedStoredRanges(
+    regions,
+    (region) => region.length,
+    encodedBytes,
+    expandedBytes,
+  );

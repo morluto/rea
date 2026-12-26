@@ -5,7 +5,6 @@ import {
   writeBinaryPlistObjectOffset,
 } from "./binaryPlistObjectTable.js";
 
-/** Place a reachable date object inside a 16-byte data object's payload. */
 export const embedSubmillisecondDateInWideIntegerPayload = (
   source: Buffer,
   targetDateSeconds?: number,

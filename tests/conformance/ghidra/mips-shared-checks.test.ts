@@ -5,7 +5,6 @@ import {
   parseMipsSharedReadelf,
 } from "./mips-shared-checks.mjs";
 
-// GNU readelf -l -d -r --dyn-syms excerpt of the little-endian LLD fixture.
 const readelf = `Program Headers:
   Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
   LOAD           0x000000 0x00000000 0x00000000 0x003f8 0x003f8 R   0x10000
@@ -41,14 +40,12 @@ Symbol table '.dynsym' contains 9 entries:
      8: 00010400     8 FUNC    GLOBAL DEFAULT    8 rea_mips_so_exported
 `;
 
-// Source words at their file offsets: local table entry, GOT, TLS slots.
 const fileBytes = Buffer.alloc(0x4f4);
 fileBytes.writeUInt32LE(0x10408, 0x4b8);
 fileBytes.writeUInt32LE(0x80000000, 0x4d4);
 fileBytes.writeUInt32LE(0x204b8, 0x4e0);
 fileBytes.writeUInt32LE(0x10400, 0x4e8);
 
-// Ghidra placement as observed: +0x10000, imports in a separate EXTERNAL block.
 const mappings = [
   { block: "segment_1.1", start: "0x10000", length: 0x3f8, file_offset: 0 },
   { block: ".text", start: "0x20400", length: 0xb4, file_offset: 0x400 },
@@ -190,13 +187,11 @@ describe("MIPS32 shared-library real-verifier expectations", () => {
   });
 
   it("rebases a zero-valued local GOT page entry, as glibc does", () => {
-    // Entry 1 without its MSB is an ordinary local entry (page 0 here).
     const bytes = Buffer.from(fileBytes);
     bytes.writeUInt32LE(0, 0x4d4);
     const shifted = words();
     shifted.set(0x404d4n, 0x10000);
     expect(check({ fileBytes: bytes, words: shifted }).got_local).toBe(1);
-    // Ghidra's adjustTableEntryIfNonZero leaves zero entries unshifted.
     const unshifted = words();
     unshifted.set(0x404d4n, 0);
     expect(() => check({ fileBytes: bytes, words: unshifted })).toThrow(

@@ -4,7 +4,6 @@ import type { AvailabilityPolicy } from "./CapabilityInventory.js";
 import type { OptionalProviderLoadFailures } from "../ports/OptionalObservationProviders.js";
 import type { CommandProviderLaunchFailures } from "./reverse/ReverseEngineeringService.js";
 
-/** Optional capability toggles reported for target-free session status. */
 export type OptionalAvailabilityFeatures = Pick<
   AvailabilityPolicy,
   | "packetCaptureEnabled"
@@ -37,12 +36,23 @@ export interface CapabilityAvailabilityFacts {
   readonly optionalFeatures?: OptionalAvailabilityFeatures;
 }
 
-/** Provider-owned live probes used by session discovery. */
+export type ProcessPrerequisites = Pick<
+  AvailabilityPolicy,
+  "ownedProcessAvailability" | "processCapturePtyFailure"
+>;
+
 export interface CapabilityAvailabilityProbes {
+  readonly processPrerequisites?: (
+    signal: AbortSignal,
+    tools: { readonly javascript: boolean; readonly capture: boolean },
+  ) => Promise<ProcessPrerequisites>;
   readonly androidAnalysisAvailability: (
     signal: AbortSignal,
   ) => Promise<ProviderAvailability>;
   readonly adbAnalysisAvailability?: (
+    signal: AbortSignal,
+  ) => Promise<ProviderAvailability>;
+  readonly jvmAnalysisAvailability?: (
     signal: AbortSignal,
   ) => Promise<ProviderAvailability>;
   readonly apktoolAnalysisAvailability?: (

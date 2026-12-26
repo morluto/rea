@@ -1,5 +1,5 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { executeManagedMemberComparison } from "../application/managed/ManagedMemberComparisonService.js";
 import { executeManagedNativeBoundaries } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionEvidence } from "../application/managed/ManagedReconstructionService.js";
@@ -23,7 +23,6 @@ import type { CliInstance } from "./types.js";
 import { MANAGED_TOOL_CONTRACTS } from "../contracts/managed/managedToolContracts.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** The one-shot CLI opens its target; MCP may reuse a selected one. */
 const managedTarget = {
   sessionTarget: { description: "Managed PE executable or assembly path" },
   omit: { path: "The CLI selects the managed target as its first argument" },
@@ -83,10 +82,6 @@ export const registerManagedCommands = (
   registerManagedWorkflowCommands(cli, logger);
 };
 
-/**
- * Inspect both artifacts as inspect-managed-members would, with the same
- * inspection options, then compare that Evidence.
- */
 const registerCompareManagedMembers = (
   cli: CliInstance,
   logger: Logger,
@@ -154,7 +149,6 @@ const registerCompareManagedMembers = (
   );
 };
 
-/** Managed Evidence workflows, each taking its contract input as one JSON document. */
 const MANAGED_WORKFLOWS = [
   {
     name: "import_managed_reconstruction",
@@ -213,6 +207,6 @@ const registerManagedWorkflowCommands = (
           input,
           { operation, signal, frame, cliOptions },
           (lookup) => Promise.resolve(workflow(input, lookup, signal)),
-        ).then(projectCliAnalysisResult),
+        ).then(cliOutcomeFromResult),
     );
 };

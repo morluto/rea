@@ -7,15 +7,6 @@ type CommandInputs = Partial<Record<(typeof INPUT_GROUPS)[number], unknown>>;
 
 const INPUT_GROUPS = ["args", "options"] as const;
 
-/**
- * Advertise parser-filled defaults as omittable CLI inputs.
- *
- * The CLI derives `--schema`, the `--llms` manifests, and help synopses from
- * Zod's output view, where a defaulted field always has a value and is
- * therefore listed as required. Callers may omit such a field, so each one is
- * wrapped as optional while its default, constraints, metadata, and parsed
- * value stay unchanged.
- */
 export const presentOmittableDefaults = (cli: CliInstance): void => {
   for (const { definition } of cliCommands(cli)) presentInputs(definition);
 };
@@ -42,7 +33,6 @@ const withOmittableDefaults = (schema: z.ZodObject): z.ZodObject => {
   return metadata === undefined ? result : result.meta(metadata);
 };
 
-/** Check input omission without allocating an object wrapper per required field. */
 const fillsOmission = (field: z.ZodType): boolean =>
   field._zod.optout === undefined &&
   field._zod.optin !== undefined &&

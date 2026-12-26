@@ -9,12 +9,9 @@ import {
   parseMipsReadelf,
 } from "./mips-checks.mjs";
 
-/** The strict-assert failure for one observed value and its expectation. */
 const mismatch = (actual: unknown, expected: unknown) =>
   expect.objectContaining({ actual, expected });
 
-// GNU readelf 2.44 output for the source-owned Clang 19 / LLD 19 fixture.
-// This tests the reader boundary, not Ghidra; the real lane rebuilds both orders.
 const readelf = `ELF Header:
   Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00
   Class:                             ELF32
@@ -347,7 +344,7 @@ describe("MIPS real-verifier carved-copy expectations", () => {
       u16(44, 1);
       u16(46, 40);
       u16(48, 2);
-      u32(56, 100); // PT payload ends at the last captured byte.
+      u32(56, 100);
       u32(68, 19);
       const carve = carveMipsElfBeforeSectionTable(bytes, byteOrder);
       expect(carve.bytes.length).toBe(119);
@@ -381,11 +378,23 @@ describe("MIPS real-verifier carved-copy expectations", () => {
     };
     const refusal = { code: "target_unavailable", details };
     assertMipsCarvedTargetRefusal(refusal, path, carve);
+    assertMipsCarvedTargetRefusal(
+      {
+        ...refusal,
+        details: {
+          ...details,
+          selection_at_failure: { kind: "none" },
+          target_at_open_completion: null,
+          provider_id_at_open_completion: null,
+        },
+      },
+      path,
+      carve,
+    );
     const otherReason = reason.replace("2619", "2620");
     const { file_bytes: _size, ...withoutSize } = details;
     const { leading_bytes: _lead, ...withoutLead } = details;
     for (const [observed, failure] of [
-      // Superseded: a resolved copy refused later by Ghidra admission.
       [
         {
           code: "capability_unavailable",

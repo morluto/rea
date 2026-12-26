@@ -63,7 +63,6 @@ const LIMITATIONS = [
   "Manifest, source and import-map limits are 32 MiB, 16 MiB and 4 MiB. Native resolution has a 20-second deadline; cleanup may extend it. One renderer is requested; no aggregate host memory limit is claimed.",
 ];
 
-/** Compose verified captures, inert syntax and a replaceable URL resolution engine. */
 export class WebModuleTraceService {
   constructor(
     readonly artifacts: WebModuleArtifactPort,

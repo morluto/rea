@@ -41,7 +41,6 @@ interface RecordingProducerFailureContext {
   ) => AnalysisErrorOptions["diagnostics"];
 }
 
-/** Describe recording failures in terms of the command and workspace that produced them. */
 export const recordingProducerFailureDialect = (
   resources: ArtifactAnalysisResources,
   context: RecordingProducerFailureContext,
@@ -66,7 +65,6 @@ export const recordingProducerFailureDialect = (
     providerId: resources.providerId,
     operation,
     command: () => command,
-    // The retained workspace reports unresolved cleanup when the run finishes.
     commandCleanup: (_failure, _primary, outcome) =>
       classifyProviderOutcome(outcome, command),
     readCleanup: (read, primary) =>

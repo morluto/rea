@@ -20,6 +20,74 @@ it("parses a TOC file record", () => {
   ]);
 });
 
+it("reads a native XAR base64 filename as the decoded path component", () => {
+  const parsed = parseXarTocXml(
+    toc(
+      '<file id="1"><name enctype="base64">5rGJ5a2X8J+Nji50eHQ=</name><type>file</type></file>',
+    ),
+  );
+  expect(parsed.ok && parsed.value.files.map((file) => file.path)).toEqual([
+    "汉字🍎.txt",
+  ]);
+});
+
+it("unfolds a wrapped base64 name without trimming decoded filename data", () => {
+  const name = "\uFEFF" + "汉".repeat(31) + " .txt";
+  const encoded = Buffer.from(name).toString("base64");
+  const parsed = parseXarTocXml(
+    toc(
+      '<file id="1"><name>parent</name><type>directory</type>' +
+        `<file id="2"><name enctype="base64">${encoded.slice(0, 72)}\n${encoded.slice(72)}</name></file></file>`,
+    ),
+  );
+  expect(parsed.ok && parsed.value.files.map((file) => file.path)).toEqual([
+    "parent",
+    `parent/${name}`,
+  ]);
+});
+
+it.each(["bad%base64", "gA==", "Zm9sZGVyL2ZpbGU="])(
+  "keeps a malformed encoded name as a refusal alongside valid siblings (%s)",
+  (encoded) => {
+    const parsed = parseXarTocXml(
+      toc(
+        `<file id="1"><name enctype="base64">${encoded}</name></file>` +
+          '<file id="2"><name>PackageInfo</name></file>',
+      ),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.files.map((file) => file.path)).toEqual([
+      "PackageInfo",
+    ]);
+    expect(parsed.value.refusals).toEqual([
+      expect.objectContaining({
+        path: null,
+        error: expect.objectContaining({ kind: "malformed" }),
+      }),
+    ]);
+  },
+);
+
+it("keeps file-name refusal precedence with mixed declarations", () => {
+  const parsed = parseXarTocXml(
+    toc(
+      '<file/><file><name>..</name><name enctype="base64">!</name></file>' +
+        "<file><name>..</name><name>valid</name></file>" +
+        "<file><name>..</name></file><file><name>ok</name><name>ok</name></file>",
+    ),
+  );
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.value.files.map(({ path }) => path)).toEqual(["ok"]);
+  expect(parsed.value.refusals.map(({ error }) => error.message)).toEqual([
+    "XAR TOC <file> omits <name>",
+    "XAR TOC <name> is not valid base64-encoded UTF-8",
+    "XAR TOC <file> has conflicting <name> declarations",
+    "XAR TOC file name is not a single relative path component: ..",
+  ]);
+});
+
 it("refuses TOC XML past the node allowance before building a DOM", () => {
   const parsed = parseXarTocXml(
     toc("<x/>".repeat(MACOS_PKG_MAX_TOC_XML_NODES)),
@@ -52,7 +120,6 @@ it("refuses TOC files past the file allowance without claiming a total", () => {
       limit: { name: "macos_pkg_toc_files", maximum: MACOS_PKG_MAX_TOC_FILES },
     },
   });
-  // The walk stops at the first excess file, so the TOC's count is unknown.
   expect(parsed.error).not.toHaveProperty("failure.limit.required");
 });
 
@@ -151,3 +218,37 @@ it("keeps valid TOC files and signatures alongside named refusals for damaged re
     }),
   ]);
 });
+
+it.each([
+  {
+    names: "DN-escaped characters",
+    der: "MIIBFjCByaADAgECAhQjNmatwds9wgFJzyVyBf/WiyLkfTAFBgMrZXAwGzEZMBcGA1UEAwwQQSAiQiIgPEM+OyBEXEUrRjAgFw0yNjEyMjMxMjU5MDNaGA8yMTI2MTEyOTEyNTkwM1owOjE4MDYGA1UEAwwvRGV2ZWxvcGVyIElEIEluc3RhbGxlcjogQWNtZSwgSW5jLiAoQko0SEFBQjlCMykwKjAFBgMrZXADIQA/dZmyXLl7l0ejbjTovbkSoydJp2bHoyL+/jJoILG/5TAFBgMrZXADQQCjbOg8Y4C+03tnuQscGRwymHnGPRQB24km05LmnfbqEn8FWnYy9ShohCNnUyAXo2iFmDOd2QbPUoXSbnlIdb8O",
+    subjectCn: "Developer ID Installer: Acme, Inc. (BJ4HAAB9B3)",
+    issuerCn: 'A "B" <C>; D\\E+F',
+  },
+  {
+    names: "a multi-valued RDN and an organization containing CN=",
+    der: "MIIBBTCBuKADAgECAhQ5HoZaz0q8AaRMxrXh3EAKIp0HozAFBgMrZXAwJzElMCMGA1UECgwcSXNzdWVyLCBDTj1Ob3QgYSBjb21tb24gbmFtZTAgFw0yNjEyMjMxMjU5MDNaGA8yMTI2MTEyOTEyNTkwM1owHTEbMAsGA1UECgwEQWNtZTAMBgNVBAMMBU11bHRpMCowBQYDK2VwAyEAmt/ZUjFz/J6Zy6cjQd3ZMDLL8RW7PLeauowRjfDIp2owBQYDK2VwA0EA6KS3PDfE4Q+1FDOWS/mIHHLCfKo7NAlrxcFB4vOs/XJQzqKgQ2VaATcwVhdjVCMmtRSb+7Zk37ztCwgie6UgDg==",
+    subjectCn: "Multi",
+    issuerCn: null,
+  },
+  {
+    names: "repeated common names and a line break",
+    der: "MIH+MIGxoAMCAQICFFzRQXMm0vgVAVePEbbHjzaKW4zBMAUGAytlcDAWMRQwEgYDVQQDDAtMaW5lCkNOPVR3bzAgFw0yNjEyMjMxMjU5MDRaGA8yMTI2MTEyOTEyNTkwNFowJzEUMBIGA1UEAwwLRmlyc3QsIEluYy4xDzANBgNVBAMMBlNlY29uZDAqMAUGAytlcAMhAC5CnbTGVNxUw5oIiluf/6Xw5yotsPLJNIZTNEwWRrOOMAUGAytlcANBALndW5rJWfZX8cOUEONHSrVbU5AZ5qV8t6qA1Pco99BpR0IgRRAOmYQDGW9uwrdlJ2vOW9nXGek0V42DXXe21A4=",
+    subjectCn: "First, Inc.",
+    issuerCn: "Line\nCN=Two",
+  },
+])(
+  "reports certificate common name values for $names",
+  ({ der, subjectCn, issuerCn }) => {
+    const parsed = parseXarTocXml(
+      toc(
+        '<signature style="RSA"><offset>0</offset><size>256</size><KeyInfo><X509Data>' +
+          `<X509Certificate>${der}</X509Certificate></X509Data></KeyInfo></signature>`,
+      ),
+    );
+    expect(parsed.ok && parsed.value.signatures[0]?.certificates).toEqual([
+      { subjectCn, issuerCn },
+    ]);
+  },
+);

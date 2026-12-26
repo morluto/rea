@@ -29,13 +29,11 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 
 type Input = z.output<typeof enhancedInputSchemas.trace_native_ui_action>;
 
-/** Source roles used by execution and route availability. */
 export const NATIVE_UI_ACTION_OPERATIONS = {
   interfaceBuilder: "decode_interface_builder",
   nativeSeed: "procedure_address",
 } as const;
 
-/** Build a UI-to-code trace from the active app and selected native provider. */
 export const traceNativeUiAction = async (
   analysis: AnalysisOperationPort,
   input: Input,
@@ -122,9 +120,7 @@ export const traceNativeUiAction = async (
       archiveDecode !== undefined
         ? { ...archiveDecode, facet: "interface_builder_archives" }
         : decoded.data.documents.length > 0
-          ? // Documents were found but their decode coverage was not
-            // reported: how many archives decoded is unknown, not complete.
-            {
+          ? {
               facet: "interface_builder_archives",
               status: "unknown",
               reason: "archive_decode_coverage_not_reported",
@@ -275,8 +271,6 @@ export const traceNativeUiAction = async (
       max_edges: input.max_edges,
     },
   });
-  // Expansion starts from the bounded initial trace; its omitted relationships
-  // cannot be recovered merely by tracing that reduced graph again.
   const initialCutoffReason =
     initial.truncated && initial.reason !== "source_graph_truncated"
       ? initial.reason

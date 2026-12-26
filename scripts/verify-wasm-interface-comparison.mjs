@@ -95,7 +95,6 @@ const compare = async (left, right, scope = "both") => {
   assert.deepEqual(local, mcp);
   return mcp.normalized_result;
 };
-// The root is removed only after the MCP client confirms it closed.
 rootFixture.releaseAfter(() => client.close());
 await withVerifierFixture(rootFixture, async () => {
   assert.equal(
@@ -107,8 +106,6 @@ await withVerifierFixture(rootFixture, async () => {
   const original = await readFile(path);
   assert.equal(original[8], 1);
   assert.ok(original[9] < 128);
-  // Section lengths allow padded u32 LEB128 encodings. Different original
-  // byte identities must compare equal after validated type resolution.
   const equivalentPath = join(root, "equivalent.wasm");
   await writeFile(
     equivalentPath,

@@ -22,15 +22,18 @@ import {
   OwnedRegularFileOperationFailure,
 } from "../filesystem/OwnedRegularFile.js";
 import {
-  bindRegularFileCleanup,
+  regularFileCleanupLeases,
   RetainedRegularFileCleanupFailure,
   retryRegularFileCleanup,
 } from "../process/RegularFileRead.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
+  type AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
   type ArtifactResourceScope,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import { constants } from "node:fs";
@@ -38,8 +41,10 @@ import { access, realpath, stat, type FileHandle } from "node:fs/promises";
 import { extname } from "node:path";
 
 import { BinaryTargetError } from "../domain/configurationErrors.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import {
-  classifyTargetFilesystemFailure,
+  classifyBinaryTargetFilesystemFailure,
+  type TargetFilesystemContext,
   type TargetFilesystemStage,
 } from "../domain/binaryTargetFilesystemFailure.js";
 import {
@@ -50,6 +55,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
 import {
+  AnalysisArtifactChangedError,
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
@@ -59,6 +65,10 @@ import {
   type AnalysisDatabaseEngine,
 } from "../domain/analysisDatabase.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import {
+  admitDebugCompanion,
+  debugCompanionRejectedError,
+} from "./DebugCompanionAdmission.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   resolveAppleBundleExecutable,
@@ -83,9 +93,18 @@ import {
   createXmlPlistSignatureProbe,
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
-import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
+import {
+  hasDiskImageSignature,
+  rawDiskImageHeaderTruncation,
+} from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
-import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import {
+  isTruncatedQualcommMbnSelection,
+  recognizeArtifactFormat,
+} from "../domain/artifactFormatRecognition.js";
+import { isTruncatedInesSelection } from "../domain/inesContainer.js";
+import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
+import { isTruncatedRiffXma2Selection } from "../domain/mediaAssetFormats.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
@@ -105,44 +124,44 @@ import {
 } from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
-  zipRootPackageFormat,
+  zipRootPackageSelection,
 } from "../domain/zipPackageFormat.js";
 
 import { claimsExecutableHeader } from "../domain/binaryTarget.js";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { readJvmClassIdentity } from "../domain/java/jvmClassFile.js";
+import type { JvmClassMetadata } from "../domain/formatMetadata/jvmClassMetadata.js";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
-/** Leading bytes reported with a format refusal: enough for common magics. */
 const UNRECOGNIZED_LEADING_BYTES = 16;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
-/** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;
   readonly hostArchitecture?: NodeJS.Architecture;
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
-  /** Inputs for format=esp-flash-image; rejected with any other format. */
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
 }
 
-/**
- * Resolve and classify a readable local target before a provider is selected.
- * FAT Mach-O inputs select the host-compatible slice. Several subtypes of that
- * family use subtype preference, then the earliest capability variant.
- * Otherwise the first foreign family declared once is selected. Unsupported
- * or ambiguous inputs are returned as typed errors.
- */
 export const parseBinaryTarget = async (
   input: string,
   options: BinaryTargetResolverOptions = {},
 ): Promise<
-  Result<BinaryTarget, BinaryTargetError | AnalysisCancelledError>
+  Result<
+    BinaryTarget,
+    BinaryTargetError | AnalysisCancelledError | AnalysisArtifactChangedError
+  >
 > => {
   const { signal } = options;
   const admitted = localPathStringSchema.safeParse(input);
@@ -157,10 +176,7 @@ export const parseBinaryTarget = async (
       ),
     );
   }
-  const cwd = options.cwd ?? process.cwd();
-  const candidate = absoluteCallerPath(admitted.data, { cwd });
-  // Failures before canonicalization concern the selected path itself; later
-  // failures concern the canonical path opened with symbolic links rejected.
+  const candidate = absoluteCallerPath(admitted.data, { cwd: options.cwd });
   let stage: TargetFilesystemStage = "resolve";
   const resolve = async (): Promise<TargetResolution> => {
     throwIfTargetResolutionCancelled(signal);
@@ -168,7 +184,6 @@ export const parseBinaryTarget = async (
     throwIfTargetResolutionCancelled(signal);
     const canonical = await realpath(candidate);
     stage = "read";
-    // Windows native admission must inspect the caller-selected reparse components.
     const sourcePath =
       HOST_PLATFORM.platform === "win32" ? candidate : canonical;
     throwIfTargetResolutionCancelled(signal);
@@ -182,8 +197,6 @@ export const parseBinaryTarget = async (
     } = resolved.value;
     const bundle =
       infoPlist === undefined ? {} : { bundleInfoPlist: infoPlist };
-    // A bundle directory is selected for its executable, so the executable's
-    // own name classifies it; a selected file keeps the caller's spelling.
     const classifiedAs = infoPlist === undefined ? candidate : path;
     return withOwnedRegularFile<TargetResolution>(
       path,
@@ -214,72 +227,93 @@ export const parseBinaryTarget = async (
       },
     );
   };
-  try {
-    const resolved = await (options.resources === undefined
-      ? resolve()
-      : options.resources.run(resolve));
-    return finalizedTargetResolution(resolved, signal);
-  } catch (cause: unknown) {
-    if (cause instanceof RegularFileCleanupFailure) {
-      const fileFailure = cause as RegularFileCleanupFailure<TargetResolution>;
-      if (options.resources === undefined)
-        return err(
-          targetFileCleanupError(
-            new RetainedRegularFileCleanupFailure(fileFailure),
-            candidate,
-            stage,
-            signal,
-          ),
-        );
-      const retried = await retryRegularFileCleanup(
-        fileFailure,
-        options.resources,
-        signal,
-      );
-      if (retried.failure !== undefined)
-        return err(
-          targetFileCleanupError(retried.failure, candidate, stage, signal),
-        );
-      // Retry settles ownership. Use the file owner's original outcome so
-      // the retry helper's raw cancellation reason cannot be mistaken for I/O.
-      const { operationFailure, outcome } = fileFailure;
-      if (outcome.kind === "failed")
-        return targetResolutionFailure(
-          operationFailure ?? outcome.cause,
-          candidate,
-          stage,
+  const settle = async (
+    operation: () => Promise<TargetResolution>,
+  ): Promise<TargetResolution> => {
+    try {
+      const resolved = await (options.resources === undefined
+        ? operation()
+        : options.resources.run(operation));
+      return finalizedTargetResolution(resolved, signal);
+    } catch (cause: unknown) {
+      if (cause instanceof RegularFileCleanupFailure) {
+        const fileFailure =
+          cause as RegularFileCleanupFailure<TargetResolution>;
+        if (options.resources === undefined)
+          return err(
+            targetFileCleanupError(
+              new RetainedRegularFileCleanupFailure(fileFailure),
+              candidate,
+              stage,
+              signal,
+            ),
+          );
+        const retried = await retryRegularFileCleanup(
+          fileFailure,
+          options.resources,
           signal,
         );
-      return finalizedTargetResolution(outcome.value, signal);
-    }
-    if (cause instanceof RegularFileCancelled)
-      return finalizedTargetResolution(
-        cause.outcome.value as TargetResolution,
+        if (retried.failure !== undefined)
+          return err(
+            targetFileCleanupError(retried.failure, candidate, stage, signal),
+          );
+        const { operationFailure, outcome } = fileFailure;
+        if (outcome.kind === "failed")
+          return targetResolutionFailure(
+            operationFailure ?? outcome.cause,
+            candidate,
+            { stage },
+            signal,
+          );
+        return finalizedTargetResolution(outcome.value, signal);
+      }
+      if (cause instanceof RegularFileCancelled)
+        return finalizedTargetResolution(
+          cause.outcome.value as TargetResolution,
+          signal,
+        );
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.cleanup !== undefined
+      ) {
+        const error = new BinaryTargetError(
+          candidate,
+          "A previous target file could not be closed",
+          {
+            cause,
+            cleanup: cause.cleanup,
+            partialObservation: cause.partialObservation,
+          },
+        );
+        bindTargetCleanupLeases(cause, error);
+        return err(error);
+      }
+      return targetResolutionFailure(
+        cause,
+        candidate,
+        {
+          stage,
+          windowsDrivePath:
+            stage === "resolve"
+              ? windowsShellDrivePath(admitted.data)
+              : undefined,
+        },
         signal,
       );
-    if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-      const error = new BinaryTargetError(
-        candidate,
-        "A previous target file could not be closed",
-        {
-          cause,
-          cleanup: cause.cleanup,
-          partialObservation: cause.partialObservation,
-        },
-      );
-      bindRegularFileCleanup(cause, error);
-      return err(error);
     }
-    return targetResolutionFailure(cause, candidate, stage, signal);
-  }
+  };
+  const target = await settle(resolve);
+  const { functionBounds } = options;
+  return target.ok && functionBounds !== undefined
+    ? settle(() => readFunctionBounds(target.value, functionBounds, signal))
+    : target;
 };
 
 type TargetResolution = Result<
   BinaryTarget,
-  BinaryTargetError | AnalysisCancelledError
+  BinaryTargetError | AnalysisCancelledError | AnalysisArtifactChangedError
 >;
 
-/** Classify and hash the one descriptor admitted by the lifetime owner. */
 const readOpenedBinaryTarget = async (
   source: StableRegularFileDescriptor,
   selected: {
@@ -287,7 +321,6 @@ const readOpenedBinaryTarget = async (
     readonly sourcePath: string;
     readonly callerInputPath: string;
     readonly selectedPath: string;
-    /** Spelling whose name supplies format hints: the selected file, or a bundle's executable. */
     readonly classifiedAs: string;
   } & Pick<BinaryTarget, "bundleInfoPlist" | "bundleExecutableSelection">,
   options: BinaryTargetResolverOptions,
@@ -303,7 +336,6 @@ const readOpenedBinaryTarget = async (
     bundleExecutableSelection,
   } = selected;
   const bundle = bundleInfoPlist === undefined ? {} : { bundleInfoPlist };
-  // Every admitted target shares one identity; routes add their own facts.
   const identity = async () => ({
     path,
     sourcePath,
@@ -318,8 +350,8 @@ const readOpenedBinaryTarget = async (
     options.hostArchitecture ?? HOST_PLATFORM.architecture;
   const { targetKind, signal, loadSelection = {} } = options;
   const formatHint = loadSelection.format;
+  const { dsymPath } = options;
   throwIfTargetResolutionCancelled(signal);
-  // Flash inputs pair with one format; check before any hint branch.
   const flashPairing = espFlashSelectionError({
     format: formatHint,
     flashOffset: options.espFlash?.flashOffset,
@@ -330,6 +362,16 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, flashPairing, {
         constraint: "load_selection_rejected",
       }),
+    );
+  if (dsymPath !== undefined && formatHint !== undefined)
+    return rejectDebugCompanion(
+      path,
+      "dsym_path applies only to detected Mach-O executable targets, not to explicit format selections",
+      {
+        dsym_path: dsymPath,
+        format_hint: formatHint,
+        rejection: "explicit_format_hint",
+      },
     );
   if (formatHint === "raw-binary") {
     if (targetKind !== undefined && targetKind !== "executable")
@@ -350,7 +392,6 @@ const readOpenedBinaryTarget = async (
     });
     let admitted: Result<RawBinaryAdmission, RawBinaryAdmissionRejection>;
     if (!selected.ok) admitted = selected;
-    // An omitted M-profile entry is the Reset word of the selected vector table.
     else if ("admit" in selected.value)
       admitted = selected.value.admit(
         await readHandleRange(
@@ -399,7 +440,6 @@ const readOpenedBinaryTarget = async (
           { constraint: "load_selection_rejected" },
         ),
       );
-    // Only the fixed header is parsed; section bounds use the file size from metadata.
     const headerBytes = await readLeadingBytes(
       handle,
       Math.min(metadata.size, DOL_HEADER_SIZE),
@@ -440,14 +480,13 @@ const readOpenedBinaryTarget = async (
         ),
       );
     const selection = options.espFlash ?? {};
-    // An encrypted dump has no readable table: unknown, not malformed.
     const located = await locateEspFlashLayout(
       metadata.size,
       (position, length) => readHandleRange(handle, position, length, signal),
       selection,
       { explicit: true, ...(signal === undefined ? {} : { signal }) },
     );
-    if (!located.ok)
+    if (!located.ok && typeof located.error === "string")
       return err(
         new BinaryTargetError(
           path,
@@ -500,7 +539,6 @@ const readOpenedBinaryTarget = async (
           { constraint: "load_selection_rejected" },
         ),
       );
-    // The caller names the chip, which the shared 0xE9 magic cannot.
     const admitted = admitEsp8266ImageHeader(
       await readLeadingBytes(
         handle,
@@ -527,11 +565,14 @@ const readOpenedBinaryTarget = async (
   // database selection keeps the caller's chosen interpretation. Formats
   // recognized by a fixed content signature (iNES, UEFI, plist, ISO 9660)
   // outrank a `.hop` suffix.
-  const classificationPath = artifactNameForClassification(classifiedAs, path);
-  const artifactFormat =
+  const recognizedArtifact =
     targetKind === "database"
       ? undefined
-      : await detectArtifactFormat(classificationPath, source, signal, path);
+      : await detectArtifactFormat(classifiedAs, source, signal, path);
+  const artifactFormat =
+    typeof recognizedArtifact === "object"
+      ? recognizedArtifact.kind
+      : recognizedArtifact;
   const artifactIdentity = async () => ({
     ...(await identity()),
     artifactSelectedPath: selectedPath,
@@ -540,22 +581,52 @@ const readOpenedBinaryTarget = async (
     targetKind === undefined || targetKind === "database"
       ? await detectDatabaseEngine(path, handle, signal)
       : null;
-  if (
+  const databaseTarget =
     targetKind === "database" ||
     (targetKind === undefined &&
       artifactFormat !== "ines" &&
       artifactFormat !== "uefi" &&
       artifactFormat !== "plist" &&
       artifactFormat !== "iso9660" &&
-      databaseEngine !== null)
-  )
+      artifactFormat !== "jvm-class" &&
+      databaseEngine !== null);
+  if (databaseTarget && dsymPath !== undefined)
+    return rejectDebugCompanion(
+      path,
+      "dsym_path applies only to Mach-O executable targets; this target is an analysis database",
+      {
+        dsym_path: dsymPath,
+        target_kind: "database",
+        target_format: "analysis-database",
+        rejection: "non_macho_target",
+      },
+    );
+  if (databaseTarget)
     return ok({
       ...(await identity()),
       kind: "database",
       format: "analysis-database",
       databaseEngine,
     });
-  if (artifactFormat !== undefined) {
+  if (artifactFormat !== undefined && dsymPath !== undefined)
+    return rejectDebugCompanion(
+      path,
+      `dsym_path applies only to Mach-O executable targets; this target is ${artifactFormat}`,
+      {
+        dsym_path: dsymPath,
+        target_format: artifactFormat,
+        rejection: "non_macho_target",
+      },
+    );
+  if (typeof recognizedArtifact === "object")
+    return ok({
+      ...(await artifactIdentity()),
+      kind: "artifact",
+      format: recognizedArtifact.kind,
+      jvmClass: recognizedArtifact,
+    });
+  if (recognizedArtifact !== undefined) {
+    const artifactFormat = recognizedArtifact;
     const identity = await artifactIdentity();
     if (artifactFormat === "esp-flash-image")
       return ok({
@@ -578,19 +649,33 @@ const readOpenedBinaryTarget = async (
     signal,
   );
   if (!detected.ok) {
-    // Only bytes no other format claims may lead a located ZIP, so an
-    // executable with an appended archive keeps its executable route.
+    const claimed = await claimsLeadingExecutableHeader(
+      handle,
+      metadata.size,
+      signal,
+    );
     if (
-      !(await claimsLeadingExecutableHeader(handle, metadata.size, signal)) &&
+      !claimed &&
       (await hasTrailingZipArchive(metadata.size, (position, length) =>
         readHandleRange(handle, position, length, signal),
       ))
     ) {
       const format = await zipRootFormatByContent(
-        classificationPath,
+        artifactNameForClassification(classifiedAs, path),
         metadata.size,
         (position, length) => readHandleRange(handle, position, length, signal),
       );
+      if (dsymPath !== undefined)
+        return rejectDebugCompanion(
+          path,
+          "dsym_path applies only to Mach-O executable targets; this target is an archive with a trailing ZIP",
+          {
+            dsym_path: dsymPath,
+            target_kind: "archive",
+            target_format: format,
+            rejection: "trailing_zip_archive",
+          },
+        );
       return ok({
         ...(await artifactIdentity()),
         kind: "archive",
@@ -618,11 +703,51 @@ const readOpenedBinaryTarget = async (
             signal,
           ),
         },
-        // open_binary, inspect_artifact and extract_artifact share this
-        // detection, so the recovery must hold for each of them.
-        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
+        ...(claimed
+          ? {}
+          : { remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION }),
       }),
     );
+  }
+  if (dsymPath !== undefined) {
+    if (
+      detected.value.format !== "mach-o" &&
+      detected.value.format !== "mach-o-universal"
+    )
+      return rejectDebugCompanion(
+        path,
+        `dsym_path applies only to Mach-O executable targets; this target is ${detected.value.format}`,
+        {
+          dsym_path: dsymPath,
+          target_format: detected.value.format,
+          rejection: "non_macho_target",
+        },
+      );
+    const companion = await admitDebugCompanion({
+      dsymPath,
+      targetPath: path,
+      targetHandle: handle,
+      targetSize: metadata.size,
+      architecture: detected.value.architecture,
+      ...(detected.value.format === "mach-o-universal"
+        ? {
+            targetSlice: detected.value.universalSlice,
+            targetSlices: detected.value.universalSlices,
+          }
+        : {}),
+      ...(options.resources === undefined
+        ? {}
+        : { resources: options.resources }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (!companion.ok)
+      return err(debugCompanionRejectedError(path, companion.error));
+    return ok({
+      ...(await identity()),
+      kind: "executable",
+      ...detected.value,
+      debugCompanion: { ...companion.value },
+    });
   }
   return ok({
     ...(await identity()),
@@ -631,9 +756,24 @@ const readOpenedBinaryTarget = async (
   });
 };
 
-/** Retain a later interruption without changing the selected admission failure. */
+const rejectDebugCompanion = (
+  path: string,
+  reason: string,
+  diagnostics: Readonly<Record<string, JsonValue>>,
+): TargetResolution =>
+  err(
+    new BinaryTargetError(path, reason, {
+      constraint: "debug_companion_rejected",
+      related: { parameters: ["dsym_path"] },
+      diagnostics,
+    }),
+  );
+
 const retainTargetCancellation = <
-  Failure extends BinaryTargetError | AnalysisCancelledError,
+  Failure extends
+    | BinaryTargetError
+    | AnalysisCancelledError
+    | AnalysisArtifactChangedError,
 >(
   failure: Failure,
   signal: AbortSignal | undefined,
@@ -646,7 +786,63 @@ const retainTargetCancellation = <
   return failure;
 };
 
-/** Preserve an earlier admission refusal over an interruption during final close. */
+const functionBoundsRefusal = (
+  path: string,
+  reason: string,
+  remediationAction: string,
+  cause?: unknown,
+): TargetResolution =>
+  err(
+    new BinaryTargetError(path, reason, {
+      constraint: "load_selection_rejected",
+      field: "function_bounds_path",
+      remediationAction,
+      ...(cause === undefined ? {} : { cause }),
+    }),
+  );
+
+const readFunctionBounds = async (
+  target: BinaryTarget,
+  selection: FunctionBoundsSelection,
+  signal: AbortSignal | undefined,
+): Promise<TargetResolution> => {
+  if (target.kind !== "executable")
+    return functionBoundsRefusal(
+      selection.path,
+      `function_bounds_path applies to an executable, not to a ${target.format} ${target.kind}`,
+      "Omit function_bounds_path for this target.",
+    );
+  try {
+    return await withOwnedRegularFile<TargetResolution>(
+      selection.path,
+      signal === undefined ? {} : { signal },
+      async (source) => {
+        const { sha256, bytes } = await hashStableRegularFileDescriptor(
+          source,
+          selection.path,
+          { symlinks: "follow", ...(signal === undefined ? {} : { signal }) },
+        );
+        return ok({
+          ...target,
+          functionBounds: { ...selection, sha256, bytes },
+        });
+      },
+    );
+  } catch (cause: unknown) {
+    if (
+      cause instanceof RegularFileCleanupFailure ||
+      regularFileCancellation(cause) !== undefined
+    )
+      throw cause;
+    return functionBoundsRefusal(
+      selection.path,
+      `the function map could not be read: ${errorMessage(cause)}`,
+      "Pass function_bounds_path the absolute path of a readable text file, or omit it.",
+      cause,
+    );
+  }
+};
+
 const finalizedTargetResolution = (
   result: TargetResolution,
   signal?: AbortSignal,
@@ -660,36 +856,176 @@ const finalizedTargetResolution = (
   );
 };
 
-/** Descriptor cleanup retains the physical result and binds its exact release lease. */
+const targetCleanupLeases = new WeakMap<
+  AnalysisError,
+  readonly AnalysisCleanupLease[]
+>();
+
+const bindTargetCleanupLeases = (
+  cause: unknown,
+  error: AnalysisError,
+): readonly AnalysisCleanupLease[] => {
+  const leases = regularFileCleanupLeases(cause) ?? [];
+  if (leases.length > 0) {
+    new AnalysisCleanupLeaseGroup(error, leases);
+    targetCleanupLeases.set(error, leases);
+  }
+  return leases;
+};
+
+const composeTargetCleanupError = (input: {
+  readonly path: string;
+  readonly reason: string;
+  readonly cause: RetainedRegularFileCleanupFailure | ArtifactReaderFailure;
+  readonly primary:
+    | BinaryTargetError
+    | AnalysisCancelledError
+    | AnalysisArtifactChangedError
+    | undefined;
+  readonly ownCleanup:
+    | { readonly reason: string; readonly resources: readonly string[] }
+    | undefined;
+  readonly extraDiagnostics?: Readonly<Record<string, JsonValue>>;
+}): BinaryTargetError => {
+  const { path, reason, cause, primary, ownCleanup, extraDiagnostics } = input;
+  if (
+    primary !== undefined &&
+    primary.cleanupIncomplete &&
+    ownCleanup !== undefined
+  ) {
+    const ownError = new BinaryTargetError(path, reason, {
+      cause,
+      cleanup: ownCleanup,
+    });
+    const ownLeases = bindTargetCleanupLeases(cause, ownError);
+    const primaryLeases =
+      targetCleanupLeases.get(primary) ??
+      regularFileCleanupLeases(primary.cause) ??
+      [];
+    const combinedLeases = [...new Set([...primaryLeases, ...ownLeases])];
+    const mergedCleanup = {
+      reason:
+        primary.cleanup?.reason !== undefined
+          ? `${primary.cleanup.reason}; ${ownCleanup.reason}`
+          : ownCleanup.reason,
+      resources: [
+        ...new Set([...primary.cleanupResources, ...ownCleanup.resources]),
+      ],
+    };
+    const error = new BinaryTargetError(path, reason, {
+      cause,
+      cleanupPrimary: primary,
+      cleanup: mergedCleanup,
+      ...childFailureDiagnostics(
+        {
+          primary_error: { error: primary },
+          cleanup_error: { error: ownError },
+        },
+        extraDiagnostics ?? {},
+      ),
+    });
+    if (combinedLeases.length > 0) {
+      new AnalysisCleanupLeaseGroup(error, combinedLeases);
+      targetCleanupLeases.set(error, combinedLeases);
+    }
+    return error;
+  }
+  const error = new BinaryTargetError(path, reason, {
+    cause,
+    cleanupPrimary: primary,
+    ...(ownCleanup === undefined ? {} : { cleanup: ownCleanup }),
+    ...childFailureDiagnostics(
+      primary === undefined ? {} : { primary_error: { error: primary } },
+      extraDiagnostics ?? {},
+    ),
+  });
+  bindTargetCleanupLeases(cause, error);
+  return error;
+};
+
+const companionDirectoryCleanupError = (
+  failure: ArtifactReaderFailure,
+  candidate: string,
+  signal: AbortSignal | undefined,
+): BinaryTargetError => {
+  const underlying =
+    failure.cause instanceof ArtifactReaderFailure
+      ? failure.cause.cause
+      : failure.cause;
+  let primary =
+    underlying instanceof BinaryTargetError ||
+    underlying instanceof AnalysisCancelledError ||
+    underlying instanceof AnalysisArtifactChangedError
+      ? underlying
+      : undefined;
+  if (
+    primary instanceof BinaryTargetError ||
+    primary instanceof AnalysisArtifactChangedError
+  )
+    retainTargetCancellation(primary, signal);
+  else if (primary === undefined && signal?.aborted === true)
+    primary = cancelledBy("resolve_binary_target", signal);
+  return composeTargetCleanupError({
+    path: failure.cleanup?.resources[0] ?? candidate,
+    reason: "The debug companion directory handle could not be closed",
+    cause: failure,
+    primary,
+    ownCleanup: failure.cleanup,
+  });
+};
+
 const targetFileCleanupError = (
-  failure: RetainedRegularFileCleanupFailure<TargetResolution>,
+  failure: RetainedRegularFileCleanupFailure,
   candidate: string,
   stage: TargetFilesystemStage,
   signal: AbortSignal | undefined,
+  reason = "The target file handle could not be closed",
 ): BinaryTargetError => {
   const cancellation = regularFileCancellation(failure);
   const completed =
-    failure.outcome.kind === "completed" ? failure.outcome.value : undefined;
+    failure.outcome.kind === "completed" &&
+    failure.outcome.value !== null &&
+    typeof failure.outcome.value === "object" &&
+    "ok" in failure.outcome.value
+      ? (failure.outcome.value as TargetResolution)
+      : undefined;
   const completedTarget =
     completed?.ok === true ? jsonValueSchema.parse(completed.value) : undefined;
-  let primary: BinaryTargetError | AnalysisCancelledError | undefined;
+  let primary:
+    | BinaryTargetError
+    | AnalysisCancelledError
+    | AnalysisArtifactChangedError
+    | undefined;
   if (failure.outcome.kind === "failed") {
-    const physical = failure.outcome.cause;
+    const rawPhysical = failure.outcome.cause;
+    const physical =
+      rawPhysical instanceof OwnedRegularFileOperationFailure
+        ? rawPhysical.operationCause
+        : rawPhysical;
     primary =
       physical instanceof BinaryTargetError ||
-      physical instanceof AnalysisCancelledError
+      physical instanceof AnalysisCancelledError ||
+      physical instanceof AnalysisArtifactChangedError
         ? physical
-        : cancellation !== undefined
-          ? cancelledBy(
-              "resolve_binary_target",
-              carriedReason(cancellation.reason),
+        : physical instanceof RetainedRegularFileCleanupFailure
+          ? targetFileCleanupError(
+              physical,
+              candidate,
+              stage,
+              signal,
+              "The debug companion file handle could not be closed",
             )
-          : (classifyTargetFilesystemFailure(candidate, physical, stage) ??
-            new BinaryTargetError(
-              failure.path,
-              "Target read failed before file cleanup",
-              { cause: physical },
-            ));
+          : physical instanceof ArtifactReaderFailure &&
+              physical.cleanup !== undefined
+            ? companionDirectoryCleanupError(physical, candidate, signal)
+            : (classifyBinaryTargetFilesystemFailure(candidate, physical, {
+                stage,
+              }) ??
+              new BinaryTargetError(
+                failure.path,
+                "Target read failed before file cleanup",
+                { cause: physical },
+              ));
   } else if (completed?.ok === false) primary = completed.error;
   else if (cancellation !== undefined)
     primary = cancelledBy(
@@ -699,46 +1035,67 @@ const targetFileCleanupError = (
         ? {}
         : { diagnostics: { completed_target: completedTarget } },
     );
-  if (primary instanceof BinaryTargetError)
+  else if (signal?.aborted === true)
+    primary = cancelledBy(
+      "resolve_binary_target",
+      signal,
+      completedTarget === undefined
+        ? {}
+        : { diagnostics: { completed_target: completedTarget } },
+    );
+  if (
+    primary instanceof BinaryTargetError ||
+    primary instanceof AnalysisArtifactChangedError
+  )
     retainTargetCancellation(primary, signal);
-  const error = new BinaryTargetError(
-    failure.path,
-    "The target file handle could not be closed",
-    {
-      cause: failure,
-      cleanupPrimary: primary,
-      cleanup: {
-        reason: errorMessage(failure.cleanupCause),
-        resources: [failure.path],
-      },
-      ...childFailureDiagnostics(
-        primary === undefined ? {} : { primary_error: { error: primary } },
-        completedTarget === undefined
-          ? {}
-          : { completed_target: completedTarget },
-      ),
+  return composeTargetCleanupError({
+    path: failure.path,
+    reason,
+    cause: failure,
+    primary,
+    ownCleanup: {
+      reason: errorMessage(failure.cleanupCause),
+      resources: [failure.path],
     },
-  );
-  bindRegularFileCleanup(failure, error);
-  return error;
+    ...(completedTarget === undefined
+      ? {}
+      : { extraDiagnostics: { completed_target: completedTarget } }),
+  });
 };
 
 const targetResolutionFailure = (
   cause: unknown,
   candidate: string,
-  stage: TargetFilesystemStage,
+  context: TargetFilesystemContext,
   signal?: AbortSignal,
 ): TargetResolution => {
-  // Physical rejection values do not grant ownership of foreign descriptors.
   const physical =
     cause instanceof OwnedRegularFileOperationFailure
       ? cause.operationCause
       : cause;
   if (
     physical instanceof AnalysisCancelledError ||
+    physical instanceof AnalysisArtifactChangedError ||
     physical instanceof BinaryTargetError
   )
     return err(retainTargetCancellation(physical, signal));
+  if (cause instanceof OwnedRegularFileOperationFailure) {
+    if (physical instanceof RetainedRegularFileCleanupFailure)
+      return err(
+        targetFileCleanupError(
+          physical,
+          candidate,
+          "read",
+          signal,
+          "The debug companion file handle could not be closed",
+        ),
+      );
+    if (
+      physical instanceof ArtifactReaderFailure &&
+      physical.cleanup !== undefined
+    )
+      return err(companionDirectoryCleanupError(physical, candidate, signal));
+  }
   if (!(cause instanceof OwnedRegularFileOperationFailure)) {
     const cancellation = regularFileCancellation(cause);
     if (cancellation !== undefined)
@@ -749,12 +1106,15 @@ const targetResolutionFailure = (
         ),
       );
   }
-  const failure = classifyTargetFilesystemFailure(candidate, physical, stage);
+  const failure = classifyBinaryTargetFilesystemFailure(
+    candidate,
+    physical,
+    context,
+  );
   if (failure === undefined) throw physical;
   return err(retainTargetCancellation(failure, signal));
 };
 
-/** IDA databases carry a signature; Hopper databases are known only by suffix. */
 const detectDatabaseEngine = async (
   path: string,
   handle: FileHandle,
@@ -765,34 +1125,38 @@ const detectDatabaseEngine = async (
   return path.toLowerCase().endsWith(".hop") ? "hopper" : null;
 };
 
-/**
- * Named ZIP suffixes win. A generic ZIP root is an APK when its central
- * directory lists a root Android package entry. An `.aab` stays a ZIP:
- * an Android App Bundle is not a standalone APK.
- */
 const zipRootFormatByContent = async (
   path: string,
   size: number,
   read: (position: number, length: number) => Promise<Uint8Array>,
 ) => {
-  const named = zipRootPackageFormat(path);
-  if (named !== "zip" || path.toLowerCase().endsWith(".aab")) return named;
-  return (await zipDeclaresAndroidPackage(size, read)) === true ? "apk" : named;
+  const { format, androidProbe } = zipRootPackageSelection(path);
+  if (androidProbe === null) return format;
+  return (await zipDeclaresAndroidPackage(size, read, androidProbe)) === true
+    ? "apk"
+    : format;
 };
 
 const detectArtifactFormat = async (
-  path: string,
+  selectedPath: string,
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
-): Promise<TargetFormatsOfKind<"archive" | "artifact"> | undefined> => {
+): Promise<
+  | Exclude<TargetFormatsOfKind<"archive" | "artifact">, "jvm-class">
+  | JvmClassMetadata
+  | undefined
+> => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
-  const lower = path.toLowerCase();
-  // Fill the prefix so a short host read cannot hide a signature.
   const magic = Buffer.from(
     await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
   );
+  const path = artifactNameForClassification(selectedPath, sourcePath, {
+    prefix: magic,
+    fileSize: initial.size,
+  });
+  const lower = path.toLowerCase();
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",
@@ -839,17 +1203,20 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
+  const jvmClass = await readJvmClassIdentity(
+    magic,
+    initial.size,
+    readCachedRange,
+  );
+  if (jvmClass !== null) return jvmClass;
   const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
-  const recognitionPrefix =
+  let recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
           magic,
           await readCachedRange(magic.length, gzipProbeBytes - magic.length),
         ])
       : magic;
-  // The shared recognizer table decides; this route reads the trailer or
-  // locates an ESP flash layout only when a recognizer asks for it, and
-  // refuses a file whose header names a format it cannot open.
   let suffix: Uint8Array | undefined;
   let espFlashLayout: boolean | undefined;
   let iso9660Descriptor: Uint8Array | undefined;
@@ -890,7 +1257,26 @@ const detectArtifactFormat = async (
         ISO9660_SIGNATURE_BYTES,
         signal,
       );
-    else if (recognition.format === "kubernetes-audit-log") {
+    else if (recognition.format === "amiga-hunk") {
+      const before = recognitionPrefix.length;
+      const limit = amigaHunkPrefixGrowth(
+        before,
+        recognition.neededPrefixBytes,
+        initial.size,
+      );
+      if (limit > before) {
+        const extra = await readCachedRange(before, limit - before);
+        if (extra.byteLength > 0)
+          recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
+      }
+      if (recognitionPrefix.length === before) {
+        recognition = recognizeArtifactFormat(recognitionInput(), {
+          ...recognition,
+          index: recognition.index + 1,
+        });
+        continue;
+      }
+    } else if (recognition.format === "kubernetes-audit-log") {
       const probe = new KubernetesAuditEventProbe();
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;
@@ -908,29 +1294,38 @@ const detectArtifactFormat = async (
         ...(signal === undefined ? {} : { signal }),
       });
       kubernetesAuditEvent = probe.finish(initial.size) ?? false;
-    } else
-      espFlashLayout = (
-        await locateEspFlashLayout(
-          initial.size,
-          readCachedRange,
-          {},
-          { explicit: false, ...(signal === undefined ? {} : { signal }) },
-        )
-      ).ok;
-    recognition = recognizeArtifactFormat(
-      recognitionInput(),
-      recognition.index,
-    );
+    } else {
+      const located = await locateEspFlashLayout(
+        initial.size,
+        readCachedRange,
+        {},
+        { explicit: false, ...(signal === undefined ? {} : { signal }) },
+      );
+      espFlashLayout = located.ok || typeof located.error !== "string";
+    }
+    recognition = recognizeArtifactFormat(recognitionInput(), recognition);
   }
+  if (isTruncatedInesSelection(path, recognitionPrefix, initial.size))
+    return "ines";
+  if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
+    return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);
   if (named !== undefined && !claimsExecutableHeader(magic, initial.size))
     return named;
+  if (isTruncatedRiffXma2Selection(path, recognitionPrefix, initial.size))
+    return "riff-xma2";
   if (lower.endsWith(".pkg") && hasXarMagic(magic)) return "pkg";
-  if (
-    lower.endsWith(".dmg") &&
-    (await hasDiskImageSignature(initial.size, readCachedRange))
-  )
-    return "dmg";
+  if (lower.endsWith(".dmg")) {
+    const truncation = rawDiskImageHeaderTruncation(magic, initial.size);
+    if (truncation !== undefined)
+      throw new BinaryTargetError(
+        path,
+        `truncated ${truncation.label}: ${String(truncation.availableBytes)} bytes available, at least ${String(truncation.requiredBytes)} required`,
+        { constraint: "file_format_rejected" },
+      );
+    if (await hasDiskImageSignature(initial.size, readCachedRange))
+      return "dmg";
+  }
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: initial.size,
@@ -938,8 +1333,6 @@ const detectArtifactFormat = async (
     })
   )
     return "uefi";
-  // XML property lists can use archive-specific suffixes such as .archive.
-  // The named-format check above keeps .js, .map, and .asar classifications.
   const xmlProbe = createXmlPlistSignatureProbe();
   let xmlState = xmlProbe.write(magic);
   if (xmlState === "matched") return "plist";
@@ -977,7 +1370,6 @@ const isArchiveFormat = (
 ): format is TargetFormatsOfKind<"archive"> =>
   BINARY_TARGET_FORMAT_KINDS[format] === "archive";
 
-/** Whether the leading bytes begin any executable header family, valid or not. */
 const claimsLeadingExecutableHeader = async (
   handle: FileHandle,
   size: number,
@@ -988,7 +1380,6 @@ const claimsLeadingExecutableHeader = async (
     size,
   );
 
-/** Read exactly `size` bytes by offset; a short read means the file changed or ended early. */
 const readLeadingBytes = async (
   handle: FileHandle,
   size: number,
@@ -1012,7 +1403,6 @@ const readLeadingBytes = async (
   return bytes;
 };
 
-/** The admitted target's SHA-256 from the descriptor that was classified. */
 const sha256Handle = async (
   source: StableRegularFileDescriptor,
   path: string,
@@ -1021,7 +1411,6 @@ const sha256Handle = async (
   try {
     return (
       await hashStableRegularFileDescriptor(source, path, {
-        // Target admission refuses a symbolic-link final component.
         symlinks: "reject",
         ...(signal === undefined ? {} : { signal }),
       })
@@ -1045,8 +1434,6 @@ const resolveAppBundle = async (
   if (!metadata.isDirectory()) return ok({ executable: path });
   if (openableAppleBundleExtension(extname(path)) !== undefined)
     return resolveAppleBundleExecutable(path, options);
-  // Another Apple bundle type, such as a driver or kernel extension, is not
-  // an application directory and has no JavaScript route.
   if (isUnopenedAppleBundleExtension(extname(path)))
     return err(
       new BinaryTargetError(

@@ -18,8 +18,6 @@ const pendingCapture = (): PendingProcessCapture => {
   return capture;
 };
 
-// An injected ownership result exercises finalization without claiming host
-// process/TTY behavior or sending a signal to a real process.
 const observedCleanup = (signaled: boolean, rendererFailure?: () => boolean) =>
   new ProcessCaptureResourceScope().release({
     timers: new Set(),

@@ -2,9 +2,13 @@ import { unknownTarget } from "../../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { redactSecrets } from "../../domain/desktop/buildSecrets.js";
 import { createEvidence } from "../../domain/evidence.js";
-import { guestFileAnswerCeiling } from "../../desktop/AgentEnvComputer.js";
+import {
+  guestFileAnswerCeiling,
+  guestFileAnswerWorkingBytes,
+} from "../../desktop/AgentEnvComputer.js";
 import { readOutput } from "./DesktopBuildCommands.js";
 import { endedCapture } from "./DesktopBuildCaptureFailure.js";
 import {
@@ -125,7 +129,17 @@ describe("endedCapture", () => {
     if (!(failure instanceof AnalysisResourceConstraintError)) return;
     expect(failure.operation).toBe("data/get");
     expect(failure.retryable).toBe(false);
-    expect(failure.remediationAction).toContain("--max-old-space-size");
+    const projected = projectAnalysisError(failure);
+    expect(projected.retry_class).toBe("change_first");
+    expect(projected.remediation.action).toContain("--max-old-space-size");
+    expect(projected.details).toMatchObject({
+      refusal: {
+        kind: "host_capacity",
+        operation: "data/get",
+        effective_value: guestFileAnswerWorkingBytes(guestFileAnswerCeiling()),
+        unit: "bytes",
+      },
+    });
     expect(failure.reportedLimits).toMatchObject({
       guest_file_bytes: Number.MAX_SAFE_INTEGER,
       file_count: 1,
@@ -135,7 +149,6 @@ describe("endedCapture", () => {
   });
 
   it("hides a typed secret before it quotes the end of the app's stderr or the capture's progress", async () => {
-    // A made-up secret, which the quotes' front cuts would leave the end of.
     const secret = "e-Plum7-Kite-Throwaway-42";
     const redact = (text: string) =>
       redactSecrets(text, [{ handle: "master", value: secret }]);
@@ -191,3 +204,65 @@ describe("endedCapture", () => {
     }
   });
 });
+
+const retainedStderrLines = Array.from(
+  { length: 8 },
+  (_, i) => `line-${i + 1}`,
+).join("\n");
+const tailCases = [
+  ["eight lines", retainedStderrLines, retainedStderrLines],
+  ["nine lines", `older\n${retainedStderrLines}`, `…\n${retainedStderrLines}`],
+  ["interior blank", "first\n\nlast", "first\n\nlast"],
+  ["character budget", `x\n${"y".repeat(798)}`, `…\n${"y".repeat(798)}`],
+  ["long last line", "x".repeat(801), `…${"x".repeat(800)}`],
+  ["Unicode tail", "😀".repeat(801), `…${"😀".repeat(800)}`],
+] as const;
+
+it.each(tailCases)(
+  "preserves the stderr tail for %s",
+  async (_name, stderr, tail) => {
+    const base = seedEndCapture();
+    const recorded = {
+      ...base,
+      session: {
+        ...base.session,
+        end_reason: "application_exited" as const,
+        exit: { code: 1, signal: null },
+        stderr,
+      },
+    };
+    const body = Buffer.from(
+      JSON.stringify(
+        createEvidence(unknownTarget("not-observed"), DESKTOP_PROVIDER, {
+          predicateType: "rea.desktop-application-capture",
+          operation: DESKTOP_OPERATION,
+          parameters: {},
+          result: recorded,
+          confidence: "observed",
+          authority: "controlled-replay",
+        }),
+      ),
+    );
+    const computer = {
+      homeFiles: () =>
+        Promise.resolve(new Map([["capture/capture.out", body]])),
+      redacted: (text: string) => text,
+      exec: () => Promise.reject(new Error("unused")),
+    };
+    const failure = await endedCapture(
+      computer,
+      {
+        operation: "desktop_build_capture_start",
+        when: "before checkpoint seed",
+        afterAppExit: "Start the capture again.",
+        folder: "capture",
+      },
+      { exited: 0, output_bytes: body.length },
+      new AbortController().signal,
+    );
+    expect(failure.userMessage?.split("; its stderr ends: ")).toEqual([
+      expect.stringContaining("exited with code 1"),
+      tail,
+    ]);
+  },
+);

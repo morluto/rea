@@ -12,7 +12,10 @@ import {
   SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE,
 } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/javascriptExportShapeComparisonExample.js";
+import { STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/staticObservedEndpointExample.js";
+import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceReference.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const schemaValidation = createMcpSchemaValidation();
@@ -106,13 +109,34 @@ it("advertises and uses primitive literal seeds for semantic tracing", async () 
     });
 });
 
-it("runs the same trace/compare workflows with inline and retained application Evidence", async () => {
+it("runs the same application workflows with inline Evidence, retained records, and retained summaries", async () => {
   const { client, session } = await connect();
   expect(session.recordEvidence(pair.left).ok).toBe(true);
   expect(session.recordEvidence(pair.right).ok).toBe(true);
   expect(session.recordEvidence(exportPair.left).ok).toBe(true);
   expect(session.recordEvidence(exportPair.right).ok).toBe(true);
+  const endpoints = STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE;
+  expect(session.recordEvidence(endpoints.application).ok).toBe(true);
+  expect(session.recordEvidence(endpoints.capture).ok).toBe(true);
+  const applicationIds = new Set(
+    session
+      .exportEvidenceBundle()
+      .records.filter(
+        ({ operation }) => operation === "analyze_javascript_application",
+      )
+      .map(({ evidence_id }) => evidence_id),
+  );
   const scenarios = [
+    {
+      name: "compare_static_and_observed_endpoints",
+      inline: { ...endpoints, detail: "complete" },
+      refs: {
+        ...endpoints,
+        application: retained(endpoints.application.evidence_id),
+        capture: retained(endpoints.capture.evidence_id),
+        detail: "complete",
+      },
+    },
     {
       name: "trace_application_feature",
       inline: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -178,9 +202,30 @@ it("runs the same trace/compare workflows with inline and retained application E
       arguments: scenario.inline,
     });
     expect(inline.isError, scenario.name).not.toBe(true);
+    const summaryRefs = Object.fromEntries(
+      await Promise.all(
+        Object.entries(scenario.refs).map(async ([field, value]) => {
+          const parsed = retainedEvidenceReferenceSchema.safeParse(value);
+          if (!parsed.success || !applicationIds.has(parsed.data.evidence_id))
+            return [field, value] as const;
+          const view = await client.callTool({
+            name: "inspect_analysis_view",
+            arguments: { source: parsed.data, view: { kind: "summary" } },
+          });
+          expect(view.isError, scenario.name).not.toBe(true);
+          const summary = parseEvidence(view.structuredContent);
+          expect(summary.normalized_result).toMatchObject({
+            kind: "summary",
+            parent_evidence_id: parsed.data.evidence_id,
+          });
+          return [field, retained(summary.evidence_id)] as const;
+        }),
+      ),
+    );
     const recordsBefore = session.exportEvidenceBundle().records;
     for (const input of [
       scenario.refs,
+      summaryRefs,
       ...("mixed" in scenario ? [scenario.mixed] : []),
     ]) {
       expect(validate(input), scenario.name).toBe(true);
@@ -197,6 +242,63 @@ it("runs the same trace/compare workflows with inline and retained application E
       );
     }
   }
+});
+
+it("preserves capture admission for a retained application summary", async () => {
+  const { client, session } = await connect();
+  const input = STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE;
+  expect(session.recordEvidence(input.application).ok).toBe(true);
+  const view = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(input.application.evidence_id),
+      view: { kind: "summary" },
+    },
+  });
+  expect(view.isError).not.toBe(true);
+  const summary = parseEvidence(view.structuredContent);
+  const comparison = await client.callTool({
+    name: "compare_static_and_observed_endpoints",
+    arguments: { ...input, capture: retained(summary.evidence_id) },
+  });
+  expect(parseMcpToolError(comparison)).toMatchObject({
+    error: {
+      details: {
+        operation: "compare_static_and_observed_endpoints",
+        path: summary.evidence_id,
+        reason: expect.stringContaining(
+          "parent operation inspect_analysis_view",
+        ),
+      },
+    },
+  });
+});
+
+it("resolves a retained application summary inside a runtime reconciliation layer", async () => {
+  const { client, session } = await connect();
+  const input = JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE;
+  const [layer] = input.static_layers;
+  if (layer === undefined) throw new Error("Missing static-layer fixture");
+  expect(session.recordEvidence(layer.analysis).ok).toBe(true);
+  const view = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(layer.analysis.evidence_id),
+      view: { kind: "summary" },
+    },
+  });
+  expect(view.isError).not.toBe(true);
+  const summary = parseEvidence(view.structuredContent);
+  const run = (args: Record<string, unknown>) =>
+    client.callTool({ name: "reconcile_javascript_runtime", arguments: args });
+  const inline = await run(input);
+  expect(inline.isError).not.toBe(true);
+  const summarized = await run({
+    ...input,
+    static_layers: [{ ...layer, analysis: retained(summary.evidence_id) }],
+  });
+  expect(summarized.isError).not.toBe(true);
+  expect(summarized.structuredContent).toEqual(inline.structuredContent);
 });
 
 it("keeps references connection-scoped through close and expires them on explicit investigation reset", async () => {

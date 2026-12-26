@@ -11,7 +11,6 @@ import {
 } from "../../../src/domain/desktop/appExportPython.js";
 import { xmlView } from "../../../src/domain/desktop/stateFormats.js";
 
-/** Execute the unmodified generated XML reader with its standard-library imports. */
 const pythonViews = (
   texts: readonly string[],
   policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,

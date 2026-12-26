@@ -16,17 +16,14 @@ cliTest(
     const source = join(repository, "source");
     await mkdir(source);
     await Promise.all([
-      // `.cjs` is CommonJS, so the strict-mode rule does not apply.
       writeFile(
         join(source, "legacy.cjs"),
         "var messages = {};\ndelete messages;\n",
       ),
-      // Deleting a plain binding is valid only in a sloppy-mode script.
       writeFile(
         join(source, "legacy.js"),
         "var messages = {};\ndelete messages;\n",
       ),
-      // An explicit module keeps the strict-mode error.
       writeFile(
         join(source, "module.mjs"),
         "var messages = {};\ndelete messages;\n",
@@ -69,7 +66,6 @@ cliTest(
         reason: "Deleting local variable in strict mode. (2:0)",
       },
     ]);
-    // Outside `.mjs`/`.mts`/`.cjs` the mode stays unknown, not forced to script.
     const limitations = (path: string) =>
       graph.entries.find((entry) => entry.path === path)?.limitations;
     for (const path of ["legacy.js"])

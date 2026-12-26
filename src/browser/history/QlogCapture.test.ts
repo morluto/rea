@@ -3,7 +3,6 @@ import { decodeQlogCapture } from "./QlogCapture.js";
 import { decodeCaptureText } from "./CaptureJson.js";
 import { CaptureFormatError } from "./CaptureFormatError.js";
 
-// Synthetic format inputs exercise distinct parser semantics, not producer provenance.
 const event = (frames: unknown[], name = "transport:packet_sent") => ({
   name,
   time: 1791819895000.25,
@@ -435,7 +434,6 @@ it.each([
 );
 
 it("retains an extension at the last admitted qlog container level", () => {
-  // The root, traces array and trace object consume the first three levels.
   const nested = "[".repeat(61) + '"last-level"' + "]".repeat(61);
   const text = `{"qlog_format":"JSON","qlog_version":"0.3","traces":[{"events":[],"ext":${nested}}]}`;
   const bytes = Buffer.from("\ufeff" + text);

@@ -49,8 +49,6 @@ it.each([
     const root = await createTestTempDirectory("rea-v8-budget-");
     const path = join(root, "module.jsc");
     const input = inspectV8CodeCacheInputSchema.parse({ path, ...selection });
-    // Every run meets the selected length threshold. One extra run triggers
-    // the real parser guard, including when the count is at its ceiling.
     const run = Buffer.alloc(input.min_string_bytes + 1, 0x61);
     run[run.length - 1] = 0;
     const payloadBytes = run.length * (input.max_strings + 1);
@@ -102,16 +100,22 @@ it.each([
       },
     });
     expect(projected.details?.limit).not.toHaveProperty("required_value");
-    const advice = failure.remediationAction ?? "";
-    expect(projected.remediation?.action).toBe(advice);
-    const changes = [
-      ...advice.matchAll(/\b(raise|lower) (max_strings|min_string_bytes)\b/giu),
-    ].map(([instruction]) => instruction.toLowerCase());
-    expect(changes.sort()).toEqual(
-      retries.map((name) => `raise ${name}`).sort(),
-    );
-    if (retries.length === 0)
-      expect(advice).toContain("select a smaller artifact");
+    expect(failure.remediationAction).toBeUndefined();
+    const action = projected.remediation?.action ?? "";
+    if (retries.includes("max_strings")) {
+      expect(action).toContain("Pass a larger max_strings");
+    } else {
+      expect(action).toContain("max_strings is already at its maximum");
+    }
+    if (retries.includes("min_string_bytes")) {
+      expect(projected.details?.related_parameters).toContain(
+        "min_string_bytes",
+      );
+    } else {
+      expect(projected.details?.related_parameters ?? []).not.toContain(
+        "min_string_bytes",
+      );
+    }
   },
 );
 

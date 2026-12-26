@@ -102,8 +102,6 @@ it("distinguishes computed require member values from literal members in source 
     ),
   );
 
-  // These owned producers demonstrate the member's runtime meaning without
-  // loading the throwing dependency. The importer itself never executes them.
   const runNode = promisify(execFile);
   for (const [path, stdout] of [
     ["computed.cjs", "string\n"],

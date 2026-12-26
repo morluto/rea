@@ -4,6 +4,8 @@ import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
+
 const EXPECTED_CHECKS = [
   "positive_decimal",
   "unsigned32_literal_not_rewritten",
@@ -39,7 +41,6 @@ const EXPECTED_CHECKS = [
   "multiple_dispatch_rejected_for_other_table",
 ];
 
-/** Exercise actual bridge methods on detached Ghidra objects with owned process cleanup. */
 export async function verifySwitchEvidenceControls({
   installation,
   entrypoint,
@@ -79,6 +80,7 @@ export async function verifySwitchEvidenceControls({
       bridge,
       "-deleteProject",
     ],
+    env: await ghidraFixtureHome(join(workspace, "guard-home")),
     runId,
     expectedCommand: null,
     ...(signal === undefined ? {} : { signal }),
@@ -130,8 +132,6 @@ export async function verifySwitchEvidenceControls({
   }
 }
 
-// The caller may suppress SIGINT and SIGTERM. Stop this wait when that signal
-// aborts so `finally` can reach supervisor.stop() before a later SIGKILL.
 const waitForExitOrSignal = (supervisor, signal) =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) {

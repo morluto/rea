@@ -19,7 +19,6 @@ const cells = (line: string): string[] =>
     .slice(1, -1)
     .map((cell) => cell.trim());
 
-/** A markdown table row whose first cell is exactly this name. */
 const exceptionRow = (name: string): string[] => {
   const line = inventoryRows.find((row) => cells(row)[0] === `\`${name}\``);
   expect(line, name).toBeDefined();

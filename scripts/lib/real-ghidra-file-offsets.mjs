@@ -23,7 +23,21 @@ import {
 } from "./mcp-verifier-results.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Exercise file coordinates through public CLI/MCP using the source-owned PE fixture. */
+export async function assertGhidraMappedBytes(call, targetPath, address) {
+  const mapping = await call("address_to_file_offset", { address });
+  const length = 16;
+  const memory = await call("read_bytes", { address, length });
+  const sourceBytes = await readFile(targetPath);
+  assert.equal(memory.returned_bytes, length);
+  assert.equal(
+    memory.bytes_hex,
+    sourceBytes
+      .subarray(mapping.file_offset, mapping.file_offset + length)
+      .toString("hex"),
+  );
+  return sourceBytes;
+}
+
 export async function verifyGhidraFileOffsets(
   targetPath,
   entrypoint,
@@ -197,7 +211,6 @@ export async function verifyGhidraFileOffsets(
     const pe = alias.readUInt32LE(0x3c);
     if (alias.readUInt16LE(pe + 6) >= 2) {
       const secondSection = pe + 24 + alias.readUInt16LE(pe + 20) + 40;
-      // Both sections now carry the same original bytes at distinct virtual addresses.
       alias.writeUInt32LE(0x200, secondSection + 20);
       const ambiguousPath = join(workspace, "ambiguous.exe");
       await writeFile(ambiguousPath, alias);

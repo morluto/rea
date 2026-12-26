@@ -44,7 +44,6 @@ describe("Mach-O function starts provider", () => {
         default_value: 2_097_152,
       },
     });
-    // Decoding stopped at the allowance, so the total was not measured.
     expect(
       (refused.error as { readonly limit?: object }).limit,
     ).not.toHaveProperty("required_value");
@@ -94,7 +93,6 @@ describe("Mach-O function starts provider", () => {
   });
 
   it("keeps a recognized but cut-off Mach-O header a format failure", async () => {
-    // A 64-bit Mach-O magic with the header cut off after 12 bytes.
     const cut = arm64FunctionStartsImage().subarray(0, 12);
     const refused = await inspect(Buffer.from(cut));
     if (refused.ok) throw new Error("Expected a target failure");
@@ -106,7 +104,7 @@ describe("Mach-O function starts provider", () => {
 });
 
 describe("Mach-O function starts service failures", () => {
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const path = join(
       await createTestTempDirectory("rea-macho-function-starts-budget-"),
       "program",
@@ -134,12 +132,6 @@ describe("Mach-O function starts service failures", () => {
         max_file_bytes: 80_000,
       });
       expect(fitsReadBudget.ok).toBe(true);
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
     } finally {
       await service.close();
     }

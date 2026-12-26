@@ -1,7 +1,6 @@
 import { encodeUleb } from "../../../src/native/BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 
-/** zlib payload matching the embedded dependency JSON shape. */
 export const rustDependencyPayload = (
   document: unknown = {
     packages: [
@@ -18,7 +17,6 @@ export const rustDependencyPayload = (
   },
 ): Buffer => deflateSync(Buffer.from(JSON.stringify(document)));
 
-/** Compress the ELF section-name table without changing other sections. */
 export const compressRustElfSectionNames = (
   bytes: Buffer,
   compressionType = 1,
@@ -54,7 +52,6 @@ export const compressRustElfSectionNames = (
 export const RUSTC_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const RUSTC_PATH = `/rustc/${RUSTC_HASH}/library/core`;
 
-/** Synthetic ELF, PE, or thin Mach-O with an optional dependency section. */
 export const createRustImage = (options: {
   readonly format: "elf" | "pe" | "macho";
   readonly payload?: Buffer;
@@ -83,13 +80,10 @@ export const createRustImage = (options: {
   return bytes;
 };
 
-/** Read-only ELF data stays independent of its section-name spelling or availability. */
 export const rustElfSectionNameFixture = (
   name: "named" | "empty" | "unavailable",
 ): Buffer => {
   const bytes = createRustImage({ format: "elf", omitSection: true });
-  // This fixture's read-only PROGBITS header is at 384. Its PT_LOAD is writable,
-  // so compiler-path recovery must use the section rather than segment fallback.
   if (name === "empty") bytes.writeUInt32LE(0, 384);
   if (name === "unavailable") bytes.writeUInt16LE(0, 62);
   return bytes;
@@ -295,11 +289,9 @@ const writeMachoSegment = ({
 
 export const WASM_MODULE_HEADER = Buffer.from("0061736d01000000", "hex");
 
-/** One framed WebAssembly section. */
 export const wasmSection = (id: number, content: Buffer): Buffer =>
   Buffer.concat([Buffer.from([id]), encodeUleb(content.length), content]);
 
-/** A custom section with an exact name encoding and opaque payload. */
 export const wasmCustomSection = (
   name: string | Buffer,
   payload: Buffer,
@@ -311,11 +303,6 @@ export const wasmCustomSection = (
   );
 };
 
-/**
- * Core module shaped like cargo-auditable output: one memory, a rustc path in
- * an active data segment, and a `.dep-v0` custom section beside an unrelated
- * one. Extra sections follow the module's own sections.
- */
 export const createRustWasmModule = (
   options: {
     readonly payload?: Buffer;
@@ -325,7 +312,6 @@ export const createRustWasmModule = (
   } = {},
 ): Buffer => {
   const rustc = Buffer.from(RUSTC_PATH);
-  // One active segment at i32.const 1024 in memory 0.
   const segment = Buffer.concat([
     Buffer.from([0x01, 0x00, 0x41, 0x80, 0x08, 0x0b]),
     encodeUleb(rustc.length),
@@ -349,18 +335,15 @@ export const createRustWasmModule = (
   ]);
 };
 
-/** The densest section framing: three-byte custom sections with empty names. */
 export const createWasmSectionFlood = (count: number): Buffer =>
   Buffer.concat([
     WASM_MODULE_HEADER,
     Buffer.alloc(count * 3, Buffer.from([0x00, 0x01, 0x00])),
   ]);
 
-/** Read-only ELF data exceeding the distinct rustc-hash retention capacity. */
 export const createRustHashOverflowImage = (): Buffer => {
   const bytes = Buffer.alloc(8192);
   createRustImage({ format: "elf" }).copy(bytes);
-  // Preserve dependency bytes and names; move only the read-only hash section.
   bytes.writeBigUInt64LE(4096n, 448 + 24);
   bytes.writeBigUInt64LE(65n * 48n, 448 + 32);
   for (let index = 0; index < 65; index += 1) {
@@ -370,7 +353,6 @@ export const createRustHashOverflowImage = (): Buffer => {
   return bytes;
 };
 
-/** Valid Rust evidence beside an independently invalid Go metadata section. */
 export const createRustImageWithGoSection = (
   format: "elf" | "macho",
   fault:

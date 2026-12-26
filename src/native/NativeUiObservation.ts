@@ -14,7 +14,7 @@ import {
 import {
   nativeUiObservationInputSchema,
   nativeUiScenarioInputSchema,
-  nativeUiSnapshotSchema,
+  type nativeUiSnapshotSchema,
   nativeUiResultSchema,
 } from "../domain/native/nativeUiObservation.js";
 import {
@@ -22,11 +22,14 @@ import {
   AnalysisInputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
+import { PackagedDarwinHelperError } from "../process/packagedDarwinHelper.js";
+import { parseNativeUiHelperReply } from "./NativeUiHelperReply.js";
 import { NativeUiCleanupError } from "./NativeUiCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -51,22 +54,12 @@ const passiveInputSchema = nativeUiObservationInputSchema.transform(
 type NativeUiInput =
   | z.output<typeof passiveInputSchema>
   | z.output<typeof nativeUiScenarioInputSchema>;
-const responseSchema = z.discriminatedUnion("ok", [
-  z.strictObject({ ok: z.literal(true), result: nativeUiSnapshotSchema }),
-  z.strictObject({
-    ok: z.literal(false),
-    code: z.string(),
-    message: z.string(),
-    partial: nativeUiSnapshotSchema.optional(),
-  }),
-]);
 const initialSelectionFields = new Map<string, "pid" | "window_id">([
   ["pid-not-application", "pid"],
   ["target-mismatch", "pid"],
   ["window-mismatch", "window_id"],
   ["ambiguous-window", "window_id"],
 ]);
-/** Narrow process seam preserves the native helper's OS and target failures. */
 export type NativeUiHelper = (
   parameters: Readonly<Record<string, unknown>>,
   signal?: AbortSignal,
@@ -140,7 +133,6 @@ const nativeUiLimitations = (
   return shared;
 };
 
-/** Capture a selected existing app window and run explicitly selected scenarios. */
 export const observeNativeUi = async (
   target: BinaryTarget,
   operation: NativeUiToolName,
@@ -234,6 +226,29 @@ export const observeNativeUi = async (
   }
 };
 
+const nativeUiHelperDiagnostics = (
+  backend: NativeUiBackend,
+  cause: unknown,
+) => {
+  if (cause instanceof PackagedDarwinHelperError)
+    return {
+      helper_path: cause.path,
+      reason: errorMessage(cause.cause),
+      remediation: cause.remediation,
+    };
+  return {
+    helper_path:
+      backend === "windows"
+        ? "native/windows/build/rea-windows-x64.node"
+        : helper,
+    reason: errorMessage(cause),
+    remediation:
+      backend === "windows"
+        ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
+        : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
+  };
+};
+
 const observeWithHelper = async (
   target: BinaryTarget,
   operation: NativeUiToolName,
@@ -298,13 +313,23 @@ const observeWithHelper = async (
     launchTime ??= candidate.window.launch_time;
     return candidate;
   };
+  const captureOutputBudgetError = (): AnalysisCapabilityUnavailableError =>
+    new AnalysisCapabilityUnavailableError(
+      NATIVE_UI_PROVIDER_IDENTITY.id,
+      operation,
+      `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
+      {
+        userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
+        remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
+      },
+    );
   const take = async (
     action?: unknown,
   ): Promise<Result<Snapshot, TakeFailure>> => {
     const interrupted = interruption.error(operation);
     if (interrupted !== undefined) return err({ error: interrupted });
     try {
-      const response = responseSchema.parse(
+      const response = parseNativeUiHelperReply(
         await invoke(
           {
             pid: input.pid,
@@ -327,19 +352,7 @@ const observeWithHelper = async (
         if (response.code === "timeout")
           return err(withPartial(interruption.deadlineFailure(operation)));
         if (response.code === "output-budget-exceeded")
-          return err(
-            withPartial(
-              new AnalysisCapabilityUnavailableError(
-                NATIVE_UI_PROVIDER_IDENTITY.id,
-                operation,
-                `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
-                {
-                  userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
-                  remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
-                },
-              ),
-            ),
-          );
+          return err(withPartial(captureOutputBudgetError()));
         const field = initialSelectionFields.get(response.code);
         if (launchTime === undefined && field !== undefined)
           return err(
@@ -388,15 +401,7 @@ const observeWithHelper = async (
         Buffer.byteLength(JSON.stringify(response.result));
       if (outputBytes > NATIVE_UI_OUTPUT_BUDGET_BYTES)
         return err({
-          error: new AnalysisCapabilityUnavailableError(
-            NATIVE_UI_PROVIDER_IDENTITY.id,
-            operation,
-            `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
-            {
-              userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
-              remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
-            },
-          ),
+          error: captureOutputBudgetError(),
         });
       return ok(response.result);
     } catch (cause: unknown) {
@@ -407,31 +412,23 @@ const observeWithHelper = async (
         cause.code === "ETIMEDOUT"
       )
         return err({ error: interruption.deadlineFailure(operation) });
+      if (cause instanceof ExecFileOutputCancelledError)
+        return err({
+          error:
+            (isAborted(signal) && cause.cause === signal.reason
+              ? interruption.error(operation)
+              : undefined) ??
+            cancelledBy(operation, carriedReason(cause.cause)),
+        });
       return err({
-        error:
-          cause instanceof ExecFileOutputCancelledError
-            ? ((signal.aborted && cause.cause === signal.reason
-                ? interruption.error(operation)
-                : undefined) ??
-              cancelledBy(operation, carriedReason(cause.cause)))
-            : new ProviderAdapterError(
-                NATIVE_UI_PROVIDER_IDENTITY.id,
-                operation,
-                {
-                  cause,
-                  diagnostics: {
-                    helper_path:
-                      backend === "windows"
-                        ? "native/windows/build/rea-windows-x64.node"
-                        : helper,
-                    reason: errorMessage(cause),
-                    remediation:
-                      backend === "windows"
-                        ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
-                        : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
-                  },
-                },
-              ),
+        error: new ProviderAdapterError(
+          NATIVE_UI_PROVIDER_IDENTITY.id,
+          operation,
+          {
+            cause,
+            diagnostics: nativeUiHelperDiagnostics(backend, cause),
+          },
+        ),
       });
     }
   };
@@ -493,7 +490,6 @@ const observeWithHelper = async (
     : err(terminalFailure.retainPartialObservation(report));
 };
 
-/** A validated report survives cancellation observed at its finalization boundary. */
 export const finishNativeUiObservation = (
   result: Result<z.infer<typeof nativeUiResultSchema>, AnalysisError>,
   operation: string,

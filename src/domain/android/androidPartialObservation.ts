@@ -14,7 +14,6 @@ const operationSchema = z.enum([
   "trace_android_references",
 ]);
 
-/** JSON-safe Android provider facts collected before an analysis failure. */
 export const androidPartialObservationSchema = z
   .strictObject({
     provider_id: z.literal("jadx"),
@@ -56,7 +55,6 @@ export const androidPartialObservationSchema = z
       });
   });
 
-/** JSON-safe Android provider facts retained when analysis fails. */
 export type AndroidPartialObservation = z.infer<
   typeof androidPartialObservationSchema
 >;

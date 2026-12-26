@@ -8,13 +8,13 @@ import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
   ["binary_overview", 5],
   ["batch_decompile", 4],
-  ["trace_feature", 9],
+  ["trace_feature", 11],
   ["get_call_graph", 3],
   ["trace_native_values", 3],
   ["trace_call_path", 2],
+  ["inspect_native_dispatch_metadata", 5],
 ]);
 
-/** Commit a workflow result to its upstream profile and applicable semantic revision. */
 export const workflowAnalysisProfile = (
   upstream: AnalysisProfileCommitment,
   operation?: AnalysisOperation,
@@ -24,7 +24,6 @@ export const workflowAnalysisProfile = (
     workflowAnalysisProfileParameters(upstream, operation),
   );
 
-/** The owned profile shape, with null allowed when estimating its envelope. */
 export const workflowAnalysisProfileParameters = (
   upstream: AnalysisProfileCommitment | null,
   operation?: AnalysisOperation,

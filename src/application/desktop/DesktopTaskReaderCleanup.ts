@@ -52,7 +52,6 @@ const readerDiagnostics = ({ views, absent }: ReaderFacts) => ({
   ...(absent.length === 0 ? {} : { completed_reader_absent: [...absent] }),
 });
 
-/** Preserve completed readers when a later reader fails or is cancelled. */
 export const readerFailure = (
   cause: unknown,
   facts: ReaderFacts,
@@ -62,7 +61,6 @@ export const readerFailure = (
     new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, { cause })
   ).retainDiagnostics(readerDiagnostics(facts));
 
-/** Own an unconfirmed reader process and its working folder across requests. */
 class ReaderCleanup implements RetainedWorkerCleanup {
   #retry: Promise<void> | undefined;
   readonly #released = new AnalysisCleanupRelease();
@@ -99,7 +97,6 @@ class ReaderCleanup implements RetainedWorkerCleanup {
   }
 }
 
-/** Retain the physical owner before projecting an interrupted reader result. */
 export const retainReaderCleanup = (
   folder: string,
   cause: unknown,

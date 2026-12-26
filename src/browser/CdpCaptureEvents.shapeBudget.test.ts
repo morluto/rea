@@ -109,7 +109,6 @@ const log = (events: CdpCaptureEvents, timestamp: number, text: string) =>
 it("drops console events that do not fit and retains a later smaller entry", () => {
   const events = createEvents();
   const oneMiB = "é".repeat(512 * 1024);
-  // Seven entries fit. The eighth and ninth exceed 8 MiB with their metadata.
   for (let timestamp = 1; timestamp <= 9; timestamp++)
     log(events, timestamp, oneMiB);
   log(events, 10, "still fits");
@@ -229,7 +228,6 @@ it("retains the peer body facts when a selected request or response shape exceed
 it("reuses the prior allowance when replacing a retained response shape", () => {
   const events = createEvents();
   request(events, "repeat", '{"request":true}');
-  // A second deep shape fits only when the previous shape is credited.
   const body = deep(600);
   const candidate = response(events, "repeat", body);
   const retained = events.retainedEventBytes;
@@ -290,7 +288,6 @@ it("refunds request and response shapes when records are replaced, removed, or r
 
 it("shares the remaining allowance across console entries, body shapes and websocket shapes", () => {
   const events = createEvents();
-  // The request and frame fit together, but all three retained shapes do not.
   log(events, 1, "x".repeat(1024 * 1024));
   request(events, "body", deep(600));
   expect(events.console).toHaveLength(1);

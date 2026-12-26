@@ -111,6 +111,47 @@ it("updates caller spellings independently while preserving the semantic record"
 });
 
 describe("evidence ledger recording", () => {
+  it("keeps operation snapshots ordered and current after ledger changes", () => {
+    const ledger = new EvidenceLedger();
+    const first = healthEvidence();
+    const second = createEvidence(TARGET, PROVIDER, {
+      operation: "health",
+      parameters: { sequence: 1 },
+      result: true,
+    });
+    const other = createEvidence(TARGET, PROVIDER, {
+      operation: "other",
+      parameters: {},
+      result: true,
+    });
+    expect(ledger.record(first).ok).toBe(true);
+    expect(ledger.record(other).ok).toBe(true);
+    const initial = ledger.evidenceInspectionRecords("health");
+    expect(initial.records).toEqual([first]);
+    expect(ledger.evidenceInspectionRecords("absent").records).toEqual([]);
+
+    expect(ledger.record(second).ok).toBe(true);
+    const ordered = ledger
+      .evidenceInspectionRecords()
+      .records.filter(({ operation }) => operation === "health");
+    expect(ordered).toHaveLength(2);
+    expect(ledger.evidenceInspectionRecords("health").records).toEqual(ordered);
+    expect(initial.records).toEqual([first]);
+
+    const relocated = healthEvidence({
+      ...TARGET,
+      path: "/relocated/fixture-renamed",
+    });
+    expect(ledger.import(createEvidenceBundle([relocated]))).toEqual(
+      metadataReplacementImport(first, relocated),
+    );
+    expect(ledger.evidenceInspectionRecords("health").records).toContainEqual(
+      relocated,
+    );
+    ledger.clear();
+    expect(ledger.evidenceInspectionRecords("health").records).toEqual([]);
+  });
+
   it("deduplicates and atomically imports bundles", () => {
     const evidence = healthEvidence();
     const ledger = new EvidenceLedger();
@@ -151,6 +192,53 @@ describe("evidence ledger recording", () => {
     ]);
     expect(ledger.import(conflictingBundle).ok).toBe(false);
     expect(ledger.get(evidence.evidence_id)).toEqual(relocatedBundleRecord);
+  });
+
+  it("does not cache an in-flight export across a same-ID metadata replacement", async () => {
+    const first = healthEvidence();
+    const records = [
+      first,
+      ...Array.from({ length: 300 }, (_, index) =>
+        createEvidence(TARGET, PROVIDER, {
+          operation: "fixture_observation",
+          parameters: {},
+          result: { index },
+        }),
+      ),
+    ];
+    const ledger = new EvidenceLedger();
+    for (const record of records) expect(ledger.record(record).ok).toBe(true);
+    const pending = ledger.snapshotBundle(
+      "export_evidence_bundle",
+      new AbortController().signal,
+    );
+    const relocated = healthEvidence({ ...TARGET, path: "/relocated/fixture" });
+    expect(relocated.evidence_id).toBe(first.evidence_id);
+    expect(ledger.import(createEvidenceBundle([relocated]))).toEqual(
+      metadataReplacementImport(first, relocated),
+    );
+
+    const captured = await pending;
+    expect(captured).toEqual({
+      ok: true,
+      value: createEvidenceBundle(records),
+    });
+    const refreshed = await ledger.snapshotBundle(
+      "export_evidence_bundle",
+      new AbortController().signal,
+    );
+    expect(refreshed.ok).toBe(true);
+    if (refreshed.ok) {
+      expect(refreshed.value.records).toContainEqual(relocated);
+      expect(refreshed.value.records).not.toContainEqual(first);
+      expect(ledger.immutableBundle()).toBe(refreshed.value);
+    }
+    await expect(
+      ledger.snapshotBundle("export_evidence_bundle", AbortSignal.abort()),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
   });
 
   it("ignores JSON object key order during imported identity checks", () => {
@@ -363,7 +451,6 @@ it("reports actual duplicate metadata and preserves retained caller choices", ()
     ok: true,
     value: { disposition: "duplicate", replacements: [] },
   });
-  // Generic duplicate recording does not infer or erase historical provenance.
   expect(ledger.recordWithMetadata(original)).toEqual({
     ok: true,
     value: { disposition: "duplicate", replacements: [] },

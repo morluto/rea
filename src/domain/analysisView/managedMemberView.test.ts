@@ -470,3 +470,47 @@ it("continues byte-limited managed user-string pages", () => {
   expect(second.coverage.next_offset).toBeNull();
   expect([...first.page.rows, ...second.page.rows]).toEqual(literals);
 });
+
+it("returns an oversized retained user string on its own and then continues", () => {
+  const report = methodFacts();
+  const literals = [
+    {
+      token: "0x70000001",
+      offset: 1,
+      value: "é".repeat(ANALYSIS_VIEW_PAGE_BYTES / 2),
+    },
+    {
+      token: "0x70000002",
+      offset: ANALYSIS_VIEW_PAGE_BYTES + 10,
+      value: "next",
+    },
+  ];
+  const source = parent({
+    ...report,
+    user_strings: { state: "complete", issues: [], literals },
+  });
+  const read = (offset: number) =>
+    projectManagedMemberView(
+      source,
+      managedMembersViewRequestSchema.parse({
+        kind: "managed-members",
+        collection: "user_strings",
+        offset,
+        limit: 2,
+      }),
+    );
+  expect(read(0)).toMatchObject({
+    ok: true,
+    value: {
+      page: { rows: [literals[0]] },
+      coverage: { total: 2, next_offset: 1 },
+    },
+  });
+  expect(read(1)).toMatchObject({
+    ok: true,
+    value: {
+      page: { rows: [literals[1]] },
+      coverage: { total: 2, next_offset: null },
+    },
+  });
+});

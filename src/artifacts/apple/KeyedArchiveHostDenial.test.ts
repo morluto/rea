@@ -15,10 +15,6 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 const run = promisify(execFile);
 const isRoot = process.getuid?.() === 0;
 
-/**
- * Make the selected entry unreadable for this process using the host's own
- * mechanism, so the refusal is a real filesystem error and not a simulated one.
- */
 const denyRead = async (path: string): Promise<() => Promise<void>> => {
   if (process.platform !== "win32") {
     await chmod(path, 0);
@@ -40,7 +36,6 @@ it.skipIf(isRoot)(
 
     const restore = await denyRead(selected);
     try {
-      // Establish that the host, not this fixture, refuses the read.
       const refusal = await readFile(selected).catch((cause: unknown) => cause);
       expect(refusal).toMatchObject({
         code: process.platform === "win32" ? "EPERM" : "EACCES",
@@ -71,8 +66,6 @@ it.skipIf(isRoot)(
         remediation: { action: expect.stringContaining("read access") },
       });
 
-      // The provider translate step must keep the typed error, not replace it
-      // with a generic artifact io failure.
       const executed = await new ArtifactProvider(process.env, "darwin")
         .createClient({
           path: selected,

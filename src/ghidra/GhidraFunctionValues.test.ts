@@ -9,6 +9,7 @@ import {
   compactCallTargets,
 } from "../domain/native/nativeInstruction.fixture.js";
 import {
+  parseGhidraFunctionInput,
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
@@ -31,8 +32,6 @@ const observationOperations: ReadonlySet<GhidraFunctionOperation> = new Set([
   "read_function_instructions",
 ]);
 
-// Existing assertions focus on the value schema; this helper builds the current
-// bridge envelope and returns its normalized value for those assertions.
 const parseFunctionValueFixture = (
   operation: GhidraFunctionOperation,
   value: JsonValue,
@@ -649,6 +648,102 @@ describe("Ghidra compact reference provenance", () => {
   );
 });
 
+describe("Ghidra native instruction flow classification evidence", () => {
+  it("preserves observed instruction flow classification evidence and handles emptiness and omission", () => {
+    const base = compactInstruction();
+    const evidenceListing = [
+      { source: "ghidra-listing-flow-type", value: "UNCONDITIONAL_CALL" },
+    ];
+    const evidencePcode = [
+      { source: "ghidra-listing-flow-type", value: "TERMINAL" },
+      { source: "ghidra-instruction-pcode", value: "RETURN" },
+    ];
+    for (const evidence of [undefined, [], evidenceListing, evidencePcode]) {
+      const wire = {
+        ...base,
+        flow: {
+          ...base.flow,
+          ...(evidence === undefined
+            ? {}
+            : { classification_evidence: evidence }),
+        },
+      };
+      const parsed = parseFunctionValueFixture(
+        "inspect_native_instruction",
+        wire,
+      );
+      if (!parsed.ok) throw parsed.error;
+      if (
+        typeof parsed.value !== "object" ||
+        parsed.value === null ||
+        !("flow" in parsed.value) ||
+        typeof parsed.value.flow !== "object" ||
+        parsed.value.flow === null
+      )
+        throw new TypeError("expected parsed value with flow object");
+      if (evidence === undefined) {
+        expect(parsed.value.flow).not.toHaveProperty("classification_evidence");
+      } else {
+        expect(parsed.value.flow).toMatchObject({
+          classification_evidence: evidence,
+        });
+      }
+    }
+  });
+
+  it.each([
+    {
+      label: "empty source string",
+      entry: { source: "", value: "RETURN" },
+    },
+    {
+      label: "empty value string",
+      entry: { source: "ghidra", value: "" },
+    },
+    {
+      label: "numeric value instead of string",
+      entry: { source: "ghidra", value: 123 },
+    },
+    {
+      label: "unexpected extra properties",
+      entry: { source: "ghidra", value: "RETURN", unexpected: true },
+    },
+  ])(
+    "rejects malformed classification_evidence entry ($label)",
+    ({ entry }) => {
+      const wire = {
+        ...compactInstruction(),
+        flow: {
+          ...compactInstruction().flow,
+          classification_evidence: [entry],
+        },
+      };
+      expect(
+        parseFunctionValueFixture("inspect_native_instruction", wire),
+      ).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisOutputError" },
+      });
+    },
+  );
+
+  it("rejects non-array classification_evidence", () => {
+    const wire = {
+      ...compactInstruction(),
+      flow: {
+        ...compactInstruction().flow,
+        classification_evidence: "invalid",
+      },
+    };
+    expect(
+      parseFunctionValueFixture("inspect_native_instruction", wire),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisOutputError" },
+    });
+  });
+});
+
 describe("Ghidra jump-table mapping contract", () => {
   it("preserves evidenced defaults separately from cases and unresolved targets", () => {
     const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
@@ -754,6 +849,63 @@ describe("Ghidra jump-table mapping contract", () => {
         }),
       ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
     }
+  });
+});
+
+describe("Ghidra parameter-list facts", () => {
+  const boundary = () => {
+    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+    if (dossier.native_api?.available !== true)
+      throw new TypeError("Ghidra native API fixture is unavailable");
+    return { dossier, boundary: dossier.native_api };
+  };
+
+  it.each([
+    { basis: "signature", variadic: false },
+    { basis: "signature", variadic: true },
+    { basis: "recovered", variadic: false },
+  ])(
+    "admits the bridge's $basis parameter list (variadic $variadic)",
+    (list) => {
+      const { dossier, boundary: api } = boundary();
+      const parsed = parseFunctionValueFixture("analyze_function", {
+        ...dossier,
+        native_api: { ...api, parameter_list: list },
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(
+        functionDossierSchema.parse(parsed.value).native_api,
+      ).toMatchObject({ parameter_list: list });
+    },
+  );
+
+  it.each([
+    { basis: "declared", variadic: false },
+    { basis: "signature" },
+    { basis: "signature", variadic: "false" },
+    { basis: "signature", variadic: false, complete: true },
+  ])("rejects malformed bridge parameter-list facts %j", (list) => {
+    const { dossier, boundary: api } = boundary();
+    expect(
+      parseFunctionValueFixture(
+        "analyze_function",
+        jsonValueSchema.parse({
+          ...dossier,
+          native_api: { ...api, parameter_list: list },
+        }),
+      ),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  });
+
+  it("requires the facts from the bridge while older retained dossiers stay readable", () => {
+    const { dossier, boundary: api } = boundary();
+    const { parameter_list: omitted, ...older } = api;
+    expect(omitted).toEqual({ basis: "recovered", variadic: false });
+    const retained = { ...dossier, native_api: older };
+    expect(
+      parseFunctionValueFixture("analyze_function", retained),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+    expect(functionDossierSchema.parse(retained).native_api).toEqual(older);
   });
 });
 
@@ -961,7 +1113,6 @@ const malformedOutputs = (): Array<
   ];
 };
 
-// Inclusive ranges are a wire-boundary fixture, not a claim of real-provider acceptance.
 describe("complete Ghidra function body range evidence", () => {
   const body = () => ({
     available: true,
@@ -1161,6 +1312,44 @@ describe("Ghidra native instruction decoder context for ARM TMode and MIPS ISA_M
     expect(
       parseFunctionValueFixture("inspect_native_instruction", emptySource).ok,
     ).toBe(false);
+
+    for (const invalidEntry of [
+      { register: "ISA_MODE", value: "", source: "ghidra" },
+      { register: "ISA_MODE", value: 1, source: "ghidra" },
+      { register: "ISA_MODE", value: "1", source: "ghidra", extra: true },
+    ]) {
+      expect(
+        parseFunctionValueFixture("inspect_native_instruction", {
+          ...compactInstruction(),
+          decoder_context: [invalidEntry],
+        }),
+      ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+    }
+
+    expect(
+      parseFunctionValueFixture("inspect_native_instruction", {
+        ...compactInstruction(),
+        decoder_context: "invalid",
+      }),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  });
+
+  it("handles omitted and empty decoder_context arrays", () => {
+    const omitted = parseFunctionValueFixture(
+      "inspect_native_instruction",
+      compactInstruction(),
+    );
+    expect(omitted.ok).toBe(true);
+    if (omitted.ok) expect(omitted.value).not.toHaveProperty("decoder_context");
+
+    const empty = parseFunctionValueFixture("inspect_native_instruction", {
+      ...compactInstruction(),
+      decoder_context: [],
+    });
+    expect(empty).toMatchObject({
+      ok: true,
+      value: { decoder_context: [] },
+    });
   });
 });
 
@@ -1387,13 +1576,69 @@ it("accepts an address outside every function as an incoming-reference target, w
   expect(
     parseFunctionValueFixture("procedure_references", observation(target)),
   ).toMatchObject({ ok: true, value: { procedure: target } });
-  // A function identity keeps its classification and body; mixing fails.
   expect(
     parseFunctionValueFixture(
       "procedure_references",
       observation({ ...ghidraFunctionIdentity(), classification: null }),
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+});
+
+describe("Ghidra references into a byte range", () => {
+  const observation = {
+    procedure: {
+      address: "0x2000",
+      name: "table",
+      symbol: null,
+      classification: null,
+      body: { available: false, reason: "a byte range was selected" },
+    },
+    direction: "incoming",
+    references: [{ ...ghidraReferenceEdge(), target_address: "0x200f" }],
+    reference_kinds_available: true,
+    unresolved_calls: [],
+    range: { start: "0x2000", end: "0x200f" },
+  };
+
+  it.each([
+    { name: "a target on the last byte", change: {}, accepted: true },
+    {
+      name: "a target after the range",
+      change: { range: { start: "0x2000", end: "0x200e" } },
+      accepted: false,
+    },
+    {
+      name: "a target in another address space",
+      change: { range: { start: "ram:0x2000", end: "ram:0x200f" } },
+      accepted: false,
+    },
+    {
+      name: "outgoing references",
+      change: { direction: "outgoing" },
+      accepted: false,
+    },
+  ])("checks $name", ({ change, accepted }) => {
+    expect(
+      parseFunctionValueFixture("procedure_references", {
+        ...observation,
+        ...change,
+      }).ok,
+    ).toBe(accepted);
+  });
+
+  it.each([
+    { input: { direction: "incoming", size: 64 }, accepted: true },
+    { input: { direction: "outgoing", size: 64 }, accepted: false },
+    { input: { size: 64 }, accepted: false },
+    { input: { direction: "incoming", size: 0 }, accepted: false },
+  ])("admits $input: $accepted", ({ input, accepted }) => {
+    expect(
+      parseGhidraFunctionInput("procedure_references", {
+        procedure: "0x2000",
+        ...input,
+      }).ok,
+    ).toBe(accepted);
+  });
 });
 
 describe("Ghidra instruction reference MMIO attribution", () => {
@@ -1465,7 +1710,6 @@ describe("Ghidra instruction reference MMIO attribution", () => {
         { ...peripheral, target_address: target, mmio: forged },
       ],
     });
-    // Unattributed cases: the raw field must be gone, not echoed.
     for (const [arch, target] of [
       ["x86:LE:32:default", "0x40021000"],
       ["ARM:LE:32:Cortex", "register:0x40021000"],
@@ -1474,7 +1718,6 @@ describe("Ghidra instruction reference MMIO attribution", () => {
       expect(parsed.references[0]).not.toHaveProperty("mmio");
       expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
     }
-    // Attributed case: the derived value wins over the raw one.
     const parsed = parse(
       withRaw("ARM:LE:32:Cortex", "0x40021000") as JsonValue,
     );

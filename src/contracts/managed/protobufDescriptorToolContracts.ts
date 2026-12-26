@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static protobuf descriptor recovery is independent of .NET and the protobuf runtime. */
 export const PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS = [
   {
     name: "recover_protobuf_descriptors",

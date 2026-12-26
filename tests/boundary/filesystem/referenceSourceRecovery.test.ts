@@ -173,6 +173,5 @@ it("preserves recovered diagnostics and file evidence through filesystem import"
       parse_state: "parsed",
     },
   ]);
-  // The reader's pathname-race advisory already makes inventory partial.
   expect(graph.inventory_state).toBe("partial");
 });

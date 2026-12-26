@@ -7,6 +7,7 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { err, ok, type Result } from "../domain/result.js";
 import {
   runUpdate,
+  type InstallFailure,
   type ReleaseLookupFailure,
   type UpdateHost,
   type UpdateInstallation,
@@ -36,7 +37,7 @@ class FakeUpdateHost implements UpdateHost {
     prefix: "/fixture",
     packageRoot: "/fixture/lib/node_modules/rea-agents",
   };
-  installResult: Result<void, string> = ok(undefined);
+  installResult: Result<void, InstallFailure> = ok(undefined);
   verified: Result<string, string> = ok("3.3.0");
   maintenance: IntegrationMaintenance = {
     status: "current",
@@ -59,7 +60,7 @@ class FakeUpdateHost implements UpdateHost {
     _installation: UpdateInstallation,
     version: string,
     output: UpdateOutput,
-  ): Promise<Result<void, string>> => {
+  ): Promise<Result<void, InstallFailure>> => {
     this.installedVersions.push(version);
     this.output = output;
     return Promise.resolve(this.installResult);
@@ -182,6 +183,7 @@ describe("REA update outcomes", () => {
         "npm",
         "install",
         "--global",
+        "--workspaces=false",
         "--ignore-scripts",
         "--prefix",
         "/fixture",
@@ -420,7 +422,24 @@ describe("update failures and version boundaries", () => {
       installedVersion: "3.3.0",
     });
   });
+});
 
+describe("update installation failures", () => {
+  it("preserves the runtime lookup failure and stops before verification", async () => {
+    const host = new FakeUpdateHost();
+    host.installResult = err({ kind: "node-path", detail: "ENOENT" });
+    const r = await runUpdate("3.2.1", host);
+    expect(r).toMatchObject({
+      status: "failed",
+      reason: "install",
+      remediation: expect.stringContaining("ENOENT"),
+    });
+    expect(r).toHaveProperty(
+      "remediation",
+      expect.stringContaining("node --version"),
+    );
+    expect(host.verifiedInstallation).toBeUndefined();
+  });
   it("refuses to create a global installation for an unrelated invocation", async () => {
     const host = new FakeUpdateHost();
     host.installationResult = undefined;
@@ -439,12 +458,27 @@ describe("update failures and version boundaries", () => {
         "If you set up REA with npx, run npx rea-agents@latest setup",
       ),
     );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update.',
+      ),
+    );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        "Use the prefix you installed REA into if it differs from $HOME/.local.",
+      ),
+    );
     expect(host.installedVersions).toEqual([]);
   });
 
   it("reports actual npm failures and skips verification", async () => {
     const host = new FakeUpdateHost();
-    host.installResult = err("EACCES /fixture/lib/node_modules/rea-agents");
+    host.installResult = err({
+      kind: "command",
+      detail: "EACCES /fixture/lib/node_modules/rea-agents",
+    });
     const result = await runUpdate("3.2.1", host);
     expect(result).toMatchObject({ status: "failed", reason: "install" });
     expect(result).toHaveProperty(
@@ -456,29 +490,52 @@ describe("update failures and version boundaries", () => {
 });
 
 describe("npm installation ownership", () => {
-  const host = (root: string, prefix = "/usr/local"): NpmInstallationHost => ({
-    canonicalPath: (path) => Promise.resolve(path),
+  const host = (
+    root: string,
+    prefix = resolve("/usr/local"),
+  ): NpmInstallationHost => ({
+    canonicalPath: (path) => Promise.resolve(resolve(path)),
     globalRoot: () => Promise.resolve(root),
     globalPrefix: () => Promise.resolve(prefix),
   });
 
   it("identifies the global prefix and package root", async () => {
-    const packageRoot = "/usr/local/lib/node_modules/rea-agents";
+    const npmRoot = resolve("/usr/local/lib/node_modules");
+    const packageRoot = join(npmRoot, "rea-agents");
     await expect(
-      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
-    ).resolves.toEqual({ manager: "npm", prefix: "/usr/local", packageRoot });
-  });
-
-  it("retains the curl installer's custom Unix prefix", async () => {
-    const packageRoot = "/home/user/.local/lib/node_modules/rea-agents";
-    await expect(
-      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
+      detectNpmInstallation(packageRoot, host(npmRoot)),
     ).resolves.toEqual({
       manager: "npm",
-      prefix: "/home/user/.local",
+      prefix: resolve("/usr/local"),
       packageRoot,
     });
   });
+
+  it("honors a custom prefix only when npm reports the same package root", async () => {
+    const prefix = resolve("/home/user/.local");
+    const npmRoot = join(prefix, "lib", "node_modules");
+    const packageRoot = join(npmRoot, "rea-agents");
+    await expect(
+      detectNpmInstallation(packageRoot, host(npmRoot, prefix)),
+    ).resolves.toEqual({ manager: "npm", prefix, packageRoot });
+    await expect(
+      detectNpmInstallation(packageRoot, host("/usr/local/lib/node_modules")),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(["globalRoot", "globalPrefix"] as const)(
+    "leaves ownership unknown when npm cannot report %s",
+    async (probe) => {
+      const prefix = resolve("/home/user/.local");
+      const npmRoot = join(prefix, "lib", "node_modules");
+      await expect(
+        detectNpmInstallation(join(npmRoot, "rea-agents"), {
+          ...host(npmRoot, prefix),
+          [probe]: () => Promise.reject(new Error("fixture npm probe failed")),
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
 
   it.each([
     "/work/rea",
@@ -507,7 +564,6 @@ describe("npm installation ownership", () => {
 describe("Bun installation ownership", () => {
   const globalDirectory = "/home/user/.bun/install/global";
   const packageRoot = `${globalDirectory}/node_modules/rea-agents`;
-  // Fixture paths are POSIX; join() may produce Windows separators on Windows hosts.
   const host = (
     manifests: readonly string[] = [`${globalDirectory}/package.json`],
   ): BunInstallationHost => ({
@@ -541,7 +597,6 @@ describe("Bun installation ownership", () => {
       );
       await mkdir(selectedPackage, { recursive: true });
       await writeFile(`${selected}/package.json`, "{}");
-      // The lexical alternative is also a valid project; it must not win.
       await mkdir(join(directory, "global", "node_modules", "rea-agents"), {
         recursive: true,
       });

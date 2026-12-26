@@ -3,7 +3,7 @@ import {
   canonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
@@ -38,8 +38,6 @@ it("executes the contract export presence example with matching analyzed Evidenc
     },
   });
   onTestFinished(close);
-  // The canonical contract's examples are distinct. The served schema does
-  // not carry them yet (#15311).
   const examples = z
     .array(z.unknown())
     .parse(canonicalInputSchema("compare_javascript_export_shapes").examples);
@@ -272,7 +270,6 @@ describe("application workflow MCP parity", () => {
       });
     } finally {
       await harness.close();
-      await rm(root, { recursive: true, force: true });
     }
   });
 });

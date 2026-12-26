@@ -1,5 +1,8 @@
 import { expect, vi } from "vitest";
-import type { ProcessOwnershipHost } from "./ProcessOwnership.js";
+import type {
+  ProcessOwnershipHost,
+  ProcessTableEntry,
+} from "./ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 export const verifiedLineage = (
@@ -54,4 +57,45 @@ export const host = (
     },
     signalGroup,
   };
+};
+
+export const processRow = (
+  pid: number,
+  parentPid = 1,
+  processGroupId = pid,
+  command = `pid-${String(pid)}`,
+): ProcessTableEntry => ({
+  pid,
+  parentPid,
+  processGroupId,
+  state: "S",
+  command,
+});
+
+export const tableHost = (
+  tables: readonly (readonly ProcessTableEntry[])[],
+  tokenAt: (pid: number, read: number) => string | undefined | Error = () =>
+    "run-token",
+) => {
+  let snapshot = 0;
+  const reads = new Map<number, number>();
+  const signalGroup = vi.fn<ProcessOwnershipHost["signalGroup"]>();
+  const adapter: ProcessOwnershipHost = {
+    listProcesses: () => {
+      const table = tables[Math.min(snapshot, tables.length - 1)];
+      snapshot += 1;
+      return Promise.resolve(table ?? []);
+    },
+    environment: (pid) => {
+      const read = (reads.get(pid) ?? 0) + 1;
+      reads.set(pid, read);
+      const token = tokenAt(pid, read);
+      if (token instanceof Error) return Promise.reject(token);
+      return Promise.resolve(
+        token === undefined ? {} : { REA_PROCESS_RUN_ID: token },
+      );
+    },
+    signalGroup,
+  };
+  return { adapter, reads, signalGroup };
 };

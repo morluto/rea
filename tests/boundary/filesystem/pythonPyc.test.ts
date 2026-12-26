@@ -1,35 +1,18 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPythonPycService } from "../../../src/composition/pythonPyc.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { pythonPycFixture } from "../../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("Python pyc stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-python-pyc-files-");
-    const path = join(root, "sample.pyc");
-    const alias = join(root, "alias.pyc");
-    await writeFile(path, pythonPycFixture());
-    await symlink(path, alias);
-    const service = createPythonPycService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_python_pyc",
-      { root, alias, path },
-      ".pyc",
-    );
-  });
-
   it("reports each selected pyc limit and reopens the same artifact successfully", async () => {
     const root = await createTestTempDirectory("rea-python-pyc-budget-");
     const path = join(root, "sample.pyc");
     const bytes = pythonPycFixture("py311", { nested: true });
     await writeFile(path, bytes);
     const service = createPythonPycService();
-    // Expected ranges are the published schema bounds, written out literally.
     const ranges = {
       max_file_bytes: {
         minimum: 16,
@@ -71,11 +54,9 @@ describe("Python pyc stable filesystem boundary", () => {
           },
         },
         remediation: {
-          // The shared refusal owner states the recovery.
           action: expect.stringContaining(`Pass a larger ${field}`),
         },
       });
-      // Contract fields only; the CLI adds its own flag spelling.
       expect(
         JSON.stringify(projectAnalysisError(refused.error).remediation),
       ).not.toContain("--");

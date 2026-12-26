@@ -7,6 +7,7 @@ import {
 } from "./virtualFileMapping.js";
 import {
   PE_CODEVIEW_PREFIX_BYTES,
+  type ArmElfMetadata,
   type BinaryArchitecture,
   type ElfFamilyMetadata,
   type HeaderArchitecture,
@@ -64,13 +65,18 @@ import {
   type MachoHeaderDeclarations,
 } from "./apple/machoLoadCommands.js";
 
-/** Format and architecture facts recovered from an executable header. */
 export type ExecutableMetadata =
   | {
       readonly format: "elf";
       readonly architecture: "mips";
       readonly availableArchitectures: readonly "mips"[];
       readonly mips: MipsElfMetadata;
+    }
+  | {
+      readonly format: "elf";
+      readonly architecture: "arm";
+      readonly availableArchitectures: readonly "arm"[];
+      readonly arm: ArmElfMetadata;
     }
   | {
       readonly format: "elf";
@@ -102,7 +108,13 @@ export type ExecutableMetadata =
       readonly universalSlice?: never;
     }
   | {
-      readonly format: "mach-o" | "elf" | "dos-mz" | "dos-com";
+      readonly format: "mach-o";
+      readonly architecture: HeaderArchitecture;
+      readonly availableArchitectures: readonly HeaderArchitecture[];
+      readonly universalSlice?: never;
+    }
+  | {
+      readonly format: "dos-mz" | "dos-com";
       readonly architecture: HeaderArchitecture;
       readonly availableArchitectures: readonly HeaderArchitecture[];
       readonly universalSlice?: never;
@@ -116,8 +128,15 @@ export type ExecutableMetadata =
       readonly universalContainerKind: "fat32" | "fat64";
     }
   | {
+      readonly format: "elf";
+      readonly architecture: Exclude<HeaderArchitecture, "arm">;
+      readonly availableArchitectures: readonly Exclude<
+        HeaderArchitecture,
+        "arm"
+      >[];
+    }
+  | {
       readonly format: "pe";
-      /** Original unsigned COFF machine, before CPU-family normalization. */
       readonly peMachine: number;
       readonly architecture: HeaderArchitecture;
       readonly availableArchitectures: readonly HeaderArchitecture[];
@@ -129,15 +148,9 @@ export type ExecutableMetadata =
       readonly codeView?: PeCodeViewRecord;
     };
 
-/** Fixed bytes through the end of the PE signature and COFF header. */
 export const PE_RECORD_HEADER_BYTES = 24;
-/** Bound the optional-header read used by structural PE admission. */
 export const MAX_PE_OPTIONAL_HEADER_BYTES = 4096;
 
-/**
- * Whether leading bytes begin an executable header family that
- * `parseExecutableHeader` interprets, whether or not that header is valid.
- */
 export const claimsExecutableHeader = (
   bytes: Buffer,
   fileSize = bytes.length,
@@ -148,11 +161,6 @@ export const claimsExecutableHeader = (
   hasDosMzMagic(bytes) ||
   readFatContainerHeader(bytes, fileSize).state !== "not-fat";
 
-/**
- * Parse supported executable headers without I/O. The caller supplies the host
- * architecture that FAT Mach-O slice selection prefers; a container without a
- * host slice selects its first declared supported slice.
- */
 export const parseExecutableHeader = (
   bytes: Buffer,
   hostArchitecture: NodeJS.Architecture,
@@ -176,15 +184,6 @@ export const parseExecutableHeader = (
   return err("unsupported binary format");
 };
 
-/**
- * The native executable format whose header structure decodes, whatever its
- * CPU: an ELF fixed header, or a thin Mach-O header whose load-command framing
- * walks within the retained bytes. `null` when the bytes claim neither; an
- * error when they claim one whose header target admission would also refuse.
- * Inventory classification uses this so a magic-only stub is not reported as
- * an executable the resolver then rejects. `architecture` is the CPU family
- * the header names, or null when REA does not decode that machine.
- */
 export const readNativeHeaderFormat = (
   bytes: Buffer,
   fileSize = bytes.length,
@@ -215,11 +214,6 @@ export const readNativeHeaderFormat = (
     : framing;
 };
 
-/**
- * Walk the load-command framing that `bytes` holds. Header-only callers may
- * retain a prefix; file-backed admission walks every remaining command header
- * through its bounded reader.
- */
 const walkMachoCommandFraming = (
   bytes: Buffer,
   table: MachoHeaderDeclarations,
@@ -238,7 +232,6 @@ const walkMachoCommandFraming = (
   return commands.finish();
 };
 
-/** CPU_TYPE_ARM64_32: AArch64 instructions with 32-bit pointers (watchOS). */
 const CPU_TYPE_ARM64_32 = 0x0200000c;
 
 const parseThinMachO = (
@@ -266,7 +259,6 @@ const parseThinMachO = (
   });
 };
 
-/** One FAT declaration whose CPU type is a supported Mach-O family. */
 interface FatDeclaration {
   readonly architecture: HeaderArchitecture;
   readonly offset: number;
@@ -276,7 +268,6 @@ interface FatDeclaration {
   readonly declaration: FatSliceDeclaration;
 }
 
-/** Validate container-level FAT framing (header, bounds, overlap, Mach-O identity) without selecting a slice. */
 const validatedFatDeclarations = (
   bytes: Buffer,
   header: Exclude<
@@ -322,11 +313,6 @@ const declaredFamilies = (
   ...new Set(declarations.map(({ architecture }) => architecture)),
 ];
 
-/**
- * The supported CPU families a validated FAT Mach-O table declares, or null for
- * a non-FAT input. Unlike header parsing, it selects no slice, so it can show
- * that a table excludes a host even when no slice is selectable.
- */
 export const readFatArchitectureFamilies = (
   bytes: Buffer,
   fileSize = bytes.length,
@@ -351,14 +337,6 @@ const parseFatMachO = (
   const validated = validatedFatDeclarations(bytes, header, fatEvidence);
   if (!validated.ok) return validated;
   const declarations = validated.value;
-  // Prefer the slice the host would load; a malformed host slice is an error.
-  // Several slices of that family use subtype preference, not table order.
-  // Capability variants of the winning base follow FAT order, which is the
-  // slice codesign's family selector names. Identical subtypes, or a tie
-  // between different unlisted bases, are ambiguous. A container without a
-  // host slice still declares its images, so select the first foreign family
-  // declared once. A foreign family declared more than once, such as arm64
-  // and arm64e on an Intel host, has no provider-neutral choice.
   const preferred = fatHostArchitecture(host);
   const hostChoice = selectHostFatSlice(declarations, preferred);
   if (hostChoice?.ambiguous === true)
@@ -415,10 +393,6 @@ const parseFatMachO = (
   });
 };
 
-/**
- * The host slice, or an ambiguity when several host slices share the best
- * rank without a single codesign selector.
- */
 const selectHostFatSlice = (
   declarations: readonly FatDeclaration[],
   preferred: HeaderArchitecture | undefined,
@@ -448,8 +422,6 @@ const selectHostFatSlice = (
   const base = machoCpuSubtypeBase(first.cpuSubtype);
   if (winners.some((slice) => machoCpuSubtypeBase(slice.cpuSubtype) !== base))
     return { ambiguous: true };
-  // A repeated full subtype is still ambiguous, even beside a distinct
-  // capability variant of the same base.
   const subtypes = new Set<number>();
   for (const slice of winners) {
     if (subtypes.has(slice.cpuSubtype)) return { ambiguous: true };
@@ -531,14 +503,22 @@ const parseElf = (
 ): Result<ExecutableMetadata, string> => {
   const fixedHeader = readElfFixedHeader(bytes, fileSize);
   if (!fixedHeader.ok) return fixedHeader;
-  const { elfClass, byteOrder, architecture, machine, type, flags } =
-    fixedHeader.value;
+  const {
+    elfClass,
+    byteOrder,
+    architecture,
+    machine,
+    type,
+    flags,
+    headerSize,
+  } = fixedHeader.value;
   if (architecture === null)
     return err(`unsupported ELF architecture: e_machine ${String(machine)}`);
   if (
     architecture === "mips" ||
     architecture === "riscv" ||
-    architecture === "powerpc"
+    architecture === "powerpc" ||
+    architecture === "arm"
   ) {
     const metadata: ElfFamilyMetadata = {
       elfClass,
@@ -560,12 +540,19 @@ const parseElf = (
           availableArchitectures: [architecture],
           mips: metadata,
         })
-      : ok({
-          format: "elf",
-          architecture,
-          availableArchitectures: [architecture],
-          riscv: metadata,
-        });
+      : architecture === "riscv"
+        ? ok({
+            format: "elf",
+            architecture,
+            availableArchitectures: [architecture],
+            riscv: metadata,
+          })
+        : ok({
+            format: "elf",
+            architecture,
+            availableArchitectures: [architecture],
+            arm: { ...metadata, headerSize },
+          });
   }
   if (architecture === "hexagon")
     return ok({
@@ -573,7 +560,6 @@ const parseElf = (
       architecture,
       availableArchitectures: [architecture],
     });
-  // Header facts only; target resolution adds what `.xtensa.info` declares.
   if (architecture === "xtensa")
     return ok({
       format: "elf",
@@ -588,7 +574,6 @@ const parseElf = (
   });
 };
 
-/** Select executable metadata from the reader's completed MZ observations. */
 export const parseMzExecutableMetadata = (
   bytes: Buffer,
   evidence: MzHeaderEvidence,
@@ -633,7 +618,6 @@ interface PeRecordStructure {
   readonly optionalHeader: PeOptionalHeaderStructure;
 }
 
-/** Parse the CPU-agnostic PE structure needed by inventory classification. */
 export const parsePeRecordStructure = (
   record: Buffer,
 ): Result<
@@ -704,7 +688,6 @@ export const parsePeRecordStructure = (
   return ok({ machine, characteristics, optionalHeader: parsed.value });
 };
 
-/** Admit a bounded PE record, using its parsed structure when already available. */
 export const parsePeRecordFacts = (
   record: Buffer | PeRecordStructure,
   codeView: PeCodeViewRecord | undefined,
@@ -752,7 +735,6 @@ export const parsePeRecordFacts = (
   });
 };
 
-/** Parse CodeView record data (RSDS or NB10) from raw data bytes. */
 export const parseCodeViewData = (
   buffer: Buffer,
   sizeOfData: number,
@@ -781,8 +763,6 @@ export const parseCodeViewData = (
 };
 
 const decodeCodeViewPath = (bytes: Buffer, magic: string): PeCodeViewPath => {
-  // Microsoft's locator reads RSDS as UTF-8 and NB10 in the active ANSI code
-  // page. Without that code page, only ASCII NB10 text is unambiguous.
   const textAvailable =
     magic === "RSDS" ? isStrictUtf8(bytes) : bytes.every((byte) => byte < 0x80);
   if (!textAvailable)
@@ -795,7 +775,6 @@ const decodeCodeViewPath = (bytes: Buffer, magic: string): PeCodeViewPath => {
   return { pdbPath, pdbFileName: pdbPath.split(/[/\\]/u).at(-1) ?? pdbPath };
 };
 
-/** Locate the debug directory RVA and size from a PE optional header. */
 export const peDebugDirectoryEntry = (
   optionalHeader: Buffer,
 ):
@@ -818,7 +797,6 @@ export const peDebugDirectoryEntry = (
   return { debugRva, debugSize, sizeOfHeaders: fixed.value.sizeOfHeaders };
 };
 
-/** Translate an RVA using declared section content, excluding raw alignment padding. */
 export const peRvaToFileOffset = (
   rva: number,
   sectionTable: Buffer,
@@ -861,7 +839,6 @@ export const peRvaToFileOffset = (
 
 const PE_DEBUG_ENTRY_BYTES = 28;
 
-/** A CodeView declaration remains observable even when its payload has no usable file range. */
 export function* peCodeViewDirectoryEntries(
   directory: Buffer,
   sectionTable: Buffer,
@@ -898,7 +875,6 @@ export function* peCodeViewDirectoryEntries(
   }
 }
 
-/** Parse CodeView metadata from a bounded in-memory PE image buffer. */
 export const parsePeCodeViewFromBuffer = (
   fileBytes: Buffer,
   peOffset: number,
@@ -914,7 +890,6 @@ type PeCodeViewInspection = Result<
 
 const PE_DEBUG_READ_BYTES = PE_DEBUG_ENTRY_BYTES * 1024;
 
-/** Interpret one PE debug directory independently of the read adapter. */
 function* inspectPeCodeViewSteps(
   size: number,
   peOffset: number,
@@ -1016,7 +991,6 @@ function* inspectPeCodeViewSteps(
     : ok(undefined);
 }
 
-/** Distinguish absent CodeView records from incomplete bounded parsing. */
 export const inspectPeCodeViewFromBuffer = (
   fileBytes: Buffer,
   peOffset: number,
@@ -1030,7 +1004,6 @@ export const inspectPeCodeViewFromBuffer = (
   return next.value;
 };
 
-/** Inspect CodeView with bounded positional reads. */
 export const inspectPeCodeViewFromReader = async (
   source: {
     readonly size: number;
@@ -1047,7 +1020,6 @@ export const inspectPeCodeViewFromReader = async (
   return next.value;
 };
 
-/** CPU family a Mach-O cpu type names, or undefined when it names none here. */
 export const machoBinaryArchitecture = (
   cpu: number,
 ): HeaderArchitecture | "arm64_32" | undefined =>

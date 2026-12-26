@@ -15,7 +15,6 @@ const scenario = browserScenarioSchema.parse({
 });
 const secrets = resolveScenarioSecrets(scenario, {});
 
-// Text artifacts have no inline size ceiling; the content is returned whole.
 it("returns a large requested text artifact complete", async () => {
   const text = `${"x".repeat(16 * 1_024 * 1_024)}!`;
   const page = { content: async () => text } as unknown as Page;

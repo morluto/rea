@@ -21,7 +21,6 @@ const layoutSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-/** Summary `inspect_binary_layout` detail returns; no other view kind. */
 export const binaryLayoutSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   summary: layoutSummarySchema,

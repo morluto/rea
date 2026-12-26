@@ -1,7 +1,6 @@
 import { constants as bufferConstants } from "node:buffer";
 import { getHeapStatistics } from "node:v8";
 
-/** Allow for expanded values, stringify, Playwright transport and browser-side copies. */
 const SCENARIO_ALLOCATION_FACTOR = 16;
 export const scenarioSerializationAllowance = (): number =>
   Math.min(
@@ -15,7 +14,6 @@ type QueryEncoding = "uri-component" | "form";
 const URI_KEPT = /^[\w.!~*'()-]$/u;
 const FORM_KEPT = /^[\w *.-]$/u;
 
-/** Count the selected encoder's ASCII output without allocating an encoded copy. */
 const componentLength = (
   text: string,
   limit: number,
@@ -26,7 +24,6 @@ const componentLength = (
     const point = character.codePointAt(0)!;
     if (point >= 0xd800 && point <= 0xdfff && encoding === "uri-component")
       throw new URIError("URI malformed");
-    // URLSearchParams replaces an unpaired UTF-16 unit with U+FFFD (three UTF-8 bytes).
     length += (encoding === "form" ? FORM_KEPT : URI_KEPT).test(character)
       ? 1
       : 3 * (point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4);
@@ -38,7 +35,6 @@ const componentLength = (
 export const uriComponentLength = (text: string, limit: number): number =>
   componentLength(text, limit, "uri-component");
 
-/** Query separators and encoded entries; a result above the budget establishes overflow only. */
 export const scenarioQueryLength = (
   entries: readonly (readonly [string, string])[],
   budget: number,

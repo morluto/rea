@@ -14,7 +14,6 @@ const fixtureBytes = (filename: string) => {
 it("sets the x86 EXE return value after its SEH call", () => {
   const bytes = fixtureBytes("rea-ghidra-windows-x86.exe");
   expect(bytes[0x210]).toBe(0xe8);
-  // Decode the CALL rel32 independently of the fixture's byte encoder.
   expect(0x401015 + bytes.readInt32LE(0x211)).toBe(0x401080);
   expect([...bytes.subarray(0x215, 0x21b)]).toEqual([
     0xb8, 0x2a, 0, 0, 0, 0xc3,

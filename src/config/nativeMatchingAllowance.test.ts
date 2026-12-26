@@ -42,7 +42,6 @@ it("accepts decimal byte counts from 1 byte to 1 GiB as a launch setting", () =>
       ),
     ).toEqual({ ok: true, value: { value: bytes, source: "setting" } });
   }
-  // rea setup forwards the launch seed into client registrations.
   expect(
     explicitSetupRegistrationEnvironment({
       [NATIVE_MATCHING_ALLOWANCE_SETTING]: "268435456",
@@ -75,8 +74,6 @@ it("refuses invalid launch values instead of falling back to the default", () =>
       launchAnalysisSetting("native.matching_representation_bytes", environment)
         .ok,
     ).toBe(false);
-    // Operation-local: global startup parsing is unaffected, and a runtime
-    // override repairs the effective allowance without editing the seed.
     expect(parseEnvironment(environment).ok).toBe(true);
     expect(runtimeNativeMatchingAllowance(environment)().ok).toBe(false);
     const overridden = runtimeNativeMatchingAllowance(environment, () => ({

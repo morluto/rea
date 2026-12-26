@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
@@ -19,14 +20,7 @@ import {
 
 const OPERATION = "inspect_native_initializers";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class NativeInitializersService {
-  constructor(readonly provider: NativeInitializersPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class NativeInitializersService extends BinaryDiagnosticService<NativeInitializersPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -74,7 +68,6 @@ const validReport = (
   const slice = report.slice;
   if (!machoSelectionAnswersArchitecture(slice, input.architecture))
     return false;
-  // Slice and report labels name the CPU family; arm64e and arm64e.x1 select arm64 slices.
   if (
     slice !== null &&
     input.architecture !== undefined &&
@@ -85,7 +78,6 @@ const validReport = (
   )
     return false;
   const inside = insideArtifact(report.artifact.bytes);
-  // Entry file offsets name the selected image, not another slice in the container.
   const imageStart = slice?.file_offset ?? 0;
   const imageEnd =
     slice === null ? report.artifact.bytes : slice.file_offset + slice.size;

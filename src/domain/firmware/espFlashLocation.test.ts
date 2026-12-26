@@ -61,7 +61,6 @@ const dump = (
     { at: tableAt, bytes: partitionTable(TWO_OTA_PARTITIONS, { md5 }) },
   ]);
 
-/** An ESP32 dump read from flash 0x1000: its bootloader is the file's first byte. */
 const fromSecondSector = (tableAt: number) =>
   dump(tableAt, { bootloader: esp32Bootloader, bootloaderAt: 0x1000 }).subarray(
     0x1000,
@@ -122,7 +121,6 @@ describe("ESP flash layout location", () => {
   );
 
   it("scans the sectors of a dump whose origin is not sector-aligned", async () => {
-    // Flash 0x9000 is file offset 0x8800 when the dump starts at flash 0x800.
     const bytes = flashImage(0x2_0000, [
       { at: 0x8800, bytes: partitionTable(TWO_OTA_PARTITIONS) },
     ]);
@@ -144,7 +142,6 @@ describe("ESP flash layout location", () => {
     });
     const reads: [number, number][] = [];
     expect((await locate(app, {}, false, reads)).ok).toBe(false);
-    // Probes and segment headers only: no table read, no scan chunk.
     expect(reads.every(([, length]) => length <= 32)).toBe(true);
   });
 
@@ -213,8 +210,6 @@ describe("ESP flash layout origins", () => {
   ] as const)(
     "refuses an origin the bootloader contradicts when it is %s",
     async (_name, selection) => {
-      // The table sits at flash 0x9000, so the default 0x8000 would find it
-      // at file 0x8000 and misplace every partition by 0x1000.
       const refused = await locate(fromSecondSector(0x9000), selection);
       expect(refused).toEqual({
         ok: false,
@@ -225,7 +220,6 @@ describe("ESP flash layout origins", () => {
   );
 
   it("names the origin a misplaced bootloader and the table at its 0x8000 show", async () => {
-    // Read from 0x1000: the bootloader at file 0, the table at file 0x7000.
     const dump = fromSecondSector(0x8000);
     const reader = (bytes: Uint8Array) => async (at: number, length: number) =>
       bytes.subarray(at, at + length);
@@ -240,8 +234,6 @@ describe("ESP flash layout origins", () => {
       error:
         "An esp32 image is at flash 0x0, but its ROM loads the bootloader from 0x1000; the dump may not start at flash 0x0. A partition table at file offset 0x7000 shows the dump was read from flash 0x1000; pass flash_offset 0x1000",
     });
-    // No table there, a table the image holds, or a chip whose ROM loads
-    // from 0x0 shows no origin.
     const relocated = fromSecondSector(0x9000);
     expect(
       await espFlashDumpOrigin(reader(relocated), relocated.length, image),
@@ -261,7 +253,6 @@ describe("ESP flash layout origins", () => {
   });
 
   it("names no origin from a table inside the misplaced image's segments", async () => {
-    // The table bytes at file 0x7000 are segment data, not flash 0x8000.
     const data = Buffer.alloc(0x7400);
     partitionTable(TWO_OTA_PARTITIONS).copy(data, 0x7000 - 0x20);
     const spanning = espImage({

@@ -3,24 +3,22 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import { BINARY_ARCHITECTURES } from "../rawBinary.js";
+import { BINARY_ARCHITECTURES, VECTOR_TABLE_ALIGNMENT } from "../rawBinary.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/** Smallest caller-selected file read budget (bytes). */
 export const MIN_FIRMWARE_ARCH_FILE_BYTES = 16;
-/** Default caller-selected file read budget: 64 MiB. */
 export const DEFAULT_FIRMWARE_ARCH_FILE_BYTES = 64 * 1024 * 1024;
-/** Maximum caller-selected file read budget: 256 MiB. */
 export const MAX_FIRMWARE_ARCH_FILE_BYTES = 256 * 1024 * 1024;
 
-/** Smallest caller-selected scan window (bytes). */
 export const MIN_FIRMWARE_ARCH_SCAN_BYTES = 64;
-/** Default caller-selected scan window: 4 MiB. */
 export const DEFAULT_FIRMWARE_ARCH_SCAN_BYTES = 4 * 1024 * 1024;
-/** Maximum caller-selected scan window: 64 MiB. */
 export const MAX_FIRMWARE_ARCH_SCAN_BYTES = 64 * 1024 * 1024;
+
+export const MIN_FIRMWARE_ARCH_POINTER_COMPARISONS = 1;
+export const DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS = 2 ** 28;
+export const MAX_FIRMWARE_ARCH_POINTER_COMPARISONS = 2 ** 36;
 
 export const FIRMWARE_ARCH_CANDIDATE_BUDGETS = {
   max_file_bytes: {
@@ -55,6 +53,7 @@ export const FIRMWARE_DETECTOR_IDS = [
   "embedded-elf-census",
   "cortex-m-vector-table",
   "instruction-signature-census",
+  "elf-dynamic-table",
 ] as const;
 
 export const FIRMWARE_CPU_FAMILIES = [
@@ -113,6 +112,15 @@ export const inspectFirmwareArchitectureCandidatesInputSchema = z.strictObject({
     .describe(
       "Contiguous prefix bytes examined by embedded header and opcode detectors (default 4 MiB).",
     ),
+  max_pointer_comparisons: z
+    .number()
+    .int()
+    .min(MIN_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .max(MAX_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .default(DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS)
+    .describe(
+      "Work allowed for checking Cortex-M load addresses: possible code pointers compared with function starts (default 268435456).",
+    ),
 });
 export type InspectFirmwareArchitectureCandidatesInput = z.infer<
   typeof inspectFirmwareArchitectureCandidatesInputSchema
@@ -162,7 +170,21 @@ export const cortexMLoadBaseCandidateSchema = z.strictObject({
   reset_vector: hexAddress,
   reset_code_address: hexAddress,
   valid_exception_vectors: z.number().int().min(1),
-  basis: z.enum(["standard-flash-window", "page-aligned-minimum-handler"]),
+  basis: z.enum([
+    "function-pointers",
+    "standard-flash-window",
+    "page-aligned-minimum-handler",
+  ]),
+  function_pointers: z
+    .strictObject({
+      examined: uint,
+      at_function_start: uint,
+      best_other_base: uint,
+    })
+    .nullable()
+    .describe(
+      "Counts from the examined bytes: distinct words that could point to code in this memory region, how many land on a function start at base_address, and the most that do at any other base; null when the pointers and the table's own handlers do not agree on one base",
+    ),
 });
 export type CortexMLoadBaseCandidate = z.infer<
   typeof cortexMLoadBaseCandidateSchema
@@ -257,6 +279,104 @@ export type InstructionCensusProfile = z.infer<
   typeof instructionCensusProfileSchema
 >;
 
+const signedHexValue = z.string().regex(/^-?0x[0-9a-f]+$/u);
+
+export const elfDynamicSymbolSchema = z.strictObject({
+  name: z.string(),
+  name_cut: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Present when the name is longer than 1024 characters and was cut.",
+    ),
+  address: hexAddress,
+  size: hexAddress,
+  type: z.string(),
+  binding: z.string(),
+  section_index: z.number().int().min(0).max(0xffff),
+  location: z
+    .enum([
+      "in-file",
+      "past-end",
+      "before-start",
+      "undefined",
+      "absolute",
+      "tls",
+    ])
+    .describe(
+      "Where the symbol address falls under this load base: inside the file, past its end (such as .bss), before its start, undefined (section index 0), absolute, or tls (a thread-local storage offset, not an address).",
+    ),
+  file_offset: uint.nullable(),
+});
+export type ElfDynamicSymbol = z.infer<typeof elfDynamicSymbolSchema>;
+
+export const elfDynamicRelocationSchema = z.strictObject({
+  table: z.enum(["rela", "rel", "jmprel"]),
+  address: hexAddress,
+  type: z.number().int().min(0),
+  symbol: z.string().nullable(),
+  symbol_index: z.number().int().min(0),
+  addend: signedHexValue.nullable(),
+  location: z.enum(["in-file", "past-end", "before-start"]),
+});
+export type ElfDynamicRelocation = z.infer<typeof elfDynamicRelocationSchema>;
+
+export const elfDynamicLoadBaseCandidateSchema = z.strictObject({
+  base_address: hexAddress.describe(
+    "Address of file offset 0 under which the symbol and string tables decode; a file offset is an address minus this base.",
+  ),
+  dynamic_address: hexAddress,
+  checks: z.array(
+    z.strictObject({
+      check: z.enum([
+        "symbol-names-resolve",
+        "pointers-in-file",
+        "dynamic-address-referenced",
+        "dynamic-symbol",
+        "relocations-not-before-start",
+      ]),
+      passed: z.boolean(),
+      detail: z.string(),
+    }),
+  ),
+  symbols: z.strictObject({
+    total: z.number().int().min(0),
+    omitted: z.number().int().min(0),
+    items: z.array(elfDynamicSymbolSchema),
+  }),
+  relocations: z.strictObject({
+    total: z.number().int().min(0),
+    omitted: z.number().int().min(0),
+    unread_tables: z
+      .array(z.string())
+      .describe(
+        "Relocation tables the dynamic table names that were not read, or read only in part, each with the reason: no size entry, no usable DT_PLTREL, an unexpected entry size, outside the file, or trailing bytes that are not a whole record.",
+      ),
+    items: z.array(elfDynamicRelocationSchema),
+  }),
+});
+export type ElfDynamicLoadBaseCandidate = z.infer<
+  typeof elfDynamicLoadBaseCandidateSchema
+>;
+
+export const elfDynamicTableSchema = z.strictObject({
+  file_offset: uint,
+  end: uint,
+  elf_class: z.union([z.literal(32), z.literal(64)]),
+  byte_order: z.enum(["little", "big"]),
+  entries: z.array(z.strictObject({ tag: z.string(), value: hexAddress })),
+  load_base_candidates: z.array(elfDynamicLoadBaseCandidateSchema),
+  omitted_load_base_candidates: z
+    .number()
+    .int()
+    .min(0)
+    .nullable()
+    .describe(
+      "Number of decoded candidates omitted, or null when further plausible placements were not examined",
+    ),
+});
+export type ElfDynamicTable = z.infer<typeof elfDynamicTableSchema>;
+
 export const detectorRunSummarySchema = z.strictObject({
   detector: z.enum(FIRMWARE_DETECTOR_IDS),
   examined_bytes: uint,
@@ -300,6 +420,11 @@ export const firmwareArchitectureCandidatesSchema = z.strictObject({
     margin_hits: z.number().int().min(0).nullable(),
     profiles: z.array(instructionCensusProfileSchema),
   }),
+  elf_dynamic_tables: z.strictObject({
+    total: z.number().int().min(0),
+    omitted: z.number().int().min(0),
+    items: z.array(elfDynamicTableSchema),
+  }),
   limitations: z.array(z.string()),
 });
 export type FirmwareArchitectureCandidates = z.infer<
@@ -333,21 +458,49 @@ const isLeAdmittedFamily = (
   family: FirmwareCpuFamily,
 ): family is LeAdmittedFamily => LE_ADMITTED_FAMILIES.has(family);
 
+export const cortexMBaseRationale = ({
+  base_address,
+  function_pointers,
+}: CortexMLoadBaseCandidate): string =>
+  function_pointers === null
+    ? `${base_address} is the first common address that fits, and the image's own function pointers do not confirm it`
+    : `base ${base_address} places ${String(function_pointers.at_function_start)} of ${String(function_pointers.examined)} possible code pointers on a function start, against ${String(function_pointers.best_other_base)} at the best other base, and Reset and at least 80% of the table's handlers land on code there`;
+
+const isVectorTableAligned = (candidate: CortexMLoadBaseCandidate): boolean =>
+  BigInt(candidate.vector_table_address) % VECTOR_TABLE_ALIGNMENT === 0n;
+
+const cortexMOpenNote = (candidate: CortexMLoadBaseCandidate): string => {
+  const variant =
+    "The vector table does not identify the ARM M profile; choose architecture_variant explicitly ('armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m.base', 'armv8-m.main', or 'armv8.1-m.main') alongside base_address when calling open_binary.";
+  const entry = isVectorTableAligned(candidate)
+    ? "Omit entry_point to derive Reset from the vector table."
+    : `Set entry_point to ${candidate.reset_code_address} (Reset), because the table at ${candidate.vector_table_address} is not ${String(VECTOR_TABLE_ALIGNMENT)}-byte aligned.`;
+  const confirm =
+    candidate.function_pointers === null
+      ? " base_address is a guess. Firmware that starts after a bootloader loads higher, so check the address in the device or build information first."
+      : "";
+  return `${variant} ${entry}${confirm}`;
+};
+
 const buildThumbRawBinarySuggestion = (
   byteOrder: FirmwareByteOrder,
-  topBaseCandidate?: CortexMLoadBaseCandidate,
+  topBaseCandidate?: CortexMLoadBaseCandidate | "several",
 ): RawBinarySuggestion => {
-  if (byteOrder === "big") {
+  if (byteOrder === "little" && topBaseCandidate === "several")
     return {
       admitted_today: false,
       open_binary_arguments: null,
       rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-      note: "Big-endian ARM is not admitted by raw-binary.",
+      note: "The file holds several vector tables, for example a bootloader and an application. File order does not say which one to open. Pick a row of load_base_candidates and ask which program is meant if it is unclear. A row whose function_pointers is null holds only a guess, so confirm its address first. Then call open_binary with format raw-binary, architecture arm, an architecture_variant, and the base_address and vector_table_address of that row. Omit entry_point when vector_table_address is 128-byte aligned. Otherwise omit vector_table_address and set entry_point to the row's reset_code_address.",
     };
-  }
-  if (byteOrder === "little" && topBaseCandidate !== undefined) {
+  if (
+    byteOrder === "little" &&
+    topBaseCandidate !== undefined &&
+    topBaseCandidate !== "several"
+  ) {
     const base = topBaseCandidate.base_address;
     const vtor = topBaseCandidate.vector_table_address;
+    const aligned = isVectorTableAligned(topBaseCandidate);
     return {
       admitted_today: true,
       open_binary_arguments: {
@@ -355,18 +508,21 @@ const buildThumbRawBinarySuggestion = (
         architecture: "arm",
         architecture_variant_required: true,
         base_address: base,
-        ...(vtor !== base ? { vector_table_address: vtor } : {}),
-        entry_point_required: false,
+        ...(aligned && vtor !== base ? { vector_table_address: vtor } : {}),
+        entry_point_required: !aligned,
       },
       rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-      note: "The vector table establishes base_address and Reset, not the specific ARM M profile; choose architecture_variant explicitly ('armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m.base', 'armv8-m.main', or 'armv8.1-m.main') alongside base_address when calling open_binary, and omit entry_point to derive Reset from the vector table.",
+      note: cortexMOpenNote(topBaseCandidate),
     };
   }
   return {
     admitted_today: false,
     open_binary_arguments: null,
     rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-    note: "Thumb opcodes alone do not establish an ARM M-profile, base_address, or vector table; open_binary admits Thumb raw-binary images only when the caller supplies an M-profile architecture_variant, base_address, and an even entry_point (or a verified vector table).",
+    note:
+      byteOrder === "big"
+        ? "Big-endian ARM is not admitted by raw-binary."
+        : "Thumb opcodes alone do not establish an ARM M-profile, base_address, or vector table; open_binary admits Thumb raw-binary images only when the caller supplies an M-profile architecture_variant, base_address, and an even entry_point (or a verified vector table).",
   };
 };
 
@@ -377,7 +533,6 @@ const SIXTY_FOUR_BIT_FAMILIES: ReadonlySet<FirmwareCpuFamily> = new Set([
   "sparc64",
 ]);
 
-/** Derive architectural decoder bit width without conflating ILP32 ELF classes (such as x32 or MIPS n32) with 32-bit ISAs. */
 export const elfCpuDecoderWordSize = (
   cpuFamily: FirmwareCpuFamily,
   elfClass: 32 | 64,
@@ -429,13 +584,12 @@ const computeRizinHint = (
   return null;
 };
 
-/** Describe how a proposed CPU candidate maps to current `open_binary` raw-binary admission. */
 export const buildRawBinarySuggestion = (options: {
   readonly cpuFamily: FirmwareCpuFamily;
   readonly byteOrder: FirmwareByteOrder;
   readonly wordSize: FirmwareWordSize;
   readonly isaMode?: "arm" | "thumb" | "standard" | "unknown";
-  readonly topBaseCandidate?: CortexMLoadBaseCandidate;
+  readonly topBaseCandidate?: CortexMLoadBaseCandidate | "several";
 }): RawBinarySuggestion => {
   const { cpuFamily, byteOrder, wordSize, isaMode, topBaseCandidate } = options;
   if (cpuFamily === "arm") {

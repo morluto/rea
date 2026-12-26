@@ -5,13 +5,11 @@ import { err, ok, type Result } from "../../domain/result.js";
 import type { EvidenceLookup } from "../EvidenceInputResolver.js";
 import type { EvidenceWriter } from "../investigation/InvestigationRecordPort.js";
 
-/** Session Evidence ownership required to deliver a view instead of a complete record. */
 export interface AnalysisViewRetention {
   readonly evidenceById: EvidenceLookup | undefined;
   readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
 }
 
-/** Fail before analysis when selected delivery cannot keep its complete source. */
 export const requireAnalysisViewRetention = (
   operation: string,
   retention: AnalysisViewRetention,

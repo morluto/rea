@@ -33,7 +33,6 @@ const expectations =
   options.expectations === null
     ? null
     : JSON.parse(await readFile(options.expectations, "utf8"));
-// This is a shared test parent, not a leased provider-owned Windows runtime.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-flutter-verifier-",
   private: false,
@@ -59,8 +58,6 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
 });
 const execute = promisify(execFile);
-// Server shutdown retries retained provider cleanup and settles before the
-// fixture removes the root; snapshots left under it fail the run and keep it.
 rootFixture.releaseAfter(async () => {
   await closeVerifierResources([
     () => client.close(),
@@ -122,7 +119,6 @@ await withVerifierFixture(rootFixture, async () => {
       "[unverified] Exact engine labels and their absence need --expectations JSON\n",
     );
   }
-  // The same checks apply to the default selection and each remaining ABI.
   const preferred = await run("inspect_dart_aot", { path: apk });
   assert.ok(
     abis.some((abi) => abi.abi === preferred.abi),

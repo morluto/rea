@@ -10,8 +10,6 @@ import {
 } from "../../../src/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 
-// Only this authored Node diagnostic producer runs: no Wakaru, prlimit, or
-// selected/recovered application source is executed by this fixture.
 it.skipIf(process.platform === "win32").each([
   {
     bytes: RECOVERY_LIMITS.reportBytes - 1,

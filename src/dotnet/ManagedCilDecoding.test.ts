@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,10 @@ import {
   fixtureUserStringHeap,
   managedPeFixtureTarget,
 } from "./ManagedPe.fixture.js";
-import { parseExceptionRegions } from "./ManagedMemberInstructionDecoder.js";
+import {
+  decodeInstructions,
+  parseExceptionRegions,
+} from "./ManagedMemberInstructionDecoder.js";
 
 const smallExceptionSection = (
   physicalSize: number,
@@ -90,7 +94,6 @@ const fatBody = (il: Buffer) => {
     .methods[0]?.body;
 };
 
-/** Build a tiny method body whose declared IL extent matches its supplied bytes. */
 const tinyBody = (il: readonly number[]) => {
   const bytes = buildManagedPeFixture({
     ilBody: Buffer.from([(il.length << 2) | 0x02, ...il]),
@@ -341,10 +344,6 @@ describe("managed operand extent diagnostics", () => {
     },
   );
 
-  // A width declared too small still passes the extent check when no operand
-  // bytes are present, so the zero-byte cases above cannot catch it. Supplying
-  // one byte less than the real width makes a wrong width let the read run,
-  // which surfaces as the raw Buffer error rather than the diagnostic.
   it.each([
     ["wide variable", Buffer.from([0xfe, 0x09]), 2, "ldarg"],
     ["int32 constant", Buffer.from([0x20]), 4, "ldc.i4"],
@@ -458,12 +457,6 @@ describe("managed CIL prefix completion", () => {
 });
 
 describe("managed complete operand decoding", () => {
-  // The extent check must also reject nothing that fits, so every multi-byte
-  // width is exercised at exactly its own size with a known value. Each body
-  // ends at its operand, so a width declared too large turns a valid operand
-  // into the leaves-method-body diagnostic and these value assertions catch it.
-  // The -0 constants keep the floating-point sign fix covered through this same
-  // path.
   it.each([
     ["wide variable", [0xfe, 0x09], [0x01, 0x00], "variable", "1"],
     ["int32 constant", [0x20], [0x01, 0x00, 0x00, 0x00], "constant", "1"],
@@ -734,7 +727,6 @@ describe("managed exception region prefix boundaries", () => {
   });
 
   it("decodes the no. prefix and keeps it with its opcode", () => {
-    // ldarg.0; no. nullcheck; ldfld 0x04000001; pop; ret
     const il = Buffer.from([2, 0xfe, 0x19, 4, 0x7b, 1, 0, 0, 4, 0x26, 0x2a]);
     expect(
       managedBodyWithRegion({ il, tryLength: 10, handlerOffset: 10 }),
@@ -1041,5 +1033,60 @@ describe("managed catch fact retention", () => {
         );
       expect(result.user_strings?.state).toBe("complete");
     },
+  );
+});
+
+const OPERAND_FORMS: Readonly<Record<string, readonly [number, string]>> = {
+  InlineNone: [0, "none"],
+  ShortInlineVar: [1, "variable"],
+  InlineVar: [2, "variable"],
+  ShortInlineI: [1, "constant"],
+  InlineI: [4, "constant"],
+  InlineI8: [8, "constant"],
+  ShortInlineR: [4, "constant"],
+  InlineR: [8, "constant"],
+  ShortInlineBrTarget: [1, "branch"],
+  InlineBrTarget: [4, "branch"],
+  InlineSwitch: [4, "switch"],
+  InlineMethod: [4, "method"],
+  InlineField: [4, "field"],
+  InlineType: [4, "type"],
+  InlineString: [4, "string"],
+  InlineSig: [4, "signature"],
+  InlineTok: [4, "token"],
+};
+
+it.each(
+  readFileSync(
+    new URL("../../tests/fixtures/managed-cil-opcodes.txt", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split(" ") as [string, ...string[]]),
+)("decodes the .NET runtime's %s instructions", (form, ...instructions) => {
+  const [width, operandKind] = OPERAND_FORMS[form]!;
+  const decoded = instructions.map((instruction) => {
+    const [code, name] = instruction.split(":") as [string, string];
+    const opcode = Buffer.from(code, "hex");
+    const il = Buffer.concat([
+      opcode,
+      Buffer.alloc(width),
+      Buffer.from("2a", "hex"),
+    ]);
+    const { issue, parsed } = decodeInstructions(il);
+    return {
+      expected: { name, operandKind, next: opcode.length + width, issue: null },
+      actual: {
+        name: parsed[0]?.opcode,
+        operandKind: parsed[0]?.operandKind,
+        next: parsed[1]?.offset,
+        issue,
+      },
+    };
+  });
+  expect(decoded.map(({ actual }) => actual)).toEqual(
+    decoded.map(({ expected }) => expected),
   );
 });

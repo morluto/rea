@@ -21,7 +21,6 @@ interface ManagedScopedEvidenceFacts extends ManagedModuleEvidenceFacts {
   };
 }
 
-/** Build-local metadata tokens join only under a known, matching module MVID. */
 export const managedTokenScopesMatch = (
   leftMvid: string | null,
   rightMvid: string | null,
@@ -30,10 +29,6 @@ export const managedTokenScopesMatch = (
   rightMvid !== null &&
   leftMvid.toLowerCase() === rightMvid.toLowerCase();
 
-/**
- * Authenticate managed inspection Evidence and bind its artifact to any available subject.
- * A null subject remains valid and means there is no digest to cross-check.
- */
 export const readManagedInspectionEvidence = <
   Payload extends ManagedScopedEvidenceFacts,
 >(
@@ -82,7 +77,6 @@ export const readManagedInspectionEvidence = <
   return ok({ evidence, result });
 };
 
-/** Bind recorded token scope to the artifact and module that gave it meaning. */
 export const validateManagedTokenScope = (
   result: ManagedScopedEvidenceFacts,
   operation: string,

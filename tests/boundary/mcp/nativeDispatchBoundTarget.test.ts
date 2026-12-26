@@ -14,8 +14,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 type Replacement = "missing" | "directory" | "loop" | "unreadable";
 
-// Real native-macos dispatch acquisition, through the compiled stdio server.
-// The self-authored Mach-O fixture is only read, never executed.
 const inspectReplacements = async (replacements: readonly Replacement[]) => {
   const root = await createTestTempDirectory("rea-dispatch-bound-target-");
   const path = join(root, "fixture.macho");

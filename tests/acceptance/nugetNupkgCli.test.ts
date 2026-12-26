@@ -6,7 +6,7 @@ import { expect } from "vitest";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../src/contracts/nuget/nupkgToolContracts.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/nugetNupkgSummarySchema.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import {
@@ -199,7 +199,6 @@ cliTest(
       }),
     );
     await writeFile(path, bytes);
-    // The end-of-central-directory record declares the archive's entry total.
     const declared = bytes.readUInt16LE(
       bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
     );
@@ -234,7 +233,6 @@ cliTest(
     expect(refused.json).toMatchObject({
       message: expect.stringContaining(`declares ${String(declared)} entries`),
     });
-    // Retrying with the reported requirement admits the package.
     const admitted = await cli.run({
       arguments: [...command, "--max-entries", String(declared)],
     });
@@ -249,7 +247,6 @@ cliTest(
     const path = join(root, "oversized.nupkg");
     const defaultBytes = 256 * 1024 * 1024;
     await writeFile(path, "");
-    // Sparse: the size check refuses before any byte is read.
     await truncate(path, defaultBytes + 1);
     const expected = {
       code: "resource_constraint",
@@ -288,7 +285,6 @@ cliTest("refuses a non-ZIP file through the public CLI", async ({ cli }) => {
     category: "unsupported_target",
     details: {
       operation: "inspect_nuget_nupkg",
-      // Bytes of another format are unrecognized, not a damaged package.
       failure_kind: "unrecognized",
       reason: expect.stringContaining("not a ZIP"),
     },

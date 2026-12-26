@@ -1,5 +1,7 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, it, onTestFinished } from "vitest";
+import { isJSONRPCResultResponse } from "@modelcontextprotocol/server";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
 import { z } from "zod";
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
 import { createToolResultDelivery } from "./toolResult.js";
@@ -75,6 +77,16 @@ it("refuses oversized Evidence arrays before canonical validation can expand dia
         operation: "capacity_probe",
         resource: "transport",
         reported_limits: { max_input_elements: defaultElements },
+        limit: {
+          control_kind: "environment",
+          environment: "REA_MCP_MAX_INPUT_ELEMENTS",
+          effective_value: defaultElements,
+          unit: "count",
+          minimum: 1,
+          maximum: Number.MAX_SAFE_INTEGER,
+          default_value: defaultElements,
+          applies_at: "next_startup",
+        },
       },
     },
   });
@@ -82,8 +94,32 @@ it("refuses oversized Evidence arrays before canonical validation can expand dia
   await f.client.ping();
 });
 
-it("counts nested object members as well as array elements before validation", async () => {
+it("recognizes a nested input limit before validation regardless of SDK wording", async () => {
   const f = await fixture(8);
+  const send = ErrorEvidenceTransport.prototype.send;
+  const reply = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
+  onTestFinished(() => {
+    reply.mockRestore();
+  });
+  reply.mockImplementationOnce(function (
+    this: ErrorEvidenceTransport,
+    message,
+    options,
+  ) {
+    if (!isJSONRPCResultResponse(message) || message.result["isError"] !== true)
+      throw new Error("Expected an SDK refusal");
+    return send.call(
+      this,
+      {
+        ...message,
+        result: {
+          ...message.result,
+          content: [{ type: "text", text: "Too many input values." }],
+        },
+      },
+      options,
+    );
+  });
   const result = await f.client.callTool({
     name: "capacity_probe",
     arguments: {

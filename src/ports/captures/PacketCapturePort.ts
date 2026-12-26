@@ -8,7 +8,6 @@ import type { InspectPacketCaptureInput } from "../../domain/captures/packetCapt
 import type { Result } from "../../domain/result.js";
 
 export interface PacketCapturePort {
-  /** Release per-call resources before returning, or retain failed cleanup for close/retry. */
   inspect(
     input: InspectPacketCaptureInput,
     options?: ExecutionOptions,

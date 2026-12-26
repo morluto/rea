@@ -20,7 +20,6 @@ import {
   type DoctorHost,
 } from "./Doctor.js";
 
-/** One registered client per state. */
 const registration = (
   client: string,
   state: "aligned" | "stale" | "missing",
@@ -195,8 +194,6 @@ describe("doctor configured scope", () => {
 describe("doctor configured scope facts", () => {
   it("judges providers from the selected client's facts, as its command does", async () => {
     const selected: (readonly string[])[] = [];
-    // Ghidra is configured only through the client's registration, which a
-    // single selected client supplies; the terminal audit does not see it.
     const clientHost = (): DoctorHost =>
       host({
         clientRegistrations: () =>
@@ -226,8 +223,6 @@ describe("doctor configured scope facts", () => {
       ...workstation(true),
       installedSkillIdentity: (clients) => {
         selected.push(clients);
-        // A leftover copy outside the configured clients is stale; the audit
-        // reads every root and sees it, the cursor-scoped read does not.
         const stale = { version: "stale", toolCount: 0, canonical: false };
         if (clients === undefined) return Promise.resolve(stale);
         return Promise.resolve(cursorCopy === "stale" ? stale : alignedSkill);
@@ -515,24 +510,19 @@ describe("doctor configured scope edge cases", () => {
   });
 
   it.each([
-    // POSIX quoting of a whole attached argument.
     [
       "darwin",
       "/Applications/My App's.app",
       "'--target=/Applications/My App'\\''s.app'",
     ],
-    // PowerShell quoting: doubled single quotes, and a comma is array syntax.
     [
       "win32",
       "C:\\Program Files\\My App's.exe",
       "'--target=C:\\Program Files\\My App''s.exe'",
     ],
     ["win32", "a,b.exe", "'--target=a,b.exe'"],
-    // Attached, a leading `@` no longer starts the token.
     ["win32", "@sample.exe", "--target=@sample.exe"],
     ["linux", "@sample.exe", "--target=@sample.exe"],
-    // Flag-shaped paths stay the option's value: the CLI strips only an
-    // exact `--json`, and PowerShell's stop-parsing token is only a bare `--%`.
     ["darwin", "--json", "--target=--json"],
     ["win32", "--%", "--target=--%"],
   ] as const)(

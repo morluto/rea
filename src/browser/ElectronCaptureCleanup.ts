@@ -21,7 +21,6 @@ import {
 
 type ElectronApplication = Awaited<ReturnType<typeof electron.launch>>;
 
-/** Transport acknowledgement and process-family release are independent facts. */
 export class ElectronCaptureCleanup {
   readonly #transport: AnalysisCleanupLease;
   readonly #processes: AnalysisCleanupLease;
@@ -34,14 +33,11 @@ export class ElectronCaptureCleanup {
     application: Pick<ElectronApplication, "close">,
     ownership: PersistentOwnedProcessGroup | undefined,
     lineage: ProcessLineageObservation | undefined,
-    // The host whose process tree this cleanup releases.
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {
     this.#ownership = ownership;
     this.#lineage = lineage;
     this.#transport = new AnalysisCleanupLease(async () => {
-      // A deadline stops this wait, not the underlying Playwright close. Reuse
-      // a still-running/fulfilled close; only a physical rejection permits retry.
       if (this.#closeOperation === undefined) {
         const closing = Promise.resolve().then(() => application.close());
         this.#closeOperation = closing;
@@ -115,8 +111,6 @@ export class ElectronCaptureCleanup {
   ): Promise<ProcessCleanupResult> {
     const current = await observeOwnedProcessLineage(ownership);
     if (current.status === "verified") this.#lineage = current;
-    // Cached POSIX group IDs are candidates only; the shared primitive checks
-    // current tokens/start identities. Windows requires this attempt's lineage.
     return cleanupElectronProcesses(
       ownership,
       this.platform === "win32" ? current : (this.#lineage ?? current),

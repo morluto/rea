@@ -24,8 +24,6 @@ it("retains every exclusion in a wide native-number reply through the owned deco
   ];
   const record = payload.records[0]!;
   record.location = { kind: "byte-range", offset: 0, bytes: original.length };
-  // Python's native projection retains 1e-07; the reply owner must also check
-  // the JavaScript spelling 1e-7 before retaining Evidence.
   record.reported = {
     values: Array.from({ length: count }, () => 1e-7),
     ordinary: 42,

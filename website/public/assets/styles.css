@@ -1,6 +1,5 @@
 :root {
   color-scheme: light;
-  /* Built from the logo: ink #14191e, paper #edf2f6, cyan #02adfa. */
   --ink: #14191e;
   --muted: #56626d;
   --line: #dbe3ea;
@@ -14,7 +13,6 @@
   --button-hover: #2a333c;
   --button-text: #ffffff;
   --selection: #c8e6f7;
-  /* Article body text; components inside an article keep their own color. */
   --article-text: #3a4550;
   --font-latin: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial;
   --font-code: "SFMono-Regular", Consolas, "Liberation Mono";
@@ -222,7 +220,6 @@ section[id] {
 }
 @media (forced-colors: active) {
   .language-picker summary::after {
-    /* Keep the mask visible with the user's high-contrast text color. */
     forced-color-adjust: none;
     background-color: CanvasText;
   }
@@ -231,7 +228,7 @@ section[id] {
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 0.5rem);
-  z-index: 12;
+  z-index: 21;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem;
@@ -342,7 +339,9 @@ section[id] {
   background: var(--soft);
   color: var(--ink);
 }
-/* The switch needs the theme script, which marks the root element. */
+.theme-toggle:not([aria-label]) {
+  visibility: hidden;
+}
 :root:not([data-theme]) .theme-toggle,
 .theme-toggle[hidden],
 .theme-toggle .theme-sun,
@@ -491,9 +490,6 @@ section[id] {
 }
 .home-setup .code-inline {
   margin-block: 1rem;
-}
-.home-setup > .caption {
-  margin-bottom: 0;
 }
 .code-block {
   margin-block: 1.3rem;
@@ -674,7 +670,6 @@ pre code {
 .page-heading {
   padding-block: 4.3rem 2.7rem;
 }
-/* An illustration under the introduction of a guide or post. */
 .page-art {
   display: block;
   width: 100%;
@@ -689,9 +684,6 @@ pre code {
   font-size: clamp(2.6rem, 5.5vw, 4.25rem);
 }
 .page-heading .lede {
-  max-width: 730px;
-}
-.page-heading .evidence-details {
   max-width: 730px;
 }
 .breadcrumb {
@@ -727,6 +719,35 @@ pre code {
   font-size: 0.85rem;
   color: var(--muted);
 }
+.guide-search {
+  max-width: 32rem;
+  margin-block: -0.75rem 2rem;
+  font-size: 1rem;
+}
+.guide-search ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 40vh;
+  overflow: auto;
+}
+.guide-search a,
+.guide-search [role="status"]:not(:empty) {
+  display: block;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.guide-search a:focus-visible {
+  outline-offset: -3px;
+}
+@media print {
+  .guide-search,
+  .contributors-search {
+    display: none;
+  }
+}
+.guide-search input,
 .contributors-search input {
   min-width: 0;
   width: 100%;
@@ -737,6 +758,7 @@ pre code {
   background: var(--page);
   color: var(--ink);
 }
+.guide-search input::placeholder,
 .contributors-search input::placeholder {
   color: var(--muted);
 }
@@ -794,6 +816,16 @@ pre code {
   top: 2rem;
   padding-top: 2.4rem;
   font-size: 0.875rem;
+}
+@media screen and (min-width: 641px) {
+  .contents {
+    max-height: calc(100svh - 4rem);
+    overflow-y: auto;
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    padding-bottom: 0.5rem;
+    scroll-padding-block: 0.5rem;
+  }
 }
 .contents p {
   font-weight: 600;
@@ -1043,15 +1075,25 @@ pre code {
   margin: 0;
 }
 .figure-viewport {
-  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
 .explanatory-figure img {
   display: block;
   width: 100%;
-  min-width: 880px;
   height: auto;
+}
+@media screen {
+  .figure-viewport {
+    overflow-x: auto;
+  }
+  .explanatory-figure img {
+    min-width: 880px;
+  }
+  .th04-ring-figure img,
+  .ctf-mask-figure img {
+    min-width: 680px;
+  }
 }
 .explanatory-figure figcaption {
   max-width: 800px;
@@ -1114,7 +1156,8 @@ pre code {
   margin-bottom: 0;
 }
 .aegis-demo .button:disabled,
-[data-aegis-check]:disabled {
+[data-aegis-check]:disabled,
+[data-aegis-check][aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
@@ -1321,23 +1364,6 @@ pre code {
 .prompt p {
   margin: 0;
 }
-.provider {
-  display: grid;
-  grid-template-columns: 105px minmax(0, 1fr);
-  gap: 1.3rem;
-  padding-block: 1.2rem;
-  border-top: 1px solid var(--line);
-}
-.provider h3 {
-  font-size: 1rem;
-  margin-top: 0.2rem;
-}
-.provider p {
-  margin-bottom: 0.5rem;
-}
-.provider a {
-  font-size: 0.9rem;
-}
 .small-heading {
   margin-top: 1.8rem;
 }
@@ -1479,10 +1505,6 @@ pre code {
 }
 .th04-overview {
   margin-bottom: 3.2rem;
-}
-.th04-ring-figure img,
-.ctf-mask-figure img {
-  min-width: 680px;
 }
 .notion-channel {
   color: var(--accent);
@@ -1648,6 +1670,9 @@ pre code {
   background: var(--page);
   border-bottom: 1px solid var(--line);
 }
+.home-page-nav:where([open]) {
+  z-index: 21;
+}
 .home-page-nav > summary {
   display: flex;
   align-items: center;
@@ -1718,7 +1743,6 @@ pre code {
 .home-workflow[id] {
   scroll-margin-top: 5.25rem;
 }
-/* Newcomers see the step-by-step guide before the shortcuts below it. */
 .home-setup-agent > .home-expert-shortcut {
   margin: 0.5rem 0 1.25rem;
   color: var(--ink);
@@ -1743,8 +1767,7 @@ pre code {
     border: 0;
     z-index: 2;
   }
-  /* Without the script the sidebar starts closed; its summary opens it. */
-  .home-page-nav[open] > summary {
+  .home-page-nav[open] > summary:not(:focus) {
     display: none;
   }
   .home-nav-links {
@@ -1790,12 +1813,9 @@ pre code {
   max-width: 56rem;
   text-align: center;
 }
-/* The scene spans the window; keep it from widening the page. */
 main:has(.home-art) {
   overflow-x: clip;
 }
-/* A night scene behind the introduction: a paper boat on a canal becomes a
-   ship of light. Dark theme only, since the scene is a night sky. */
 .home-art {
   display: none;
 }
@@ -1819,7 +1839,6 @@ main:has(.home-art) {
   height: 100%;
   object-fit: cover;
   object-position: 15% bottom;
-  /* Dim the picture itself so its colour survives behind white text. */
   filter: brightness(0.62) saturate(1.12);
 }
 .home-art::before {
@@ -1846,8 +1865,6 @@ main:has(.home-art) {
 :root[data-theme="dark"] .home-intro .lede {
   color: rgb(236 240 244 / 88%);
 }
-/* Over the scene, the outlined links get a frosted fill so they stay legible
-   when the picture behind them is busy. */
 :root[data-theme="dark"] .home-intro .community-links a {
   border-color: rgb(237 242 246 / 16%);
   background: rgb(11 14 17 / 55%);
@@ -1867,7 +1884,76 @@ main:has(.home-art) {
     background-image: url("hero/paper-boat-end.jpg");
   }
 }
-/* A question to the reader between the introduction and the buttons. */
+.home-announcement {
+  margin-block: -2.25rem 2.25rem;
+  font-family: var(--font-mono);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+.home-announcement a {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 1.4ch;
+  padding: 0.55rem 1.25rem;
+  border: 1px solid rgb(20 25 30 / 50%);
+  border-radius: 6px;
+  color: #36404a;
+  text-decoration: none;
+  transition: border-color 150ms ease;
+}
+.home-announcement a:hover,
+.home-announcement a:focus-visible {
+  border-color: currentColor;
+}
+.home-announcement-teaser::after {
+  content: "";
+  display: inline-block;
+  width: 0.32em;
+  height: 0.32em;
+  margin-inline-start: 1.4ch;
+  vertical-align: 0.2em;
+  background: currentColor;
+}
+.home-announcement-more {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.home-announcement-more::after {
+  content: "";
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-inline-start: 0.9ch;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 9 9 3M4 3h5v5' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.home-announcement-more:dir(rtl)::after {
+  scale: -1 1;
+}
+.home-announcement a:hover .home-announcement-more,
+.home-announcement a:focus-visible .home-announcement-more {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+:root[data-theme="dark"] .home-announcement a {
+  border-color: rgb(255 255 255 / 70%);
+  background: rgb(0 0 0 / 45%);
+  color: rgb(236 240 244 / 88%);
+  text-shadow: 0 1px 12px rgb(0 0 0 / 70%);
+}
+:root[data-theme="dark"] .home-announcement a:hover,
+:root[data-theme="dark"] .home-announcement a:focus-visible {
+  border-color: #fff;
+}
+@media (max-width: 850px) {
+  .home-announcement {
+    margin-block: -1rem 1.75rem;
+    font-size: 0.9rem;
+  }
+}
 .home-question {
   margin-block: 1.4rem 0;
   color: var(--ink);
@@ -1877,6 +1963,7 @@ main:has(.home-art) {
 }
 .home-intro h1 {
   margin-inline: auto;
+  overflow-wrap: anywhere;
   font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
@@ -1904,7 +1991,6 @@ main:has(.home-art) {
   max-width: 22rem;
   margin: 0.5rem 0 0;
 }
-/* Small community links under the hero buttons. */
 .community-links {
   display: flex;
   flex-wrap: wrap;
@@ -1938,7 +2024,6 @@ main:has(.home-art) {
     font-size: 0.85rem;
   }
 }
-/* Real REA sessions, one per showcase, switched by a row of tabs. */
 .showcase-tabs {
   display: grid;
   justify-items: center;
@@ -1984,6 +2069,9 @@ main:has(.home-art) {
   transform: scaleX(0);
   transform-origin: left;
 }
+html[dir="rtl"] .showcase-progress {
+  transform-origin: right;
+}
 .showcase-tabs [role="tabpanel"] {
   width: 100%;
 }
@@ -1998,7 +2086,6 @@ main:has(.home-art) {
 .showcase-tabs [role="tabpanel"] a:hover img {
   border-color: var(--line-strong);
 }
-/* The setup panel is the product window under the headline. */
 .home-setup {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
@@ -2058,7 +2145,6 @@ main:has(.home-art) {
   gap: 0.6rem 1.25rem;
   font-size: 0.85rem;
 }
-/* The label gets its own line so the platform links stay together. */
 .home-install-resources > span {
   flex-basis: 100%;
   color: var(--muted);
@@ -2161,9 +2247,6 @@ main:has(.home-art) {
   margin-block: 1.8rem 1.2rem;
   font-size: 1.05rem;
   color: var(--muted);
-}
-.comparison-question strong {
-  color: var(--ink);
 }
 .comparison-label {
   padding-bottom: 0.8rem;
@@ -2496,7 +2579,6 @@ main:has(.home-art) {
   margin-top: 1rem;
   font-size: 0.9rem;
 }
-.percent-figure figcaption,
 .dino-demo figcaption {
   margin-top: 0.8rem;
   color: var(--muted);
@@ -2617,9 +2699,6 @@ main:has(.home-art) {
   color: var(--muted);
   font-size: 0.95rem;
 }
-.dino-rule strong {
-  color: var(--ink);
-}
 .dino-loop {
   margin-top: 2rem;
 }
@@ -2695,6 +2774,14 @@ main:has(.home-art) {
     right: -30px;
     bottom: 36px;
   }
+  html[dir="rtl"] .expert-thought::before {
+    right: auto;
+    left: -18px;
+  }
+  html[dir="rtl"] .expert-thought::after {
+    right: auto;
+    left: -30px;
+  }
   .expert-illustration {
     width: 88px;
     height: 66px;
@@ -2702,7 +2789,7 @@ main:has(.home-art) {
   }
   .expert-caption {
     grid-column: 1 / -1;
-    text-align: left;
+    text-align: start;
   }
   .expert-step-selector button {
     font-size: 0.75rem;
@@ -2710,7 +2797,6 @@ main:has(.home-art) {
   .home-hero {
     padding-block: 2.8rem;
   }
-  /* On phones the scene sits under the text instead of behind the headline. */
   :root[data-theme="dark"] .home-art {
     top: -2.8rem;
   }
@@ -2771,13 +2857,12 @@ main:has(.home-art) {
   .container {
     width: calc(100% - 2.5rem);
   }
-  /* Keep every link on one line; the row scrolls sideways when it is full. */
   .navigation {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 1.1rem;
-    margin-inline: -1.25rem;
-    padding-inline: 1.25rem;
+    margin: -7px -1.25rem;
+    padding: 7px 1.25rem;
     overflow-x: auto;
     font-size: 0.875rem;
     scrollbar-width: none;
@@ -2848,10 +2933,6 @@ main:has(.home-art) {
   }
   .article .stats {
     gap: 1rem;
-  }
-  .provider {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.25rem;
   }
   .evidence-details[open]::details-content {
     padding-inline-start: 0.65rem;
@@ -2983,7 +3064,6 @@ main:has(.home-art) {
   }
 }
 
-/* Keep prose natural in each language while code and evidence stay left-to-right. */
 html:lang(zh),
 html:lang(ja),
 html:lang(ko),
@@ -3018,9 +3098,19 @@ html[dir="rtl"] .aegis-calculation {
   unicode-bidi: isolate;
   text-align: left;
 }
+html[dir="rtl"] .contributors-search input:not(:placeholder-shown) {
+  direction: ltr;
+  text-align: right;
+}
 html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
+}
+html[dir="rtl"] .expert-rule span,
+html[dir="rtl"] .agent-percent-rule strong {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: right;
 }
 @media (min-width: 851px) {
   html[dir="rtl"]
@@ -3094,7 +3184,6 @@ html[dir="rtl"] .brand-name {
   }
 }
 
-/* Select fonts with the appropriate CJK glyph forms. */
 :lang(ja) {
   --font-sans:
     var(--font-latin), "Hiragino Sans", "Hiragino Kaku Gothic ProN",
@@ -3131,9 +3220,6 @@ html[dir="rtl"] .brand-name {
   --font-sans: var(--font-latin), sans-serif;
   --font-mono: var(--font-code), monospace;
 }
-/* The language offer floats above the page so content never shifts. */
-/* It shares the bottom edge with the back-to-top button, which returns once
-   the offer is accepted or dismissed. */
 body:has(.language-suggestion) .back-to-top {
   display: none;
 }
@@ -3177,6 +3263,290 @@ body:has(.language-suggestion) .back-to-top {
 }
 @media print {
   .language-suggestion {
+    display: none;
+  }
+}
+
+.scroll-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 3px;
+  z-index: 20;
+  background: var(--accent);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+html[dir="rtl"] .scroll-progress {
+  transform-origin: 100% 50%;
+}
+
+.anchor-btn {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  margin-inline-start: 0.45rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72em;
+  line-height: 1;
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.article-section h2:hover .anchor-btn,
+.article-section h2:focus-within .anchor-btn,
+.anchor-btn:focus-visible {
+  opacity: 1;
+}
+.anchor-btn:hover {
+  background: var(--soft);
+  border-color: var(--line);
+  color: var(--accent);
+}
+@media (hover: none) {
+  .anchor-btn {
+    opacity: 0.65;
+  }
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  transform: translate(-50%, 12px);
+  opacity: 0;
+  pointer-events: none;
+  background: var(--ink);
+  color: var(--page);
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+.toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.has-toc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 3rem;
+  align-items: start;
+}
+.has-toc > * {
+  grid-column: 1;
+}
+.has-toc > .translation-notice,
+.has-toc > .page-heading {
+  grid-column: 1 / -1;
+}
+.toc {
+  display: none;
+}
+@media (min-width: 64rem) {
+  .has-toc {
+    grid-template-columns: minmax(0, 760px) 15rem;
+    justify-content: space-between;
+  }
+  .has-toc > .toc {
+    display: block;
+    position: sticky;
+    top: 2rem;
+    grid-column: 2;
+    font-size: 0.875rem;
+    padding-inline-start: 1rem;
+    border-inline-start: 1px solid var(--line);
+  }
+  .toc p {
+    margin: 0 0 0.5rem;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .toc ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .toc li + li {
+    margin-top: 0.25rem;
+  }
+  .toc a {
+    display: block;
+    padding: 0.3rem 0;
+    color: var(--muted);
+    text-decoration: none;
+    line-height: 1.4;
+  }
+  .toc a:hover,
+  .toc a[aria-current="true"] {
+    color: var(--accent);
+  }
+  .toc a[aria-current="true"] {
+    font-weight: 600;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anchor-btn,
+  .toast {
+    transition: none;
+  }
+}
+
+@media print {
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --ink: #000;
+    --muted: #333;
+    --line: #ccc;
+    --soft: #f4f6f8;
+    --raised: #f7f9fb;
+    --tint: #e0eff8;
+    --accent: #000;
+    --page: #fff;
+    --article-text: #3a4550;
+  }
+  .site-header,
+  .site-footer,
+  .skip-link,
+  .back-to-top,
+  .scroll-progress,
+  .toast,
+  .toc,
+  .home-page-nav,
+  .anchor-btn,
+  .copy-button,
+  .showcase-tablist,
+  button,
+  .aegis-clock-controls :is(label, input, .aegis-clock-scale, .actions),
+  [data-aegis-check],
+  .dino-controls {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+    color: #000;
+    font-size: 11pt;
+  }
+  :root[data-theme="dark"] .home-art {
+    display: none;
+  }
+  :root[data-theme="dark"] .home-intro :is(h1, .lede, .home-question) {
+    text-shadow: none;
+  }
+  :root[data-theme="dark"] .home-intro .lede,
+  :root[data-theme="dark"] .home-intro .community-links a,
+  :root[data-theme="dark"] .home-announcement a {
+    color: var(--ink);
+    text-shadow: none;
+  }
+  :root[data-theme="dark"] .home-intro .community-links a,
+  :root[data-theme="dark"] .home-announcement a {
+    border-color: var(--line);
+    background: none;
+  }
+  :where(:root[data-theme="dark"]) .article p,
+  :where(:root[data-theme="dark"]) .article li,
+  :where(:root[data-theme="dark"]) .guide-route span,
+  .article p,
+  .article li,
+  .guide-route span {
+    color: #000;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+  pre code {
+    overflow-wrap: anywhere;
+  }
+  .agent-terminal,
+  :where(:root[data-theme="dark"]) .agent-terminal,
+  :where(:root[data-theme="dark"]) .flow-node,
+  :where(:root[data-theme="dark"]) .code-key,
+  :where(:root[data-theme="dark"]) .notion-channel,
+  :where(:root[data-theme="dark"]) .prose-highlight,
+  :where(:root[data-theme="dark"]) .step-selector button[aria-pressed="true"],
+  :where(:root[data-theme="dark"])
+    .percent-operation
+    button[aria-pressed="true"],
+  :where(:root[data-theme="dark"]) .flow-result,
+  :where(:root[data-theme="dark"]) .home-nav-links a[aria-current="location"],
+  :where(:root[data-theme="dark"]) .step-comparison .is-active,
+  :where(:root[data-theme="dark"]) .button {
+    background: var(--soft);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  .terminal-header,
+  :where(:root[data-theme="dark"]) .terminal-header {
+    border-bottom-color: var(--line);
+    color: var(--muted);
+  }
+  .terminal-target,
+  .prompt-symbol,
+  .agent-terminal .copy-button {
+    color: var(--muted);
+  }
+  .agent-terminal .terminal-prompt {
+    color: #000;
+  }
+  .terminal-cursor {
+    display: none;
+  }
+  .article-section {
+    border: 0;
+    padding-block: 1rem;
+  }
+  a {
+    color: inherit;
+  }
+}
+
+.section-copy {
+  display: block;
+  margin-block: 0 1rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--accent);
+  background: var(--page);
+  cursor: pointer;
+}
+.section-copy:hover {
+  background: var(--tint);
+}
+.section-selection {
+  display: block;
+  width: 100%;
+  min-height: 9rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  font: 0.875rem/1.5 var(--font-mono);
+  color: var(--ink);
+  background: var(--raised);
+}
+@media print {
+  .section-copy,
+  .section-selection {
     display: none;
   }
 }

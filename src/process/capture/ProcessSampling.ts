@@ -49,7 +49,6 @@ type ProcessIdentitySnapshot = Pick<
   "pid" | "parent_pid" | "process_group_id" | "session_id" | "startTime"
 >;
 
-/** Prove that forkpty completed session setup and installed the run token. */
 const isInitializedPtyRoot = (options: {
   readonly rootPid: number;
   readonly expectedRunId: string;
@@ -86,7 +85,6 @@ const sampleLinux = async (
   );
   if (root.value === undefined)
     return samplingObservation([], root.diagnostics);
-  // Preserve the existing ps fallback when procfs cannot enumerate the root.
   if (root.value.children === undefined && !signal.aborted) {
     const fallback = await sampleLinuxFallback(context, root.value);
     return samplingObservation(
@@ -178,7 +176,6 @@ const readPsRows = async (
     ),
   );
 
-/** ps supplies candidate edges only; Linux identity and command remain procfs-owned. */
 const sampleLinuxFallback = async (
   context: SampleProcessContext,
   root: ProcessRow,
@@ -372,7 +369,6 @@ const sampleProcesses = async (
   return samplingObservation(samples, rows.diagnostics);
 };
 
-/** A private stop intent qualifies only explicit pure cancellation from every rejected read. */
 const isOwnedSamplingShutdown = (cause: unknown, reason: unknown): boolean => {
   const inspections = captureInspectionFailures(cause);
   return (
@@ -391,11 +387,9 @@ const isOwnedSamplingShutdown = (cause: unknown, reason: unknown): boolean => {
   );
 };
 
-/** Start bounded process-tree sampling and expose an awaited stop. */
 export const startProcessSampler = (options: {
   readonly rootPid: number;
   readonly runId: string;
-  /** The host whose process table is sampled: procfs on Linux, ps elsewhere. */
   readonly platform: NodeJS.Platform;
   readonly resourceScope: ProcessCaptureResourceScope;
   readonly started: number;

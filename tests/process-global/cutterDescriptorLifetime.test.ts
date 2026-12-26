@@ -252,7 +252,6 @@ it("does not assign a peer's later cancellation to a descriptor that already fai
       peerClose.reached(reading, "peer descriptor finalization"),
       firstClose.reached(reading, "first descriptor close"),
     ]);
-    // Let the first close rejection propagate while its peer remains gated.
     await new Promise((resolve) => setImmediate(resolve));
     controller.abort(reason);
     peerClose.release();

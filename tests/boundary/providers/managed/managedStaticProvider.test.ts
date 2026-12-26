@@ -81,7 +81,6 @@ it.each([
           ],
         },
       });
-      // The issue names the contract field; adapters render their option.
       expect(JSON.stringify(partial.value.result)).not.toContain(
         "--max-metadata",
       );
@@ -95,7 +94,6 @@ it.each([
         artifact: { sha256: createHash("sha256").update(bytes).digest("hex") },
         coverage: { state: "complete" },
       });
-      // The warmed snapshot must not bypass a later caller's smaller admission.
       expect(
         await client.execute(operation, {
           max_snapshot_bytes: bytes.length - 1,
@@ -261,7 +259,6 @@ it("classifies a source changed during managed snapshot acquisition as artifact_
     .spyOn(boundedFileBytes, "readBoundedFileBytes")
     .mockImplementation(async (...args) => {
       const observed = await original(...args);
-      // A size change is observable even when both writes share a filesystem timestamp.
       await truncate(path, bytes.length + 1);
       return observed;
     });

@@ -5,7 +5,6 @@ import {
   type HostPlatform,
 } from "../../platform/HostPlatform.js";
 
-/** Compose recorded-core inspection without acquiring a debugger or toolchain. */
 export const createRecordedCrashService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   host: HostPlatform = HOST_PLATFORM,

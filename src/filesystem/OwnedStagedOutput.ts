@@ -18,7 +18,6 @@ const identityOf = (stats: Stats): Identity => ({
 const sameIdentity = (stats: Stats, identity: Identity): boolean =>
   stats.dev === identity.dev && stats.ino === identity.ino;
 
-/** One atomically staged file and directory retained through verified cleanup. */
 export class OwnedStagedOutput {
   #file: OwnedFileHandle | undefined;
   #fileIdentity: Identity | undefined;
@@ -42,7 +41,6 @@ export class OwnedStagedOutput {
         return new OwnedStagedOutput(directory, undefined);
       return new OwnedStagedOutput(directory, identityOf(stats));
     } catch (cause: unknown) {
-      // Keep an owner that refuses deletion when creation identity is unknown.
       const owner = new OwnedStagedOutput(directory, undefined);
       owner.#identityFailure = cause;
       return owner;
@@ -55,7 +53,6 @@ export class OwnedStagedOutput {
     this.#file = file;
   }
 
-  /** Verify the staged name against its descriptor after the last write. */
   async assertReadyForPublication(content: string): Promise<void> {
     await this.#verifiedDirectory();
     if (this.#file !== undefined && !this.#fileClosed)
@@ -73,7 +70,6 @@ export class OwnedStagedOutput {
       throw new StagedOutputError("identity_changed", { path: content });
   }
 
-  /** Observe the descriptor's identity after its last write, then close it. */
   closeFile(): Promise<void> {
     const file = this.#file;
     if (file === undefined || this.#fileClosed) return Promise.resolve();
@@ -93,24 +89,18 @@ export class OwnedStagedOutput {
   async #observeFileIdentity(): Promise<void> {
     const file = this.#file;
     if (file === undefined) return;
-    // FAT and exFAT assign a file ID when the first write allocates storage,
-    // so only the descriptor's final identity can prove the staged pathname.
     try {
       this.#fileIdentity = identityOf(await file.handle.stat());
       this.#identityFailure = undefined;
     } catch (cause: unknown) {
-      // Preserve an already-verified post-write identity across cleanup retries;
-      // only record the failure if identity has never been observed yet.
       this.#identityFailure = cause;
     }
   }
 
-  /** Record that the staged file moved to the published destination by rename. */
   recordPublishedRename(): void {
     this.#publishedRename = true;
   }
 
-  /** Close the owned descriptor and remove only the exact staged entries. */
   close(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     if (this.#closeAttempt !== undefined) return this.#closeAttempt;
@@ -132,8 +122,6 @@ export class OwnedStagedOutput {
     await this.closeFile();
     await this.#verifiedDirectory();
 
-    // No descriptor was acquired when creating /content failed. Enumerate
-    // the owned directory instead of probing a possibly overlong child path.
     if (this.#file !== undefined) {
       const content = `${this.directory}/content`;
       let stagedFile: Stats | undefined;

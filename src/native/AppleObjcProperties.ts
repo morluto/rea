@@ -10,17 +10,11 @@ import {
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Presence of an undecoded `_classProperties` pointer slot. */
 export type UndecodedClassPropertyList =
   | { readonly kind: "absent" }
   | { readonly kind: "present"; readonly symbol?: string }
   | { readonly kind: "unreadable"; readonly reason: string };
 
-/**
- * Resolve a `_classProperties` pointer slot without decoding the list.
- * Only a raw or rebased zero establishes absence: a bound slot names a list
- * in another image, and a zero whose fixups are unknown may be either.
- */
 export const inspectUndecodedClassPropertyList = (
   read: { resolvePointer(address: bigint): PointerResolution },
   field: bigint,
@@ -45,18 +39,12 @@ export const inspectUndecodedClassPropertyList = (
 
 type ObjcProperty = z.infer<typeof objcPropertySchema>;
 
-/** Byte readers needed to decode an Objective-C `property_list_t`. */
 export interface ObjcPropertyReaders {
   u32(address: bigint): number;
   pointer(address: bigint): bigint;
   string(address: bigint): string;
 }
 
-/**
- * Decode one attribute string. An unfinished quoted or templated type leaves
- * later attributes ambiguous, so a missing `N` or `R` does not establish the
- * Objective-C defaults.
- */
 const decodePropertyAttributes = (
   name: string,
   attributes: string,
@@ -98,20 +86,18 @@ const decodePropertyAttributes = (
   return { property, complete };
 };
 
-/**
- * Split on separators outside quoted names and C++ template arguments in the
- * type attribute, and report whether those constructs are complete.
- */
 const splitAttributes = (
   attributes: string,
 ): { readonly tokens: string[]; readonly complete: boolean } => {
+  // Tokens are sliced from the source, so a long type attribute is scanned once.
   const tokens: string[] = [];
-  let current = "";
+  let start = 0;
   let quoted = false;
   let templateDepth = 0;
-  for (const character of attributes) {
+  for (let index = 0; index < attributes.length; index++) {
+    const character = attributes[index];
     if (character === '"') quoted = !quoted;
-    const inTypeAttribute = current.startsWith("T");
+    const inTypeAttribute = index > start && attributes[start] === "T";
     if (!quoted && inTypeAttribute && character === "<") templateDepth += 1;
     else if (
       !quoted &&
@@ -121,29 +107,23 @@ const splitAttributes = (
     )
       templateDepth -= 1;
     if (character === "," && !quoted && templateDepth === 0) {
-      tokens.push(current);
-      current = "";
-    } else current += character;
+      tokens.push(attributes.slice(start, index));
+      start = index + 1;
+    }
   }
-  tokens.push(current);
+  tokens.push(attributes.slice(start));
   return {
     tokens: tokens.filter((token) => token.length > 0),
     complete: !quoted && templateDepth === 0,
   };
 };
 
-/** One property-level decode problem, relative to the list's owner. */
 interface PropertyListIssue {
   readonly code: "property_decode_failed" | "property_attributes_incomplete";
   readonly message: string;
   readonly location: string;
 }
 
-/**
- * Decode `property_list_t { entsize_and_flags, count, property_t[] }`. Each
- * entry is decoded on its own, so one malformed entry is reported without
- * discarding the properties decoded before or after it.
- */
 export const readObjcPropertyList = (
   read: ObjcPropertyReaders,
   list: bigint,
@@ -197,7 +177,6 @@ export const readObjcPropertyList = (
   return { properties, issues };
 };
 
-/** Own the property-list pointer field and list, retaining the declaring owner on failure. */
 export const readObjcPropertiesOf = (
   read: ObjcPropertyReaders,
   field: bigint,

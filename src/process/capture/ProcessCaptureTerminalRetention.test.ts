@@ -164,7 +164,6 @@ it("retains PTY chunk boundaries when two output messages arrive fragmented", ()
     recordEvent: () => undefined,
     identifiers: () => [],
   });
-  // A PTY transports chunks, independently of the child's write boundaries.
   const chunks = ["SPARSE_CHILD_", "STARTED\r\n", "SPARSE_CHILD_", "DONE\r\n"];
   for (const chunk of chunks) onData?.(chunk);
 

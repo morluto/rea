@@ -16,19 +16,15 @@ const EXAMPLE_ID = "00000000-0000-4000-8000-000000000001";
 const strings = z.array(z.string());
 const computerId = z.uuid().describe("The id start_build_computer returned.");
 
-/** Where the person writes a secret's file, as the tools name it. */
 export const BUILD_SECRETS_FOLDER =
   "$XDG_CONFIG_HOME/rea/build-secrets/<handle>, or ~/.config/rea/build-secrets/<handle>";
 
-/** The export's description of withheld sign-in state. */
 export const WITHHELD_EXPORT_DESCRIPTION = `Files under the owned paths that changed between the ${SIGN_IN_START} and ${SIGN_IN_END} checkpoints, and those named in withhold, are withheld from the seed as sign-in or licence state: each becomes a secret setting the deploy takes from an environment variable as the file's bytes in base64, the README says how to fill it, a check may not name it, and REA keeps its bytes as the secret withheld_files names by handle, for start_build_computer's settings when witnessing; a file larger than ${String(MAX_WITHHELD_BYTES / 1024)} KiB cannot be withheld. With seed_sign_in, they are seeded instead, which needs a seed_sign_in consent from record_build_consent; every recorded consent ships as consent.json.`;
 
-/** The draft's list of the files it leaves out as withheld. */
 export const draftWithheldField = strings.describe(
   `Files that changed between ${SIGN_IN_START} and ${SIGN_IN_END}, which the draft leaves out and the export withholds from the seed.`,
 );
 
-/** act_on_build_computer's example of a typed secret. */
 export const TYPE_SECRET_EXAMPLE = {
   title: "Type a password the person put in a secret's file",
   input: {
@@ -38,7 +34,6 @@ export const TYPE_SECRET_EXAMPLE = {
   },
 } as const;
 
-/** The export's inputs for withheld sign-in state: files to withhold beside the window's, and seeding them with consent. */
 export const withholdInputFields = {
   withhold: z
     .array(buildStatePathSchema)
@@ -55,7 +50,6 @@ export const withholdInputFields = {
     ),
 };
 
-/** The export's report of withheld sign-in state: each file's variable and handle, and those seeded with consent. */
 export const withheldOutputFields = {
   withheld_files: z
     .array(
@@ -79,12 +73,10 @@ export const withheldOutputFields = {
   ),
 };
 
-/** Record the person's consent, in their words, for the export to ship and to gate seeding withheld state. */
 export const RECORD_BUILD_CONSENT_CONTRACT = {
   name: "record_build_consent",
   ...toolContractMetadata(
     "record_build_consent",
-    // Keeps the person's consent with the computer for the export to ship.
     toolEffects({
       mutatesSession: true,
       idempotent: false,

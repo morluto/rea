@@ -74,7 +74,6 @@ tester.run("no-positional-tool-contract", rule, {
 const sourcePath = (name: string) =>
   fileURLToPath(new URL(`./catalog-rule-fixture/${name}`, import.meta.url));
 
-/** Catalog sources the rule cannot read statically, with the refusal each one gets. */
 const UNSUPPORTED_COMPOSITIONS = [
   [
     "export const TOOL_CONTRACTS = buildCatalog();",

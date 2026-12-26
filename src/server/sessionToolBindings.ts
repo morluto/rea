@@ -1,3 +1,7 @@
+import {
+  artifactFamilyClusteringExecution,
+  resolveArtifactFamilyClusteringSources,
+} from "../application/artifacts/ArtifactFamilyClusteringEvidence.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { AnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -11,7 +15,7 @@ import { compareManagedMembersExecution } from "../application/managed/ManagedMe
 import { verifyManagedNativeBoundariesExecution } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionExecution } from "../application/managed/ManagedReconstructionService.js";
 import { compareFunctionEvidence } from "../application/investigation/FunctionComparisonEvidence.js";
-import { compareProcessEvidence } from "../application/process/ProcessComparisonService.js";
+import { acquireProcessComparisonEvidence } from "../application/process/ProcessComparisonService.js";
 import {
   buildCallPathEvidence,
   correlateStaticAndRuntimeEvidence,
@@ -25,7 +29,6 @@ import {
 } from "../application/artifacts/ArtifactComparisonEvidence.js";
 import {
   inventoryArtifactPath,
-  retainedInArtifactScope,
   type ArtifactPathInspectionDependencies,
 } from "../application/artifacts/ArtifactPathInspection.js";
 import {
@@ -51,7 +54,9 @@ import { traceApplicationFeatureEvidence } from "../application/javascript/JavaS
 import { traceJavaScriptSemanticsEvidence } from "../application/javascript/JavaScriptSemanticTraceService.js";
 import { compareStaticAndObservedEndpointsEvidence } from "../application/javascript/StaticObservedEndpointComparisonService.js";
 import { inspectEvtxArchiveEvidence } from "../application/evtxArchive/EvtxArchiveService.js";
+import { inspectNetTraceEvidence } from "../application/netTrace/NetTraceService.js";
 import { inspectNtfsJournalEvidence } from "../application/ntfs/NtfsJournalService.js";
+import { inspectCargoManifestEvidence } from "../application/cargoManifest/CargoManifestService.js";
 import { evaluateReconstructionCoverage } from "../application/ReconstructionCoverageService.js";
 import { exportEnvironmentBundleTool } from "../application/environment/environmentBundleTool.js";
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
@@ -63,6 +68,7 @@ import {
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
 import { toolContract } from "../contracts/toolContracts.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   MCP_TRANSPORT_EVIDENCE_LINKS,
@@ -71,7 +77,7 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
@@ -82,30 +88,20 @@ import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
 import { overwriteExceptOpenTarget } from "../application/binary/openTargetOverwrite.js";
 
-/**
- * The session that admits and records derived Evidence, and the artifact
- * resource scope its comparisons of caller-named files read under.
- */
 export interface SessionDerivedToolOptions {
   readonly session: BinarySessionPort;
   readonly resources: ArtifactResourceScope;
-  /** Inventories a comparison's path sources; absent, they are refused. */
   readonly createArtifactPathInspection?:
     | (() => Promise<ArtifactPathInspectionDependencies>)
     | undefined;
 }
 
-/** The artifact resource scope application workflows read caller-named files under. */
 export interface ApplicationWorkflowToolOptions {
   readonly resources: ArtifactResourceScope;
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly settings?: AnalysisSettingsReader;
 }
 
-/**
- * A committed residual unknown, with the receipt naming its revision and
- * mutation Evidence for a response too large to deliver.
- */
 const committedUnknown = (
   result: Result<ResidualUnknown, AnalysisError>,
 ): Result<DeclaredValue, AnalysisError> =>
@@ -135,10 +131,6 @@ const committedUnknown = (
       )
     : result;
 
-/**
- * An overflowing `list_unknowns` page: a smaller limit splits a page of more
- * than one row; one row that cannot fit needs the session export.
- */
 const unknownPageOverflow = (rows: number): OverflowRecovery => ({
   kind: "retained",
   next:
@@ -155,23 +147,23 @@ const unknownPageOverflow = (rows: number): OverflowRecovery => ({
         },
 });
 
-/** An overflowing `get_evidence_bundle` projection names its own smaller read. */
-const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
+const evidenceBundleOverflow = (
+  detail: Parameters<typeof inspectEvidenceBundle>[1]["detail"],
+): OverflowRecovery => ({
   kind: "retained",
   next: {
     operation: "get_evidence_bundle",
     guidance:
-      projection === "evidence-bundle-summary"
+      detail === "summary"
         ? MCP_TRANSPORT_EVIDENCE_SUMMARY
-        : projection === "evidence-link-inspection"
+        : detail === "links"
           ? MCP_TRANSPORT_EVIDENCE_LINKS
-          : projection === "evidence-record-selection"
+          : detail === "records"
             ? MCP_TRANSPORT_EVIDENCE_RECORDS
             : MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   },
 });
 
-/** A requested view, or the summary view a `detail: "summary"` request selects. */
 const requestedView = (input: {
   readonly detail?: "complete" | "summary";
   readonly view?: AnalysisViewRequest | undefined;
@@ -182,7 +174,6 @@ const exportEnvironmentBundleContract = toolContract(
   "export_environment_bundle",
 );
 
-/** A completed workflow that leaves no residual unknown. */
 const settledResult = (
   result: Result<EvidenceWorkflowExecution, AnalysisError>,
 ): Result<InvestigationWorkflowExecution, AnalysisError> =>
@@ -202,10 +193,10 @@ export const bindSessionDerivedTools = ({
   compare_process_captures: {
     admission: "sdk",
     session,
-    derive: (input, evidenceForAnalysis, signal) =>
-      compareProcessEvidence(input, evidenceForAnalysis, { signal }),
+    resources,
+    acquire: (input, { evidenceForAnalysis, signal }) =>
+      acquireProcessComparisonEvidence(input, evidenceForAnalysis, signal),
   },
-  // Investigation workflows validate their own raw request.
   find_changed_behavior: {
     admission: "application",
     session,
@@ -224,16 +215,35 @@ export const bindSessionDerivedTools = ({
     derive: (input, evidenceForAnalysis, signal) =>
       correlateStaticAndRuntimeEvidence(input, { evidenceForAnalysis }, signal),
   },
-  // Verification reads the session's immutable bundle as a whole.
   verify_reconstruction: {
     admission: "sdk",
     session,
-    derive: (input) => verifyReconstructionEvidence(input, session),
+    derive: (input, _evidenceForAnalysis, signal) =>
+      verifyReconstructionEvidence(input, session, signal),
   },
-  // Comparisons of caller-named files read them under the server's
-  // artifact resource scope before deriving.
+  cluster_artifacts: {
+    admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
+    workflow: async (input, { signal }) => {
+      const sources = await resolveArtifactFamilyClusteringSources(
+        input,
+        session.evidenceForAnalysis.bind(session),
+        signal,
+      );
+      return sources.ok
+        ? artifactFamilyClusteringExecution(sources.value)
+        : sources;
+    },
+  },
   compare_artifacts: {
     admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { evidenceForAnalysis, signal, resources }) => {
@@ -251,7 +261,7 @@ export const bindSessionDerivedTools = ({
                     await createArtifactPathInspection(),
                     source,
                     sourceSignal,
-                    retainedInArtifactScope(resources),
+                    resources.forCloseOwners(),
                   ),
               }),
         },
@@ -263,6 +273,10 @@ export const bindSessionDerivedTools = ({
   },
   compare_bundles: {
     admission: "sdk",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { signal, resources }) => {
@@ -271,7 +285,7 @@ export const bindSessionDerivedTools = ({
         resources,
       });
       return sources.ok
-        ? ok(() => bundleComparisonExecution(sources.value))
+        ? ok(() => bundleComparisonExecution(sources.value, signal))
         : sources;
     },
   },
@@ -365,6 +379,17 @@ export const bindApplicationWorkflowTools = (
           await inspectNtfsJournalEvidence(input, resources, signal),
         ),
     },
+    inspect_cargo_manifest: {
+      admission: "application",
+      workflow: async (input, { signal }) => {
+        const inspected = await inspectCargoManifestEvidence(input, resources, {
+          signal,
+        });
+        return inspectionExecution(
+          inspected.ok ? ok(inspected.value.evidence) : inspected,
+        );
+      },
+    },
     inspect_evtx_archive: {
       admission: "application",
       summary: async (input, options) => {
@@ -375,6 +400,11 @@ export const bindApplicationWorkflowTools = (
         );
         return inspected.ok ? ok(inspected.value.evidence) : inspected;
       },
+    },
+    inspect_nettrace: {
+      admission: "application",
+      summary: (input, options) =>
+        inspectNetTraceEvidence(input, resources, options),
     },
     inspect_playwright_trace: {
       admission: "sdk",
@@ -397,7 +427,6 @@ export const bindApplicationWorkflowTools = (
           signal,
         }),
     },
-    // The ledger refuses Evidence formats through the format owner.
     build_reconstruction_obligation_ledger: {
       admission: "application",
       workflow: async (input) => reconstructionObligationLedgerExecution(input),
@@ -423,13 +452,11 @@ export const bindApplicationWorkflowTools = (
           projectHarmonyApplicationEvidence(input, evidenceById, { signal }),
         ),
     },
-    // Plain results under the same admission as the workflows above.
     evaluate_reconstruction_coverage: {
       admission: "application",
       admitted: true,
       value: async (input) => evaluateReconstructionCoverage(input),
     },
-    // The export validates its own request so refusals name the field.
     export_environment_bundle: {
       admission: "application",
       admitted: true,
@@ -627,13 +654,20 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const bundle = session.immutableEvidenceBundle();
+      const snapshot = await session.snapshotEvidenceBundle(
+        "export_evidence_bundle",
+        signal,
+      );
+      if (!snapshot.ok) return snapshot;
+      const bundle = snapshot.value;
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
         overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
+        "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       );
       return evidenceBundleExportResult(bundle, written);
     },
@@ -649,7 +683,8 @@ export const bindSessionRecordTools = ({
         "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
-      if (signal.aborted)
+      await dispatchQueuedInterrupts();
+      if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
       const imported = session.importEvidenceBundle(loaded.value);
       return imported.ok
@@ -664,14 +699,12 @@ export const bindSessionRecordTools = ({
   get_evidence_bundle: {
     admission: "sdk",
     admitted: true,
-    value: async (input) => {
-      const inspected = inspectEvidenceBundle(session, input);
+    value: async (input, { signal }) => {
+      const inspected = await inspectEvidenceBundle(session, input, signal);
       return inspected.ok
         ? ok(
             new DeclaredValue(inspected.value, {
-              overflow: evidenceBundleOverflow(
-                isRecord(inspected.value) ? inspected.value.kind : undefined,
-              ),
+              overflow: evidenceBundleOverflow(input.detail),
             }),
           )
         : inspected;
@@ -680,17 +713,21 @@ export const bindSessionRecordTools = ({
   list_unknowns: {
     admission: "sdk",
     admitted: true,
-    value: async (input) => {
-      const page = session.listUnknownsPage({
-        ...(input.status === undefined ? {} : { status: input.status }),
-        ...(input.severity === undefined ? {} : { severity: input.severity }),
-        ...(input.domain === undefined ? {} : { domain: input.domain }),
-        offset: input.offset,
-        ...(input.limit === undefined ? {} : { limit: input.limit }),
-      });
+    value: async (input, { signal }) => {
+      const page = await session.listUnknownsPageForRequest(
+        {
+          ...(input.status === undefined ? {} : { status: input.status }),
+          ...(input.severity === undefined ? {} : { severity: input.severity }),
+          ...(input.domain === undefined ? {} : { domain: input.domain }),
+          offset: input.offset,
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+        },
+        signal,
+      );
+      if (!page.ok) return page;
       return ok(
-        new DeclaredValue(page, {
-          overflow: unknownPageOverflow(page.items.length),
+        new DeclaredValue(page.value, {
+          overflow: unknownPageOverflow(page.value.items.length),
         }),
       );
     },

@@ -39,7 +39,11 @@ import {
   type ElectronScriptMetadataRetention,
 } from "./CdpElectronScriptEvents.js";
 import { captureElectronScripts } from "./CdpElectronScripts.js";
-import { captureElectronWorkers } from "./CdpElectronWorkers.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+import {
+  captureElectronWorkers,
+  electronFrameSections,
+} from "./CdpElectronWorkers.js";
 import {
   authorizedElectronFile,
   type ElectronFileScope,
@@ -55,9 +59,7 @@ interface ElectronContext {
   readonly discovery: CdpEndpointDiscovery;
   readonly target: CdpEndpointTarget;
   readonly input: InspectElectronPageInput;
-  /** Header admission resolved by the provider's composition root. */
   readonly asarHeaderAdmission: AsarHeaderAdmission;
-  /** The provider's own ASAR descriptor owner, retried at its shutdown. */
   readonly files: ElectronFileScope;
   readonly signal?: AbortSignal;
   readonly progress?: ProgressReporter;
@@ -76,7 +78,6 @@ interface ElectronInspectionState {
   readonly excludedFrameGenerations: Set<string>;
   readonly scriptGenerations: WeakMap<ElectronScriptDraft, number>;
   readonly limitations: string[];
-  /** Scripts parsed when script capture took its snapshot. */
   capturedScriptCount: number | undefined;
   mainFrameId: string | undefined;
   lastProvenMainDocument: ElectronFrameDocument | undefined;
@@ -101,7 +102,6 @@ interface ElectronFrameDocument {
   readonly parentId: string | null;
 }
 
-/** Passively inspect one Electron file page from the selected CDP endpoint. */
 export const inspectCdpElectronPage = async (
   context: ElectronContext,
 ): Promise<ElectronPageInspection> => {
@@ -188,8 +188,6 @@ const runElectronInspection = async (
     "inspect_electron_page",
     context.signal,
   );
-  // Current inventory owns structural content; script attribution retains
-  // separately authorized generations observed during the whole window.
   const currentRead = await readCurrentFrames(
     context,
     state,
@@ -223,9 +221,6 @@ const runElectronInspection = async (
       "inspect_electron_page",
       "target_changed",
     );
-  // Scripts parsed after the snapshot were observed but not captured. Count
-  // them after the last read, as web capture does, so the inventory reports
-  // the omission instead of looking complete.
   const lateScripts =
     state.scripts.length - (state.capturedScriptCount ?? state.scripts.length);
   if (lateScripts > 0) state.completeness.drop("scripts", lateScripts);
@@ -255,7 +250,6 @@ const runElectronInspection = async (
   };
 };
 
-/** Sibling enumeration order is not a change to frame identity or ownership. */
 const frameInventoryIdentity = (
   frames: ElectronPageInspection["frames"],
 ): string =>
@@ -267,7 +261,6 @@ const frameInventoryIdentity = (
       .sort(compareUnicodeCodePoints),
   );
 
-/** Key a frame generation consistently for both authorization and capture. */
 const frameGenerationKey = (frameId: string, generation: number): string =>
   compositeKey([frameId, generation]);
 
@@ -276,8 +269,6 @@ const authorizeFrameGenerations = (
   state: ElectronInspectionState,
 ): void => {
   const unproven = markUnstableFrameRead(read, state);
-  // Never let a later authorization retroactively bless facts from an
-  // unproven generation, including descendants of an unknown document.
   for (const id of unproven) {
     const generation = state.frameGenerations.get(id) ?? 0;
     if ((read.generations.get(id) ?? 0) === generation)
@@ -299,7 +290,6 @@ const authorizeFrameGenerations = (
       );
 };
 
-/** A changed ancestor also invalidates descendants first discovered in this tree. */
 const unprovenFrameIds = (
   read: ElectronFrameRead,
   state: ElectronInspectionState,
@@ -330,7 +320,6 @@ const unprovenFrameIds = (
   return unproven;
 };
 
-/** Lifecycle events invalidate future attribution, never earlier script facts. */
 const advanceFrameGeneration = (
   event: CdpReceivedEvent,
   state: ElectronInspectionState,
@@ -338,8 +327,6 @@ const advanceFrameGeneration = (
   const frame = cdpFrameEvent(event);
   if (frame === undefined) return;
   const { facts, url: observation } = frame;
-  // A same-document event changes the cached identity, never its generation
-  // or authority. Later full-frame replay must compare with that current URL.
   if (facts.kind === "within_document") {
     const id = facts.frameId;
     if (id === null) return;
@@ -365,7 +352,6 @@ const advanceFrameGeneration = (
   )
     return;
   invalidateFrameGenerations(id, state);
-  // Event ancestry only invalidates future facts; it never authorizes a frame.
   const parent = facts.parentId;
   if (facts.parentRelation === "child" && parent !== null)
     state.frameParents.set(id, parent);
@@ -373,14 +359,12 @@ const advanceFrameGeneration = (
   if (document !== undefined) retainFrameDocument(id, document, state);
 };
 
-/** A stable loader and parent identify the document independently of its URL. */
 const sameFrameDocument = (
   left: ElectronFrameDocument,
   right: ElectronFrameDocument,
 ): boolean =>
   left.loaderId === right.loaderId && left.parentId === right.parentId;
 
-/** URL observations can move without replacing the loader-owned document. */
 const retainFrameDocument = (
   id: string,
   document: ElectronFrameDocument,
@@ -407,7 +391,6 @@ const retainFrameDocument = (
   if (id === state.mainFrameId) state.lastProvenMainDocument = document;
 };
 
-/** Tree and event observations invalidate the same document generation. */
 const invalidateFrameGenerations = (
   id: string,
   state: ElectronInspectionState,
@@ -431,7 +414,6 @@ const invalidateFrameGenerations = (
   }
 };
 
-/** Only a known URL and loader together can prove a duplicate document event. */
 const frameDocument = (
   facts: CdpFrameFacts,
   observation: CdpFrameUrlObservation,
@@ -449,7 +431,6 @@ const frameDocument = (
   return { url, loaderId: facts.loaderId, parentId: facts.parentId };
 };
 
-/** Protocol identities are observations, separate from asynchronous file authorization. */
 const seedFrameDocuments = (
   tree: CdpFrameTree,
   generations: ReadonlyMap<string, number>,
@@ -490,8 +471,6 @@ const seedFrameDocuments = (
     if (
       id !== null &&
       document !== undefined &&
-      // A same-document event can update identity without changing generation.
-      // Do not overwrite that newer observation with this in-flight tree.
       state.frameDocuments.get(id) === documents.get(id) &&
       (generations.get(id) ?? 0) === (state.frameGenerations.get(id) ?? 0)
     ) {
@@ -517,7 +496,6 @@ const authorizeInitialFrames = async (
     context.sessionId,
     context.signal,
   );
-  // Initial frames authorize attachment; the later inventory owns coverage.
   return await readCurrentFrames(context, state, new CdpCaptureCompleteness());
 };
 
@@ -526,8 +504,6 @@ const readCurrentFrames = async (
   state: ElectronInspectionState,
   completeness: CdpCaptureCompleteness,
 ): Promise<ElectronFrameRead> => {
-  // Snapshot before the asynchronous protocol and filesystem boundaries.
-  // A tree can only authorize the generations for which it was requested.
   const generations = new Map(state.frameGenerations);
   const documents = new Map(state.frameDocuments);
   const result = await context.connection.send(
@@ -593,9 +569,16 @@ const captureElectronContent = async (
 > => {
   await reportCapture(context.progress, 2, "Capturing Electron structure");
   const frameIds = new Set(frames.map((frame) => frame.frame_id));
+  await observeCdpFrameTargetCoverage(
+    context,
+    context.target.id,
+    frameIds,
+    state.completeness,
+    state.limitations,
+    electronFrameSections,
+  );
   const resources = await captureResources(context, state.completeness);
   const dom = await captureDom(context, state.completeness);
-  // Script capture snapshots this list before its first await.
   state.capturedScriptCount = state.scripts.length;
   const scripts = await captureElectronScripts({
     connection: context.connection,
@@ -685,9 +668,6 @@ export const captureFrames = async (
     const { facts, enclosing } = node;
     const frameId = facts.frameId;
     const parentId = facts.parentId;
-    // Only the enclosing tree root may omit its parent. Children must agree
-    // with a structurally proved enclosing frame, independent of its file policy.
-    // Malformed ancestry cannot grant proof to a frame or its descendants.
     const ancestryKnown =
       enclosing === undefined
         ? facts.parentRelation === "root"
@@ -793,7 +773,6 @@ const captureDom = async (
       context.signal,
     );
   } catch (cause: unknown) {
-    // A malformed snapshot leaves the DOM unknown rather than empty.
     if (!(cause instanceof CdpMalformedReply)) throw cause;
     invalid(null);
     return {
@@ -824,7 +803,6 @@ const captureDom = async (
       completeness.exclude("dom", "out_of_target_scope");
       continue;
     }
-    // The shared snapshot owner validates the parallel node arrays.
     const documentNodes = snapshotDocumentNodes(document.nodes, strings);
     if (documentNodes === undefined) {
       invalid(1);
@@ -859,7 +837,6 @@ const captureDom = async (
   };
 };
 
-/** Every tree read must retain the selected root independently of its URL. */
 const selectedMainFrame = (
   inventory: ElectronFrameInventory,
   selectedId: string | undefined,

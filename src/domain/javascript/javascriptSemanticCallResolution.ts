@@ -20,12 +20,10 @@ import {
 } from "./javascriptSemanticState.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 
-/** Resolution of one call target within the currently analyzed source. */
 export interface LocalCallableResolution {
   readonly callableIds: readonly string[];
   readonly complete: boolean;
   readonly reason: string;
-  /** A cycle cut depends on the active alias path and cannot be memoized. */
   readonly cycleDependent?: true;
 }
 
@@ -33,12 +31,10 @@ interface CallResolutionContext {
   readonly state: JavaScriptSemanticAnalysisState;
   readonly callableById: ReadonlyMap<string, JavaScriptSemanticCallable>;
   readonly seenInitializers: ReadonlySet<JavaScriptSemanticInitializer>;
-  /** Bindings on the active chain whose read selected every initializer. */
   readonly seenBindings: ReadonlySet<JavaScriptSemanticBindingState>;
   readonly bindingCache: WeakMap<t.Identifier, LocalCallableResolution>;
 }
 
-/** Inputs needed to resolve one local call target. */
 export interface ResolveLocalCallablesInput {
   readonly node: t.Node;
   readonly state: JavaScriptSemanticAnalysisState;
@@ -47,7 +43,6 @@ export interface ResolveLocalCallablesInput {
   readonly bindingCache: WeakMap<t.Identifier, LocalCallableResolution>;
 }
 
-/** Resolve local callable candidates without following dynamic properties. */
 export const resolveLocalCallables = (
   input: ResolveLocalCallablesInput,
 ): LocalCallableResolution =>
@@ -65,8 +60,6 @@ const resolveCallables = (
   node: t.Node,
   context: CallResolutionContext,
 ): LocalCallableResolution => {
-  // `unwrapPureSemanticSequenceExpression` strips all transparent layers and
-  // pure-leading sequences iteratively, so a single recursion step suffices.
   const unwrapped = unwrapPureSemanticSequenceExpression(node, context.state);
   if (unwrapped !== node) return resolveCallables(unwrapped, context);
   const direct = semanticCallableIdForNode(node);
@@ -104,9 +97,6 @@ const resolveIdentifier = (
       reason: `Unresolved call target ${node.name}.`,
     };
   const read = semanticBindingAtRead(binding, node, context.state);
-  // A full read re-enters the same candidate set wherever the chain returns
-  // to this binding. Close that cycle at the binding; position-narrowed reads
-  // keep their per-initializer cycle handling.
   const selectsAll = read.binding === binding;
   if (selectsAll && context.seenBindings.has(binding))
     return {
@@ -125,8 +115,6 @@ const resolveIdentifier = (
         }
       : context,
   );
-  // Knowing every local candidate does not prove that any write replaced the
-  // incoming value, or that a write in another activation precedes this read.
   const covered = read.hasDefiniteInitializer;
   const resolution =
     candidates.complete && !covered
@@ -136,9 +124,6 @@ const resolveIdentifier = (
           reason: `Call target ${binding.name} may retain an incoming value or an unordered assignment.`,
         }
       : candidates;
-  // Key by the immutable read, not binding identity: before/after snapshots
-  // differ. Cache cycle-independent partial results too, keeping alias
-  // diamonds linear even when their shared leaf has an unknown incoming value.
   if (!resolution.cycleDependent) context.bindingCache.set(node, resolution);
   return resolution;
 };
@@ -197,10 +182,6 @@ const resolveBindingCallables = (
   const callableIds = uniqueSorted(
     candidates.flatMap((candidate) => candidate.callableIds),
   );
-  // Pattern writes are owned reference facts, not ordinary initializers. A
-  // read may retain both an earlier callable and a conditional projected
-  // replacement. Until projected callable resolution is supported here,
-  // preserve known candidates without claiming they cover every target.
   const complete =
     !bindingAssignmentMayPrecede(context.state, binding, site) &&
     candidates.every(({ complete }) => complete);
@@ -229,7 +210,6 @@ const missingBindingInitializer = (
       : `Call target ${binding.name} has no local initializer.`,
 });
 
-/** Find all bindings introduced by one positional parameter pattern. */
 export const parameterBindings = (
   callable: JavaScriptSemanticCallable,
   index: number,

@@ -46,8 +46,29 @@ const hasGeometryHeaderAt = (bytes: Buffer, offset: number): boolean =>
   geometryMagicAt(bytes, offset) &&
   readUint32At(bytes, offset + 4, true) === GEOMETRY_SIZE;
 
-export const hasAndroidSuperGeometry = (prefix: Buffer): boolean =>
+const GEOMETRY_MAGIC_BYTES = Buffer.from([0x67, 0x44, 0x6c, 0x61]);
+
+const endsInsideGeometryMagic = (
+  bytes: Buffer,
+  fileSize: number,
+  offset: number,
+): boolean =>
+  bytes.length === fileSize &&
+  bytes.length > offset &&
+  bytes.length < offset + GEOMETRY_MAGIC_BYTES.length &&
+  bytes
+    .subarray(offset, bytes.length)
+    .equals(GEOMETRY_MAGIC_BYTES.subarray(0, bytes.length - offset));
+
+export const hasAndroidSuperGeometry = (
+  prefix: Buffer,
+  fileSize: number = prefix.length,
+): boolean =>
   geometryMagicAt(prefix, 0) ||
+  endsInsideGeometryMagic(prefix, fileSize, 0) ||
+  (geometryMagicAt(prefix, PRIMARY_GEOMETRY) &&
+    prefix.length < PRIMARY_GEOMETRY + GEOMETRY_SIZE) ||
+  endsInsideGeometryMagic(prefix, fileSize, PRIMARY_GEOMETRY) ||
   hasGeometryHeaderAt(prefix, PRIMARY_GEOMETRY) ||
   hasGeometryHeaderAt(prefix, BACKUP_GEOMETRY);
 
@@ -271,7 +292,7 @@ const readCopy = async (
   };
   return {
     copy,
-    partitions: readSuperPartitions(
+    ...readSuperPartitions(
       bytes,
       tablesOffset,
       descriptors,
@@ -287,8 +308,6 @@ const readCopy = async (
 };
 
 const copyFailure = (failure: FormatTargetFailure): SuperCopyFailure => {
-  // This parser reports structure, truncation, and coverage only. An
-  // unrecognized target is a different owner's result and is not metadata.
   if (
     failure.kind !== "malformed" &&
     failure.kind !== "truncated" &&
@@ -307,7 +326,6 @@ const attemptRead = async <T>(
   try {
     return ok(await read());
   } catch (cause: unknown) {
-    // Capacity, cancellation, and host I/O failures stop the operation.
     if (!(cause instanceof ParseFailureError) || cause.failure.kind === "limit")
       throw cause;
     return err(copyFailure(cause.failure));
@@ -374,6 +392,43 @@ const readSelectedGeometry = async (
   return result.value;
 };
 
+const unexaminedTail = (
+  fileSize: number,
+  examinedEnd: bigint,
+  description: string,
+): string | undefined => {
+  const extra = BigInt(fileSize) - examinedEnd;
+  return extra > 0n
+    ? `${String(extra)} byte(s) follow the ${description}, the first at offset ${String(examinedEnd)}, and were not examined.`
+    : undefined;
+};
+
+const unexaminedDeviceTail = (
+  fileSize: number,
+  deviceSizes: readonly bigint[],
+): string | undefined => {
+  if (deviceSizes.length === 0) return undefined;
+  const deviceBytes = deviceSizes.reduce((max, size) =>
+    size > max ? size : max,
+  );
+  return unexaminedTail(
+    fileSize,
+    deviceBytes,
+    `${String(deviceBytes)}-byte Android super block device declared by the metadata`,
+  );
+};
+
+const nonzeroBytes = (
+  bytes: Buffer,
+  offset: number,
+  region: string,
+): string | undefined => {
+  const first = bytes.findIndex((byte) => byte !== 0);
+  if (first === -1) return undefined;
+  const count = bytes.filter((byte) => byte !== 0).length;
+  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset + first)}, were not interpreted.`;
+};
+
 interface Inventory {
   readonly metadata: AndroidSuperImageMetadata;
   readonly partitions: readonly SuperPartition[];
@@ -436,6 +491,8 @@ export const readAndroidSuperImage = async (
     const copies: Copy[] = [];
     const failedCopies: CopyFailure[] = [];
     let coverage: Inventory["coverage"] = "complete";
+    const superDeviceSizes: bigint[] = [];
+    let templateEnd: number | undefined;
     let recordLimit: ParseFailureError | undefined;
     const partitions: SuperPartition[] = [];
     if (template) {
@@ -446,6 +503,10 @@ export const readAndroidSuperImage = async (
       });
       copies.push(parsed.copy);
       partitions.push(...parsed.partitions);
+      templateEnd =
+        parsed.copy.metadata_offset +
+        parsed.copy.header_size +
+        parsed.copy.tables_size;
     } else {
       for (let slot = 0; slot < geometry.slotCount; slot++) {
         const primary = {
@@ -497,6 +558,7 @@ export const readAndroidSuperImage = async (
         }
         copies.push(result.value.copy);
         partitions.push(...result.value.partitions);
+        superDeviceSizes.push(result.value.superDeviceBytes);
       }
       const firstFailure = failedCopies[0];
       if (copies.length === 0 && firstFailure !== undefined)
@@ -522,6 +584,28 @@ export const readAndroidSuperImage = async (
       limitations.push(
         "Some Android super linear extents extend beyond the captured image.",
       );
+    const reservedArea = template
+      ? undefined
+      : nonzeroBytes(await read(0, PRIMARY_GEOMETRY), 0, "reserved area");
+    const paddingOffset = geometry.offset + GEOMETRY_SIZE;
+    const geometryPadding = nonzeroBytes(
+      await read(paddingOffset, GEOMETRY_BLOCK - GEOMETRY_SIZE),
+      paddingOffset,
+      "geometry padding",
+    );
+    const deviceTail =
+      templateEnd === undefined
+        ? unexaminedDeviceTail(fileSize, superDeviceSizes)
+        : unexaminedTail(
+            fileSize,
+            BigInt(templateEnd),
+            `${String(templateEnd)}-byte Android super template metadata`,
+          );
+    for (const limitation of [reservedArea, geometryPadding, deviceTail]) {
+      if (limitation === undefined) continue;
+      coverage = "unknown";
+      limitations.push(limitation);
+    }
     const inventory: Inventory = {
       metadata: {
         kind: ANDROID_SUPER_FORMAT,

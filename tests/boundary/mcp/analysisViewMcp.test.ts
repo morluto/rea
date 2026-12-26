@@ -1,4 +1,8 @@
 import { evidenceResult } from "../../support/mcp/toolResult.js";
+import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
+import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import { BUNDLE_COMPARISON_PROVIDER } from "../../../src/domain/investigationProviders.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
 import {
   canonicalInputSchema,
@@ -19,9 +23,12 @@ import {
   environmentManifestHar,
 } from "../../fixtures/historicalHar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
@@ -31,6 +38,7 @@ import { InvestigationRecords } from "../../../src/application/investigation/Inv
 import { BinaryLayoutService } from "../../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import {
   jsonObjectSchema,
@@ -60,17 +68,23 @@ import {
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
 import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
+import { ggufFixture } from "../../fixtures/model/model.js";
 import {
   createIl2cppBinaryFixture,
   FIXTURE_RETURN_TYPE_NAME,
 } from "../../fixtures/il2cpp/binary.js";
-import {
-  analysisViewResultSchema,
-  il2cppMetadataSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { EVIDENCE_JSON_CACHE_CODE_UNITS } from "../../../src/domain/analysisView/evidenceJsonView.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
+import { il2cppMetadataSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import {
   BINARY_LAYOUT_TEST_PROVIDER,
   binaryLayoutFixture,
@@ -164,6 +178,104 @@ it.each(["ordinary", "oversized-singleton"] as const)(
   },
 );
 
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves model artifact metadata rows across %s byte-bounded pages",
+  async (kind) => {
+    const root = await createTestTempDirectory("rea-model-view-mcp-");
+    const path = join(root, `${kind}.gguf`);
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(90_000) : [8, 1_200_000, 8];
+    const fixture = ggufFixture({
+      tensors: [],
+      metadata: lengths.map((length, index) => {
+        const value = Buffer.from(
+          `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+          "utf8",
+        );
+        return {
+          key: `custom.entry_${String(index).padStart(2, "0")}`,
+          type: 8,
+          value: Buffer.concat([
+            (() => {
+              const len = Buffer.alloc(8);
+              len.writeBigUInt64LE(BigInt(value.length));
+              return len;
+            })(),
+            value,
+          ]),
+        };
+      }),
+    });
+    await writeFile(path, fixture.bytes);
+    const { client } = await connect();
+    const initial = await client.callTool({
+      name: "inspect_model_artifact",
+      arguments: {
+        path,
+        detail: "summary",
+        view: { collection: "metadata", offset: 0, limit: lengths.length },
+      },
+    });
+    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+    const first = analysisViewResultSchema.parse(
+      parseEvidence(initial.structuredContent).normalized_result,
+    );
+    if (first.kind !== "model-artifact" || first.view.collection !== "metadata")
+      throw new Error("Expected a model-artifact metadata page");
+    const pages = [first];
+    let next = first.coverage.next_offset;
+    const offsets: Array<number | null> = [next];
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: first.parent_evidence_id,
+          },
+          view: {
+            kind: "model-artifact",
+            collection: "metadata",
+            offset: next,
+            limit: lengths.length,
+          },
+        },
+      });
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "model-artifact" || page.view.collection !== "metadata")
+        throw new Error("Expected a model-artifact metadata page");
+      pages.push(page);
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(pages.length).toBeLessThanOrEqual(lengths.length);
+    }
+    for (const page of pages) {
+      expect(page.parent_evidence_id).toBe(first.parent_evidence_id);
+      expect(page.coverage.total).toBe(lengths.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    const rows = pages.flatMap((page) => page.items);
+    expect(rows).toHaveLength(lengths.length);
+    expect(
+      rows.map((row) => [row.index, "value" in row ? row.value : null]),
+    ).toEqual(
+      lengths.map((length, index) => [
+        index,
+        `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+      ]),
+    );
+  },
+);
+
 const connect = async (
   binaryLayout?: BinaryLayoutService,
   webNetworkCapture?: WebNetworkCaptureService,
@@ -177,7 +289,6 @@ const connect = async (
     clientIdentity: { name: "analysis-view-mcp", version: "1" },
     schemaValidator: schemaValidation,
     serverOptions: {
-      // These schema conformance cases exercise full nested constraints.
       environment: {
         ...process.env,
         REA_MCP_MAX_INPUT_ELEMENTS:
@@ -190,6 +301,294 @@ const connect = async (
     },
   });
 };
+
+const bundleComparisonFixture = (count: number, malformed?: number) => {
+  const changes = Array.from({ length: count }, (_, index) => ({
+    entity: "evidence",
+    key: `record-${index}`,
+    classification: index === malformed ? "malformed" : "added",
+    conclusion_kind: "observed_change",
+    left_evidence_ids: [],
+    right_evidence_ids: [`ev_${index.toString(16).padStart(64, "0")}`],
+    left_digest: null,
+    right_digest: "b".repeat(64),
+    limitations: [],
+  }));
+  return createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    BUNDLE_COMPARISON_PROVIDER,
+    {
+      predicateType: "rea.bundle-comparison",
+      operation: "compare_bundles",
+      parameters: {},
+      result: {
+        status: "changed",
+        left_bundle_sha256: "a".repeat(64),
+        right_bundle_sha256: "b".repeat(64),
+        summary: {
+          records_unchanged: 0,
+          records_added: count,
+          records_removed: 0,
+          records_changed: 0,
+          unknowns_unchanged: 0,
+          unknowns_added: 0,
+          unknowns_removed: 0,
+          unknowns_advanced: 0,
+          unknowns_diverged: 0,
+          unresolved: 0,
+        },
+        changes,
+        limitations: [],
+      },
+      confidence: "derived",
+      authority: "analyst-inference",
+    },
+  );
+};
+
+const bundleComparisonPage = (evidenceId: string, offset = 0) => ({
+  name: "inspect_analysis_view",
+  arguments: {
+    source: { kind: "retained-evidence", evidence_id: evidenceId },
+    view: { kind: "bundle-comparison", offset, limit: 1 },
+  },
+});
+
+it("stops a cold bundle comparison before selecting the page after cancellation", async () => {
+  const { client, session } = await connect();
+  const count = 2_049;
+  const parent = bundleComparisonFixture(count);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const controller = new AbortController();
+  const reachedCancellation = createDeferred<void>();
+  const originalResolve = evidenceInputResolver.resolveEvidenceInput;
+  const resolve = vi
+    .spyOn(evidenceInputResolver, "resolveEvidenceInput")
+    .mockImplementationOnce((...args) => {
+      const result = originalResolve(...args);
+      if (result.ok && result.value.evidence_id === parent.evidence_id) {
+        setImmediate(() => {
+          controller.abort();
+          reachedCancellation.resolve();
+        });
+      }
+      return result;
+    });
+  const page = vi.spyOn(byteBoundedViewRows, "selectByteBoundedViewRows");
+  const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
+  try {
+    const request = client.callTool(bundleComparisonPage(parent.evidence_id), {
+      signal: controller.signal,
+    });
+    const outcome = await request.then(
+      (reply) => ({ status: "fulfilled", reply }),
+      () => ({ status: "rejected" }),
+    );
+    expect(resolve, JSON.stringify(outcome)).toHaveBeenCalledTimes(1);
+    expect(resolve.mock.results[0]?.value).toMatchObject({
+      ok: true,
+      value: { evidence_id: parent.evidence_id },
+    });
+    await reachedCancellation.promise;
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "cancelled bundle comparison page",
+    );
+    expect(page).not.toHaveBeenCalled();
+    expect(outcome.status).toBe("rejected");
+    expect(observed.replies).toEqual([]);
+    expect(
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id),
+    ).toEqual([parent.evidence_id]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    page.mockRestore();
+    resolve.mockRestore();
+  }
+  await expect(client.ping()).resolves.toEqual({});
+  for (const offset of [0, count - 1]) {
+    const reply = await client.callTool(
+      bundleComparisonPage(parent.evidence_id, offset),
+    );
+    expect(
+      parseEvidence(reply.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: [{ key: `record-${offset}`, classification: "added" }],
+      coverage: {
+        examined: 1,
+        total: count,
+        next_offset: offset === 0 ? 1 : null,
+      },
+    });
+  }
+});
+
+it("reports the original index of a malformed bundle change outside the requested page", async () => {
+  const { client, session } = await connect();
+  const parent = bundleComparisonFixture(2_049, 2_048);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const reply = await client.callTool(bundleComparisonPage(parent.evidence_id));
+  expect(parseMcpToolError(reply).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: [
+            "source",
+            "normalized_result",
+            "changes",
+            2_048,
+            "classification",
+          ],
+        }),
+      ]),
+    },
+  });
+});
+
+it("cancels a far seek in an oversized retained Evidence JSON window", async () => {
+  const { client, session } = await connect();
+  const parent = createEvidence(
+    { path: "/fixtures/paged.txt", format: "file", sha256: "a".repeat(64) },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "paging_fixture",
+      parameters: {},
+      result: { text: "x".repeat(EVIDENCE_JSON_CACHE_CODE_UNITS + 1) },
+    },
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const expected = JSON.stringify(parent);
+  const offset = expected.length - 25;
+  const argumentsFor = (offset: number) => ({
+    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    view: { kind: "evidence-json", offset, limit: 1 },
+    retain_page: false,
+  });
+  const name = "inspect_analysis_view";
+  const controller = new AbortController();
+  const interruption = createDeferred<number>();
+  const cursorClosed = createDeferred<number>();
+  const jsonParts = jsonSerialization.jsonParts;
+  let armed = false;
+  let claimed = false;
+  const spy = vi.spyOn(jsonSerialization, "jsonParts");
+  spy.mockImplementation(function* (value, pretty) {
+    let seeking = false;
+    let traversed = 0;
+    try {
+      for (const part of jsonParts(value, pretty)) {
+        if (
+          armed &&
+          !claimed &&
+          value !== null &&
+          typeof value === "object" &&
+          "evidence_id" in value &&
+          value.evidence_id === parent.evidence_id
+        ) {
+          seeking = claimed = true;
+          setImmediate(() => {
+            interruption.resolve(traversed);
+            controller.abort();
+          });
+        }
+        if (seeking) traversed += part.length;
+        yield part;
+      }
+    } finally {
+      if (seeking) cursorClosed.resolve(traversed);
+    }
+  });
+  try {
+    const prefix = await client.callTool({ name, arguments: argumentsFor(0) });
+    expect(prefix.isError).not.toBe(true);
+    armed = true;
+    const read = client.callTool(
+      { name, arguments: argumentsFor(offset) },
+      { signal: controller.signal },
+    );
+    const outcome = await read.then(
+      () => "fulfilled",
+      () => "rejected",
+    );
+    expect(await interruption.promise).toBeLessThan(offset);
+    expect(outcome).toBe("rejected");
+    expect(await cursorClosed.promise).toBeLessThan(offset);
+    const retry = await client.callTool({
+      name,
+      arguments: argumentsFor(offset),
+    });
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      text: expected[offset],
+      coverage: {
+        examined: 1,
+        total: expected.length,
+        next_offset: offset + 1,
+      },
+    });
+  } finally {
+    controller.abort();
+    spy.mockRestore();
+  }
+}, 20_000);
+
+it("retains a selected view and its parent without encoding success after cancellation", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-view-cancel-");
+  const path = join(root, "api.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      openapi: "3.1.0",
+      paths: { "/items": { get: { operationId: "listItems" } } },
+    }),
+  );
+  const name = "inspect_api_contract";
+  const view = { kind: "api-contract", collection: "operations" };
+  const controller = new AbortController();
+  const reason = new Error("cancel before selected view encoding");
+  const observed = observeToolCall(name, { kind: "none" });
+  onTestFinished(() => observed.restore());
+  const selected = ToolResultDelivery.prototype.toSelectedViewToolResult;
+  const delivery = vi
+    .spyOn(ToolResultDelivery.prototype, "toSelectedViewToolResult")
+    .mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+      controller.abort(reason);
+      return selected.apply(this, args);
+    });
+  onTestFinished(() => {
+    delivery.mockRestore();
+  });
+  const request = { name, arguments: { path, view } };
+  await expect(
+    client.callTool(request, { signal: controller.signal }),
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  const serverSide = new Promise<never>(() => undefined);
+  await observed.cancelled(serverSide, "selected view reply encoding");
+  await observed.settled(serverSide, "cancelled selected view");
+  expect(observed.replies).toEqual([]);
+  expect(delivery).toHaveBeenCalledTimes(1);
+  const [call] = delivery.mock.calls;
+  const [prepared] = delivery.mock.results;
+  if (call === undefined || prepared?.type !== "return")
+    throw new Error("Expected selected view delivery");
+  parseCancelledMcpDelivery(await prepared.value);
+  const [page, { parent }] = call;
+  expect(session.evidenceById(page.evidence_id)).toEqual(page);
+  expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
+  await expect(client.ping()).resolves.toEqual({});
+  const next = await client.callTool(request);
+  expect(parseEvidence(next.structuredContent).normalized_result).toMatchObject(
+    { items: [{ method: "GET", path: "/items" }] },
+  );
+});
 
 it("selects every IL2CPP native type reference by rendered name with stable row identity", async () => {
   const { client } = await connect();
@@ -277,7 +676,6 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
     method_indices: [0],
   });
   expect(otherOwner.items).toEqual([]);
-  // Version 27 intentionally retains unavailable native display names as null.
   source = await inspect(27);
   for (const collection of [
     "return_types",
@@ -386,8 +784,8 @@ it("directs unsupported parent views to the evidence-json view", async () => {
     await readFile("docs/error-contract.schema.json", "utf8"),
   );
   for (const source of [
-    { kind: "inline", evidence: parent },
     { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    { kind: "inline", evidence: parent },
     { kind: "evidence-file", path: file },
   ]) {
     const response = await client.callTool({
@@ -409,18 +807,166 @@ it("directs unsupported parent views to the evidence-json view", async () => {
       },
     });
     expect(error).not.toHaveProperty("recovery");
+    expect(error.remediation.action).toContain(
+      'For a retained-evidence source, set top-level "retain_page": false',
+    );
     const page = await client.callTool({
       name: "inspect_analysis_view",
-      arguments: { source, view: { kind: "evidence-json" } },
+      arguments: {
+        source,
+        view: { kind: "evidence-json" },
+        ...(source.kind === "retained-evidence" ? { retain_page: false } : {}),
+      },
     });
     expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
-    const { normalized_result: view } = parseEvidence(page.structuredContent);
+    const evidence = parseEvidence(page.structuredContent);
+    if (source.kind === "retained-evidence")
+      expect(session.evidenceById(evidence.evidence_id)).toBeUndefined();
+    const view = evidence.normalized_result;
     expect(view).toMatchObject({
       kind: "evidence-json",
       coverage: { exhausted: true },
     });
     expect(JSON.parse((view as { text: string }).text)).toEqual(parent);
   }
+});
+
+it("reads a summary's parent views through the summary's own evidence_id", async () => {
+  const { client, session } = await connect();
+  const parent = analysisViewJavaScriptEvidence(
+    analysisViewJavaScriptAnalysisWithSource(),
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = (source: unknown, view: unknown) =>
+    client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view },
+    });
+  const evidence = (response: Awaited<ReturnType<typeof read>>) => {
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return parseEvidence(response.structuredContent);
+  };
+  const retained = (id: string) => ({
+    kind: "retained-evidence",
+    evidence_id: id,
+  });
+  const summary = evidence(
+    await read(retained(parent.evidence_id), { kind: "summary" }),
+  );
+  expect(summary.normalized_result).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: parent.evidence_id,
+  });
+  const modules = {
+    kind: "javascript",
+    collection: "modules",
+    projection: "references",
+    where: { path: "renderer.js" },
+    limit: 1,
+  };
+  const direct = evidence(await read(retained(parent.evidence_id), modules));
+  for (const source of [
+    retained(summary.evidence_id),
+    { kind: "inline", evidence: summary },
+  ]) {
+    const view = evidence(await read(source, modules));
+    expect(view.evidence_links).toEqual([parent.evidence_id]);
+    expect(view.normalized_result).toEqual(direct.normalized_result);
+  }
+  const { toolDefinition } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_analysis_view",
+    schemaValidation.assertions,
+  );
+  const imports = evidence(
+    await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: retained(summary.evidence_id),
+          view: {
+            ...modules,
+            where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+          },
+        },
+      },
+      { toolDefinition },
+    ),
+  );
+  expect(imports.normalized_result).toMatchObject({
+    kind: "javascript",
+    rows: [],
+    coverage: { total: 0, exhausted: true },
+  });
+  const page = evidence(
+    await read(retained(summary.evidence_id), { kind: "evidence-json" }),
+  );
+  expect(
+    JSON.parse((page.normalized_result as { readonly text: string }).text),
+  ).toEqual(summary);
+
+  const root = await createTestTempDirectory("rea-summary-bundle-mcp-");
+  const bundle = join(root, "bundle.json");
+  await writeFile(
+    bundle,
+    JSON.stringify(createEvidenceBundle([parent, summary])),
+  );
+  const { client: other } = await connect();
+  const fromFile = (view: unknown) =>
+    other.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "evidence-file",
+          path: bundle,
+          evidence_id: summary.evidence_id,
+        },
+        view,
+      },
+    });
+  const bundled = evidence(await fromFile(modules));
+  expect(bundled.evidence_links).toEqual([parent.evidence_id]);
+  expect(bundled.normalized_result).toEqual(direct.normalized_result);
+  const bundledPage = evidence(await fromFile({ kind: "evidence-json" }));
+  expect(
+    JSON.parse(
+      (bundledPage.normalized_result as { readonly text: string }).text,
+    ),
+  ).toEqual(summary);
+
+  const summaryOnly = join(root, "summary.json");
+  await writeFile(summaryOnly, JSON.stringify(createEvidenceBundle([summary])));
+  const summaryFile = {
+    kind: "evidence-file",
+    path: summaryOnly,
+    evidence_id: summary.evidence_id,
+  };
+  const retainedParent = evidence(await read(summaryFile, modules));
+  expect(retainedParent.evidence_links).toEqual([parent.evidence_id]);
+  expect(retainedParent.normalized_result).toEqual(direct.normalized_result);
+  const missingParent = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: summaryFile, view: modules },
+  });
+  expect(parseMcpToolError(missingParent)).toMatchObject({
+    error: {
+      details: {
+        reason: "missing",
+        evidence_id: parent.evidence_id,
+        diagnostics: { input_path: ["source"] },
+      },
+    },
+  });
+
+  const orphan = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: { kind: "inline", evidence: summary }, view: modules },
+  });
+  expect(parseMcpToolError(orphan)).toMatchObject({
+    error: {
+      details: { reason: "missing", evidence_id: parent.evidence_id },
+    },
+  });
 });
 
 it("reads all JSON pages from retained Evidence without spending investigation storage", async () => {
@@ -652,10 +1198,14 @@ it("projects opted-in query names identically from retained and portable MCP Evi
 
 it("discovers an oversized native dossier by exact metadata and reads its retained view", async () => {
   const { client, session } = await connect();
-  const advertised = (await client.listTools()).tools.find(
-    (tool) => tool.name === "inspect_analysis_view",
+  const { tools } = await client.listTools();
+  expect(tools.some((tool) => tool.name === "inspect_analysis_view")).toBe(
+    true,
   );
-  expect(advertised?.name).toBe("inspect_analysis_view");
+  const discovery = tools.find((tool) => tool.name === "get_evidence_bundle");
+  expect(discovery?.description).toContain(
+    "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
+  );
   const provider = { id: "ghidra", name: "Ghidra", version: "12.1.4" };
   const profile = createAnalysisProfile(provider, { language: "fixture" });
   const parent = createEvidence(
@@ -685,7 +1235,6 @@ it("discovers an oversized native dossier by exact metadata and reads its retain
     const retained = session.recordEvidence(record);
     if (!retained.ok) throw retained.error;
   }
-  // The summary stays compact however large the retained pseudocode is.
   const summary = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -733,7 +1282,6 @@ it("discovers an oversized native dossier by exact metadata and reads its retain
   const result = toolContract("get_evidence_bundle").outputSchema.parse(
     response.structuredContent,
   ).result;
-  // Two analyze_function records plus the retained summary view.
   expect(result).toMatchObject({
     kind: "evidence-bundle-summary",
     total_retained_records: 3,
@@ -971,7 +1519,6 @@ it("locates malformed PCAP results within inline and retained view sources", asy
     },
   ] as const;
   for (const { result, path, reason } of cases) {
-    // Authenticated fixture Evidence can still contain malformed operation data.
     const evidence = createEvidence(
       {
         path: "/recordings/input.pcap",
@@ -1071,8 +1618,6 @@ it("rejects self-contained WASM and EVM Evidence views when the subject format d
 });
 
 it("admits portable captures before SDK Evidence parsing and preserves capture caveats", async () => {
-  // Reach portable-capture memory admission with the 100,000-header fixture;
-  // the lower transport default has separate coverage.
   const { client } = await connect(undefined, undefined, 524_288);
   const dense = analysisViewCaptureEvidence(analysisViewObjectDenseCapture());
   const refused = await client.callTool({
@@ -1384,7 +1929,6 @@ it("reads successive native source pages directly from a completed-result transp
   );
   onTestFinished(() => harness.close());
   const { mcp: client, session, calls } = harness;
-  // Complete delivery of an oversized dossier fails transport and points at the retained parent.
   const failed = await client.callTool({
     name: "analyze_function",
     arguments: { procedure: "0x401000", detail: "complete" },
@@ -1946,7 +2490,6 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
 });
 
 it("extracts an environment state identically from retained, portable and file MCP Evidence", async () => {
-  // Full inline capture conformance explicitly selects its transport allowance.
   const { client, session } = await connect(undefined, undefined, 8_192);
   const {
     ajv,
@@ -2224,7 +2767,6 @@ it("projects an environment manifest identically from retained, portable and fil
   }
   expect(outputs[0]).toEqual(outputs[1]);
   expect(outputs[2]).toEqual(outputs[0]);
-  // JSON Schema cannot express "absolute"; the tool refuses a relative path when called.
   const relative = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {

@@ -9,11 +9,6 @@ import type { Result } from "../domain/result.js";
 import { ZodError } from "zod";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 
-/**
- * Bind the CLI selection before final cleanup or publication can retain it.
- * An omitted `callerPath` keeps the Evidence's own, binding only the named
- * auxiliary paths.
- */
 export const bindCliEvidenceCallerPath =
   (
     callerPath: string | undefined,
@@ -39,14 +34,12 @@ export const bindCliEvidenceCallerPath =
           additionalPaths,
         );
       } catch (cause) {
-        // Raw or invalid partial observations must retain their original form.
         if (!(cause instanceof ZodError)) throw cause;
       }
     }
     return result;
   };
 
-/** Finalize a one-shot file inspection with its original CLI selection. */
 export const finishCliEvidenceCommand = (
   callerPath: string,
   run: () => Promise<Result<Evidence, AnalysisError>>,

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { err, ok } from "../domain/result.js";
 import type { HopperClient } from "./HopperClient.js";
+import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { reconcileHopperCallers } from "./HopperCallerReconciliation.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import {
@@ -15,14 +16,8 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
-const identity = (address: string) => ({
-  address,
-  name: address,
-  symbol: null,
-  classification: null,
-  body: { available: false as const, reason: "unknown" },
-});
 const target = identity("0x2000");
 const caller = identity("0x3000");
 const edge = {
@@ -528,6 +523,20 @@ it("refuses expanded reference copies that exceed the retained scan budget", asy
       },
     },
   });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: "procedure_references",
+        allowance: "The Hopper caller reconciliation retention allowance",
+        allowance_kind: "report",
+        limit: HOPPER_CALLER_SCAN_RETENTION_BYTES,
+        unit: "bytes",
+      },
+    },
+  });
   expect(JSON.stringify(result.error.partialObservation)).not.toContain(huge);
 });
 
@@ -560,7 +569,6 @@ it("reports truncated target instructions and native callers", async () => {
 });
 
 it("counts UTF-8 JSON bytes on compact pages and shared expanded references against the retention budget", async () => {
-  // Each 4-byte emoji takes 4 UTF-8 JSON bytes while keeping JS string length smaller.
   const utf8Caller = { ...caller, name: "😀".repeat(200_000) };
   const refs = Array.from({ length: 6 }, (_, index) => ({
     ...compactEdge,
@@ -587,7 +595,6 @@ it("counts UTF-8 JSON bytes on compact pages and shared expanded references agai
       ),
     ),
   );
-  // Page fits (~800 KB < 4 MiB), while 6 expanded copies (~4.8 MB > 4 MiB) exceed retention.
   const result = await reconcileHopperCallers(
     { callTool } as unknown as HopperClient,
     "procedure_references",
@@ -609,7 +616,6 @@ it("counts UTF-8 JSON bytes on compact pages and shared expanded references agai
     },
   });
 
-  // Also verify page-level retention stops before exceeding HOPPER_CALLER_SCAN_RETENTION_BYTES.
   const hugePageCaller = { ...caller, name: "😀".repeat(1_100_000) };
   const pageOverCall = vi.fn().mockImplementation((method: string) =>
     Promise.resolve(

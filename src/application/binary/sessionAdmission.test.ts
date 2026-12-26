@@ -49,10 +49,6 @@ const activeTargetTools = TOOL_CONTRACTS.filter(
     "availability" in contract && contract.availability === "active-target",
 ).map(({ name }) => name);
 
-/**
- * Each active-target tool's call-time refusal carries the remediation that
- * binary_session advertises for it, in every session lane.
- */
 describe("session admission parity", () => {
   it.each([
     ["no target", async () => {}],

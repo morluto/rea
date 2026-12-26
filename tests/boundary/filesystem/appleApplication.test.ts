@@ -25,7 +25,6 @@ import { projectAppleApplicationEvidence } from "../../../src/application/Invent
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
 
-// Real ZIP entries cross the former component and bridge-candidate limits.
 const FRAMEWORK_COUNT = 250;
 const SCRIPT_COUNT = 40;
 const NATIVE_COUNT = 40;
@@ -214,7 +213,6 @@ describe("Apple application projection", () => {
 });
 
 const ENCRYPTED = { password: "fixture-only" };
-// A Unix symlink entry, which ZIP inventory reports without content identity.
 const SYMLINK = {
   msDosCompatible: false,
   versionMadeBy: 0x0314,
@@ -340,7 +338,6 @@ describe("macOS application projection", () => {
   it("projects a macOS .app directory inventory with nested bundle roles", async () => {
     const root = await createTestTempDirectory("rea-apple-macos-");
     const app = join(root, "Fixture.app");
-    // A complete thin arm64 header, as target admission requires.
     const machO = thinMach(0xcffaedfe, 0x0100000c);
     const files: [string, string | Uint8Array][] = [
       [
@@ -374,7 +371,6 @@ describe("macOS application projection", () => {
     const projection = appleApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(result).normalized_result,
     );
-    // The selected .app directory is named by its complete tree digest.
     expect(requireSuccessfulProjection(result).subject.identity).toEqual({
       kind: "directory",
       algorithm: "rea-directory-tree",
@@ -419,8 +415,6 @@ describe("Apple application projection completeness", () => {
     expect(projection.components.native_libraries).toHaveLength(NATIVE_COUNT);
     expect(projection.source_evidence_ids).toHaveLength(3);
     expect(new Set(projection.source_evidence_ids).size).toBe(3);
-    // One candidate per script/native pair. Deriving this catches a pairing
-    // regression, which the previous literal 10_201 could not.
     expect(projection.bridge_candidates).toHaveLength(
       SCRIPT_COUNT * NATIVE_COUNT,
     );

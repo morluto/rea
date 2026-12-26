@@ -15,13 +15,18 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "preserves signed ar member timestamps through CLI and MCP inventories",
+  "preserves ar names containing NRO0 and signed timestamps through CLI and MCP inventories",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ar-timestamps-");
     const source = join(root, "library.a");
-    const timestamps = [-86_400, -1, 0, 1_700_000_000];
-    const members = timestamps.map((timestamp, index) => {
-      const member = arMember(`member${String(index)}.o/`, "stored bytes");
+    const entries = [
+      ["member0-NRO0.o", -86_400],
+      ["member1.o", -1],
+      ["member2.o", 0],
+      ["member3.o", 1_700_000_000],
+    ] as const;
+    const members = entries.map(([name, timestamp]) => {
+      const member = arMember(`${name}/`, "stored bytes");
       member.write(String(timestamp).padEnd(12), 16, "ascii");
       return member;
     });
@@ -57,12 +62,7 @@ cliTest(
             logical_path,
             format_metadata?.kind === "ar-entry" ? format_metadata.mtime : null,
           ]),
-      ).toEqual(
-        timestamps.map((timestamp, index) => [
-          `member${String(index)}.o`,
-          timestamp,
-        ]),
-      );
+      ).toEqual(entries);
     }
   },
 );
@@ -161,8 +161,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-msvc-lib-");
     const source = join(root, "absolute-paths.lib");
-    // lib.exe records the absolute object path it was given in the
-    // NUL-terminated "//" table that follows its two linker members.
     await writeFile(
       source,
       Buffer.concat([
@@ -223,5 +221,43 @@ cliTest(
     expect(await readFile(join(output, "reflect.obj"), "utf8")).toBe(
       "reflect bytes",
     );
+  },
+);
+
+cliTest(
+  "keeps reading past an Arm64EC index outside its COFF position",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-coff-ar-");
+    const source = join(root, "import.lib");
+    await writeFile(
+      source,
+      Buffer.concat([
+        AR_MAGIC,
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        arMember("first.obj/", "first"),
+        arMember("/<ECSYMBOLS>/", "ec-index"),
+        arMember("next.obj/", "next"),
+      ]),
+    );
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    );
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(inventory.coverage.status).toBe("unknown");
+    expect(
+      inventory.occurrences.map(({ logical_path }) => logical_path),
+    ).toEqual([".", "first.obj", "next.obj"]);
+    expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+      kind: "ar",
+      symbol_tables: 2,
+    });
   },
 );

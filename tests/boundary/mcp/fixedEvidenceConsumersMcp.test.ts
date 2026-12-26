@@ -20,9 +20,6 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// These authenticated catalog examples are authored fixtures, not real-provider
-// verification. Their complete requests fit the default 1,024-element policy;
-// the largest is the 750-element export-shape pair. No input allowance is raised.
 const application = JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application;
 const semanticInput = {
   application,

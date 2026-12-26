@@ -62,8 +62,6 @@ const execute = async (
   }
 };
 
-// Signature inspection reads display, requirements and entitlements, then both
-// architecture states in the authored universal Mach-O fixture.
 const commandCases = [
   { operation: "list_architectures", tools: ["lipo"] },
   {

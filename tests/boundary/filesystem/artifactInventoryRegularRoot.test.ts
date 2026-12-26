@@ -19,6 +19,10 @@ import {
 } from "../../fixtures/artifactInventory.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createEvidence } from "../../../src/domain/evidence.js";
+import { artifactInventorySubject } from "../../../src/domain/artifactInventoryEvidence.js";
+import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
+import { ARTIFACT_GRAPH_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { DEFAULT_ASAR_MAX_HEADER_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
@@ -89,7 +93,7 @@ it("shares the examined-entry allowance across directory and embedded archive tr
     scope: "container-entries",
     status: "unknown",
   });
-  expect(bounded.occurrences).toHaveLength(3); // The root does not consume a member slot.
+  expect(bounded.occurrences).toHaveLength(3);
   expect(bounded.limitations).toEqual(
     expect.arrayContaining([
       expect.stringContaining("acquisition allowance exhausted"),
@@ -130,8 +134,6 @@ it.skipIf(process.platform === "win32")(
     const sawPipe = bounded.limitations.some((message) =>
       message.includes('omitted fifo at "pipe"'),
     );
-    // Native listings can put either child first. Only one can use the budget
-    // slot that remains after admitting the archive itself.
     expect(Number(sawMember) + Number(sawPipe)).toBe(1);
     expect(bounded.limitations).toEqual(
       expect.arrayContaining([
@@ -162,8 +164,6 @@ it("rejects a root path replaced between its initial stat and open", async () =>
 it("keeps unavailable container traversal distinct from observed root bytes", async () => {
   const root = await createTestTempDirectory("rea-artifact-root-scope-");
   const path = join(root, "fixture.pkg");
-  // A recognized XAR prefix that cannot be decoded still inventories the root
-  // hash and records a truncated-header refusal instead of inventing children.
   await writeFile(path, Buffer.from("xar!fixture"));
   const inventory = await inventoryArtifact(path);
   expect(inventory.manifest).toMatchObject({
@@ -214,6 +214,38 @@ it("retains root identity without asserting absent children for an unclassified 
   expect(inventory.coverage).toEqual({ scope: "root", status: "complete" });
   expect(inventory.limitations).toEqual([
     expect.stringMatching(/root bytes only.*child.*not examined/iu),
+  ]);
+});
+
+it("routes a plain Cargo.toml by name because no recognizer claims its bytes", async () => {
+  const root = await createTestTempDirectory("rea-cargo-manifest-root-");
+  const path = join(root, "Cargo.toml");
+  await writeFile(path, '[package]\nname = "fixture"\nversion = "0.1.0"\n');
+  const inventory = await inventoryArtifact(path);
+  expect(inventory.manifest.root_format).toBe("file");
+
+  const inspection = createArtifactInspection(
+    createEvidence(
+      artifactInventorySubject(path, inventory),
+      ARTIFACT_GRAPH_PROVIDER,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: inventory,
+        rawResult: null,
+        limitations: inventory.limitations,
+        locations: [],
+      },
+      { immutable: true },
+    ),
+    undefined,
+    { path },
+  );
+  expect(inspection.next_probes).toEqual([
+    expect.objectContaining({
+      operation: "inspect_cargo_manifest",
+      authority: "artifact-bytes",
+    }),
   ]);
 });
 

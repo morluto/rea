@@ -28,12 +28,14 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { CliInputFailure } from "../cliLogging.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
@@ -41,18 +43,27 @@ import {
 } from "../application/Utf8JsonInput.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
-/**
- * Scopes of JSON-input files whose close still failed after their owner's
- * retry. The process owns them until final CLI cleanup retries the close, so
- * a handle never loses its owner when parsing returns, and a later read never
- * inherits an earlier file's cleanup.
- */
 const retainJsonInput = registerCliScopeCleanup(
   "json-input",
   "JSON input cleanup failed",
 );
 
-/** Parse inline JSON, standard input ('-'), or one local JSON file, honoring optional caller cancellation. */
+type CliJsonInputFailure = {
+  readonly ok: false;
+  readonly kind: "invalid-inline" | "input-failure";
+  readonly error: CliInputFailure;
+};
+
+const inputFailure = (
+  analysis: AnalysisError,
+  source?: CliInputFailure["source"],
+  callerLifetime?: CliInputFailure["callerLifetime"],
+): CliJsonInputFailure => ({
+  ok: false,
+  kind: "input-failure",
+  error: new CliInputFailure(analysis, source, callerLifetime),
+});
+
 export const parseCliJsonInput = async (
   value: string,
   operation: string,
@@ -62,33 +73,18 @@ export const parseCliJsonInput = async (
     readonly stdin?: Readable;
   },
 ): Promise<
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: JsonValue }
+  { readonly ok: true; readonly value: unknown } | CliJsonInputFailure
 > => {
-  const cancelled = (cause: unknown) => ({
-    ok: false as const,
-    error: {
-      error: "Application workflow failed",
-      ...projectAnalysisError(cancelledBy(operation, carriedReason(cause))),
-    },
-  });
-  if (signal?.aborted) return cancelled(signal.reason);
-  // Lets the file's owner retry a refused close before reporting it.
+  const cancelled = (cause: unknown) =>
+    inputFailure(cancelledBy(operation, carriedReason(cause)));
+  if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
   try {
     const inline = safeParseJson(value);
     if (inline.ok) {
       if (!options?.snapshot) return { ok: true, value: inline.value };
       const sealed = await sealOwnedJsonInput(inline.value, operation, signal);
-      return sealed.ok
-        ? { ok: true, value: sealed.value }
-        : {
-            ok: false,
-            error: {
-              error: "Application workflow failed",
-              ...projectAnalysisError(sealed.error),
-            },
-          };
+      return sealed.ok ? sealed : inputFailure(sealed.error);
     }
     const parsed =
       value === "-"
@@ -109,23 +105,19 @@ export const parseCliJsonInput = async (
       }),
     );
     return finalized.ok
-      ? { ok: true, value: finalized.value }
-      : {
-          ok: false,
-          error: {
-            error: "Application workflow failed",
-            ...projectAnalysisError(finalized.error),
-            ...(parsed.ok
-              ? {}
-              : {
-                  input_path: value,
-                  input_reason:
-                    parsed.error._tag === "AnalysisInputError"
-                      ? "invalid-json"
-                      : "too-large",
-                }),
-          },
-        };
+      ? finalized
+      : inputFailure(
+          finalized.error,
+          parsed.ok
+            ? undefined
+            : {
+                path: value,
+                reason:
+                  parsed.error._tag === "AnalysisInputError"
+                    ? "invalid-json"
+                    : "too-large",
+              },
+        );
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) {
       retainJsonInput(resources);
@@ -133,24 +125,12 @@ export const parseCliJsonInput = async (
     }
     if (cause instanceof JsonInputCancellationFailure)
       return cancelled(cause.reason);
-    if (cause instanceof JsonInputPhysicalReadFailure)
-      return jsonFileReadError(value, operation, cause.physicalCause);
-    if (isAbortOf(cause, signal)) return cancelled(signal.reason);
-    if (accessDeniedSystemCode(cause) !== undefined)
-      return jsonFileReadError(value, operation, cause);
     if (
-      ["{", "["].includes(value.trimStart()[0] ?? "") &&
-      cannotBeAnExistingFile(cause) &&
-      !hasExplicitJsonFileExtension(value)
+      !(cause instanceof JsonInputPhysicalReadFailure) &&
+      isAbortOf(cause, signal)
     )
-      return { ok: false, error: inputError(operation) };
-    if (
-      !(cause instanceof Error) ||
-      !("code" in cause) ||
-      typeof cause.code !== "string"
-    )
-      throw cause;
-    return jsonFileReadError(value, operation, cause);
+      return cancelled(signal.reason);
+    return jsonFileReadError(value, operation, observeReadFailure(cause));
   }
 };
 
@@ -168,7 +148,7 @@ const readCliJsonStdin = async (
 > => {
   const stream = options?.stdin ?? process.stdin;
   const maxBytes = DEFAULT_MAX_STDIN_BYTES;
-  const chunks: Buffer[] = [];
+  let buffer = Buffer.alloc(0);
   let totalBytes = 0;
   const requireHeadroom = (): void => {
     const heap = getHeapStatistics();
@@ -177,9 +157,8 @@ const readCliJsonStdin = async (
       options?.snapshot,
     );
     if (requiredBytes > heap.total_available_size)
-      throw new AnalysisResourceConstraintError(
+      throw measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read and parse the complete JSON stdin document",
         {
           input_path: "-",
@@ -188,10 +167,9 @@ const readCliJsonStdin = async (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
   };
-  // Destroying the reader wakes an idle next(); polling inside the loop cannot.
   const abort =
     signal === undefined
       ? undefined
@@ -202,6 +180,7 @@ const readCliJsonStdin = async (
     try {
       for await (const chunk of stream) {
         signal?.throwIfAborted();
+        const offset = totalBytes;
         totalBytes +=
           typeof chunk === "string"
             ? Buffer.byteLength(chunk)
@@ -217,11 +196,29 @@ const readCliJsonStdin = async (
                 input_bytes: totalBytes,
                 max_stdin_bytes: maxBytes,
               },
-              { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+              fixedAllowanceOptions("The CLI JSON stdin allowance", "input", {
+                limit: maxBytes,
+                unit: "bytes",
+                narrowing: "Pass a local JSON file path as the argument.",
+              }),
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        if (totalBytes > buffer.length) {
+          const capacity = Math.min(
+            maxBytes,
+            Math.max(totalBytes, buffer.length * 2),
+          );
+          const grown = Buffer.alloc(capacity);
+          buffer.copy(grown, 0, 0, offset);
+          buffer = grown;
+        }
+        if (typeof chunk === "string") buffer.write(chunk, offset);
+        else
+          buffer.set(
+            chunk instanceof Uint8Array ? chunk : Buffer.from(chunk),
+            offset,
+          );
       }
     } catch (cause: unknown) {
       if (
@@ -235,10 +232,9 @@ const readCliJsonStdin = async (
       abort?.[Symbol.dispose]();
     }
     signal?.throwIfAborted();
-    // Recheck live headroom before concatenation, UTF-8 decoding and JSON.parse.
     requireHeadroom();
     const parsed = parseUtf8Json(
-      Buffer.concat(chunks, totalBytes),
+      buffer.subarray(0, totalBytes),
       operation,
       "-",
     );
@@ -273,28 +269,9 @@ const readCliJsonStdin = async (
   }
 };
 
-const accessDeniedSystemCode = (
-  cause: unknown,
-): "EACCES" | "EPERM" | undefined => {
-  if (!(cause instanceof Error) || !("code" in cause)) return undefined;
-  return cause.code === "EACCES" || cause.code === "EPERM"
-    ? cause.code
-    : undefined;
-};
-
-/**
- * A `file:` URL or `scheme://` URL is not an operator-relative filesystem path.
- * One-letter prefixes stay paths so Windows drive paths resolve normally.
- */
 const URL_REFERENCE_SOURCE = "(?:[Ff][Ii][Ll][Ee]:|[A-Za-z][A-Za-z0-9+.-]+://)";
 const URL_REFERENCE = new RegExp(`^${URL_REFERENCE_SOURCE}`, "u");
 
-/**
- * A caller-path field of a CLI JSON document as the CLI admits it: any
- * nonblank local spelling, which it resolves, but not a URL, which it leaves
- * for the contract to refuse. The URL pattern spells case-insensitivity out so
- * JSON Schema, which carries no regex flags, advertises the same rule.
- */
 export const cliJsonCallerPathSchema = localPathStringSchema
   .regex(/\S/u, "must be a nonblank local path")
   .regex(
@@ -302,14 +279,6 @@ export const cliJsonCallerPathSchema = localPathStringSchema
     "must be a local path, not a URL",
   );
 
-/**
- * Resolve named string fields of CLI-supplied JSON against the operator
- * working directory. Each entry is a key path from the document root; only
- * fields holding nonblank, non-URL strings are resolved, everything else passes
- * through untouched so shared schemas can reject blank paths and URLs. Shared MCP
- * contracts reject relative paths, so CLI workflows resolve operator-relative
- * values before validation.
- */
 export const resolveCliJsonPaths = (
   value: unknown,
   paths: ReadonlyArray<ReadonlyArray<string>>,
@@ -344,37 +313,17 @@ const resolveJsonPath = (
   return Object.fromEntries(entries);
 };
 
-const cannotBeAnExistingFile = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  (cause.code === "ENOENT" ||
-    cause.code === "ENAMETOOLONG" ||
-    cause.code === "ENOTDIR");
+const cannotBeAnExistingFile = (code: string | undefined): boolean =>
+  code === "ENOENT" || code === "ENAMETOOLONG" || code === "ENOTDIR";
 
 const hasExplicitJsonFileExtension = (value: string): boolean =>
   value.toLowerCase().endsWith(".json");
 
-const inputError = (operation: string): JsonValue => ({
-  error: "Application workflow failed",
-  ...projectAnalysisError(
-    new AnalysisInputError(operation, undefined, [
-      { path: [], reason: "invalid_format", expected: "JSON" },
-    ]),
-  ),
-});
-
-/**
- * The file's final close failed after its owner's retry, so the handle
- * stays retained with the process until final CLI cleanup. Report the
- * incomplete cleanup and the file, keeping why the read stopped (its typed
- * refusal, descriptor failure or cancellation) as the primary failure.
- */
 const jsonFileCleanupError = (
   path: string,
   operation: string,
   failure: RegularFileCleanupFailure,
-) => {
+): CliJsonInputFailure => {
   const cleanup = new ProviderCleanupError(
     "json-input-file",
     [path],
@@ -387,22 +336,15 @@ const jsonFileCleanupError = (
     { operation, cause: failure },
   );
   const primary = jsonFileCleanupPrimary(path, operation, failure);
-  return {
-    ok: false as const,
-    error: {
-      error: "Application workflow failed",
-      ...projectAnalysisError(
-        primary === undefined
-          ? cleanup
-          : analysisErrorWithCleanupFailure(primary, cleanup, operation),
-        "invocation",
-      ),
-      input_path: path,
-    },
-  };
+  return inputFailure(
+    primary === undefined
+      ? cleanup
+      : analysisErrorWithCleanupFailure(primary, cleanup, operation),
+    { path },
+    "invocation",
+  );
 };
 
-/** Translate the read's recorded outcome once, before cleanup is composed. */
 const jsonFileCleanupPrimary = (
   path: string,
   operation: string,
@@ -417,15 +359,8 @@ const jsonFileCleanupPrimary = (
     if (cause instanceof AnalysisError) return cause;
     if (cause instanceof JsonInputCancellationFailure)
       return cancelledBy(operation, carriedReason(cause.reason));
-    return jsonFileReadFailure(
-      path,
-      operation,
-      cause instanceof JsonInputPhysicalReadFailure
-        ? cause.physicalCause
-        : cause,
-    );
+    return jsonFileReadFailure(path, operation, observeReadFailure(cause));
   }
-  // The read's own refusal, returned as a failed result.
   const decoded = outcome.value as
     | { readonly ok?: unknown; readonly error?: unknown }
     | undefined;
@@ -436,37 +371,58 @@ const jsonFileCleanupPrimary = (
     : cancelledBy(operation, carriedReason(cancellation.reason));
 };
 
-/** A descriptor or selection failure, refused as access or as an unreadable input. */
-const jsonFileReadFailure = (
-  path: string,
-  operation: string,
-  cause: unknown,
-): AnalysisInputError | AnalysisAccessDeniedError => {
-  const systemCode = accessDeniedSystemCode(cause);
-  return systemCode === undefined
-    ? new AnalysisInputError(operation, { cause }, [
-        readFailureIssue(path, cause),
-      ])
-    : new AnalysisAccessDeniedError(operation, path, systemCode, { cause });
+const observeReadFailure = (failure: unknown) => {
+  const physical = failure instanceof JsonInputPhysicalReadFailure;
+  const cause = physical ? failure.physicalCause : failure;
+  return { physical, cause, code: reportedSystemCode(cause) };
 };
 
 const jsonFileReadError = (
   path: string,
   operation: string,
-  cause: unknown,
-) => ({
-  ok: false as const,
-  error: {
-    error: "Application workflow failed",
-    ...projectAnalysisError(jsonFileReadFailure(path, operation, cause)),
-    input_path: path,
-    input_reason: "read-failed" as const,
-  },
-});
+  failure: ReturnType<typeof observeReadFailure>,
+): CliJsonInputFailure => {
+  if (!failure.physical) {
+    if (
+      ["{", "["].includes(path.trimStart()[0] ?? "") &&
+      cannotBeAnExistingFile(failure.code) &&
+      !hasExplicitJsonFileExtension(path)
+    )
+      return {
+        ok: false,
+        kind: "invalid-inline",
+        error: new CliInputFailure(
+          new AnalysisInputError(operation, undefined, [
+            { path: [], reason: "invalid_format", expected: "JSON" },
+          ]),
+        ),
+      };
+    if (!(failure.cause instanceof Error) || failure.code === undefined)
+      throw failure.cause;
+  }
+  return inputFailure(jsonFileReadFailure(path, operation, failure), {
+    path,
+    reason: "read-failed",
+  });
+};
 
-/** Preserve file-selection and system failures alongside the requested path. */
-const readFailureIssue = (path: string, cause: unknown) => {
-  const code = reportedSystemCode(cause);
+const jsonFileReadFailure = (
+  path: string,
+  operation: string,
+  { cause, code }: ReturnType<typeof observeReadFailure>,
+): AnalysisInputError | AnalysisAccessDeniedError => {
+  if ((code === "EACCES" || code === "EPERM") && cause instanceof Error)
+    return new AnalysisAccessDeniedError(operation, path, code, { cause });
+  return new AnalysisInputError(operation, { cause }, [
+    readFailureIssue(path, cause, code),
+  ]);
+};
+
+const readFailureIssue = (
+  path: string,
+  cause: unknown,
+  code: string | undefined,
+) => {
   const suffix = code === undefined ? "" : ` (${code})`;
   return {
     path: [],

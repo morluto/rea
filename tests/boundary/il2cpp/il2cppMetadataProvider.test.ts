@@ -1,9 +1,9 @@
 import { setImmediate } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
   AnalysisCancelledError,
@@ -39,46 +39,84 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** One-shot inspections keep the real reader's cleanup at one test boundary. */
-const inspectMetadata = async (path: string, limit?: number) => {
-  const provider = new Il2cppMetadataProvider(limit);
-  try {
-    return await provider.inspect({ path });
-  } finally {
-    await provider.close();
-  }
+const metadataProvider = (
+  ...options: ConstructorParameters<typeof Il2cppMetadataProvider>
+) => {
+  const provider = new Il2cppMetadataProvider(...options);
+  onTestFinished(() => provider.close());
+  return provider;
 };
+const inspectMetadata = (path: string, limit?: number) =>
+  metadataProvider(limit).inspect({ path });
+const metadataFile = async (bytes: Buffer) => {
+  const root = await createTestTempDirectory("rea-il2cpp-metadata-");
+  const path = join(root, "global-metadata.dat");
+  await writeFile(path, bytes);
+  return path;
+};
+const linkedPair = async (
+  metadata: Buffer,
+  binary: Buffer,
+  name = "GameAssembly.dylib",
+) => {
+  const path = await metadataFile(metadata);
+  const binary_path = join(dirname(path), name);
+  await writeFile(binary_path, binary);
+  return { path, binary_path };
+};
+const sha256 = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
 
 it("identifies which selected IL2CPP file is missing", async () => {
   const root = await createTestTempDirectory("rea-il2cpp-missing-");
   const path = join(root, "global-metadata.dat");
   const binaryPath = join(root, "missing-binary");
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const missingMetadata = await provider.inspect({ path });
-    if (missingMetadata.ok)
-      throw new Error("Expected missing metadata failure");
-    expect(missingMetadata.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"], reason: "invalid_value" }],
-    });
+  const provider = metadataProvider();
+  const missingMetadata = await provider.inspect({ path });
+  if (missingMetadata.ok) throw new Error("Expected missing metadata failure");
+  expect(missingMetadata.error).toMatchObject({
+    _tag: "AnalysisInputError",
+    issues: [{ path: ["path"], reason: "invalid_value" }],
+  });
 
-    await writeFile(path, createIl2cppMetadataFixture({ version: 31 }).bytes);
-    const missingBinary = await provider.inspect({
-      path,
-      binary_path: binaryPath,
-    });
-    if (missingBinary.ok) throw new Error("Expected missing binary failure");
-    expect(missingBinary.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["binary_path"], reason: "invalid_value" }],
-    });
-  } finally {
-    await provider.close();
-  }
+  await writeFile(path, createIl2cppMetadataFixture({ version: 31 }).bytes);
+  const missingBinary = await provider.inspect({
+    path,
+    binary_path: binaryPath,
+  });
+  if (missingBinary.ok) throw new Error("Expected missing binary failure");
+  expect(missingBinary.error).toMatchObject({
+    _tag: "AnalysisInputError",
+    issues: [{ path: ["binary_path"], reason: "invalid_value" }],
+  });
 });
 
-/** Synthetic v108 header: checks bounded observations, not record-layout compatibility. */
+it.each(["path", "binary_path"] as const)(
+  "keeps a directory selected as %s a caller-input refusal",
+  async (field) => {
+    const root = await createTestTempDirectory("rea-il2cpp-directory-");
+    const path = join(root, "global-metadata.dat");
+    const directory = join(root, "directory");
+    await writeFile(path, createIl2cppMetadataFixture({ version: 31 }).bytes);
+    await mkdir(directory);
+    const provider = metadataProvider();
+    const result = await provider.inspect(
+      field === "path" ? { path: directory } : { path, binary_path: directory },
+    );
+    if (result.ok) throw new Error("Expected a directory selection refusal");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [{ path: [field] }],
+    });
+    const projected = projectAnalysisError(result.error);
+    expect(projected.code).toBe("invalid_request");
+    expect(projected.details).not.toHaveProperty("limit");
+    const recovered = await provider.inspect({ path });
+    if (!recovered.ok) throw recovered.error;
+    expect(recovered.value.artifact.path).toBe(path);
+  },
+);
+
 const version108Header = (stringBytes: Buffer) => {
   const header = Buffer.alloc(500);
   header.writeUInt32LE(0xfab11baf, 0);
@@ -95,9 +133,9 @@ const version108Header = (stringBytes: Buffer) => {
 };
 
 it("retains a bounded v108 header and string observation without claiming decoded rows", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-v108-");
-  const path = join(root, "global-metadata.dat");
-  await writeFile(path, version108Header(Buffer.from("Alpha\0Beta\0")));
+  const path = await metadataFile(
+    version108Header(Buffer.from("Alpha\0Beta\0")),
+  );
   const result = await inspectMetadata(path);
   expect(result.ok).toBe(false);
   if (result.ok) return;
@@ -184,15 +222,13 @@ it.each([
 ])(
   "retains source evidence when a v108 section %s",
   async (_name, mutate, reason) => {
-    const root = await createTestTempDirectory("rea-il2cpp-v108-invalid-");
-    const path = join(root, "global-metadata.dat");
     const bytes = version108Header(Buffer.from("Name\0"));
     mutate(bytes);
     await expect(inspectIl2cppMetadataV108(bytes)).rejects.toMatchObject({
       reason: "unsupported-version",
       message: expect.stringMatching(reason),
     });
-    await writeFile(path, bytes);
+    const path = await metadataFile(bytes);
     const result = await inspectMetadata(path);
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -227,34 +263,29 @@ it("bounds v108 string samples and preserves undecodable bytes and leading BOMs"
 });
 
 it("yields during a large v108 string scan and honors cancellation before evidence", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-v108-cancel-");
-  const path = join(root, "global-metadata.dat");
-  await writeFile(path, version108Header(Buffer.alloc(128 * 1024, 65)));
+  const path = await metadataFile(
+    version108Header(Buffer.alloc(128 * 1024, 65)),
+  );
   const controller = new AbortController();
   let batches = 0;
-  const provider = new Il2cppMetadataProvider(undefined, async () => {
+  const provider = metadataProvider(undefined, async () => {
     batches++;
     controller.abort("cancel v108 scan");
     await setImmediate();
   });
-  try {
-    const result = await provider.inspect(
-      { path },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(batches).toBe(1);
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(JSON.stringify(result.error.partialObservation)).not.toContain(
-      "version_108_partial_inventory",
-    );
-  } finally {
-    await provider.close();
-  }
+  const result = await provider.inspect(
+    { path },
+    { signal: controller.signal },
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(batches).toBe(1);
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+    "version_108_partial_inventory",
+  );
 });
 
-/** Version 29 file whose methods all share one long name. */
 const sharedNameMetadata = (
   nameBytes: number | Buffer,
   methods: number,
@@ -276,7 +307,6 @@ const sharedNameMetadata = (
   ).bytes;
 };
 
-/** Fixed-width metadata whose literals share one span; no target code is involved. */
 const sharedLiteralMetadata = (literalBytes: Buffer, count: number) => {
   const records = Buffer.alloc(count * 8);
   for (let i = 0; i < count; i++)
@@ -291,9 +321,9 @@ const sharedLiteralMetadata = (literalBytes: Buffer, count: number) => {
 };
 
 it("bounds repeated literal output during decoding and reuses one span instead of allocating every repetition", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-literals-");
-  const path = join(root, "global-metadata.dat");
-  await writeFile(path, sharedLiteralMetadata(Buffer.alloc(4096, 65), 20));
+  const path = await metadataFile(
+    sharedLiteralMetadata(Buffer.alloc(4096, 65), 20),
+  );
   const decode = vi.spyOn(TextDecoder.prototype, "decode");
   const result = await inspectMetadata(path, 12_000);
   if (result.ok) throw new Error("Expanded literals accepted");
@@ -329,14 +359,12 @@ it("refuses raw literal expansion before decoding and admits invalid UTF-8 only 
 });
 
 it("counts an unclaimed parameter table before allocating any member rows", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-member-counts-");
-  const path = join(root, "global-metadata.dat");
   const fixture = createIl2cppMetadataFixture({
     wide: { fillerTypes: 0, genericContainers: 0, parameters: 2000 },
   });
   const bytes = Buffer.from(fixture.bytes);
   bytes.writeInt32LE(0x7fffffff, fixture.section("parameters").offset);
-  await writeFile(path, bytes);
+  const path = await metadataFile(bytes);
   const result = await inspectMetadata(path, 4096);
   expect(result.ok).toBe(false);
   if (!result.ok)
@@ -346,25 +374,29 @@ it("counts an unclaimed parameter table before allocating any member rows", asyn
 it.each([
   {
     name: "shared-name row lower bound",
-    bytes: () => sharedNameMetadata(65_536, 1_100),
+    fixtureName: () => "A".repeat(65_536),
+    methods: 1_100,
     limit: undefined,
   },
   {
     name: "JSON escaping",
-    bytes: () => sharedNameMetadata(4096, 1, 0x01),
+    fixtureName: () => "\u0001".repeat(4096),
+    methods: 1,
     limit: 8192,
   },
   {
     name: "UTF-8 expansion",
-    bytes: () => sharedNameMetadata(Buffer.from("雪".repeat(4096)), 1),
+    fixtureName: () => "雪".repeat(4096),
+    methods: 1,
     limit: 8192,
   },
 ])(
   "refuses $name before allocating serialized text",
-  async ({ bytes, limit }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-text-budget-");
-    const path = join(root, "global-metadata.dat");
-    await writeFile(path, bytes());
+  async ({ fixtureName, methods, limit }) => {
+    const methodName = fixtureName();
+    const path = await metadataFile(
+      sharedNameMetadata(Buffer.from(methodName), methods),
+    );
     const stringify = vi.spyOn(JSON, "stringify");
     const result = await inspectMetadata(path, limit);
     expect(result.ok).toBe(false);
@@ -372,41 +404,39 @@ it.each([
       expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
     expect(
       stringify.mock.calls.some(
-        ([value]) =>
-          (typeof value === "string" && value.length >= 4096) ||
-          (typeof value === "object" && value !== null && "methods" in value),
+        ([value]: readonly unknown[]) =>
+          value === methodName ||
+          (typeof value === "object" &&
+            value !== null &&
+            "methods" in value &&
+            Array.isArray(value.methods) &&
+            value.methods.some(
+              (method: unknown) =>
+                typeof method === "object" &&
+                method !== null &&
+                "name" in method &&
+                method.name === methodName,
+            )),
       ),
     ).toBe(false);
   },
 );
 
 it("admits a report whose escaped names fit the budget exactly", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-provider-fit-");
-  const path = join(root, "global-metadata.dat");
-  await writeFile(path, sharedNameMetadata(4096, 1, 0x01));
-  const unbounded = new Il2cppMetadataProvider();
+  const path = await metadataFile(sharedNameMetadata(4096, 1, 0x01));
+  const unbounded = metadataProvider();
   let bytes: number;
-  try {
-    const result = await unbounded.inspect({ path });
-    if (!result.ok) throw result.error;
-    expect(result.value.methods[0]?.name).toBe("".repeat(4096));
-    bytes = Buffer.byteLength(JSON.stringify(result.value));
-  } finally {
-    await unbounded.close();
-  }
-  const exact = new Il2cppMetadataProvider(bytes);
-  try {
-    expect((await exact.inspect({ path })).ok).toBe(true);
-  } finally {
-    await exact.close();
-  }
+  const result = await unbounded.inspect({ path });
+  if (!result.ok) throw result.error;
+  expect(result.value.methods[0]?.name).toBe("".repeat(4096));
+  bytes = Buffer.byteLength(JSON.stringify(result.value));
+  const exact = metadataProvider(bytes);
+  expect((await exact.inspect({ path })).ok).toBe(true);
 });
 
 it("keeps observed source facts with a complete-report refusal", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-report-evidence-");
-  const path = join(root, "global-metadata.dat");
   const bytes = createIl2cppMetadataFixture().bytes;
-  await writeFile(path, bytes);
+  const path = await metadataFile(bytes);
   const result = await inspectMetadata(path, 256);
   if (result.ok) throw new Error("Expected report allowance refusal");
   expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
@@ -415,7 +445,7 @@ it("keeps observed source facts with a complete-report refusal", async () => {
     normalized_result: {
       artifact: {
         path,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
+        sha256: sha256(bytes),
         bytes: bytes.length,
       },
       inventory_status: "not-returned-as-complete",
@@ -424,26 +454,32 @@ it("keeps observed source facts with a complete-report refusal", async () => {
   const projected = projectAnalysisError(result.error);
   expect(projected.retryable).toBe(false);
   expect(projected.code).toBe("resource_constraint");
-  expect(projected.remediation.action).toContain(
-    "No complete metadata inventory is retained",
-  );
-  expect(projected.remediation.action).toContain(
-    "Source facts already observed stay with this refusal",
-  );
-  expect(projected.remediation.action).not.toMatch(
-    /does not leave a completed report or Evidence record/u,
-  );
+  expect(projected.details).toMatchObject({
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_output_bytes",
+      effective_value: 256,
+      unit: "bytes",
+      minimum: 1,
+      maximum: 64 * 1024 * 1024,
+      default_value: 64 * 1024 * 1024,
+      applies_at: "next_call",
+    },
+    refusal: {
+      kind: "adjustable_budget",
+      operation: "inspect_il2cpp_metadata",
+      control: "max_output_bytes",
+    },
+  });
+  expect(projected.remediation.action).toContain("max_output_bytes");
   expect(projected.remediation.action).not.toMatch(/worker memory/u);
 });
 
 it("refuses from row counts before decoding any row", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-provider-counts-");
-  const path = join(root, "global-metadata.dat");
-  // A broken method name would fail as invalid-string if rows were decoded.
   const fixture = createIl2cppMetadataFixture();
   const bytes = Buffer.from(fixture.bytes);
   bytes.writeInt32LE(0x7fff, fixture.record("methods", 0));
-  await writeFile(path, bytes);
+  const path = await metadataFile(bytes);
   const result = await inspectMetadata(path, 256);
   expect(result.ok).toBe(false);
   if (!result.ok)
@@ -461,59 +497,49 @@ it.each([
 ])(
   "accepts cancellation during decoded batches with exact reason %j",
   async (reason) => {
-    const root = await createTestTempDirectory("rea-il2cpp-provider-cancel-");
-    const path = join(root, "global-metadata.dat");
     const bytes = sharedNameMetadata(1, 100_000);
-    await writeFile(path, bytes);
+    const path = await metadataFile(bytes);
     const controller = new AbortController();
     let batches = 0;
-    const provider = new Il2cppMetadataProvider(undefined, async () => {
+    const provider = metadataProvider(undefined, async () => {
       await setImmediate();
       if (++batches === 3) controller.abort(reason);
     });
-    try {
-      const result = await provider.inspect(
-        { path },
-        { signal: controller.signal },
-      );
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-      expect(result.error.cause).toBe(reason);
-      expect(batches).toBe(3);
-      expect(result.error.partialObservation).toMatchObject({
-        operation: "observe_il2cpp_metadata_source",
-        normalized_result: {
-          artifact: {
-            path,
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-          },
-          inventory_status: "not-returned-as-complete",
-          validated_section_row_counts: {
-            images: 0,
-            types: 0,
-            methods: 100_000,
-          },
+    const result = await provider.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(batches).toBe(3);
+    expect(result.error.partialObservation).toMatchObject({
+      operation: "observe_il2cpp_metadata_source",
+      normalized_result: {
+        artifact: {
+          path,
+          sha256: sha256(bytes),
+          bytes: bytes.length,
         },
-      });
-      const replacement = createIl2cppMetadataFixture();
-      await writeFile(path, replacement.bytes);
-      const next = await provider.inspect({ path });
-      if (!next.ok) throw next.error;
-      expect(next.value.artifact.sha256).toBe(
-        createHash("sha256").update(replacement.bytes).digest("hex"),
-      );
-      expect(next.value.methods).toHaveLength(5);
-    } finally {
-      await provider.close();
-    }
+        inventory_status: "not-returned-as-complete",
+        validated_section_row_counts: {
+          images: 0,
+          types: 0,
+          methods: 100_000,
+        },
+      },
+    });
+    const replacement = createIl2cppMetadataFixture();
+    await writeFile(path, replacement.bytes);
+    const next = await provider.inspect({ path });
+    if (!next.ok) throw next.error;
+    expect(next.value.artifact.sha256).toBe(sha256(replacement.bytes));
+    expect(next.value.methods).toHaveLength(5);
   },
 );
 
 it("bounds concurrent snapshots and retains active decoding until close completes", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-provider-close-");
-  const path = join(root, "global-metadata.dat");
-  await writeFile(path, createIl2cppMetadataFixture().bytes);
+  const path = await metadataFile(createIl2cppMetadataFixture().bytes);
   const decoding = phaseGate();
   const provider = new Il2cppMetadataProvider(undefined, () => {
     return decoding.hold();
@@ -568,9 +594,7 @@ it("bounds concurrent snapshots and retains active decoding until close complete
 });
 
 it("keeps occupied capacity retryable while the reader remains open", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-provider-occupied-");
-  const path = join(root, "global-metadata.dat");
-  await writeFile(path, createIl2cppMetadataFixture().bytes);
+  const path = await metadataFile(createIl2cppMetadataFixture().bytes);
   const decoding = phaseGate();
   const provider = new Il2cppMetadataProvider(undefined, () => {
     return decoding.hold();
@@ -607,29 +631,23 @@ it("keeps occupied capacity retryable while the reader remains open", async () =
 it.each([false, true])(
   "keeps an independent failure with shared cancellation reason: %s",
   async (sharedReason) => {
-    const root = await createTestTempDirectory("rea-il2cpp-failure-cancel-");
-    const path = join(root, "global-metadata.dat");
-    await writeFile(path, createIl2cppMetadataFixture().bytes);
+    const path = await metadataFile(createIl2cppMetadataFixture().bytes);
     const controller = new AbortController();
     const failure = Object.assign(
       new Error("independent scheduler I/O failure"),
       { code: "EIO" },
     );
-    const provider = new Il2cppMetadataProvider(undefined, () => {
+    const provider = metadataProvider(undefined, () => {
       controller.abort(sharedReason ? failure : "separate caller cancellation");
       return Promise.reject(failure);
     });
-    try {
-      const result = await provider.inspect(
-        { path },
-        { signal: controller.signal },
-      );
-      if (result.ok) throw new Error("Expected the independent failure");
-      expect(result.error).not.toBeInstanceOf(AnalysisCancelledError);
-      expect(result.error.cause).toBe(failure);
-    } finally {
-      await provider.close();
-    }
+    const result = await provider.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected the independent failure");
+    expect(result.error).not.toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(failure);
   },
 );
 
@@ -654,11 +672,9 @@ it("retains the exact empty source observation without claiming a decoded invent
 });
 
 it("retains the exact source when recognized magic has no complete version", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-short-prefix-");
-  const path = join(root, "global-metadata.dat");
   const bytes = Buffer.alloc(7);
   bytes.writeUInt32LE(0xfab11baf, 0);
-  await writeFile(path, bytes);
+  const path = await metadataFile(bytes);
   const result = await inspectMetadata(path);
 
   if (result.ok) throw new Error("Expected truncated metadata prefix");
@@ -679,81 +695,109 @@ it("retains the exact source when recognized magic has no complete version", asy
       artifact: {
         path,
         bytes: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
+        sha256: sha256(bytes),
       },
       inventory_status: "not-returned-as-complete",
     },
   });
 });
 
-it("keeps the metadata source observation when the selected binary does not link", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-binary-failure-");
-  const path = join(root, "global-metadata.dat");
-  const binaryPath = join(root, "GameAssembly.dll");
-  const fixture = createLinkedIl2cppMetadataFixture();
-  await writeFile(path, fixture.bytes);
-  await writeFile(binaryPath, Buffer.from("not a native image"));
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const result = await provider.inspect({ path, binary_path: binaryPath });
-    if (result.ok) throw new Error("Expected the binary to be refused");
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "observe_il2cpp_metadata_source",
-      normalized_result: {
-        artifact: {
-          path,
-          sha256: createHash("sha256").update(fixture.bytes).digest("hex"),
-          bytes: fixture.bytes.length,
-        },
-        inventory_status: "not-returned-as-complete",
+it.each([1, 2, 3])(
+  "reports metadata cut after %i byte(s) of the magic as truncated",
+  async (length) => {
+    const magic = Buffer.alloc(4);
+    magic.writeUInt32LE(0xfab11baf, 0);
+    const path = await metadataFile(magic.subarray(0, length));
+    const result = await inspectMetadata(path);
+
+    if (result.ok) throw new Error("Expected truncated metadata magic");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      path,
+      failure: {
+        kind: "truncated",
+        format: "il2cpp-metadata",
+        detail: `truncated-header: the file has ${length} bytes and ends inside the 4-byte IL2CPP global-metadata magic 0xFAB11BAF`,
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: length, requiredBytes: 4 },
       },
     });
-  } finally {
-    await provider.close();
-  }
+  },
+);
+
+it("keeps a longer file that starts with part of the magic unrecognized", async () => {
+  const path = await metadataFile(
+    Buffer.from([0xaf, 0x1b, 0xb1, 0x00, 0, 0, 0, 0]),
+  );
+  const result = await inspectMetadata(path);
+
+  if (result.ok) throw new Error("Expected unrecognized metadata magic");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    path,
+    failure: {
+      kind: "unsupported",
+      format: "il2cpp-metadata",
+      detail: expect.stringMatching(/^unrecognized-magic: /u),
+    },
+  });
+});
+
+it("keeps the metadata source observation when the selected binary does not link", async () => {
+  const fixture = createLinkedIl2cppMetadataFixture();
+  const { path, binary_path } = await linkedPair(
+    fixture.bytes,
+    Buffer.from("not a native image"),
+    "GameAssembly.dll",
+  );
+  const provider = metadataProvider();
+  const result = await provider.inspect({ path, binary_path });
+  if (result.ok) throw new Error("Expected the binary to be refused");
+  expect(result.error.partialObservation).toMatchObject({
+    operation: "observe_il2cpp_metadata_source",
+    normalized_result: {
+      artifact: {
+        path,
+        sha256: sha256(fixture.bytes),
+        bytes: fixture.bytes.length,
+      },
+      inventory_status: "not-returned-as-complete",
+    },
+  });
 });
 
 it("accepts cancellation between binary linking batches and keeps the metadata source", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-link-cancel-");
-  const path = join(root, "global-metadata.dat");
-  const binaryPath = join(root, "libil2cpp.so");
   const fixture = createLinkedIl2cppMetadataFixture();
-  await writeFile(path, fixture.bytes);
-  await writeFile(binaryPath, createElfFixture(createIl2cppBinaryFixture()));
-  // Yields taken by the metadata decode alone; later ones belong to linking.
+  const { path, binary_path } = await linkedPair(
+    fixture.bytes,
+    createElfFixture(createIl2cppBinaryFixture()),
+    "libil2cpp.so",
+  );
   let decodeYields = 0;
-  const counting = new Il2cppMetadataProvider(undefined, async () => {
+  const counting = metadataProvider(undefined, async () => {
     decodeYields++;
   });
-  try {
-    expect((await counting.inspect({ path })).ok).toBe(true);
-  } finally {
-    await counting.close();
-  }
+  expect((await counting.inspect({ path })).ok).toBe(true);
   const controller = new AbortController();
   const reason = new Error("stop linking");
   let yields = 0;
-  const provider = new Il2cppMetadataProvider(undefined, async () => {
+  const provider = metadataProvider(undefined, async () => {
     if (++yields === decodeYields + 2) controller.abort(reason);
   });
-  try {
-    const result = await provider.inspect(
-      { path, binary_path: binaryPath },
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(yields).toBe(decodeYields + 2);
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "observe_il2cpp_metadata_source",
-      normalized_result: { artifact: { path } },
-    });
-  } finally {
-    await provider.close();
-  }
+  const result = await provider.inspect(
+    { path, binary_path },
+    { signal: controller.signal },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(yields).toBe(decodeYields + 2);
+  expect(result.error.partialObservation).toMatchObject({
+    operation: "observe_il2cpp_metadata_source",
+    normalized_result: { artifact: { path } },
+  });
 });
 
-/** Add a compressed ELF64 .shstrtab outside the fixture's PT_LOAD. */
 const withCompressedElfNames = (image: Buffer): Buffer => {
   const names = Buffer.from("\0.shstrtab\0");
   const compressionHeader = Buffer.alloc(24);
@@ -765,7 +809,7 @@ const withCompressedElfNames = (image: Buffer): Buffer => {
   const tableOffset = image.length + padding.length;
   const table = Buffer.alloc(128);
   const namesHeader = table.subarray(64);
-  namesHeader.writeUInt32LE(1, 0); // ".shstrtab" offset in names
+  namesHeader.writeUInt32LE(1, 0);
   namesHeader.writeUInt32LE(3, 4); // SHT_STRTAB
   namesHeader.writeBigUInt64LE(0x800n, 8); // SHF_COMPRESSED
   namesHeader.writeBigUInt64LE(BigInt(tableOffset + table.length), 24);
@@ -780,18 +824,15 @@ const withCompressedElfNames = (image: Buffer): Buffer => {
 };
 
 it("retains selected source evidence when cancelled decoding compressed ELF names", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-elf-names-cancel-");
-  const path = join(root, "global-metadata.dat");
-  const binary_path = join(root, "libil2cpp.so");
   const metadata = createLinkedIl2cppMetadataFixture().bytes;
   const binary = withCompressedElfNames(
     createElfFixture(createIl2cppBinaryFixture()),
   );
-  await Promise.all([
-    writeFile(path, metadata),
-    writeFile(binary_path, binary),
-  ]);
-
+  const { path, binary_path } = await linkedPair(
+    metadata,
+    binary,
+    "libil2cpp.so",
+  );
   const controller = new AbortController();
   const reason = new Error("cancel while decoding ELF names");
   const decode = zstandard.decodeZstandardFramesCooperative;
@@ -803,91 +844,81 @@ it("retains selected source evidence when cancelled decoding compressed ELF name
         await pause();
       }),
     );
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const result = await provider.inspect(
-      { path, binary_path },
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected cancellation during ELF decoding");
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "observe_il2cpp_metadata_source",
-      normalized_result: {
-        artifact: { path },
-        selected_binary: {
-          path: binary_path,
-          identity_status: "observed",
-          bytes: binary.length,
-          sha256: createHash("sha256").update(binary).digest("hex"),
-        },
-        inventory_status: "not-returned-as-complete",
+  const provider = metadataProvider();
+  const result = await provider.inspect(
+    { path, binary_path },
+    { signal: controller.signal },
+  );
+  if (result.ok) throw new Error("Expected cancellation during ELF decoding");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toMatchObject({
+    operation: "observe_il2cpp_metadata_source",
+    normalized_result: {
+      artifact: { path },
+      selected_binary: {
+        path: binary_path,
+        identity_status: "observed",
+        bytes: binary.length,
+        sha256: sha256(binary),
       },
-    });
-    checkpoint.mockRestore();
-    const retry = await provider.inspect({ path, binary_path });
-    if (!retry.ok) throw retry.error;
-    expect(retry.value.binary?.format).toBe("elf");
-    expect(retry.value.method_addresses[0]?.address).toBe(
-      `0x${FIXTURE_METHOD_ADDRESSES[0].toString(16)}`,
-    );
-  } finally {
-    await provider.close();
-  }
+      inventory_status: "not-returned-as-complete",
+    },
+  });
+  checkpoint.mockRestore();
+  const retry = await provider.inspect({ path, binary_path });
+  if (!retry.ok) throw retry.error;
+  expect(retry.value.binary?.format).toBe("elf");
+  expect(retry.value.method_addresses[0]?.address).toBe(
+    `0x${FIXTURE_METHOD_ADDRESSES[0].toString(16)}`,
+  );
 });
 
 it.each([false, true])(
   "refuses unsupported generic metadata before reading an invalid ELF directory (signal=%s)",
   async (withSignal) => {
-    const root = await createTestTempDirectory("rea-il2cpp-generic-layout-");
-    const path = join(root, "global-metadata.dat");
-    const binary_path = join(root, "libil2cpp.so");
     const metadata = createLinkedIl2cppMetadataFixture({ version: 39 }).bytes;
     const binary = withCompressedElfNames(
       createElfFixture(createIl2cppBinaryFixture()),
     );
     binary.writeBigUInt64LE(BigInt(binary.length + 8), 40);
-    await Promise.all([
-      writeFile(path, metadata),
-      writeFile(binary_path, binary),
-    ]);
+    const { path, binary_path } = await linkedPair(
+      metadata,
+      binary,
+      "libil2cpp.so",
+    );
     const options = withSignal
       ? { signal: new AbortController().signal }
       : undefined;
-    const provider = new Il2cppMetadataProvider();
-    try {
-      const result = await provider.inspect(
-        { path, binary_path, generic_instances: true },
-        options,
-      );
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisTargetFailureError",
-          failure: {
-            detail: expect.stringContaining(
-              "generic method instances are not decoded for metadata version 39",
-            ),
-          },
+    const provider = metadataProvider();
+    const result = await provider.inspect(
+      { path, binary_path, generic_instances: true },
+      options,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          detail: expect.stringContaining(
+            "generic method instances are not decoded for metadata version 39",
+          ),
         },
-      });
-      const ordinary = await provider.inspect({ path, binary_path }, options);
-      expect(ordinary).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisTargetFailureError",
-          path: binary_path,
-          failure: {
-            kind: "malformed",
-            format: "il2cpp-binary",
-            detail: expect.stringMatching(/^malformed-container:/u),
-          },
+      },
+    });
+    const ordinary = await provider.inspect({ path, binary_path }, options);
+    expect(ordinary).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        path: binary_path,
+        failure: {
+          kind: "malformed",
+          format: "il2cpp-binary",
+          detail: expect.stringMatching(/^malformed-container:/u),
         },
-      });
-    } finally {
-      await provider.close();
-    }
+      },
+    });
   },
 );
 
@@ -911,97 +942,82 @@ it("refuses duplicate MethodDef tokens before publishing linked Evidence or Ghid
     new Il2cppMetadataProvider(),
     new Il2cppGhidraSeedWriter(),
   );
-  try {
-    const refused = await service.inspectWithGhidraSeeds(
-      { path, binary_path: binaryPath, detail: "complete" },
-      { path: duplicateSeeds },
-    );
-    if (refused.ok)
-      throw new Error("Duplicate MethodDef identity was accepted");
-    // The reused row is in the metadata's own records, so the metadata alone
-    // is malformed; the binary is not named.
-    expect(projectAnalysisError(refused.error)).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        path,
-        format: "il2cpp-metadata",
-        failure_kind: "malformed",
-        reason: expect.stringMatching(/^invalid-method-definition-token:/u),
-      },
-    });
-    expect(projectAnalysisError(refused.error)).not.toHaveProperty("recovery");
-    await expect(readFile(duplicateSeeds)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+  onTestFinished(() => service.close());
+  const refused = await service.inspectWithGhidraSeeds(
+    { path, binary_path: binaryPath, detail: "complete" },
+    { path: duplicateSeeds },
+  );
+  if (refused.ok) throw new Error("Duplicate MethodDef identity was accepted");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      path,
+      format: "il2cpp-metadata",
+      failure_kind: "malformed",
+      reason: expect.stringMatching(/^invalid-method-definition-token:/u),
+    },
+  });
+  expect(projectAnalysisError(refused.error)).not.toHaveProperty("recovery");
+  await expect(readFile(duplicateSeeds)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const foldedBinary = createIl2cppBinaryFixture();
-    foldedBinary.writeBigUInt64LE(foldedBinary.readBigUInt64LE(0x308), 0x300);
-    await writeFile(path, fixture.bytes);
-    await writeFile(binaryPath, foldedBinary);
-    const accepted = await service.inspectWithGhidraSeeds(
-      { path, binary_path: binaryPath, detail: "complete" },
-      { path: foldedSeeds },
-    );
-    if (!accepted.ok) throw accepted.error;
-    const result = il2cppMetadataSchema.parse(accepted.value.normalized_result);
-    expect(result.method_addresses[0]?.address).toBe(
-      result.method_addresses[1]?.address,
-    );
-    expect(await readFile(foldedSeeds, "utf8")).toContain("# folded");
-  } finally {
-    await service.close();
-  }
+  const foldedBinary = createIl2cppBinaryFixture();
+  foldedBinary.writeBigUInt64LE(foldedBinary.readBigUInt64LE(0x308), 0x300);
+  await writeFile(path, fixture.bytes);
+  await writeFile(binaryPath, foldedBinary);
+  const accepted = await service.inspectWithGhidraSeeds(
+    { path, binary_path: binaryPath, detail: "complete" },
+    { path: foldedSeeds },
+  );
+  if (!accepted.ok) throw accepted.error;
+  const result = il2cppMetadataSchema.parse(accepted.value.normalized_result);
+  expect(result.method_addresses[0]?.address).toBe(
+    result.method_addresses[1]?.address,
+  );
+  expect(await readFile(foldedSeeds, "utf8")).toContain("# folded");
 });
 
 it("retains both observed file identities and the selected architecture when native linking fails", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-failed-pair-");
-  const path = join(root, "global-metadata.dat"),
-    binary_path = join(root, "GameAssembly.dylib");
   const bytes = createIl2cppBinaryFixture({ codeRegistration: false });
-  await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-  await writeFile(binary_path, bytes);
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const result = await provider.inspect({ path, binary_path });
-    if (result.ok) throw new Error("Unresolved registration accepted");
-    // Both files parse; neither is called malformed. The conflict lists each
-    // selecting field and keeps each file's identity.
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "input_conflict",
-      retryable: false,
-      remediation: {
-        action: expect.stringContaining("from the same build"),
-      },
-      details: {
-        failure_kind: "conflict",
+  const { path, binary_path } = await linkedPair(
+    createLinkedIl2cppMetadataFixture().bytes,
+    bytes,
+  );
+  const provider = metadataProvider();
+  const result = await provider.inspect({ path, binary_path });
+  if (result.ok) throw new Error("Unresolved registration accepted");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "input_conflict",
+    retryable: false,
+    remediation: {
+      action: expect.stringContaining("from the same build"),
+    },
+    details: {
+      failure_kind: "conflict",
+      path,
+      reason: expect.stringContaining("code-registration-not-found:"),
+      inputs: [
+        { field: "path", path },
+        { field: "binary_path", path: binary_path },
+      ],
+    },
+  });
+  expect(projectAnalysisError(result.error)).not.toHaveProperty("recovery");
+  expect(result.error.partialObservation).toMatchObject({
+    normalized_result: {
+      artifact: {
         path,
-        reason: expect.stringContaining("code-registration-not-found:"),
-        inputs: [
-          { field: "path", path },
-          { field: "binary_path", path: binary_path },
-        ],
+        sha256: sha256(createLinkedIl2cppMetadataFixture().bytes),
       },
-    });
-    expect(projectAnalysisError(result.error)).not.toHaveProperty("recovery");
-    expect(result.error.partialObservation).toMatchObject({
-      normalized_result: {
-        artifact: {
-          path,
-          sha256: createHash("sha256")
-            .update(createLinkedIl2cppMetadataFixture().bytes)
-            .digest("hex"),
-        },
-        selected_binary: {
-          path: binary_path,
-          identity_status: "observed",
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          bytes: bytes.length,
-        },
+      selected_binary: {
+        path: binary_path,
+        identity_status: "observed",
+        sha256: sha256(bytes),
+        bytes: bytes.length,
       },
-    });
-  } finally {
-    await provider.close();
-  }
+    },
+  });
 });
 
 it.each([
@@ -1033,120 +1049,89 @@ it.each([
 ])(
   "names the $architecture instruction form behind an inferred module array",
   async ({ name, binary, named, absent }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-inferred-form-");
-    const path = join(root, "global-metadata.dat"),
-      binary_path = join(root, name);
-    await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-    await writeFile(binary_path, binary());
-    const provider = new Il2cppMetadataProvider();
-    try {
-      const result = await provider.inspect({ path, binary_path });
-      if (!result.ok) throw result.error;
-      const inferred = result.value.limitations.filter((line) =>
-        line.includes("static CodeRegistration pair was not resolved"),
-      );
-      expect(inferred).toHaveLength(1);
-      expect(inferred[0]).toContain(named);
-      expect(inferred[0]).not.toContain(absent);
-    } finally {
-      await provider.close();
-    }
+    const { path, binary_path } = await linkedPair(
+      createLinkedIl2cppMetadataFixture().bytes,
+      binary(),
+      name,
+    );
+    const provider = metadataProvider();
+    const result = await provider.inspect({ path, binary_path });
+    if (!result.ok) throw result.error;
+    const inferred = result.value.limitations.filter((line) =>
+      line.includes("static CodeRegistration pair was not resolved"),
+    );
+    expect(inferred).toHaveLength(1);
+    expect(inferred[0]).toContain(named);
+    expect(inferred[0]).not.toContain(absent);
   },
 );
 
 it("states that an inferred type table's count is a run length", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-inferred-types-");
-  const path = join(root, "global-metadata.dat"),
-    binary_path = join(root, "GameAssembly.dylib");
-  // A field typed as type 3 makes the metadata reference the whole
-  // four-entry table, as real builds reference most of theirs.
   const fixture = createLinkedIl2cppMetadataFixture();
   const metadata = Buffer.from(fixture.bytes);
   metadata.writeUInt8(3, fixture.section("fields").offset + 4);
-  await writeFile(path, metadata);
-  await writeFile(
-    binary_path,
+  const { path, binary_path } = await linkedPair(
+    metadata,
     createIl2cppBinaryFixture({
       metadataRegistration: false,
       adrpAdd: [[0xc20, 0x900]],
     }),
   );
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const result = await provider.inspect({ path, binary_path });
-    if (!result.ok) throw result.error;
-    expect(result.value.binary).toMatchObject({
-      types_field: null,
-      types_count: 4,
-      code_gen_modules_field: expect.any(String),
-    });
-    const inferred = result.value.limitations.filter((line) =>
-      line.includes(
-        "No static MetadataRegistration had the type-definition counts",
-      ),
-    );
-    expect(inferred).toHaveLength(1);
-    expect(inferred[0]).toContain("ADRP+ADD");
-    expect(
-      result.value.limitations.some((line) =>
-        line.includes("static CodeRegistration pair was not resolved"),
-      ),
-    ).toBe(false);
-  } finally {
-    await provider.close();
-  }
+  const provider = metadataProvider();
+  const result = await provider.inspect({ path, binary_path });
+  if (!result.ok) throw result.error;
+  expect(result.value.binary).toMatchObject({
+    types_field: null,
+    types_count: 4,
+    code_gen_modules_field: expect.any(String),
+  });
+  const inferred = result.value.limitations.filter((line) =>
+    line.includes(
+      "No static MetadataRegistration had the type-definition counts",
+    ),
+  );
+  expect(inferred).toHaveLength(1);
+  expect(inferred[0]).toContain("ADRP+ADD");
+  expect(
+    result.value.limitations.some((line) =>
+      line.includes("static CodeRegistration pair was not resolved"),
+    ),
+  ).toBe(false);
 });
 
 it("reports generic method instances only when generic_instances is set", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-provider-generic-");
-  const path = join(root, "global-metadata.dat");
-  const binaryPath = join(root, "GameAssembly.dylib");
-  await writeFile(
-    path,
+  const { path, binary_path } = await linkedPair(
     createIl2cppMetadataFixture({ version: 31, genericOwners: true }).bytes,
-  );
-  await writeFile(
-    binaryPath,
     createIl2cppBinaryFixture({ genericMethods: {} }),
   );
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const plain = await provider.inspect({ path, binary_path: binaryPath });
-    if (!plain.ok) throw plain.error;
-    // Not requested is unknown, not an empty table.
-    expect(plain.value.generic_method_instances).toBeNull();
-    expect(plain.value.binary?.generic_methods).toBeNull();
-    const result = await provider.inspect({
-      path,
-      binary_path: binaryPath,
-      generic_instances: true,
-    });
-    if (!result.ok) throw result.error;
-    expect(result.value.binary?.generic_methods).toEqual({
-      generic_method_pointers_field: "0x1000005a8",
-      generic_method_pointers_count: 3,
-      generic_method_table: "0x100000bc0",
-      generic_method_table_count: 3,
-      generic_method_table_stride: 16,
-      method_specs_count: 3,
-      generic_insts_count: 2,
-      issues: [],
-    });
-    expect(result.value.generic_method_instances).toEqual(
-      FIXTURE_GENERIC_INSTANCES,
-    );
-  } finally {
-    await provider.close();
-  }
+  const provider = metadataProvider();
+  const plain = await provider.inspect({ path, binary_path });
+  if (!plain.ok) throw plain.error;
+  expect(plain.value.generic_method_instances).toBeNull();
+  expect(plain.value.binary?.generic_methods).toBeNull();
+  const result = await provider.inspect({
+    path,
+    binary_path,
+    generic_instances: true,
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.binary?.generic_methods).toEqual({
+    generic_method_pointers_field: "0x1000005a8",
+    generic_method_pointers_count: 3,
+    generic_method_table: "0x100000bc0",
+    generic_method_table_count: 3,
+    generic_method_table_stride: 16,
+    method_specs_count: 3,
+    generic_insts_count: 2,
+    issues: [],
+  });
+  expect(result.value.generic_method_instances).toEqual(
+    FIXTURE_GENERIC_INSTANCES,
+  );
 });
 
 it("names the metadata, not the binary, when linking reads a malformed metadata name", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-link-metadata-name-");
-  const path = join(root, "global-metadata.dat"),
-    binaryPath = join(root, "GameAssembly.dylib");
   const fixture = createLinkedIl2cppMetadataFixture({ version: 39 });
-  // One generic parameter whose name index points past the string table;
-  // only native linking reads it, through a field typed as that parameter.
   const parameterAt = fixture.bytes.length;
   const metadata = Buffer.concat([fixture.bytes, Buffer.alloc(13)]);
   metadata.writeInt32LE(fixture.section("strings").size, parameterAt + 1);
@@ -1157,131 +1142,98 @@ it("names the metadata, not the binary, when linking reads a malformed metadata 
   const binary = Buffer.from(createIl2cppBinaryFixture());
   binary.writeBigUInt64LE(0n, 0x980 + 48);
   binary.writeUInt32LE(0x13 << 16, 0x980 + 48 + 8);
-  await writeFile(path, metadata);
-  await writeFile(binaryPath, binary);
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const result = await provider.inspect({ path, binary_path: binaryPath });
-    if (result.ok) throw new Error("Expected the metadata name to be refused");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      path,
-      failure: {
-        kind: "malformed",
-        format: "il2cpp-metadata",
-        detail: expect.stringMatching(/^invalid-string:/u),
-      },
-    });
+  const { path, binary_path } = await linkedPair(metadata, binary);
+  const provider = metadataProvider();
+  const result = await provider.inspect({ path, binary_path });
+  if (result.ok) throw new Error("Expected the metadata name to be refused");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    path,
+    failure: {
+      kind: "malformed",
+      format: "il2cpp-metadata",
+      detail: expect.stringMatching(/^invalid-string:/u),
+    },
+  });
 
-    const corrected = Buffer.from(metadata);
-    corrected.writeInt32LE(
-      fixture.stringOffset("Player") - fixture.section("strings").offset,
-      parameterAt + 1,
-    );
-    await writeFile(path, corrected);
-    expect((await provider.inspect({ path, binary_path: binaryPath })).ok).toBe(
-      true,
-    );
-  } finally {
-    await provider.close();
-  }
+  const corrected = Buffer.from(metadata);
+  corrected.writeInt32LE(
+    fixture.stringOffset("Player") - fixture.section("strings").offset,
+    parameterAt + 1,
+  );
+  await writeFile(path, corrected);
+  expect((await provider.inspect({ path, binary_path })).ok).toBe(true);
 });
 
 it("refuses generic rows that exceed the report budget and keeps the requested pair", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-generic-budget-");
-  const path = join(root, "global-metadata.dat");
-  const binary_path = join(root, "GameAssembly.dylib");
-  await writeFile(
-    path,
+  const { path, binary_path } = await linkedPair(
     createIl2cppMetadataFixture({ version: 31, genericOwners: true }).bytes,
-  );
-  await writeFile(
-    binary_path,
     createIl2cppBinaryFixture({ genericMethods: {} }),
   );
-  // Budget the exact plain link: it fits, and the generic rows cannot.
-  const plain = new Il2cppMetadataProvider();
+  const plain = metadataProvider();
   let limit: number;
-  try {
-    const linked = await plain.inspect({ path, binary_path });
-    if (!linked.ok) throw linked.error;
-    limit = Buffer.byteLength(JSON.stringify(linked.value)) + 64;
-  } finally {
-    await plain.close();
-  }
-  const provider = new Il2cppMetadataProvider(limit);
-  try {
-    expect((await provider.inspect({ path, binary_path })).ok).toBe(true);
-    const result = await provider.inspect({
-      path,
-      binary_path,
-      generic_instances: true,
-    });
-    if (result.ok) throw new Error("Expected report allowance refusal");
-    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "observe_il2cpp_metadata_source",
-      parameters: { binary_path, generic_instances: true },
-      normalized_result: { selected_binary: { path: binary_path } },
-    });
-  } finally {
-    await provider.close();
-  }
+  const linked = await plain.inspect({ path, binary_path });
+  if (!linked.ok) throw linked.error;
+  limit = Buffer.byteLength(JSON.stringify(linked.value)) + 64;
+  const provider = metadataProvider(limit);
+  expect((await provider.inspect({ path, binary_path })).ok).toBe(true);
+  const result = await provider.inspect({
+    path,
+    binary_path,
+    generic_instances: true,
+  });
+  if (result.ok) throw new Error("Expected report allowance refusal");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error.partialObservation).toMatchObject({
+    operation: "observe_il2cpp_metadata_source",
+    parameters: { binary_path, generic_instances: true },
+    normalized_result: { selected_binary: { path: binary_path } },
+  });
 });
 
 it("bounds the ELF pointer index by the caller's max_native_index_bytes", async () => {
-  const root = await createTestTempDirectory("rea-il2cpp-index-budget-");
-  const path = join(root, "global-metadata.dat");
-  const binaryPath = join(root, "libil2cpp.so");
-  await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-  await writeFile(binaryPath, createElfFixture(createIl2cppBinaryFixture()));
-  const provider = new Il2cppMetadataProvider();
-  try {
-    // One 2 KiB reservation admits a single relocated address; the fixture
-    // relocates several, so the selected allowance stops linking.
-    const refused = await provider.inspect({
-      path,
-      binary_path: binaryPath,
-      max_native_index_bytes: 2048,
-    });
-    if (refused.ok) throw new Error("Expected the pointer index refusal");
-    expect(refused.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    expect(refused.error).toMatchObject({
-      resource: "memory",
-      retryable: false,
-      fixedAllowance: undefined,
-      reportedLimits: {
-        boundary: "virtual-pointer-index-bytes",
-        maximum: 2048,
-      },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_native_index_bytes",
-        effective_value: 2048,
-        unit: "bytes",
-        minimum: 1,
-        maximum: Number.MAX_SAFE_INTEGER,
-        default_value: 1024 * 1024 * 1024,
-        applies_at: "next_call",
-      },
-    });
-    // The same complete pair links once the caller raises the allowance,
-    // and the default admits it without any selection.
-    expect(
-      (
-        await provider.inspect({
-          path,
-          binary_path: binaryPath,
-          max_native_index_bytes: 1024 * 1024,
-        })
-      ).ok,
-    ).toBe(true);
-    expect((await provider.inspect({ path, binary_path: binaryPath })).ok).toBe(
-      true,
-    );
-  } finally {
-    await provider.close();
-  }
+  const { path, binary_path } = await linkedPair(
+    createLinkedIl2cppMetadataFixture().bytes,
+    createElfFixture(createIl2cppBinaryFixture()),
+    "libil2cpp.so",
+  );
+  const provider = metadataProvider();
+  const refused = await provider.inspect({
+    path,
+    binary_path,
+    max_native_index_bytes: 2048,
+  });
+  if (refused.ok) throw new Error("Expected the pointer index refusal");
+  expect(refused.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(refused.error).toMatchObject({
+    resource: "memory",
+    retryable: false,
+    fixedAllowance: undefined,
+    reportedLimits: {
+      boundary: "virtual-pointer-index-bytes",
+      maximum: 2048,
+    },
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_native_index_bytes",
+      effective_value: 2048,
+      unit: "bytes",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default_value: 1024 * 1024 * 1024,
+      applies_at: "next_call",
+    },
+  });
+  expect(
+    (
+      await provider.inspect({
+        path,
+        binary_path,
+        max_native_index_bytes: 1024 * 1024,
+      })
+    ).ok,
+  ).toBe(true);
+  expect((await provider.inspect({ path, binary_path })).ok).toBe(true);
 });
 
 it("refuses max_native_index_bytes without binary_path", () => {
@@ -1300,8 +1252,6 @@ it("reports the exceeded native-link maximum in the public refusal", async () =>
   const path = join(root, "global-metadata.dat");
   const binaryPath = join(root, "GameAssembly.dylib");
   await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-  // 80 copies of the two-slot module array exceed the 64 candidate arrays
-  // the fallback search compares; x86-64 makes that fallback run.
   const base = createIl2cppBinaryFixture({
     codeRegistration: false,
     codeReference: true,
@@ -1315,20 +1265,396 @@ it("reports the exceeded native-link maximum in the public refusal", async () =>
   crafted.writeUInt32LE(0x01000007, 4);
   crafted.writeUInt32LE(3, 8);
   await writeFile(binaryPath, crafted);
-  const provider = new Il2cppMetadataProvider();
-  try {
-    const result = await provider.inspect({ path, binary_path: binaryPath });
-    if (result.ok) throw new Error("Expected the link budget refusal");
-    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    expect(result.error).toMatchObject({
-      resource: "capacity",
-      reportedLimits: {
-        boundary: "native-index-capacity",
-        maximum: 64,
-      },
-      fixedAllowance: { limit: 64, unit: "entries" },
+  const provider = metadataProvider();
+  const result = await provider.inspect({ path, binary_path: binaryPath });
+  if (result.ok) throw new Error("Expected the link budget refusal");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "capacity",
+    fixedAllowance: undefined,
+    reportedLimits: {
+      boundary: "module-array-candidates",
+      maximum: 64,
+    },
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_module_array_candidates",
+      effective_value: 64,
+      unit: "count",
+      minimum: 1,
+      maximum: 4_096,
+      default_value: 64,
+      applies_at: "next_call",
+    },
+  });
+  const raised = await provider.inspect({
+    path,
+    binary_path: binaryPath,
+    max_module_array_candidates: 256,
+  });
+  expect(raised.ok).toBe(true);
+});
+
+it.each([
+  {
+    parameter: "max_file_bytes",
+    resource: "file-size",
+    value: 16,
+    fallback: 256 * 1024 * 1024,
+    unit: "bytes",
+    needs: "metadata",
+  },
+  {
+    parameter: "max_output_bytes",
+    resource: "memory",
+    value: 256,
+    fallback: 64 * 1024 * 1024,
+    unit: "bytes",
+  },
+  {
+    parameter: "max_binary_bytes",
+    resource: "file-size",
+    value: 16,
+    fallback: 1024 * 1024 * 1024,
+    unit: "bytes",
+    needs: "binary",
+  },
+  {
+    parameter: "max_structure_bytes",
+    resource: "memory",
+    value: 64,
+    fallback: 16 * 1024 * 1024,
+    unit: "bytes",
+  },
+  {
+    parameter: "max_native_type_text_bytes",
+    resource: "memory",
+    value: 1,
+    fallback: 64 * 1024 * 1024,
+    unit: "bytes",
+  },
+  {
+    parameter: "max_native_candidates",
+    resource: "capacity",
+    value: 1,
+    fallback: 65_536,
+    unit: "count",
+  },
+] as const)(
+  "enforces the per-call $parameter budget",
+  async ({ parameter, resource, value, fallback, unit, ...source }) => {
+    const metadata = createLinkedIl2cppMetadataFixture().bytes;
+    const binary = createIl2cppBinaryFixture();
+    const { path, binary_path } = await linkedPair(metadata, binary);
+    const provider = metadataProvider();
+    const metadataOnly =
+      parameter === "max_file_bytes" || parameter === "max_output_bytes";
+    const refused = await provider.inspect({
+      path,
+      ...(metadataOnly ? {} : { binary_path }),
+      [parameter]: value,
     });
-  } finally {
-    await provider.close();
+    if (refused.ok) throw new Error(`Expected ${parameter} refusal`);
+    expect(refused.error).toMatchObject({
+      resource,
+      fixedAllowance: undefined,
+      limit: {
+        control_kind: "parameter",
+        parameter,
+        effective_value: value,
+        unit,
+        default_value: fallback,
+        ...("needs" in source
+          ? {
+              required_value: { metadata, binary }[source.needs].length,
+            }
+          : {}),
+      },
+    });
+    const recovered = await provider.inspect({
+      path,
+      binary_path,
+      max_file_bytes: metadata.length,
+      max_output_bytes: 1024 * 1024,
+      max_binary_bytes: binary.length,
+      max_structure_bytes: 4096,
+      max_native_type_text_bytes: 4096,
+      max_native_candidates: 128,
+    });
+    expect(recovered.ok).toBe(true);
+  },
+);
+
+it("applies max_structure_bytes to ELF PT_DYNAMIC and max_native_candidates to ELF unresolved relocation overlays", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-elf-budgets-");
+  const path = join(root, "global-metadata.dat");
+  const dynamicElfPath = join(root, "dynamic.so");
+  const unresolvedElfPath = join(root, "unresolved.so");
+  await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
+
+  const buildMinimalAarch64Elf = (
+    dynamicEntries: readonly (readonly [bigint, bigint])[],
+    extraPayload: Buffer = Buffer.alloc(0),
+    dynamicSizeOverride?: number,
+  ): Buffer => {
+    const phoff = 64;
+    const phnum = 2;
+    const dynOff = 0x100;
+    const dynSize = dynamicSizeOverride ?? (dynamicEntries.length + 1) * 16;
+    const payloadOff =
+      dynOff + Math.max(dynSize, (dynamicEntries.length + 1) * 16);
+    const total = payloadOff + extraPayload.length;
+    const elf = Buffer.alloc(total);
+    elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+    elf.writeUInt16LE(3, 16); // ET_DYN
+    elf.writeUInt16LE(183, 18); // EM_AARCH64
+    elf.writeUInt32LE(1, 20);
+    elf.writeBigUInt64LE(BigInt(phoff), 32);
+    elf.writeUInt16LE(64, 52);
+    elf.writeUInt16LE(56, 54);
+    elf.writeUInt16LE(phnum, 56);
+    elf.writeUInt32LE(1, phoff);
+    elf.writeUInt32LE(5, phoff + 4);
+    elf.writeBigUInt64LE(0n, phoff + 8);
+    elf.writeBigUInt64LE(0x10000n, phoff + 16);
+    elf.writeBigUInt64LE(0x10000n, phoff + 24);
+    elf.writeBigUInt64LE(BigInt(total), phoff + 32);
+    elf.writeBigUInt64LE(BigInt(total), phoff + 40);
+    elf.writeBigUInt64LE(0x1000n, phoff + 48);
+    const dynPh = phoff + 56;
+    elf.writeUInt32LE(2, dynPh);
+    elf.writeUInt32LE(6, dynPh + 4);
+    elf.writeBigUInt64LE(BigInt(dynOff), dynPh + 8);
+    elf.writeBigUInt64LE(0x10000n + BigInt(dynOff), dynPh + 16);
+    elf.writeBigUInt64LE(0x10000n + BigInt(dynOff), dynPh + 24);
+    elf.writeBigUInt64LE(BigInt(dynSize), dynPh + 32);
+    elf.writeBigUInt64LE(BigInt(dynSize), dynPh + 40);
+    elf.writeBigUInt64LE(8n, dynPh + 48);
+    for (let i = 0; i < dynamicEntries.length; i++) {
+      const [tag, val] = dynamicEntries[i]!;
+      elf.writeBigInt64LE(tag, dynOff + i * 16);
+      elf.writeBigUInt64LE(val, dynOff + i * 16 + 8);
+    }
+    extraPayload.copy(elf, payloadOff);
+    return elf;
+  };
+
+  await writeFile(
+    dynamicElfPath,
+    buildMinimalAarch64Elf([], Buffer.alloc(0), 512),
+  );
+
+  const relaEntries = Buffer.alloc(4 * 24);
+  for (let i = 0; i < 4; i++) {
+    relaEntries.writeBigUInt64LE(0x10000n + BigInt(i * 8), i * 24);
+    relaEntries.writeBigUInt64LE((1n << 32n) | 1025n, i * 24 + 8);
+    relaEntries.writeBigInt64LE(0n, i * 24 + 16);
   }
+  const relaDyn = [
+    [7n, 0x10000n + 0x100n + 64n], // DT_RELA
+    [8n, BigInt(relaEntries.length)], // DT_RELASZ
+    [9n, 24n], // DT_RELAENT
+  ] as const;
+  await writeFile(
+    unresolvedElfPath,
+    buildMinimalAarch64Elf(relaDyn, relaEntries),
+  );
+
+  const provider = metadataProvider();
+  const dynRefused = await provider.inspect({
+    path,
+    binary_path: dynamicElfPath,
+    max_structure_bytes: 256,
+  });
+  if (dynRefused.ok)
+    throw new Error("Expected PT_DYNAMIC max_structure_bytes refusal");
+  expect(dynRefused.error).toMatchObject({
+    resource: "memory",
+    fixedAllowance: undefined,
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_structure_bytes",
+      effective_value: 256,
+      unit: "bytes",
+    },
+  });
+  const dynAdmitted = await provider.inspect({
+    path,
+    binary_path: dynamicElfPath,
+    max_structure_bytes: 1024,
+  });
+  expect(dynAdmitted.ok).toBe(false);
+  if (!dynAdmitted.ok) {
+    expect(dynAdmitted.error).not.toBeInstanceOf(
+      AnalysisResourceConstraintError,
+    );
+  }
+
+  const overlayRefused = await provider.inspect({
+    path,
+    binary_path: unresolvedElfPath,
+    max_native_candidates: 2,
+  });
+  if (overlayRefused.ok)
+    throw new Error(
+      "Expected ELF unresolved overlay max_native_candidates refusal",
+    );
+  expect(overlayRefused.error).toMatchObject({
+    resource: "capacity",
+    fixedAllowance: undefined,
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_native_candidates",
+      effective_value: 2,
+      unit: "count",
+    },
+  });
+  const overlayAdmitted = await provider.inspect({
+    path,
+    binary_path: unresolvedElfPath,
+    max_native_candidates: 256,
+  });
+  expect(overlayAdmitted.ok).toBe(false);
+  if (!overlayAdmitted.ok) {
+    expect(overlayAdmitted.error).not.toBeInstanceOf(
+      AnalysisResourceConstraintError,
+    );
+  }
+});
+
+it("reports max_native_candidates when unresolvedPointerMatcher exhausts its budget on Mach-O partial binds", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-partial-bind-budget-");
+  const path = join(root, "global-metadata.dat");
+  const binaryPath = join(root, "GameAssembly.dylib");
+  const metadata = createLinkedIl2cppMetadataFixture();
+  await writeFile(path, metadata.bytes);
+
+  const base = createIl2cppBinaryFixture();
+  const stride = 273;
+  const extraNamesLen = Math.ceil((50 * stride) / 8) * 8;
+  const extraNames = Buffer.alloc(extraNamesLen);
+  for (let i = 0; i < 50; i++)
+    extraNames.write("Assembly-CSharp.dll\0", i * stride, "utf8");
+  const partialSlots = Buffer.alloc(5 * 32);
+  const slotOffsets: number[] = [];
+  const baseSlotsStart = base.length + extraNamesLen + 8;
+  const relativeOverlaps = [-3, 1, 2, 3, 4];
+  for (let i = 0; i < relativeOverlaps.length; i++) {
+    partialSlots.writeBigUInt64LE(0xffff_ffff_ffff_ffffn, i * 32);
+    partialSlots.writeUInt32LE(3, i * 32 + 8);
+    slotOffsets.push(baseSlotsStart + i * 32 + relativeOverlaps[i]!);
+  }
+  const uleb = (value: number): number[] => {
+    const out: number[] = [];
+    let remaining = value;
+    do {
+      const byte = remaining & 0x7f;
+      remaining >>>= 7;
+      out.push(byte | (remaining === 0 ? 0 : 0x80));
+    } while (remaining !== 0);
+    return out;
+  };
+  const streamParts: Buffer[] = [
+    Buffer.from([0x3e, 0x40]),
+    Buffer.from("_FixtureMethod\0", "utf8"),
+    Buffer.from([0x52]), // BIND_TYPE_TEXT_ABSOLUTE32 (4-byte partial slot overlap)
+  ];
+  for (const offset of slotOffsets) {
+    streamParts.push(Buffer.from([0x70, ...uleb(offset), 0x90]));
+  }
+  streamParts.push(Buffer.from([0x00]));
+  const stream = Buffer.concat(streamParts);
+  const crafted = Buffer.concat([
+    base,
+    extraNames,
+    Buffer.alloc(8),
+    partialSlots,
+    stream,
+  ]);
+  const streamOffset = baseSlotsStart + partialSlots.length;
+  crafted.writeBigUInt64LE(BigInt(crafted.length), 64);
+  crafted.writeBigUInt64LE(BigInt(crafted.length), 80);
+  crafted.writeUInt32LE(2, 16);
+  crafted.writeUInt32LE(120, 20);
+  crafted.writeUInt32LE(0x80000022, 104);
+  crafted.writeUInt32LE(48, 108);
+  crafted.writeUInt32LE(streamOffset, 120);
+  crafted.writeUInt32LE(stream.length, 124);
+  crafted.writeUInt32LE(7, 88);
+  crafted.writeUInt32LE(7, 92);
+  await writeFile(binaryPath, crafted);
+
+  const provider = metadataProvider();
+  const refused = await provider.inspect({
+    path,
+    binary_path: binaryPath,
+    max_native_candidates: 55,
+  });
+  if (refused.ok)
+    throw new Error(
+      "Expected unresolvedPointerMatcher max_native_candidates refusal",
+    );
+  expect(refused.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(refused.error).toMatchObject({
+    resource: "capacity",
+    fixedAllowance: undefined,
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_native_candidates",
+      effective_value: 55,
+      unit: "count",
+    },
+  });
+  const raised = await provider.inspect({
+    path,
+    binary_path: binaryPath,
+    max_native_candidates: 256,
+  });
+  expect(raised.ok).toBe(true);
+});
+
+it("applies max_native_type_text_bytes to generic method instance naming", async () => {
+  const { path, binary_path } = await linkedPair(
+    createIl2cppMetadataFixture({ version: 31, genericOwners: true }).bytes,
+    createIl2cppBinaryFixture({ genericMethods: {} }),
+  );
+  const provider = metadataProvider();
+  const plain = await provider.inspect({
+    path,
+    binary_path,
+    max_native_type_text_bytes: 48,
+  });
+  expect(plain.ok).toBe(true);
+
+  const genericRefused = await provider.inspect({
+    path,
+    binary_path,
+    generic_instances: true,
+    max_native_type_text_bytes: 48,
+  });
+  if (genericRefused.ok)
+    throw new Error(
+      "Expected generic method naming max_native_type_text_bytes refusal",
+    );
+  expect(genericRefused.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(genericRefused.error).toMatchObject({
+    resource: "memory",
+    fixedAllowance: undefined,
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_native_type_text_bytes",
+      effective_value: 48,
+      unit: "bytes",
+      maximum: 64 * 1024 * 1024,
+      default_value: 64 * 1024 * 1024,
+    },
+  });
+
+  const genericRecovered = await provider.inspect({
+    path,
+    binary_path,
+    generic_instances: true,
+    max_native_type_text_bytes: 4096,
+  });
+  expect(genericRecovered.ok).toBe(true);
 });

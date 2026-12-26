@@ -4,12 +4,6 @@ import {
   type CdpEvent,
 } from "../../src/browser/CdpConnection.js";
 
-/**
- * A `CdpConnection.onEvent` fake that delivers raw wire events. Each event is
- * admitted by `receiveCdpEvent`, as the real transport admits it, so a fake
- * cannot hand subscribers a raw or differently shaped event: a change to the
- * received event's shape fails here instead of silently skipping consumers.
- */
 export const fakeCdpEvents = (): {
   readonly onEvent: CdpConnection["onEvent"];
   readonly emit: (event: CdpEvent) => void;

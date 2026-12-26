@@ -34,7 +34,6 @@ const fastScalarKey = (value: unknown): string => {
   throw new EvmAdmissionError("value_outside_profile");
 };
 
-/** Bound recursive decoder entry before collection interpretation/allocation. */
 class BoundedMetadataTokenizer extends Tokenizer {
   readonly remaining: number[] = [];
   readonly #mapKeys: Array<Set<string> | undefined> = [];
@@ -113,7 +112,6 @@ const scalar = (value: unknown): SolidityMetadataScalar => {
   throw new EvmAdmissionError("value_outside_profile");
 };
 
-/** Value identity for duplicate-key checks; map entry order is not significant. */
 const keyIdentity = (value: unknown): string => {
   if (value instanceof Map)
     return `{${[...value]
@@ -132,7 +130,6 @@ const repeatedMapKey = (identity: string): EvmAdmissionError =>
       : { key_length: identity.length },
   );
 
-/** Check every map boundary, even when nested values remain uninterpreted. */
 const validateMapKeys = (value: unknown): void => {
   if (value instanceof Map) {
     const seen = new Set<string>();
@@ -148,7 +145,6 @@ const validateMapKeys = (value: unknown): void => {
   }
 };
 
-/** Keep the typed code and its detail; map only the decoder's duplicate-key throw. */
 const solidityFailure = (
   cause: unknown,
 ): {
@@ -171,7 +167,6 @@ const solidityFailure = (
   };
 };
 
-/** Parse only a plausible terminal root-map candidate; never establish absence. */
 export const inspectSolidityMetadata = (
   bytes: Uint8Array,
 ): SolidityMetadata => {
@@ -204,9 +199,6 @@ export const inspectSolidityMetadata = (
     });
     if (!(raw instanceof Map)) throw new EvmAdmissionError("root_not_map");
     if (tokenizer.hasContainerKey) validateMapKeys(raw);
-    // cborg compares Map keys by identity, so repeated byte-string or container
-    // keys (each its own object) pass its duplicate check; compare by value at
-    // every map boundary before projecting any entries.
     let hasUninterpreted = false;
     for (const [key, value] of raw as Map<unknown, unknown>) {
       const projectedKey = scalar(key);

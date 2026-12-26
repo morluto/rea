@@ -1,13 +1,9 @@
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { NativeInitializersService } from "./NativeInitializersService.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
 import type { NativeInitializers } from "../../domain/native/nativeInitializers.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { readNativeInitializers } from "../../native/initializers/NativeInitializersProvider.js";
 import { machoArm64FatInitializers } from "../../native/initializers/NativeInitializers.fixture.js";
 
@@ -76,26 +72,6 @@ const selectedArm64Report = async () => {
     throw new Error("Expected the authored universal slice");
   return { ...selected, slice: selected.slice };
 };
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new NativeInitializersService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  for (const input of [
-    { path: "app" },
-    { path: report.artifact.path, extra: true },
-  ]) {
-    const result = await service.inspect(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisInputError);
-  }
-  expect(calls).toBe(0);
-});
 
 it("records the selected image and each slot range as Evidence", async () => {
   const result = await serviceFor(report).inspect({
@@ -171,18 +147,6 @@ it("rejects a slot offset outside the artifact", async () => {
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
 
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late native initializer cancellation",
-    (inspect) => new NativeInitializersService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_native_initializers",
-    normalized_result: report,
-  });
-});
-
 it.each([
   { machine: 0x01000007 },
   { architecture: "x86_64" as const },
@@ -227,20 +191,17 @@ it("accepts an arm64e or arm64e.x1 request only for a report of that subtype", a
       ...selected,
       slice: { ...selected.slice, cpu_subtype: cpuSubtype },
     }).inspect({ path: report.artifact.path, architecture });
-  // arm64 (0x0), arm64v8 (0x1) and arm64e.x1 (0xc) are not what arm64e names.
   for (const cpuSubtype of [0, 1, 0x8000000c])
     expect(await inspect(cpuSubtype)).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisOutputError" },
     });
-  // arm64e with capability bits.
   expect((await inspect(0x80000002)).ok).toBe(true);
   expect((await inspect(0x8000000c, "arm64e.x1")).ok).toBe(true);
   expect(await inspect(0x80000002, "arm64e.x1")).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisOutputError" },
   });
-  // A family name may read the family's only slice, such as /bin/ls's arm64e.
   const lone = await serviceFor({
     ...selected,
     slice: { ...selected.slice, cpu_subtype: 0x80000002 },

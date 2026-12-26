@@ -487,7 +487,6 @@ describe("one-shot documentless read snapshots", () => {
       expect(first.value.limitations).not.toContainEqual(
         expect.stringContaining("Not saved for snapshot replay"),
       );
-      // The replay is the committed record itself, so it keeps its identity.
       expect(await query()).toEqual(first);
       expect(fixture.starts).toHaveLength(1);
       expect(fixture.calls.filter((name) => name === operation)).toHaveLength(
@@ -534,7 +533,6 @@ describe("one-shot documentless read snapshots", () => {
       saved.value.evidence_bundle.records.map(({ operation }) => operation),
     ).toContain("search_procedures");
 
-    // Without --snapshot nothing was asked, so nothing is reported.
     const unsaved = await runDirectAnalysis(
       dependencies,
       fixture.path,
@@ -1044,7 +1042,6 @@ const verifyWindowsSnapshotAdmission = async (
 
 it.each([
   { tool: "binary_overview", arguments: {}, priorRevision: 5 },
-  // Revision 4 overviews predate inventory_coverage and must not replay.
   { tool: "binary_overview", arguments: {}, priorRevision: 4 },
   {
     tool: "inspect_native_api",
@@ -1221,7 +1218,7 @@ describe("direct analysis composed snapshot replay", () => {
       if (scenario.tool === "trace_feature")
         expect(parseEvidence(first).analysis_profile?.parameters).toMatchObject(
           {
-            workflow_revision: 9,
+            workflow_revision: 11,
             source_limitations: "provider-operation-caveats-v1",
           },
         );
@@ -1281,8 +1278,6 @@ describe("Ghidra composed workflow runtime-budget admission", () => {
       expect(first).toMatchObject({ operation: tool });
       const snapshot = await readAnalysisSnapshot(fixture.snapshotPath);
       if (!snapshot.ok) throw snapshot.error;
-      // Ghidra dossiers are live: a saved composed answer must not bypass
-      // admission under the runtime budgets selected for the next invocation.
       expect(snapshot.value.workflow_entries).toEqual([]);
       const initialCalls = [...fixture.calls];
 
@@ -1306,7 +1301,6 @@ describe("Ghidra composed workflow runtime-budget admission", () => {
             ),
           ).toHaveLength(2);
       } else if (process.platform === "win32") {
-        // The first provider call in a new CLI session admits its source.
         expect(fixture.starts).toHaveLength(2);
         expect(fixture.calls.length).toBeGreaterThan(initialCalls.length);
       } else {
@@ -1410,9 +1404,6 @@ describe("binary overview snapshot replay", () => {
       )?.caller_input_path,
     ).toBe(fixture.path);
 
-    // Historical observations remain importable data without a replay binding.
-    // Retain the primitive entries and one current-profile historical overview,
-    // but omit its workflow entry and the bound current overview record.
     const historicalOnly = withEarlierHistoricalEvidence(
       loaded.value,
       fixture.path,
@@ -1532,8 +1523,6 @@ it.skipIf(process.platform === "win32")(
       true,
     );
 
-    // A file saved before caller_input_path existed still authenticates and
-    // supplies the current request's spelling without rewriting history.
     const legacy = structuredClone(saved.value);
     for (const record of legacy.evidence_bundle.records)
       Reflect.deleteProperty(record, "caller_input_path");
@@ -1616,8 +1605,6 @@ describe("preview and active route policies", () => {
         if (!preview.ok) throw preview.error;
         const opened = await session.openResolvedTarget(preview.value);
         if (!opened.ok) throw opened.error;
-        // An enhanced operation has no exact descriptor here. Both stages must
-        // attribute it to the selected deep provider rather than the composite.
         expect(
           routeProviderIdentity(preview.value.route, "analyze_function"),
         ).toEqual(IDENTITY);
@@ -1924,13 +1911,14 @@ describe("workflow snapshot profile and cancellation binding", () => {
 
 const expectReaderBindingMismatch = (
   error: AnalysisError,
+  snapshotVersion: string,
   selectedVersion: string,
   snapshotDigest: string,
 ): void => {
   expect(projectAnalysisError(error).details).toMatchObject({
     binding_mismatch: {
       provider: {
-        snapshot: { version: "apple-metadata-reader-2" },
+        snapshot: { version: snapshotVersion },
         selected: { version: selectedVersion },
       },
       profile_digest: { snapshot: snapshotDigest },
@@ -1968,28 +1956,33 @@ const expectProfilelessWorkflowSnapshotRejections = async (
     const opened = await session.open(path);
     if (!opened.ok) throw opened.error;
     const readerIdentity = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE.provider;
-    const wrongReader = structuredClone(snapshot);
-    // Reader v2 could discard owners when their adopted-protocol list was unreadable.
-    const otherReaderProfile = createAnalysisProfile(
-      { ...readerIdentity, version: "apple-metadata-reader-2" },
-      {
-        operation: "inspect_native_dispatch_metadata",
-        reader: "apple-dispatch-metadata",
-        revision: 2,
-      },
-    );
-    wrongReader.binding = {
-      provider: otherReaderProfile.provider,
-      analysis_profile: otherReaderProfile,
-    };
-    const rejectedReader = session.importAnalysisSnapshot(wrongReader);
-    expect(rejectedReader.ok).toBe(false);
-    if (!rejectedReader.ok) {
-      expectReaderBindingMismatch(
-        rejectedReader.error,
-        readerIdentity.version,
-        otherReaderProfile.digest,
+    for (const revision of [2, 6, 7, 8]) {
+      const wrongReader = structuredClone(snapshot);
+      const otherReaderProfile = createAnalysisProfile(
+        {
+          ...readerIdentity,
+          version: `apple-metadata-reader-${String(revision)}`,
+        },
+        {
+          operation: "inspect_native_dispatch_metadata",
+          reader: "apple-dispatch-metadata",
+          revision,
+        },
       );
+      wrongReader.binding = {
+        provider: otherReaderProfile.provider,
+        analysis_profile: otherReaderProfile,
+      };
+      const rejectedReader = session.importAnalysisSnapshot(wrongReader);
+      expect(rejectedReader.ok).toBe(false);
+      if (!rejectedReader.ok) {
+        expectReaderBindingMismatch(
+          rejectedReader.error,
+          otherReaderProfile.provider.version,
+          readerIdentity.version,
+          otherReaderProfile.digest,
+        );
+      }
     }
 
     expectProfilelessOperationMismatch(session, snapshot);
@@ -2329,7 +2322,7 @@ it.each([true, false])(
     );
     expect(fresh.ok).toBe(declared);
     if (!fresh.ok)
-      expect(fresh.error, JSON.stringify(fresh.error)).toMatchObject({
+      expect(projectAnalysisError(fresh.error)).toMatchObject({
         code: "capability_unavailable",
       });
     expect(
@@ -2450,7 +2443,7 @@ it("preserves captured sources when a transitive source is missing", async () =>
   expect(result.ok).toBe(false);
   expect(result.sourceEvidence).toHaveLength(1);
   const outputPath = join(dirname(fixture.snapshotPath), "missing-source.json");
-  const output = await publishCliAnalysisEvidence(result, {
+  const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "procedure_pseudo_code",
     signal: new AbortController().signal,
     detail: "complete",
@@ -2504,7 +2497,7 @@ it("retains completed function sources when cancellation arrives as execution re
   );
   expect(result.ok).toBe(false);
   const outputPath = join(dirname(fixture.snapshotPath), "cancelled.json");
-  const output = await publishCliAnalysisEvidence(result, {
+  const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "analyze_function",
     signal: controller.signal,
     detail: "complete",
@@ -2551,7 +2544,7 @@ it("publishes captured function sources when completed parent admission fails", 
   const sourceIds = [...fixture.sources.keys()];
   expect(sourceIds).toHaveLength(1);
   const outputPath = join(dirname(fixture.snapshotPath), "refused.json");
-  const output = await publishCliAnalysisEvidence(result, {
+  const { value: output } = await publishCliAnalysisEvidence(result, {
     operation: "analyze_function",
     signal: new AbortController().signal,
     detail: "complete",

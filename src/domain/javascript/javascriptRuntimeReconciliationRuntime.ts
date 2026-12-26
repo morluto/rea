@@ -33,7 +33,6 @@ export interface RuntimeProjection {
   readonly omittedEntities: number;
 }
 
-/** Project authorized passive capture metadata into capture-scoped JAG nodes. */
 export const projectRuntimeCaptures = (
   captures: readonly ParsedRuntimeCapture[],
 ): RuntimeProjection => {

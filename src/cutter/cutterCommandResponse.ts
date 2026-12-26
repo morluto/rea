@@ -1,16 +1,13 @@
 import { visit } from "jsonc-parser";
 import { isInteger } from "lossless-json";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Parent = {
   readonly value: unknown[] | Record<string, unknown>;
   readonly commandOutput: boolean;
 };
 
-/** Decode authenticated JSON-mode command replies with exact output integers. */
 export const parseCutterCommandResponse = (text: string): unknown => {
-  // Integers outside the safe range need at least 16 digits. Keep ordinary
-  // replies on the native path and avoid a source reviver's per-node storage
-  // when a large output does contain an unsafe integer.
   if (!/\d{16}/u.test(text)) return JSON.parse(text) as unknown;
 
   const parents: Parent[] = [];
@@ -23,14 +20,7 @@ export const parseCutterCommandResponse = (text: string): unknown => {
     const parent = parents.at(-1)?.value;
     if (parent === undefined) result = value;
     else if (Array.isArray(parent)) parent.push(value);
-    else if (key === "__proto__")
-      Object.defineProperty(parent, key, {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    else parent[key] = value;
+    else setJsonProperty(parent, key, value);
   };
   const begin = (value: Parent["value"]): void => {
     const commandOutput = inCommandOutput();

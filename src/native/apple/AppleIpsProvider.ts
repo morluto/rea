@@ -2,8 +2,9 @@ import {
   completedStableArtifactObservation,
   type StableArtifactSnapshot,
   projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   readStableArtifact,
+  readAdmittedRange,
   withStableArtifactHandle,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -16,6 +17,7 @@ import {
   appleIpsBudgetLimit,
   type AppleIpsBudget,
   type InspectAppleIpsInput,
+  type AppleIpsPartialObservation,
 } from "../../domain/native/appleIps.js";
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -41,17 +43,12 @@ import { resolveAppleIpsJoin } from "./AppleIpsMachOJoin.js";
 
 const OPERATION = "inspect_apple_ips";
 
-/** Portable .ips reader over one bounded, identity-checked regular file. */
 export class AppleIpsProvider implements AppleIpsPort {
   readonly identity = APPLE_IPS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      APPLE_IPS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, APPLE_IPS_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectAppleIpsInput, options?: ExecutionOptions) {
@@ -115,7 +112,12 @@ export class AppleIpsProvider implements AppleIpsPort {
                 ? Promise.resolve(
                     joinHandle.prefix.subarray(offset, offset + length),
                   )
-                : joinHandle.readRange(offset, length);
+                : readAdmittedRange(
+                    "IPS Mach-O join",
+                    joinHandle,
+                    offset,
+                    length,
+                  );
             candidateJoin = {
               ...report,
               join: await resolveAppleIpsJoin(
@@ -125,10 +127,6 @@ export class AppleIpsProvider implements AppleIpsPort {
                   sha256: joinHandle.sha256,
                   size: joinHandle.size,
                   readRange: readJoinRange,
-                },
-                {
-                  path: joinPath,
-                  max_join_bytes: input.max_join_bytes,
                 },
                 read,
               ),
@@ -163,7 +161,10 @@ export class AppleIpsProvider implements AppleIpsPort {
           input.join_path !== undefined &&
             activePath === input.join_path &&
             joinArtifact !== undefined
-            ? { ...completedReport, join_artifact: joinArtifact }
+            ? ({
+                ...completedReport,
+                join_artifact: joinArtifact,
+              } satisfies AppleIpsPartialObservation)
             : completedReport,
         );
       }
@@ -180,7 +181,6 @@ export class AppleIpsProvider implements AppleIpsPort {
   }
 }
 
-/** The schema field of each boundary the parser names. */
 const SELECTED_BUDGETS = {
   threads: "max_threads",
   frames: "max_frames",
@@ -194,7 +194,6 @@ const isSelectedBoundary = (
 ): boundary is AppleIpsSelectedBoundary =>
   Object.hasOwn(SELECTED_BUDGETS, boundary);
 
-/** The unit each fixed IPS format ceiling counts. */
 const FIXED_BOUNDARY_UNITS: Readonly<Record<AppleIpsFixedBoundary, string>> = {
   termination_reasons: "termination reasons",
   unlisted_keys: "keys",

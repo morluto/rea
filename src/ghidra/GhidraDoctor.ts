@@ -14,7 +14,10 @@ import {
   inspectGhidraInstallation,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
-import type { GhidraInstallationCheck } from "./GhidraInstallationChecks.js";
+import {
+  firstInstallationFailure,
+  type GhidraInstallationCheck,
+} from "./GhidraInstallationChecks.js";
 import {
   discoverCompatibleGhidraJavaCandidates,
   type GhidraJavaCandidate,
@@ -25,7 +28,6 @@ import {
   type GhidraTemporaryDirectoryProbe,
 } from "./GhidraTemporaryDirectory.js";
 
-/** Client settings consulted by this readiness probe. */
 export const GHIDRA_DOCTOR_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
   "JAVA_HOME",
@@ -33,7 +35,6 @@ export const GHIDRA_DOCTOR_SETTINGS = [
   "REA_GHIDRA_PROJECT_PATH",
 ] as const;
 
-/** Project installation and runtime-authority facts into the doctor contract. */
 export const projectGhidraDoctorInspection = (
   inspection: GhidraInstallationInspection,
   temporaryDirectory?: GhidraTemporaryDirectoryProbe,
@@ -44,7 +45,6 @@ export const projectGhidraDoctorInspection = (
   const existingProjectRefused =
     !admission.admitted &&
     admission.refusal.kind === "existing_project_unsupported_host";
-  // Native authority is reported once the installation itself is usable.
   const readiness =
     inspection.status === "available" ? admission.windowsNative : undefined;
   const temporaryDirectoryUnavailable = temporaryDirectory?.ok === false;
@@ -110,7 +110,6 @@ export const projectGhidraDoctorInspection = (
   };
 };
 
-/** Report the REA-process write probe without claiming child-process access. */
 const temporaryDirectoryCheck = (
   probe: GhidraTemporaryDirectoryProbe,
 ): DoctorProviderCheck =>
@@ -140,12 +139,10 @@ const temporaryDirectoryCheck = (
         },
       };
 
-/** Inspect the process-configured BYO Ghidra installation for `rea doctor`. */
 export const inspectSystemGhidraProvider = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   resourceOwner: RetainedResourceScope,
   signal?: AbortSignal,
-  /** The host whose installation is inspected; defaults to the running host. */
   platform?: NodeJS.Platform,
 ): Promise<DoctorProviderInspection> => {
   try {
@@ -161,7 +158,6 @@ export const inspectSystemGhidraProvider = async (
         ? {}
         : { javaHome: environment.JAVA_HOME }),
     });
-    // The restricted-host denial reported for #7075 is Windows-specific.
     const temporaryDirectory =
       installation.status === "available" && installation.platform === "win32"
         ? await probeGhidraTemporaryDirectory(resourceOwner)
@@ -186,10 +182,6 @@ export const inspectSystemGhidraProvider = async (
   }
 };
 
-/**
- * Search for other JDKs only when doctor reports the Java check from a probe
- * that ran: configuration passed, so a JVM was launched, and Java failed.
- */
 const javaRemediationApplies = (
   inspection: GhidraInstallationInspection,
 ): boolean => {
@@ -210,7 +202,11 @@ const selectedChecks = (
   );
   const configuration = byName.get("configuration");
   if (configuration === undefined) return [];
-  if (configuration.status === "failed") return [configuration];
+  if (configuration.status === "failed")
+    return [
+      firstInstallationFailure(inspection.checks, inspection.installDir) ??
+        configuration,
+    ];
   const installation = byName.get("installation");
   return [
     configuration,
@@ -230,10 +226,6 @@ const selectedChecks = (
   );
 };
 
-/**
- * Name the verified JDKs when discovery found any; they replace the generic
- * selection advice, which only describes how to find one.
- */
 const formatJavaRemediation = (
   base: string,
   candidates: readonly GhidraJavaCandidate[],
@@ -277,7 +269,6 @@ const projectCheck = (
         classification: "healthy",
       };
 
-/** The observation and diagnostic details a check reports either way. */
 const checkFacts = (
   check: GhidraInstallationCheck,
   {

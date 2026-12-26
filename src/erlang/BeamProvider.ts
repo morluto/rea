@@ -1,10 +1,8 @@
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "./ErlangBeamProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../resources/index.js";
 import type { BeamPort } from "../ports/erlang/BeamPort.js";
@@ -20,20 +18,18 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import { parseErlangBeamFromHandle } from "./BeamParser.js";
 
 const OPERATION = "inspect_erlang_beam";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class BeamProvider implements BeamPort {
   readonly identity = ERLANG_BEAM_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ERLANG_BEAM_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -75,7 +71,6 @@ export class BeamProvider implements BeamPort {
   }
 }
 
-/** The per-call count budgets the parser names in its limit. */
 const BEAM_COUNT_BUDGETS = [
   "max_chunks",
   "max_atoms",
@@ -88,16 +83,15 @@ const beamFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: ErlangBeam | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
   const reportedLimits = {
     max_file_bytes: input.max_file_bytes,
     max_chunks: input.max_chunks,
     max_atoms: input.max_atoms,
     max_table_rows: input.max_table_rows,
   };
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ERLANG_BEAM_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path: input.path,
@@ -114,7 +108,7 @@ const beamFailure = (
             legacyMaximumKey: limit.name,
             retryable: false,
             ...(parameter === undefined
-              ? {}
+              ? { limit: undefined }
               : {
                   limit: {
                     ...erlangBeamBudgetLimit(parameter, limit.maximum),
@@ -135,30 +129,21 @@ const beamFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedLimits,
-            {
-              cause: failure,
-              ...(failure.boundary === "file-size"
-                ? {
-                    retryable: false,
-                    limit: erlangBeamBudgetLimit(
-                      "max_file_bytes",
-                      input.max_file_bytes,
-                    ),
-                  }
-                : {}),
-            },
+            failure.boundary === "file-size"
+              ? {
+                  cause: failure,
+                  retryable: false,
+                  limit: erlangBeamBudgetLimit(
+                    "max_file_bytes",
+                    input.max_file_bytes,
+                  ),
+                }
+              : { cause: failure },
           );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ERLANG_BEAM_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

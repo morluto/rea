@@ -13,10 +13,7 @@ cliTest(
     window["modelContext.registerTool"]({ name: "dotted property" });
   `;
     const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }) =>
-        method === "Debugger.getScriptSource"
-          ? { scriptSource: source }
-          : undefined,
+      scriptSource: source,
     });
     try {
       const result = await cli.run({

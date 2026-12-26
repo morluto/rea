@@ -413,7 +413,6 @@ describe("mapped fields and literal collections", () => {
     expect(
       compare({ books: 1, tags: 2 }, { books: 1, tags: 2 }, map).differences,
     ).toEqual([]);
-    // A real rename shows, rather than being taken for a mapped key.
     expect(
       compare({ books: 1 }, { tags: 1 }, map).differences.map((d) => [
         d.category,
@@ -797,8 +796,6 @@ describe("scalar sets of mapped ids", () => {
       { status: 200, body: { kind: "json", value: { ids: [1, 9] } } },
       map,
     );
-    // 101 -> 1 is the mapping, not a change; only 102 -> 9 differs, shown with
-    // the original live value rather than its mapped form.
     expect(compared.differences).toEqual([
       { category: "value", pointer: "/ids/1", live: "102", env: "9" },
     ]);
@@ -834,8 +831,6 @@ describe("scalar sets of mapped ids", () => {
       { status: 200, body: { kind: "json", value: { ids: [2] } } },
       map,
     );
-    // 102 -> 2 survives at a new index; only the removal is reported, with no
-    // false /ids/0 difference from pairing 101 against the survivor.
     expect(compared.differences).toEqual([
       {
         category: "length",
@@ -856,8 +851,6 @@ describe("scalar sets of mapped ids", () => {
       { status: 200, body: { kind: "json", value: { ids: [2, 9] } } },
       map,
     );
-    // 102 -> 2 is the only survivor; 101 -> 1 was replaced by 9. One identity
-    // cannot establish a relative-order change, so only the value differs.
     expect(compared.differences).toEqual([
       { category: "value", pointer: "/ids/0", live: "101", env: "9" },
     ]);
@@ -1209,7 +1202,6 @@ describe("raw ids a mapping gives to other entities", () => {
 
   it("leaves an equal reference equal, as the probe's mapping cannot tell which collection it names", () => {
     const map = new IdMap();
-    // Another collection's create reassigned live 2, while the seeded project 2 is the same on both sides.
     map.learn(2, 3);
     map.learn(5, 2);
     expect(
@@ -1293,4 +1285,27 @@ describe("generated integer identities", () => {
       );
     },
   );
+});
+
+describe("field difference previews", () => {
+  it("reports a missing deeply nested value without serializing the entire branch", () => {
+    let deep: JsonValue = 1;
+    for (let level = 0; level < 20000; level += 1) deep = [deep];
+    expect(compare({ deep }, {}).differences).toEqual([
+      {
+        category: "missing-field",
+        pointer: "/deep",
+        live: "[".repeat(120) + "…",
+      },
+    ]);
+  });
+
+  it("keeps exact fits and avoids splitting a surrogate pair across the cutoff", () => {
+    const exact = "x".repeat(118);
+    expect(
+      compare({}, { exact, longer: exact + "😀" }).differences.map(
+        (d) => d.env,
+      ),
+    ).toEqual([JSON.stringify(exact), '"' + exact + "…"]);
+  });
 });

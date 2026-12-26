@@ -32,7 +32,6 @@ const source = (name) =>
     new URL(`../../../tests/conformance/native/${name}`, import.meta.url),
   );
 
-/** Both link modes: legacy LC_DYLD_INFO binds and the default chained fixups. */
 const LINK_MODES = [
   {
     mode: "dyld-info",
@@ -41,7 +40,6 @@ const LINK_MODES = [
     swift: true,
   },
   { mode: "chained", flags: [], fixups: "chained fixups:", swift: true },
-  // arm64e uses authenticated chained pointers (DYLD_CHAINED_PTR_ARM64E_*).
   ...(process.arch === "arm64"
     ? [
         {
@@ -137,7 +135,6 @@ const checkObjc = (metadata, mode) => {
           (method) => method.selector === "optionalFixtureValue",
         ),
     ) ||
-    // The superclass lives in libobjc, so it comes from a bind fixup.
     fixture?.super_class !== "NSObject" ||
     fixture.decode.status !== "decoded" ||
     !fixture.properties.some(
@@ -229,7 +226,6 @@ const checkSwift = (metadata, mode) => {
     );
 };
 
-/** Declarations from dispatch.swift that survive stripping unchanged. */
 const EXPECTED_SWIFT_DECLS = [
   ["struct", "ReaWitnessFixture", false],
   ["class", "ReaVtableFixture", false],
@@ -244,7 +240,6 @@ const EXPECTED_SWIFT_DECLS = [
   ["struct", "ReaNestedB.Implementation", false],
 ];
 
-/** Stable declaration facts compared across the symbols and stripped builds. */
 const swiftDeclarations = (metadata) =>
   metadata.swift_decls.map((item) => ({
     kind: item.kind,
@@ -279,7 +274,6 @@ const checkSwiftDeclarations = (metadata, mode) => {
   return declarations;
 };
 
-/** Descriptor and accessor addresses must be the compiler's Mn/Ma symbols. */
 const checkSwiftSymbolAddresses = async (path, declarations) => {
   const { stdout } = await exec("/usr/bin/nm", ["--defined-only", path]);
   const symbols = (suffix) =>
@@ -399,8 +393,6 @@ await withVerifierFixture(fixture, async () => {
     }
     assert.equal(cliFailure.code, "unsupported_target");
     assert.equal(cliFailure.category, "unsupported_target");
-    // The refusal is the format owner's target failure: its kind and format
-    // are facts, beside the operation, path and the owner's description.
     const { failure_kind: kind, format, ...located } = cliFailure.details;
     assert.equal(kind, "malformed");
     assert.equal(typeof format, "string");

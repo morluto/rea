@@ -1,6 +1,3 @@
-// Producer regressions run inside a real, ephemeral Ghidra analysis of the
-// source-owned AArch64 fixture. No target code is executed and no decoded JSON
-// fixture substitutes for the Java decoder under test.
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -52,8 +49,6 @@ public class ReaSwiftDecoderRegressions extends HeadlessScript {
             "malformed small-string UTF-8 was accepted");
         rejectLarge("rea_swift_decoder_bad_terminator", 0xd000000000000003L);
         rejectLarge("rea_swift_decoder_bad_large_utf8", 0x1000000000000001L);
-        // Zero covers provenance-state exhaustion; 8192 admits both register
-        // cache entries and then rejects the retained literal/text charge.
         assertCapacityOmission(copied, 0);
         assertCapacityOmission(copied, 8192);
         require(getScriptArgs().length == 1, "Expected owned result path");

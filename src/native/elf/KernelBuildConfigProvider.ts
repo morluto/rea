@@ -1,16 +1,13 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   kernelBuildConfigBudgetLimit,
   type InspectKernelBuildConfigInput,
@@ -25,14 +22,13 @@ import {
 
 const OPERATION = "inspect_kernel_build_config";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class KernelBuildConfigProvider implements KernelBuildConfigPort {
   readonly identity = KERNEL_BUILD_CONFIG_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       KERNEL_BUILD_CONFIG_PROVIDER,
       OPERATION,
     );
@@ -77,10 +73,9 @@ const kernelBuildConfigFailure = (
   identity: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: KernelBuildConfig | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: KERNEL_BUILD_CONFIG_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -102,7 +97,6 @@ const kernelBuildConfigFailure = (
                 [limit.name]: limit.maximum,
               },
               retryable: false,
-              // The compressed candidate allowance is derived from max_config_bytes.
               limit:
                 limit.name === "compressed_candidate_bytes"
                   ? kernelBuildConfigBudgetLimit(
@@ -123,32 +117,22 @@ const kernelBuildConfigFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedBudgetContext(input),
-            {
-              cause: failure,
-              ...(failure.boundary !== "capacity" &&
-              failure.boundary !== "file-size"
-                ? {}
-                : {
-                    retryable: false as const,
-                    limit: kernelBuildConfigBudgetLimit(
-                      "max_file_bytes",
-                      input.max_file_bytes,
-                    ),
-                  }),
-            },
+            failure.boundary !== "capacity" && failure.boundary !== "file-size"
+              ? { cause: failure }
+              : {
+                  cause: failure,
+                  retryable: false,
+                  limit: kernelBuildConfigBudgetLimit(
+                    "max_file_bytes",
+                    input.max_file_bytes,
+                  ),
+                },
           );
         }
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    KERNEL_BUILD_CONFIG_PROVIDER.id,
-    OPERATION,
+    },
     identity,
+    completed,
   );
 };

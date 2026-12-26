@@ -98,8 +98,6 @@ const fixture = async (
     ...payload
   } = value;
   const exits: (number | null | undefined)[] = [];
-  // Exercise the real projection and owned-process boundary on every host.
-  // The child authors debugger output; this does not establish GDB/pwndbg support.
   const project = async (signal: AbortSignal) =>
     provider.profile.enrich!({
       environment,

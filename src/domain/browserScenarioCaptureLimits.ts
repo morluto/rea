@@ -13,7 +13,6 @@ export const DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS = {
   max_network_metadata_allocation_bytes: 1024 * 1024,
 } as const;
 
-/** Caller-selected retained-output budgets; byte values are allocation-cost estimates. */
 export const browserScenarioCaptureLimitsValuesSchema = z.strictObject({
   max_events: positiveSafeInteger,
   max_event_allocation_bytes: positiveSafeInteger,
@@ -25,7 +24,6 @@ export const browserScenarioCaptureLimitsValuesSchema = z.strictObject({
   max_network_metadata_allocation_bytes: positiveSafeInteger,
 });
 
-/** Input budgets default omitted values; output evidence uses the values schema above. */
 export const browserScenarioCaptureLimitsSchema =
   browserScenarioCaptureLimitsValuesSchema.extend({
     max_events:

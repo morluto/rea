@@ -17,13 +17,8 @@ import {
 } from "../domain/analysisResourceLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
-/**
- * Launch caps shared by GDB and Rizin. Each setting is declared here once.
- * Startup validation spreads {@link debuggerSessionLimitEnvironmentShape};
- * it does not restate the name, bounds, or schema.
- */
 export const DEBUGGER_COMMAND_DEADLINE_SETTING =
   "REA_DEBUGGER_COMMAND_DEADLINE_MS";
 export const DEBUGGER_MAX_SESSIONS_SETTING = "REA_DEBUGGER_MAX_SESSIONS";
@@ -32,7 +27,6 @@ export const DEBUGGER_MAX_PENDING_COMMANDS_SETTING =
 export const DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING =
   "REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES";
 
-/** Effective debugger admission and where its value came from. */
 export interface DebuggerAdmissionLimit {
   readonly setting: string;
   readonly value: number;
@@ -132,8 +126,6 @@ export const debuggerMaxCommandOutputBytesSchema = positiveDecimalIntegerSchema(
   debuggerMaxCommandOutputBytesConstraint,
 );
 
-/** Schemas startup validation spreads. The setting names are not restated. */
-/** Restart-only debugger caps. Runtime deadline and output are parsed per call. */
 export const debuggerSessionLimitEnvironmentShape = {
   [DEBUGGER_MAX_SESSIONS_SETTING]: debuggerMaxSessionsSchema.optional(),
   [DEBUGGER_MAX_PENDING_COMMANDS_SETTING]:
@@ -153,7 +145,6 @@ const RUNTIME_DEBUGGER_OVERRIDES = {
     "debugger.max_command_output_bytes",
 } as const satisfies Partial<Record<string, keyof AnalysisSettingValues>>;
 
-/** Runtime setting ID for a debugger limit that can change without restart. */
 export const runtimeDebuggerSetting = ({
   setting,
 }: Pick<DebuggerAdmissionLimit, "setting">):
@@ -186,7 +177,6 @@ const parseOne = (
   );
 };
 
-/** Parse the selected runtime cap without coupling it to another setting. */
 export const parseDebuggerCommandDeadline = (
   environment: Readonly<Record<string, string | undefined>>,
 ) =>
@@ -246,7 +236,6 @@ export const effectiveDebuggerCommandOutput = (
     parseDebuggerCommandOutput,
   );
 
-/** Resolve every shared debugger cap from one environment. Invalid values are refused. */
 export const parseDebuggerSessionLimits = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<DebuggerSessionLimits, ConfigurationError> => {
@@ -295,10 +284,6 @@ const RUNTIME_DEBUGGER_SETTINGS = new Set<string>([
   DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING,
 ]);
 
-/**
- * Session and pending caps still fail construction. An invalid runtime deadline
- * or output cap does not: the next command reads the snapshot or the launch seed.
- */
 export const debuggerConstructionLimits = (
   environment: Readonly<Record<string, string | undefined>>,
 ): DebuggerSessionLimits => {

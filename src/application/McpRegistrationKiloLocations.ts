@@ -24,7 +24,6 @@ import {
   type McpRegistrationLocationResult,
 } from "./McpRegistrationLocations.js";
 
-/** `rea mcp add` resolves configured paths against its working directory. */
 const kiloContext = (
   context: McpRegistrationLocationContext,
 ): KiloLocationContext => ({
@@ -66,7 +65,6 @@ const projectDirectories = async (
   return ok(found);
 };
 
-/** Native project read order, with global/primary authorities retained read-only. */
 export const kiloProjectLocation = async (
   context: McpRegistrationLocationContext,
 ): Promise<McpRegistrationLocationResult> => {
@@ -101,7 +99,6 @@ export const kiloProjectLocation = async (
         : "readonly",
     });
   }
-  // ConfigPaths.files reverses nearest-first [jsonc,json] matches, first Kilo then OpenCode.
   for (const name of ["kilo", "opencode"])
     for (const directory of [...active.value].reverse()) {
       const files = await observedFiles(
@@ -153,7 +150,6 @@ export const kiloProjectLocation = async (
   );
   let configPath = writable.at(-1)?.path;
   if (configPath === undefined) {
-    // Native updateProjectConfig's creation target must enter its future native position.
     const planned = join(worktree.activeDirectory, ".kilo");
     const activeIndex = directories.findIndex(
       (directory) => directory.authority === "project",

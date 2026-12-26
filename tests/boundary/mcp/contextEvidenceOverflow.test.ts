@@ -1,8 +1,7 @@
 import { inspectCapacityContext } from "../../support/mcp/addressContextCapacity.js";
-import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { mcpTest, linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
@@ -14,7 +13,6 @@ import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const verifyContext = (
   content: unknown,
@@ -173,17 +171,11 @@ it.each([true, false])(
       { kind: "session", session },
       { environment: { ...process.env, REA_MCP_TOOL_FAMILIES: "session" } },
     );
-    const client = new Client(
-      {
-        name: "context-oversize-success",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "context-oversize-success",
+      version: "1",
+    });
     try {
-      await server.connect(st);
-      await client.connect(ct);
       const opened = await client.callTool({
         name: "open_binary",
         arguments: { path: target, format: "dos-com" },

@@ -46,6 +46,7 @@ import {
   topCallFrame,
 } from "./CdpCaptureEventHelpers.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { recordCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
 interface DiscoveryContext {
   readonly connection: CdpConnection;
@@ -57,7 +58,6 @@ interface DiscoveryContext {
   readonly progress?: ProgressReporter;
 }
 
-/** Discover WebMCP registrations without evaluating or invoking page code. */
 export const discoverWebMcp = async (
   context: DiscoveryContext,
 ): Promise<WebMcpDiscovery> => {
@@ -103,9 +103,6 @@ export const discoverWebMcp = async (
       "WebMCP.enable replay does not establish coverage of pre-existing subframe registrations. Later live registrations are retained, but cannot recover descriptors omitted before attachment.",
     );
   }
-  // Only a proven document change removes a subframe's tools. An unknown
-  // comparison keeps them, and the owner keeps that identity unknown, so the
-  // result reports them as unverified (`unverifiedSubframeTools`).
   document.onFrameDocumentChanged((frameId) =>
     removeFrameTools(frameId, tools),
   );
@@ -131,19 +128,33 @@ export const discoverWebMcp = async (
       {},
       limitations,
     );
-    // WebMCP.enable is an acknowledgement; a malformed one is a protocol error.
     if (!enabled.ok && enabled.error._tag === "CdpMalformedReply")
       throw enabled.error.reply;
     const available = enabled.ok;
     if (!available) {
       completeness.unavailable("webmcp_tools");
     } else
-      // CDP sends the enable response before the required toolsAdded replay.
       await delayWithCancellation(
         context.input.observation_ms,
         "discover_webmcp_tools",
         context.signal,
       );
+    if (available) {
+      const targets = await optionalCdpCommand(
+        { ...context, sessionId: undefined },
+        "Target.getTargets",
+        {},
+        limitations,
+      );
+      recordCdpFrameTargetCoverage(
+        targets.ok ? targets.value.targetInfos : undefined,
+        context.target.id,
+        new Set(frames.keys()),
+        completeness,
+        limitations,
+        ["webmcp_tools"],
+      );
+    }
     await assertStableAuthorizedFrame(context, document, origins, {
       completeness,
       limitations,
@@ -194,7 +205,6 @@ interface FrameScopeState {
   readonly completeness: CdpCaptureCompleteness;
 }
 
-/** A frame's attachment ancestry persists while its registration authority is pending. */
 type FrameScopeFrame = {
   readonly parentFrameId: string | null;
 } & (
@@ -245,7 +255,6 @@ const ingestFrameScopeEvent = (
   }
 };
 
-/** Malformed declarations cannot preserve cached authority for an attributable frame. */
 const invalidateFrameFacts = (
   facts: CdpFrameFacts,
   state: FrameScopeState,
@@ -289,8 +298,6 @@ const handleFrameUpdate = (
       state.completeness.exclude("webmcp_tools", "out_of_target_scope");
     return true;
   }
-  // An inherited, empty document proves no registration authority. Wait for
-  // an admitted document commit and a tool from that document.
   if (isTransientFrameUrl(observation.scopeUrl)) {
     if (documentCommitted) {
       removeFrameTools(frameId, state.tools);
@@ -319,11 +326,6 @@ const handleFrameUpdate = (
   return true;
 };
 
-/**
- * Subframes whose tools are kept although a committed navigation could not be
- * compared with their earlier document (CDP reported no loader). Their tools
- * stay visible, but may belong to that earlier document.
- */
 const unverifiedSubframeTools = (
   document: CdpTargetDocument,
   frames: ReadonlyMap<string, FrameScopeFrame>,
@@ -382,11 +384,6 @@ const removeFrame = (
     if (removed.has(tool.frame_id)) tools.delete(key);
 };
 
-/**
- * Check the final document before its scope: a document changed since
- * selection is `target_changed`; a missing loader leaves coverage limited,
- * with the selected document kept as the evidence subject.
- */
 const assertStableAuthorizedFrame = async (
   context: DiscoveryContext,
   document: CdpTargetDocument,
@@ -425,7 +422,6 @@ const discoveryDocument = (tree: CdpFrameTree): CdpDocumentIdentity => {
   return document;
 };
 
-/** Authorize the reply root's scope, then read its document identity. */
 const requiredDiscoveryFrame = (
   tree: CdpFrameTree,
   origins: ReadonlySet<string>,
@@ -482,7 +478,6 @@ const ingestWebMcpEvent = (
   }
 };
 
-/** Each malformed or missing inventory entry is a recorded gap, not an omission. */
 const webMcpEventTools = (
   tools: readonly (UnknownRecord | undefined)[] | undefined,
   completeness: CdpCaptureCompleteness,
@@ -623,16 +618,8 @@ const buildWebMcpResult = (options: WebMcpResultOptions): WebMcpDiscovery => {
   };
 };
 
-/**
- * A frame's registration is identified by its frame and tool name. The frame
- * URL in `tool_key` describes where it was registered, so a retained
- * registration and its later update after a URL change share one entry.
- */
 const registrationKey = (frameId: string, name: string): string =>
   compositeKey([frameId, name]);
 
 const toolKey = (frameUrl: string, frameId: string, name: string): string =>
-  // Registrations without a known admitted frame are excluded above, so the
-  // frame ID here always distinguishes owners. Composite tuple keeps a NUL
-  // inside one field from collapsing two registrations before hashing.
   `webmcp_${sha256Hex(compositeKey([frameUrl, frameId, name]))}`;

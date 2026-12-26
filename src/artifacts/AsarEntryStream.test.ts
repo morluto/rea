@@ -8,6 +8,9 @@ it.each(["complete", "truncated"])(
   "preserves %s source facts when output is cancelled after physical EOF",
   async (kind) => {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const bytes = Buffer.from("ASAR member");
     let delivered = false;
     const read = (async (target: Buffer) => {
@@ -32,6 +35,8 @@ it.each(["complete", "truncated"])(
     );
     output.read(0);
     await expect.poll(() => source.readCoverage().kind).toBe("complete");
+    source.read(0);
+    await expect.poll(() => source.closed).toBe(true);
     expect(output.readableLength).toBeGreaterThan(0);
     expect(output.readableEnded).toBe(false);
     controller.abort(null);
@@ -43,7 +48,6 @@ it.each(["complete", "truncated"])(
   },
 );
 
-/** One complete physical read of `bytes`, as an ASAR member source. */
 const memberSource = (bytes: Buffer) => {
   let delivered = false;
   const read = (async (target: Buffer) => {

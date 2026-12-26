@@ -238,8 +238,6 @@ describe("fixed tuple element guidance in advertised projections", () => {
   it.each(["draft-2020-12", "draft-07"] as const)(
     "advertises every position as one element enum in the portable %s dialect",
     (target) => {
-      // Tuples are outside the portable dialect: the element schema becomes
-      // the union of the positions, and the length bounds stay.
       const { schema } = projectToAdvertisedDialect(
         z.toJSONSchema(
           z.strictObject({ coverage: relationshipCoverageSchema }),
@@ -269,7 +267,6 @@ describe("fixed tuple element guidance in advertised projections", () => {
           }),
           JSON.stringify(limited_directions),
         ).toBe(
-          // Widened: any one or two known directions, in any order.
           Array.isArray(limited_directions) &&
             limited_directions.length > 0 &&
             limited_directions.length <= 2 &&

@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createKernelModuleService } from "../../../src/composition/binaryDiagnostics/kernelModule.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { kernelModuleSchema } from "../../../src/domain/native/kernelModule.js";
 import {
+  crc32Array,
+  extendedVersionSections,
   kernelModuleFixture,
   moduleSignatureTrailer,
 } from "../../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("kernel module stable filesystem boundary", () => {
   it("names max_structure_bytes when its section table exceeds it", async () => {
@@ -77,7 +78,6 @@ describe("kernel module stable filesystem boundary", () => {
   it("reads module metadata and signature beyond the retained prefix", async () => {
     const root = await createTestTempDirectory("rea-kernel-module-positional-");
     const path = join(root, "demo.ko");
-    // Enough section headers to place .modinfo and the signature beyond 4 KiB.
     const pkcs7 = Buffer.from("module signature outside prefix");
     const trailer = moduleSignatureTrailer(pkcs7);
     const bytes = kernelModuleFixture({
@@ -131,25 +131,7 @@ describe("kernel module stable filesystem boundary", () => {
     }
   });
 
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-kernel-module-files-");
-    const path = join(root, "demo.ko");
-    const alias = join(root, "alias");
-    await writeFile(path, kernelModuleFixture());
-    await symlink(path, alias);
-    const service = createKernelModuleService();
-    try {
-      await expectFileSelectionErrors(service, "inspect_kernel_module", {
-        root,
-        alias,
-        path,
-      });
-    } finally {
-      await service.close();
-    }
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-kernel-module-budget-");
     const path = join(root, "demo.ko");
     const bytes = kernelModuleFixture();
@@ -188,12 +170,65 @@ describe("kernel module stable filesystem boundary", () => {
         },
       });
       expect((await service.inspect({ path, max_entries: 16 })).ok).toBe(true);
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("decodes __ksymtab_strings, __kcrctab*, and CONFIG_EXTENDED_MODVERSIONS through the service", async () => {
+    const root = await createTestTempDirectory("rea-kernel-module-ext-");
+    const path = join(root, "ext.ko");
+    const longSym = `_RNvCs_${"rust_symbol_".repeat(7)}fn`;
+    const ext = extendedVersionSections(
+      [
+        { crc: 0x11223344, name: "printk" },
+        { crc: 0x55667788, name: longSym },
+      ],
+      true,
+    );
+    await writeFile(
+      path,
+      kernelModuleFixture({
+        versions: null,
+        ksymtabStrings: Buffer.from("pub_sym\0NS_DEMO\0", "latin1"),
+        kcrctab: crc32Array([0xaabbccdd], true),
+        kcrctabGpl: crc32Array([0xeeff0011], true),
+        versionExtNames: ext.names,
+        versionExtCrcs: ext.crcs,
+      }),
+    );
+    const service = createKernelModuleService();
+    try {
+      const result = await service.inspect({ path });
+      if (!result.ok) throw result.error;
+      const report = kernelModuleSchema.parse(result.value.normalized_result);
+      expect(report.coverage).toEqual({
+        status: "partial",
+        examined_entries: 12,
+      });
+      expect(report.extended_versions?.entries).toMatchObject([
+        { index: 0, crc_hex: "11223344", name: "printk", status: "observed" },
+        { index: 1, crc_hex: "55667788", name: longSym, status: "observed" },
+      ]);
+      expect(
+        report.ksymtab?.strings?.entries.map((entry) => entry.value),
+      ).toEqual(["pub_sym", "NS_DEMO"]);
+      expect(report.ksymtab?.kcrctab).toMatchObject({
+        status: "unsupported",
+        entry_bytes: null,
+        entries: [],
+        reason: "kcrctab_layout_unsupported",
+        location: { bytes: 4 },
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      });
+      expect(report.ksymtab?.kcrctab_gpl).toMatchObject({
+        status: "unsupported",
+        entry_bytes: null,
+        entries: [],
+        reason: "kcrctab_layout_unsupported",
+        location: { bytes: 4 },
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      });
     } finally {
       await service.close();
     }

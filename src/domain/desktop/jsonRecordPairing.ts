@@ -9,23 +9,16 @@ import {
 import { MAX_INSIDE_STEPS, spellCondition } from "./viewSelector.js";
 import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
-/** A field naming a JSON record, as TreeLine's `uid`: `id`, `uid`, `uuid`, `guid`, `key`, or a name ending in `_id`, `-id` or `Id`. */
 const ID_FIELD = /^(?:_?id|uid|uuid|guid|key)$|[_-]id$|[a-z]Id$/u;
-/** Selector marks are not JSON record field names. */
 export const isRecordIdField = (field: string): boolean =>
   ID_FIELD.test(field) && !/^[@>]|[=[\]]/u.test(field);
-/** The record's own id, ahead of a relationship such as `parent_id`, which also matches `ID_FIELD`. */
-const OWN_ID = ["uid", "uuid", "guid", "id", "key"];
+const OWN_ID = ["uid", "uuid", "guid", "id", "_id", "key"];
 
-/** A field naming what kind of record a member is, as TreeLine's `format="BOOK"`. */
 export const KIND_FIELD = /^(?:type|kind|format|category)$/iu;
 
-/** The longest value a field names a record by. */
 const MAX_NAME = 64;
-/** The most kind fields and paths a version's records are counted by, each a pass over them, so odd records cost no more. */
 const MAX_TALLIES = 64;
 
-/** Whether every member holds a string at a key a selector can carry, each its own. */
 const namesEach = (members: readonly JsonValue[], key: string) => {
   const values = members.map((member) =>
     isRecord(member) ? member[key] : undefined,
@@ -38,14 +31,12 @@ const namesEach = (members: readonly JsonValue[], key: string) => {
   );
 };
 
-/** The string at a path of keys inside a record, as a `>` condition reads a JSON record. */
 const stringAt = (record: JsonValue, path: readonly string[]) => {
   let found: JsonValue | undefined = record;
   for (const key of path) found = isRecord(found) ? own(found, key) : undefined;
   return typeof found === "string" ? found : undefined;
 };
 
-/** A value a user gave a record, which another save of the same edit repeats: short, worded, no time or token an app makes. */
 const isName = (value: string) =>
   value.length <= MAX_NAME &&
   /[\p{L}\d]/u.test(value) &&
@@ -54,7 +45,6 @@ const isName = (value: string) =>
   !isGeneratedId(value) &&
   !isPlaceholder(value);
 
-/** The first path, nearest first and up to `MAX_INSIDE_STEPS` keys deep, of a record's name-like string fields that `names` accepts, as TreeLine's `data/Title`. */
 const namePath = (
   record: Record<string, JsonValue>,
   names: (path: readonly string[]) => boolean,
@@ -79,7 +69,6 @@ const namePath = (
   return undefined;
 };
 
-/** The field a record's kind is kept in, as `format`, when it holds a string a selector can carry. */
 const kindOf = (record: Record<string, JsonValue>) =>
   Object.keys(record).find((key) => {
     const value = record[key];
@@ -88,7 +77,6 @@ const kindOf = (record: Record<string, JsonValue>) =>
     );
   });
 
-/** How many of a version's records hold a record's kind and its string at a path, each kind field and path read over the version once; undefined past `MAX_TALLIES` of them. */
 const tally = (members: readonly JsonValue[]) => {
   const counted = new Map<string, Map<string, number>>();
   return (
@@ -119,7 +107,6 @@ const tally = (members: readonly JsonValue[]) => {
   };
 };
 
-/** The selector naming a record by its kind and its string at a path. */
 const spellName = (
   record: Record<string, JsonValue>,
   kind: string | undefined,
@@ -128,7 +115,6 @@ const spellName = (
   const value = stringAt(record, path);
   if (value === undefined) return undefined;
   const key = path.join("/");
-  // A field of the record's own is its plain condition, unless its key reads as a prefix.
   const prefix = path.length === 1 && !/^[@>]/u.test(key) ? "" : ">";
   const sort =
     kind === undefined
@@ -143,7 +129,6 @@ const spellName = (
 
 type Tally = ReturnType<typeof tally>;
 
-/** Select the first name-like field that uniquely identifies a new or kept record. */
 const nameOf = (
   record: JsonValue,
   here: Tally,
@@ -167,7 +152,6 @@ const nameOf = (
   return path === undefined ? undefined : spellName(record, kind, path);
 };
 
-/** One version's side of a pairing: each member's key, and the other version's member it pairs with. */
 interface Side {
   readonly keys: readonly string[];
   readonly partners: readonly (number | undefined)[];
@@ -218,22 +202,19 @@ export const pairRecordsById = (
   const idOf = (member: JsonValue) =>
     isRecord(member) ? String(member[key]) : "";
   const counts = { newer: tally(newer), older: tally(older) };
-  const partnersOf = (
-    members: readonly JsonValue[],
-    others: readonly JsonValue[],
-  ) => {
-    const where = new Map(others.map((other, index) => [idOf(other), index]));
-    return members.map((member) => where.get(idOf(member)));
-  };
-  const partners = {
-    newer: partnersOf(newer, older),
-    older: partnersOf(older, newer),
-  };
+  const olderById = new Map(
+    older.map((member, index) => [idOf(member), index]),
+  );
+  const olderPartners = Array<number | undefined>(older.length).fill(undefined);
+  const newerPartners = newer.map((member, index) => {
+    const partner = olderById.get(idOf(member));
+    if (partner !== undefined) olderPartners[partner] = index;
+    return partner;
+  });
   const idKey = (member: JsonValue) => `[${key}=${idOf(member)}]`;
-  // A kept member is named from its newer version, so both versions key it alike.
   const generatedSelectors = new Set<string>();
   const newerKeys = newer.map((member, index) => {
-    const partner = partners.newer[index];
+    const partner = newerPartners[index];
     if (!isGeneratedId(idOf(member))) return idKey(member);
     if (partner !== undefined)
       return (
@@ -246,15 +227,15 @@ export const pairRecordsById = (
     return selector;
   });
   const olderKeys = older.map((member, index) => {
-    const partner = partners.older[index];
+    const partner = olderPartners[index];
     if (partner !== undefined) return newerKeys[partner] ?? idKey(member);
     return isGeneratedId(idOf(member))
       ? (nameOf(member, counts.older, counts.newer) ?? String(index))
       : idKey(member);
   });
   return {
-    newer: { keys: newerKeys, partners: partners.newer },
-    older: { keys: olderKeys, partners: partners.older },
+    newer: { keys: newerKeys, partners: newerPartners },
+    older: { keys: olderKeys, partners: olderPartners },
     generatedIds: { field: key, selectors: generatedSelectors },
   };
 };

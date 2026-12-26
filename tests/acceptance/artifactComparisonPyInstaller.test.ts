@@ -22,8 +22,6 @@ it("reports a changed PyInstaller declaration whose member bytes are unavailable
     { name, typeCode: "n", payload: Buffer.from("target"), compress: false },
   ];
 
-  // A rebuild on another filesystem can store the link name decomposed.
-  // Normalization pairs the links; their stored names stay distinct.
   const nfc = "café-link";
   const left = await inspect("nfc", link(nfc));
   const right = await inspect("nfd", link("café-link"));
@@ -62,7 +60,6 @@ it("reports a PYZ namespace record that becomes encrypted", async () => {
   });
   const namespace = "PYZ.pyz/ns/branch";
   const plain = await inspect("plain", [pyz]);
-  // The legacy key module also encrypts a nonempty namespace payload.
   const encrypted = await inspect("encrypted", [
     {
       name: "pyimod00_crypto_key",

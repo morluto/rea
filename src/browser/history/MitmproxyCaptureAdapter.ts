@@ -16,13 +16,11 @@ const MITMDUMP_SETUP_REMEDIATION = toolSetupRemediation(
   "Set REA_MITMDUMP_COMMAND to the absolute path of mitmdump 12.3.1, or supply a HAR capture, which needs no external engine.",
 );
 
-/** Native mitmproxy decoding is offline and uses only an explicitly configured Linux tool. */
 export class MitmproxyCaptureAdapter implements HistoricalCaptureFormatAdapter {
   readonly format = "mitmproxy";
   readonly identity = MITMPROXY_CAPTURE_PROVIDER_IDENTITY;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv>,
-    // The host mitmdump runs on; defaults to the running host.
     readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {}
   snapshotConfiguration(): HistoricalCaptureFormatAdapter {
@@ -35,8 +33,6 @@ export class MitmproxyCaptureAdapter implements HistoricalCaptureFormatAdapter {
     requestPath: string,
     runtimePath: string,
   ): Promise<{ command: string; arguments: readonly string[] }> {
-    // No setting makes another host supported, so the host is refused before
-    // the configuration is read.
     if (this.platform !== "linux") {
       const reason = `Native mitmproxy capture decoding runs only on Linux; this host is ${this.platform}`;
       throw new AnalysisCapabilityUnavailableError(

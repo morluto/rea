@@ -15,6 +15,7 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { err, ok } from "../../domain/result.js";
 import { CompositeProvider } from "./CompositeProvider.js";
+import { LazyAnalysisProvider } from "./LazyAnalysisProvider.js";
 import { closeAnalysisClient } from "../../providers/AnalysisClientCleanup.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 
@@ -74,6 +75,58 @@ const executableTarget = {
   architecture: "x86_64",
   availableArchitectures: ["x86_64"],
 } as const;
+
+it("reads pending commands only from children which own a client", async () => {
+  const child = (
+    id: string,
+    operation: "address_name" | "procedure_info",
+    unconfirmedStops: number,
+  ) => {
+    const provider = identity(id);
+    const capabilities = [operationCapability(provider, operation)];
+    const load = vi.fn(async () => ({
+      identity: () => provider,
+      capabilities: () => capabilities,
+      createClient: (): AnalysisClient => ({
+        execute: async () => ok(createAnalysisExecution(id, provider)),
+        pendingCommandStops: () => [{ providerId: id, unconfirmedStops }],
+        close: async () => ok(null),
+      }),
+    }));
+    return {
+      load,
+      provider: new LazyAnalysisProvider({
+        identity: provider,
+        capabilities,
+        load,
+      }),
+    };
+  };
+  const first = child("one", "address_name", 2);
+  const second = child("two", "procedure_info", 1);
+  const client = new CompositeProvider([
+    first.provider,
+    second.provider,
+  ]).createClient(executableTarget);
+  try {
+    expect(client.pendingCommandStops?.()).toEqual([]);
+    expect(first.load).not.toHaveBeenCalled();
+    expect((await client.execute("address_name", {})).ok).toBe(true);
+    expect(client.pendingCommandStops?.()).toEqual([
+      { providerId: "one", unconfirmedStops: 2 },
+    ]);
+    expect(second.load).not.toHaveBeenCalled();
+    expect((await client.execute("procedure_info", {})).ok).toBe(true);
+    expect(client.pendingCommandStops?.()).toEqual([
+      { providerId: "one", unconfirmedStops: 2 },
+      { providerId: "two", unconfirmedStops: 1 },
+    ]);
+    expect(first.load).toHaveBeenCalledTimes(1);
+    expect(second.load).toHaveBeenCalledTimes(1);
+  } finally {
+    expect(await client.close()).toEqual(ok(null));
+  }
+});
 
 it("does not create a previously unused child after the composite closes", async () => {
   const child = failingProvider("provider-only", "address_name", "one-db");
@@ -256,7 +309,6 @@ it.each(["opaque", "already released", "still owned"] as const)(
     expect(await client.close()).toEqual(ok(null));
     expect(left.close).toHaveBeenCalledTimes(2);
     expect(right.close).toHaveBeenCalledTimes(3);
-    // Only a child's own cleanup claim can release the typed owner it reported.
     expect(initial.error.cleanupIncomplete).toBe(stillOwned);
     rightRelease.confirm();
     expect(initial.error.cleanupIncomplete).toBe(false);
@@ -360,8 +412,6 @@ it.each([1, 2])(
       child.close.mockImplementation(async (options) => {
         attempts += 1;
         if (attempts > 2) return ok(null);
-        // The resource owner discovers its failure while final cleanup is
-        // still pending, before the composite can return its result.
         options?.onCleanupFailure?.(child.cleanupError);
         await finalization;
         return err(child.cleanupError);

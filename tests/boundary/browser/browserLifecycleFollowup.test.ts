@@ -5,10 +5,12 @@ import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { observeWebSessionInputSchema } from "../../../src/domain/browserSession.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
+  observeWebExecutionInputSchema,
   webExecutionSchema,
   webExecutionObservationSchema,
 } from "../../../src/domain/webExecution.js";
 import {
+  inspectWebEventListenersInputSchema,
   webEventListenersSchema,
   webEventListenersObservationSchema,
 } from "../../../src/domain/webEventListeners.js";
@@ -35,8 +37,18 @@ it.each(["observe", "inspect"] as const)(
     const input = { cdp_endpoint: browser.endpoint, target_id: "allowed-page" };
     const run = () =>
       operation === "observe"
-        ? service.observe({ ...input, observation_ms: 5 })
-        : service.inspect({ ...input, selector: "#missing" });
+        ? service.observe(
+            observeWebExecutionInputSchema.parse({
+              ...input,
+              observation_ms: 5,
+            }),
+          )
+        : service.inspect(
+            inspectWebEventListenersInputSchema.parse({
+              ...input,
+              selector: "#missing",
+            }),
+          );
     const healthy = await run();
     if (!healthy.ok) throw healthy.error;
     const cleanup = (
@@ -204,11 +216,11 @@ it.each([false, true])(
       await browser.close();
     });
     const result = await new WebRuntimeService(provider).observe(
-      {
+      observeWebExecutionInputSchema.parse({
         cdp_endpoint: browser.endpoint,
         target_id: "allowed-page",
         observation_ms: 5,
-      },
+      }),
       { signal: controller.signal },
     );
     if (result.ok)

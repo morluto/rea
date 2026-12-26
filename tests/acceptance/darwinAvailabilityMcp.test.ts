@@ -60,7 +60,6 @@ cliTest.skipIf(process.platform !== "darwin")(
           }),
         })
         .parse(result.structuredContent);
-      // Each owned-process provider reports the same host prerequisite.
       for (const tool of ["inspect_apktool_client", "inspect_adb_client"]) {
         const group = discovery.result.tool_availability.groups.find(
           ({ names }) => names.includes(tool),

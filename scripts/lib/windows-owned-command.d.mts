@@ -12,6 +12,8 @@ export interface WindowsOwnedCommandOptions {
   readonly cwd: string | undefined;
   readonly environment: NodeJS.ProcessEnv;
   readonly authority?: WindowsNativeAuthority;
+  readonly verbatimArguments?: boolean;
+  readonly stdin?: "pipe";
 }
 
 export interface WindowsOwnedProcessLifecycle extends Pick<

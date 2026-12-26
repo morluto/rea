@@ -10,14 +10,15 @@ import {
   STALE_DELETE_ANSWER_ROWS,
   STALE_BULK_DELETE_ROWS,
 } from "../../../tests/fixtures/environmentStateLaterReads.js";
-import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
+import {
+  objectBody,
+  servedFrom,
+} from "../../../tests/fixtures/environmentStateServing.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 const names = (body: JsonValue | undefined): JsonValue[] => {
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    throw new Error("Expected an object body");
-  const list = body["list"];
+  const list = objectBody(body)["list"];
   if (!Array.isArray(list)) throw new Error("Expected a list");
   return list.map((item) => (isRecord(item) ? (item["name"] ?? null) : null));
 };
@@ -93,10 +94,8 @@ describe("served writes modelled on later reads", () => {
       "Rui Castellanos",
     ]);
     expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
-    // The read finds only what a served delete kept: a reset starts again without it.
     contacts.store.reset();
     expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: false });
-    // A removal that keeps nothing, as a delete of a type that hard-deletes is, leaves no read.
     contacts.store.removeAll(contacts.store.startedWith("/api/contacts"));
     expect(contacts.refusal("get_contacts_by_id", { id: "1" })).toMatchObject({
       code: "invalid_request",

@@ -20,23 +20,6 @@ import {
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { launcherFailureOf } from "../dist/process/launchFailure.js";
 
-// Compile every regular expression and schema the packaged server advertises,
-// in every schema profile, with the engines and validators clients and
-// gateways actually run. One pattern or schema an engine refuses can make a
-// client reject the whole tools/list (#10830), so the portable-dialect rules
-// are not trusted on their own.
-//
-// An engine that is not installed is reported as not verified. CI sets
-// REA_REQUIRE_SCHEMA_ENGINES=1, which turns a missing engine into a failure.
-// `--package-root=DIR` lists an installed package, such as a packed release
-// candidate, instead of this checkout's build.
-// `--complete` adds the Python `jsonschema` meta-validation, which takes
-// seconds per profile.
-//
-// The run also compares the listings with the committed summary.json, so a
-// change to many tools' advertised schemas is visible in review.
-// `--update-summary` rewrites it.
-
 const directory = join(
   dirname(fileURLToPath(import.meta.url)),
   "verify/advertised-schemas",
@@ -51,15 +34,9 @@ for (const option of process.argv.slice(2))
     options.add(option);
   else throw new Error(`Unknown advertised schema check option: ${option}`);
 const ENGINE_TIMEOUT_MS = 120_000;
-// Results carry one entry per refused value, so allow far more than one.
 const HELPER_OUTPUT_BYTES = 16 * 1024 * 1024;
 const SHOWN_SITES = 3;
 
-/**
- * Run one engine helper under the verifier command owner, which bounds it
- * with a deadline and stops its whole process tree (`go run` starts the
- * compiled program as a child). The request is a file argument; never throws.
- */
 const runHelper = async (
   engines,
   { command, args, environment = {} },
@@ -80,16 +57,12 @@ const runHelper = async (
       }));
     }
   } catch (error) {
-    // Only a launch refusal means the engine is not installed; a host
-    // capacity failure is a broken check.
     const launch = launcherFailureOf(error);
     if (launch?.kind === "missing" || launch?.kind === "not_executable")
       return engines.map((engine) => ({
         ...engine,
         unavailable: `${command} could not start (${launch.code})`,
       }));
-    // A helper that started but failed is a broken check, not a missing
-    // engine, so it fails even when engines are optional.
     return engines.map((engine) => ({
       ...engine,
       broken: `${command} failed: ${error instanceof Error ? error.message.trim() : String(error)}`,
@@ -101,11 +74,9 @@ const timed = async (run) => {
   const start = performance.now();
   const results = await run();
   const elapsed = Math.round(performance.now() - start);
-  // Helpers that check several engines time each one themselves.
   return results.map((result) => ({ elapsed, ...result }));
 };
 
-/** V8 in this process, in the modes JavaScript clients compile with. */
 const v8Results = (patterns) =>
   ["", "u", "v"].map((flags) => {
     const start = performance.now();
@@ -132,7 +103,6 @@ const listed = Math.round(performance.now() - start);
 const { advertisedSchemaPatterns } =
   await import("../dist/contracts/advertisedDialect.js");
 
-// Each distinct schema and pattern once, with every place it is advertised.
 const describeSite = (site) => `${site.tool} ${site.kind} (${site.profile})`;
 const advertised = distinctAdvertisedSchemas(catalogs);
 const patternSites = new Map();
@@ -177,7 +147,6 @@ const fixture = await VerifierFixture.open({
   prefix: "rea-advertised-schemas-",
 });
 const commands = await createVerifierCommands();
-// The request stays until every helper's process tree is confirmed stopped.
 fixture.releaseAfter(() => commands.close());
 const results = await withVerifierFixture(fixture, async () => {
   const requestPath = join(fixture.path, "request.json");
@@ -191,7 +160,6 @@ const results = await withVerifierFixture(fixture, async () => {
           {
             command: "go",
             args: ["run", join(directory, "regexp.go")],
-            // Use the installed toolchain; never download another one.
             environment: { GOTOOLCHAIN: "local", GOFLAGS: "" },
           },
           requestPath,
@@ -224,9 +192,6 @@ const results = await withVerifierFixture(fixture, async () => {
 
 const problems = [];
 
-// Absolute local paths advertise the host's pattern, so the recorded summary
-// is the POSIX advertisement; Windows hosts cannot reproduce it. Each tool's
-// summary is its own file, so PRs that add different tools do not conflict.
 const summaryDirectory = join(directory, "tools");
 if (process.platform === "win32")
   console.log("Advertised catalog summary: not compared on Windows hosts.");
@@ -278,8 +243,6 @@ else {
       await writeFile(join(summaryDirectory, file), text, "utf8");
     for (const file of removed) await rm(join(summaryDirectory, file));
   } else if (stale.length > 0 || removed.length > 0) {
-    // Print what each file should hold, so a PR that adds or changes a tool
-    // can commit the summary from this output without a local build.
     const relative = (file) =>
       `scripts/verify/advertised-schemas/tools/${file}`;
     const expectedText = stale
@@ -315,10 +278,6 @@ for (const result of results) {
   console.log(
     `- ${result.engine} ${result.version}: ${String(values.length - result.failures.length)}/${String(values.length)} ${result.kind}s accepted (${String(result.elapsed)} ms)`,
   );
-  // One entry per distinct refusal: a shared pattern fails many schemas.
-  // Engines such as the Rust crates name the refusal on the first line and
-  // explain it, with the failing schema position, on later lines; the entry
-  // keeps the first complete explanation.
   const refusals = new Map();
   for (const { index, error } of result.failures) {
     const [reason, ...explanation] = error.trim().split("\n");
@@ -327,7 +286,6 @@ for (const result of results) {
     refusals.get(reason).indexes.push(index);
   }
   for (const [reason, { explanation, indexes }] of refusals) {
-    // Every affected tool, and the first few exact schema locations.
     const where = indexes.flatMap(sites);
     const tools = [...new Set(where.map(({ tool }) => tool))].sort();
     const shown = where

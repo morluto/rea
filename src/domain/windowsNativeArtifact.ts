@@ -1,3 +1,4 @@
+import { WINDOWS_NATIVE_HOST } from "./windowsNativeArtifactHost.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { keyedBy, uniqueKeyed } from "./keyedCollection.js";
 import { observeMzWindowsHeader } from "./dosMz.js";
@@ -15,10 +16,8 @@ import {
 import { err, ok, type Result } from "./result.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Fixed compatibility contract shared by the artifact producer and readers. */
 export const WINDOWS_NATIVE_ARTIFACT = {
-  platform: "win32",
-  architecture: "x64",
+  ...WINDOWS_NATIVE_HOST,
   abiVersion: 1,
   nodeApiVersion: 8,
   artifact: "rea-windows-x64.node",
@@ -29,12 +28,10 @@ export type WindowsNativeManifest = typeof WINDOWS_NATIVE_ARTIFACT & {
   readonly artifactSha256: string;
 };
 
-/** The packaged manifest or artifact bytes do not prove this package's addon. */
 export class WindowsNativeArtifactError extends Error {
   readonly _tag = "WindowsNativeArtifactError" as const;
 }
 
-/** Parse the exact package manifest before acquiring or loading its artifact. */
 export const parseWindowsNativeManifest = (
   value: unknown,
   packageVersion: string,
@@ -67,10 +64,6 @@ export const parseWindowsNativeManifest = (
           `Windows native artifact manifest has an invalid ${key}`,
         ),
       );
-  // 128 characters bounds the refusal that echoes this string: a package
-  // version is a short SemVer from package.json, and no stated version may
-  // grow the loader reason (and the doctor output built from it) without
-  // limit. The format characters are SemVer's.
   if (
     typeof manifest.packageVersion !== "string" ||
     manifest.packageVersion.length > 128 ||
@@ -141,7 +134,6 @@ const validateWindowsX64Artifact = (bytes: Buffer) => {
   return ok({ optionalHeaderOffset: offset + 24, ...coff.value });
 };
 
-/** Bind the parsed manifest to its exact bytes before native code can load. */
 export const validateWindowsNativeArtifact = (
   manifest: WindowsNativeManifest,
   bytes: Buffer,
@@ -163,7 +155,6 @@ const PE64_IMPORT_BY_ORDINAL = 1n << 63n;
 const IMAGE_SCN_MEM_READ = 0x4000_0000;
 const IMAGE_SCN_MEM_WRITE = 0x8000_0000;
 
-/** Check the linker output before publication, independently of artifact identity. */
 export const validateWindowsNativeDelayImports = (
   bytes: Buffer,
 ): Result<void, WindowsNativeArtifactError> => {
@@ -245,8 +236,6 @@ export const validateWindowsNativeDelayImports = (
       return undefined;
     return reader.word(section.offset + rva - section.virtual_address, 64);
   };
-  // GNU ld puts the delay IAT in its own .didat section. This package
-  // links one delay-import library, so the descriptor must own that extent.
   const writableIat = (iatRva: number, namesRva: number): boolean => {
     const section = locate(iatRva, PE64_THUNK_BYTES);
     if (
@@ -292,7 +281,6 @@ export const validateWindowsNativeDelayImports = (
       ? (thunk & ~(PE64_IMPORT_BY_ORDINAL | 0xffffn)) === 0n
       : thunk <= 0x7fff_ffffn && readableName(Number(thunk), 2);
   const writableModuleHandle = (rva: number): boolean => {
-    // The loader may keep its initially zero handle in zero-filled image data.
     const section = locate(rva, PE64_THUNK_BYTES, "image");
     if (
       section === undefined ||
@@ -305,8 +293,6 @@ export const validateWindowsNativeDelayImports = (
       Math.max(0, section.size - offset),
     );
     const start = section.offset + offset;
-    // The helper treats a nonzero slot as an already-loaded HMODULE.
-    // An unbacked image tail is zero-filled by the loader.
     return bytes
       .subarray(start, start + backedBytes)
       .every((byte) => byte === 0);
@@ -336,7 +322,6 @@ export const validateWindowsNativeDelayImports = (
       namesRva === 0
     )
       return fail("has an invalid RVA-based delay-import descriptor");
-    // GNU dlltool emits no bound/unload tables or bound timestamp.
     if (
       reader.u32(descriptor + 20) !== 0 ||
       reader.u32(descriptor + 24) !== 0 ||
@@ -354,8 +339,6 @@ export const validateWindowsNativeDelayImports = (
         "has a delay-import module handle outside writable PE data or with a nonzero initial value",
       );
   }
-  // GNU ld places the null descriptor immediately after the advertised size.
-  // Require the complete descriptor to remain mapped in the same section.
   if (
     locate(directory.address, directory.size + DELAY_DESCRIPTOR_BYTES) ===
       owner &&
@@ -365,7 +348,6 @@ export const validateWindowsNativeDelayImports = (
   return fail("has an unterminated delay-import directory");
 };
 
-/** Produce metadata only for a Windows x64 PE32+ artifact. */
 export const createWindowsNativeManifest = (
   packageVersion: string,
   bytes: Buffer,

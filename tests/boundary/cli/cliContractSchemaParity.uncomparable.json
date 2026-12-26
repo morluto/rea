@@ -12,7 +12,6 @@
   "guided-workflows: no object shape guided_workflows",
   "inspect-evidence-bundle: no contract inspect_evidence_bundle",
   "evidence-import: no contract evidence_import",
-  "evidence-export: no contract evidence_export",
   "environment-export: no contract environment_export",
   "environment-compare: no contract environment_compare",
   "environment-serve: no contract environment_serve",

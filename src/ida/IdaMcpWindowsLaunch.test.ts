@@ -5,12 +5,11 @@ import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
 import type { OwnedMcpLauncher } from "../process/OwnedMcpStdioTransport.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
-// The real PATH/PATHEXT lookup runs; only the Windows file system is simulated.
 const files = vi.hoisted(() => ({
   present: new Set<string>(),
   heldStats: new Map<string, () => Promise<{ isFile(): boolean }>>(),
-  /** Paths the caller may not inspect. */
   denied: new Set<string>(),
+  links: new Map<string, string>(),
 }));
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -22,11 +21,21 @@ vi.mock("node:fs/promises", async (original) => ({
       throw Object.assign(new Error("denied"), { code: "EACCES" });
     throw Object.assign(new Error("missing"), { code: "ENOENT" });
   },
+  lstat: async (path: string) => ({
+    isSymbolicLink: () => files.links.has(path),
+  }),
+  readlink: async (path: string) => {
+    const target = files.links.get(path);
+    if (target === undefined)
+      throw Object.assign(new Error("not a link"), { code: "EINVAL" });
+    return target;
+  },
 }));
 beforeEach(() => {
   files.present.clear();
   files.heldStats.clear();
   files.denied.clear();
+  files.links.clear();
 });
 
 const observeLaunch = async (
@@ -115,6 +124,26 @@ it("reports an uninspectable Windows command candidate with its path and code, n
   expect(String(failure)).not.toContain("was not found");
 });
 
+it("reports a Store-alias-only python registration with a non-Store remedy", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE";
+  files.denied.add(alias);
+  files.links.set(
+    alias,
+    "C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13\\python.exe",
+  );
+  const { launches, failure } = await observeLaunch("python", {
+    SYSTEMROOT: "C:\\Windows",
+    LOCALAPPDATA: "C:\\Users\\saim\\AppData\\Local",
+    PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps",
+    PATHEXT: ".EXE",
+  });
+  expect(launches).toEqual([]);
+  expect(String(failure)).toContain("Microsoft Store app execution alias");
+  expect(String(failure)).toContain("install a non-Store version");
+  expect(String(failure)).not.toContain("could not be inspected");
+});
+
 it("snapshots the child's environment with the injected platform's name semantics", async () => {
   files.present.add("C:\\Tools\\ida-mcp.EXE");
   const { launches } = await observeLaunch("ida-mcp", {
@@ -122,8 +151,6 @@ it("snapshots the child's environment with the injected platform's name semantic
     Path: "C:\\Tools",
     PathExt: ".EXE",
   });
-  // Windows names are case-insensitive: the snapshot folds them to one
-  // spelling on whatever host runs the connection.
   expect(launches).toEqual([
     expect.objectContaining({
       command: "C:\\Tools\\ida-mcp.EXE",
@@ -140,7 +167,6 @@ it.each(["close", "registration timeout"] as const)(
   "settles a stalled Windows command lookup on %s before the filesystem returns",
   async (trigger) => {
     const lookup = phaseGate<void, { isFile(): boolean }>();
-    // A drive path would be launchable once stat returns.
     files.heldStats.set("C:\\offline\\tools\\ida-mcp.EXE", lookup.hold);
     const launcher = vi
       .fn<OwnedMcpLauncher>()
@@ -166,7 +192,6 @@ it.each(["close", "registration timeout"] as const)(
       await lookup.reached(connecting, "Windows command lookup");
       if (trigger === "close") {
         closing = connection.close().then(closed);
-        // Observe any rejection here while preserving it for the awaited cleanup.
         void closing.catch(() => undefined);
         await vi.advanceTimersByTimeAsync(0);
         expect(closed).toHaveBeenCalledOnce();

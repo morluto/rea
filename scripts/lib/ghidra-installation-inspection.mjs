@@ -1,14 +1,12 @@
 import { inspectGhidraInstallation } from "../../dist/ghidra/GhidraInstallation.js";
 import { withVerifierResourceOwner } from "./verifier-file-resources.mjs";
 
-/** Complete one prerequisite inspection and release its exact retained owners. */
 export function inspectVerifierGhidraInstallation(options, host) {
   return withVerifierResourceOwner((resourceOwner) =>
     inspectGhidraInstallation({ ...options, resourceOwner }, host),
   );
 }
 
-/** Inspect the verifier's selected installation with its optional Java home. */
 export function inspectVerifierGhidraFromEnvironment(
   environment,
   installDir = environment.GHIDRA_INSTALL_DIR,
@@ -22,7 +20,6 @@ export function inspectVerifierGhidraFromEnvironment(
   });
 }
 
-/** Require a caller-selected, available installation before fixture setup. */
 export async function requireVerifierGhidraInstallation(environment) {
   const installDir = environment.GHIDRA_INSTALL_DIR;
   if (installDir === undefined)

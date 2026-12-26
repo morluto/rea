@@ -25,8 +25,6 @@ it("accepts one spelling per compare_artifacts source and serves every accepted 
     ({ name }) => name === contract.name,
   );
   if (tool === undefined) throw new Error("compare_artifacts not advertised");
-  // The canonical examples reference retained Evidence instead of
-  // embedding complete records.
   expect(canonicalInputSchema(contract.name).examples).toEqual([
     {
       left: {
@@ -71,16 +69,12 @@ it("accepts one spelling per compare_artifacts source and serves every accepted 
       expect(contract.inputSchema.safeParse(input).success, label).toBe(
         accepted,
       );
-      // Every valid side passes the served schema; invalid sides are
-      // refused at runtime, and the catalog sweep tracks what is served.
       if (accepted) expect(validate(input), label).toBe(true);
     }
   expect(contract.inputSchema.safeParse({ left: retained }).success).toBe(
     false,
   );
   expect(validate({ left: retained })).toBe(false);
-  // compare_functions is the precedent for the inline and retained forms;
-  // only the Evidence-file reference extends it.
   const functions = toolContract("compare_functions");
   const shared = sides.filter(
     ([, side]) =>

@@ -13,7 +13,6 @@ const json = (response, status, value) => {
   response.end(value === undefined ? undefined : JSON.stringify(value));
 };
 
-/** The item API's answer to one authorized request, as a status and body. */
 const answerItems = (store, method, id, body) => {
   const { items } = store;
   if (id === undefined) {
@@ -41,7 +40,6 @@ const answerItems = (store, method, id, body) => {
   return [405, { error: "method not allowed" }];
 };
 
-/** Start a small item API that, like a cookie-session app with a CSRF header and a stored bearer token, refuses writes without both. */
 export async function startBrowserRequestSite() {
   const store = {
     items: new Map([
@@ -124,7 +122,6 @@ export async function startBrowserRequestSite() {
   return {
     origin: `http://127.0.0.1:${address.port}`,
     writes,
-    /** Host header and path of every request the server received. */
     hosts,
     items: store.items,
     close,

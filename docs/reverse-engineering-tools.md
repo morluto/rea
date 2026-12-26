@@ -20,7 +20,17 @@ implementation or version. Evidence identifies the command profile as
 the executable is GNU objdump. Other implementations may accept some commands
 while differing in supported options and output.
 
-`inspect_with_objdump` and `rea inspect-with-objdump` capture stdout and stderr as inline Evidence. Their summary, delivered with `detail: "summary"` or when the complete Evidence exceeds the agent result budget, keeps the completion facts and reports `available_counts` of stdout and stderr UTF-16 code units instead of the text; the retained parent keeps the complete output. Artifact inspection Evidence records SHA-256 digests before and after the provider call and whether those observed digests differ; this cannot prove the exact bytes consumed if the artifact changes during execution. Choose one artifact operation: `file_headers`, `section_headers`, `symbols`, `relocations`, `dwarf`, `disassemble`, or `disassemble_all`. `disassemble` maps to `-d`; `disassemble_all` maps to `-D` and has different symbol-boundary semantics. The pathless `inspect_with_objdump {"operation":"architectures"}` MCP call or `rea list-objdump-architectures` CLI command maps to `-i` and produces subjectless Evidence containing the selected command’s output, not a guarantee that any target is supported. GNU objdump uses this option to list its compiled-in BFD targets.
+`inspect_with_objdump` and `rea inspect-with-objdump` capture stdout and stderr as Evidence.
+
+With `detail` omitted, the CLI and a retaining MCP session that offers `inspect_analysis_view` return complete Evidence inline when it fits the [agent result budget](reference/limits-and-recovery.md#agent-result-budget); an over-budget result returns a retained summary when it fits. If the summary also exceeds the budget or cannot be retained, a retaining MCP session returns `resource_constraint` and keeps the complete Evidence; follow `details.reported_limits.agent_budget.next` to page it. The CLI returns delivery facts when the complete result exceeds the budget.
+It includes a summary when that summary fits. Follow `delivery.next` when a
+copy was saved. When no copy was saved, use `delivery.rerun.complete` to
+request inline Evidence or `delivery.rerun.retained` with a new
+`--evidence_output` path.
+
+Other MCP sessions return complete Evidence within the transport limit, and `detail: "complete"` requests full inline Evidence within that limit. `detail: "summary"` retains the complete output and returns one command observation summary, whose `normalized_result.parent_evidence_id` names the retained record for later `inspect_analysis_view` or export; on the CLI it requires `--evidence_output PATH`. The summary keeps the completion facts and reports `available_counts` of stdout and stderr UTF-16 code units instead of the text.
+
+Artifact inspection Evidence records SHA-256 digests before and after the provider call and whether those observed digests differ; this cannot prove the exact bytes consumed if the artifact changes during execution. Choose one artifact operation: `file_headers`, `section_headers`, `symbols`, `relocations`, `dwarf`, `disassemble`, or `disassemble_all`. `disassemble` maps to `-d`; `disassemble_all` maps to `-D` and has different symbol-boundary semantics. The pathless `inspect_with_objdump {"operation":"architectures"}` MCP call or `rea list-objdump-architectures` CLI command maps to `-i` and produces subjectless Evidence containing the selected command’s output, not a guarantee that any target is supported. GNU objdump uses this option to list its compiled-in BFD targets.
 
 Failure to launch the selected executable reports provider unavailability, the
 configured command and the host error under `boundary: "provider-launch"`.
@@ -49,7 +59,7 @@ Captured stdout and stderr share `max_output_bytes` (CLI: `--max-output-bytes`),
 
 ## GDB
 
-Persistent GDB sessions, including the MCP workflow and one-shot `rea debug-with-gdb` CLI, are available only on Linux. REA verifies a live inferior's output descriptors through `/proc` before detaching it; it does not claim equivalent descriptor verification on macOS. Windows is also unsupported because owned Job Object cleanup can terminate debugger inferiors. On supported Linux hosts, `start_gdb_session`, `gdb_console`, `gdb_session_status`, and `close_gdb_session` manage a persistent GDB/MI session in MCP. The one-shot CLI requires a caller-selected durable TTY: `rea debug-with-gdb --inferior-tty /dev/pts/7 --executable ./program 'info files'`. The TTY must remain available after GDB exits so a detached inferior can continue writing. MCP starts GDB with `--nx --quiet --interpreter=mi3`, retries protocol initialization with MI2 when applicable and cleanup succeeds, waits for its prompt, and disables auto-loading. Optional `executable` hashes and loads an initial local file without running it; readiness requires a confirmed load. A refused load is not repeated with MI2. Pass optional `inferior_tty` to select the terminal that future inferior runs use; REA configures it before the session becomes ready and checks the exact value with GDB/MI. `gdb_session_status` reports the selected path, whether REA still considers the configuration verified, and whether invalid UTF-8 has been observed in MI bytes (`mi_invalid_utf8`) or stderr (`stderr_invalid_utf8`). Commands that can change the inferior TTY or redirect a run revoke that verification permanently for the session, so close retains GDB ownership if a live inferior remains. The complete built-in inspections `show inferior-tty` and `help inferior-tty` preserve verification; compound commands still use the conservative mutation checks. Closing a session with one live inferior and a verified TTY automatically detaches the target, which can resume execution; MCP clients receive destructive-operation annotations for this behavior. The console remains unrestricted and can run shell commands, change target state, access files, and use network in the REA process user's security context. Raw MI records and console/target/log streams are returned with Evidence. Its subject names the session and its initial file selection: `{ "kind": "session", "session_kind": "gdb", "id": <session_id>, "target": <file identity or unknown> }`. Selecting `executable` binds the initial stable file hash; omission or a physical hash failure leaves the target unknown, with the failure reason retained. `parameters.launch_provenance` preserves the original and absolute startup paths. Later console loads or attaches do not rebind this initial selection or establish the current inferior's identity; command output is retained up to the configured budget (16 MiB by default) and explicitly marked when truncated. A single console, target or log record over the 16 MiB MI line limit is dropped and the command is marked truncated, while an oversized result or async record still stops the session. GDB startup waits 10000 ms with no runtime override. Each MI command defaults to 120000 ms; its deadline, command-output budget, session capacity and pending-command queue use the [shared debugger launch settings](#debugger-launch-settings). `command_timeout_ms` does not change a persistent debugger session.
+Persistent GDB sessions, including the MCP workflow and one-shot `rea debug-with-gdb` CLI, are available only on Linux. REA verifies a live inferior's output descriptors through `/proc` before detaching it; it does not claim equivalent descriptor verification on macOS. Windows is also unsupported because owned Job Object cleanup can terminate debugger inferiors. On supported Linux hosts, `start_gdb_session`, `gdb_console`, `gdb_session_status`, and `close_gdb_session` manage a persistent GDB/MI session in MCP. The one-shot CLI requires a caller-selected durable TTY: `rea debug-with-gdb --inferior-tty /dev/pts/7 --executable ./program 'info files'`. The TTY must remain available after GDB exits so a detached inferior can continue writing. MCP starts GDB with `--nx --quiet --interpreter=mi3`, retries protocol initialization with MI2 when applicable and cleanup succeeds, waits for its prompt, and disables auto-loading. Optional `executable` hashes and loads an initial local file without running it; readiness requires a confirmed load. A refused load is not repeated with MI2. Pass optional `inferior_tty` to select the terminal that future inferior runs use; REA configures it before the session becomes ready and checks the exact value with GDB/MI. `gdb_session_status` reports the selected path, whether REA still considers the configuration verified, and whether invalid UTF-8 has been observed in MI bytes (`mi_invalid_utf8`) or stderr (`stderr_invalid_utf8`). Commands that can change the inferior TTY or redirect a run revoke that verification permanently for the session, so close retains GDB ownership if a live inferior remains. The complete built-in inspections `show inferior-tty` and `help inferior-tty` preserve verification; compound commands still use the conservative mutation checks. Closing a session with one live inferior and a verified TTY automatically detaches the target, which can resume execution; MCP clients receive destructive-operation annotations for this behavior. In a persistent session the console remains unrestricted and can run shell commands, change target state, access files, and use network in the REA process user's security context. The one-shot CLI expands recognized built-in aliases and checks the command before starting GDB. It refuses commands that may change the inferior TTY or output route, that start with a prefix of `source`, `define`, `alias` or `python-interactive`, or that contain `<`, `>`, `&>`, a line break or `;`. The refusal is an input error on `command` and directs the caller to the persistent session workflow. Raw MI records and console/target/log streams are returned with Evidence. Its subject names the session and its initial file selection: `{ "kind": "session", "session_kind": "gdb", "id": <session_id>, "target": <file identity or unknown> }`. Selecting `executable` binds the initial stable file hash; omission or a physical hash failure leaves the target unknown, with the failure reason retained. `parameters.launch_provenance` preserves the original and absolute startup paths. Later console loads or attaches do not rebind this initial selection or establish the current inferior's identity; command output is retained up to the configured budget (16 MiB by default) and explicitly marked when truncated. A single console, target or log record over the 16 MiB MI line limit is dropped and the command is marked truncated, while an oversized result or async record still stops the session. GDB startup waits 10000 ms with no runtime override. Each MI command defaults to 120000 ms; its deadline, command-output budget, session capacity and pending-command queue use the [shared debugger launch settings](#debugger-launch-settings). `command_timeout_ms` does not change a persistent debugger session.
 
 A truncated GDB command capture includes `output_limits` with the exact causes
 and effective maxima: `command_bytes`, `command_records`, or `mi_line_bytes`.
@@ -87,6 +97,67 @@ gdb_console {"session_id":"…","command":"info files"}
 gdb_session_status {"session_id":"…"}
 close_gdb_session {"session_id":"…"}
 ```
+
+To read code that exists only in the running process, such as code the program
+writes into memory while it runs, stop the inferior once that code is present and
+save the range with GDB's `dump binary memory` to an absolute path. Start the
+range at the code you want to read, then open the saved file in Ghidra with
+`open_binary`, `provider_id: "ghidra"`, `format: "raw-binary"`, the CPU
+`architecture` and the range start as `entry_point`, which maps file offset 0 to
+that address. Hopper and IDA do not open raw-binary targets; see
+[headerless raw-binary analysis](providers/raw-binary.md):
+
+```text
+gdb_console {"session_id":"…","command":"break decode_done"}
+gdb_console {"session_id":"…","command":"run"}
+gdb_console {"session_id":"…","command":"dump binary memory /tmp/region.bin 0x700000000000 0x700000001000"}
+gdb_console {"session_id":"…","command":"kill"}
+close_gdb_session {"session_id":"…"}
+open_binary {"path":"/tmp/region.bin","format":"raw-binary","architecture":"x86_64","entry_point":"0x700000000000","provider_id":"ghidra"}
+```
+
+The opened file is identified by its own SHA-256; it does not record which
+process or moment its bytes came from, so keep the `gdb_console` Evidence of the
+dump with your findings. The file holds only the saved range: references to
+addresses outside it have no bytes behind them.
+
+### Retained GDB console results
+
+`gdb_console` is an [agent-budget operation](reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, MCP returns complete ordered MI, console, target and
+log Evidence inline when it fits the agent result budget (32768 bytes by
+default). If the complete result exceeds the budget and the session can retain
+Evidence, MCP returns a retained summary when it fits. If the summary also
+exceeds the budget, MCP returns `resource_constraint` and keeps the complete
+Evidence. Follow `details.reported_limits.agent_budget.next` to page the
+captured result.
+
+For the original call, `detail: "complete"` requests complete inline Evidence
+within the MCP response limit. Without retention, omitted detail delivers the
+complete result, and an explicit summary request is refused before the command
+runs.
+
+`detail: "summary"` retains the complete command Evidence and returns
+completion facts, the ordered non-stream MI `records`, and `available_counts`.
+Read the console, target and log text from the retained parent. The parent ID is
+in `normalized_result.parent_evidence_id` for an explicit summary or
+`summary.normalized_result.parent_evidence_id` for an omitted-detail summary.
+Use `delivery.next` when present or query `inspect_analysis_view` with that ID
+to read the captured output without repeating the command:
+
+```json
+{
+  "source": {
+    "kind": "retained-evidence",
+    "evidence_id": "<parent evidence ID>"
+  },
+  "view": { "kind": "evidence-json" },
+  "retain_page": false
+}
+```
+
+The retained observation describes the captured command. Reading it leaves
+the debug session paused or running in its current state.
 
 ## Rizin
 
@@ -462,7 +533,7 @@ value wins. Cutter reads the environment that starts Cutter and publishes
 started out of band without the setting uses 16777216 bytes. The client
 compares that advertisement with its own ceiling before a discovery status probe and before sending a command. A different ceiling is a mismatch only after the hello proves that descriptor is a live authenticated bridge; a stale descriptor is ignored. That hello does not send a status request. Discovery fails if any such live ceiling differs, even when another live session matches. A hello that
 never sends its authenticated frame does not hold the bridge accept loop.
-At most 8 connection threads run. A further accept is closed, and a failure to start a thread closes that socket without stopping the listener. A status `completed_connection` is the longest prefix of accepted connections that have terminated. It does not treat an earlier connection as finished because a later status reached the command lock first. Scalar values in one Cutter reply are encoded in bounded batches.
+At most 8 connections hold a slot. When all are taken, a new accept evicts the oldest connection that has not yet proved the session token; if every slot holds an authenticated connection, the new accept is closed. An authenticated connection is never evicted. An evicted connection keeps its slot until its thread exits, so at most 8 connection threads run; the new accept waits up to 1 second per evicted peer, trying the next-oldest unauthenticated peer after each wait, for at most 8 seconds in total, and is closed if a slot is still held. A failure to start a thread closes that socket without stopping the listener. A status `completed_connection` is the longest prefix of accepted connections that have terminated. It does not treat an earlier connection as finished because a later status reached the command lock first. Scalar values in one Cutter reply are encoded in bounded batches.
 A command reply that does not fit keeps its completion state and document
 generation, and reports an oversized path as unknown. Cutter response frames use this same ceiling and
 also exclude the terminating LF. A command response the client discards because it exceeds that ceiling stays an unknown execution and sets `output_truncated`, so Evidence records the omitted output. Hopper and Ghidra reply lines are bounded separately by

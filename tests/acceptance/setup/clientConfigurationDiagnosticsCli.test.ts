@@ -115,7 +115,6 @@ const cases = [
     syntax: "JSONC",
   },
   {
-    // Pi loads mcp.json with strict JSON.parse, so REA's reader admits JSON only.
     client: "pi",
     path: ".pi/agent/mcp.json",
     text: '{"mcpServers":{},}',
@@ -393,8 +392,6 @@ cliTest(
       ]);
     };
 
-    // The entire server row is replaced, so a lower HTTP URL cannot turn the
-    // project's stdio registration into an ambiguous transport.
     await mkdir(dirname(userConfig), { recursive: true });
     await writeFile(
       userConfig,
@@ -493,8 +490,6 @@ cliTest(
       ]),
     });
 
-    // The same file can be both the user source and the highest-priority
-    // project source when Mastra Code is started in the home directory.
     await writeRegistration(join(home, ".mcp.json"), "home-project-server");
     expectRegistration(
       (await doctor(home)).json,

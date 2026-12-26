@@ -131,7 +131,6 @@ describe("environmentToolDefinitions", () => {
 
 const described = (name: string): string | undefined =>
   definitions.find((definition) => definition.name === name)?.description;
-/** The users tool citing exactly the given exchanges, with the statuses its manifest recorded. */
 const usersAnswering = (
   answers: readonly Partial<RecordedExchange>[],
   statuses: readonly number[] = [200],
@@ -233,7 +232,6 @@ describe("environment tool response shapes", () => {
         { bodyText: JSON.stringify({ "a\nb": [{ id: 1 }, { id: 2 }] }) },
       ]),
     ).toContain('whose "a\\nb" lists objects with fields "id";');
-    // A name too long to show whole is shown as a quoted prefix, so its newline cannot start a line of description.
     const long = `items; recorded statuses 500\n${"m".repeat(2048)}`;
     const shown = usersAnswering([
       { bodyText: JSON.stringify({ [long]: [{ id: 1 }, { id: 2 }] }) },
@@ -350,7 +348,13 @@ describe("environment tool response summaries", () => {
       error: {
         _tag: "AnalysisResourceConstraintError",
         resource: "capacity",
-        reportedLimits: { max_catalog_bytes: expect.any(Number) },
+        reportedLimits: { max_catalog_bytes: 1024 * 1024 },
+        fixedAllowance: {
+          kind: "bytes",
+          limit: 1024 * 1024,
+          unit: "reserved bytes",
+          narrowing: expect.stringContaining("smaller capture or manifest"),
+        },
       },
     });
     const [single] = environmentToolDefinitions(

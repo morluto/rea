@@ -58,7 +58,6 @@ describe("managed declaring type ownership", () => {
         ["fields", fields],
         ["methods", methods],
       ] as const) {
-        // The fixture's pointers reorder physical rows 1,2 to list positions 2,1.
         const expected = [2, 1].map((position) => {
           let owner: number | null = null;
           for (let index = 0; index < starts.length; index += 1) {
@@ -97,8 +96,6 @@ describe("managed declaring type ownership", () => {
       2 * layout.stringIndexSize +
       layout.codedIndexSize("TypeDefOrRef") +
       memberListIndexSize(layout, 4);
-    // Each preceding TypeDef owns one row; later TypeDefs have empty intervals.
-    // This exercises the four-byte list-index boundary without malformed starts.
     for (let row = 0; row < count; row += 1)
       bytes.writeUInt32LE(
         Math.min(row + 1, 65_537),

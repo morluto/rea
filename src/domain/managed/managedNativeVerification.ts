@@ -10,7 +10,6 @@ import {
 } from "./managedNativeVerificationMatch.js";
 import type { ManagedNativeVerificationSource } from "./managedNativeVerificationSource.js";
 
-/** Pure verification over authenticated, parsed source facts. */
 export const verifyManagedNativeVerificationSource = (
   source: ManagedNativeVerificationSource,
 ): ManagedNativeVerificationResult => {
@@ -42,7 +41,6 @@ export const verifyManagedNativeVerificationSource = (
   });
 };
 
-/** Input coverage can retain a residual question even when no item was produced. */
 export const managedNativeVerificationHasUnknowns = (
   result: Pick<ManagedNativeVerificationResult, "coverage" | "summary">,
 ): boolean =>

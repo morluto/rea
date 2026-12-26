@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 
-/**
- * Options whose owning field already declares a schema default. The help
- * renderer appends that default, so the description must not restate it.
- */
 const singleDefaultOptions: readonly {
   readonly command: string;
   readonly options: readonly string[];

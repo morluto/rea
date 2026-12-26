@@ -13,19 +13,11 @@ import {
 /** RFC 9110 `token`, the grammar of methods, header names and subprotocols. */
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 
-/** Fetch's forbidden methods, matched byte-case-insensitively. */
 const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
 
 const WEBSOCKET_SCHEMES = new Set(["ws:", "wss:", "http:", "https:"]);
 
-/**
- * Whether an absolute URL literal names a user or password. Without `//` after
- * the scheme, a browser page with the same scheme reads the rest as a relative
- * path: on an http page, "http:user@host/x" names no user.
- */
 const carriesCredentials = (url: string): boolean => {
-  // The URL parser first trims leading and trailing C0 controls and spaces,
-  // then drops every tab and newline, so judge the string it actually reads.
   const parsedText = url
     .replace(/^[\u0000- ]+|[\u0000- ]+$/gu, "")
     .replace(/[\t\n\r]/gu, "");
@@ -38,11 +30,6 @@ const carriesCredentials = (url: string): boolean => {
   return parsed.username !== "" || parsed.password !== "";
 };
 
-/**
- * Own header names of an object literal, when they are all that a host reads.
- * Headers init uses an object's `@@iterator` when it has one, so a computed
- * key, a spread, an accessor or a `__proto__` setter leaves the names unknown.
- */
 const recordHeaderNames = (
   record: t.ObjectExpression,
 ): readonly string[] | undefined => {
@@ -68,7 +55,6 @@ const recordHeaderNames = (
   return names;
 };
 
-/** A body member proven present and not null or undefined. */
 const provenBody = (node: t.Node): boolean => {
   const value = unwrapJavaScriptExpression(node).node;
   const literal = readExactJavaScriptLiteral(value);
@@ -84,33 +70,16 @@ const provenBody = (node: t.Node): boolean => {
   );
 };
 
-/**
- * The Request constructor refuses these before any fetch starts, so `fetch`
- * returns a rejected promise and sends nothing. Measured on Node 24.22.1 (undici),
- * which follows the Fetch standard that browsers implement:
- *
- *   a URL with a user name or password            -> TypeError
- *   method "G ET" / "" / "GET\n"                   -> TypeError, not a token
- *   method "CONNECT" / "connect" / "TRACE" / "Track" -> TypeError, forbidden
- *   GET or HEAD (any case, or the default) with a body that is not null
- *   or undefined, including ""                    -> TypeError
- *   a header name that is not a token, such as "a b", "" or "x-é" -> TypeError
- *
- * Only a string URL proves the default GET; a Request object may carry its own method.
- */
 const fetchRefused = (node: t.Node): boolean => {
   if (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
     return false;
   const [input, init] = node.arguments;
-  // A spread can move every later literal to a slot the host ignores.
   if (input === undefined || t.isSpreadElement(input)) return false;
   const url = stringValue(input);
   if (url !== undefined && carriesCredentials(url)) return true;
   if (init === undefined || t.isSpreadElement(init)) return false;
   const options = unwrapJavaScriptExpression(init).node;
   if (!t.isObjectExpression(options)) return false;
-  // WebIDL reads the dictionary's getters before constructing the Request;
-  // those bodies may replace or delete the later method, body or headers.
   if (
     options.properties.some(
       (property) =>
@@ -149,27 +118,12 @@ const fetchRefused = (node: t.Node): boolean => {
   return names !== undefined && names.some((name) => !TOKEN.test(name));
 };
 
-/**
- * The WebSocket constructor throws a SyntaxError before it opens a connection.
- * Measured on Node 24.22.1 (undici), which follows the WHATWG WebSockets
- * standard that browsers implement:
- *
- *   a URL with a fragment, even an empty one or a relative one -> SyntaxError
- *   an absolute URL whose scheme is not ws, wss, http or https  -> SyntaxError
- *   a subprotocol that is not a token, such as "", "a b", "a/b" or "é" -> SyntaxError
- *   the same subprotocol twice                                   -> SyntaxError
- *
- * A relative URL without a fragment stays: a browser resolves it against the
- * document. A non-string subprotocol becomes its string form, so it stays too.
- */
 const webSocketRefused = (node: t.Node): boolean => {
   if (!t.isNewExpression(node)) return false;
   const [target, protocols] = node.arguments;
-  // A spread can move every later literal to a slot the host ignores.
   if (target === undefined || t.isSpreadElement(target)) return false;
   const url = stringValue(target);
   if (url !== undefined) {
-    // The URL parser treats any "#" as the start of the fragment.
     if (url.includes("#")) return true;
     if (URL.canParse(url) && !WEBSOCKET_SCHEMES.has(new URL(url).protocol))
       return true;
@@ -189,10 +143,6 @@ const webSocketRefused = (node: t.Node): boolean => {
   );
 };
 
-/**
- * Whether a host request is refused while it is constructed, so nothing is sent.
- * Only `fetch` and `WebSocket` are judged here; other methods keep their own rules.
- */
 export const hostRefusesJavaScriptRequest = (
   node: t.Node,
   method: string,

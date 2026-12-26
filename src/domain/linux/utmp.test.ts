@@ -31,10 +31,6 @@ interface RecordSpec {
   readonly addressV6?: readonly number[];
 }
 
-/**
- * Write one record using the offsets the parser derives, so a change to either
- * side makes the other disagree instead of both agreeing on a wrong layout.
- */
 const recordBytes = (
   target: UtmpFormatProfile,
   overrides: Partial<RecordSpec> = {},
@@ -100,21 +96,17 @@ describe("utmp profile selection", () => {
   it("places musl's session padding on the host-order side", () => {
     const little = utmpFieldLayout(musl64);
     const big = utmpFieldLayout(musl64be);
-    // Little-endian musl: session id, then its pad.
     expect([
       little.sessionOffset,
       little.secondsOffset,
       little.addressOffset,
     ]).toEqual([336, 344, 360]);
-    // Big-endian musl: the pad comes first so the pair stays in host order.
     expect([big.sessionOffset, big.secondsOffset, big.addressOffset]).toEqual([
       340, 344, 360,
     ]);
   });
 
   it("keeps every stated record size consistent with its own field arithmetic", () => {
-    // The head, the tail and `__glibc_reserved[20]` must add up to the size the
-    // profile advertises, padded to the 8-byte alignment `struct timeval` forces.
     for (const candidate of UTMP_FORMAT_PROFILES) {
       const layout = utmpFieldLayout(candidate);
       const end = layout.addressOffset + 4 * 4 + 20;
@@ -126,8 +118,6 @@ describe("utmp profile selection", () => {
   });
 
   it("keeps a truncated layout among the candidates at every record size", () => {
-    // Dropping 16 bytes leaves a file that an exact-divisibility filter would
-    // attribute to a smaller record, hiding the layout that actually wrote it.
     for (const candidate of UTMP_FORMAT_PROFILES) {
       const truncated = recordBytes(candidate).subarray(
         0,
@@ -185,8 +175,6 @@ describe("utmp record decoding", () => {
   });
 
   it("shows the two 400-byte families disagreeing on the session field", () => {
-    // A musl record whose padding is not zero. glibc reads bytes 336..344 as one
-    // 64-bit session id, so the padding becomes its high half.
     const bytes = recordBytes(musl64, { session: 4_711 });
     new DataView(bytes.buffer).setUint32(340, 1, true);
     const asGlibc = parseUtmpFile(bytes, { source: "wtmp", profile: glibc64 });
@@ -201,10 +189,10 @@ describe("utmp record decoding", () => {
     const bytes = new Uint8Array(400);
     const view = new DataView(bytes.buffer);
     view.setInt16(0, 7, true);
-    view.setUint32(336, 77, true); // ut_session, padding follows at 340
-    view.setBigInt64(344, 1_700_000_000n, true); // tv_sec
-    view.setBigInt64(352, 250n, true); // tv_usec
-    view.setUint32(360, 0xffffffff, true); // ut_addr_v6[0], unsigned
+    view.setUint32(336, 77, true);
+    view.setBigInt64(344, 1_700_000_000n, true);
+    view.setBigInt64(352, 250n, true);
+    view.setUint32(360, 0xffffffff, true);
     const result = parseUtmpFile(bytes, { source: "wtmp", profile: musl64 });
     if (!result.ok) throw new Error("expected a parsed record");
     expect(result.value.records[0]).toMatchObject({
@@ -245,8 +233,6 @@ describe("utmp diagnostics and bounds", () => {
     bytes.set(recordBytes(glibc32, { user: "second" }), whole.byteLength);
     const result = parseUtmpFile(bytes, { source: "wtmp", profile: glibc32 });
     if (!result.ok) throw new Error("expected a parsed file");
-    // The 17-byte tail holds `ut_type` and `ut_pid` whole, so it is a record
-    // with those members and every later one named as missing, not dropped.
     expect(result.value.records.map(({ user }) => user)).toEqual([
       "analyst",
       "second",
@@ -281,8 +267,6 @@ describe("utmp diagnostics and bounds", () => {
   });
 
   it("accepts a full-width field, which glibc does not require to be terminated", () => {
-    // `ut_user` is `__attribute_nonstring__` and `ut_id` is four bytes wide, so a
-    // field that fills its width with valid UTF-8 is normal evidence.
     const bytes = recordBytes(glibc32, { user: "x".repeat(32), id: "abcd" });
     const result = parseUtmpFile(bytes, { source: "utmp", profile: glibc32 });
     if (!result.ok) throw new Error("expected a parsed record");
@@ -296,7 +280,6 @@ describe("utmp diagnostics and bounds", () => {
       user: "ok",
       user2: undefined,
     } as never);
-    // Overwrite the user field with a valid prefix followed by invalid bytes.
     bytes.set(new TextEncoder().encode("keep"), 44);
     bytes[48] = 0xff;
     bytes[49] = 0xfe;
@@ -314,8 +297,6 @@ describe("utmp diagnostics and bounds", () => {
   });
 
   it("keeps a malformed field distinguishable from its valid prefix", () => {
-    // `alice` + 0xff + `-admin` and a plain `alice` both read as "alice"; only the
-    // retained bytes say which record wrote what.
     const write = (suffix: readonly number[]): Uint8Array => {
       const bytes = recordBytes(glibc32, { user: "alice" });
       bytes.set(suffix, 44 + 5);
@@ -430,8 +411,6 @@ describe("utmp field widths and byte order", () => {
   });
 
   it("requires a stated profile because a truncated tail fits any length", () => {
-    // 384 bytes is exactly one x86 record, but it is also an aarch64 record
-    // truncated by 16 bytes, so the length cannot choose the layout.
     const result = parseUtmpFile(recordBytes(glibc32), {
       source: "wtmp",
     });
@@ -446,18 +425,15 @@ describe("utmp field widths and byte order", () => {
   });
 
   it("decodes a big-endian 32-bit-time record at literal offsets", () => {
-    // s390x and big-endian ppc64 define __WORDSIZE_TIME64_COMPAT32 too, so their
-    // wtmp is the 384-byte shape with every word byte-swapped. Literal offsets,
-    // so a wrong derivation cannot agree with the fixture.
     const bytes = new Uint8Array(384);
     const view = new DataView(bytes.buffer);
     view.setInt16(0, 7, false);
     view.setInt32(4, 99, false);
     bytes.set(new TextEncoder().encode("pts/1"), 8);
-    view.setInt32(336, 34, false); // ut_session
-    view.setInt32(340, 1_234, false); // tv_sec
-    view.setInt32(344, 5, false); // tv_usec
-    view.setInt32(348, -1, false); // first ut_addr_v6 word, signed
+    view.setInt32(336, 34, false);
+    view.setInt32(340, 1_234, false);
+    view.setInt32(344, 5, false);
+    view.setInt32(348, -1, false);
     const result = parseUtmpFile(bytes, {
       source: "wtmp",
       profile: glibc32be,
@@ -477,15 +453,14 @@ describe("utmp field widths and byte order", () => {
   });
 
   it("pins the published offsets without asking the layout helper", () => {
-    // Literal offsets, so a wrong derivation cannot make the fixture agree with it.
     const bytes = new Uint8Array(384);
     const view = new DataView(bytes.buffer);
     view.setInt16(0, 7, true);
     view.setInt32(4, 99, true);
     bytes.set(new TextEncoder().encode("tty1"), 8);
-    view.setInt32(336, 34, true); // ut_session
-    view.setInt32(340, 1_234, true); // tv_sec
-    view.setInt32(344, 5, true); // tv_usec
+    view.setInt32(336, 34, true);
+    view.setInt32(340, 1_234, true);
+    view.setInt32(344, 5, true);
     const result = parseUtmpFile(bytes, { source: "utmp", profile: glibc32 });
     if (!result.ok) throw new Error("expected a parsed record");
     expect(result.value.records[0]).toMatchObject({
@@ -516,8 +491,6 @@ describe("utmp field widths and byte order", () => {
 
 describe("utmp caller-supplied bounds and wide fields", () => {
   it("rejects a record budget that is not a record count", () => {
-    // Each of these is allowed by `number` and none is a number of records;
-    // accepting them makes the retention ceiling and `omitted` lie.
     for (const budget of [Number.NaN, 1.5, -1, Number.POSITIVE_INFINITY]) {
       const result = parseUtmpFile(recordBytes(glibc32), {
         source: "wtmp",
@@ -550,8 +523,6 @@ describe("utmp caller-supplied bounds and wide fields", () => {
   });
 
   it("reports a 64-bit session that Number cannot hold exactly", () => {
-    // 2^53 + 1 is the smallest integer a double cannot represent; two records
-    // that differ here would otherwise report the same session id.
     const bytes = recordBytes(glibc64);
     new DataView(bytes.buffer).setBigInt64(336, 9_007_199_254_740_993n, true);
     const result = parseUtmpFile(bytes, { source: "utmp", profile: glibc64 });
@@ -579,8 +550,6 @@ describe("utmp caller-supplied bounds and wide fields", () => {
 
 describe("utmp option validation before decoding", () => {
   it("rejects an impossible budget for an empty file too", () => {
-    // The option is invalid regardless of whether the log carried bytes, so the
-    // verdict must not depend on the file contents.
     const result = parseUtmpFile(new Uint8Array(0), {
       source: "utmp",
       maxRecords: Number.NaN,
@@ -593,7 +562,6 @@ describe("utmp option validation before decoding", () => {
   });
 
   it("resolves a supplied profile by name instead of trusting its fields", () => {
-    // `recordBytes: 0` would divide by zero and return 10,000 copies of offset 0.
     const mutated = { ...glibc32, recordBytes: 0 };
     const result = parseUtmpFile(recordBytes(glibc32), {
       source: "utmp",
@@ -606,8 +574,6 @@ describe("utmp option validation before decoding", () => {
   });
 
   it("names an unpublished profile rather than decoding under it", () => {
-    // A name outside the published union: type-correct callers reach this once a
-    // profile arrives from JSON rather than from this module.
     const invented = {
       ...glibc32,
       name: "bionic-time64",
@@ -626,9 +592,6 @@ describe("utmp option validation before decoding", () => {
 
 describe("utmp truncated tails", () => {
   it("decodes a tail that still carries every modeled field", () => {
-    // A 400-byte record cut to 384 bytes has lost only `__glibc_reserved` and the
-    // struct padding: the session, both time words and all four address words end
-    // at 376. Dropping the record would lose the last login.
     const truncated = recordBytes(glibc64).subarray(0, 384);
     const result = parseUtmpFile(truncated, {
       source: "wtmp",
@@ -641,7 +604,6 @@ describe("utmp truncated tails", () => {
       user: "analyst",
       session: 12,
       timestampSeconds: 1_700_000_000,
-      // The reserved region and the struct padding are the only members the cut removed.
       coverage: { complete: false, missing: ["__glibc_reserved"] },
     });
     expect(result.value.issues).toEqual([
@@ -650,9 +612,6 @@ describe("utmp truncated tails", () => {
   });
 
   it("keeps a tail that reaches the identifying members, naming what it holds", () => {
-    // 375 bytes stops inside the fourth address word: the login, the session and both time
-    // words are present, and `coverage` names what the bytes did not reach so an absent word
-    // is never read as a zero.
     const tooShort = recordBytes(glibc64).subarray(0, 375);
     const result = parseUtmpFile(tooShort, {
       source: "wtmp",
@@ -676,8 +635,6 @@ describe("utmp truncated tails", () => {
   });
 
   it("keeps the complete members of a tail that stops before the timestamps", () => {
-    // 344 bytes holds `ut_type` through `ut_session` of a glibc-time64 record but
-    // neither time word: those members are kept, the rest are null and named.
     const truncated = recordBytes(glibc64).subarray(0, 344);
     const result = parseUtmpFile(truncated, {
       source: "wtmp",
@@ -721,15 +678,6 @@ describe("utmp truncated tails", () => {
   });
 });
 
-/**
- * Coverage ends at the last declared member, not at the padded record size:
- *
- *   glibc-time64: session 336, time 344..352, `ut_addr_v6` 360..376, `__glibc_reserved` 376..396,
- *                 `struct timeval` alignment to 400
- *   musl-time64:  the same tail, with `__unused` in place of `__glibc_reserved`
- *
- * A 396-byte tail therefore holds every declared member and only loses alignment padding.
- */
 it.each([
   ["glibc-time64", "glibc-time64", "__glibc_reserved"],
   ["musl-time64", "musl-time64", "__unused"],
@@ -756,7 +704,6 @@ it("names the missing reserved member with the profile's own spelling", () => {
 });
 
 it("keeps the published profiles immutable", () => {
-  // A caller mutating the authoritative layout must not change later parses.
   expect(Object.isFrozen(UTMP_FORMAT_PROFILES)).toBe(true);
   for (const candidate of UTMP_FORMAT_PROFILES)
     expect(Object.isFrozen(candidate), candidate.name).toBe(true);

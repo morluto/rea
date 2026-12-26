@@ -1,11 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
 import type { PropertyDescriber } from "./inputSchemaPresentation.js";
 
-/**
- * Fallback descriptions by property name, each for the JSON type it
- * describes. A property of another type keeps no description rather than
- * one written for a different field. `undefined` describes any type.
- */
 const PROPERTY_DESCRIPTIONS: Readonly<
   Record<string, readonly [JsonType | undefined, string]>
 > = {
@@ -23,10 +18,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
     "boolean",
     "Whether text matching distinguishes uppercase and lowercase.",
   ],
-  cdp_endpoint: [
-    "string",
-    "Literal loopback Chrome DevTools Protocol endpoint.",
-  ],
   comment: ["string", "Exact analyst comment text to write."],
   comparisons: ["array", "Validated comparison Evidence records to aggregate."],
   coverage: ["object", "Exact reconstruction-coverage commitment to verify."],
@@ -34,7 +25,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
     "string",
     "Direction in which to traverse or compare relationships.",
   ],
-  document: ["string", "Exact provider document or program identity."],
   error: [
     "object",
     "Structured, caller-actionable error when the operation fails.",
@@ -79,10 +69,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
   status: ["string", "Current lifecycle or verification status."],
   summary: ["string", "Concise evidence-backed summary of the result."],
   symbols: ["array", "Ordered Swift symbols to demangle."],
-  target_id: [
-    "string",
-    "Exact CDP target identifier selected from the endpoint's target listing.",
-  ],
   unknown_id: ["string", "Exact residual-unknown identifier."],
 };
 
@@ -94,7 +80,6 @@ type JsonType =
   | "array"
   | "object";
 
-/** The one JSON type a property accepts besides null, or undefined. */
 const declaredType = (
   schema: Readonly<Record<string, unknown>>,
 ): JsonType | undefined => {
@@ -114,7 +99,6 @@ const declaredType = (
     : undefined;
 };
 
-/** Name-derived fallbacks, each for the JSON types it describes. */
 const NAME_FALLBACKS: readonly (readonly [
   (property: string) => boolean,
   readonly JsonType[],
@@ -124,11 +108,6 @@ const NAME_FALLBACKS: readonly (readonly [
     (name) => name.startsWith("max_"),
     ["integer", "number"],
     (words) => `Maximum permitted ${words.slice(4)} for this operation.`,
-  ],
-  [
-    (name) => name.startsWith("include_"),
-    ["boolean"],
-    (words) => `Whether to include ${words.slice(8)} in the result.`,
   ],
   [
     (name) => name.startsWith("expected_"),
@@ -180,7 +159,6 @@ const NAME_FALLBACKS: readonly (readonly [
   ],
 ];
 
-/** The fallback description for a property its contract left undescribed. */
 export const fallbackPropertyDescription: PropertyDescriber = (
   property,
   schema,
@@ -199,6 +177,5 @@ export const fallbackPropertyDescription: PropertyDescriber = (
       return type !== undefined && types.includes(type)
         ? describe(words)
         : undefined;
-  // A generic sentence would only restate the property name in every schema.
   return undefined;
 };

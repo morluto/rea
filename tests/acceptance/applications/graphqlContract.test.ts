@@ -22,6 +22,14 @@ const fixture = new URL(
 );
 const operations =
   "query Films { renamed: allFilms(first: 2) { films { ...Names director } } } fragment Names on Film { title }";
+const swapiFieldSelection = {
+  kind: "graphql-contract",
+  collection: "fields",
+  field_keys: ["Film.title", "Film.director"],
+  fields: [],
+  limit: 1,
+} as const;
+
 const asView = (value: unknown) =>
   analysisViewResultSchema.parse(parseEvidence(value).normalized_result);
 const retained = (parent: Evidence) => ({
@@ -65,13 +73,7 @@ const checkCliPublication = async (
       "--evidence_output",
       bundlePath,
       "--view",
-      JSON.stringify({
-        kind: "graphql-contract",
-        collection: "fields",
-        field_keys: ["Film.title", "Film.director"],
-        fields: [],
-        limit: 1,
-      }),
+      JSON.stringify(swapiFieldSelection),
       "--json",
     ],
   });
@@ -122,12 +124,6 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
   expect(paged).toEqual(report.fields);
 };
 
-/**
- * The served schema accepts the input, and the handler refuses each invalid
- * variant. The served schema does not state these rules yet (#15311): the
- * format const and the view structure are known gaps in
- * servedSchemaParity.test.ts.
- */
 const checkServedInput = async (
   client: Awaited<ReturnType<typeof connectLocalToolsMcp>>["client"],
   input: { path: string; format: string; operations_path: string },
@@ -159,7 +155,6 @@ const checkServedInput = async (
     ).toMatchObject({ code: "invalid_request" });
 };
 
-/** One stdio MCP session for the file; each test passes its own schema path. */
 const graphqlMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
 });
@@ -299,13 +294,7 @@ cliTest(
     const selectedResponse = await call("inspect_api_contract", {
       ...input,
       detail: "complete",
-      view: {
-        kind: "graphql-contract",
-        collection: "fields",
-        field_keys: ["Film.title", "Film.director"],
-        fields: [],
-        limit: 1,
-      },
+      view: swapiFieldSelection,
     });
     const selected = asView(selectedResponse.structuredContent);
     expect(selected).toMatchObject({

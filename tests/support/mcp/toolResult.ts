@@ -10,7 +10,6 @@ export const text = (result: CallToolResult): string => {
   return content.text;
 };
 
-/** Read structured success fields or the typed error carried in text. */
 export const structured = (result: CallToolResult): Record<string, unknown> => {
   if (result.isError === true) return parseMcpToolError(result);
   if (
@@ -21,12 +20,6 @@ export const structured = (result: CallToolResult): Record<string, unknown> => {
   return Object.fromEntries(Object.entries(result.structuredContent));
 };
 
-/**
- * Call a tool whose success the rest of the test depends on, such as
- * `open_binary` or a `start_*` tool used as fixture setup, and fail at that
- * step when it refuses. Refusals such as "nothing is open" otherwise satisfy
- * later assertions that expect an error, an empty list or a null result.
- */
 export const callOk = async (
   client:
     | Pick<Client, "callTool">
@@ -37,8 +30,6 @@ export const callOk = async (
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<CallToolResult> => {
-  // A fixture's own call function keeps the checks it applies to replies,
-  // such as output-schema validation.
   const result =
     typeof client === "function"
       ? await client(name, args)
@@ -50,20 +41,17 @@ export const callOk = async (
   return result;
 };
 
-/** Measure the first result block as delivered to a text-only client. */
 export const textBytes = (content: unknown): number => {
   const [first] = Array.isArray(content) ? content : [];
   if (first?.type !== "text") throw new Error("Missing MCP text result");
   return Buffer.byteLength(String(first.text));
 };
 
-/** Assert that an MCP call succeeded and parse its structured Evidence. */
 export const structuredEvidence = (reply: CallToolResult) => {
   expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
   return parseEvidence(reply.structuredContent);
 };
 
-/** Parse the normalized result of a successful MCP Evidence reply. */
 export const evidenceResult = <Value>(
   reply: CallToolResult,
   schema: { parse(value: unknown): Value },

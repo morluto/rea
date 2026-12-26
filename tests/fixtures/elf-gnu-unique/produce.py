@@ -32,8 +32,6 @@ def produce(compiler, readelf):
             contents = binary.read_bytes()
             assert contents[:6] == b"\x7fELF\x02\x01", "this witness requires ELF64 little endian"
             assert struct.unpack_from("<H", contents, 18)[0] == 62, "this witness requires x86-64"
-            # Numeric input facts come from the actual ELF st_info byte, not
-            # a copy of REA's binding table. readelf independently names them.
             section_offset = struct.unpack_from("<Q", contents, 40)[0]
             section_width, section_count = struct.unpack_from("<HH", contents, 58)
             dynamic = [

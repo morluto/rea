@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -61,7 +62,6 @@ const updateInput = (unknown: ResidualUnknown) =>
     resolution: unknown.resolution,
   });
 
-/** A completed unrestricted control supplies admission boundaries without repeating the estimator. */
 const recordCost = (evidence: Evidence): number => {
   const records = new InvestigationRecords({
     maximumRepresentationBytes: Number.MAX_SAFE_INTEGER,
@@ -191,7 +191,11 @@ it("admits exact capacity, rejects cumulative growth atomically, and releases ac
   expect(records.statistics()).toEqual(before);
   expect(records.recordEvidence(second)).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisResourceConstraintError", resource: "capacity" },
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      resource: "capacity",
+      recovery: { measuredExhaustion: true },
+    },
   });
   expect(records.statistics()).toEqual(before);
   expect(records.evidenceForAnalysis(first.evidence_id)).toBe(borrowed);
@@ -340,6 +344,37 @@ it("preserves the current Unknown revision and mutation history when an update e
   expect(records.exportEvidenceBundle()).toEqual(base);
 });
 
+it("refreshes the immutable bundle after importing and updating Unknown history", () => {
+  const source = new InvestigationRecords();
+  const created = source.recordUnknown(unknownInput);
+  if (!created.ok) throw created.error;
+
+  const records = new InvestigationRecords();
+  const retained = observe(41);
+  expect(records.recordEvidence(retained).ok).toBe(true);
+  const before = records.immutableEvidenceBundle();
+
+  expect(records.mergeEvidenceBundle(source.immutableEvidenceBundle()).ok).toBe(
+    true,
+  );
+  const imported = records.immutableEvidenceBundle();
+  expect(imported.records.map((record) => record.evidence_id)).toContain(
+    retained.evidence_id,
+  );
+  expect(imported.records).toHaveLength(2);
+  expect(imported.unknowns).toEqual([created.value]);
+  expect(records.immutableEvidenceBundle()).toBe(imported);
+  expect(before.unknowns).toEqual([]);
+
+  const updated = records.updateUnknown(updateInput(created.value));
+  if (!updated.ok) throw updated.error;
+  expect(records.immutableEvidenceBundle().unknowns).toEqual([
+    created.value,
+    updated.value,
+  ]);
+  expect(imported.unknowns).toEqual([created.value]);
+});
+
 it("rejects metadata growth atomically even when the import also carries existing Unknown history", () => {
   const source = observe(1, "/small");
   const control = new InvestigationRecords();
@@ -470,4 +505,136 @@ it("accounts for the generated subject limitation before admitting a subjectless
   expect(admitted?.serializedUtf16Bytes).toBeGreaterThanOrEqual(
     actual.serializedUtf16Bytes,
   );
+});
+
+it("names how the retention allowance is set, reported and released when it is exhausted", () => {
+  const records = new InvestigationRecords({
+    maximumRepresentationBytes: recordCost(observe(8)),
+  });
+  const first = records.recordEvidence(observe(11));
+  if (!first.ok) throw first.error;
+  const refused = records.recordEvidence(observe(8));
+  if (refused.ok) throw new Error("Expected retention refusal");
+  const projected = projectAnalysisError(refused.error);
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details).toMatchObject({
+    reason:
+      "The investigation's retained representation allowance is exhausted.",
+    reported_limits: { maximum_representation_bytes: recordCost(observe(8)) },
+  });
+  for (const fact of [
+    "export_evidence_bundle",
+    "reset_investigation",
+    "NODE_OPTIONS=--max-old-space-size",
+    "delivery.cli_retained_evidence_bytes",
+    "binary_session",
+  ])
+    expect(projected.remediation.action).toContain(fact);
+
+  const invocation = projectAnalysisError(refused.error, "invocation");
+  for (const fact of [
+    "maximum_representation_bytes",
+    "NODE_OPTIONS=--max-old-space-size",
+    "delivery.cli_retained_evidence_bytes",
+  ])
+    expect(invocation.remediation.action).toContain(fact);
+  for (const tool of [
+    "export_evidence_bundle",
+    "reset_investigation",
+    "binary_session",
+  ])
+    expect(invocation.remediation.action).not.toContain(tool);
+});
+
+it("does not offer a same-call retry for a record larger than the whole allowance", () => {
+  const evidence = observe(9);
+  const fits = new InvestigationRecords({
+    maximumRepresentationBytes: recordCost(evidence),
+  });
+  expect(fits.recordEvidence(evidence)).toEqual({ ok: true, value: "added" });
+
+  const fullBefore = new InvestigationRecords({
+    maximumRepresentationBytes: recordCost(evidence),
+  });
+  const first = fullBefore.recordEvidence(observe(10));
+  if (!first.ok) throw first.error;
+  const exhausted = fullBefore.recordEvidence(evidence);
+  if (exhausted.ok) throw new Error("Expected retention refusal");
+  expect(projectAnalysisError(exhausted.error)).toMatchObject({
+    retryable: true,
+    retry_class: "same_call",
+  });
+
+  const tooSmall = new InvestigationRecords({
+    maximumRepresentationBytes: recordCost(evidence) - 1,
+  });
+  const oversized = tooSmall.recordEvidence(evidence);
+  if (oversized.ok) throw new Error("Expected retention refusal");
+  const projected = projectAnalysisError(oversized.error);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(projected.remediation.action).toContain(
+    "cannot fit the whole allowance",
+  );
+  expect(projected.remediation.action).toContain("restart REA");
+  expect(projected.remediation.action).toContain(
+    "semantic_analysis structure-only",
+  );
+
+  const invocation = projectAnalysisError(oversized.error, "invocation");
+  expect(invocation).toMatchObject({
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(invocation.remediation.action).toContain(
+    "cannot fit the whole allowance",
+  );
+  expect(invocation.remediation.action).toContain("next REA invocation");
+  expect(invocation.remediation.action).toContain(
+    "--semantic-analysis structure-only",
+  );
+  expect(invocation.remediation.action).not.toContain("reset_investigation");
+});
+
+it("does not offer a same-call retry when the request cannot fit an empty investigation", () => {
+  const large = createEvidence(
+    { path: "/fixture", sha256: "a".repeat(64), format: "file" },
+    provider,
+    {
+      operation: "health",
+      parameters: {},
+      result: { values: Array.from({ length: 4096 }, (_, index) => index) },
+    },
+    { immutable: true },
+  );
+  const maximum = recordCost(large) - 1;
+  const records = new InvestigationRecords({
+    maximumRepresentationBytes: maximum,
+  });
+  const earlier = records.recordEvidence(observe(12));
+  if (!earlier.ok) throw earlier.error;
+  const refused = records.recordEvidence(large);
+  if (refused.ok) throw new Error("Expected retention refusal");
+  const projected = projectAnalysisError(refused.error);
+  const reported = (
+    projected.details as {
+      reported_limits: { requested_delta_bytes: number };
+    }
+  ).reported_limits;
+  expect(reported.requested_delta_bytes).toBeLessThan(maximum);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(projected.remediation.action).toContain("empty investigation");
+  expect(
+    projectAnalysisError(refused.error, "invocation").remediation.action,
+  ).not.toContain("reset_investigation");
+
+  records.clear();
+  expect(records.recordEvidence(large).ok).toBe(false);
 });

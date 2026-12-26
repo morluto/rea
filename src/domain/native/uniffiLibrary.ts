@@ -11,10 +11,8 @@ import {
 } from "../parameterBudget.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
-/** Format identity for typed UniFFI library parse failures. */
 export const UNIFFI_LIBRARY_FORMAT = "uniffi-library";
 
-/** Each per-call budget's schema bounds and omitted value. */
 export const UNIFFI_LIBRARY_BUDGETS = {
   max_file_bytes: {
     minimum: 64,
@@ -35,7 +33,6 @@ const uniffiBudget = (parameter: UniffiLibraryBudget): ParameterBudget => ({
   unit: parameter === "max_entries" ? "count" : "bytes",
 });
 
-/** The per-call control that stopped inspection, with the bounds the next call accepts. */
 export const uniffiLibraryBudgetLimit = (
   parameter: UniffiLibraryBudget,
   effectiveValue: number,
@@ -71,12 +68,10 @@ export type InspectUniffiLibraryInput = z.infer<
 >;
 
 const count = z.int().nonnegative();
-/** A UniFFI API checksum, read from its function's constant return, or null. */
 const checksum = z.int().min(0).max(0xffff).nullable();
 
 const callableSchema = z.strictObject({
   name: z.string(),
-  /** The exported scaffolding function. */
   symbol: z.string(),
   checksum,
 });
@@ -85,17 +80,13 @@ export const UNIFFI_METADATA_KINDS = ["namespace", "udl_file"] as const;
 
 const metadataSchema = z.strictObject({
   symbol: z.string(),
-  /** The metadata buffer's leading kind code, or null when it cannot be read. */
   kind_code: z.int().min(0).max(255).nullable(),
-  /** The kinds this reader decodes; others keep their code only. */
   kind: z.enum(UNIFFI_METADATA_KINDS).nullable(),
-  /** The kind's string fields, in buffer order, for the kinds decoded. */
   fields: z.record(z.string(), z.string()),
 });
 
 const namespaceSchema = z.strictObject({
   name: z.string(),
-  /** `ffi_<namespace>_uniffi_contract_version`'s constant return, or null. */
   contract_version: z.int().nonnegative().nullable(),
   metadata: z.array(metadataSchema),
   objects: z.array(
@@ -111,9 +102,7 @@ const namespaceSchema = z.strictObject({
   callback_interfaces: z.array(
     z.strictObject({ name: z.string(), symbol: z.string() }),
   ),
-  /** RustBuffer, future and other runtime helpers the bindings call. */
   runtime_symbols: count,
-  /** Namespace symbols that follow none of the known shapes. */
   unclassified_symbols: z.array(z.string()),
 });
 

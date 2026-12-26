@@ -4,24 +4,19 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
-  artifactFilePrimaryFacts,
+  closeArtifactScope,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   elfUnwindBudgetLimit,
   type ElfUnwindRanges,
   type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
 import { ELF_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   ELF_UNWIND_FORMAT,
@@ -31,14 +26,13 @@ import {
 
 const OPERATION = "inspect_elf_unwind_ranges";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class ElfUnwindRangesProvider implements ElfUnwindRangesPort {
   readonly identity = ELF_UNWIND_RANGES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_UNWIND_RANGES_PROVIDER,
       OPERATION,
     );
@@ -67,10 +61,9 @@ const elfUnwindFailure = (
   snapshot?: { readonly sha256: string; readonly bytes: number },
   completed?: ElfUnwindRanges,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_UNWIND_RANGES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -85,25 +78,14 @@ const elfUnwindFailure = (
             reportedLimitContext: records
               ? { max_file_bytes: input.max_file_bytes }
               : { limit: input.limit },
-            ...(records
-              ? {
-                  retryable: false,
-                  limit: elfUnwindBudgetLimit("max_ranges", limit.maximum),
-                }
-              : fixedAllowanceOptions(
-                  "The ELF unwind symbol-name text allowance",
-                  "parser",
-                  {
-                    limit: limit.maximum,
-                    unit: "bytes",
-                    narrowing: `Request a smaller limit than ${String(input.limit)}, or page with offset; max_ranges and max_file_bytes do not raise it.`,
-                  },
-                )),
+            retryable: false,
+            limit: elfUnwindBudgetLimit(
+              records ? "max_ranges" : "max_text_bytes",
+              limit.maximum,
+            ),
           });
         }
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
-        return undefined;
+        return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
         new AnalysisResourceConstraintError(
@@ -120,15 +102,8 @@ const elfUnwindFailure = (
             limit: elfUnwindBudgetLimit("max_file_bytes", input.max_file_bytes),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_UNWIND_RANGES_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
@@ -13,7 +14,7 @@ import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -88,10 +89,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     const environment = {
       ...process.env,
       CLAUDE_CONFIG_DIR: profile,
@@ -103,7 +101,6 @@ await withVerifierCleanup(async () => {
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
-      // npm installs put only a claude.cmd shim on PATH, which Node does not spawn without a shell.
       const windowsHint =
         process.platform === "win32"
           ? " On Windows, select claude.exe; npm installs provide it under node_modules/@anthropic-ai/claude-code/bin."
@@ -113,16 +110,13 @@ await withVerifierCleanup(async () => {
         { cause },
       );
     }
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,
     });
     const decodeClaudeResult = (text) =>
       JSON.parse(
-        // Native Claude appends this resource hint. Original bodies remain in request artifacts.
         text.replace(
           /\n\n<system-reminder>\n<total_tokens>\d+ tokens left<\/total_tokens>\n<\/system-reminder>$/u,
           "",
@@ -147,7 +141,6 @@ await withVerifierCleanup(async () => {
           mode === "scoped-chat" &&
           tools.some((tool) => tool.name === "ToolSearch")
         ) {
-          // Claude advertises deferred names in its own reminder before loading schemas.
           const prefix = "mcp__rea__";
           const names = new Set(
             tools
@@ -176,7 +169,6 @@ await withVerifierCleanup(async () => {
           }
         }
         if (!analysis) {
-          // Native automatic discovery can begin the conversation while MCP is still connecting.
           const wait = tools.find((t) => t.name === "WaitForMcpServers");
           assert(
             wait,

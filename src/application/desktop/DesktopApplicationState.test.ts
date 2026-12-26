@@ -34,6 +34,7 @@ import { requirePermissionDenial } from "../../../tests/fixtures/permissionDenia
 import {
   DATABASE,
   HOME,
+  NOTE,
   capture,
   change,
   checkpoint,
@@ -86,7 +87,6 @@ it("retains invalid capture JSON and the descriptor owner through failed final c
   });
 });
 
-/** The fixture capture with extra files at the baseline and the second checkpoint. */
 const extended = (extra: {
   readonly baseline?: DesktopCheckpoint["retained"];
   readonly changes?: DesktopCheckpoint["changes"];
@@ -111,7 +111,6 @@ const extended = (extra: {
   };
 };
 
-/** Inspect a capture folder and index its state paths by home path. */
 const statePathsOf = async (folder: string, using = readers) => {
   const evidence = await inspectDesktopApplicationState(folder, using);
   if (!("normalized_result" in evidence)) throw evidence;
@@ -299,7 +298,6 @@ describe("inspectDesktopApplicationState", () => {
   });
 
   it("treats unchanged files in a symlinked state directory as application state", async () => {
-    // ~/.config/linked is a symlink; the capture walked and recorded it as ~/dotfiles/linked.
     const physical = `${HOME}/dotfiles/linked`;
     const base = extended({
       baseline: [retained(`${physical}/theme.ini`, "[ui]\nwrap=false\n")],
@@ -360,7 +358,6 @@ describe("inspectDesktopApplicationState", () => {
             path: `${database}-wal`,
             kind: "created",
             before: null,
-            // The log appeared but its bytes were not retained.
             after: {
               type: "file",
               size: 6,
@@ -382,6 +379,103 @@ describe("inspectDesktopApplicationState", () => {
       view_error: "the database's write-ahead log was not retained",
     });
   });
+});
+
+it("marks changes it does not enumerate incomplete with zero counts", async () => {
+  const deleted = `${HOME}/.config/notes/deleted.txt`;
+  const unreadable = `${HOME}/.config/notes/unreadable.txt`;
+  const reformatted = `${HOME}/.config/notes/reformatted.dat`;
+  const binary = `${HOME}/.config/notes/binary.dat`;
+  const binaryBefore = Buffer.from([0, 1, 2]);
+  const binaryAfter = Buffer.from([0, 1, 3]);
+  const folder = await writeCaptureFolder(
+    extended({
+      baseline: [
+        retained(deleted, "gone\n"),
+        retained(unreadable, "before\n"),
+        retained(reformatted, "plain text\n"),
+        retained(binary, binaryBefore),
+      ],
+      changes: [
+        {
+          ...change(deleted, { before: "gone\n", after: "gone\n" }),
+          kind: "deleted" as const,
+          after: null,
+        },
+        change(unreadable, { before: "before\n", after: "after\n" }),
+        change(reformatted, {
+          before: "plain text\n",
+          after: '{"a":1}',
+        }),
+        change(binary, { before: binaryBefore, after: binaryAfter }),
+      ],
+      later: [
+        retained(unreadable, "after\n"),
+        retained(reformatted, '{"a":1}'),
+        retained(binary, binaryAfter),
+      ],
+    }),
+    undefined,
+    [
+      "gone\n",
+      "before\n",
+      "plain text\n",
+      '{"a":1}',
+      binaryBefore,
+      binaryAfter,
+    ],
+  );
+
+  const evidence = await inspectDesktopApplicationState(folder, readers);
+  if (!("normalized_result" in evidence)) throw evidence;
+  const state = desktopApplicationStateSchema.parse(evidence.normalized_result);
+  const byPath = new Map(state.paths.map((entry) => [entry.home_path, entry]));
+  const unenumerated = {
+    added: [],
+    removed: [],
+    changed: [],
+    added_count: 0,
+    removed_count: 0,
+    changed_count: 0,
+    complete: false,
+  };
+  expect(byPath.get("Documents/today.txt")?.changes).toMatchObject([
+    { kind: "created", ...unenumerated },
+  ]);
+  expect(byPath.get(".config/notes/deleted.txt")?.changes).toMatchObject([
+    { kind: "deleted", ...unenumerated },
+  ]);
+  expect(byPath.get(".config/notes/unreadable.txt")?.changes).toMatchObject([
+    { kind: "unreadable", ...unenumerated },
+  ]);
+  expect(byPath.get(".config/notes/reformatted.dat")?.changes).toMatchObject([
+    { kind: "format", ...unenumerated },
+  ]);
+  expect(byPath.get(".config/notes/binary.dat")?.changes).toMatchObject([
+    { kind: "content", ...unenumerated },
+  ]);
+  expect(byPath.get(".config/notes/settings.ini")?.changes).toMatchObject([
+    { kind: "keys", changed_count: 1, complete: true },
+  ]);
+  expect(state.limitations).toContain(
+    "Created, deleted, unreadable, format-change and binary changes do not enumerate added, removed or changed entries; they are marked incomplete, and their zero counts mean none were enumerated, not that nothing changed.",
+  );
+  for (const home of [
+    "Documents/today.txt",
+    ".config/notes/deleted.txt",
+    ".config/notes/unreadable.txt",
+    ".config/notes/reformatted.dat",
+    ".config/notes/binary.dat",
+  ]) {
+    const claimed = structuredClone(state);
+    const change = claimed.paths.find((entry) => entry.home_path === home)
+      ?.changes[0];
+    if (change === undefined) throw new Error("fixture");
+    change.complete = true;
+    expect(desktopApplicationStateSchema.safeParse(claimed).success).toBe(
+      false,
+    );
+  }
 });
 
 describe("nullable SQLite row identity through desktop capture consumers", () => {
@@ -931,6 +1025,22 @@ describe("inspectDesktopApplicationState database sidecars", () => {
       ],
       changes: [{ kind: "unreadable" }],
     });
+
+    const paths = [NOTE, database, NOTE];
+    const selected = await inspectDesktopApplicationState(
+      folder,
+      judging,
+      undefined,
+      { paths },
+    );
+    if (!("normalized_result" in selected)) throw selected;
+    expect(selected.parameters.paths).toEqual(paths);
+    expect(
+      desktopApplicationStateSchema.parse(selected.normalized_result).paths,
+    ).toEqual([
+      byPath.get(".config/notes/log.db"),
+      byPath.get("Documents/today.txt"),
+    ]);
   });
 
   it("refuses a database whose rollback journal existed but was not retained", async () => {
@@ -1037,7 +1147,6 @@ describe("inspectDesktopApplicationState database sidecars", () => {
 
 describe("inspectDesktopApplicationState database selected on its own", () => {
   const books = "/data/books.db";
-  /** The fixture capture with a database outside home retained under these content roots. */
   const selecting = (roots: readonly string[]): DesktopApplicationCapture => {
     const base = extended({
       baseline: [retained(books, `${SQLITE_HEADER}v1`)],

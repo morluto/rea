@@ -114,7 +114,6 @@ it("keeps a retryable capture's choice while its cleanup is pending", () => {
     retryable: true,
   });
   expect(error.retryable).toBe(true);
-  // Settle cleanup, then retry: not the same call now, and not never.
   expect(projectAnalysisError(error)).toMatchObject({
     code: "cleanup_incomplete",
     retryable: false,

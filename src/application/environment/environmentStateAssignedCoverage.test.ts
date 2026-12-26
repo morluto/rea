@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
 import { numberedUuid as uuid } from "../../../tests/fixtures/environmentStateWrites.js";
 
-/** Two held books and a create whose `mixed` joins the generated id and the sent slug; the held books put `heldPrefix` before theirs. */
 const slugBooks = (heldPrefix = "") => {
   const item = (id: number, slug: string, prefix = "") => ({
     id,
@@ -39,7 +38,6 @@ describe("assigned values preserve every recorded relation", () => {
   });
 
   it("freezes a copied member when another template would retain its old value", () => {
-    // The held books spell `mixed` otherwise, so no composition explains it and a template around the id keeps the slug.
     const books = slugBooks("x-");
     expect(books.state.writes.get("post_books")).toMatchObject({
       served: true,
@@ -95,7 +93,6 @@ describe("assigned values preserve every recorded relation", () => {
         rows: [{ id: uuid(2) }],
       };
       const after = { ...first, name: "After", rows: [{ id: uuid(3) }] };
-      // Keep the request-only alias out of the output's non-renewed fields.
       if (source === "request-only") first.ownerId = after.ownerId = uuid(8);
       const body =
         source === "sent"

@@ -17,15 +17,10 @@ const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 const decimalSize = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_ELF_UNWIND_FILE_BYTES = 536870912;
-/** Hard ceiling on decoded CIE records and, separately, on decoded FDEs. */
 export const MAX_INSPECT_ELF_UNWIND_RANGES = 65536;
-/** Hard ceiling on one returned page of FDE ranges. */
 export const MAX_INSPECT_ELF_UNWIND_PAGE = 4096;
-/** Hard ceiling on symbol-table entries scanned, across all tables, for exact-start names. */
 export const MAX_ELF_UNWIND_SYMBOLS = 65536;
-/** Fixed allowance on symbol-name text decoded for one returned page. */
 export const MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES = 16 * 1024 * 1024;
 
 export const ELF_UNWIND_LIMITATION_CODES = [
@@ -48,9 +43,6 @@ export type ElfUnwindLimitationCode = z.infer<
   typeof elfUnwindLimitationCodeSchema
 >;
 
-/**
- * Limitation texts the parser emits for user-facing reporting.
- */
 export const ELF_UNWIND_LIMITATIONS = {
   cfa: "CFA instructions are counted but not evaluated.",
   untrusted:
@@ -88,7 +80,6 @@ const APPLICATION_NAMES: Readonly<Record<number, string>> = {
   0x50: "aligned",
 };
 
-/** DW_EH_PE name such as `pcrel|sdata4` or `pcrel|sdata4|indirect`. */
 export const elfEhPointerEncodingName = (raw: number): string => {
   const encoding = raw & 0xff;
   if (encoding === 0xff) return "omit";
@@ -122,7 +113,6 @@ const encodingSchema = z.strictObject({
 
 const tableStatus = z.enum(["present", "absent", "incomplete", "unknown"]);
 
-/** The per-call budgets and page size of `inspect_elf_unwind_ranges`. */
 export const ELF_UNWIND_BUDGETS = {
   max_file_bytes: {
     minimum: 64,
@@ -136,8 +126,12 @@ export const ELF_UNWIND_BUDGETS = {
     default_value: 8192,
     unit: "count",
   },
-  // Matches inspect_pe_unwind_ranges: 64 rows of a C++ library's unwind
-  // ranges are about 20 KB, within the default agent result budget.
+  max_text_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+    unit: "bytes",
+  },
   limit: {
     minimum: 1,
     maximum: MAX_INSPECT_ELF_UNWIND_PAGE,
@@ -146,7 +140,6 @@ export const ELF_UNWIND_BUDGETS = {
   },
 } as const satisfies Record<string, ParameterBudget>;
 
-/** The per-call control that stopped an unwind inspection. */
 export const elfUnwindBudgetLimit = (
   parameter: keyof typeof ELF_UNWIND_BUDGETS,
   effectiveValue: number,
@@ -157,7 +150,6 @@ export const elfUnwindBudgetLimit = (
     effectiveValue,
   );
 
-/** Caller-selected page of ELF unwind function ranges. */
 export const inspectElfUnwindRangesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF image",
@@ -168,6 +160,11 @@ export const inspectElfUnwindRangesInputSchema = z.strictObject({
   ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
   max_ranges: parameterBudgetSchema(ELF_UNWIND_BUDGETS.max_ranges).describe(
     "Maximum CIE records and, separately, maximum FDEs to decode; exceeding either budget fails without partial success",
+  ),
+  max_text_bytes: parameterBudgetSchema(
+    ELF_UNWIND_BUDGETS.max_text_bytes,
+  ).describe(
+    "Maximum symbol-name text bytes decoded for one returned page (default 16 MiB)",
   ),
   offset: z
     .number()
@@ -226,7 +223,6 @@ const functionRangeSchema = z.strictObject({
   location: range,
 });
 
-/** Observed .eh_frame function ranges. Truncation is incomplete, not absence. */
 export const elfUnwindRangesSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
@@ -251,11 +247,9 @@ export const elfUnwindRangesSchema = z.strictObject({
     table_entries: uint,
   }),
   debug_frame: z.strictObject({
-    /** `incomplete`: declared, but NOBITS or outside the file. */
     status: z.enum(["present", "absent", "incomplete", "unknown"]),
     location: range.nullable(),
   }),
-  /** Decoded CIEs named by this page's ranges, in index order. */
   cies: z.array(cieSchema),
   ranges: z.array(functionRangeSchema),
   page: z.strictObject({
@@ -268,7 +262,6 @@ export const elfUnwindRangesSchema = z.strictObject({
   coverage: z.strictObject({
     status: knownCoverageStatusSchema,
     total_ranges: uint,
-    /** Every decoded CIE, including ones this page does not return. */
     total_cies: uint,
     ranges_with_symbols: uint,
     ranges_without_symbols: uint,

@@ -11,7 +11,7 @@ import {
   AnalysisTimeoutError,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
-import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
+import type { BrowserObservationEndpoint } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
@@ -34,15 +34,7 @@ import type {
 } from "./protocol/CdpCommands.js";
 
 const OPERATION = "capture_browser_scenario" as const;
-// Restoration performs several sequential CDP mutations before the transport's
-// own bounded close. A single round-trip deadline is too short for the complete
-// chain on a loaded Windows browser, while retries must still stay bounded.
 const POLICY_CLEANUP_CONFIRMATION_TIMEOUT_MS = CDP_CLEANUP_GRACE_MS;
-/**
- * First blocked-service-worker registration check, before discovery starts.
- * It keeps the previous fixed 10-second bound. command_timeout_ms does not
- * apply yet, and this timer is not the discovery or attach deadline.
- */
 export const SERVICE_WORKER_POLICY_CHECK_TIMEOUT_MS =
   CDP_DISCOVERY_RESPONSE_TIMEOUT_MS;
 
@@ -62,7 +54,6 @@ type PolicyTarget = {
   identifier?: string;
 };
 
-/** Owns only its frame scripts and registration wrappers, never caller-owned workers. */
 export class PlaywrightScenarioServiceWorkers {
   readonly #transportOwner = new CdpTargetSessionOwner();
   private readonly marker = JSON.stringify(
@@ -83,18 +74,12 @@ export class PlaywrightScenarioServiceWorkers {
   #removeListener: (() => void) | undefined;
   #removeProtocolFailure: (() => void) | undefined;
   #removeDisconnect: (() => void) | undefined;
-  /**
-   * The first loss of the policy connection: a protocol failure (including a
-   * malformed target event the listener rejected), the socket closing, or the
-   * policy session detaching before REA released it. Later documents would
-   * not be protected, so the next policy check and the next step report it.
-   */
   #failure: BrowserObservationError | undefined;
   #setup = new AbortController();
 
   constructor(
     private readonly page: Pick<Page, "frames" | "isClosed" | "mainFrame">,
-    private readonly endpoint: string,
+    private readonly endpoint: BrowserObservationEndpoint,
     private readonly targetId: string,
     private readonly commandTimeoutMs: number = selectedCdpCommandTimeoutMs(
       undefined,
@@ -112,20 +97,15 @@ export class PlaywrightScenarioServiceWorkers {
       this.#setup.signal,
       serviceWorkerPolicyCheckTimeout,
     );
-    // Discovery stays on its fixed deadline. The following handshake and
-    // Target.attachToTarget each use command_timeout_ms.
     const opened = await withCdpDiscoveryDeadline(
       OPERATION,
       this.#setup.signal,
       (signal) =>
-        openCdpEndpoint(
-          browserObservationEndpointSchema.parse(this.endpoint),
-          OPERATION,
+        openCdpEndpoint(this.endpoint, OPERATION, {
           signal,
-          undefined,
-          this.#transportOwner,
-          this.commandTimeoutMs,
-        ),
+          owner: this.#transportOwner,
+          commandTimeoutMs: this.commandTimeoutMs,
+        }),
     );
     let target: CdpEndpointTarget;
     try {
@@ -213,7 +193,6 @@ export class PlaywrightScenarioServiceWorkers {
       throw new BrowserObservationError(OPERATION, "protocol_error");
     this.addTarget(id);
     await this.settle();
-    // CDP returns an identifier even when an init script throws in a realm.
     await withPlaywrightExecutionBoundary(
       () => this.assertBlocked(),
       undefined,
@@ -279,8 +258,6 @@ export class PlaywrightScenarioServiceWorkers {
           filter: [{ type: "iframe", exclude: false }, { exclude: true }],
         });
     } finally {
-      // Only this page's iframe targets are attached; unrelated workers/popups
-      // are not acquired. Resume a child even if installation or cleanup fails.
       if (
         this.#targets.has(target.id) &&
         target.id !== this.#session?.sessionId
@@ -300,9 +277,6 @@ export class PlaywrightScenarioServiceWorkers {
     try {
       return await session.connection.send(method, params, id);
     } catch (cause: unknown) {
-      // The main session can detach while event delivery is stopped by a
-      // listener failure, so its detach notice never arrives. CDP confirming
-      // it is gone is the same fact, for every command on that session.
       if (id === session.sessionId && isCdpSessionGoneRejection(cause))
         this.#detached = true;
       throw cause;
@@ -332,11 +306,7 @@ export class PlaywrightScenarioServiceWorkers {
   private async settleTargetForRestore(target: PolicyTarget): Promise<void> {
     try {
       await Promise.race([target.ready, target.detached]);
-    } catch {
-      // Setup already reports its own failure. Cleanup must continue from the
-      // side effects that were acquired before it failed, such as an init
-      // script whose identifier was returned before auto-attach was rejected.
-    }
+    } catch {}
   }
 
   private restorationScript(): string {
@@ -359,8 +329,6 @@ export class PlaywrightScenarioServiceWorkers {
       throw new Error(
         "service-worker policy restoration could not be confirmed",
       );
-    // The script returns null once restored; anything else, including a
-    // thrown evaluation, is a protocol failure as in the Playwright frame path.
     if (result.value !== null)
       throw new BrowserObservationError(OPERATION, "protocol_error");
   }
@@ -383,14 +351,10 @@ export class PlaywrightScenarioServiceWorkers {
     try {
       await frame.evaluate("globalThis.stop()");
     } catch (cause: unknown) {
-      // A closed page no longer has an active navigation to stop. On a live
-      // page, including a detached frame, preserve failure so retry can use a
-      // fresh main-frame reference.
       if (!this.page.isClosed()) throw cause;
     }
   }
 
-  /** Report a policy connection lost since installation, without page reads. */
   assertConnected(): void {
     if (this.#failure !== undefined) throw this.#failure;
   }
@@ -429,19 +393,15 @@ export class PlaywrightScenarioServiceWorkers {
   close(stopLoading = false): Promise<void> {
     this.#closed = true;
     this.#stopRequested ||= stopLoading;
-    // Restoration commands keep the fixed grace even when command_timeout_ms was raised.
     this.#session?.connection.beginCleanupGrace(
       POLICY_CLEANUP_CONFIRMATION_TIMEOUT_MS,
     );
-    // Abort discovery/handshakes and reads, never an already-sent page mutation.
     this.#setup.abort(OwnerCancellation.ownerClosed);
     const restoration = (this.#restoration ??= this.restore());
     const clearRestoration = (): void => {
       if (this.#restoration === restoration) this.#restoration = undefined;
     };
     void restoration.then(clearRestoration, clearRestoration);
-    // Restoration completion does not discharge a stop request that arrived
-    // after that restoration began. Both paths share the owner's stop latch.
     const completion = restoration.then(() => this.fulfillStopRequest());
     return withPlaywrightExecutionBoundary(
       () => completion,
@@ -466,7 +426,6 @@ export class PlaywrightScenarioServiceWorkers {
         try {
           await this.send(session.sessionId, "Page.stopLoading");
         } catch (cause: unknown) {
-          // A session confirmed gone stops through the Playwright frame.
           if (!this.#detached) throw cause;
           await this.stopMainFrame(this.page.mainFrame());
         }
@@ -498,8 +457,6 @@ export class PlaywrightScenarioServiceWorkers {
     }
     if (!this.page.isClosed()) {
       const mainFrame = this.page.mainFrame();
-      // This owner exists even with empty storage seeds. Stopped navigation is
-      // independent of storage and restoration never waits for a load event.
       await this.fulfillStopRequest();
       await Promise.all(
         [...this.#targets.values()].map((target) =>
@@ -515,10 +472,6 @@ export class PlaywrightScenarioServiceWorkers {
               { identifier: target.identifier },
             );
           } catch (cause: unknown) {
-            // A child target can detach while event delivery is stopped by
-            // a listener failure, so its detach notice never retires it. CDP
-            // confirming the session is gone retires it here instead; send()
-            // already marked a gone main session detached.
             const gone = isCdpSessionGoneRejection(cause);
             if (!gone && this.#targets.get(target.id) === target) throw cause;
             if (gone && target.id !== session.sessionId) {
@@ -529,25 +482,18 @@ export class PlaywrightScenarioServiceWorkers {
           delete target.identifier;
         }
       }
-      // Future documents cannot install our wrapper after the removals above.
-      // A realm lost to navigation is not assumed restored: retain and retry.
       if (!this.#detached && session.sessionId !== undefined) {
         await this.restoreMainFrame(session.sessionId);
       } else {
         await this.restorePlaywrightFrame(mainFrame);
       }
       for (const frame of this.page.frames()) {
-        // The owned CDP session evaluates the selected main realm directly,
-        // without Playwright waiting on an in-flight document transition.
         if (frame === mainFrame) continue;
         if (frame.isDetached()) continue;
-        // An empty URL has no committed document realm to restore. Future
-        // documents cannot install the wrapper after the script removals.
         if (frame.url().length === 0) continue;
         await this.restorePlaywrightFrame(frame);
       }
     }
-    // Detaching the exact owned session also releases its iframe auto-attach.
     if (
       !this.page.isClosed() &&
       !this.#detached &&

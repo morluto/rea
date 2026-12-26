@@ -46,12 +46,16 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
-import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
+import {
+  evidenceBundleSummarySchema,
+  evidenceLinkInspectionSchema,
+} from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+// distinct-adapter: CLI checks source agreement before treating HAR responses as empty, saved scalar pseudocode without engine, batch/body pages from a saved bundle, portable parent authentication, native relationship coverage, typed module references and query-name projection. MCP boundary checks retained layout symbol bytes across ordinary and oversized pages, model artifact metadata rows across byte-bounded pages and IL2CPP native type references with stable row identity.
 
 const inspectViewFile = async (
   cli: TestCli,
@@ -311,8 +315,6 @@ cliTest(
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({ code: expectedCode });
       expect(rejected.json).not.toHaveProperty("evidence_id");
-      // The service names the field it refuses; option spellings belong to
-      // the CLI layer.
       if (source.kind === "inline")
         expect(rejected.json).toMatchObject({
           details: {
@@ -350,8 +352,6 @@ cliTest(
           "--json",
         ],
       };
-      // Keep a fresh-process integrity check for the altered bundle while the
-      // worker must reread the same path for the other invalid inputs.
       const rejected = await cli.run({
         ...invocation,
         freshProcess: freshProcess,
@@ -631,8 +631,6 @@ cliTest(
         const invocation = {
           arguments: ["inspect-analysis-view", path, "--json"],
         };
-        // Exercise a valid and a malformed parent in fresh processes as well
-        // as the shared worker's repeated reads of the rewritten input path.
         const reply = await cli.run({
           ...invocation,
           freshProcess: group === "manifest" && variant !== "missing",
@@ -791,6 +789,13 @@ cliTest(
 cliTest(
   "discovers native records from a complete portable bundle using the shared workflow",
   async ({ cli }) => {
+    const help = await cli.run({
+      arguments: ["inspect-evidence-bundle", "--help"],
+    });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout.replace(/\s+/gu, " ")).toContain(
+      "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
+    );
     const root = await createTestTempDirectory("rea-evidence-discovery-cli-");
     const parent = createEvidence(
       { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
@@ -816,7 +821,7 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(0);
-    const expected = inspectEvidenceBundle(bundle, options);
+    const expected = await inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
     const summary = evidenceBundleSummarySchema.parse(result.json);
@@ -841,7 +846,6 @@ cliTest(
         page: { offset, limit: 1, next_offset: null },
       });
     }
-    // The same shared owner selects the complete record from the portable file.
     const records = await cli.run({
       arguments: [
         "inspect-evidence-bundle",
@@ -900,7 +904,7 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(0);
-    const expected = inspectEvidenceBundle(bundle, options);
+    const expected = await inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
     expect(result.json).toMatchObject({
@@ -972,11 +976,20 @@ cliTest(
         status: "retained",
       }))
       .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
-    expect(await query(targetFilter)).toMatchObject({
+    const direct = evidenceLinkInspectionSchema.parse(
+      await query(targetFilter),
+    );
+    expect(direct).toMatchObject({
       ...targetFilter,
       link_status: "all",
       links: { total: 2, retained: 2, missing: 0 },
       rows,
+    });
+    expect(await query({ ...targetFilter, compact: true })).toStrictEqual({
+      ...direct,
+      kind: "evidence-link-inspection-compact",
+      groups: [{ ...targetFilter, status: "retained" }],
+      rows: rows.map(({ evidence_id }) => ({ evidence_id, group: 0 })),
     });
     expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
       matching_links: 2,
@@ -1026,40 +1039,38 @@ cliTest(
 );
 
 cliTest(
-  "formats the full caller-admitted native inventory page as Markdown and JSON",
+  "continues byte-bounded native inventory pages in JSON and renders the same first page in Markdown",
   async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-native-inventory-markdown-",
     );
     const input = join(root, "view.json");
-    const rowCount = 150_000;
-    {
-      const parent = createEvidence(
-        {
-          path: "/fixtures/native.exe",
-          format: "pe",
-          sha256: "a".repeat(64),
-        },
-        { id: "fixture", name: "Fixture", version: "1" },
-        {
-          operation: "list_names",
-          parameters: {},
-          result: Array.from({ length: rowCount }, (_, index) => ({
-            address: `0x${index.toString(16)}`,
-            value: `item${index}`,
-          })),
-        },
-      );
-      const request = {
-        source: { kind: "inline", evidence: parent },
-        view: {
-          kind: "native-inventory",
-          limit: rowCount,
-          fields: ["value"],
-        },
-      };
-      await writeFile(input, JSON.stringify(request));
-    }
+    const rowCount = 20_000;
+    const parent = createEvidence(
+      {
+        path: "/fixtures/native.exe",
+        format: "pe",
+        sha256: "a".repeat(64),
+      },
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "list_names",
+        parameters: {},
+        result: Array.from({ length: rowCount }, (_, index) => ({
+          address: `0x${index.toString(16)}`,
+          value: `item${index}`,
+        })),
+      },
+    );
+    const request = {
+      source: { kind: "inline", evidence: parent },
+      view: {
+        kind: "native-inventory",
+        limit: rowCount,
+        fields: ["value"],
+      },
+    };
+
     const environment = {
       HOME: root,
       XDG_CONFIG_HOME: root,
@@ -1067,7 +1078,16 @@ cliTest(
       REA_LOG_LEVEL: "silent",
     };
 
-    {
+    let offset = 0;
+    let firstPageRows = 0;
+    for (;;) {
+      await writeFile(
+        input,
+        JSON.stringify({
+          ...request,
+          view: { ...request.view, offset },
+        }),
+      );
       const json = await cli.run({
         arguments: [
           "inspect-analysis-view",
@@ -1075,18 +1095,36 @@ cliTest(
           "--format",
           "json",
           "--filter-output",
-          "normalized_result.rows",
+          "normalized_result",
         ],
         environment,
         timeoutMs: 60_000,
       });
       expect(json.exitCode).toBe(0);
-      expect(
-        (json.json as { normalized_result: { rows: unknown[] } })
-          .normalized_result.rows,
-      ).toHaveLength(rowCount);
+      const { rows, coverage } = (
+        json.json as {
+          normalized_result: {
+            rows: { source_index: number; record: { value: string } }[];
+            coverage: { total: number; next_offset: number | null };
+          };
+        }
+      ).normalized_result;
+      expect(coverage.total).toBe(rowCount);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.map((row) => row.source_index)).toEqual(
+        Array.from({ length: rows.length }, (_, index) => offset + index),
+      );
+      if (offset === 0) {
+        firstPageRows = rows.length;
+        expect(firstPageRows).toBeLessThan(rowCount);
+      }
+      offset += rows.length;
+      expect(coverage.next_offset).toBe(offset < rowCount ? offset : null);
+      if (coverage.next_offset === null) break;
     }
+    expect(offset).toBe(rowCount);
 
+    await writeFile(input, JSON.stringify(request));
     const markdown = await cli.run({
       arguments: [
         "inspect-analysis-view",
@@ -1102,11 +1140,12 @@ cliTest(
     expect(markdown.exitCode).toBe(0);
     expect(markdown.stdout).toContain("## normalized_result.rows");
     expect(markdown.stdout).toContain("| source_index");
-    let lineBreaks = 0;
-    for (const character of markdown.stdout)
-      if (character === "\n") lineBreaks += 1;
-    expect(lineBreaks).toBeGreaterThan(rowCount);
-    expect(markdown.stdout).toContain("149999");
+    expect(markdown.stdout).toMatch(
+      new RegExp(`\\bitem${String(firstPageRows - 1)}\\b`, "u"),
+    );
+    expect(markdown.stdout).not.toMatch(
+      new RegExp(`\\bitem${String(firstPageRows)}\\b`, "u"),
+    );
   },
 );
 
@@ -1444,7 +1483,6 @@ cliTest(
     expect(evidence.parameters).toMatchObject({
       parent_evidence_id: parent.evidence_id,
     });
-    // The file source projects exactly what the same Evidence projects inline.
     const inline = await inspectAnalysisView({
       source: { kind: "inline", evidence: parent },
       view,

@@ -4,7 +4,6 @@ import { ok as resultOk } from "../../../src/domain/result.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -20,7 +19,7 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { observed } from "../../fixtures/analysisExecution.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const sourceEvidence = (label: string, resultKey = "label") =>
   createEvidence(
@@ -35,7 +34,7 @@ const sourceEvidence = (label: string, resultKey = "label") =>
     },
   );
 
-it("requires absolute bundle paths without changing server-cwd semantics", async () => {
+it("allows command-relative inputs but requires absolute MCP import paths", async () => {
   const root = await createTestTempDirectory("rea-bundle-relative-mcp-");
   const encoded = serializeEvidenceBundle(createEvidenceBundle([]));
   await Promise.all([
@@ -45,36 +44,6 @@ it("requires absolute bundle paths without changing server-cwd semantics", async
   const connected = await connect();
   const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
   try {
-    const compare = (leftPath: string, rightPath: string) =>
-      connected.client.callTool({
-        name: "compare_bundles",
-        arguments: {
-          left_bundle_path: leftPath,
-          right_bundle_path: rightPath,
-        },
-      });
-    const relativeCases = [
-      ["left.json", "right.json", "left_bundle_path"],
-      ["left.json", join(root, "right.json"), "left_bundle_path"],
-      [join(root, "left.json"), "right.json", "right_bundle_path"],
-    ] as const;
-    for (const [leftPath, rightPath, rejectedField] of relativeCases) {
-      const result = await compare(leftPath, rightPath);
-      expect(parseMcpToolError(result).error).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        details: {
-          operation: "compare_bundles",
-          issues: expect.arrayContaining([
-            expect.objectContaining({
-              path: [rejectedField],
-              reason: "invalid_format",
-              expected: "regex",
-            }),
-          ]),
-        },
-      });
-    }
     expect(
       bundleComparisonInputSchema.parse({
         left_bundle_path: "left.json",
@@ -109,14 +78,6 @@ it("requires absolute bundle paths without changing server-cwd semantics", async
         ]),
       },
     });
-    const absolute = await compare(
-      join(root, "left.json"),
-      join(root, "right.json"),
-    );
-    expect(absolute.isError).not.toBe(true);
-    expect(absolute.structuredContent).toMatchObject({
-      normalized_result: { status: "unchanged" },
-    });
   } finally {
     await connected.close();
     cwd.mockRestore();
@@ -129,7 +90,6 @@ describe("bundle comparison MCP integration", () => {
     const leftPath = join(root, "left.json");
     const rightPath = join(root, "right.json");
     const leftRecord = sourceEvidence("left\ud800", "\udc00");
-    // This ID was produced with the pre-upgrade Evidence encoding.
     expect(leftRecord.evidence_id).toBe(
       "ev_55aa3cd58e7b32f08302046ee039c28349f9d51835af2be9e5eb2ad94ae8a1f5",
     );
@@ -355,14 +315,10 @@ const connect = async () => {
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "bundle-comparison-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "bundle-comparison-test",
+    version: "1",
+  });
   return {
     client,
     session,

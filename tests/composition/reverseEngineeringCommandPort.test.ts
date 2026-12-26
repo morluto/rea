@@ -339,15 +339,12 @@ it.each([
         diagnostics: { boundary: "provider-lookup", command, ...reason },
       },
     });
-    // Capability discovery reports the refusal and its repair, as it does
-    // for a launch failure.
     expect(service.observedLaunchFailures()).toEqual({
       [operation]: {
         reason: projection.message,
         remediation: projection.remediation.action,
       },
     });
-    // Cancellation is reported before the lookup refusal.
     const controller = new AbortController();
     const abortReason = new Error("caller stopped");
     controller.abort(abortReason);

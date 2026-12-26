@@ -89,8 +89,6 @@ describe("native module resolver cleanup retry", () => {
       "linux",
     );
     let retrying: ReturnType<NativeModuleResolver["resolve"]> | undefined;
-    // Release the held close and join the gated request even when an
-    // assertion fails while it is held.
     onTestFinished(async () => {
       cleanup.allow();
       retriedClose.release();
@@ -124,7 +122,6 @@ describe("native module resolver cleanup retry", () => {
     expect(launches).toBe(1);
     cleanup.allow();
     retrying = provider.resolve(input);
-    // The retained close is still running: no replacement browser yet.
     expect(
       await retriedClose.reached(retrying, "retained browser close retry"),
     ).toBe(1);

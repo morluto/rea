@@ -24,8 +24,6 @@ import {
   simulatedInstallDirectory,
 } from "./GhidraInstallation.fixture.js";
 
-// Abbreviated from Ghidra 12.1.4 ppc.ldefs and x86.ldefs: the stock PowerPC
-// default, the optional Broadway variant, and one little-endian language to refuse.
 const LANGUAGE_DEFINITIONS = `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="PowerPC" endian="big" size="32" variant="default"
@@ -163,7 +161,6 @@ describe("GameCube DOL Ghidra profile", () => {
     expect(resolved.error.message).toContain(
       "requires a PowerPC:BE:32:* language",
     );
-    // The setting conflicts with the admitted DOL; the target stays supported.
     expect(projectAnalysisError(resolved.error)).toMatchObject({
       code: "configuration_invalid",
       details: {
@@ -186,7 +183,6 @@ describe("GameCube DOL Ghidra profile", () => {
     );
     const resolved = await ghidra.resolveAnalysisProfile(await dolTarget());
     if (resolved.ok) throw new Error("expected an override conflict");
-    // DOL accepts a compiler-spec override, so only the language is blamed.
     expect(projectAnalysisError(resolved.error)).toMatchObject({
       code: "configuration_invalid",
       details: {
