@@ -136,6 +136,10 @@ import {
   ghidraXtensaExistingProjectLimitations,
   isGhidraXtensaCall0Target,
 } from "./GhidraXtensaProfile.js";
+import {
+  ghidraLoongArchLimitations,
+  ghidraLoongArchProfileMismatchReason,
+} from "./GhidraLoongArchProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -638,6 +642,15 @@ export const createGhidraProviderClient = (input: {
         "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
       ),
     );
+  const loongarchProfileMismatch = ghidraLoongArchProfileMismatchReason(
+    target,
+    committedProfile.parameters,
+    project !== undefined &&
+      committedProfile.parameters.import_mode ===
+        "existing-project-private-copy",
+  );
+  if (loongarchProfileMismatch !== null)
+    return err(ghidraProfileConflict("open_binary", loongarchProfileMismatch));
   const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
     target,
     committedProfile.parameters,
@@ -733,6 +746,7 @@ export const createGhidraProviderClient = (input: {
     ...(target.format === "raw-binary" && rawLanguage !== undefined
       ? ghidraRawBinaryLimitations(target.rawLoad, rawLanguage)
       : []),
+    ...ghidraLoongArchLimitations(target),
     ...(target.architecture === "mips"
       ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
       : []),

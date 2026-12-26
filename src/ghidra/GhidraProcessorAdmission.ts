@@ -1,5 +1,6 @@
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ghidraArmUnsupportedReason } from "./GhidraArmProfile.js";
+import { ghidraLoongArchUnsupportedReason } from "./GhidraLoongArchProfile.js";
 import { ghidraMipsUnsupportedReason } from "./GhidraMipsProfile.js";
 import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
 import {
@@ -23,6 +24,8 @@ export const ghidraProcessorUnsupportedReason = (
       return ghidraRiscvUnsupportedReason(target);
     case "xtensa":
       return ghidraXtensaUnsupportedReason(target);
+    case "loongarch":
+      return ghidraLoongArchUnsupportedReason(target);
     case "mips":
       return target.format === "elf" && isGhidraPspTarget(target)
         ? ghidraPspUnsupportedReason(target.mips)
