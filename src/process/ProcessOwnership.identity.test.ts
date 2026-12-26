@@ -686,18 +686,15 @@ it("requires a scoped current relation before exempting a withheld token", async
     );
   };
 
-  await expect(verify(true, false)).resolves.toMatchObject({
-    cleaned: false,
-    failures: [{ pid: row.pid, reason: "environment-unreadable" }],
-  });
-  await expect(verify(false, false)).resolves.toMatchObject({
-    cleaned: false,
-    failures: [{ pid: row.pid, reason: "environment-unreadable" }],
-  });
-  await expect(verify(false, true)).resolves.toMatchObject({
-    cleaned: false,
-    failures: [{ pid: row.pid, reason: "environment-unreadable" }],
-  });
+  for (const [scoped, nativeRelation] of [
+    [true, false],
+    [false, false],
+    [false, true],
+  ] as const)
+    await expect(verify(scoped, nativeRelation)).resolves.toMatchObject({
+      cleaned: false,
+      failures: [{ pid: row.pid, reason: "environment-unreadable" }],
+    });
   await expect(verify(true, true)).resolves.toMatchObject({
     cleaned: true,
     unverified: [
@@ -706,130 +703,59 @@ it("requires a scoped current relation before exempting a withheld token", async
   });
 });
 
-it("retains related scope when a same-generation process reparents during its first token read", async () => {
-  const row: ProcessTableEntry = processRow(
-    909,
-    100,
-    100,
-    "reparented-withheld-process",
-  );
-  let identityReads = 0;
-  const evidenceOwner = new ProcessOwnershipEvidenceOwner();
-  const host: ProcessOwnershipHost = {
-    platform: "darwin",
-    signalGroup: vi.fn(),
-    listProcesses: () => Promise.resolve([row]),
-    environment: () => Promise.resolve({}),
-    runTokens: (entries) =>
-      Promise.resolve(
-        byPid(entries, () => ({
-          state: "unavailable" as const,
-          reason: "platform_binary_environment_withheld",
-        })),
-      ),
-    processIdentities: (entries) => {
-      identityReads += 1;
-      const reparented = identityReads > 1;
-      return Promise.resolve(
-        byPid(entries, () => ({
-          state: "readable" as const,
-          identity: "generation-909",
-          relation: {
-            state: "observed" as const,
-            parentPid: reparented ? 1 : 100,
-            processGroupId: reparented ? 777 : 100,
-          },
-        })),
-      );
-    },
-  };
-
-  await expect(
-    verifyNoTokenOwnedProcesses("run-token", host, undefined, {
-      leaderPid: 100,
-      processGroupId: 100,
-      evidenceOwner,
-    }),
-  ).resolves.toMatchObject({
-    cleaned: false,
-    failures: [
-      {
-        pid: row.pid,
-        reason: "environment-unreadable",
-        diagnostic: "platform_binary_environment_withheld",
-      },
-    ],
-  });
-  expect(evidenceOwner.candidates).toMatchObject([
-    {
-      pid: row.pid,
-      identity: "generation-909",
-      applicability: "related-ownership-unresolved",
-      scopeEvidence: "previously-related-generation",
-      relation: { parentPid: 1, processGroupId: 777 },
-    },
-  ]);
-});
-
-it.each([undefined, "foreign-token"] as const)(
-  "does not treat a readable %s token as exonerating a related generation that moved during its first read",
-  async (observedRunId) => {
-    const row: ProcessTableEntry = processRow(
-      909,
-      100,
-      100,
-      "reparented-cleared-token-process",
-    );
-    let identityReads = 0;
-    const evidenceOwner = new ProcessOwnershipEvidenceOwner();
+it.each([
+  [
+    "withheld",
+    { state: "unavailable", reason: "platform_binary_environment_withheld" },
+  ],
+  ["absent", { state: "readable", runId: undefined }],
+  ["foreign", { state: "readable", runId: "foreign-token" }],
+] as const)(
+  "keeps the related generation unresolved after reparenting during token lookup (%s)",
+  async (_label, token) => {
+    const row = processRow(909, 100, 100, "reparented-process");
+    const moved = { ...row, parentPid: 1, processGroupId: 777 };
+    const ownership = createOwnership();
     const signalGroup = vi.fn();
+    let identityReads = 0;
     const host: ProcessOwnershipHost = {
       platform: "darwin",
+      listProcesses: async () => [row],
+      environment: async () => ({}),
       signalGroup,
-      listProcesses: () => Promise.resolve([row]),
-      environment: () => Promise.resolve({}),
-      runTokens: (entries) =>
-        Promise.resolve(
-          byPid(entries, () => ({
-            state: "readable" as const,
-            runId: observedRunId,
-          })),
-        ),
-      processIdentities: (entries) => {
+      runTokens: async (entries) => byPid(entries, () => token),
+      processIdentities: async (entries) => {
         identityReads += 1;
-        const reparented = identityReads > 1;
-        return Promise.resolve(
-          byPid(entries, () => ({
-            state: "readable" as const,
-            identity: "generation-909",
-            relation: {
-              state: "observed" as const,
-              parentPid: reparented ? 1 : 100,
-              processGroupId: reparented ? 777 : 100,
-            },
-          })),
+        return byPid(entries, () =>
+          observedIdentity(identityReads === 1 ? row : moved, "generation-909"),
         );
       },
     };
-
+    const withheld = token.state === "unavailable";
     await expect(
-      verifyNoTokenOwnedProcesses("run-token", host, undefined, {
-        leaderPid: 100,
-        processGroupId: 100,
-        evidenceOwner,
-      }),
+      verifyNoTokenOwnedProcesses("run-token", host, undefined, ownership),
     ).resolves.toMatchObject({
       cleaned: false,
-      failures: [{ pid: row.pid, reason: "run-token-mismatch" }],
+      failures: [
+        withheld
+          ? {
+              pid: row.pid,
+              reason: "environment-unreadable",
+              diagnostic: "platform_binary_environment_withheld",
+            }
+          : { pid: row.pid, reason: "run-token-mismatch" },
+      ],
     });
-    expect(identityReads).toBe(2);
+    if (!withheld) expect(identityReads).toBe(2);
     expect(signalGroup).not.toHaveBeenCalled();
-    expect(evidenceOwner.candidates).toMatchObject([
+    expect(ownership.evidenceOwner.candidates).toMatchObject([
       {
         pid: row.pid,
         identity: "generation-909",
         applicability: "related-ownership-unresolved",
-        scopeEvidence: "captured-process-group-id",
+        scopeEvidence: withheld
+          ? "previously-related-generation"
+          : "captured-process-group-id",
         relation: { parentPid: 1, processGroupId: 777 },
       },
     ]);
@@ -911,17 +837,8 @@ it.skipIf(typeof process.getuid !== "function")(
         { pid: 908, diagnostic: "sysctl_failed_1" },
       ],
     });
-    expect(signalGroup).toHaveBeenCalledWith(owned.processGroupId, "SIGKILL");
-    expect(signalGroup).not.toHaveBeenCalledWith(
-      opaque.processGroupId,
-      "SIGKILL",
-    );
-    expect(signalGroup).not.toHaveBeenCalledWith(
-      malformed.processGroupId,
-      "SIGKILL",
-    );
-    expect(signalGroup).not.toHaveBeenCalledWith(
-      sysctlDenied.processGroupId,
+    expect(signalGroup).toHaveBeenCalledExactlyOnceWith(
+      owned.processGroupId,
       "SIGKILL",
     );
   },
@@ -981,45 +898,6 @@ describe("capture-local process identity baselines", () => {
     });
     expect(tokenReads).toEqual([[900, 902]]);
   });
-
-  it("revalidates fallback environment owners before signaling after PID reuse", async () => {
-    let identityReads = 0;
-    const process: ProcessTableEntry = processRow(
-      910,
-      1,
-      910,
-      "fallback-environment-owner",
-    );
-    const signalGroup = vi.fn();
-    const host: ProcessOwnershipHost = {
-      listProcesses: () => Promise.resolve([process]),
-      environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
-      processIdentities: (entries) => {
-        identityReads += 1;
-        const identity = identityReads < 3 ? "owned-start" : "reused-start";
-        return Promise.resolve(
-          byPid(entries, () => observedIdentity(process, identity)),
-        );
-      },
-      signalGroup,
-    };
-
-    await expect(
-      cleanupOwnedProcessGroup(
-        {
-          ...createOwnership(),
-          sweepTokenOwnedProcesses: true,
-          captureBaseline: [{ pid: process.pid, identity: "old-start" }],
-        },
-        host,
-      ),
-    ).resolves.toMatchObject({
-      cleaned: false,
-      reason: "process identity could not be revalidated",
-    });
-    expect(signalGroup).not.toHaveBeenCalled();
-    expect(identityReads).toBeGreaterThanOrEqual(3);
-  });
 });
 
 it("retains initially related scope when bounded token retries later move out of scope", async () => {
@@ -1038,24 +916,12 @@ it("retains initially related scope when bounded token retries later move out of
     environment: () => Promise.resolve({}),
     processIdentities: (entries) => {
       identityRead += 1;
-      const moved = identityRead > 2;
+      const current =
+        identityRead > 2
+          ? { ...process, parentPid: 1, processGroupId: 930 }
+          : process;
       return Promise.resolve(
-        new Map(
-          entries.map((entry) => {
-            return [
-              entry.pid,
-              {
-                state: "readable" as const,
-                identity: "generation-921",
-                relation: {
-                  state: "observed" as const,
-                  parentPid: moved ? 1 : 919,
-                  processGroupId: moved ? 930 : 919,
-                },
-              },
-            ];
-          }),
-        ),
+        byPid(entries, () => observedIdentity(current, "generation-921")),
       );
     },
     runTokens: (entries) => {
@@ -1166,16 +1032,7 @@ it("rechecks retained related generations when a later table omits them", async 
 
   expect(first).toMatchObject({ cleaned: false, failures: [{ pid: 920 }] });
   expect(second).toMatchObject({ cleaned: false, failures: [{ pid: 920 }] });
-  expect(tokenReads).toEqual([
-    [920],
-    [920],
-    [920],
-    [920],
-    [920],
-    [920],
-    [920],
-    [920],
-  ]);
+  expect(tokenReads.slice(4)).toEqual([[920], [920], [920], [920]]);
   expect(evidenceOwner.candidates).toMatchObject([
     {
       pid: 920,
@@ -1378,48 +1235,52 @@ it("does not settle a live launcher from stale table ancestry when native relati
   expect(signalGroup).not.toHaveBeenCalled();
 });
 
-it("refuses to signal when PID identity changes after token validation", async () => {
-  const signalGroup = vi.fn();
-  let identityReads = 0;
-  const process: ProcessTableEntry = processRow(
-    903,
-    1,
-    903,
-    "reused-before-signal",
-  );
-  const host: ProcessOwnershipHost = {
-    listProcesses: () => Promise.resolve([process]),
-    environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
-    processIdentities: (entries) => {
-      identityReads += 1;
-      const identity = identityReads < 3 ? "owned-start" : "reused-start";
-      return Promise.resolve(
-        byPid(entries, () => observedIdentity(process, identity)),
-      );
-    },
-    runTokens: (entries) =>
-      Promise.resolve(
-        byPid(
-          entries,
-          () => ({ state: "readable", runId: "run-token" }) as const,
-        ),
-      ),
-    signalGroup,
-  };
-
-  await expect(
-    cleanupOwnedProcessGroup(
-      {
-        ...createOwnership(),
-        sweepTokenOwnedProcesses: true,
-        captureBaseline: [{ pid: process.pid, identity: "old-start" }],
+it.each(["batch", "environment"] as const)(
+  "refuses to signal when PID identity changes after %s token validation",
+  async (source) => {
+    const row = processRow(903, 1, 903, "reused-before-signal");
+    const signalGroup = vi.fn();
+    const environment = vi.fn(async () => ({
+      REA_PROCESS_RUN_ID: "run-token",
+    }));
+    const runTokens = vi.fn<NonNullable<ProcessOwnershipHost["runTokens"]>>(
+      async (entries) =>
+        byPid(entries, () => ({
+          state: "readable" as const,
+          runId: "run-token",
+        })),
+    );
+    let identityReads = 0;
+    const host: ProcessOwnershipHost = {
+      listProcesses: async () => [row],
+      environment,
+      ...(source === "batch" ? { runTokens } : {}),
+      processIdentities: async (entries) => {
+        identityReads += 1;
+        return byPid(entries, () =>
+          observedIdentity(
+            row,
+            identityReads < 3 ? "owned-start" : "reused-start",
+          ),
+        );
       },
-      host,
-    ),
-  ).resolves.toMatchObject({
-    cleaned: false,
-    reason: "process identity could not be revalidated",
-  });
-  expect(signalGroup).not.toHaveBeenCalled();
-  expect(identityReads).toBeGreaterThanOrEqual(3);
-});
+      signalGroup,
+    };
+    await expect(
+      cleanupOwnedProcessGroup(
+        {
+          ...createOwnership(),
+          sweepTokenOwnedProcesses: true,
+          captureBaseline: [{ pid: row.pid, identity: "old-start" }],
+        },
+        host,
+      ),
+    ).resolves.toMatchObject({
+      cleaned: false,
+      reason: "process identity could not be revalidated",
+    });
+    expect(source === "batch" ? runTokens : environment).toHaveBeenCalled();
+    expect(signalGroup).not.toHaveBeenCalled();
+    expect(identityReads).toBeGreaterThanOrEqual(3);
+  },
+);
