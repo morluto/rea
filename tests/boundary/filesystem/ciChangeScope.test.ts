@@ -3372,6 +3372,31 @@ it.each(["typescript", "tsrs"])(
   },
 );
 
+it("lists every path when a Git tree exceeds one MiB of names", async () => {
+  const { directory, base } = await fixture();
+  const blob = await git(directory, ["rev-parse", base + ":README.md"]);
+  const paths = Array.from(
+    { length: 6000 },
+    (_, index) =>
+      String(index).padStart(4, "0") + "-" + "a".repeat(170) + ".ts",
+  );
+  const entries = paths.map((name) =>
+    Buffer.concat([
+      Buffer.from("100644 " + name + "\0"),
+      Buffer.from(blob, "hex"),
+    ]),
+  );
+  await writeFile(join(directory, "large-tree"), Buffer.concat(entries));
+  const tree = await git(directory, [
+    "hash-object",
+    "-w",
+    "-t",
+    "tree",
+    "large-tree",
+  ]);
+  expect(gitRepository(directory).listFiles(tree, [])).toEqual(paths);
+});
+
 it("reads blobs at the requested revision with tabs and newlines in their paths", async ({
   skip,
 }) => {
