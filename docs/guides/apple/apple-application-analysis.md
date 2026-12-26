@@ -406,8 +406,10 @@ not check them against the host. Mach-O path strings are not converted from
 
 Empty dyld settings have different consumers. Modern dyld appends a slash and
 image name to ordinary and fallback directory entries, so an empty entry can
-search `/child.dylib` or `/Foo.framework/Foo`. REA retains uncertainty for those
-unchecked paths; an empty fallback does not preempt an ordinary-search hit.
+search `/child.dylib` or `/Foo.framework/Foo`. Through macOS 26, dyld also
+reads an entirely empty value as one empty entry; macOS 27 dyld ignores it.
+The binary does not select the dyld that runs it, so REA retains uncertainty for
+those unchecked paths; an empty fallback does not preempt an ordinary-search hit.
 Empty versioned-directory lists do not scan a directory, and empty suffixes
 only repeat the original candidate, so they do not add search uncertainty.
 Reported command values are retained in all cases.

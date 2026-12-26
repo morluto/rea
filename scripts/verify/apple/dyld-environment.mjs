@@ -9,6 +9,7 @@ import {
   artifactMcpResult,
   withArtifactMcp,
 } from "../../lib/artifact-e2e.mjs";
+import { expectsRootSearch } from "./dyld-root-search.mjs";
 
 const exec = promisify(execFile);
 
@@ -20,7 +21,7 @@ const SEARCH_CASES = [
     missing: "undetermined",
     foundCoverage: "partial",
     missingCoverage: "partial",
-    rootSearch: true,
+    emptyEntrySearch: true,
   },
   {
     setting: "DYLD_FALLBACK_LIBRARY_PATH=:",
@@ -29,7 +30,7 @@ const SEARCH_CASES = [
     missing: "undetermined",
     foundCoverage: "partial",
     missingCoverage: "partial",
-    rootSearch: true,
+    emptyEntrySearch: true,
   },
   {
     setting: "DYLD_LIBRARY_PATH=",
@@ -38,7 +39,16 @@ const SEARCH_CASES = [
     missing: "undetermined",
     foundCoverage: "partial",
     missingCoverage: "partial",
-    rootSearch: true,
+    emptyEntrySearch: true,
+  },
+  {
+    setting: "DYLD_LIBRARY_PATH=:",
+    image: "library",
+    found: "conditional",
+    missing: "undetermined",
+    foundCoverage: "partial",
+    missingCoverage: "partial",
+    emptyEntrySearch: true,
   },
   {
     setting: "DYLD_FALLBACK_FRAMEWORK_PATH=",
@@ -47,7 +57,16 @@ const SEARCH_CASES = [
     missing: "undetermined",
     foundCoverage: "complete",
     missingCoverage: "partial",
-    rootSearch: true,
+    emptyEntrySearch: true,
+  },
+  {
+    setting: "DYLD_FALLBACK_FRAMEWORK_PATH=:",
+    image: "framework",
+    found: "resolved",
+    missing: "undetermined",
+    foundCoverage: "complete",
+    missingCoverage: "partial",
+    emptyEntrySearch: true,
   },
   {
     setting: "DYLD_FRAMEWORK_PATH=",
@@ -56,7 +75,16 @@ const SEARCH_CASES = [
     missing: "undetermined",
     foundCoverage: "partial",
     missingCoverage: "partial",
-    rootSearch: true,
+    emptyEntrySearch: true,
+  },
+  {
+    setting: "DYLD_FRAMEWORK_PATH=:",
+    image: "framework",
+    found: "conditional",
+    missing: "undetermined",
+    foundCoverage: "partial",
+    missingCoverage: "partial",
+    emptyEntrySearch: true,
   },
   {
     setting: "DYLD_VERSIONED_LIBRARY_PATH=",
@@ -65,7 +93,7 @@ const SEARCH_CASES = [
     missing: "unresolved",
     foundCoverage: "complete",
     missingCoverage: "complete",
-    rootSearch: false,
+    emptyEntrySearch: false,
   },
   {
     setting: "DYLD_VERSIONED_LIBRARY_PATH=:",
@@ -74,7 +102,7 @@ const SEARCH_CASES = [
     missing: "unresolved",
     foundCoverage: "complete",
     missingCoverage: "complete",
-    rootSearch: false,
+    emptyEntrySearch: false,
   },
   {
     setting: "DYLD_VERSIONED_FRAMEWORK_PATH=",
@@ -83,7 +111,7 @@ const SEARCH_CASES = [
     missing: "unresolved",
     foundCoverage: "complete",
     missingCoverage: "complete",
-    rootSearch: false,
+    emptyEntrySearch: false,
   },
   {
     setting: "DYLD_IMAGE_SUFFIX=:",
@@ -92,7 +120,7 @@ const SEARCH_CASES = [
     missing: "unresolved",
     foundCoverage: "complete",
     missingCoverage: "complete",
-    rootSearch: false,
+    emptyEntrySearch: false,
   },
   {
     setting: "DYLD_IMAGE_SUFFIX=:_debug:",
@@ -101,7 +129,7 @@ const SEARCH_CASES = [
     missing: "undetermined",
     foundCoverage: "partial",
     missingCoverage: "partial",
-    rootSearch: false,
+    emptyEntrySearch: false,
   },
 ];
 
@@ -141,7 +169,7 @@ const missingRuntime = async (program) => {
   );
 };
 
-const verifyCase = async (directory, source, sample) => {
+const verifyCase = async (directory, source, sample, macosMajor) => {
   const {
     setting,
     installName,
@@ -149,7 +177,7 @@ const verifyCase = async (directory, source, sample) => {
     missing,
     foundCoverage,
     missingCoverage,
-    rootSearch,
+    emptyEntrySearch,
   } = sample;
   const library = join(directory, installName.slice("@loader_path/".length));
   const program = join(directory, "program");
@@ -180,7 +208,11 @@ const verifyCase = async (directory, source, sample) => {
   await rm(library);
   const searches = await missingRuntime(program);
   const rootCandidate = installName.replace("@loader_path/", "/");
-  assert.equal(searches.includes(`"${rootCandidate}"`), rootSearch, searches);
+  assert.equal(
+    searches.includes(`"${rootCandidate}"`),
+    expectsRootSearch(setting, emptyEntrySearch, macosMajor),
+    `${setting} on macOS ${macosMajor}\n${searches}`,
+  );
   await verifyTrace(program, {
     setting,
     installName,
@@ -204,12 +236,20 @@ export async function verifyDyldEnvironment(root) {
   const name = `rea-${basename(root)}-child`;
   const libraryName = `@loader_path/${name}.dylib`;
   const frameworkName = `@loader_path/${name}.framework/${name}`;
+  const { stdout } = await exec("/usr/bin/sw_vers", ["-productVersion"]);
+  const macosMajor = Number.parseInt(stdout, 10);
+  assert.ok(Number.isInteger(macosMajor), stdout);
 
   for (const [index, { image, ...sample }] of SEARCH_CASES.entries()) {
-    await verifyCase(join(directory, String(index)), source, {
-      ...sample,
-      installName: image === "framework" ? frameworkName : libraryName,
-    });
+    await verifyCase(
+      join(directory, String(index)),
+      source,
+      {
+        ...sample,
+        installName: image === "framework" ? frameworkName : libraryName,
+      },
+      macosMajor,
+    );
   }
   return {
     settings: SEARCH_CASES.length,
