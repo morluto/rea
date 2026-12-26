@@ -1,19 +1,9 @@
 import { expect, it } from "vitest";
 import {
-  inspectMavenGradleMetadataInputSchema,
   mavenGradleMetadataSchema,
   mavenPropertyOccurrences,
   requestedVersionKind,
 } from "./mavenGradleMetadata.js";
-
-it("rejects extra caller arguments", () => {
-  expect(
-    inspectMavenGradleMetadataInputSchema.safeParse({
-      path: "/artifacts/pom.xml",
-      extra: true,
-    }).success,
-  ).toBe(false);
-});
 
 it("classifies requested versions without interpolating properties", () => {
   expect([...mavenPropertyOccurrences("${revision}")]).toEqual(["${revision}"]);

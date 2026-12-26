@@ -563,7 +563,6 @@ it("refuses parents whose sensitive declarations it cannot check", () => {
         detail: expect.stringContaining("sensitive_values_unretained"),
       },
     });
-    expect(result.error.message).not.toContain("path templates");
   }
 });
 

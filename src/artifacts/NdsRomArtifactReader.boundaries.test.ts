@@ -5,6 +5,8 @@ import { Readable } from "node:stream";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
@@ -26,19 +28,17 @@ import { NDS_MAX_DIRECTORY_DEPTH } from "../domain/ndsRom.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 
 const read = async (bytes: Buffer) => {
-  const reader = new NdsRomArtifactReader(
-    await createTestTempFile("rea-nds-boundary-", "game.nds", bytes),
+  const reader = closedAfterTest(
+    new NdsRomArtifactReader(
+      await createTestTempFile("rea-nds-boundary-", "game.nds", bytes),
+    ),
   );
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    return {
-      entries,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return {
+    entries,
+    coverage: coverage[0],
+    metadata: reader.formatMetadata(),
+  };
 };
 
 describe("Nintendo DS ROM boundaries", () => {
@@ -63,6 +63,24 @@ describe("Nintendo DS ROM boundaries", () => {
           extent: { availableBytes: size, requiredBytes: 0x200 },
         },
       });
+  });
+
+  it("keeps coverage unknown when the declared header extends past the file", async () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(0x1_0000, 0x84);
+    resealNdsHeader(rom);
+    const result = await read(rom);
+    expect(result.entries.map((entry) => entry.path)).toContain(
+      "data/data/a.bin",
+    );
+    expect(result.coverage).toMatchObject({
+      status: "unknown",
+      limitations: [
+        expect.stringContaining(
+          `DS header_size 65536 extends past the ${String(rom.length)}-byte file`,
+        ),
+      ],
+    });
   });
 
   it("omits an ARM9 binary that ends past the file", async () => {
@@ -281,7 +299,7 @@ describe("Nintendo DS ROM boundaries", () => {
       }),
     ).rejects.toMatchObject({
       reason: "limit",
-      boundary: "memory",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 1024,

@@ -6,7 +6,10 @@ import {
 } from "./PeRvaSpans.js";
 import { createPefileReadCompatibility } from "./PefileReadCompatibility.js";
 import { setImmediate } from "node:timers/promises";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  assertArtifactReadActive,
+  readAdmittedRange,
+} from "../../resources/index.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -155,7 +158,7 @@ const createHandlePeImportReader = (
     const window = {
       offset,
       reader: new BinaryReader(
-        await source.readRange(offset, fetchLength),
+        await readAdmittedRange("PE import", source, offset, fetchLength),
         true,
         "pe",
       ),

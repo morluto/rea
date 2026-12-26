@@ -1309,6 +1309,27 @@ it("does not decode FDEs against a CIE with an unrecognized augmentation letter"
   );
 });
 
+it("decodes FDEs against a CIE with the AArch64 MTE tagged-frame letter", async () => {
+  const report = await parse(
+    elfUnwindFixture({ header: "match", machine: 183, mteTaggedFrame: true }),
+  );
+  expect(report.cies.map((cie) => cie.augmentation.text)).toEqual([
+    "zRSG",
+    "zPLRB",
+  ]);
+  expect(report.ranges.map((range) => range.start)).toEqual([
+    address(UNWIND_FN_A),
+    address(UNWIND_FN_B),
+  ]);
+  expect(report.coverage).toMatchObject({
+    status: "complete",
+    eh_frame_hdr_agreement: "agree",
+  });
+  expect(report.limitations).not.toContain(
+    "A CIE augmentation has an unrecognized letter, so its pointer encodings cannot be trusted; that CIE was not decoded.",
+  );
+});
+
 it.each([32, 64] as const)(
   "wraps an unsigned pcrel ELF%i initial location at the address width",
   async (bits) => {

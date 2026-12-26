@@ -904,7 +904,7 @@ const JAVA_PROBE_DRIVER = String.raw`
                 leafName.equals(value) ? value : leafName,
                 List.copyOf(aliases),
                 new ProcedureFacts(false, false, null),
-                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED", null)
             ));
         }
         procedureInventory = List.copyOf(inventory);
@@ -976,7 +976,7 @@ const JAVA_PROBE_DRIVER = String.raw`
                     ? List.of()
                     : List.of(new ProcedureAlias(aliasLeaf, aliasQualified)),
                 new ProcedureFacts(false, false, null),
-                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED", null)
             );
             ProcedureNameMatch result = matchProcedureNames(entry, matcher);
             System.out.println(result.primary() + "|" + String.join(",", result.aliases()) + "|" + calls[0]);
@@ -986,16 +986,18 @@ const JAVA_PROBE_DRIVER = String.raw`
     private static void runStreamInventory() throws IOException {
         StubAddress addr1 = new StubAddress(0x1000L, false);
         StubAddress addr2 = new StubAddress(0x2000L, false);
-        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED");
+        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED", null);
+        SymbolFacts loaderFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED", "entry-point");
         ProcedureFacts procFacts = new ProcedureFacts(false, true, addr2);
         ProcedureFacts procFactsNull = new ProcedureFacts(false, false, null);
-        StringFacts strFacts = new StringFacts("utf-8", true, 12);
+        StringFacts strFacts = new StringFacts("utf-8", true, 12, null, false);
+        StringFacts delphiFacts = new StringFacts("windows-1252", false, 7, "delphi_ansi_literal", true);
 
-        List<NameEntry> names = List.of(new NameEntry(addr1, "ns::sym", symFacts));
+        List<NameEntry> names = List.of(new NameEntry(addr1, "ns::sym", loaderFacts));
         ProcedureEntry proc1 = new ProcedureEntry(null, addr1, "ns::work", "work", true, List.of(), procFacts, symFacts);
         ProcedureEntry proc2 = new ProcedureEntry(null, addr2, "plain", "plain", true, List.of(), procFactsNull, null);
         List<MatchedProcedure> matched = List.of(new MatchedProcedure(proc1, List.of("alt::a", "alt::b")));
-        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
+        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts), new StringEntry(addr2, "Caption", delphiFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
             out -> writeInventoryEntries(out, names, "symbol"),

@@ -11,6 +11,7 @@ import {
   selectedArtifactDirectory,
 } from "./artifacts/ArtifactPathInspection.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../domain/rawBinary.js";
@@ -31,10 +32,7 @@ import {
 } from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
-import {
-  retainAnalysisResultSources,
-  type AnalysisResultWithSources,
-} from "./investigation/recordEvidenceSources.js";
+import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   createInvestigationEvidenceClosureChecker,
   collectInvestigationEvidenceClosure,
@@ -58,7 +56,10 @@ import {
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { stat } from "node:fs/promises";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import {
   requestsStandaloneDecompile,
   requiresNativeSourceAdmissionBeforeReplay,
@@ -81,8 +82,8 @@ import { cancelledBy, CallerAbort } from "../domain/analysisErrorCore.js";
 import type { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
   directAnalysisCleanupFailure,
-  projectDirectAnalysisFailure,
-  projectInvocationFailure,
+  directAnalysisFailure,
+  type DirectAnalysisResult,
   managedAnalysisCleanupFailure,
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
@@ -113,16 +114,18 @@ export const runDirectAnalysis = async (
     readonly signal?: AbortSignal;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
     readonly includeEvidenceSources?: boolean;
     readonly progress?: ProgressReporter;
   } = {},
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(options.signal, async (signal) => {
     const { admitOneShotOperation } =
       await import("./oneShotOperationInput.js");
     const admitted = admitOneShotOperation(tool, arguments_, signal);
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -150,16 +153,23 @@ export const runDirectAnalysis = async (
 export interface ArtifactTargetSelection {
   readonly loadSelection?: NativeLoadSelection;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }
 
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }) => ({
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
+  ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
+  ...(options.functionBounds === undefined
+    ? {}
+    : { functionBounds: options.functionBounds }),
 });
 
 export const runProviderAnalysis = async (
@@ -180,7 +190,7 @@ export const runProviderAnalysis = async (
         signal: AbortSignal | undefined,
         selection: ArtifactTargetSelection,
       ]
-): Promise<Result<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(signal, async (operationSignal) => {
     const evidenceParameters = { ...arguments_, input_path: path };
     if (isManagedToolName(tool)) {
@@ -191,7 +201,9 @@ export const runProviderAnalysis = async (
         arguments_,
         operationSignal,
       );
-      return evidence.ok ? evidence : err(cliError(evidence.error, path));
+      return evidence.ok
+        ? evidence
+        : directAnalysisFailure(evidence.error, path);
     }
     const admitted =
       tool === "inspect_artifact"
@@ -206,7 +218,7 @@ export const runProviderAnalysis = async (
             arguments_,
             operationSignal,
           );
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -351,9 +363,11 @@ const runAnalysis = async (
     readonly progress?: ProgressReporter;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
   },
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> => {
+): Promise<DirectAnalysisResult<Evidence>> => {
   const { logger, signal, snapshotPath } = options;
   const evidenceParameters = options.evidenceParameters ?? arguments_;
   let session: BinarySession;
@@ -361,7 +375,7 @@ const runAnalysis = async (
     session = await options.createSession();
   } else {
     const config = dependencies.readConfiguration();
-    if (!config.ok) return err(cliError(config.error));
+    if (!config.ok) return config;
     session = await (
       tool === "inspect_native_dispatch_metadata" && snapshotPath === undefined
         ? dependencies.createNativeDispatchBinarySession
@@ -387,13 +401,17 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
-    const directory =
-      tool === "inspect_artifact" &&
-      dependencies.inspectArtifactDirectory !== undefined
-        ? await selectedArtifactDirectory(path)
+    const inspectDirectory =
+      tool === "inspect_artifact"
+        ? dependencies.inspectArtifactDirectory
         : undefined;
-    if (directory !== undefined && dependencies.inspectArtifactDirectory) {
-      const inspectDirectory = dependencies.inspectArtifactDirectory;
+    const selectedDirectory =
+      inspectDirectory !== undefined
+        ? await selectedArtifactDirectory(path, signal)
+        : ok(undefined);
+    if (!selectedDirectory.ok) return selectedDirectory;
+    const directory = selectedDirectory.value;
+    if (directory !== undefined && inspectDirectory !== undefined) {
       const execution = await runInRetainedArtifactScope(
         session.resourceScope,
         path,
@@ -659,12 +677,12 @@ const runAnalysis = async (
         analysis_snapshot: { ...publishedSnapshot },
       });
     return {
-      ...err(directAnalysisCleanupFailure(result, outcome.cleanupError, path)),
+      ...directAnalysisCleanupFailure(result, outcome.cleanupError, path),
       ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     };
   }
   return {
-    ...(result.ok ? ok(result.value) : err(cliError(result.error, path))),
+    ...(result.ok ? result : directAnalysisFailure(result.error, path)),
     ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
   };
 };
@@ -861,7 +879,9 @@ const prepareSnapshot = async (options: {
   >;
   readonly path: string;
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;
 }): Promise<
@@ -905,7 +925,9 @@ const inspectBundleResourceInput = async (
   try {
     return ok((await stat(callerPath)).isDirectory());
   } catch (cause: unknown) {
-    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause);
+    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause, {
+      windowsDrivePath: windowsShellDrivePath(path),
+    });
     if (failure !== undefined) return err(failure);
     throw cause;
   }
@@ -959,13 +981,3 @@ const isWorkflowEvidenceTool = (
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";
-
-const cliError = (
-  error: AnalysisError,
-  callerInputPath?: string,
-): JsonValue => ({
-  error: "Analysis failed",
-  ...(callerInputPath === undefined
-    ? projectInvocationFailure(error)
-    : projectDirectAnalysisFailure(error, callerInputPath)),
-});

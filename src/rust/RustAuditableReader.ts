@@ -121,7 +121,15 @@ export const readAuditableSectionFromReader = async (
       throw truncatedInput(
         RUST_AUDITABLE_FORMAT,
         "Dependency section read ended early",
-        { offset: at + bytes.length },
+        {
+          offset: at + bytes.length,
+          field: "section",
+          ...(bytes.length < length
+            ? {
+                extent: { availableBytes: bytes.length, requiredBytes: length },
+              }
+            : {}),
+        },
       );
     return bytes;
   };

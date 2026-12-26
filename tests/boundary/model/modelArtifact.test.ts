@@ -1,6 +1,6 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { sha256 as hash } from "../../support/sha256.js";
-import { open, writeFile, symlink, truncate } from "node:fs/promises";
+import { open, writeFile, symlink, truncate, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -19,7 +19,10 @@ import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 import { GgufHeader } from "../../../src/model/GgufHeader.js";
 import { createModelArtifactService } from "../../../src/composition/model.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { modelArtifactSchema } from "../../../src/domain/model/modelArtifact.js";
+import {
+  modelArtifactPartialSchema,
+  modelArtifactSchema,
+} from "../../../src/domain/model/modelArtifact.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   ggufFixture,
@@ -58,6 +61,19 @@ const readFixtureHeader = async (bytes: Buffer) => {
   if (!result.ok) throw result.error;
   return result.value;
 };
+
+const readFixtureFully = async (bytes: Buffer) => {
+  const { provider, path } = await providerAt(bytes);
+  const result = await provider.inspect({ path, hash: "full" });
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
+const nonzeroPadding = (count: number, first: number) =>
+  `${String(count)} nonzero byte(s) in GGUF alignment padding, the first at offset ${String(first)}, were not decoded. GGUF pads with zero bytes.`;
+
+const paddingLimitations = (report: { readonly limitations: string[] }) =>
+  report.limitations.filter((line) => line.includes("alignment padding"));
 
 it("refuses a missing model file as the shared selected-file input refusal", async () => {
   const root = await createTestTempDirectory("rea-model-missing-");
@@ -578,6 +594,106 @@ it("keeps exact alignment padding between GGUF tensors at complete tensor ranges
   expect(
     report.limitations.some((line) => line.includes("unindexed byte(s)")),
   ).toBe(false);
+});
+
+it("keeps zero GGUF alignment padding at complete tensor ranges after a full read", async () => {
+  const fixture = ggufFixture();
+  expect(fixture.dataOffset).toBeGreaterThan(fixture.header.length);
+  const report = await readFixtureFully(
+    Buffer.concat([fixture.bytes, Buffer.alloc(14)]),
+  );
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(paddingLimitations(report)).toEqual([]);
+});
+
+it.each([
+  { where: "before the tensor data", first: "directory", at: 0 },
+  { where: "right after a tensor", first: "data", at: 16 },
+  { where: "right before the next tensor", first: "data", at: 31 },
+  { where: "right after the last tensor", first: "data", at: 50 },
+  { where: "at the end of the file", first: "data", at: 63 },
+])(
+  "discloses a nonzero GGUF padding byte $where after a full read",
+  async ({ first, at }) => {
+    const fixture = ggufFixture();
+    const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(14)]);
+    const offset =
+      (first === "directory" ? fixture.header.length : fixture.dataOffset) + at;
+    expect(bytes[offset]).toBe(0);
+    bytes[offset] = 1;
+    const report = await readFixtureFully(bytes);
+    expect(paddingLimitations(report)).toEqual([nonzeroPadding(1, offset)]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+    expect(report.coverage.storage_sizes).toBe("complete");
+  },
+);
+
+it("counts nonzero GGUF padding across regions and names the first", async () => {
+  const fixture = ggufFixture();
+  const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(14)]);
+  bytes.write("hidden", fixture.dataOffset + 20);
+  bytes.write("tail", fixture.dataOffset + 55);
+  const report = await readFixtureFully(bytes);
+  expect(paddingLimitations(report)).toEqual([
+    nonzeroPadding(10, fixture.dataOffset + 20),
+  ]);
+});
+
+it("counts nonzero GGUF padding split between two full-read chunks", async () => {
+  const chunk = 1024 * 1024;
+  const alignment = 4096;
+  const length = chunk - alignment + 16;
+  const fixture = ggufFixture({
+    alignment,
+    tensors: [
+      {
+        name: "large",
+        type: 0,
+        shape: [BigInt(length / 4)],
+        offset: 0n,
+        bytes: length,
+      },
+      {
+        name: "next",
+        type: 0,
+        shape: [4n],
+        offset: BigInt(chunk),
+        bytes: 16,
+      },
+    ],
+  });
+  const boundary = fixture.header.length + chunk;
+  expect(boundary).toBeGreaterThan(fixture.dataOffset + length);
+  expect(boundary).toBeLessThan(fixture.dataOffset + chunk);
+  fixture.bytes.fill(1, boundary - 1, boundary + 2);
+  const report = await readFixtureFully(fixture.bytes);
+  expect(paddingLimitations(report)).toEqual([nonzeroPadding(3, boundary - 1)]);
+});
+
+it("leaves GGUF alignment padding unread when only the header is hashed", async () => {
+  const fixture = ggufFixture();
+  fixture.bytes[fixture.dataOffset + 16] = 1;
+  const report = await readFixtureHeader(fixture.bytes);
+  expect(report.artifact.bytes_read).toBe(fixture.header.length);
+  expect(paddingLimitations(report)).toEqual([]);
+});
+
+it("checks GGUF padding before an unknown-length tensor but not after it", async () => {
+  const fixture = ggufFixture({
+    tensors: [
+      { name: "weight", type: 0, shape: [2n, 2n], offset: 0n, bytes: 16 },
+      { name: "future", type: 999, shape: [1n], offset: 32n, bytes: 4 },
+      { name: "last", type: 0, shape: [4n], offset: 64n, bytes: 16 },
+    ],
+  });
+  const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
+  bytes[fixture.dataOffset + 17] = 1;
+  bytes[fixture.dataOffset + 81] = 1;
+  const report = await readFixtureFully(bytes);
+  expect(paddingLimitations(report)).toEqual([
+    nonzeroPadding(1, fixture.dataOffset + 17),
+  ]);
+  expect(report.coverage.tensor_ranges).toBe("partial");
 });
 
 it("discloses a proven GGUF gap before an unknown-length tensor without naming later bytes", async () => {
@@ -2274,3 +2390,217 @@ it("retains decoded counts when a physically fitting GGUF header exceeds the hea
     },
   });
 });
+
+it("retains shard index facts when the selected path disappears after parsing", async () => {
+  const { provider, path } = await providerAt(
+    Buffer.from(
+      '{"metadata":{"total_parameters":9007199254740995,"total_size":9007199254740993},"weight_map":{"a":"one.safetensors","b":"one.safetensors"}}',
+    ),
+  );
+  const finish = ModelHeaderReader.prototype.finish;
+  const spy = vi
+    .spyOn(ModelHeaderReader.prototype, "finish")
+    .mockImplementationOnce(async function (this: ModelHeaderReader, full) {
+      const hashes = await finish.call(this, full);
+      await unlink(path);
+      return hashes;
+    });
+  onTestFinished(() => spy.mockRestore());
+  const result = await provider.inspect({ path, hash: "full" });
+  if (result.ok) throw new Error("Disappeared index admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisArtifactChangedError",
+    integrityCheck: "container-identity",
+  });
+  const evidence = parseEvidence(result.error.partialObservation);
+  expect(evidence.subject.identity.kind).toBe("unknown");
+  expect(evidence.normalized_result).toMatchObject({
+    kind: "model-artifact-partial",
+    format: "safetensors-index",
+    artifact: {
+      file_identity: "unverified",
+      header_sha256: null,
+      sha256: null,
+    },
+    coverage: { header: "complete" },
+    shard_index: {
+      tensor_count: 2,
+      shard_count: 1,
+      declared_total_size: "9007199254740993",
+      declared_total_parameters: "9007199254740995",
+    },
+  });
+});
+
+it("retains checked shard mappings when a later mapping exceeds report capacity", async () => {
+  const entries = Array.from(
+    { length: 80_000 },
+    (_, index) => `"t${String(index)}":"one.safetensors"`,
+  );
+  const result = await inspectFixtureHeader(
+    Buffer.from(`{"weight_map":{${entries.join(",")}}}`),
+  );
+  if (result.ok) throw new Error("Oversized shard index was accepted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+  });
+  const partial = modelArtifactPartialSchema.parse(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  );
+  expect(partial).toMatchObject({
+    format: "safetensors-index",
+    coverage: { header: "partial", metadata: "partial" },
+  });
+  expect(partial.shard_index).toBeUndefined();
+  expect(partial.limitations).toContainEqual(
+    expect.stringContaining("Only the selected index was read."),
+  );
+  expect(partial.metadata.length).toBeGreaterThan(0);
+  expect(partial.metadata.length).toBeLessThan(entries.length);
+  expect(partial.metadata.at(-1)).toMatchObject({
+    key: `weight_map.t${String(partial.metadata.length - 1)}`,
+    value: "one.safetensors",
+  });
+});
+
+it("retains checked shard mappings when a later reference is refused", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.from('{"weight_map":{"a":"one.safetensors","b":"two.bin"}}'),
+  );
+  if (result.ok) throw new Error("Unsupported shard reference was accepted");
+  expect(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  ).toMatchObject({
+    coverage: { metadata: "partial" },
+    metadata: [{ key: "weight_map.a", value: "one.safetensors" }],
+  });
+});
+
+it("preserves exact shard index declarations and treats paths as inert strings", async () => {
+  const report = await readFixtureHeader(
+    Buffer.from(
+      '  {"metadata":{"total_parameters":9007199254740995,"total_size":9007199254740993},"weight_map":{"a~/b":"../one.safetensors","__proto__":"one.safetensors"}}',
+    ),
+  );
+  expect(report.shard_index).toEqual({
+    tensor_count: 2,
+    shard_count: 2,
+    declared_total_size: "9007199254740993",
+    declared_total_parameters: "9007199254740995",
+  });
+  expect(report.metadata[0]).toMatchObject({
+    key: "weight_map.a~/b",
+    json_pointer: "/weight_map/a~0~1b",
+    value: "../one.safetensors",
+  });
+  const simple = await readFixtureHeader(
+    Buffer.from('{"weight_map":{"x":"one.safetensors"}}'),
+  );
+  expect(simple.shard_index?.declared_total_size).toBeNull();
+  expect(simple.shard_index?.declared_total_parameters).toBeNull();
+  expect(simple.limitations).toHaveLength(1);
+});
+
+it.each([
+  ["2000", "2000"],
+  ['"2000"', "2000"],
+  ['"18446744073709551615"', "18446744073709551615"],
+  ['"18446744073709551616"', null],
+  ["2000.5", null],
+  ["-1", null],
+  ['"2e3"', null],
+  ["null", null],
+])(
+  "reads shard index total_parameters %s as %s without refusing the index",
+  async (value, expected) => {
+    const report = await readFixtureHeader(
+      Buffer.from(
+        `{\n  "metadata": {\n    "total_parameters": ${value},\n    "total_size": 8000\n  },\n  "weight_map": {\n    "x": "model-00001-of-00001.safetensors"\n  }\n}\n`,
+      ),
+    );
+    expect(report.shard_index).toEqual({
+      tensor_count: 1,
+      shard_count: 1,
+      declared_total_size: "8000",
+      declared_total_parameters: expected,
+    });
+    expect(report.totals.parameter_count).toBeNull();
+    expect(
+      report.limitations.some((row) => row.includes("total_parameters is not")),
+    ).toBe(expected === null);
+  },
+);
+
+it.each([
+  ["{}", "unrecognized"],
+  ['{"weight_map":{}}', "malformed"],
+  ['{"weight_map":[]}', "malformed"],
+  ['{"weight_map":{"x":1}}', "malformed"],
+  ['{"weight_map":{"":"a.safetensors"}}', "malformed"],
+  [
+    '{"weight_map":{"x":"a.safetensors","\\u0078":"b.safetensors"}}',
+    "malformed",
+  ],
+  ['{"weight_map":{"x":"a.bin"}}', "unsupported"],
+  [
+    '{"metadata":{"total_size":-1},"weight_map":{"x":"a.safetensors"}}',
+    "malformed",
+  ],
+  ['{"weight_map":', "malformed"],
+])("refuses invalid shard index %s", async (text, kind) => {
+  const result = await inspectFixtureHeader(Buffer.from(text));
+  expect(result).toMatchObject({ ok: false, error: { failure: { kind } } });
+});
+
+it("distinguishes a safetensors header length starting with a brace from a shard index", async () => {
+  const length = Buffer.alloc(8);
+  length.writeUInt32LE(123);
+  const report = await readFixtureHeader(
+    Buffer.concat([length, Buffer.from("{}".padEnd(123))]),
+  );
+  expect(report.format).toBe("safetensors");
+});
+
+it("refuses an oversized shard index before decoding its contents", async () => {
+  const { path, provider } = await providerAt(Buffer.from('{"weight_map":'));
+  await truncate(path, MODEL_HEADER_BYTES + 1);
+  const result = await provider.inspect({ path, hash: "header" });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: { maximum_header_bytes: MODEL_HEADER_BYTES },
+    },
+  });
+});
+
+it("rejects invalid UTF-8 in a shard index", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.concat([
+      Buffer.from('{"weight_map":{"'),
+      Buffer.from([0xff]),
+      Buffer.from('":"a.safetensors"}}'),
+    ]),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { failure: { kind: "malformed" } },
+  });
+});
+
+it.each([
+  ["text", "plain text"],
+  ["an object", '{"weight_map":{"x":"a.safetensors"}}'],
+])(
+  "does not claim a shard index when the peek is only whitespace before %s",
+  async (_label, rest) => {
+    const result = await inspectFixtureHeader(
+      Buffer.from(`${" \t\r\n".repeat(3)}${rest}`),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "unrecognized" } },
+    });
+  },
+);

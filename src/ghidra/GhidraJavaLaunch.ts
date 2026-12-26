@@ -82,6 +82,7 @@ export const ghidraJavaLaunch = async (options: {
   readonly homeRoot: string;
   readonly tempRoot: string;
   readonly arguments: readonly string[];
+  readonly analysisThreads?: number;
   readonly environment: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
   readonly resourceScope?: ArtifactResourceScope;
@@ -162,6 +163,7 @@ export const ghidraJavaLaunch = async (options: {
       configuredMaxHeap: resolved.configuredMaxHeap,
       isolatedArguments,
       installRoot,
+      analysisThreads: options.analysisThreads,
       arguments: options.arguments,
     }),
   };
@@ -426,6 +428,7 @@ const buildLaunchArguments = (options: {
   readonly platform: NodeJS.Platform;
   readonly configuredMaxHeap: GhidraConfiguredMaxHeap;
   readonly isolatedArguments: readonly string[];
+  readonly analysisThreads: number | undefined;
   readonly installRoot: string;
   readonly arguments: readonly string[];
 }): readonly string[] => [
@@ -435,6 +438,9 @@ const buildLaunchArguments = (options: {
   "-XX:ParallelGCThreads=2",
   "-XX:CICompilerCount=2",
   "-Djava.awt.headless=true",
+  ...(options.analysisThreads === undefined
+    ? []
+    : [`-Dcpu.core.override=${String(options.analysisThreads)}`]),
   ...options.isolatedArguments,
   "-showversion",
   "-cp",

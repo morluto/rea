@@ -36,6 +36,10 @@ import {
 import { fatByteAccounting } from "../domain/apple/machoContainer.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
@@ -72,8 +76,6 @@ const validateSliceRange = (
       { integrityCheck: "layout-consistency" },
     );
 };
-
-const PADDING_SCAN_CHUNK_BYTES = 64 * 1024;
 
 const alignmentExponent = (alignment: number | null): number | null => {
   if (alignment === null || alignment <= 0) return null;
@@ -389,37 +391,20 @@ export class MachOSliceArtifactReader implements ArtifactReader {
       "mach-o-universal",
       handle,
       fileSize,
-      signal,
+      () => this.#assertOpen(signal),
     );
-    let remainingScan =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let nonzeroBytes = 0;
-    let firstNonzero: number | undefined;
-    let uncheckedBytes = 0;
-    let firstUnchecked: number | undefined;
-    for (const range of padding) {
-      let cursor = range.offset;
-      const end = cursor + range.size;
-      while (cursor < end && remainingScan > 0) {
-        const chunk = await read(
-          cursor,
-          Math.min(end - cursor, remainingScan, PADDING_SCAN_CHUNK_BYTES),
-        );
-        this.#assertOpen(signal);
-        for (let index = 0; index < chunk.length; index += 1) {
-          if (chunk[index] !== 0) {
-            nonzeroBytes += 1;
-            firstNonzero ??= cursor + index;
-          }
-        }
-        cursor += chunk.length;
-        remainingScan -= chunk.length;
-      }
-      if (cursor < end) {
-        uncheckedBytes += end - cursor;
-        firstUnchecked ??= cursor;
-      }
-    }
+    const counts = new PaddingByteCounts();
+    await scanArtifactPadding({
+      ranges: padding.map(({ offset, size }) => ({
+        offset,
+        length: size,
+        counts,
+      })),
+      budget: this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
+      read,
+    });
+    const { nonzeroBytes, firstNonzero, uncheckedBytes, firstUnchecked } =
+      counts;
     await this.#source.readSelectedPath();
     this.#assertOpen(signal);
     if (

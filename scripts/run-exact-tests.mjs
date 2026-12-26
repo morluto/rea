@@ -47,7 +47,7 @@ try {
   if (shutdownSignal === undefined) await vitest.standalone();
   if (shutdownSignal === undefined) {
     const discovered = new Map();
-    for (const specification of await vitest.globTestSpecifications()) {
+    for (const specification of await testInventory()) {
       const path = resolve(specification.moduleId);
       if (
         ciFastBuilt &&
@@ -132,9 +132,14 @@ try {
         specifications,
       );
     }
-    if (ciFastBuilt && shutdownSignal === undefined) {
+    if (
+      (ciFastBuilt || (ciSelected && !vitest.config.coverage.enabled)) &&
+      shutdownSignal === undefined
+    ) {
       const acceptance = specifications.find(
-        ({ project }) => project.name === "acceptance",
+        ({ project, moduleId }) =>
+          project.name === "acceptance" &&
+          (ciFastBuilt || moduleId.endsWith("Cli.test.ts")),
       )?.project;
       if (acceptance) {
         const { completeDetailCommands } =
@@ -150,6 +155,22 @@ try {
 }
 if (shutdownSignal !== undefined)
   process.exitCode = signalExitCodes[shutdownSignal];
+
+async function testInventory() {
+  if (ciFastBuilt) return vitest.globTestSpecifications();
+
+  const specifications = [];
+  for (const path of requested) {
+    const absolute = resolve(path);
+    const matches = vitest.getModuleSpecifications(
+      absolute.split(sep).join("/"),
+    );
+    if (matches.length !== 1 || resolve(matches[0].moduleId) !== absolute)
+      return vitest.globTestSpecifications();
+    specifications.push(matches[0]);
+  }
+  return specifications;
+}
 
 async function hasMismatchedSymlinkComponent(selected, candidate) {
   const selectedAbsolute = resolve(selected);

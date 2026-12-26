@@ -151,10 +151,10 @@ it or require another human sign-off. AI agents must leave human declarations to
 the human owner and must not attest to a human review on their behalf.
 
 Maintainers review the **Author readiness** declaration in the PR body. PRs
-authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev, or
-@vincentkoc are exempt from the declaration. Their human ownership, review,
-and evidence responsibilities above still apply. Existing PRs can copy the
-**Author readiness** section from the current template.
+authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev,
+@vincentkoc, or @mvanhorn are exempt from the declaration. Their human
+ownership, review, and evidence responsibilities above still apply. Existing
+PRs can copy the **Author readiness** section from the current template.
 
 When an open PR may overlap another open change or a recently landed fix, note
 the related PR, issue, or commit in the description or a comment as soon as the
@@ -286,6 +286,43 @@ tools and compile a native module against the pinned headers, run
 system=$(nix eval --impure --raw --expr builtins.currentSystem)
 nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
 ```
+
+The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
+Linux for pull requests that change the flake, its toolchain and dependency
+pins, or the profile launcher. After checking the flake, each runner uses
+`nix run .` and `nix run .#rea` offline. Both apps must report the package
+version, and repeating setup with the named app must preserve the client
+file written by the default app. The runner then boots the
+[NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
+
+To check the Home Manager activation packages with REA disabled, enabled
+and overridden, run
+
+```sh
+nix build --no-link -L --file nix/test-home-manager.nix
+```
+
+This also checks setup through the default user profile and a profile
+under a custom `XDG_STATE_HOME`. Both launchers point to the same store
+package. The saved command must follow the selected profile even when
+setup runs again without `XDG_STATE_HOME`.
+
+Add `vm` at the end of the command to run the activation test in a separate
+offline NixOS guest. One user enables REA, runs
+setup, disables REA and reactivates the original generation. The user then
+switches to an override with different REA and Node store paths and back.
+Each active generation must run the saved MCP command without rewriting
+the client configuration.
+
+A second user gets REA through the NixOS Home Manager module with
+`home-manager.useUserPackages`. The saved MCP command must start REA
+from that user's profile without relying on `PATH`. If a system copy is
+also installed, the client must keep following the user's package.
+
+Both checks use the same Home Manager pin, independent of the user-facing
+flake. They leave your own Home Manager configuration untouched.
+
+For other changes, run the workflow manually on the branch you want to check.
 
 When updating Node.js, replace both Linux archive names and hashes in
 `nix/node-archives.json` using the

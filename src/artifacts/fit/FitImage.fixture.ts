@@ -5,6 +5,7 @@ import {
   cells,
   devicetreeFixture,
   dtString,
+  type FixtureMemoryReservation,
   type FixtureNode,
 } from "../../domain/firmware/devicetree.fixture.js";
 
@@ -30,12 +31,14 @@ export const fitFixture = ({
   mode = "embedded",
   align: boundary = 4,
   version = 17,
+  memoryReservations = [],
 }: {
   images: FitFixtureImage[];
   configurations?: FixtureNode;
   mode?: "embedded" | "offset" | "position";
   align?: number;
   version?: number;
+  memoryReservations?: readonly FixtureMemoryReservation[];
 }): Buffer => {
   const offsets: number[] = [];
   let storeBytes = 0;
@@ -84,6 +87,8 @@ export const fitFixture = ({
         ],
       },
       version,
+      undefined,
+      memoryReservations,
     );
   if (mode === "embedded") return build(0);
   const store = align(build(0).length, 4);

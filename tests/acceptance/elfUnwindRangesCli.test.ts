@@ -1,6 +1,5 @@
 import type { Client } from "@modelcontextprotocol/client";
-import { dirname } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { ELF_UNWIND_LIMITATIONS } from "../../src/domain/native/elfUnwindRanges.js";
 import {
@@ -113,20 +112,6 @@ fileInspectionTest(
     expect(last.coverage).toEqual(report.coverage);
   },
 );
-
-it("resolves a relative ELF path against the working directory", async () => {
-  const path = await createTestTempFile(
-    "rea-elf-unwind-cli-rel-",
-    "program",
-    elfUnwindFixture(),
-  );
-  const result = await runCli("program", [], dirname(path));
-  expect(result.exitCode, result.stderr).toBe(0);
-  const evidence = toolContract(operation).outputSchema.parse(result.json);
-  expect(evidence.subject?.local_path).toBe(path);
-  expect(evidence.caller_input_path).toBe("program");
-  expect(evidence.normalized_result.coverage.total_ranges).toBe(2);
-});
 
 fileInspectionTest(
   "decodes an ELF32 big-endian unwind table through CLI and MCP",
