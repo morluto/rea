@@ -16,9 +16,7 @@ it("keeps a long observation pending until the caller cancels it", async () => {
   try {
     const result = await provider.observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 3_000_000_000,
       }),
       {
@@ -67,9 +65,7 @@ it("does not retain a caller listener when the target ends before the wait start
   const provider = new CdpBrowserProvider();
   const result = await provider.observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 3_000_000_000,
     }),
     { signal: controller.signal },
@@ -92,9 +88,7 @@ it("preserves cancellation during the armed handshake", async () => {
   const provider = new CdpBrowserProvider();
   const result = await provider.observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 3_000_000_000,
     }),
     {
@@ -154,9 +148,7 @@ it("retains incomplete navigation facts without rejecting the target scope", asy
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
     }),
   );
@@ -215,9 +207,7 @@ it("ends the window when a malformed commit still identifies a foreign origin", 
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
     }),
   );
@@ -286,9 +276,7 @@ it.each([
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1,
       }),
     );
@@ -316,9 +304,7 @@ describe("CdpBrowserProvider navigation timeline", () => {
       trackBrowser(browser);
       const result = await new CdpBrowserProvider().observeSession(
         observeWebSessionInputSchema.parse({
-          cdp_endpoint: browser.endpoint,
-          allowed_origins: [browser.allowedOrigin],
-          target_id: "allowed-page",
+          ...browser.approvedPage,
           observation_ms: 3_000_000_000,
         }),
       );
@@ -392,9 +378,7 @@ describe("CdpBrowserProvider navigation timeline", () => {
 
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1,
       }),
     );
@@ -430,9 +414,7 @@ it("reports a termination observed while the final state is read after the windo
   try {
     const result = await provider.observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1,
       }),
     );
@@ -462,9 +444,7 @@ it("does not enable lifecycle events for a capture that ended before arming", as
   try {
     const result = await provider.observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 3_000_000_000,
       }),
     );

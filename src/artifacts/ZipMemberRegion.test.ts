@@ -6,6 +6,8 @@ import { crc32 } from "node:zlib";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactFileSource } from "../resources/ArtifactFileSource.js";
 import type { ArtifactReaderTraversal } from "../resources/ArtifactReader.js";
@@ -165,13 +167,9 @@ const list = async (
   const directory = await createTestTempDirectory("rea-zip-member-region-");
   const path = join(directory, "fixture.zip");
   await writeFile(path, bytes);
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    return { paths: entries.map(({ path }) => path), coverage };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return { paths: entries.map(({ path }) => path), coverage };
 };
 
 const complete = { status: "complete", limitations: [] };
@@ -700,19 +698,15 @@ describe("ZIP listing coverage from the central directory", () => {
       path,
       zip([member("a.txt"), member("hidden.txt", false), member("b.txt")]),
     );
-    const reader = new ZipArtifactReader(path, "zip");
-    try {
-      const result = await scanReader(reader, [reader]);
-      expect(result.occurrences.map((item) => item.logical_path)).toEqual([
-        "a.txt",
-        "b.txt",
-      ]);
-      expect(result.traversal).toEqual(
-        unaccounted(HIDDEN_ENTRY_BYTES, 1, A_ENTRY_BYTES),
-      );
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+    const result = await scanReader(reader, [reader]);
+    expect(result.occurrences.map((item) => item.logical_path)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+    expect(result.traversal).toEqual(
+      unaccounted(HIDDEN_ENTRY_BYTES, 1, A_ENTRY_BYTES),
+    );
   });
 });
 
@@ -801,43 +795,39 @@ describe("ZIP listing coverage after the central directory", () => {
     const directory = await createTestTempDirectory("rea-zip-cancel-coverage-");
     const path = join(directory, "fixture.zip");
     await writeFile(path, zip([member("a.txt"), member("b.txt")]));
-    const reader = new ZipArtifactReader(path, "zip");
+    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
     const abort = new AbortController();
     const reason = new Error("cancel coverage");
     const onCoverage = vi.fn();
     const traversal = reader
       .entries(abort.signal, { onCoverage })
       [Symbol.asyncIterator]();
+    for (const path of ["a.txt", "b.txt"])
+      await expect(traversal.next()).resolves.toMatchObject({
+        done: false,
+        value: { path },
+      });
+    const read = ArtifactFileSource.prototype.read;
+    let checks = 0;
+    const reads = vi
+      .spyOn(ArtifactFileSource.prototype, "read")
+      .mockImplementation(async function (
+        this: ArtifactFileSource,
+        signal?: AbortSignal,
+      ) {
+        const result = await read.call(this, signal);
+        if (++checks === 2) abort.abort(reason);
+        return result;
+      });
     try {
-      for (const path of ["a.txt", "b.txt"])
-        await expect(traversal.next()).resolves.toMatchObject({
-          done: false,
-          value: { path },
-        });
-      const read = ArtifactFileSource.prototype.read;
-      let checks = 0;
-      const reads = vi
-        .spyOn(ArtifactFileSource.prototype, "read")
-        .mockImplementation(async function (
-          this: ArtifactFileSource,
-          signal?: AbortSignal,
-        ) {
-          const result = await read.call(this, signal);
-          if (++checks === 2) abort.abort(reason);
-          return result;
-        });
-      try {
-        await expect(traversal.next()).rejects.toMatchObject({
-          reason: "cancelled",
-          cancellation: { reason },
-        });
-        expect(reads).toHaveBeenCalledTimes(2);
-        expect(onCoverage).not.toHaveBeenCalled();
-      } finally {
-        reads.mockRestore();
-      }
+      await expect(traversal.next()).rejects.toMatchObject({
+        reason: "cancelled",
+        cancellation: { reason },
+      });
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(onCoverage).not.toHaveBeenCalled();
     } finally {
-      await reader.close();
+      reads.mockRestore();
     }
   });
 

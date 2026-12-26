@@ -58,9 +58,7 @@ const connect = async (count: number, textBytes = 0) => {
   });
   const { call } = await listedEvidenceCaller(client);
   const page = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   return { call, page };
@@ -262,9 +260,7 @@ it("pages a captured script's metadata without its text, and the text separately
     return parseEvidence(receivedEvidence(reply));
   };
   const summary = await call("inspect_web_page", {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
     include_script_sources: true,
   });

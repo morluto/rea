@@ -675,8 +675,10 @@ describe("unknown MCP tool remediation", () => {
     );
     expect(decompileMessage).not.toContain("discover_tools");
 
-    const hyphenMessage = await callUnknownMessage(client, "open-binary");
-    expect(hyphenMessage).toContain("open_binary");
+    const hyphenMessage = await callUnknownMessage(client, "inspect-signature");
+    expect(hyphenMessage).toContain(
+      "Closest advertised tool: inspect_signature.",
+    );
 
     const fallbackMessage = await callUnknownMessage(
       client,
@@ -711,6 +713,10 @@ describe("unknown MCP tool remediation", () => {
     const server = registerRealCatalogServer();
     server.enableProgressiveCatalog();
     const { client } = await connectStdio(server);
+
+    const hiddenAlias = await callUnknownMessage(client, "inspect-signature");
+    expect(hiddenAlias).not.toContain("inspect_signature");
+    expect(hiddenAlias).toContain("discover_tools");
 
     const coldMessage = await callUnknownMessage(client, "decompile");
     expect(coldMessage).toContain(
@@ -751,11 +757,11 @@ describe("unknown MCP tool remediation", () => {
       "Call tools/list, select an advertised tool, and retry",
     );
     const inScopeMessage = await callUnknownMessage(client, "open-binary");
-    expect(inScopeMessage).toContain("Closest advertised tools: open_binary");
+    expect(inScopeMessage).toContain("Closest advertised tool: open_binary.");
     expect(inScopeMessage).not.toContain("decompile_all");
     await expect(
       client.callTool({ name: "decompile_all", arguments: {} }),
-    ).rejects.toThrow(/disabled.*Ask.*--tool-pack/u);
+    ).rejects.toThrow(/disabled.*Ask.*--tool-families session,enhanced\./u);
   });
 });
 

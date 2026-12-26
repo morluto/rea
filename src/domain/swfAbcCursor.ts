@@ -29,6 +29,14 @@ export class AbcCursor {
     }
   }
 
+  signedShort(): number {
+    const raw = this.uint(32);
+    const value = (raw << 16) >> 16;
+    if (raw >= 2 ** 30 && value >>> 0 !== raw)
+      throw new ScriptStop("malformed", this.offset - 1);
+    return value;
+  }
+
   signed24(): number {
     const raw = this.byte() | (this.byte() << 8) | (this.byte() << 16);
     return (raw << 8) >> 8;

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/client";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import { registerVerifierMcpCleanup } from "../../lib/verifier-mcp-owner.mjs";
 import {
-  onceConfirmed,
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
@@ -76,18 +77,14 @@ export const verifyAndroidBridgeCatalog = async ({
       command: java,
       arguments: [...jvmArguments, "-classpath", jar, bridge],
       cwd: repository,
+      hostEnvironment: getDefaultEnvironment(),
       expectedCommand: null,
       sweepTokenOwnedProcesses: true,
     });
     const client = completeEvidenceClient(
       new Client({ name: "rea-bridge-catalog", version: "1" }),
     );
-    const closeClient = fixture.releaseAfter(
-      onceConfirmed(() => client.close()),
-    );
-    const closeTransport = fixture.releaseAfter(
-      onceConfirmed(() => transport.close()),
-    );
+    const cleanup = registerVerifierMcpCleanup(fixture, client, transport);
     await withVerifierCleanup(async () => {
       try {
         await client.connect(transport);
@@ -142,7 +139,7 @@ export const verifyAndroidBridgeCatalog = async ({
           { cause },
         );
       }
-    }, [closeClient, closeTransport]);
+    }, cleanup);
   });
 };
 

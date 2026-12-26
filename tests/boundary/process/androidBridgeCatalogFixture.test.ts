@@ -1,4 +1,5 @@
 import { Client } from "@modelcontextprotocol/client";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { expect, it, vi } from "vitest";
 
 import { verifierFailureReasons } from "../../../scripts/lib/verifier-cleanup.mjs";
@@ -31,6 +32,9 @@ it("releases the bridge catalog fixture when transport creation fails", async ()
   try {
     await expect(verifyAndroidBridgeCatalog(bridgeOptions)).rejects.toBe(
       failure,
+    );
+    expect(mocks.createTransport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hostEnvironment: getDefaultEnvironment() }),
     );
     expect(close).toHaveBeenCalledOnce();
     expect(fixture.released).toBe(true);

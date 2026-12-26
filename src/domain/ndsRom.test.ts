@@ -54,6 +54,17 @@ describe("DS cartridge header", () => {
     ).toMatchObject({ state: "recognized", format: "nds" });
   });
 
+  it("requires a complete matching header checksum when the logo bytes differ", () => {
+    const rom = ndsRomFixture();
+    expect(hasNdsHeader(rom.subarray(0, 0x15d))).toBe(false);
+    rom[0xc0] = rom[0xc0]! ^ 1;
+    expect(hasNdsHeader(rom)).toBe(false);
+    resealNdsHeader(rom);
+    expect(hasNdsHeader(rom.subarray(0, 0x15e))).toBe(false);
+    expect(hasNdsHeader(rom.subarray(0, 0x15f))).toBe(false);
+    expect(hasNdsHeader(rom.subarray(0, 0x160))).toBe(true);
+  });
+
   it("does not claim bytes whose stored logo CRC is not 0xCF56", () => {
     const rom = ndsRomFixture();
     rom.writeUInt16LE(0x1234, 0x15c);
@@ -138,10 +149,18 @@ describe("DS cartridge header", () => {
     );
   });
 
-  it("reports a cartridge header cut before its 0x200-byte extent as truncated", () => {
-    const rom = ndsRomFixture();
-    for (const size of [0x160, 0x1ff])
-      expect(() => parseNdsHeader(rom.subarray(0, size))).toThrow(
+  it.each([0x15e, 0x15f, 0x160, 0x1ff])(
+    "recognizes a %i-byte cartridge header and reports its missing bytes",
+    (size) => {
+      const prefix = ndsRomFixture().subarray(0, size);
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: size,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "nds" });
+      expect(() => parseNdsHeader(prefix)).toThrow(
         expect.objectContaining({
           failure: expect.objectContaining({
             kind: "truncated",
@@ -152,7 +171,8 @@ describe("DS cartridge header", () => {
           }),
         }),
       );
-  });
+    },
+  );
 
   it("refuses an unknown unit code as malformed", () => {
     const rom = ndsRomFixture();
@@ -231,6 +251,24 @@ describe("DS ROM layout", () => {
     expect(layout.limitations).toEqual([
       "1 nonzero byte(s) in the DS cartridge unreadable area, the first at offset 4102, were not exposed as entries.",
     ]);
+  });
+
+  it("leaves coverage unknown when the declared header extends past the file", () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(0x1_0000, 0x84);
+    resealNdsHeader(rom);
+    const layout = layoutOf(rom);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toContain(
+      `DS header_size 65536 extends past the ${String(rom.length)}-byte file; the header area beyond the file was not read.`,
+    );
+  });
+
+  it("accepts a declared header size equal to the file length", () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(rom.length, 0x84);
+    resealNdsHeader(rom);
+    expect(layoutOf(rom).complete).toBe(true);
   });
 
   it("reports a payload appended past the declared cartridge capacity", () => {

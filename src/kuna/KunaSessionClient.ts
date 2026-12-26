@@ -142,6 +142,7 @@ import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
 import { KunaTargetCommands } from "./KunaTargetCommands.js";
 import { KunaReferenceQueries } from "./KunaReferenceQueries.js";
 import { KunaQueryWork } from "./KunaQueryWork.js";
+import { KunaByteReads } from "./KunaByteReads.js";
 import { KunaStringQueries } from "./KunaStringQueries.js";
 import { normalizeKunaAddress } from "./KunaAddress.js";
 import type { RegexMatchingDeadline } from "../config/regexMatchingDeadline.js";
@@ -181,6 +182,7 @@ export class KunaSessionClient implements AnalysisClient {
   readonly #queryWork: KunaQueryWork;
   readonly #references: KunaReferenceQueries;
   readonly #strings: KunaStringQueries;
+  readonly #byteReads: KunaByteReads;
   readonly #deadline: RegexMatchingDeadline;
   readonly #heapRequest: RegexWorkerHeapRequest;
   #installationResources: KunaResourceScope | undefined;
@@ -264,6 +266,7 @@ export class KunaSessionClient implements AnalysisClient {
     );
     this.#references = new KunaReferenceQueries(this.#queryWork);
     this.#strings = new KunaStringQueries(this.#queryWork);
+    this.#byteReads = new KunaByteReads(this.#queryWork);
   }
 
   async execute(
@@ -453,6 +456,7 @@ export class KunaSessionClient implements AnalysisClient {
     while (this.#active.size > 0) await Promise.allSettled(this.#active);
     this.#references.clear();
     this.#strings.clear();
+    this.#byteReads.clear();
     this.#singleFunctions.clear();
     await this.#project;
     await this.#inventory;
@@ -565,6 +569,8 @@ export class KunaSessionClient implements AnalysisClient {
         search,
         regex,
       );
+    if (operation === "read_bytes")
+      return this.#byteAnswer(parameters, installation, options);
     if (operation === "list_procedures" || operation === "search_procedures")
       return this.#procedureList(
         operation,
@@ -875,6 +881,34 @@ export class KunaSessionClient implements AnalysisClient {
           stringSource: answer.value.source,
           locations: [],
           limitations: [],
+        })
+      : answer;
+  }
+
+  async #byteAnswer(
+    parameters: Readonly<Record<string, JsonValue>>,
+    installation: KunaInstallation,
+    options: ExecutionOptions,
+  ): Promise<Result<Answer, AnalysisError>> {
+    const answer = await this.#own(
+      this.#byteReads.read(
+        parameters,
+        installation,
+        AbortSignal.any([
+          this.#session.signal,
+          ...(options.signal === undefined ? [] : [options.signal]),
+        ]),
+      ),
+    );
+    return answer.ok
+      ? ok({
+          result: answer.value.result,
+          source: null,
+          byteSource: answer.value.source,
+          locations: [
+            { kind: "address", address: answer.value.result.address },
+          ],
+          limitations: answer.value.limitations,
         })
       : answer;
   }

@@ -19,7 +19,12 @@ import { OwnedStagedOutput } from "../../src/filesystem/OwnedStagedOutput.js";
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
 import { RetainedRegularFileCleanupFailure } from "../../src/process/RegularFileRead.js";
 import * as bundleComparison from "../../src/domain/bundleComparison.js";
-import * as bundleSummary from "../../src/domain/evidenceRecordSummary.js";
+import * as bundleInspection from "../../src/application/investigation/InspectEvidenceBundle.js";
+import {
+  inspectEvidenceLinks,
+  selectEvidenceRecords,
+  summarizeEvidenceBundle,
+} from "../../src/domain/evidenceRecordSummary.js";
 import { bundleComparisonResultSchema } from "../../src/domain/bundleComparison.js";
 import { processEvidence } from "../../src/application/ReconstructionObligationLedger.fixture.js";
 import { processCaptureSchema } from "../../src/domain/process/processCapture.js";
@@ -456,9 +461,9 @@ it.each([
   }
 });
 
-it.each(["compare", "inspect-evidence-bundle"])(
+it.each(["compare", "summary", "records", "links"] as const)(
   "retains completed %s output when SIGINT is queued during projection",
-  async (command) => {
+  async (projection) => {
     const directory = await createTestTempDirectory(
       "rea-standalone-bundle-projection-",
     );
@@ -467,20 +472,21 @@ it.each(["compare", "inspect-evidence-bundle"])(
       setImmediate(() => process.emit("SIGINT"));
     };
     const compare = bundleComparison.compareBundles;
-    const summarize = bundleSummary.summarizeEvidenceBundle;
+    const compareSteps = bundleComparison.compareImmutableBundleSteps;
+    const inspect = bundleInspection.inspectEvidenceBundle;
     const hook =
-      command === "compare"
+      projection === "compare"
         ? vi
-            .spyOn(bundleComparison, "compareBundles")
-            .mockImplementation((...args) => {
-              const result = compare(...args);
+            .spyOn(bundleComparison, "compareImmutableBundleSteps")
+            .mockImplementation(function* (...args) {
+              const result = yield* compareSteps(...args);
               queueInterrupt();
               return result;
             })
         : vi
-            .spyOn(bundleSummary, "summarizeEvidenceBundle")
-            .mockImplementation((...args) => {
-              const result = summarize(...args);
+            .spyOn(bundleInspection, "inspectEvidenceBundle")
+            .mockImplementation(async (...args) => {
+              const result = await inspect(...args);
               queueInterrupt();
               return result;
             });
@@ -492,9 +498,12 @@ it.each(["compare", "inspect-evidence-bundle"])(
       process.exitCode = undefined;
       await createCli({}).serve(
         [
-          ...(command === "compare"
-            ? [command, path, path]
-            : [command, JSON.stringify({ path, detail: "summary" })]),
+          ...(projection === "compare"
+            ? ["compare", path, path]
+            : [
+                "inspect-evidence-bundle",
+                JSON.stringify({ path, detail: projection }),
+              ]),
           "--json",
         ],
         {
@@ -505,7 +514,13 @@ it.each(["compare", "inspect-evidence-bundle"])(
         },
       );
       const expected =
-        command === "compare" ? compare(bundle, bundle) : summarize(bundle);
+        projection === "compare"
+          ? compare(bundle, bundle)
+          : {
+              summary: summarizeEvidenceBundle,
+              records: selectEvidenceRecords,
+              links: inspectEvidenceLinks,
+            }[projection](bundle);
       expect(JSON.parse(stdout)).toMatchObject({
         code: "cancelled",
         details: { diagnostics: { completed_result: expected } },

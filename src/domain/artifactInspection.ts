@@ -918,7 +918,7 @@ const STANDALONE_FORMAT_READERS = {
   "delphi-map": {
     operation: "inspect_delphi_map",
     rationale:
-      "Look up public symbols and recorded source lines by MAP segment and offset.",
+      "Look up recorded public symbols, source lines, and detailed segments by MAP coordinate.",
   },
   devicetree: {
     operation: "inspect_devicetree",

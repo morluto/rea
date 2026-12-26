@@ -10,11 +10,11 @@ import { Client } from "@modelcontextprotocol/client";
 import { TOOL_CONTRACTS } from "../../../dist/contracts/toolContracts.js";
 import { analysisErrorProjectionSchema } from "../../../dist/domain/analysisErrorProjectionSchema.js";
 import {
-  onceConfirmed,
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import { registerVerifierMcpCleanup } from "../../lib/verifier-mcp-owner.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
@@ -228,12 +228,7 @@ export async function verifyAndroidFailureRecovery({
         version: "1",
       }),
     );
-    const closeClient = rootFixture.releaseAfter(
-      onceConfirmed(() => client.close()),
-    );
-    const closeTransport = rootFixture.releaseAfter(
-      onceConfirmed(() => transport.close()),
-    );
+    const cleanup = registerVerifierMcpCleanup(rootFixture, client, transport);
     await withVerifierCleanup(async () => {
       await client.connect(transport);
       for (const name of [
@@ -296,7 +291,7 @@ export async function verifyAndroidFailureRecovery({
         fixture.package,
       );
       console.log("PASS MCP valid package after selector failures");
-    }, [closeClient, closeTransport]);
+    }, cleanup);
   });
 }
 
@@ -320,10 +315,7 @@ const verifyAndroidReadiness = async ({
   const client = completeEvidenceClient(
     new Client({ name: "rea-android-readiness", version: "1" }),
   );
-  const closeClient = fixture.releaseAfter(onceConfirmed(() => client.close()));
-  const closeTransport = fixture.releaseAfter(
-    onceConfirmed(() => transport.close()),
-  );
+  const cleanup = registerVerifierMcpCleanup(fixture, client, transport);
   await withVerifierCleanup(async () => {
     await client.connect(transport);
     const catalog = await client.listTools();
@@ -373,5 +365,5 @@ const verifyAndroidReadiness = async ({
     console.log(
       `PASS stdio Android readiness: ${available ? "ready" : "unavailable"}`,
     );
-  }, [closeClient, closeTransport]);
+  }, cleanup);
 };

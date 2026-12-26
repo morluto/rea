@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { waitFor } from "../../tests/support/testWait.js";
 import { CPU, fatImage, machoImage } from "./apple/MachoImage.fixture.js";
@@ -843,30 +845,24 @@ it.each([
   "refuses to complete a paused slice enumeration after %s (more slices: %s)",
   async (action, moreSlices) => {
     const fixture = await sliceOwnershipFixture(moreSlices);
-    const reader = new MachOSliceArtifactReader(
-      fixture.path,
-      {},
-      fixture.runner,
+    const reader = closedAfterTest(
+      new MachOSliceArtifactReader(fixture.path, {}, fixture.runner),
     );
     const caller = new AbortController();
     const reason = { stage: "after final slice" };
     const traversal = reader.entries(caller.signal)[Symbol.asyncIterator]();
-    try {
-      expect((await traversal.next()).done).toBe(false);
-      if (action === "cancel") caller.abort(reason);
-      else await reader.close();
-      const failure: unknown = await traversal.next().then(
-        () => {
-          throw new Error("Expected paused enumeration to fail");
-        },
-        (cause: unknown) => cause,
-      );
-      expect(failure).toMatchObject({
-        reason: action === "cancel" ? "cancelled" : "unavailable",
-      });
-      if (action === "cancel") expect((failure as Error).cause).toBe(reason);
-    } finally {
-      await reader.close();
-    }
+    expect((await traversal.next()).done).toBe(false);
+    if (action === "cancel") caller.abort(reason);
+    else await reader.close();
+    const failure: unknown = await traversal.next().then(
+      () => {
+        throw new Error("Expected paused enumeration to fail");
+      },
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      reason: action === "cancel" ? "cancelled" : "unavailable",
+    });
+    if (action === "cancel") expect((failure as Error).cause).toBe(reason);
   },
 );

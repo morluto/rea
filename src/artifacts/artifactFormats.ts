@@ -83,12 +83,15 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
+import { ErofsArtifactReader } from "./ErofsArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
+import { JimageArtifactReader } from "./JimageArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
@@ -225,15 +228,13 @@ const zipDescriptor = (id: ZipPackageFormat) =>
     id,
     ZIP_FAMILY_CAPABILITIES,
     (path, options) =>
-      new ZipArtifactReader(
-        path,
-        id,
-        undefined,
-        sourceOf(options),
-        options.readerLimits?.expanded_bytes,
-        options.readerLimits?.zip.member_count,
-        options.integrity,
-      ),
+      new ZipArtifactReader(path, id, {
+        admitted: sourceOf(options),
+        expandedBytes: options.readerLimits?.expanded_bytes,
+        memberCount: options.readerLimits?.zip.member_count,
+        integrity: options.integrity,
+        memberNames: id === "zip" ? "windows-folders" : "recorded",
+      }),
   );
 
 function described<Id extends ArtifactFormatId>(
@@ -473,6 +474,18 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  jimage: container("jimage", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "jimage inventory lists module resources with their stored bytes. The /modules and /packages lookup records are counted, not listed, and no class from the image is loaded or decompiled.",
+    createReader: (path, options) =>
+      new JimageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.jimage,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   ar: container("ar", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -684,6 +697,30 @@ const NON_ZIP_FORMATS = {
       new RomfsArtifactReader(
         path,
         sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  ext4: container("ext4", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "ext4 inventory lists the files, directories and symbolic links that the directory tree reaches. Deleted files, the journal, extended attributes such as SELinux labels, and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new Ext4ArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.ext4,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  erofs: container("erofs", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "EROFS inventory lists the files, directories and symbolic links that the directory tree reaches. Extended attributes such as SELinux labels and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new ErofsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.erofs,
         options.readerLimits?.expanded_bytes,
       ),
   }),
