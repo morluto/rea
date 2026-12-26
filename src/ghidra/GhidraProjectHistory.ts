@@ -15,6 +15,9 @@ export const ghidraProjectHistoryEvidence = (
     ...(info.disabled_analyzers === undefined
       ? {}
       : { disabled_analyzers: info.disabled_analyzers }),
+    ...(info.enabled_analyzers === undefined
+      ? {}
+      : { enabled_analyzers: info.enabled_analyzers }),
     ...(info.analyzer_options === undefined
       ? {}
       : { analyzer_options: info.analyzer_options }),

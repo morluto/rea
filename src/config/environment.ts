@@ -68,6 +68,7 @@ const ghidraEnvironmentShape = {
   REA_GHIDRA_LANGUAGE_ID: ghidraLanguageIdSchema.optional(),
   REA_GHIDRA_COMPILER_SPEC_ID: ghidraCompilerSpecIdSchema.optional(),
   REA_GHIDRA_DISABLED_ANALYZERS: ghidraDisabledAnalyzersSchema.optional(),
+  REA_GHIDRA_ENABLED_ANALYZERS: ghidraDisabledAnalyzersSchema.optional(),
   REA_GHIDRA_ANALYZER_OPTIONS: ghidraAnalyzerOptionsSchema.optional(),
   REA_GHIDRA_SEED_FILE: z
     .string()
@@ -259,6 +260,7 @@ export const parseEnvironment = (
       "REA_GHIDRA_NATIVEAOT_JAR",
       "REA_GHIDRA_LANGUAGE_ID",
       "REA_GHIDRA_DISABLED_ANALYZERS",
+      "REA_GHIDRA_ENABLED_ANALYZERS",
       "REA_GHIDRA_ANALYZER_OPTIONS",
     ].filter((key) => Reflect.get(env, key) !== undefined);
     if (conflicts.length > 0)
@@ -274,6 +276,18 @@ export const parseEnvironment = (
         ),
       );
   }
+  const overlap = (env.REA_GHIDRA_ENABLED_ANALYZERS ?? []).filter((name) =>
+    (env.REA_GHIDRA_DISABLED_ANALYZERS ?? []).includes(name),
+  );
+  if (overlap.length > 0)
+    return err(
+      new ConfigurationError("Conflicting Ghidra analyzer configuration", {
+        settings: overlap.map((name) => ({
+          setting: "REA_GHIDRA_ENABLED_ANALYZERS",
+          constraint: `cannot also list ${name} in REA_GHIDRA_DISABLED_ANALYZERS`,
+        })),
+      }),
+    );
   const project = env.REA_GHIDRA_PROJECT_PATH;
   const incompatible =
     project === undefined
@@ -287,6 +301,7 @@ export const parseEnvironment = (
             "REA_GHIDRA_COMPILER_SPEC_ID",
             "REA_GHIDRA_SEED_FILE",
             "REA_GHIDRA_DISABLED_ANALYZERS",
+            "REA_GHIDRA_ENABLED_ANALYZERS",
             "REA_GHIDRA_ANALYZER_OPTIONS",
             "REA_GHIDRA_NATIVEAOT_JAR",
           ] as const

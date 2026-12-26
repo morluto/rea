@@ -67,6 +67,7 @@ await withVerifierFixture(workspaceFixture, async () => {
   const disabled = await runHeadless(target, "analyzer-regression-valid", [
     "-preScript",
     "ReaGhidraAnalysisOptions.java",
+    "disable",
     validAnalyzersPath,
     "-postScript",
     "ReaAnalyzerOptionsRegressionProbe.java",
@@ -127,6 +128,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     [
       "-preScript",
       "ReaGhidraAnalysisOptions.java",
+      "disable",
       notApplicableAnalyzersPath,
       "-postScript",
       "ReaAnalyzerOptionsRegressionProbe.java",
@@ -157,6 +159,7 @@ await withVerifierFixture(workspaceFixture, async () => {
   const rejected = await runHeadless(target, "analyzer-regression-unknown", [
     "-preScript",
     "ReaGhidraAnalysisOptions.java",
+    "disable",
     unknownAnalyzersPath,
     "-postScript",
     "ReaAnalyzerOptionsRegressionProbe.java",
@@ -195,6 +198,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     const invalid = await runHeadless(target, `analyzer-regression-${label}`, [
       "-preScript",
       "ReaGhidraAnalysisOptions.java",
+      "disable",
       filePath,
       "-postScript",
       "ReaAnalyzerOptionsRegressionProbe.java",

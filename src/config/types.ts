@@ -43,6 +43,7 @@ export interface AppConfig {
   readonly ghidraInstructionSearchMaxInstructions?: number;
   readonly ghidraLanguageOverride?: GhidraLanguageOverride;
   readonly ghidraDisabledAnalyzers?: readonly string[];
+  readonly ghidraEnabledAnalyzers?: readonly string[];
   readonly ghidraAnalyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly ghidraSeedFile?: string;
   readonly ghidraDiagnosticsDir?: string;

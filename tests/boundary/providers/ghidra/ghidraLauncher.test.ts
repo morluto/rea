@@ -884,6 +884,7 @@ describe("Ghidra disabled analyzers", () => {
       dosCom: { loader: "ComLoader" },
       seedPath: posix.join("/tmp/runtime/seeds", "seeds.tsv"),
       disabledAnalyzersPath: "/tmp/runtime/disabled-analyzers.txt",
+      enabledAnalyzersPath: "/tmp/runtime/enabled-analyzers.txt",
       analyzerOptionsPath: "/tmp/runtime/analyzer-options.json",
     });
     const options = arguments_.indexOf(
@@ -893,7 +894,12 @@ describe("Ghidra disabled analyzers", () => {
       posix.join("/package/bridge", "ReaGhidraAnalyzerOptions.java"),
     );
     expect(arguments_[options - 1]).toBe("-preScript");
-    expect(arguments_[options + 1]).toBe("/tmp/runtime/disabled-analyzers.txt");
+    expect(arguments_[options + 1]).toBe("disable");
+    expect(arguments_[options + 2]).toBe("/tmp/runtime/disabled-analyzers.txt");
+    const enabled = arguments_.indexOf("/tmp/runtime/enabled-analyzers.txt");
+    expect(arguments_[enabled - 1]).toBe("enable");
+    expect(enabled).toBeGreaterThan(options);
+    expect(enabled).toBeLessThan(subOptions);
     const prepare = arguments_.indexOf(
       posix.join("/package/bridge", "ReaGhidraPrepareCom.java"),
     );
@@ -942,9 +948,10 @@ describe("Ghidra disabled analyzers", () => {
     });
     const script = "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java";
     const options = arguments_.indexOf(script);
-    expect(arguments_.slice(options - 1, options + 2)).toEqual([
+    expect(arguments_.slice(options - 1, options + 3)).toEqual([
       "-preScript",
       script,
+      "disable",
       "C:\\REA Runtime\\disabled-analyzers.txt",
     ]);
     expect(options).toBeLessThan(arguments_.indexOf("-postScript"));
@@ -1404,9 +1411,10 @@ describe("Ghidra Windows batch command construction", () => {
     });
     const script = "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java";
     const options = arguments_.indexOf(script);
-    expect(arguments_.slice(options - 1, options + 2)).toEqual([
+    expect(arguments_.slice(options - 1, options + 3)).toEqual([
       "-preScript",
       script,
+      "disable",
       "C:\\REA Runtime\\disabled-analyzers.txt",
     ]);
 
@@ -1420,7 +1428,7 @@ describe("Ghidra Windows batch command construction", () => {
     });
 
     expect(command.arguments[5]).toContain(
-      '"-preScript" "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java" "C:\\REA Runtime\\disabled-analyzers.txt"',
+      '"-preScript" "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java" "disable" "C:\\REA Runtime\\disabled-analyzers.txt"',
     );
   });
 
@@ -1779,7 +1787,8 @@ describe("Ghidra disabled analyzers file", () => {
         posix.join(named.parent, "ReaGhidraAnalysisOptions.java"),
       );
       expect(scriptIndex).toBeGreaterThan(0);
-      expect(named.arguments[scriptIndex + 1]).toBe(disabledPath);
+      expect(named.arguments[scriptIndex + 1]).toBe("disable");
+      expect(named.arguments[scriptIndex + 2]).toBe(disabledPath);
       expect(named.arguments.join("\0")).not.toContain(
         "Windows x86 Thread Environment Block (TEB) Analyzer",
       );
@@ -1917,7 +1926,7 @@ describe("Ghidra disabled analyzers file", () => {
       );
       const commandLine = spawned[0]?.arguments[5] ?? "";
       expect(commandLine).toContain(
-        `"-preScript" "${win32.join(parent, "ReaGhidraAnalysisOptions.java")}" "${disabledPath}"`,
+        `"-preScript" "${win32.join(parent, "ReaGhidraAnalysisOptions.java")}" "disable" "${disabledPath}"`,
       );
       expect(commandLine).not.toContain(
         "Windows x86 Thread Environment Block (TEB) Analyzer",

@@ -787,6 +787,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String disabledAnalyzers = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA disabled analyzers", null);
         if (disabledAnalyzers != null) result.add("disabled_analyzers", JsonParser.parseString(disabledAnalyzers));
+        String enabledAnalyzers = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString("REA enabled analyzers", null);
+        if (enabledAnalyzers != null) result.add("enabled_analyzers", JsonParser.parseString(enabledAnalyzers));
         String analyzerOptions = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA analyzer options", null);
         if (analyzerOptions != null) result.add("analyzer_options", JsonParser.parseString(analyzerOptions));
