@@ -389,6 +389,7 @@ function* projectArtifactInventoryViewSteps(
     view.kind === "inventory" ||
     inventory.manifest.root_format === "godot-pck" ||
     inventory.manifest.root_format === "unityfs" ||
+    inventory.manifest.root_format === "gamemaker-data" ||
     inventory.manifest.root_format === "wxapkg" ||
     inventory.manifest.root_format === "jimage" ||
     inventory.manifest.root_format === "iso9660" ||

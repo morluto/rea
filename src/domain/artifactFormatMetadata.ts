@@ -27,6 +27,10 @@ import {
   gbaRomMetadataSchema,
 } from "./formatMetadata/handheldRomMetadata.js";
 import {
+  gameMakerDataEntryMetadataSchema,
+  gameMakerDataMetadataSchema,
+} from "./formatMetadata/gameMakerDataMetadata.js";
+import {
   psxExeEntryMetadataSchema,
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
@@ -170,6 +174,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   godotPckEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
+  gameMakerDataMetadataSchema,
+  gameMakerDataEntryMetadataSchema,
   jimageMetadataSchema,
   wxapkgMetadataSchema,
   wxapkgEntryMetadataSchema,
@@ -331,6 +337,10 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),
+  "gamemaker-data":
+    "Its fields come from the GEN8 and STRG chunks, whose bytes content comparison covers.",
+  "gamemaker-data-entry":
+    "name repeats the member path; index and declared_bytes are layout. Content comparison covers its bytes.",
   jimage:
     "Its fields come from the image's own bytes, which content comparison covers.",
   wxapkg:

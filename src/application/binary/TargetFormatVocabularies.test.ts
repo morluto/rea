@@ -113,6 +113,7 @@ const TARGETS: TargetFixtures = {
   "psx-exe": { ...archive, format: "psx-exe" },
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
+  "gamemaker-data": { ...archive, format: "gamemaker-data" },
   wxapkg: { ...archive, format: "wxapkg" },
   jimage: { ...archive, format: "jimage" },
   tar: { ...archive, format: "tar" },

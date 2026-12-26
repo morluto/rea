@@ -150,6 +150,18 @@ export const swfReaderLimitsSchema = z.strictObject({
   symbol_bytes: bytes.max(4 * 1024 * 1024),
 });
 export type SwfReaderLimits = z.output<typeof swfReaderLimitsSchema>;
+
+export const DEFAULT_GAMEMAKER_READER_LIMITS = {
+  chunk_count: 1024,
+  string_bytes: 64 * 1024,
+};
+export const gameMakerReaderLimitsSchema = z.strictObject({
+  chunk_count: count,
+  string_bytes: representedBytes,
+});
+export type GameMakerReaderLimits = z.output<
+  typeof gameMakerReaderLimitsSchema
+>;
 export const DEFAULT_ISO9660_READER_LIMITS = {
   descriptor_count: 64,
   directory_depth: 64,
@@ -471,6 +483,17 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds movie and sprite traversal together and separately caps extracted scripts, binary-data count bounds DefineBinaryData rows, and symbol bytes bound aggregate SymbolClass tag contents and DoABC names.`,
     ),
+  gamemaker: z
+    .strictObject({
+      chunk_count:
+        gameMakerReaderLimitsSchema.shape.chunk_count.exactOptional(),
+      string_bytes:
+        gameMakerReaderLimitsSchema.shape.string_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `GameMaker data admission; omitted fields use ${JSON.stringify(DEFAULT_GAMEMAKER_READER_LIMITS)}. The chunk count bounds the FORM walk; string bytes bound each name read from the STRG chunk.`,
+    ),
   media_asset: z
     .strictObject({
       region_count:
@@ -669,6 +692,7 @@ const readerLimitGroups = {
   android_super_image: androidSuperImageReaderLimitsSchema,
   media_asset: mediaAssetReaderLimitsSchema,
   swf: swfReaderLimitsSchema,
+  gamemaker: gameMakerReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
   ext4: filesystemImageReaderLimitsSchema,
   erofs: filesystemImageReaderLimitsSchema,
@@ -701,6 +725,7 @@ export const artifactReaderLimitsSchema =
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
     swf: swfReaderLimitsSchema.exactOptional(),
+    gamemaker: gameMakerReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     ar: arReaderLimitsSchema.exactOptional(),
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
@@ -761,6 +786,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.media_asset,
   },
   swf: { ...DEFAULT_SWF_READER_LIMITS, ...selected?.swf },
+  gamemaker: { ...DEFAULT_GAMEMAKER_READER_LIMITS, ...selected?.gamemaker },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
   ext4: { ...DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS, ...selected?.ext4 },
   erofs: { ...DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS, ...selected?.erofs },

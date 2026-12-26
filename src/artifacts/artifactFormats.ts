@@ -92,6 +92,7 @@ import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
+import { GameMakerDataArtifactReader } from "./GameMakerDataArtifactReader.js";
 import { JimageArtifactReader } from "./JimageArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
@@ -462,6 +463,18 @@ const NON_ZIP_FORMATS = {
       "UnityFS inventory establishes packaged bytes and metadata; serialized objects, textures, meshes and runtime asset behavior were not decoded.",
     createReader: (path, options) =>
       new UnityFsArtifactReader(path, sourceOf(options)),
+  }),
+  "gamemaker-data": container("gamemaker-data", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "GameMaker data inventory lists the FORM chunks as stored ranges and reports GEN8 facts and the four names it points to. GML bytecode, objects, rooms, sprites and audio inside the chunks were not decoded, and license hashes are not reported.",
+    createReader: (path, options) =>
+      new GameMakerDataArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.gamemaker,
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   wxapkg: container("wxapkg", {
     ...EXTRACTABLE_ROLE_CONTAINER,
