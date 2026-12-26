@@ -817,3 +817,29 @@ describe("Android super image metadata", () => {
     });
   });
 });
+
+describe("Android super v1.2 metadata header reserved bytes", () => {
+  it("reports nonzero reserved bytes as unknown coverage", async () => {
+    const bytes = androidSuperFixture("template");
+    bytes[4096 + 132] = 0x41;
+    bytes[4096 + 255] = 0x42;
+    rehashSuperMetadata(bytes, 4096);
+    const result = await read(bytes);
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        coverage: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "2 nonzero byte(s) in the Android super metadata header reserved bytes, the first at offset 4228, were not interpreted.",
+          ),
+        ],
+      },
+    });
+  });
+
+  it("keeps a zeroed v1.2 header reserved area complete", async () => {
+    const result = await read(androidSuperFixture("template"));
+    expect(result).toMatchObject({ ok: true, value: { coverage: "complete" } });
+  });
+});

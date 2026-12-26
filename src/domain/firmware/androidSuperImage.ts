@@ -149,6 +149,17 @@ const checkRange = (
     );
 };
 
+const nonzeroBytes = (
+  bytes: Buffer,
+  offset: number,
+  region: string,
+): string | undefined => {
+  const first = bytes.findIndex((byte) => byte !== 0);
+  if (first === -1) return undefined;
+  const count = bytes.filter((byte) => byte !== 0).length;
+  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset + first)}, were not interpreted.`;
+};
+
 const readGeometry = async (
   read: ReadRange,
   fileSize: number,
@@ -290,8 +301,17 @@ const readCopy = async (
     group_count: descriptors.groups.count,
     block_device_count: descriptors.block_devices.count,
   };
+  const reserved =
+    minor === 2
+      ? nonzeroBytes(
+          header.subarray(132),
+          offset + 132,
+          "metadata header reserved bytes",
+        )
+      : undefined;
   return {
     copy,
+    reserved,
     ...readSuperPartitions(
       bytes,
       tablesOffset,
@@ -418,17 +438,6 @@ const unexaminedDeviceTail = (
   );
 };
 
-const nonzeroBytes = (
-  bytes: Buffer,
-  offset: number,
-  region: string,
-): string | undefined => {
-  const first = bytes.findIndex((byte) => byte !== 0);
-  if (first === -1) return undefined;
-  const count = bytes.filter((byte) => byte !== 0).length;
-  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset + first)}, were not interpreted.`;
-};
-
 interface Inventory {
   readonly metadata: AndroidSuperImageMetadata;
   readonly partitions: readonly SuperPartition[];
@@ -503,6 +512,10 @@ export const readAndroidSuperImage = async (
       });
       copies.push(parsed.copy);
       partitions.push(...parsed.partitions);
+      if (parsed.reserved !== undefined) {
+        coverage = "unknown";
+        limitations.push(parsed.reserved);
+      }
       templateEnd =
         parsed.copy.metadata_offset +
         parsed.copy.header_size +
@@ -555,6 +568,10 @@ export const readAndroidSuperImage = async (
           limitations.push(
             `Used backup Android super slot ${String(slot)} metadata after ${result.primaryFailure.detail}.`,
           );
+        }
+        if (result.value.reserved !== undefined) {
+          coverage = "unknown";
+          limitations.push(result.value.reserved);
         }
         copies.push(result.value.copy);
         partitions.push(...result.value.partitions);
