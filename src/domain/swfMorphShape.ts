@@ -2,6 +2,7 @@ import { BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import { reserve } from "./swfMedia.js";
 import {
+  readGradientHeader,
   readStroke,
   renderSvg,
   type ShapeLayer,
@@ -29,11 +30,7 @@ const paints = (input: ShapeReader, work: Budget) => {
     const id = attribute + String(index + 1);
     const a = new ShapeGradient(input, id, kind);
     const b = new ShapeGradient(input, id, kind);
-    const spread = ["pad", "reflect", "repeat"][input.bits(2)];
-    const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
-    const count = input.bits(4);
-    if (!spread || !interpolation || count < 1 || count > 8)
-      throw new ShapeStop("malformed");
+    const { spread, interpolation, count } = readGradientHeader(input, kind);
     reserve(work, count * 2);
     for (let i = 0; i < count; i++) {
       a.readStop(input);

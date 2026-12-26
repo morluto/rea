@@ -3093,10 +3093,19 @@ it.each([46, 84] as const)(
   },
 );
 
-it.each([46, 84] as const)(
-  "keeps gradient matrices, colors and ratios separate in morph tag %i",
-  (code) => {
-    const tag = morphShape(code, { paint: morphGradient(0x10) });
+it.each([
+  [46, 0, 0, ["pad", "sRGB"]],
+  [84, 0, 0, ["pad", "sRGB"]],
+  [46, 1, 1, ["reflect", "linearRGB"]],
+  [84, 1, 1, ["reflect", "linearRGB"]],
+  [46, 2, 0, ["repeat", "sRGB"]],
+  [84, 2, 1, ["repeat", "linearRGB"]],
+] as const)(
+  "keeps endpoint gradients in morph tag %i with spread %i and interpolation %i",
+  (code, spread, interpolation, [method, space]) => {
+    const tag = morphShape(code, {
+      paint: morphGradient(0x10, { spread, interpolation }),
+    });
     const parsed = decode(swfMovie([tag]));
     if (!parsed.ok) throw new Error(parsed.error.message);
     const pair = parsed.value.morphs[0]!;
@@ -3105,6 +3114,9 @@ it.each([46, 84] as const)(
     for (const svg of [start, end]) {
       expect(svg).toContain('<linearGradient id="fill1"');
       expect(svg).toContain('fill="url(#fill1)"');
+      expect(svg).toContain(
+        `spreadMethod="${method}" color-interpolation="${space}"`,
+      );
     }
     expect(start).toContain("matrix(1 0 0 1 0 0)");
     expect(start).toContain('offset="0" stop-color="#ff0000"');
@@ -3146,7 +3158,7 @@ it.each([0x10, 0x12])(
 it("gives a morph stroke a separate radial gradient at either width", () => {
   const tag = morphShape(84, {
     paint: morphGradient(0x10),
-    strokePaint: morphGradient(0x12),
+    strokePaint: morphGradient(0x12, { spread: 2, interpolation: 1 }),
   });
   const parsed = decode(swfMovie([tag]));
   if (!parsed.ok) throw new Error(parsed.error.message);
@@ -3154,7 +3166,12 @@ it("gives a morph stroke a separate radial gradient at either width", () => {
   expect(pair).toHaveLength(2);
   for (const [i, shape] of pair.entries()) {
     const svg = shape.bytes.toString();
-    expect(svg).toContain('<radialGradient id="stroke1"');
+    expect(svg).toMatch(
+      /<radialGradient id="stroke1"[^>]*spreadMethod="repeat" color-interpolation="linearRGB"/u,
+    );
+    expect(svg).toMatch(
+      /<linearGradient id="fill1"[^>]*spreadMethod="pad" color-interpolation="sRGB"/u,
+    );
     expect(svg).toContain(
       `stroke="url(#stroke1)" stroke-width="${i ? 60 : 40}"`,
     );
@@ -3163,6 +3180,9 @@ it("gives a morph stroke a separate radial gradient at either width", () => {
 });
 
 it.each([
+  [{ paint: morphGradient(0x10, { spread: 3 }) }, "malformed"],
+  [{ paint: morphGradient(0x12, { interpolation: 2 }) }, "malformed"],
+  [{ strokePaint: morphGradient(0x12, { interpolation: 3 }) }, "malformed"],
   [{ paint: morphGradient(0x10, { count: 0 }) }, "malformed"],
   [{ paint: morphGradient(0x12, { count: 9 }) }, "malformed"],
   [{ paint: morphGradient(0x10, { first: 240 }) }, "malformed"],
