@@ -2,7 +2,8 @@ import { expectedFileSnapshot } from "../../../tests/support/expectedFileSnapsho
 import { readFile, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createTestArtifactResourceScope } from "../../../tests/fixtures/artifactResourceScope.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import {
   API_CONTRACT_FACT_BYTES,
   API_CONTRACT_MAX_FILE_BYTES,
@@ -47,7 +48,7 @@ it("fits filtered OpenAPI operations to the page budget and resumes at the first
       paths,
     }),
   );
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const imported = await inspectApiContractEvidence({ path }, resources);
   if (!imported.ok) throw imported.error;
   const evidence = imported.value;
@@ -100,7 +101,7 @@ it("fits filtered OpenAPI operations to the page budget and resumes at the first
 it("binds the published source bytes to complete Evidence independently of reply selection", async () => {
   const bytes = await readFile(fixture);
   const { path } = await inputFile(bytes);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const results = await Promise.all([
     inspectApiContractEvidence({ path }, resources),
     inspectApiContractEvidence({ path, detail: "complete" }, resources),
@@ -139,7 +140,7 @@ it.each([
   "reports malformed UTF-8/JSON without rewriting source %#",
   async (bytes, reason) => {
     const { path } = await inputFile(bytes);
-    const resources = createTestArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const result = await inspectApiContractEvidence({ path }, resources);
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -156,7 +157,7 @@ it.each([
 
 it("rejects the selected physical byte budget before parsing", async () => {
   const { path } = await inputFile("{bad json}");
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const result = await inspectApiContractEvidence(
     { path, max_file_bytes: 4 },
     resources,
@@ -206,7 +207,7 @@ it("refuses an API document above the 32 MiB max_file_bytes ceiling without sugg
   const { path } = await inputFile(Buffer.alloc(0));
   const oversize = API_CONTRACT_MAX_FILE_BYTES + 1;
   await truncate(path, oversize);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const result = await inspectApiContractEvidence({ path }, resources);
   if (result.ok) throw new Error("Expected max_file_bytes ceiling refusal");
   const projected = projectAnalysisError(result.error);
@@ -254,7 +255,7 @@ it("bounds nesting even in schema regions omitted from the inventory", async () 
       components: nested,
     }),
   );
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const result = await inspectApiContractEvidence({ path }, resources);
   expect(result.ok).toBe(false);
   if (!result.ok) {
@@ -269,7 +270,7 @@ it("bounds nesting even in schema regions omitted from the inventory", async () 
 
 it("rejects relative, missing and non-regular selections at the input owner", async () => {
   const directory = await createTestTempDirectory("rea-api-contract-");
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   for (const path of [
     "relative.json",
     join(directory, "missing.json"),
@@ -287,7 +288,7 @@ it.skipIf(process.platform === "win32")(
     const { root, path } = await inputFile("{}");
     const link = join(root, "linked.json");
     await symlink(path, link);
-    const resources = createTestArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const result = await inspectApiContractEvidence({ path: link }, resources);
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -301,7 +302,7 @@ it("honors pre-cancellation with an opaque caller reason", async () => {
   const controller = new AbortController();
   const reason = { _tag: "ArtifactReaderFailure", reason: "integrity" };
   controller.abort(reason);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const result = await inspectApiContractEvidence(
     { path: "/unused.json" },
     resources,
@@ -318,7 +319,7 @@ it("honors pre-cancellation with an opaque caller reason", async () => {
 it("keeps native JSON source excerpts internal while preserving the failure cause", async () => {
   const bytes = '{"$ref":"https://u:p@h","":NaN}';
   const { path } = await inputFile(bytes);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const result = await inspectApiContractEvidence({ path }, resources);
   if (result.ok) throw new Error("Expected a syntax refusal");
   expect(result.error.cause).toBeInstanceOf(SyntaxError);
@@ -336,7 +337,7 @@ it.each([
   "names the %s format when the default JSON reader refuses that document",
   async (format, text) => {
     const { path } = await inputFile(text);
-    const resources = createTestArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const result = await inspectApiContractEvidence({ path }, resources);
     if (result.ok) throw new Error("Expected a syntax refusal");
     const refusal = projectAnalysisError(result.error);
@@ -364,7 +365,7 @@ it.each([
   async (document, tag) => {
     const bytes = JSON.stringify(document);
     const { path } = await inputFile(bytes);
-    const resources = createTestArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const controller = new AbortController();
     const realParse = parser.parseApiContractSteps;
     const scheduled = vi
@@ -412,7 +413,7 @@ it("retains the snapshot and opaque reason when already cancelled before decodin
       controller.abort(reason);
       return loaded;
     });
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   try {
     const result = await inspectApiContractEvidence({ path }, resources, {
       signal: controller.signal,
@@ -443,7 +444,7 @@ it.each(["between-paths", "after-projection"] as const)(
       paths: { "/first": { get: {} }, "/second": { post: {} } },
     });
     const { path } = await inputFile(bytes);
-    const resources = createTestArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const controller = new AbortController();
     const realParse = parser.parseApiContractSteps;
     const baseline = await inspectApiContractEvidence({ path }, resources);
@@ -544,7 +545,7 @@ it.each(["path-admission", "invalid-paths"] as const)(
           };
     const bytes = JSON.stringify(document);
     await writeFile(path, bytes);
-    const resources = createTestArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const result = await inspectApiContractEvidence({ path }, resources);
     if (result.ok) throw new Error("Expected a retained-facts refusal");
     expect(result.error._tag).toBe("AnalysisResourceConstraintError");

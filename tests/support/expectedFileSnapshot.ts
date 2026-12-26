@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "./sha256.js";
 
 export const expectedFileSnapshot = (
   path: string,
@@ -6,5 +6,5 @@ export const expectedFileSnapshot = (
 ) => ({
   path,
   bytes: Buffer.byteLength(bytes),
-  sha256: createHash("sha256").update(bytes).digest("hex"),
+  sha256: sha256(bytes),
 });

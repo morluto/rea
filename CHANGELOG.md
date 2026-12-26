@@ -345,6 +345,8 @@
 
 - Report a short Mach-O header or load command table with byte counts bounded to the selected slice. Keep impossible command counts distinct from truncation.
 
+- Flag an El Torito boot catalog sector outside the declared ISO 9660 volume and point to the first boot record that names it. [#24938](https://github.com/morluto/rea/pull/24938) Thanks @XiaoBinGan.
+
 - Report nonzero reserved bytes in primary and selected Joliet ISO 9660 volume descriptors while keeping the directory listing. [#24897](https://github.com/morluto/rea/pull/24897). Thanks @XiaoBinGan.
 
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
@@ -1924,6 +1926,8 @@
 - Keep identified JVM classes in the Android application graph when their APK entries use other extensions, including misleading `.dex` names.
 
 - Report the available and required byte counts when Android vbmeta headers or image bodies are truncated. [#21147](https://github.com/morluto/rea/pull/21147). Thanks @2SinceJuly.
+
+- Report missing or malformed CMS content type identifiers in APK v1 blocks and Apple provisioning profiles, even when the payload is detached. [#24935](https://github.com/morluto/rea/pull/24935) Thanks @XiaoBinGan.
 
 - Report malformed CMS version fields in APK v1 blocks and Apple provisioning profiles, including a SignerInfo version that disagrees with its identifier. [#24899](https://github.com/morluto/rea/pull/24899). Thanks @XiaoBinGan.
 

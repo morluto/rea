@@ -1029,7 +1029,9 @@ describe("tar header edge cases", () => {
       Buffer.from([0x1f, 0x8b, 0x08, 0x08, 0, 0, 0, 0, 0, 0xff]),
       Buffer.alloc(1024 * 1024, 0x61),
     ]);
-    const handle = await open(await write("endless-name.tar.gz", carrier), "r");
+    const handle = closedAfterTest(
+      await open(await write("endless-name.tar.gz", carrier), "r"),
+    );
     const original = handle.read.bind(handle) as (
       target: Buffer,
       offset: number,
@@ -1050,12 +1052,8 @@ describe("tar header edge cases", () => {
     }) as typeof handle.read;
     stream = new GzipTarStream(handle, carrier.length, () => undefined);
     for (let turn = 0; turn < 64; turn += 1) await setImmediate();
-    try {
-      expect(reads).toBeLessThanOrEqual(2);
-      expect((await stream.read(1)).length).toBe(0);
-    } finally {
-      await handle.close();
-    }
+    expect(reads).toBeLessThanOrEqual(2);
+    expect((await stream.read(1)).length).toBe(0);
   });
 
   it("does not retry a short gzip read after the stream closes", async () => {
